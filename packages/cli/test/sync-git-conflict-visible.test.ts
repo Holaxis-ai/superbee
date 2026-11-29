@@ -159,6 +159,9 @@ test("a repeat conflict on one document keeps both saved copies, and each is set
   const f = await fixture();
   try {
     await f.collide(ID, { body: "# Seed one\n\nA first.\n" }, { body: "# Seed one\n\nB first.\n" });
+    await modifyBoardDoc(f.topo.b, ID, { body: "# Seed one\n\nA first.\nB first.\nMerged by hand.\n" });
+    assert.equal((await runSync(f.homeB, ["--dir", f.topo.b.root])).err, undefined);
+    assert.equal((await runSync(f.homeA, ["--dir", f.topo.a.root, "--pull-only"])).err, undefined);
     const second = await f.collide(ID, { body: "# Seed one\n\nA second.\n" }, { body: "# Seed one\n\nB second.\n" });
     const primary = path.join(exportsOf(f.topo, f.homeB), `${ID}.md`);
     assert.match(await readFile(primary, "utf8"), /B first/, "the earlier copy is untouched");
@@ -177,6 +180,20 @@ test("a repeat conflict on one document keeps both saved copies, and each is set
     const inspected = JSON.parse(shown.out) as Record<string, any>;
     assert.match(inspected.local.content, /B first/);
     assert.deepEqual(inspected.later_copies, [newest]);
+
+    const upstream = git(f.topo.origin, ["show", `board:${ID}.md`]);
+    assert.match(upstream, /A second/);
+    const current = await readBoardFile(f.topo.b, `${ID}.md`);
+    const older = await runSync(f.homeB, ["--resolve", "keep", "--doc", ID, "--dir", f.topo.b.root, "--json"]);
+    assert.equal(older.err?.exitCode, 5);
+    assert.equal(older.err?.details?.reason, "later_copy_waits");
+    assert.match(await readFile(primary, "utf8"), /B first/);
+    assert.match(await readFile(newest, "utf8"), /B second/);
+    assert.equal(await readBoardFile(f.topo.b, `${ID}.md`), current);
+    assert.equal((await runSync(f.homeB, ["--dir", f.topo.b.root])).err, undefined);
+    assert.equal(git(f.topo.origin, ["show", `board:${ID}.md`]), upstream);
+    assert.equal(inspected.choices.keep, undefined);
+    assert.ok(inspected.help.every((line: string) => !line.includes("--resolve keep")));
 
     const dropped = await runSync(f.homeB, ["--resolve", "take", "--doc", ID, "--dir", f.topo.b.root, "--json"]);
     assert.equal(dropped.err, undefined, dropped.err?.message);

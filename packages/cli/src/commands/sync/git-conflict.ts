@@ -13,10 +13,10 @@
 //                      refused while it equals its upstream version and does not hold your copy
 //
 // A file that is not a document is named by its path and settled byte for byte: keep writes the saved
-// bytes whole, and is refused while the file holds changes that are neither side or a later copy waits.
+// bytes whole, and is refused while the file holds changes that are neither side.
 //
-// A document conflicted more than once has several copies. The verbs take them oldest first, so
-// the newest has the last word, and a take leaves the document alone until the last one.
+// The verbs settle repeated conflicts oldest first. While a later copy waits, keep is refused and
+// take leaves the working copy alone.
 //
 // Nothing here fetches, commits or pushes: the next plain `sync` shares keep and revise.
 import { constants as fsConstants, existsSync, promises as fs } from "node:fs";
@@ -431,16 +431,17 @@ async function runInspect(args: ConflictArgs, board: Board, cwd: string): Promis
   // A lost claim with nothing else to carry offers no keep: keeping would only retake ownership.
   const claimOnly = divergence.claim?.only === true;
   const keptRefused = keptRefusalCode(remote, board.relPath);
-  const keepLoses = keepWouldLose(board, local, remote, await readBoardFile(args, board), divergence);
   const present = await readBoardFile(args, board);
+  const keepLoses = keepWouldLose(board, local, remote, present, divergence);
   const keepOverwrites = keepWouldOverwrite(board, local, remote, present);
   const unsent = takeWouldErase(board, local, remote, present);
-  const takeNote = board.laterCopies.length > 0
+  const later = board.laterCopies.length > 0;
+  const takeNote = later
     ? "this copy is discarded and the document left as it is, since a later copy waits"
     : unsent
       ? "your unsent edit in the document is saved as a new copy, the teammate's version is restored, and this saved copy is discarded"
       : null;
-  const keepOffered = keepLoses.length === 0 && !keepOverwrites && !claimOnly && keptRefused === null;
+  const keepOffered = !later && keepLoses.length === 0 && !keepOverwrites && !claimOnly && keptRefused === null;
   const offered: Record<string, string> = deleted
     ? {
         take: "accept the deletion: the file is removed and your saved copy is discarded",
@@ -465,7 +466,7 @@ async function runInspect(args: ConflictArgs, board: Board, cwd: string): Promis
             revise: `doc update cannot read the teammate's version (${keptRefused}): copy your saved version over the document, which discards the teammate's from your working tree, then record it`,
           }
         : {
-          keep: "write your saved body over the teammate's with doc update",
+          ...(keepOffered ? { keep: "write your saved body over the teammate's with doc update" } : {}),
           take: "restore the teammate's version: your saved copy is discarded",
           revise: "edit the document to the result you want first, then record it",
         };
@@ -484,7 +485,7 @@ async function runInspect(args: ConflictArgs, board: Board, cwd: string): Promis
     remote: { version: remoteText === null ? null : versionOfBytes(remoteText), ref: `${boardRefOf(board.root)} (as of the last fetch)`, ...(deleted ? { deleted: true } : {}), ...preview(remoteText) },
     ...claimFields(divergence),
     ...(differs.length > 0 ? { frontmatter_differs: differs } : {}),
-    ...(board.laterCopies.length > 0 ? { later_copies: board.laterCopies } : {}),
+    ...(later ? { later_copies: board.laterCopies } : {}),
     ...(args.out !== undefined ? { remote_written_to: path.resolve(cwd, args.out) } : {}),
     choices,
     help,
@@ -541,16 +542,9 @@ async function runInspectFile(args: ConflictArgs, board: Board, cwd: string): Pr
 
 /**
  * `--resolve keep` for a file that is not a document: the saved bytes replace the file whole. The
- * newest copy has the last word, so an older copy is never written while a later one waits, and
- * nothing the person changed since the converge is overwritten.
+ * working copy must still match the upstream version or the saved copy.
  */
 async function keepFile(args: ConflictArgs, board: Board, local: Buffer, remote: Buffer | null, present: Buffer | null): Promise<string> {
-  if (board.laterCopies.length > 0) {
-    throw new CliError("CONFLICT", `a later saved copy of '${args.id}' waits and has the last word, so keep of this older copy is refused and nothing changed; set this one aside with take, which leaves the file as it is, then settle the later copy`, {
-      details: { id: args.id, saved_at: board.exportPath, later_copies: board.laterCopies, reason: "later_copy_waits" },
-      help: commandFor(args, "take"),
-    });
-  }
   try {
     if (!(await fs.lstat(board.file)).isFile()) throw notRegularFile(args, board);
   } catch (error) {
@@ -605,6 +599,12 @@ async function discardSavedCopy(board: Board): Promise<void> {
 }
 
 async function runResolve(args: ConflictArgs, choice: Choice, board: Board, cwd: string): Promise<Record<string, unknown>> {
+  if (choice === "keep" && board.laterCopies.length > 0) {
+    throw new CliError("CONFLICT", `a later saved copy of '${args.id}' waits and has the last word, so keep of this older copy is refused and nothing changed; set this one aside with take, which leaves the ${board.kind} as it is, then settle the later copy`, {
+      details: { id: args.id, saved_at: board.exportPath, later_copies: board.laterCopies, reason: "later_copy_waits" },
+      help: commandFor(args, "take"),
+    });
+  }
   const inv = cliInvocation();
   const remote = readUpstream(board, args.id);
   const bundleDir = conflictBundleDir(args.dir, cwd);
