@@ -21,8 +21,11 @@ is the short bundle-installed companion: enough to build a View from a bundle, w
 reference client. When the two disagree, the protocol document wins. It travels with portable
 View-bearing recipes, so authoring does not depend on an agent-harness skill.
 
-Legacy `Page` and `bridge` are retired authoring names. Use `type: View` and `access`; `superbee status`
-reports legacy content that needs migration. Legacy wire names such as `open-page` remain stable.
+Legacy `Page` and `bridge` are retired authoring names. Use `type: View` and `access`.
+Legacy wire names such as `open-page` remain stable. To rename types and fields in an existing
+bundle, check out and build Superbee at `v0.4.3`, then start with the
+[tagged migration script](https://github.com/Holaxis-ai/superbee/blob/v0.4.3/scripts/migrate-legacy-view-names.mjs)
+in dry-run mode: `node scripts/migrate-legacy-view-names.mjs --dir <bundle-root> --dry-run`.
 
 ## Trust model
 
@@ -112,10 +115,8 @@ all, and the shell, not the View, enforces it:
   (or set `SUPERBEE_ACTOR`) to enable proposals.
 - `access: none`: a **content view**. Every bundle-data request answers `FORBIDDEN` before any
   bundle data is touched. It may still use `open-page` navigation.
-- `bridge` is the legacy spelling of this field and is no longer read: a doc declaring only the
-  legacy `bridge` field resolves to `access: none`. The repo's `migrate-legacy-view-names` script
-  renames leftover legacy `bridge` fields to `access` in place, and `superbee status` lists them
-  under its `legacy_naming` finding.
+- A legacy registry doc declaring only `bridge` resolves to `access: none`. Use `access` to
+  declare what the View may request.
 - The `View` convention declares `access` REQUIRED. At runtime the shell still fails closed for a
   doc the convention did not govern: absent, malformed or any other value is treated as
   `access: none`.
