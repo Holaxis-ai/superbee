@@ -697,9 +697,13 @@ async function runResolve(args: ConflictArgs, choice: Choice, board: Board, cwd:
     }
   } else {
     if (present === null) {
-      throw new CliError("CONFLICT", `'${args.id}' is not in the bundle: re-create it as you want it first, or use keep to re-create it from your saved version, or take to accept the deletion`, {
+      const later = board.laterCopies.length > 0;
+      const recovery = later
+        ? "use take to discard this copy and move on to the later copy"
+        : "use keep to re-create it from your saved version, or take to accept the deletion";
+      throw new CliError("CONFLICT", `'${args.id}' is not in the bundle: re-create it as you want it first, or ${recovery}`, {
         details: { id: args.id, saved_at: board.exportPath },
-        help: commandFor(args, "keep"),
+        help: commandFor(args, later ? "take" : "keep"),
       });
     }
     if (remote !== null && present.equals(remote) && !copyIsCarried(board.relPath, local, present)) {
