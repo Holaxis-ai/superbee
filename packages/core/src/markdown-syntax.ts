@@ -117,7 +117,7 @@ function boundedMarkdown(source: string): Root | null {
 }
 
 /** Read authored inline and reference links, excluding images, code and unused definitions. */
-export function readCommonMarkLinks(source: string): RawLink[] | null {
+export function readCommonMarkLinks(source: string): Array<RawLink & { start: number; end: number }> | null {
   if (!source.includes("[")) return [];
   const root = boundedMarkdown(source);
   if (!root) return null;
@@ -130,9 +130,12 @@ export function readCommonMarkLinks(source: string): RawLink[] | null {
   return links.flatMap((link) => {
     const href = link.type === "link" ? link.url : definitions.get(link.identifier)?.url;
     if (href === undefined) return [];
-    const start = link.children[0]?.position?.start.offset;
-    const end = link.children.at(-1)?.position?.end.offset;
-    return [{ href, text: start === undefined || end === undefined ? "" : source.slice(start, end) }];
+    const start = link.position?.start.offset;
+    const end = link.position?.end.offset;
+    if (start === undefined || end === undefined) throw new Error("Markdown link has no source position.");
+    const textStart = link.children[0]?.position?.start.offset;
+    const textEnd = link.children.at(-1)?.position?.end.offset;
+    return [{ href, start, end, text: textStart === undefined || textEnd === undefined ? "" : source.slice(textStart, textEnd) }];
   });
 }
 

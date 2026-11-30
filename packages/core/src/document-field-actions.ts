@@ -2,12 +2,13 @@ import { assertTypedListPatch } from "./body-replace-guards.js";
 /** Explicit frontmatter intent. Collection construction is owned here, before CAS metadata. */
 import { isManagedDocumentMetadataField } from "./managed-document-metadata.js";
 import { InvalidInputError } from "./errors.js";
-import { okfValuesEqual } from "./okf-authored-values.js";
+import { isOkfRecord, okfValuesEqual } from "./okf-authored-values.js";
 import { KindConformanceError } from "./kind-conformance-error.js";
 import { isKindListField, kindInputFieldNames, resolveKindFieldCoordinate, validateAgainstKind, type KindConvention, type KindRegistry } from "./kinds.js";
 import { matchesSourceIdentity } from "./query-filter.js";
 import type { Frontmatter, OkfDocument } from "./types.js";
 import type { DocumentMutationCandidate } from "./document-mutation.js";
+import type { OkfAuthoringVersion } from "./okf-authoring.js";
 
 export type SourceEntry = { resource: string; id?: string; [property: string]: unknown };
 export type SourceSelector = { id: string; resource?: never } | { resource: string; id?: never };
@@ -64,7 +65,7 @@ export interface FieldActionScope {
   selector?: SourceSelector;
   affectedSourceIds?: string[];
 }
-export interface FieldActionContext { registry: KindRegistry; okfVersion: "0.1" | "0.2"; now?: () => string }
+export interface FieldActionContext { registry: KindRegistry; okfVersion: OkfAuthoringVersion; now?: () => string }
 export interface PreparedDocumentFieldAction {
   candidate: DocumentMutationCandidate;
   scope: FieldActionScope;
@@ -73,8 +74,8 @@ export interface PreparedDocumentFieldAction {
 
 const standard = new Set(["title", "description", "type", "resource"]);
 const v02 = new Set(["status", "stale_after", "usage_window"]);
-export function isStandardDocumentSetField(field: string, okfVersion: "0.1" | "0.2"): boolean {
-  return standard.has(field) || (okfVersion === "0.2" && v02.has(field));
+export function isStandardDocumentSetField(field: string, okfVersion: OkfAuthoringVersion): boolean {
+  return standard.has(field) || (okfVersion !== "0.1" && v02.has(field));
 }
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -166,7 +167,7 @@ function admittedField(existing: OkfDocument, field: string, context: FieldActio
   if (!isStandardDocumentSetField(field, context.okfVersion) && !coordinate) {
     const supportedFields = [...new Set([
       ...standard,
-      ...(context.okfVersion === "0.2" ? v02 : []),
+      ...(context.okfVersion !== "0.1" ? v02 : []),
       ...(kind ? kindInputFieldNames(context.okfVersion, kind) : []),
     ])].filter(name => {
       if (isManagedDocumentMetadataField(name) || name === "tags" || name === "sources") return false;
@@ -241,18 +242,20 @@ export function prepareDocumentFieldAction(existing: OkfDocument, action: FieldA
   }
   if (action.field !== "tags" && action.field !== "sources") throw new InvalidInputError("add, remove and edit support only tags and sources; replace a Kind-declared list field whole with replace-all.");
   if (!["add", "remove", "edit", "replace-all", "upsert"].includes(action.action)) throw new InvalidInputError("Unknown field action.");
-  if (action.field === "sources" && context.okfVersion !== "0.2") throw new InvalidInputError("sources actions require OKF v0.2.");
+  if (action.field === "sources" && context.okfVersion === "0.1") throw new InvalidInputError("sources actions require OKF v0.2 or v0.3.");
   const previous = existing.frontmatter[action.field];
+  const bareSource = action.field === "sources" && context.okfVersion === "0.3" && isOkfRecord(previous);
+  const previousRows = bareSource ? [previous] : previous;
   let rows: unknown[];
   if (action.action === "replace-all") {
     if (!Array.isArray(action.value)) throw new InvalidInputError("replace-all requires a complete list (including [] to empty it).");
     // Authored-value validation owns row compatibility; replacement permits deliberate duplicates.
     rows = structuredClone(action.value);
     if (action.field === "tags" && rows.some(value => typeof value !== "string")) throw new InvalidInputError("tags must be a list of strings.");
-    scope.outcome = okfValuesEqual(previous, rows) ? "unchanged" : "replaced";
+    scope.outcome = okfValuesEqual(previousRows, rows) ? "unchanged" : "replaced";
   } else {
-    if (previous !== undefined && !Array.isArray(previous)) throw new InvalidInputError(`'${action.field}' is not a list; repair it with version-guarded replace-all.`);
-    rows = structuredClone(previous ?? []) as unknown[];
+    if (previousRows !== undefined && !Array.isArray(previousRows)) throw new InvalidInputError(`'${action.field}' is not a list; repair it with version-guarded replace-all.`);
+    rows = structuredClone(previousRows ?? []) as unknown[];
     if (action.field === "tags") {
       if (["edit", "upsert"].includes((action as { action: string }).action)) throw new InvalidInputError(`tags supports add/remove/replace-all, not ${(action as { action: string }).action}.`);
       if (typeof action.value !== "string") throw new InvalidInputError("A tag must be a string.");
@@ -329,9 +332,10 @@ export function prepareDocumentFieldAction(existing: OkfDocument, action: FieldA
     }
   }
   // A missing collection removed from remains missing: a membership no-op writes no normalization.
-  if (scope.outcome !== "unchanged") (candidate.frontmatter as Record<string, unknown>)[action.field] = rows;
+  if (scope.outcome !== "unchanged") (candidate.frontmatter as Record<string, unknown>)[action.field] =
+    bareSource && rows.length === 1 && action.action !== "replace-all" ? rows[0] : rows;
   if (action.field === "sources" && action.action === "replace-all") {
-    scope.affectedSourceIds = [...new Set([...(Array.isArray(previous) ? previous : []), ...rows].flatMap(row => record(row) && typeof row.id === "string" ? [row.id] : []))];
+    scope.affectedSourceIds = [...new Set([...(Array.isArray(previousRows) ? previousRows : []), ...rows].flatMap(row => record(row) && typeof row.id === "string" ? [row.id] : []))];
   }
   if (scope.outcome !== "unchanged" && context.okfVersion === "0.1") candidate.frontmatter.timestamp = timestampFor(context);
   return { candidate, scope, storageField };

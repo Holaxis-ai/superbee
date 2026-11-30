@@ -1,5 +1,5 @@
 import type { Frontmatter } from "./types.js";
-import type { OkfEdition } from "./okf-authoring.js";
+import type { OkfAuthoringVersion } from "./okf-authoring.js";
 
 /** Producer-qualified portable projection of the actor behind the latest Superbee mutation. */
 export const SUPERBEE_UPDATED_BY_FIELD = "superbee_updated_by";
@@ -24,7 +24,7 @@ export function mutationActorFromFrontmatter(
 
 export interface PersistMutationActorOptions {
   actor: string | undefined;
-  okfVersion: OkfEdition;
+  okfVersion: OkfAuthoringVersion;
   /** A v0.2 Kind may independently require the legacy-named `actor` field. */
   kindRequiresActor: boolean;
 }

@@ -27,7 +27,8 @@ import { normalizeDocumentBodyForStorage } from "./frontmatter.js";
 import { parseTimestamp } from "./freshness.js";
 import { meaningfulChangeTimeValue } from "./meaningful-change-time.js";
 import { persistMutationActor, SUPERBEE_UPDATED_BY_FIELD } from "./mutation-attribution.js";
-import { assertOkfMutationVersion, type OkfEdition } from "./okf-authoring.js";
+import { assertOkfMutationVersion, type OkfAuthoringVersion, type OkfDocumentMutationMode } from "./okf-authoring.js";
+import { assertWritableConceptDocument, persistDocForEdition } from "./document-persistence.js";
 import { isOkfRecord } from "./okf-authored-values.js";
 import {
   defaultTimestampAndValidateAgainstRegistry,
@@ -41,7 +42,6 @@ import {
   existsDoc,
   readBundleOkfVersion,
   readDocVersioned,
-  writeDocVersionedForEdition,
 } from "./bundle-ops.js";
 import type { FieldPrecondition } from "./document-precondition.js";
 import type { KindRegistry, KindValueGuidance, RegistryValidationResult } from "./kinds.js";
@@ -52,13 +52,14 @@ import type {
   Frontmatter,
   OkfDocument,
   Version,
+  WriteOptions,
 } from "./types.js";
 
 const DEFAULT_MAX_ATTEMPTS = 5;
 
 /** replace-document shares patch CAS and metadata preparation, but permits an explicit
  * whole-document replacement instead of ordinary assignment/list protection. */
-export type DocumentMutationMode = "create-only" | "overwrite" | "patch" | "replace-document";
+export type DocumentMutationMode = OkfDocumentMutationMode;
 
 /** The frontmatter and body a caller wants persisted; the service supplies the id. */
 export interface DocumentMutationCandidate {
@@ -68,7 +69,7 @@ export interface DocumentMutationCandidate {
 
 /** Root-derived bundle facts supplied by the mutation authority to candidate construction. */
 export interface DocumentMutationContext {
-  okfVersion: "0.1" | "0.2";
+  okfVersion: OkfAuthoringVersion;
 }
 
 export { KindConformanceError };
@@ -170,7 +171,7 @@ export interface DocumentMutationResult {
 /** Guidance for a write that persists `after` over `before`; never consulted for a refused write. */
 function writeGuidance(
   registry: KindRegistry,
-  okfVersion: OkfEdition,
+  okfVersion: OkfAuthoringVersion,
   before: OkfDocument | undefined,
   after: { frontmatter: Frontmatter },
 ): KindValueGuidance[] {
@@ -180,7 +181,7 @@ function writeGuidance(
 
 function withoutAutomaticMutationActor(
   frontmatter: Frontmatter,
-  okfVersion: OkfEdition,
+  okfVersion: OkfAuthoringVersion,
   kindRequiresActor: boolean,
 ): Frontmatter {
   if (okfVersion === "0.1") {
@@ -206,7 +207,7 @@ function isNoopMutation(
   existing: OkfDocument,
   candidate: DocumentMutationCandidate,
   compareTimestamp: boolean,
-  okfVersion: OkfEdition,
+  okfVersion: OkfAuthoringVersion,
   ignoreAutomaticActor = false,
   kindRequiresActor = false,
 ): boolean {
@@ -254,7 +255,7 @@ function attributeCandidate(
   candidate: DocumentMutationCandidate,
   actor: string | undefined,
   persistActor: boolean,
-  okfVersion: OkfEdition,
+  okfVersion: OkfAuthoringVersion,
   registry: KindRegistry,
 ): DocumentMutationCandidate {
   if (!persistActor) return candidate;
@@ -284,7 +285,7 @@ function validateCandidate(
   candidate: DocumentMutationCandidate,
   registry: KindRegistry,
   strict: boolean,
-  okfVersion: OkfEdition,
+  okfVersion: OkfAuthoringVersion,
   now: () => string,
   existing?: OkfDocument,
 ): RegistryValidationResult & { undeclared: ValidationWarning[] } {
@@ -314,7 +315,7 @@ function validateUnchangedDocument(
   existing: OkfDocument,
   registry: KindRegistry,
   strict: boolean,
-  okfVersion: OkfEdition,
+  okfVersion: OkfAuthoringVersion,
 ): ValidationWarning[] {
   assertDeprecation(existing.id, existing, registry, existing);
   const kind = registry.kinds.get(String(existing.frontmatter.type));
@@ -329,7 +330,7 @@ function withGenerationMetadata(
   id: ConceptId,
   candidate: DocumentMutationCandidate,
   existing: OkfDocument | undefined,
-  okfVersion: OkfEdition,
+  okfVersion: OkfAuthoringVersion,
   registry: KindRegistry,
   now: () => string,
   seedGenerationClock: boolean,
@@ -379,7 +380,7 @@ export interface PrepareDocumentMutationOptions {
   id: ConceptId;
   registry: KindRegistry;
   strict: boolean;
-  okfVersion: OkfEdition;
+  okfVersion: OkfAuthoringVersion;
   now?: () => string;
   actor?: string;
   /** Content producer for generated.by; defaults to actor when omitted. */
@@ -467,7 +468,7 @@ export async function mutateDocument(opts: MutateDocumentOptions): Promise<Docum
   const persistActor = resolvePersistActor(opts);
   const seedClock = opts.seedGenerationClock ?? true;
   const okfVersion = await readBundleOkfVersion(opts.bundle) ?? "0.1";
-  assertOkfMutationVersion(okfVersion);
+  assertOkfMutationVersion(okfVersion, opts.mode);
   const now = opts.now ?? (() => new Date().toISOString());
   const context: DocumentMutationContext = { okfVersion };
   if ((opts.input === undefined) === (opts.buildCandidate === undefined)) throw new InvalidInputError("Supply exactly one semantic input or buildCandidate.");
@@ -508,8 +509,8 @@ export async function mutateDocument(opts: MutateDocumentOptions): Promise<Docum
         if (input.body !== undefined) candidate.body = input.body;
         if (input.refreshTimestamp && okfVersion === "0.1") candidate.frontmatter.timestamp = decisionNow();
       } else if (input.kind === "verify") {
-        if (okfVersion !== "0.2") throw new InvalidInputError("Verification events require OKF v0.2.");
-        candidate = { frontmatter: appendVerificationEvent(existing.frontmatter, input.event), body: existing.body };
+        if (okfVersion === "0.1") throw new InvalidInputError("Verification events require OKF v0.2 or v0.3.");
+        candidate = { frontmatter: appendVerificationEvent(existing.frontmatter, input.event, okfVersion), body: existing.body };
       } else if (input.kind === "kind-field") candidate = prepareKindFieldMutation(existing, input.mutation, okfVersion);
       else throw new InvalidInputError("Unknown document mutation input.");
     } else {
@@ -519,7 +520,7 @@ export async function mutateDocument(opts: MutateDocumentOptions): Promise<Docum
         assertOrdinaryPatch(existing.frontmatter, candidate.frontmatter);
       }
     }
-    if (existing) guardBodyReplace(opts.bundle, existing, candidate.body, opts.bodyReplace);
+    if (existing) guardBodyReplace(opts.bundle, existing, candidate.body, opts.bodyReplace, okfVersion);
     await opts.assertCandidate?.(existing === undefined ? undefined : structuredClone(existing), structuredClone(candidate), context);
     return candidate;
   };
@@ -545,6 +546,8 @@ export async function mutateDocument(opts: MutateDocumentOptions): Promise<Docum
       actor: opts.actor, producer: opts.producer, persistActor, compareTimestamp, seedGenerationClock: seedClock,
     });
   };
+  const persist = (next: OkfDocument, options: WriteOptions) =>
+    persistDocForEdition(backendFor(opts.bundle), next, assertWritableConceptDocument(next), okfVersion, options, opts.inventoryGuard);
 
   if (opts.mode === "create-only") {
     // Fail closed: create-only issues NO read — its CAS basis is expect-absent — so there is no
@@ -558,7 +561,7 @@ export async function mutateDocument(opts: MutateDocumentOptions): Promise<Docum
     }
     const decisionNow = onceNow(now);
     const { candidate, warnings } = await prepare(undefined, decisionNow);
-    const { doc, version } = await writeDocVersionedForEdition(opts.bundle, { id: opts.id, ...candidate }, okfVersion, {
+    const { doc, version } = await persist({ id: opts.id, ...candidate }, {
       expectedVersion: null,
       ...(opts.requestId !== undefined ? { requestId: opts.requestId } : {}),
       actor: opts.actor,
@@ -606,7 +609,7 @@ export async function mutateDocument(opts: MutateDocumentOptions): Promise<Docum
         return { action: "write", next: { id: opts.id, ...candidate }, result: {} };
       },
       write: async (next, expectedVersion) => {
-        const written = await writeDocVersionedForEdition(opts.bundle, next, okfVersion, {
+        const written = await persist(next, {
           expectedVersion,
           actor: opts.actor,
           bodyReplace: opts.bodyReplace,
@@ -646,11 +649,11 @@ export async function mutateDocument(opts: MutateDocumentOptions): Promise<Docum
       return { action: "write", next: { id: opts.id, ...candidate }, result: { warnings, guidance } };
     },
     write: async (next, expectedVersion) => {
-      const written = await writeDocVersionedForEdition(opts.bundle, next, okfVersion, {
+      const written = await persist(next, {
         expectedVersion: hardCas ? opts.expectedVersion! : expectedVersion,
         actor: opts.actor,
         bodyReplace: opts.bodyReplace,
-      }, opts.inventoryGuard);
+      });
       savedDoc = written.doc;
       return written.version;
     },

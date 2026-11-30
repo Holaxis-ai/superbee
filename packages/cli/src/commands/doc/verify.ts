@@ -1,5 +1,5 @@
 import { renderUsage } from "../../output.js";
-// `doc verify <id>` — append one OKF v0.2 verification event (`verified[]: { by, at }`) naming the
+// `doc verify <id>` — append one OKF verification event (`verified[]: { by, at }`) naming the
 // resolved actor as the verifier, and report the derived trust tier (SPEC 5.2, 5.3).
 //
 // Verification is deliberately NOT a content change: the body and `generated` are preserved, so
@@ -20,7 +20,6 @@ import {
 import {
   assertResolvedLocalRouteIdentity,
   boardAttributionForRoute,
-  openBundle,
   resolveLocalBundleRoute,
 } from "../../bundle.js";
 import { parseLeafOrUsage } from "../../args.js";
@@ -91,25 +90,6 @@ export async function docVerify(argv: string[], deps: Partial<DocCliDeps>): Prom
     );
   }
 
-  let at = new Date().toISOString();
-  if (values.at !== undefined) {
-    // An instant, not a wall-clock reading: without a zone designator the same command would record
-    // a different instant on every host (and defeat the identical-event no-op), so `Z` or an
-    // explicit offset is required and the value is normalized to UTC.
-    // Core's strict parser, not Date.parse: an impossible calendar date (2026-02-30) must be
-    // refused, never rolled forward into an instant the caller did not supply.
-    const raw = values.at.trim();
-    const ms = parseIsoInstant(raw);
-    if (ms === null) {
-      throw new CliError(
-        "USAGE",
-        "--at must be a real ISO-8601 date-time WITH a timezone designator (e.g. 2026-09-07T12:00:00Z or 2026-09-07T14:00:00+02:00); a date-only, zone-less, or impossible calendar value is refused",
-        { help: `${cliInvocation()} doc verify ${commandToken(id)} --actor ${commandToken(actor)} --at <iso-8601>` },
-      );
-    }
-    at = new Date(ms).toISOString();
-  }
-
   const route = await resolveLocalBundleRoute(values.dir);
   const bundle = route.bundle;
   await assertResolvedLocalRouteIdentity(route);
@@ -119,22 +99,40 @@ export async function docVerify(argv: string[], deps: Partial<DocCliDeps>): Prom
   // `verified` is an OKF v0.2 trust family (SPEC 5.2). A v0.1 bundle records free-form actors
   // that no consumer can classify, so a verification there would be a signal nobody can read.
   const okfVersion = (await readBundleOkfVersion(bundle)) ?? "0.1";
-  if (okfVersion !== "0.2") {
+  if (okfVersion !== "0.2" && okfVersion !== "0.3") {
     throw new CliError(
       "USAGE",
-      `doc verify records OKF v0.2 trust metadata; this bundle declares OKF ${okfVersion}. Verification events and trust tiers are not defined for that edition.`,
+      `doc verify requires OKF v0.2 or v0.3; this bundle declares OKF ${okfVersion}. Verification events and trust tiers are not defined for that edition.`,
       { help: `${cliInvocation()} status --dir <path>` },
     );
   }
 
   // After the edition check, so a v0.1 bundle is told about the edition rather than "this v0.2
   // bundle refuses". Human-first: for a verifier the human reading is the one that changes the tier.
-  if (!isOkfActor(actor)) {
+  if (!isOkfActor(actor, okfVersion)) {
     const refusal = actorRefusal(actor, { preferHuman: true });
     throw new CliError("USAGE", `verifier ${refusal.message.replace(/^actor /, "")} Trust tiers key off the human: prefix.`, {
       help: refusal.help,
       details: { actor },
     });
+  }
+
+  let at = values.at?.trim() ?? new Date().toISOString();
+  if (okfVersion === "0.2" && values.at !== undefined) {
+    // An instant, not a wall-clock reading: without a zone designator the same command would record
+    // a different instant on every host (and defeat the identical-event no-op), so `Z` or an
+    // explicit offset is required and the value is normalized to UTC.
+    // Core's strict parser, not Date.parse: an impossible calendar date (2026-02-30) must be
+    // refused, never rolled forward into an instant the caller did not supply.
+    const ms = parseIsoInstant(at);
+    if (ms === null) {
+      throw new CliError(
+        "USAGE",
+        "--at must be a real ISO-8601 date-time WITH a timezone designator (e.g. 2026-09-07T12:00:00Z or 2026-09-07T14:00:00+02:00); a date-only, zone-less, or impossible calendar value is refused",
+        { help: `${cliInvocation()} doc verify ${commandToken(id)} --actor ${commandToken(actor)} --at <iso-8601>` },
+      );
+    }
+    at = new Date(ms).toISOString();
   }
 
   const registry = await loadKinds(bundle);
@@ -152,7 +150,10 @@ export async function docVerify(argv: string[], deps: Partial<DocCliDeps>): Prom
     expectedVersion: expectedVersion?.trim(),
     // No body-replace posture: the body is handed back untouched on every attempt.
     onPersisted: boardPostPersistHook(route ? boardAttributionForRoute(route) : { kind: "none" }, actor),
-    input: { kind: "verify", event: { by: actor, at } },
+    input: (_existing, context) => {
+      if (context.okfVersion !== okfVersion) throw new CliError("STALE_HEAD", "The bundle edition changed. Retry against the current edition.");
+      return { kind: "verify", event: { by: actor, at } };
+    },
     errors: {
       notFound: () =>
         new CliError("NOT_FOUND", `no concept document at id '${id}'`, { help: `${cliInvocation()} list` }),
@@ -167,12 +168,12 @@ export async function docVerify(argv: string[], deps: Partial<DocCliDeps>): Prom
   });
 
   const events = verificationEvents(result.doc.frontmatter);
-  const latest = latestVerifiedAt(events);
+  const latest = latestVerifiedAt(events, okfVersion);
   const receipt: Record<string, unknown> = {
     doc: "verified",
     id: result.doc.id,
     type: result.doc.frontmatter.type,
-    trust: trustTier(result.doc.frontmatter),
+    trust: trustTier(result.doc.frontmatter, okfVersion),
     verified: { count: events.length, ...(latest === undefined ? {} : { latest_at: latest }) },
     changed: result.changed,
     version: result.version,

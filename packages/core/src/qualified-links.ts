@@ -13,6 +13,7 @@
 import { isBundleAlias } from "./dependencies.js";
 import { InvalidInputError } from "./errors.js";
 import { extractMarkdownLinks } from "./links.js";
+import { readCommonMarkLinks } from "./markdown-syntax.js";
 import { assertSafeConceptId, isReservedFile } from "./paths.js";
 import type { ConceptId, Link, OkfDocument } from "./types.js";
 
@@ -102,9 +103,11 @@ export interface QualifiedLink {
  * Every `okf:` link in a document body, in document order, malformed ones included. A link inside
  * an inline code span or a fenced or indented code block is example text, not a link.
  */
-export function parseQualifiedLinks(doc: OkfDocument): QualifiedLink[] {
+export function parseQualifiedLinks(doc: OkfDocument, okfVersion?: string): QualifiedLink[] {
   const out: QualifiedLink[] = [];
-  for (const raw of extractMarkdownLinks(doc.body, { skipCode: true })) {
+  const links = okfVersion === "0.3" ? readCommonMarkLinks(doc.body) : extractMarkdownLinks(doc.body, { skipCode: true });
+  if (links === null) throw new InvalidInputError(`Cannot derive links for '${doc.id}': Markdown exceeds parser limits.`);
+  for (const raw of links) {
     if (!isQualifiedHref(raw.href)) continue;
     const parsed = parseQualifiedHref(raw.href);
     out.push(

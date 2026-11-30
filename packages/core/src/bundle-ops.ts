@@ -132,8 +132,8 @@ export function classifyChangedPath(bundle: Bundle, relPath: string): WalkPathCl
   return backendFor(bundle).classifyChangedPath?.(relPath);
 }
 
-export function parseLinks(_bundle: Bundle, doc: OkfDocument): Link[] {
-  return engine.parseLinks(doc);
+export function parseLinks(_bundle: Bundle, doc: OkfDocument, okfVersion?: string): Link[] {
+  return engine.parseLinks(doc, okfVersion);
 }
 
 export async function queryEdges(

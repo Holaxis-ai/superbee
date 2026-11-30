@@ -1,9 +1,9 @@
 import { InvalidInputError } from "./errors.js";
 
-export const SUPPORTED_OKF_AUTHORING_VERSIONS = ["0.1", "0.2"] as const;
+export const SUPPORTED_OKF_AUTHORING_VERSIONS = ["0.1", "0.2", "0.3"] as const;
 export const DEFAULT_OKF_AUTHORING_VERSION = "0.2";
 export type OkfAuthoringVersion = (typeof SUPPORTED_OKF_AUTHORING_VERSIONS)[number];
-export type OkfEdition = OkfAuthoringVersion | "0.3";
+export type OkfDocumentMutationMode = "create-only" | "overwrite" | "patch" | "replace-document";
 
 function canAuthor(version: string): version is OkfAuthoringVersion {
   return (SUPPORTED_OKF_AUTHORING_VERSIONS as readonly string[]).includes(version);
@@ -20,7 +20,10 @@ export function resolveOkfAuthoringVersion(requested?: string): OkfAuthoringVers
   return version;
 }
 
-export function assertOkfMutationVersion(version: string): asserts version is OkfAuthoringVersion {
+export function assertOkfMutationVersion(version: string, mode?: OkfDocumentMutationMode): asserts version is OkfAuthoringVersion {
+  if (version === "0.3" && mode !== "create-only" && mode !== "patch") {
+    throw new InvalidInputError("Unsupported OKF mutation version '0.3' for this operation. Use a guarded create or patch.");
+  }
   if (!canAuthor(version)) {
     throw new InvalidInputError(
       `Unsupported OKF mutation version '${version}'. This build can mutate ${SUPPORTED_OKF_AUTHORING_VERSIONS.join(" and ")} bundles.`,

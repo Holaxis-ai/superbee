@@ -115,7 +115,8 @@ export async function docField(argv: string[], deps: Partial<DocCliDeps>): Promi
   const selector: SourceSelector | undefined = values.id !== undefined ? { id: values.id } : values.resource !== undefined ? { resource: values.resource } : undefined;
   const operation = (action === "edit" ? { action, field, selector, patch: value } : action === "remove" && field === "sources" ? { action, field, selector } : { action, field, value }) as FieldAction;
   const registry = await loadKinds(bundle);
-  const edition = (await readBundleOkfVersion(bundle)) === "0.2" ? "0.2" : "0.1";
+  const declared = await readBundleOkfVersion(bundle);
+  const edition = declared === "0.2" || declared === "0.3" ? declared : "0.1";
   // Standard edits retain warn-by-default; dynamic Kind fields retain strict authoring.
 
   // The version this field action replaced: findings are those it introduced (none, unless a

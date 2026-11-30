@@ -122,6 +122,51 @@ test("OKF 0.3 does not keep old trust after the first substantive edit to an imp
   assert.deepEqual(changed.candidate.frontmatter.verified, existing.frontmatter.verified);
   assert.equal(trustTier(changed.candidate.frontmatter, "0.3"), "unverified");
 });
+
+test("OKF 0.3 guarded mutation uses the root edition, protects reference links, and checks the observed head", async () => {
+  const backend = new MemoryBackend();
+  await backend.writeReserved("", "index.md", "---\nokf_version: '0.3'\n---\n");
+  const opts = { bundle: bundleFor(backend), id: "notes/a", registry: EMPTY_REGISTRY, strict: false };
+  const initial = await mutateDocument({
+    ...opts, mode: "create-only", actor: "human:me", now: () => "2026-07-15",
+    buildCandidate: () => ({ frontmatter: { type: "Note", extension: { keep: 1 } },
+      body: "See [source](ref.md) for details.\n" }),
+  });
+  const reviewed = await mutateDocument({
+    ...opts, mode: "patch", expectedVersion: initial.version,
+    input: { kind: "verify", event: { by: "human:reviewer", at: "2026-07-16" } },
+  });
+  const formatting = "See [source][r] for details.\n\n[r]: ./ref.md\n";
+  const patched = await mutateDocument({
+    ...opts, mode: "patch", expectedVersion: reviewed.version, now: () => "2026-07-17",
+    input: { kind: "assign", assignments: {}, body: formatting },
+  });
+  assert.notEqual(patched.version, reviewed.version);
+  assert.equal(trustTier(patched.doc.frontmatter, "0.3"), "human-reviewed");
+  await assert.rejects(() => mutateDocument({
+    ...opts, mode: "patch", expectedVersion: reviewed.version,
+    input: { kind: "assign", assignments: { title: "Stale" } },
+  }), VersionConflict);
+  await assert.rejects(() => mutateDocument({
+    ...opts, mode: "patch", expectedVersion: patched.version,
+    input: { kind: "assign", assignments: {}, body: "No reference." },
+  }), /dropped_links/);
+  await assert.rejects(() => writeDocVersioned(opts.bundle, patched.doc), /Unsupported OKF mutation version '0.3'/);
+  await assert.rejects(() => mutateDocument({
+    ...opts, mode: "replace-document", expectedVersion: patched.version,
+    buildCandidate: () => ({ frontmatter: { type: "Note" }, body: "Replacement" }),
+  }), /Unsupported OKF mutation version '0.3'/);
+  const substantive = await mutateDocument({
+    ...opts, mode: "patch", expectedVersion: patched.version, now: () => "2026-07-17",
+    input: { kind: "assign", assignments: { title: "New conclusion" } },
+  });
+  const persisted = await backend.read(opts.id);
+  assert.equal(persisted.version, substantive.version);
+  assert.equal(persisted.doc.body, formatting);
+  assert.deepEqual(persisted.doc.frontmatter.extension, { keep: 1 });
+  assert.deepEqual(persisted.doc.frontmatter.verified, reviewed.doc.frontmatter.verified);
+  assert.equal(trustTier(persisted.doc.frontmatter, "0.3"), "unverified");
+});
 const FRESH_KIND: KindConvention = {
   id: "conventions/fresh",
   title: "Fresh",
@@ -787,7 +832,7 @@ test("mutation edition is authoritative from the bundle root and cannot be overr
   assert.equal(typeof v01.doc.frontmatter.timestamp, "string");
 
   const futureBackend = new MemoryBackend();
-  await futureBackend.writeReserved("", "index.md", "---\nokf_version: '0.3'\n---\n# Bundle\n");
+  await futureBackend.writeReserved("", "index.md", "---\nokf_version: '9.9'\n---\n# Bundle\n");
   await assert.rejects(
     () => mutateDocument({
       bundle: bundleFor(futureBackend),
@@ -798,7 +843,7 @@ test("mutation edition is authoritative from the bundle root and cannot be overr
       buildCandidate: () => ({ frontmatter: { type: "Note" }, body: "body" }),
       okfVersion: "0.2",
     } as MutateDocumentOptions & { okfVersion: string }),
-    (error: unknown) => error instanceof Error && /Unsupported OKF mutation version '0\.3'/.test(error.message),
+    (error: unknown) => error instanceof Error && /Unsupported OKF mutation version '9\.9'/.test(error.message),
   );
 });
 

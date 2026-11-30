@@ -358,7 +358,7 @@ Examples:
   superbee doc read meetings/kickoff --offset 0 --json
 `;
 
-export const DOC_VERIFY_USAGE = `superbee doc verify — append one OKF v0.2 verification event and report the trust tier
+export const DOC_VERIFY_USAGE = `superbee doc verify — append an OKF verification event and report the trust tier
 
 Usage:
   superbee doc verify <id> --actor <actor> [--at <iso-8601>] [--expected-version <v>] [options]
@@ -369,21 +369,19 @@ the OKF spec defines; existing events and their extra keys are preserved). The b
 provenance are NOT touched — verification is independent of generation, so 'generated.at' does not
 advance and 'generated.by' is not replaced by the verifier.
 
-The receipt reports the derived trust tier (OKF 5.3): 'unverified' (no events), 'machine-confirmed'
-(only process:/producer verifiers), or 'human-reviewed' (at least one human:<id> verifier). The same
-derivation appears in 'status' (trust counts), 'list --fields trust', 'home', and the UI document header.
+The receipt reports the derived trust tier (OKF 5.3). In an OKF 0.3 bundle, a verification
+is current if it was recorded at or after the last meaningful content change. Earlier events
+remain in the document's history. Current human verifications yield 'human-reviewed'.
+Other current verifications yield 'machine-confirmed'. Without a current event, the tier is 'unverified'.
 
-Requires an OKF v0.2 bundle and an actor that follows the OKF actor convention — human:<id> for a
-person, process:<id> for an automated process, <producer>/<version> for an agent or tool. An
-unattributed verification is refused: there is nobody to record.
+Requires an OKF 0.2 or 0.3 bundle and an explicit verifier.
 
 Options:
   --actor <actor>        The verifier (also read from SUPERBEE_ACTOR). Must be an OKF actor:
                          human:<id> for a person, process:<id> for a job or role-specific session,
                          <producer>/<version> for an agent or tool (e.g. openai/codex).
-  --at <iso-8601>        The confirmation instant (default: now). Must carry a timezone designator
-                         (Z or ±hh:mm); normalized to ISO-8601 UTC. A zone-less or date-only value
-                         is refused as ambiguous across hosts.
+  --at <iso-8601>        The confirmation instant (default: now). Include the timezone offset.
+                         OKF 0.3 also accepts a calendar date, interpreted as UTC midnight.
   --expected-version <v> Optimistic compare-and-swap: append ONLY if the doc still matches this token
                          (from a prior read/write receipt or 'doc history'); a moved head is
                          STALE_HEAD (exit 5). Omit for a normal, bounded-retry verification.

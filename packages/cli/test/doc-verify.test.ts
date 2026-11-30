@@ -76,6 +76,47 @@ async function expectCliError(promise: Promise<unknown>, code: string, pattern?:
   return caught;
 }
 
+test("local OKF 0.3 CLI writes, repairs a link, and records a date verification on the same document", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "superbee-doc-v03-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const bundle = await initBundle(dir, { okfVersion: "0.3" });
+  const id = "metrics/revenue";
+  const actor = "human:editor";
+  const original = "Read the [source](the-source.md).\n";
+  const run = (args: string[], by = actor) => runDoc([...args, "--dir", dir, "--actor", by]);
+  await run(["write", id, "--create-only", "--type", "Note", "--body", original]);
+  const created = await readDoc(bundle, id);
+  assert.equal(created.frontmatter.timestamp, undefined);
+  assert.ok(created.frontmatter.generated);
+
+  // Give the same saved document an older imported generation for a deterministic date-only review.
+  const backend = bundle.backend!;
+  await backend.write(id, { ...created, frontmatter: { ...created.frontmatter,
+    generated: { by: actor, at: "2025-01-01", import_context: "fixture" }, retained: { key: "value" } } });
+  const reviewed = await run(["verify", id, "--at", "2025-02-01"], "human:reviewer");
+  assert.equal(reviewed.trust, "human-reviewed");
+  assert.deepEqual(reviewed.verified, { count: 1, latest_at: "2025-02-01" });
+
+  const formatted = "Read  the [source][ref].\n\n[ref]: ./the-source.md\n";
+  const format = await run(["update", id, "--body", formatted, "--expected-version", String(reviewed.version)]);
+  assert.notEqual(format.version, reviewed.version);
+  const stillReviewed = await run(["verify", id, "--at", "2025-02-01T00:00:00.000Z"], "human:reviewer");
+  assert.equal(stillReviewed.trust, "human-reviewed");
+  assert.equal(stillReviewed.changed, false);
+  await expectCliError(run(["update", id, "--title", "Stale", "--expected-version", String(reviewed.version)]), "STALE_HEAD");
+  await expectCliError(run(["write", id, "--type", "Note", "--body", original]), "USAGE", /guarded create or patch/);
+
+  await run(["update", id, "--title", "Updated conclusion", "--expected-version", String(format.version)]);
+  const historical = await run(["verify", id, "--at", "2025-02-01"], "human:reviewer");
+  assert.equal(historical.trust, "unverified");
+  assert.equal(historical.changed, false);
+  const persisted = await readDoc(bundle, id);
+  assert.equal(persisted.body, formatted);
+  assert.deepEqual(persisted.frontmatter.retained, { key: "value" });
+  assert.equal((persisted.frontmatter.generated as { import_context: string }).import_context, "fixture");
+  assert.deepEqual(persisted.frontmatter.verified, [{ by: "human:reviewer", at: "2025-02-01" }]);
+});
+
 test("doc verify: appends one {by, at} event for the actor, reports human-reviewed, and leaves body + generated untouched", async () => {
   const { dir, cleanup } = await makeV02Bundle();
   try {

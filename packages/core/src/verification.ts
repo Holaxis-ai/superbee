@@ -76,13 +76,15 @@ export function trustTier(frontmatter: Readonly<Record<string, unknown>>, okfVer
 }
 
 /** The latest parseable `at` across the events ("how recently" per SPEC 5.2), or `undefined`. */
-export function latestVerifiedAt(events: readonly VerificationEvent[]): string | undefined {
-  let latest: { at: string; ms: number } | undefined;
+export function latestVerifiedAt(events: readonly VerificationEvent[], okfVersion?: string): string | undefined {
+  let latest: { at: string; instant: ExactInstant } | undefined;
   for (const event of events) {
-    if (typeof event.at !== "string") continue;
-    const ms = storedInstant(event.at);
-    if (ms === null) continue;
-    if (latest === undefined || ms > latest.ms) latest = { at: event.at, ms };
+    const value: unknown = event.at;
+    const parsed = okfVersion === "0.3" ? readOkfTimestamp(value) : storedInstant(value);
+    if (parsed === null) continue;
+    const instant = typeof parsed === "number" ? { ms: parsed, fraction: "" } : parsed;
+    const at = typeof value === "string" ? value : new Date(instant.ms).toISOString();
+    if (latest === undefined || compareExactInstants(instant, latest.instant) > 0) latest = { at, instant };
   }
   return latest?.at;
 }
@@ -209,7 +211,9 @@ export interface AppendVerificationOptions {
   at: string;
 }
 
-type VerificationAppendResult<F> = F | (Omit<F, "verified"> & { verified: readonly Record<string, unknown>[] });
+type VerificationAppendResult<F> = F | ({
+  [Key in keyof F as Exclude<Key, "verified">]: F[Key];
+} & { verified: readonly Record<string, unknown>[] });
 
 /**
  * Append one verification event to the admitted edition's history. An absent key creates a list,

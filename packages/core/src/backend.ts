@@ -29,7 +29,7 @@ import { assertInventoryGuardBound, bindInventoryGuard, captureInventoryGuardReq
 
 import { MalformedDocumentError, parseMarkdown, stringifyDoc } from "./frontmatter.js";
 import { isOkfRecord } from "./okf-authored-values.js";
-import { readBundleOkfVersion, relationshipSourceForEdition } from "./engine.js";
+import { readBundleOkfVersion, relationshipSource } from "./engine.js";
 import { resolveContentType } from "./content-type.js";
 import {
   assertSafeBlobKey,
@@ -366,7 +366,7 @@ export class FilesystemBackend implements StorageBackend {
     const cache = this.#port.relationshipCache?.(this.#root, key);
     if (!cache) return undefined;
     const cached = cachedRelationshipSources(await cache.read(), edition) ?? new Map();
-    const deriveSource = await relationshipSourceForEdition(edition);
+    const deriveSource = (doc: OkfDocument) => relationshipSource(doc, edition);
     const read = (id: ConceptId, pass?: ObservationPass) =>
       this.#observeRelationshipSource(id, edition, deriveSource, cached.get(id), pass);
     const backend = { read, readMany: (batch: ConceptId[]) => this.#readBatch(batch, read) };

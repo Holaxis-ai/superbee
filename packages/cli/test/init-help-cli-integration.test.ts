@@ -126,6 +126,7 @@ test("built CLI: init accepts its supported authoring version and rejects false 
       ["default", [], "0.2"],
       ["explicit-v01", ["--okf-version", "0.1"], "0.1"],
       ["explicit-v02", ["--okf-version", "0.2"], "0.2"],
+      ["explicit-v03", ["--okf-version", "0.3"], "0.3"],
     ] as const) {
       const target = path.join(sandbox, name);
       const result = run(["init", "--dir", target, "--recipe", "none", ...versionArgs, "--json"], {
@@ -150,7 +151,7 @@ test("built CLI: init accepts its supported authoring version and rejects false 
       );
       assert.equal(result.status, 2, result.stdout + result.stderr);
       assert.match(result.stdout, /code: USAGE/);
-      assert.match(result.stdout, /author 0\.1 and 0\.2/);
+      assert.match(result.stdout, /author 0\.1 and 0\.2 and 0\.3/);
       assert.match(result.stdout, /read or transported/);
       assert.equal(existsSync(target), false, `unsupported version ${JSON.stringify(requested)} must not create its target`);
     }
