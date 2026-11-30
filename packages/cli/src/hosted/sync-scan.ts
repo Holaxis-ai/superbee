@@ -26,7 +26,8 @@ import path from "node:path";
 import { commitLocal, deleteLocal, UNSETTLED_STATES, type LocalBundle } from "@superbee/browser-local";
 import { DOCUMENT_DELETE_KIND, equalJournalValue } from "@superbee/core/journaled-backend";
 import type { MalformedDocumentCode } from "@superbee/core";
-import { assertSafeConceptId, BodyReplaceError, conceptIdFromPath, foldPath, guardDroppedLinks, CONVENTION_TYPE, InvalidInputError, isConventionId, isReservedFile, MalformedDocumentError, parseLinksFromDoc, parseMarkdown, VersionConflict, type Frontmatter, type JournaledBackend, type OkfDocument, type OkfAuthoringVersion } from "@superbee/core";
+import { assertSafeConceptId, BodyReplaceError, conceptIdFromPath, foldPath, guardDroppedLinks, CONVENTION_TYPE, InvalidInputError, isConventionId, isReservedFile, MalformedDocumentError, parseMarkdown, VersionConflict, type Frontmatter, type JournaledBackend, type OkfDocument, type OkfAuthoringVersion } from "@superbee/core";
+import { parseLinks } from "@superbee/core/engine";
 import { DELETIONS_HELD_REFUSAL_CODE, MAXIMUM_ACCEPTED_DELETIONS, type HostedDefinitionWrites, type HostedRootWrites, FRONTMATTER_KEY_LIMIT, HOSTED_MANAGED_FIELDS, WHOLE_DOCUMENT_BOUNDS, wholeDocumentRequest, WholeDocumentInputError } from "@superbee/core/hosted-transport";
 import { mintRequestId } from "@superbee/core/uncertain-write";
 import type { IntentRecord, NewIntentRecord } from "@superbee/core/journaled-backend";
@@ -1047,7 +1048,7 @@ export async function inboundLinks(store: JournaledBackend, ids: Iterable<string
     let links;
     try {
       const parsed = parseMarkdown(raw, id, { okfVersion });
-      links = parseLinksFromDoc({ id, frontmatter: parsed.frontmatter, body: parsed.body });
+      links = parseLinks({ id, frontmatter: parsed.frontmatter, body: parsed.body }, okfVersion);
     } catch {
       continue;
     }

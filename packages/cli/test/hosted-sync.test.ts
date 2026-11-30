@@ -519,6 +519,7 @@ test("an OKF 0.3 checkout journals edits and deletions with their observed editi
   const host = new FakeHost();
   host.putRoot('---\nokf_version: "0.3"\n---\n');
   const id = "notes/sync-03";
+  host.put("notes/linker", { type: "Note" }, "See [the document][doc].\n\n[doc]: ./sync-03.md\n");
   const h = await harness(host);
   const file = path.join(h.folder, `${id}.md`);
   await writeFile(file, "---\ntype: Note\n---\nSee [source](beta.md).\n");
@@ -541,7 +542,9 @@ test("an OKF 0.3 checkout journals edits and deletions with their observed editi
   host.hook = undefined;
   host.writes.length = 0;
   await unlink(file);
-  assert.equal(rowFor(await runSync(h), id)?.reason, "deleted");
+  const receipt = await runSync(h);
+  assert.equal(rowFor(receipt, id)?.reason, "deleted");
+  assert.deepEqual((receipt.deletions as { still_linked_from?: string[] }[])[0]?.still_linked_from, ["notes/linker"]);
   const [deletion] = writeRoutes(h);
   assert.equal(deletion?.route, "delete");
   assert.deepEqual(deletion.body, { bundleId: BUNDLE, documentId: id, expectedVersion: edited, expectedOkfVersion: "0.3" });

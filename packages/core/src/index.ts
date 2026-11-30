@@ -47,6 +47,8 @@ export type {
   DeleteOptions,
 } from "./types.js";
 
+export type { OkfAuthoringVersion } from "./okf-authoring.js";
+
 // ── Contract functions ────────────────────────────────────────────────────────
 export {
   initBundle,

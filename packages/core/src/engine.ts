@@ -139,8 +139,9 @@ export async function deleteDoc(
   if (isReservedFile(rel)) {
     throw new InvalidInputError(`'${id}' is a reserved file (${rel}); reserved files cannot be deleted.`);
   }
-  assertOkfMutationVersion((await readBundleOkfVersion(backend)) ?? "0.1", "delete", options?.expectedVersion);
-  return backend.delete(id, options);
+  const deletion = options === undefined ? undefined : { ...options };
+  assertOkfMutationVersion((await readBundleOkfVersion(backend)) ?? "0.1", "delete", deletion?.expectedVersion);
+  return backend.delete(id, deletion);
 }
 
 async function scanMatching(
