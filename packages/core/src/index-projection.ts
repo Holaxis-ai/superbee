@@ -198,13 +198,12 @@ export function planIndexProjection(displayName: string, heads: readonly HeadRes
 
 interface Ownership {
   owned: boolean;
-  body: string;
-  okfVersion?: string;
+  rootPrefix?: string;
   reason?: PreparedIndexTarget["reason"];
 }
 
 function markerOwnership(body: string): Pick<Ownership, "owned" | "reason"> {
-  const lines = body.split("\n");
+  const lines = body.split(/\r?\n/);
   const exact = lines.filter((line) => line === GENERATED_INDEX_MARKER).length;
   const markerLike = lines.filter((line) =>
     /^\s*<!--\s*agentstate-lite:generated-index(?::[^>]*)?\s*-->\s*$/.test(line),
@@ -219,33 +218,34 @@ function inspectExisting(dir: string, content: string): Ownership {
   if (dir === "") {
     try {
       const { frontmatter, body } = parseMarkdown(content, "index.md");
-      const keys = Object.keys(frontmatter);
-      if (keys.length !== 1 || keys[0] !== "okf_version" || typeof frontmatter.okf_version !== "string") {
-        return { owned: false, body, reason: "malformed-root" };
+      if (Object.hasOwn(frontmatter, "okf_version") && typeof frontmatter.okf_version !== "string") {
+        return { owned: false, reason: "malformed-root" };
       }
-      return {
-        ...markerOwnership(body),
-        body,
-        okfVersion: frontmatter.okf_version,
-      };
+      // The parsed body is an exact suffix, so the prefix retains the original YAML and BOM.
+      const rootPrefix = content.slice(0, content.length - body.length);
+      return { ...markerOwnership(body), rootPrefix };
     } catch {
-      return { owned: false, body: content, reason: "malformed-root" };
+      return { owned: false, reason: "malformed-root" };
     }
   }
 
   try {
     const { frontmatter, body } = parseMarkdown(content, `${dir}/index.md`);
     if (Object.keys(frontmatter).length > 0) {
-      return { owned: false, body, reason: "nested-frontmatter" };
+      return { owned: false, reason: "nested-frontmatter" };
     }
-    return { ...markerOwnership(body), body };
+    return markerOwnership(body);
   } catch {
-    return { owned: false, body: content, reason: "nested-frontmatter" };
+    return { owned: false, reason: "nested-frontmatter" };
   }
 }
 
-function desiredContent(dir: string, body: string, okfVersion?: string): string {
-  return dir === "" ? stringifyWithData({ okf_version: okfVersion ?? "0.1" }, body) : body;
+function desiredContent(dir: string, body: string, rootPrefix?: string): string {
+  if (dir !== "") return body;
+  if (rootPrefix === undefined) return stringifyWithData({ okf_version: "0.1" }, body);
+  // A closing fence at EOF needs a line break before the new body.
+  const separator = rootPrefix.endsWith("---") ? "\n" : "";
+  return rootPrefix + separator + body;
 }
 
 /**
@@ -273,7 +273,7 @@ export async function prepareIndexProjection(
     }
 
     const ownership = inspectExisting(planned.dir, current.content);
-    const content = desiredContent(planned.dir, planned.body, ownership.okfVersion);
+    const content = desiredContent(planned.dir, planned.body, ownership.rootPrefix);
     if (ownership.owned) {
       targets.push({
         dir: planned.dir,

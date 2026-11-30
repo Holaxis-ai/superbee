@@ -206,12 +206,52 @@ test("ordinary generated metadata may mention the marker token without revoking 
   assert.deepEqual(second.targets.map((target) => target.disposition), ["unchanged"]);
 });
 
+test("root regeneration changes only the body of versioned and unversioned indexes", async () => {
+  const fixtures = [
+    { prefix: "\uFEFF---\r\n# owner comment\r\nokf_version: '0.3'\r\ncustom: { sync: false }\r\n---\r\n", newline: "\r\n" },
+    { prefix: "---\ncustom: true\n---\n", newline: "\n" },
+    { prefix: "", newline: "\n" },
+  ];
+  const plan = planIndexProjection("Atlas", [head("entry", "Note")]);
+
+  for (const { prefix, newline } of fixtures) {
+    const backend = new MemoryBackend();
+    const bundle: Bundle = { root: "mem://metadata", backend };
+    const original = prefix + GENERATED_INDEX_MARKER + newline + "# Old title" + newline;
+    await backend.writeReserved("", "index.md", original);
+
+    const prepared = await prepareIndexProjection(bundle, plan);
+    assert.equal(prepared.ready, true);
+    assert.equal(prepared.targets[0]?.disposition, "generated");
+    const expected = prefix + byDir(plan, "");
+    assert.equal(prepared.targets[0]?.content, expected);
+    assert.equal((await backend.readReserved("", "index.md"))?.content, original);
+
+    await applyIndexProjection(bundle, prepared);
+    assert.equal((await backend.readReserved("", "index.md"))?.content, expected);
+    assert.equal((await prepareIndexProjection(bundle, plan)).targets[0]?.disposition, "unchanged");
+  }
+});
+
+test("forced adoption can append a body to valid root metadata ending at EOF", async () => {
+  const backend = new MemoryBackend();
+  const bundle: Bundle = { root: "mem://metadata-only", backend };
+  const prefix = "---\nokf_version: '0.2' # bundle edition\ncustom: true\n---";
+  await backend.writeReserved("", "index.md", prefix);
+  const plan = planIndexProjection("Atlas", []);
+
+  const prepared = await prepareIndexProjection(bundle, plan, { force: true });
+  assert.equal(prepared.ready, true);
+  assert.equal(prepared.targets[0]?.disposition, "adopted");
+  await applyIndexProjection(bundle, prepared);
+  assert.equal((await backend.readReserved("", "index.md"))?.content, prefix + "\n" + byDir(plan, ""));
+});
+
 test("invalid root metadata and malformed nested YAML are refused unless explicitly adopted", async () => {
   const plan = recursivePlan();
   const invalidRoots = [
-    byDir(plan, ""),
     stringifyWithData({ okf_version: 7 }, byDir(plan, "")),
-    stringifyWithData({ okf_version: "0.8", extra: true }, byDir(plan, "")),
+    "---\nbroken: [\n---\n",
   ];
 
   for (const rootContent of invalidRoots) {
