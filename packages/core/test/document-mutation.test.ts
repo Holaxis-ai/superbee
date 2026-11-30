@@ -701,6 +701,23 @@ test("mutation edition is authoritative from the bundle root and cannot be overr
   );
 });
 
+test("verification event data cannot select a different edition's append policy", async () => {
+  const bundle = await v02BundleFor(new MemoryBackend());
+  const id = "notes/a";
+  const by = "human:reviewer";
+  const initial = await writeDocVersioned(bundle, {
+    id,
+    frontmatter: { type: "Note", verified: [{ by, at: "2026-10-02T00:00:00.000Z" }] },
+    body: "body",
+  });
+  const event = { by, at: "2026-10-02T00:00:00.000000001Z", okfVersion: "0.3" };
+  const result = await mutateDocument({
+    bundle, id, mode: "patch", registry: EMPTY_REGISTRY, strict: false, input: { kind: "verify", event },
+  });
+  assert.equal(result.changed, false);
+  assert.equal(result.version, initial.version);
+});
+
 test("versioned authoring and deletion refuse unknown bundle editions while raw bytes stay readable", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "superbee-unknown-write-"));
   t.after(() => rm(root, { recursive: true, force: true }));

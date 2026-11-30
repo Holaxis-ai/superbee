@@ -207,15 +207,14 @@ export interface AppendVerificationOptions {
   by: string;
   /** An explicit instant. OKF 0.3 also accepts a date at UTC midnight. */
   at: string;
-  /** Compatibility default for callers of the original verification API is 0.2. */
-  okfVersion?: "0.2" | "0.3";
 }
 
+type VerificationAppendResult<F> = F | (Omit<F, "verified"> & { verified: readonly Record<string, unknown>[] });
+
 /**
- * Return frontmatter with one more verification event appended. The result is always a list:
- * an absent key becomes `[event]`, a bare mapping becomes `[existing, event]`, a list grows by one.
- * Every other `verified` shape (a scalar, a list containing a non-event) is refused, because
- * rewriting it would destroy trust history the caller did not ask to change.
+ * Append one verification event to the admitted edition's history. An absent key creates a list,
+ * a bare mapping becomes its first event, and a list grows by one. Invalid history is refused
+ * so existing events remain available for repair.
  *
  * Idempotent: an event that already exists (same `by`, same instant) is already recorded, so the
  * frontmatter is returned as-is and the caller's mutation converges to a no-op — repeating a
@@ -224,8 +223,18 @@ export interface AppendVerificationOptions {
 export function appendVerificationEvent<F extends Readonly<Record<string, unknown>>>(
   frontmatter: F,
   options: AppendVerificationOptions,
-): F & { verified: VerificationEvent[] } {
-  const okfVersion = options.okfVersion ?? "0.2";
+  okfVersion?: "0.2",
+): F & { verified: VerificationEvent[] };
+export function appendVerificationEvent<F extends Readonly<Record<string, unknown>>>(
+  frontmatter: F,
+  options: AppendVerificationOptions,
+  okfVersion: "0.2" | "0.3",
+): VerificationAppendResult<F>;
+export function appendVerificationEvent<F extends Readonly<Record<string, unknown>>>(
+  frontmatter: F,
+  options: AppendVerificationOptions,
+  okfVersion: "0.2" | "0.3" = "0.2",
+): VerificationAppendResult<F> {
   const currentEdition = okfVersion === "0.3";
   if (!isOkfActor(options.by, okfVersion)) {
     throw new OkfActorError(
@@ -245,7 +254,7 @@ export function appendVerificationEvent<F extends Readonly<Record<string, unknow
   }
   const raw = frontmatter.verified;
   let existing: VerificationEvent[];
-  if (raw === undefined || raw === null) {
+  if (raw == null || currentEdition && isAbsentOkfValue(raw)) {
     existing = [];
   } else {
     const entries = Array.isArray(raw) ? raw : [raw];
@@ -264,7 +273,7 @@ export function appendVerificationEvent<F extends Readonly<Record<string, unknow
     const previous = readOkfTimestamp(prior.at);
     return previous !== null && compareExactInstants(previous, instant) === 0;
   });
-  if (alreadyRecorded) return frontmatter as F & { verified: VerificationEvent[] };
+  if (alreadyRecorded) return frontmatter;
   const event: VerificationEvent = { by: options.by, at: options.at };
   return { ...frontmatter, verified: [...existing, event] };
 }

@@ -138,12 +138,15 @@ test("OKF 0.3 verification appends scheme actors and deduplicates exact instants
   const by = "team:produce-qa";
   const nativeDate = new Date("2026-10-02T00:00:00Z");
   const existing = { verified: { by, at: nativeDate, evidence: { ok: true } } };
-  const append = (at: string) => appendVerificationEvent(existing, { by, at, okfVersion: "0.3" });
+  const append = (at: string) => appendVerificationEvent(existing, { by, at }, "0.3");
   assert.equal(append("2026-10-02"), existing);
   assert.equal(append("2026-10-01T20:00:00-04:00"), existing);
   const later = append("2026-10-02T00:00:00.000000001Z");
   assert.deepEqual(later.verified, [existing.verified, { by, at: "2026-10-02T00:00:00.000000001Z" }]);
-  assert.equal(appendVerificationEvent(later, { by, at: "2026-10-01T20:00:00.000000001-04:00", okfVersion: "0.3" }), later);
+  assert.equal(appendVerificationEvent(later, { by, at: "2026-10-01T20:00:00.000000001-04:00" }, "0.3"), later);
+  assert.deepEqual(appendVerificationEvent({ verified: "" }, { by, at: "2026-10-02" }, "0.3"), {
+    verified: [{ by, at: "2026-10-02" }],
+  });
   assert.throws(() => append("2026-10-02T00:00Z"), InvalidInputError);
   assert.throws(() => appendVerificationEvent({}, { by, at: "2026-10-02T00:00:00Z" }), InvalidInputError);
 });
