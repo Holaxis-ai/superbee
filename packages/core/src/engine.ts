@@ -46,10 +46,23 @@ export type { EdgeFilter, Link } from "./types.js";
 
 export type { DocumentInventoryPremise, WriteResult } from "./document-persistence.js";
 
+export interface BundleEditionReadOptions {
+  /** Repair readers can still read documents when a damaged root has no interpretable edition. */
+  allowMalformedRoot?: boolean;
+}
+
 /** Read the bundle-root OKF edition through an explicit backend. */
-export async function readBundleOkfVersion(backend: Pick<StorageBackend, "readReserved">): Promise<string | undefined> {
-  const index = await backend.readReserved("", "index.md");
-  return index ? okfVersionOfRootIndex(index.content) : undefined;
+export async function readBundleOkfVersion(
+  backend: Pick<StorageBackend, "readReserved">,
+  options: BundleEditionReadOptions = {},
+): Promise<string | undefined> {
+  try {
+    const index = await backend.readReserved("", "index.md");
+    return index ? okfVersionOfRootIndex(index.content) : undefined;
+  } catch (error) {
+    if (options.allowMalformedRoot && error instanceof MalformedDocumentError) return undefined;
+    throw error;
+  }
 }
 
 /** Validate, normalize for the backend's bundle edition, and atomically persist a document. */
@@ -64,7 +77,7 @@ export async function writeDocVersioned(
   return persistDocForEdition(backend, doc, type, okfVersion, options);
 }
 
-/** Edition-pinned sibling for mutation policy after it has read the root once. */
+/** Write against an explicit compatibility premise, checked against the authoritative root. */
 export async function writeDocVersionedForEdition(
   backend: StorageBackend,
   doc: OkfDocument,
@@ -73,8 +86,10 @@ export async function writeDocVersionedForEdition(
   inventoryPremise?: DocumentInventoryPremise,
 ): Promise<WriteResult> {
   const type = assertWritableConceptDocument(doc);
-  assertOkfMutationVersion(okfVersion);
-  return persistDocForEdition(backend, doc, type, okfVersion, options, inventoryPremise);
+  const storedEdition = (await readBundleOkfVersion(backend)) ?? "0.1";
+  assertOkfMutationVersion(storedEdition);
+  if (storedEdition !== okfVersion) throw new InvalidInputError("The bundle edition changed. Retry against its current declaration.");
+  return persistDocForEdition(backend, doc, type, storedEdition, options, inventoryPremise);
 }
 
 /** Persist a document while keeping the historical document-only result. */
@@ -243,10 +258,7 @@ async function readRelationshipSources(backend: StorageBackend, options: QueryOp
   if (indexed !== undefined) return indexed;
   const [docs, edition] = await Promise.all([
     query(backend, {}, options),
-    readBundleOkfVersion(backend).catch((error: unknown) => {
-      if (!(error instanceof MalformedDocumentError)) throw error;
-      return undefined;
-    }),
+    readBundleOkfVersion(backend, { allowMalformedRoot: true }),
   ]);
   return resolveRelationshipSources(docs.map(doc => relationshipSource(doc, edition)), edition);
 }

@@ -27,7 +27,7 @@
 import path from "node:path";
 import { assertInventoryGuardBound, bindInventoryGuard, captureInventoryGuardRequest, compareInventoryPremises, guardEdition, inventoryDigest, INVENTORY_GUARD_DOMAIN, InventoryGuardUnsupported, InventoryGuardConflict, type InventoryGuard, type InventoryGuardTarget } from "./inventory-guard.js";
 
-import { MalformedDocumentError, parseMarkdown, stringifyDoc } from "./frontmatter.js";
+import { parseMarkdown, stringifyDoc } from "./frontmatter.js";
 import { isOkfRecord } from "./okf-authored-values.js";
 import { readBundleOkfVersion, relationshipSource } from "./engine.js";
 import { resolveContentType } from "./content-type.js";
@@ -296,14 +296,8 @@ export class FilesystemBackend implements StorageBackend {
     return this.#readWithEdition(id, () => this.#readEdition());
   }
 
-  async #readEdition(): Promise<string | undefined> {
-    try {
-      return await readBundleOkfVersion(this);
-    } catch (error) {
-      // Malformed metadata must not hide otherwise readable documents from repair tools.
-      if (!(error instanceof MalformedDocumentError)) throw error;
-      return undefined;
-    }
+  #readEdition(): Promise<string | undefined> {
+    return readBundleOkfVersion(this, { allowMalformedRoot: true });
   }
 
   async #readWithEdition(

@@ -97,6 +97,15 @@ test("OKF 0.3 link inspection and addition agree on an authored reference link",
   assert.equal((await readDocVersioned(bundle, id)).version, head);
 });
 
+test("link show can inspect an ordinary document when the bundle root needs repair", async (t) => {
+  const { dir, cleanup } = await makeFixtureBundle();
+  t.after(cleanup);
+  await linkAdd(dir, ["concepts/a", "concepts/b", "--text", "Related"]);
+  await writeFile(path.join(dir, "index.md"), "---\nokf_version: [\n---\nBroken bundle metadata.\n");
+  const shown = await linkShow(dir, ["concepts/a"]);
+  assert.deepEqual(shown.outbound, [{ to: "concepts/b", text: "Related", href: "b.md" }]);
+});
+
 /** Match the near-miss hint through the same always-quote producer it uses. */
 function matchesNoLinks(hint: string, filter: string): boolean {
   return hint.includes(`no links matched --text ${renderedQuoted(filter)}`);

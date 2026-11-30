@@ -13,6 +13,7 @@ import {
   prepareDocumentMutationCandidate,
 } from "../src/document-mutation.js";
 import { InvalidInputError } from "../src/errors.js";
+import { writeDocVersionedForEdition } from "../src/engine.js";
 import { MemoryBackend } from "../src/memory-backend.js";
 import { validateAgainstKind } from "../src/kinds.js";
 import { appendVerificationEvent, trustTier } from "../src/verification.js";
@@ -113,7 +114,7 @@ test("OKF 0.3 does not keep old trust after the first substantive edit to an imp
     body: "Original content.",
   };
   const opts = { okfVersion: "0.3" as const, id: existing.id, registry: EMPTY_REGISTRY, strict: false,
-    now: () => "2026-07-16" };
+    now: () => "2026-07-16", seedGenerationClock: false };
   const unchanged = prepareDocumentMutationCandidate(existing, existing, opts);
   assert.equal(unchanged.changed, false);
   assert.equal(trustTier(unchanged.candidate.frontmatter, "0.3"), "human-reviewed");
@@ -152,6 +153,8 @@ test("OKF 0.3 guarded mutation uses the root edition, protects reference links, 
     input: { kind: "assign", assignments: {}, body: "No reference." },
   }), /dropped_links/);
   await assert.rejects(() => writeDocVersioned(opts.bundle, patched.doc), /Unsupported OKF mutation version '0.3'/);
+  await assert.rejects(() => writeDocVersionedForEdition(backend, { ...patched.doc, body: "Blind replacement" },
+    "0.2", { expectedVersion: patched.version }), /Unsupported OKF mutation version '0.3'/);
   await assert.rejects(() => mutateDocument({
     ...opts, mode: "replace-document", expectedVersion: patched.version,
     buildCandidate: () => ({ frontmatter: { type: "Note" }, body: "Replacement" }),

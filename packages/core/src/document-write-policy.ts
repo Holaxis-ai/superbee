@@ -101,7 +101,7 @@ function meaningfulContentChanged(
   return context.okfVersion === "0.3" && before !== after && !sameMarkdownMeaning(context.id, before, after);
 }
 
-export interface V02MutationMetadataOptions {
+interface MutationMetadataOptions {
   existing?: Pick<OkfDocument, "frontmatter" | "body">;
   candidate: { frontmatter: Frontmatter; body: string };
   meaningfulChangeAt: string;
@@ -125,14 +125,14 @@ export interface V02MutationMetadataOptions {
  * `generated` is optional. When present, a create or meaningful content change records the
  * explicit producer or resolved mutation actor; an unattributed engine mutation records `process:superbee`.
  */
-export function applyV02MutationMetadata(opts: V02MutationMetadataOptions): {
+export function applyV02MutationMetadata(opts: MutationMetadataOptions): {
   frontmatter: Frontmatter;
   body: string;
 } {
   return applyDocumentMutationMetadata(opts, { okfVersion: "0.2" });
 }
 
-export function applyDocumentMutationMetadata(opts: V02MutationMetadataOptions, context: GenerationContext): {
+export function applyDocumentMutationMetadata(opts: MutationMetadataOptions, context: GenerationContext): {
   frontmatter: Frontmatter;
   body: string;
 } {
@@ -143,7 +143,7 @@ export function applyDocumentMutationMetadata(opts: V02MutationMetadataOptions, 
   return result;
 }
 
-function applyMetadata(opts: V02MutationMetadataOptions, context: GenerationContext): {
+function applyMetadata(opts: MutationMetadataOptions, context: GenerationContext): {
   frontmatter: Frontmatter;
   body: string;
 } {

@@ -352,7 +352,7 @@ function withGenerationMetadata(
     producer,
     kindRequiresActor: kind?.fields.required.includes("actor") ?? false,
     compareTimestamp,
-    allowGeneratedProvenanceSeed: seedGenerationClock,
+    allowGeneratedProvenanceSeed: seedGenerationClock || (okfVersion === "0.3" && existing !== undefined),
     // Every v0.2 create gets one standard clock unless a usable time already exists (an explicit
     // legacy `timestamp`, a declared `generated.at`) or its kind requires `timestamp` (that one
     // clock is defaulted instead when absent). Present unusable legacy values are preserved.

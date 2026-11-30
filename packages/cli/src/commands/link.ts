@@ -870,7 +870,10 @@ async function linkShow(
   let exists = !impossibleExactId;
   if (!impossibleExactId) {
     try {
-      const [source, okfVersion] = await Promise.all([readDoc(bundle, id), readBundleOkfVersion(bundle)]);
+      const [source, okfVersion] = await Promise.all([
+        readDoc(bundle, id),
+        readBundleOkfVersion(bundle, { allowMalformedRoot: true }),
+      ]);
       // A malformed `okf:` href without `//` would also parse as a local link; it belongs only to
       // the qualified table.
       outbound = parseLinks(bundle, source, okfVersion)
