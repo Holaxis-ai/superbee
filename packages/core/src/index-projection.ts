@@ -12,6 +12,7 @@ import { backendFor } from "./bundle.js";
 import { InvalidInputError } from "./errors.js";
 import { parseMarkdown, stringifyWithData } from "./frontmatter.js";
 import { GENERATED_INDEX_MARKER } from "./index-marker.js";
+import { encodeMarkdownPathSegment } from "./links.js";
 import { assertSafeConceptId, toPosix } from "./paths.js";
 import type { Bundle, HeadResult, Version } from "./types.js";
 
@@ -107,13 +108,6 @@ function escapeLabel(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/\[/g, "\\[").replace(/\]/g, "\\]");
 }
 
-/** URL-encode each path segment while preserving hierarchy and the `.md` suffix. */
-function hrefSegment(value: string): string {
-  return encodeURIComponent(value).replace(/[!'()*]/g, (char) =>
-    `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
-}
-
 function ensureDirectory(map: Map<string, DirectoryProjection>, dir: string): DirectoryProjection {
   const existing = map.get(dir);
   if (existing) return existing;
@@ -168,7 +162,7 @@ export function planIndexProjection(displayName: string, heads: readonly HeadRes
         const type = inlineText(head.frontmatter.type) ?? "Concept";
         const title = inlineText(head.frontmatter.title) ?? fileName;
         const description = inlineText(head.frontmatter.description);
-        const href = `${hrefSegment(fileName)}.md`;
+        const href = `${encodeMarkdownPathSegment(fileName)}.md`;
         const bullet = `* [${escapeLabel(title)}](${href})${description ? ` - ${description}` : ""}`;
         const group = groups.get(type) ?? [];
         group.push(bullet);
@@ -184,7 +178,7 @@ export function planIndexProjection(displayName: string, heads: readonly HeadRes
       if (projection.children.size > 0) {
         const bullets = [...projection.children]
           .sort()
-          .map((child) => `* [${escapeLabel(child)}](${hrefSegment(child)}/index.md)`);
+          .map((child) => `* [${escapeLabel(child)}](${encodeMarkdownPathSegment(child)}/index.md)`);
         sections.push(`# Subdirectories\n\n${bullets.join("\n")}\n`);
       }
 

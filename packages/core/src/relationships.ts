@@ -4,7 +4,7 @@ import type { ConceptId, Link, Version } from "./types.js";
 import { versionOfBytes } from "./versioning.js";
 
 /** Derived index generation. Advance when parsing or grouping changes the stored occurrences. */
-export const RELATIONSHIP_PARSER_VERSION = "links/v2";
+export const RELATIONSHIP_PARSER_VERSION = "links/v3";
 export const MAX_RELATIONSHIP_PAGE_ROWS = 30;
 
 export interface RelationshipPosition {

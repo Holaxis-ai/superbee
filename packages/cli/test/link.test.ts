@@ -205,10 +205,12 @@ test("link add: an ancestor hub target (projects next to projects/) writes a res
   try {
     await writeDoc({ root: dir }, { id: "projects", frontmatter: { type: "Concept", timestamp: OLD_TS }, body: "Hub." });
     await writeDoc({ root: dir }, { id: "projects/a", frontmatter: { type: "Concept", timestamp: OLD_TS }, body: "A." });
+    await writeDoc({ root: dir }, { id: "projects/release plan", frontmatter: { type: "Concept", timestamp: OLD_TS }, body: "Plan." });
     await writeDoc({ root: dir }, { id: "deep/nest/leaf", frontmatter: { type: "Concept", timestamp: OLD_TS }, body: "Leaf." });
 
     const cases: Array<[string, string, string]> = [
       ["projects/a", "projects", "../projects.md"],
+      ["projects/a", "projects/release plan", "release%20plan.md"],
       ["deep/nest/leaf", "deep", "../../deep.md"],
       ["deep/nest/leaf", "deep/nest", "../nest.md"],
     ];
@@ -235,7 +237,7 @@ test("link add: an ancestor hub target (projects next to projects/) writes a res
 test("link add: a target whose emitted link cannot resolve back to it is refused with USAGE, never written", async () => {
   const { dir, cleanup } = await makeFixtureBundle();
   try {
-    for (const target of ["concepts/x#y", "concepts/q?r", "concepts/sp ace", "concepts/a)b", "mailto:z", "#frag"]) {
+    for (const target of ["mailto:z", "#frag"]) {
       await assert.rejects(
         () => link(["add", "concepts/a", target, "--dir", dir, "--json"], { stdout: () => {} }),
         (err: unknown) => {

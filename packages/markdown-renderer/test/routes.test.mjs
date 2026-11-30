@@ -16,6 +16,18 @@ for (const body of bodies) {
   });
 }
 
+test('encoded Markdown targets open the document and links outside the bundle stay inert', () => {
+  const body = 'See [release plan](../docs/release%20plan.md) or [outside](../../outside.md).';
+  const ids = [];
+  const rendered = renderMarkdown(body, { fromId: 'tasks/a', onNavigateDoc() {},
+    hrefForDoc(id) { ids.push(id); return `/bundles/research/docs/${encodeURIComponent(id)}`; } });
+  const doc = new JSDOM(renderToStaticMarkup(rendered.element)).window.document;
+  assert.deepEqual(ids, ['docs/release plan']);
+  assert.deepEqual([...doc.querySelectorAll('a')].map(link => link.getAttribute('href')),
+    ['/bundles/research/docs/docs%2Frelease%20plan']);
+  assert.match(doc.body.textContent, /outside/);
+});
+
 test('default routes are unchanged and inert rendering never invokes host routing', () => {
   const options = { fromId: 'tasks/a', onNavigateDoc() {} };
   const rendered = renderToStaticMarkup(renderMarkdown(bodies[0], options).element);

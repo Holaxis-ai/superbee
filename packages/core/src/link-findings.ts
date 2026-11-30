@@ -17,7 +17,7 @@
  * Pure apart from the caller-supplied target reader, so it stays backend- and browser-neutral.
  */
 import { collectLinkDeclarations, localEdgeQualifiedDeclaration, localEdgeViolation, type LinkTypeDeclaration } from "./link-types.js";
-import { extractMarkdownLinkSpans, isExternalHref, maskMarkdownCode, normalizeSegments, resolveConceptId } from "./links.js";
+import { extractMarkdownLinkSpans, isExternalHref, maskMarkdownCode, resolveConceptId } from "./links.js";
 import { isReservedFile } from "./paths.js";
 import { isQualifiedHref, parseQualifiedKindTarget } from "./qualified-links.js";
 import type { KindRegistry } from "./kinds.js";
@@ -148,23 +148,11 @@ function hrefPath(href: string): string {
 /** Characters a markdown link target cannot carry unescaped, so a suggestion with one would not register either. */
 const UNREGISTRABLE = /[\s()<>[\]]/;
 
-/**
- * The suggestion for `href` from `fromId`: the href and the document it names, or nothing when it
- * would not register. A relative href that climbs above the bundle root is suggested in its
- * root-absolute form, since the resolver only reaches that document by clamping at the root.
- */
+/** Return the suggestion only if it would actually register a document link. */
 function suggestion(fromId: ConceptId, href: string): { suggestedHref: string; suggestedTo: ConceptId } | Record<string, never> {
   if (UNREGISTRABLE.test(href)) return {};
   const suggestedTo = resolveConceptId(fromId, href);
-  if (suggestedTo === null) return {};
-  if (!href.startsWith("/")) {
-    const slash = fromId.lastIndexOf("/");
-    const fromDir = slash >= 0 ? fromId.slice(0, slash) : "";
-    if (normalizeSegments([...fromDir.split("/"), ...hrefPath(href).split("/")])[0] === "..") {
-      return { suggestedHref: `/${suggestedTo}.md`, suggestedTo };
-    }
-  }
-  return { suggestedHref: href, suggestedTo };
+  return suggestedTo === null ? {} : { suggestedHref: href, suggestedTo };
 }
 
 /** True for a relative target written without `/`, `./` or `../`. */

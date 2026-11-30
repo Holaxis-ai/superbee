@@ -165,12 +165,12 @@ test("links: parseLinksFromDoc keeps broken links, drops non-concept links", () 
   const doc: OkfDocument = {
     id: "notes/a",
     frontmatter: { type: "Note" },
-    body: "[live](/notes/b.md) [broken](/notes/ghost.md) [ext](https://x.io)",
+    body: "[live](/notes/b.md) [encoded](./release%20plan.md) [broken](/notes/ghost.md) [outside](../../b.md) [ext](https://x.io)",
   };
   const links = parseLinksFromDoc(doc);
   assert.deepEqual(
     links.map((l) => l.to),
-    ["notes/b", "notes/ghost"],
+    ["notes/b", "notes/release plan", "notes/ghost"],
   );
   assert.equal(links[0]!.from, "notes/a");
 });
@@ -221,6 +221,22 @@ test("links: parseLinksFromDoc drops reserved-target links from the edge set ent
   );
 });
 
+test("links: URI paths resolve once per segment before applying document path rules", () => {
+  for (const [href, target] of [
+    ["/notes/caf%C3%A9%2Emd", "notes/café"],
+    ["./literal%2520name.md", "notes/literal%20name"],
+    ["./agenda%23notes%3F.md?view=doc#heading", "notes/agenda#notes?"],
+    ["./100%.md", "notes/100%"],
+    ["..%2Fother.md", null],
+    ["folder%5Cother.md", null],
+    ["../%2e%2e/outside.md", null],
+    ["/%69ndex.md", null],
+    ["//outside.example/notes/a.md", null],
+  ] as const) {
+    assert.equal(resolveConceptId("notes/a", href), target, href);
+  }
+});
+
 test("links: relativeHref emits bundle-relative form (and passes external URLs through)", () => {
   // Same directory → bare basename.
   assert.equal(relativeHref("concepts/okf-alignment", "concepts/link-graph"), "link-graph.md");
@@ -232,6 +248,10 @@ test("links: relativeHref emits bundle-relative form (and passes external URLs t
   // Accepts an absolute-or-.md target and still emits relative.
   assert.equal(relativeHref("a/b/c", "a/x"), "../x.md");
   assert.equal(relativeHref("a/b/c", "a/x.md"), "../x.md.md");
+  assert.equal(relativeHref("notes/a", "notes/release plan"), "release%20plan.md");
+  const escaped = relativeHref("notes/a", "other/literal%20name");
+  assert.equal(escaped, "../other/literal%2520name.md");
+  assert.equal(resolveConceptId("notes/a", escaped), "other/literal%20name");
   // External URLs are not rewritten.
   assert.equal(relativeHref("a/b", "https://example.com/x"), "https://example.com/x");
   // A relative link round-trips through the resolver back to the full concept id.
@@ -426,11 +446,11 @@ test("pin: concept-id and reserved-dir guard failures are typed InvalidInputErro
 // kills: links.ts:78:31 Regex #2325
 // kills: links.ts:78:31 Regex #2326
 // kills: links.ts:84:27 Regex #2330
-test("pin: isExternalHref anchors at the start and trims; resolveConceptId clamps runaway ../ and strips only the FINAL .md", () => {
+test("pin: isExternalHref anchors at the start and trims; resolver refuses paths outside the bundle and strips only the final .md", () => {
   assert.equal(isExternalHref("dir/https://example.com"), false);
   assert.equal(isExternalHref("   https://example.com/x   "), true);
   assert.equal(isExternalHref("#anchor"), true);
-  assert.equal(resolveConceptId("a/b", "../../../x.md"), "x");
+  assert.equal(resolveConceptId("a/b", "../../../x.md"), null);
   assert.equal(resolveConceptId("a/b", "b../c.md"), "a/b../c");
   assert.equal(resolveConceptId("r", "a.md-plan.md"), "a.md-plan");
 });
