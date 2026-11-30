@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { InvalidInputError } from "../src/errors.js";
+import { VersionConflict } from "../src/versioning.js";
 import { MemoryBackend } from "../src/memory-backend.js";
 import { mutateDocument } from "../src/document-mutation.js";
 import { builtinNames, builtinRecipeFiles, loadBuiltinRecipe } from "../src/builtin-recipes.js";
@@ -101,13 +102,33 @@ test("redraft over hand-authored prose keeps the title and names every prose ove
   assert.equal((await backend.read("conventions/research")).doc.frontmatter.title, "Research findings");
 });
 
-test("shared mutation spec rechecks bundle edition and fresh redraft declaration on a retry", async () => {
+test("redraft previews and applies declarations while keeping unknown nested field metadata", async () => {
+  const { bundle, backend } = await fixture();
+  const id = "conventions/research";
+  const extensions = { "x-research": { enabled: false, sources: ["lab"] } };
+  const originalFields = { ...extensions, terminal: {} };
+  await backend.write(id, {
+    id, frontmatter: { type: "Convention", title: "Research", governs: "Research", fields: originalFields }, body: "",
+  });
+  const plan = await prepareKindDraft(bundle, "Research");
+  const plannedFields = plan.candidateDoc.frontmatter.fields as Record<string, unknown>;
+  assert.deepEqual(plannedFields["x-research"], extensions["x-research"]);
+  assert.equal(Object.hasOwn(plannedFields, "terminal"), false, "an obsolete declaration is removed");
+  assert.ok(plan.candidateKind.fields.required.includes("state"));
+  assert.deepEqual(plan.replacesFields.find(field => field.field === "fields")?.proposed, plannedFields);
+  const applied = await applyKindDraft(bundle, "Research", plan.token);
+  assert.deepEqual(applied.doc.frontmatter.fields, plannedFields);
+  assert.deepEqual((await backend.read(id)).doc.frontmatter.fields, plannedFields);
+});
+
+test("shared mutation spec refuses a changed edition and preserves racing Kind edits", async () => {
   class RacingBackend extends MemoryBackend {
-    race = false;
+    competing?: OkfDocument;
     override async write(id: string, doc: OkfDocument, options: WriteOptions = {}) {
-      if (this.race && id.startsWith("conventions/")) {
-        this.race = false;
-        await super.write(id, { id, frontmatter: { type: "Convention", governs: "Research", fields: { required: ["title"] } }, body: "Concurrent human schema\n" }, options);
+      if (this.competing?.id === id && options.expectedVersion) {
+        const competing = this.competing;
+        this.competing = undefined;
+        await super.write(id, competing, options);
       }
       return super.write(id, doc, options);
     }
@@ -115,13 +136,21 @@ test("shared mutation spec rechecks bundle edition and fresh redraft declaration
   const { bundle, backend } = await fixture(new RacingBackend());
   await dismissKind(bundle, "Research");
   const plan = await prepareKindDraft(bundle, "Research");
+  const { redraftVersion: _version, ...unboundPlan } = plan;
+  assert.throws(() => prepareKindDraftMutation(bundle, unboundPlan, plan.token), InvalidInputError);
   const prepared = prepareKindDraftMutation(bundle, plan, plan.token);
   await backend.writeReserved("", "index.md", "---\nokf_version: '0.1'\n---\n");
   await assert.rejects(() => mutateDocument(prepared.options), refusal("edition-changed"));
   await backend.writeReserved("", "index.md", "---\nokf_version: '0.2'\n---\n");
-  backend.race = true;
-  await assert.rejects(() => applyKindDraft(bundle, "Research", plan.token), refusal("redraft-changed"));
-  assert.equal((await backend.read(plan.candidateDoc.id)).doc.body, "Concurrent human schema\n");
+  const id = plan.candidateDoc.id;
+  const current = (await backend.read(id)).doc;
+  for (const fields of [{ "x-racing-note": { keep: true } }, { required: ["title"] }]) {
+    await backend.write(id, current);
+    const approved = await prepareKindDraft(bundle, "Research");
+    backend.competing = { ...current, frontmatter: { ...current.frontmatter, fields } };
+    await assert.rejects(() => applyKindDraft(bundle, "Research", approved.token), VersionConflict);
+    assert.deepEqual((await backend.read(id)).doc.frontmatter.fields, fields);
+  }
 });
 
 test("catalog drafts preserve shipped schema; dismissal uses the same catalog", async () => {

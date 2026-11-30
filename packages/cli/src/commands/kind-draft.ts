@@ -131,6 +131,9 @@ export async function kindDraftCommand(
     ...authoringMutation(prepared.options, type, values),
     helpOnKindReject: `${inv} kinds`,
     errors: {
+      staleHead: () => new CliError("STALE_HEAD", `'${plan.candidateDoc.id}' changed during redraft. Inspect a fresh plan before applying.`, {
+        help: `${inv} kind draft ${commandQuoted(plan.type)}${suffix}`,
+      }),
       // No governance claim without evidence (review F2): create-only sees only the conflict,
       // and the occupying doc may be a convention governing a DIFFERENT type (slug collision)
       // rather than a concurrently created Kind for this one.

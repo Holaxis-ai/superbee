@@ -632,6 +632,17 @@ const VALID_FIELDS_KEYS = new Set([
   "types",
 ]);
 
+/** Replace the declarations understood by Core while retaining extension values. */
+export function replaceConventionFieldDeclarations(current: unknown, draft: unknown): Record<string, unknown> {
+  const extensions = isPlainObject(current)
+    ? Object.entries(current).filter(([key]) => !VALID_FIELDS_KEYS.has(key))
+    : [];
+  return Object.fromEntries([
+    ...extensions,
+    ...(isPlainObject(draft) ? Object.entries(draft) : []),
+  ]);
+}
+
 /**
  * Top-level convention-doc keys that are near-misses for the ONE correct enum-constraint shape
  * (`fields.values.<field>: [...]`) — the exact wrong shapes agents commonly reach for

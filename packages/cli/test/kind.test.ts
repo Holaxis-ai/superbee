@@ -627,7 +627,7 @@ test("kind field add --values: a DIFFERENT enum split that happens to join-colli
   }
 });
 
-test("kind redraft refuses a concurrent declaration-bearing replacement on its fresh retry", async () => {
+test("kind redraft refuses a concurrent declaration-bearing replacement", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "aslite-kind-redraft-race-"));
   const bundle: Bundle = { root: dir };
   let restore = (): void => {};
@@ -645,7 +645,7 @@ test("kind redraft refuses a concurrent declaration-bearing replacement on its f
       }
       return originalWrite(id, next, options);
     });
-    await assert.rejects(() => runKind(["draft", "Plan", "--apply", proposal.plan_token as string, "--dir", dir]), /no longer a declaration-free/);
+    await assert.rejects(() => runKind(["draft", "Plan", "--apply", proposal.plan_token as string, "--dir", dir]), /changed during redraft/);
     assert.equal(injected, true);
     const current = await readDoc(bundle, "conventions/plan");
     assert.deepEqual(current.frontmatter.fields, { required: ["title"] });
