@@ -6,12 +6,17 @@
 // Everything the host says is data: titles and descriptions are stripped of control and format
 // characters (core's `decodeOperationListing`), the JSON Schemas are never compiled (only their
 // property names are shown), and a result is printed as data, never used as a path, URL or command.
-// A local or Git bundle has no host operations and none is reimplemented here.
+//
+// A local or Git bundle answers the operations `@superbee/operations` packages, run here over ports
+// built from Core over the folder (`local-operations.ts`), and prints each answer's envelope as the
+// operation gives it.
 import { homedir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
 import { escapeHostJson, stripHostData } from "@superbee/core";
+import { jsonSchema } from "@superbee/operations";
+import { localOperations, type LocalOperation } from "@superbee/operations/local";
 import { HOSTED_READ_BOUNDS, isOperationId, namesOtherBundle, type HostedOperation, type HostedOperationRefusal, type JsonObject } from "@superbee/core/hosted-transport";
 
 import { parseLeafOrUsage } from "../args.js";
@@ -27,8 +32,10 @@ import type { CheckoutBinding } from "../hosted/binding.js";
 import type { HostedAccountDeps } from "../hosted/account.js";
 import { openCheckoutConnection, type CheckoutConnection } from "../hosted/checkout-connection.js";
 import { FOLDER_ANSWERED_OPERATIONS } from "../hosted/folder-answered.js";
+import { cliOperationContext, localBundlePorts } from "../local-operations.js";
+import { openReadBundle } from "../read-bundle.js";
 
-export const OP_USAGE = `superbee op — list and run the reads a hosted checkout's host offers by id
+export const OP_USAGE = `superbee op — list and run operations by id: a hosted checkout's host reads, or the packaged reads on a local or Git bundle
 
 Usage:
   superbee op list --local [--dir <path>] [--json]
@@ -81,8 +88,10 @@ Existing stored bindings without a flag/channel retain --version/stdout in new r
 earlier bindings and receipts are unchanged. These profiles are not qualified private-pilot
 limits or CPU/RAM/disk isolation.
 
-Without --local, a local or Git bundle has no host operations: op list answers none, and op run is refused
-(NOT_IMPLEMENTED) naming the typed verbs.
+Without --local, a local or Git bundle runs the packaged reads on its own files: op list names
+them with their inputs, and op run prints the operation's answer as it gives it:
+{ok: true, operationId, data} or {ok: false, operationId, error: {code, message, retryable}}.
+A refusal exits non-zero: invalid_input and result_too_large 2, document_not_found 6, others 1.
 
 Options:
   --input <json>        The operation's input: one JSON object, at most 64 KiB
@@ -124,17 +133,29 @@ export async function op(argv: string[], deps: Partial<OpDeps> = {}): Promise<vo
   throw new CliError("USAGE", `unknown op subcommand: ${sub} (expected list|run)`, { help: `${cliInvocation()} op --help` });
 }
 
-type Where = { readonly home: Exclude<BundleHome, "hosted"> } | { readonly home: "hosted"; readonly binding: CheckoutBinding };
+type Where =
+  | { readonly home: Exclude<BundleHome, "hosted">; readonly root: string }
+  | { readonly home: "hosted"; readonly binding: CheckoutBinding };
 
 /** The folder's home, from the one derivation every command reports (no request). */
 async function homeOf(dir: string | undefined, deps: Partial<OpDeps>): Promise<Where> {
   const target = await resolveLocalBundleTarget(dir, deps.cwd ?? process.cwd());
   const facts = await bundleHomeAt(target.canonicalRoot, { home: deps.hosted?.auth?.home ?? homedir() });
-  return facts.home === "hosted" ? { home: "hosted", binding: facts.binding } : { home: facts.home };
+  return facts.home === "hosted" ? { home: "hosted", binding: facts.binding } : { home: facts.home, root: target.canonicalRoot };
 }
 
-function noHostOperations(home: string): string {
-  return `no host operations for a ${home} bundle; use the typed verbs (${TYPED_VERBS}, ...)`;
+/** The input property names an operation's schema names, required first. */
+function localInputsOf(operation: LocalOperation): { required: string[]; optional: string[] } {
+  const schema = jsonSchema(operation.contract.input) as { properties?: Record<string, unknown>; required?: string[] };
+  const names = Object.keys(schema.properties ?? {});
+  const required = new Set(schema.required ?? []);
+  return { required: names.filter((name) => required.has(name)), optional: names.filter((name) => !required.has(name)) };
+}
+
+/** The exit a refusal takes: the caller's input, a missing document, or anything else. */
+function refusalCode(code: string): "USAGE" | "NOT_FOUND" | "RUNTIME" {
+  if (code === "invalid_input" || code === "result_too_large") return "USAGE";
+  return code === "document_not_found" ? "NOT_FOUND" : "RUNTIME";
 }
 
 /** Added to the host's "does not offer operations by id yet". */
@@ -200,7 +221,23 @@ async function opList(argv: string[], deps: Partial<OpDeps> & Pick<OpDeps, "stdo
   const mode = resolveMode(values);
   const where = await homeOf(values.dir, deps);
   if (where.home !== "hosted") {
-    deps.stdout(render({ home: where.home, operations: [], notes: [noHostOperations(where.home)] }, mode));
+    deps.stdout(
+      render(
+        {
+          home: where.home,
+          operations: localOperations.map((operation) => ({
+            id: operation.contract.id,
+            inputs: localInputsOf(operation),
+            read_only: operation.contract.writes !== true,
+          })),
+          help: [
+            `typed verbs come first (${TYPED_VERBS}); op run is for a read that has no verb yet`,
+            `${cliInvocation()} op run <id> --input '<json object>' --dir ${commandToken(where.root)}`,
+          ],
+        },
+        mode,
+      ),
+    );
     return;
   }
   const { binding } = where;
@@ -326,12 +363,7 @@ async function opRun(argv: string[], deps: Partial<OpDeps> & Pick<OpDeps, "stdou
   const input = await readInput(values, deps);
   const mode: OutputMode = resolveMode(values);
   const where = await homeOf(values.dir, deps);
-  if (where.home !== "hosted") {
-    throw new CliError("NOT_IMPLEMENTED", `${operationId} is offered by hosted bundles only; this is a ${where.home} bundle`, {
-      details: { home: where.home, operation: operationId },
-      help: `${noHostOperations(where.home)}`,
-    });
-  }
+  if (where.home !== "hosted") return runLocal(operationId, input, where, mode, deps);
   const { binding } = where;
   const typed = FOLDER_ANSWERED_OPERATIONS[operationId];
   if (typed !== undefined) {
@@ -369,4 +401,28 @@ async function opRun(argv: string[], deps: Partial<OpDeps> & Pick<OpDeps, "stdou
     throw await refusalError(answer.refusal, connection, binding, operationId);
   }
   deps.stdout(renderHostRecord({ home: "hosted", host: binding.origin, bundle: binding.bundle_id, operation: operationId, result: answer.data }, "result", mode));
+}
+
+/** Runs a packaged operation on a local or Git bundle's own files and prints its answer as given. */
+async function runLocal(
+  operationId: string,
+  input: JsonObject,
+  where: Extract<Where, { root: string }>,
+  mode: OutputMode,
+  deps: Partial<OpDeps> & Pick<OpDeps, "stdout">,
+): Promise<void> {
+  const operation = localOperations.find((candidate) => candidate.contract.id === operationId);
+  if (operation === undefined) {
+    throw new CliError("NOT_IMPLEMENTED", `${operationId} is not an operation this CLI runs on a ${where.home} bundle`, {
+      details: { home: where.home, operation: operationId },
+      help: `${cliInvocation()} op list --dir ${commandToken(where.root)} names the ones it runs`,
+    });
+  }
+  const bundle = await openReadBundle(where.root, commandLiteral("op run <operationId> --dir <standalone-board>"));
+  // No signal handler: Ctrl-C ends the process at once, which a read can always afford.
+  const answer = await operation.answer(input, localBundlePorts(bundle), cliOperationContext());
+  deps.stdout(render(answer, mode));
+  if (!answer.ok) {
+    throw new CliError(refusalCode(answer.error.code), answer.error.message, { details: { ...answer }, handled: true });
+  }
 }

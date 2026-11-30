@@ -754,9 +754,9 @@ const CROSSING_ROWS: readonly CrossingRow[] = [
     leaf: "opRun",
     surface: "--dir",
     argv: (t) => ["op", "run", "documents.history.v1", "--dir", t, "--json"],
-    // A local bundle has no host operations: op run is NOT_IMPLEMENTED there (exit 2), so the
-    // benign run cannot exit 0; hosted-op.test.ts runs it in a checkout.
-    controlSkip: "a local bundle answers op run NOT_IMPLEMENTED (exit 2); hosted-op.test.ts covers the checkout run",
+    // With no input, documents.history.v1 refuses invalid_input (exit 2), so the benign run cannot
+    // exit 0; op-local-bundle.test.ts runs it with input on a local bundle.
+    controlSkip: "op run with no input refuses invalid_input (exit 2); op-local-bundle.test.ts covers a local run",
   },
   ...(
     [
@@ -955,7 +955,7 @@ const CROSSING_ROWS: readonly CrossingRow[] = [
     leaf: "opRun",
     surface: "--input-file",
     argv: (t) => ["op", "run", "documents.history.v1", "--input-file", t, "--dir", ".superbee", "--json"],
-    controlSkip: "a local bundle answers op run NOT_IMPLEMENTED (exit 2) after reading the input; hosted-op.test.ts reads an ordinary --input-file in a checkout",
+    controlSkip: "the benign file is not an operation input, so op run refuses invalid_input (exit 2) after reading it; op-local-bundle.test.ts reads an ordinary --input-file",
   },
 
   // ── Egress: the target is WRITTEN to. ───────────────────────────────────────

@@ -21,6 +21,10 @@
       "types": "./dist/contracts.d.ts",
       "default": "./dist/contracts.js"
     },
+    "./local": {
+      "types": "./dist/local.d.ts",
+      "default": "./dist/local.js"
+    },
     "./json-schema": {
       "types": "./dist/json-schema.d.ts",
       "default": "./dist/json-schema.js"

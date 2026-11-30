@@ -1,7 +1,8 @@
 // `superbee op list` and `superbee op run` in a hosted checkout: the host's reads by id over
 // `/sync/v1/operations` and `/sync/v1/run`, reached with no code per operation, against the stateful
 // fake of the hosted sync routes (whose operations answers are held to the host's golden exchanges
-// by `hosted-fake-contract.test.ts`). A local or Git bundle has no host operations.
+// by `hosted-fake-contract.test.ts`). A local or Git bundle runs the packaged reads on its own
+// files with no request (`op-local-bundle.test.ts`).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -470,7 +471,7 @@ async function inFolder(dir: string, home: string, argv: string[]): Promise<stri
   return out.join("");
 }
 
-test("a local and a Git bundle: op list answers no operations with a note and no request; op run is NOT_IMPLEMENTED naming the home", async () => {
+test("a local and a Git bundle: op list names the packaged reads and op run answers on the folder, with no request", async () => {
   const local = await localBundle();
   const git = await localBundle();
   const gitEnv = { ...process.env, GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "t@example.invalid" };
@@ -478,12 +479,12 @@ test("a local and a Git bundle: op list answers no operations with a note and no
   execFileSync("git", ["add", "-A"], { cwd: git.root, env: gitEnv });
   execFileSync("git", ["commit", "-q", "-m", "bundle"], { cwd: git.root, env: gitEnv });
   for (const [where, home] of [[local, "local"], [git, "git"]] as const) {
-    const record = JSON.parse(await inFolder(where.bundle, where.home, ["list", "--json"])) as Record<string, unknown>;
-    assert.deepEqual(record, { home, operations: [], notes: [`no host operations for a ${home} bundle; use the typed verbs (doc read, doc history, list, query, status, ...)`] });
+    const record = JSON.parse(await inFolder(where.bundle, where.home, ["list", "--json"])) as { home: string; operations: Array<{ id: string }> };
+    assert.equal(record.home, home);
+    assert.ok(record.operations.some((operation) => operation.id === "documents.history.v1"));
     const error = await rejects(() => inFolder(where.bundle, where.home, ["run", "documents.history.v1", "--input", '{"documentId":"notes/a"}']));
-    assert.equal(error.code, "NOT_IMPLEMENTED");
-    assert.equal(error.details?.home, home);
-    assert.match(error.help ?? "", /typed verbs \(doc read, doc history/);
+    assert.equal(error.code, "NOT_FOUND");
+    assert.equal((error.details as { error?: { code?: string } } | undefined)?.error?.code, "document_not_found");
   }
 });
 
