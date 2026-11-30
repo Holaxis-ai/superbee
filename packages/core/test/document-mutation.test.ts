@@ -154,10 +154,17 @@ test("OKF 0.3 guarded mutation uses the root edition, protects reference links, 
   const formatting = "See [source][r] for details.\n\n[r]: ./ref.md\n";
   const patched = await mutateDocument({
     ...opts, mode: "patch", expectedVersion: reviewed.version, now: () => "2026-07-17",
+    preserveLinkText: true,
     input: { kind: "assign", assignments: {}, body: formatting },
   });
   assert.notEqual(patched.version, reviewed.version);
   assert.equal(trustTier(patched.doc.frontmatter, "0.3"), "human-reviewed");
+  await assert.rejects(() => mutateDocument({
+    ...opts, mode: "patch", expectedVersion: patched.version,
+    preserveLinkText: true,
+    input: { kind: "assign", assignments: {}, body: formatting.replace("[source]", "[different relation]") },
+  }), /dropped_links/);
+  assert.equal((await backend.read(opts.id)).version, patched.version);
   await assert.rejects(() => mutateDocument({
     ...opts, mode: "patch", expectedVersion: reviewed.version,
     input: { kind: "assign", assignments: { title: "Stale" } },

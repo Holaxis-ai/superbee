@@ -186,10 +186,12 @@ function targetKey(l: Link): string {
  */
 type GuardedLink = Link & { standalone?: boolean };
 
+type LinkComparison = "target" | "exact-edge";
+
 /** Exact pairs consume first; target mode then admits retext (a standalone edge only by another
  * standalone link) while preserving occurrence counts. Exact-edge mode is available to authorities that protect
  * relationship text as well. */
-export function computeDroppedLinks(existingLinks: readonly Link[], nextLinks: readonly Link[], mode: "target" | "exact-edge" = "target"): Link[] {
+export function computeDroppedLinks(existingLinks: readonly Link[], nextLinks: readonly Link[], mode: LinkComparison = "target"): Link[] {
   const nextByTarget = new Map<string, Link[]>();
   for (const l of nextLinks) {
     const key = mode === "exact-edge" ? JSON.stringify([l.from, targetKey(l)]) : targetKey(l);
@@ -262,24 +264,36 @@ export function outboundLinks(doc: OkfDocument, okfVersion?: string, markdown?: 
   return links;
 }
 
-export function droppedLinks(_bundle: Bundle, existing: OkfDocument, nextBody: string, okfVersion?: string, markdown?: MarkdownRevision): Link[] {
-  return computeDroppedLinks(outboundLinks(existing, okfVersion, markdown?.before), outboundLinks({ ...existing, body: nextBody }, okfVersion, markdown?.after))
-    .map(({ standalone: _standalone, ...link }: GuardedLink) => link);
+export function droppedLinks(
+  _bundle: Bundle, existing: OkfDocument, nextBody: string, okfVersion?: string,
+  markdown?: MarkdownRevision, comparison?: LinkComparison,
+): Link[] {
+  return computeDroppedLinks(
+    outboundLinks(existing, okfVersion, markdown?.before),
+    outboundLinks({ ...existing, body: nextBody }, okfVersion, markdown?.after),
+    comparison,
+  ).map(({ standalone: _standalone, ...link }: GuardedLink) => link);
 }
 export function guardTruncatedBodyPreview(existing: OkfDocument, nextBody: string, acceptTruncatedBody: boolean): void {
   if (acceptTruncatedBody) return;
   const finding = bodyPreviewFinding(existing, nextBody);
   if (finding) throw new BodyReplaceError(existing.id, finding, BODY_PREVIEW_TRUNCATION_SIGNATURE.test(existing.body));
 }
-export function guardDroppedLinks(bundle: Bundle, existing: OkfDocument, nextBody: string, replaceLinks: boolean, okfVersion?: string, markdown?: MarkdownRevision): void {
+export function guardDroppedLinks(
+  bundle: Bundle, existing: OkfDocument, nextBody: string, replaceLinks: boolean, okfVersion?: string,
+  markdown?: MarkdownRevision, comparison?: LinkComparison,
+): void {
   if (replaceLinks || isSameStoredBody(nextBody, existing.body)) return;
-  const dropped = droppedLinks(bundle, existing, nextBody, okfVersion, markdown);
+  const dropped = droppedLinks(bundle, existing, nextBody, okfVersion, markdown, comparison);
   if (dropped.length) throw new BodyReplaceError(existing.id, { reason: "dropped_links", dropped_links: dropped });
 }
-export function guardBodyReplace(bundle: Bundle, existing: OkfDocument, nextBody: string, posture?: BodyReplacePosture, okfVersion?: string, markdown?: MarkdownRevision): void {
+export function guardBodyReplace(
+  bundle: Bundle, existing: OkfDocument, nextBody: string, posture?: BodyReplacePosture,
+  okfVersion?: string, markdown?: MarkdownRevision, comparison?: LinkComparison,
+): void {
   if (isSameStoredBody(nextBody, existing.body)) return;
   guardTruncatedBodyPreview(existing, nextBody, Boolean(posture?.acceptTruncatedBody));
-  guardDroppedLinks(bundle, existing, nextBody, Boolean(posture?.replaceLinks), okfVersion, markdown);
+  guardDroppedLinks(bundle, existing, nextBody, Boolean(posture?.replaceLinks), okfVersion, markdown, comparison);
 }
 
 /** A scalar patch cannot replace a declared list, even when the stored field is absent. */
