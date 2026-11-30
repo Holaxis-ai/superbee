@@ -15,6 +15,7 @@
  */
 import { InvalidInputError, OkfActorError } from "./errors.js";
 import { isHumanActor, isOkfActor } from "./okf-actor.js";
+import { isAbsentOkfValue } from "./okf-authored-values.js";
 
 /** One verification event. Producer extras beyond `by`/`at` are preserved, never interpreted. */
 export interface VerificationEvent {
@@ -62,9 +63,8 @@ export function trustTier(frontmatter: Readonly<Record<string, unknown>>, okfVer
   let events = verificationEvents(frontmatter);
   if (okfVersion === "0.3") {
     const generated = frontmatter.generated;
-    const absent = generated == null || generated === "" || (Array.isArray(generated) && generated.length === 0);
     const clock = isRecord(generated) ? readOkfTimestamp(generated.at) : null;
-    if (!absent && clock === null) return "unverified";
+    if (clock === null && !isAbsentOkfValue(generated)) return "unverified";
     events = events.filter((event) => {
       const at = readOkfTimestamp(event.at);
       return at !== null && (clock === null || at.ms > clock.ms ||
@@ -124,7 +124,15 @@ const ISO_INSTANT = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2})(?::(\d{2})(?:\.
  * deadlines against a millisecond clock without expiring before a fractional deadline.
  */
 export function parseIsoInstant(raw: string, rounding: "truncate" | "ceil" = "truncate"): number | null {
-  const instant = parseExactInstant(raw, false);
+  return roundedMillis(parseExactInstant(raw, false), rounding);
+}
+
+/** OKF 0.3 accepts a date at UTC midnight or an RFC 3339 instant. */
+export function parseOkfTimestamp(value: unknown, rounding: "truncate" | "ceil" = "truncate"): number | null {
+  return roundedMillis(readOkfTimestamp(value), rounding);
+}
+
+function roundedMillis(instant: ExactInstant | null, rounding: "truncate" | "ceil"): number | null {
   if (instant === null) return null;
   return instant.ms + (rounding === "ceil" && instant.fraction !== "" ? 1 : 0);
 }

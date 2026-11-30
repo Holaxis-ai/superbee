@@ -15,7 +15,7 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listAllHeadsReport } from "../api/client.js";
 import type { SkippedDoc } from "../api/types.js";
-import { fetchKinds } from "../api/pages.js";
+import { fetchKindContext } from "../api/pages.js";
 import { subscribeToChanges, subscribeToResync } from "../pages/pageEvents.js";
 import { navigate } from "../routing.js";
 import { browseGroups, searchRows, type BrowseGroup, type BrowseRow } from "./browse.js";
@@ -28,7 +28,7 @@ export const SEARCH_LIMIT = 40;
 export function DocumentBrowser() {
   const queryClient = useQueryClient();
   const headsQuery = useQuery({ queryKey: ["all-heads"], queryFn: () => listAllHeadsReport({}) });
-  const kindsQuery = useQuery({ queryKey: ["kinds"], queryFn: fetchKinds, refetchInterval: false });
+  const kindsQuery = useQuery({ queryKey: ["kinds"], queryFn: fetchKindContext, refetchInterval: false });
   const [query, setQuery] = useState("");
 
   useEffect(() => {
@@ -44,11 +44,11 @@ export function DocumentBrowser() {
 
   const heads = headsQuery.data?.heads ?? [];
   const skipped = headsQuery.data?.skipped ?? [];
-  const collapsedKinds = new Set((kindsQuery.data ?? []).filter((k) => k.browseCollapsed).map((k) => k.governs));
+  const collapsedKinds = new Set((kindsQuery.data?.kinds ?? []).filter((k) => k.browseCollapsed).map((k) => k.governs));
 
   // Wait for BOTH heads AND kinds: collapsedKinds derives from kinds, and a group's collapsed-start
   // is initial-state-only, so rendering groups before kinds lands would leave a browse_collapsed kind
-  // OPEN until remount in --remote mode. fetchKinds
+  // OPEN until remount in --remote mode. fetchKindContext
   // best-efforts to [] and never rejects, so this can't hang.
   if (headsQuery.isPending || kindsQuery.isPending) return <p className="view-status">Loading documents…</p>;
   if (headsQuery.isError) {

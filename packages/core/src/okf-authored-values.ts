@@ -1,5 +1,11 @@
 /** Structural preservation policy shared by authored standard fields and timestamp diagnostics. */
 export type OkfRecord = Readonly<Record<string, unknown>>;
+
+/** OKF 0.3 treats null and empty scalars/lists as absent when reading optional fields. */
+export function isAbsentOkfValue(value: unknown): boolean {
+  return value == null || value === "" || (Array.isArray(value) && value.length === 0);
+}
+
 export function isOkfRecord(value: unknown): value is OkfRecord {
   if (value === null || typeof value !== "object") return false;
   // Runtime objects such as Date serialize as scalars, not YAML mappings. Only ordinary

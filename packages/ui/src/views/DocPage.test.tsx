@@ -12,7 +12,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { DocPage } from "./DocPage.js";
 import { ApiError, getDoc, listAllHeadsReport } from "../api/client.js";
-import { fetchDocumentOpenCommand, fetchEdges, fetchKinds } from "../api/pages.js";
+import { fetchDocumentOpenCommand, fetchEdges, fetchKindContext } from "../api/pages.js";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -24,7 +24,7 @@ vi.mock("../api/client.js", async (importOriginal) => {
 vi.mock("../api/pages.js", () => ({
   fetchDocumentOpenCommand: vi.fn(async (id: string) => `superbee doc open ${id}`),
   fetchEdges: vi.fn(async () => []),
-  fetchKinds: vi.fn(async () => []),
+  fetchKindContext: vi.fn(async () => ({ okfVersion: "0.2", kinds: [] })),
   invalidateKinds: vi.fn(),
 }));
 
@@ -48,6 +48,8 @@ const TASK_KIND = {
     required: ["title", "status"],
     optional: ["priority", "assignee", "superbee_updated_by", "updated_by"],
     values: {},
+    terminal: {},
+    descriptions: {},
   },
   linkTypes: {},
 };
@@ -60,8 +62,8 @@ describe("DocPage", () => {
     vi.mocked(getDoc).mockReset();
     vi.mocked(fetchEdges).mockReset();
     vi.mocked(fetchEdges).mockResolvedValue([]);
-    vi.mocked(fetchKinds).mockReset();
-    vi.mocked(fetchKinds).mockResolvedValue([]);
+    vi.mocked(fetchKindContext).mockReset();
+    vi.mocked(fetchKindContext).mockResolvedValue({ okfVersion: "0.2", kinds: [] });
     vi.mocked(fetchDocumentOpenCommand).mockReset();
     vi.mocked(fetchDocumentOpenCommand).mockImplementation(async (id) => `superbee doc open ${id}`);
     vi.mocked(listAllHeadsReport).mockReset();
@@ -146,7 +148,7 @@ describe("DocPage", () => {
       },
       version: "v1",
     });
-    vi.mocked(fetchKinds).mockResolvedValue([TASK_KIND] as never);
+    vi.mocked(fetchKindContext).mockResolvedValue({ okfVersion: "0.2", kinds: [TASK_KIND] });
     vi.mocked(fetchEdges).mockResolvedValue([{ from: "plans/doc-reader-build", to: "tasks/alpha", text: "implements" }]);
 
     await render("tasks/alpha");
@@ -189,6 +191,26 @@ describe("DocPage", () => {
       document.body.appendChild(container);
       root = createRoot(container);
     }
+  });
+  it("uses the bundle edition when the latest meaningful change predates only the machine review", async () => {
+    vi.mocked(fetchKindContext).mockResolvedValue({ okfVersion: "0.3", kinds: [] });
+    vi.mocked(getDoc).mockResolvedValue({
+      doc: {
+        id: "notes/t",
+        frontmatter: {
+          type: "Note",
+          generated: { at: "2026-07-01" },
+          verified: [
+            { by: "human:reviewer", at: "2026-06-30T23:59:59Z" },
+            { by: "process:nightly", at: "2026-07-01" },
+          ],
+        },
+        body: "Body.",
+      },
+      version: "v1",
+    });
+    await render("notes/t");
+    expect(container.querySelector(".doc-trust")?.textContent).toBe("trust: machine-confirmed");
   });
   it("an unknown id renders the honest not-found state with a way home", async () => {
     vi.mocked(getDoc).mockRejectedValue(new ApiError(404, "NOT_FOUND", "no such doc"));

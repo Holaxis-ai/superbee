@@ -623,7 +623,7 @@ async function workspacesSummary(options: UiServerOptions): Promise<WorkspaceSum
  */
 async function kindsResponse(options: UiServerOptions): Promise<Response> {
   let kinds: unknown[] = [];
-  let okfVersion = "0.1";
+  let okfVersion: string | undefined;
   try {
     const [registry, version] = await Promise.all([
       loadKinds(options.bundle),
@@ -675,7 +675,7 @@ async function viewsResponse(options: UiServerOptions): Promise<Response> {
  * data — a page's backlinks panel, say — so a `queryEdges` failure is mapped to a 502 rather than
  * swallowed into a 200 `{edges:[],count:0}`: a real outage must read as an error, not
  * as "this bundle simply has no edges" (the branch's own silent-staleness standard, and the reason
- * `fetchEdges` throws on any non-2xx rather than best-effort-emptying like `fetchKinds`).
+ * `fetchEdges` throws on any non-2xx rather than best-effort-emptying like `fetchKindContext`).
  */
 async function edgesResponse(options: UiServerOptions, url: URL): Promise<Response> {
   const filter: EdgeFilter = {};

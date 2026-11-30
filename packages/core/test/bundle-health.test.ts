@@ -74,9 +74,14 @@ test("bundle health reads OKF 0.3 trust from current verifications in a portable
   const root = fileURLToPath(new URL("./fixtures/okf-v0.3/", import.meta.url));
   const backend = new FilesystemBackend(root);
   const before = await backend.read("concepts/release-policy");
-  const report = await bundleHealth({ root, backend }, { now: NOW });
+  const report = await bundleHealth({ root, backend }, { now: new Date("2026-10-03T00:00:00Z") });
   assert.equal(report.okfVersion, "0.3");
   assert.deepEqual(report.trust, { "human-reviewed": 0, "machine-confirmed": 1, unverified: 0 });
+  assert.deepEqual(report.stale, [{
+    id: "concepts/release-policy",
+    age_ms: 86_400_000,
+    stale_after: "2026-10-03",
+  }]);
   assert.deepEqual(await backend.read("concepts/release-policy"), before);
 });
 

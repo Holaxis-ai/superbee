@@ -324,6 +324,24 @@ test("freshness: v0.2 stale_after expires at the instant, even without a generat
   }
 });
 
+test("freshness: OKF 0.3 uses an explicit deadline, including a date at UTC midnight", () => {
+  const doc: OkfDocument = { id: "x", frontmatter: { type: "T", stale_after: "2026-07-01" }, body: "" };
+  const options = { okfVersion: "0.3", now: new Date("2026-07-01T00:00:00Z") };
+  assert.equal(freshness(doc, options).verdict, "stale");
+  assert.equal(freshness(doc, { ...options, now: new Date("2026-06-30T23:59:59.999Z") }).verdict, "fresh");
+
+  doc.frontmatter.generated = { at: "2026-06-01T12:00:00Z" };
+  doc.frontmatter.stale_after = "2026-07-01T00:00:00.000000001Z";
+  assert.equal(freshness(doc, { ...options, maxAgeMs: 1 }).verdict, "fresh");
+  assert.equal(freshness(doc, { ...options, now: new Date("2026-07-01T00:00:00.001Z") }).verdict, "stale");
+  for (const value of [null, "", []]) {
+    doc.frontmatter.stale_after = value;
+    assert.equal(freshness(doc, options).verdict, "empty");
+  }
+  doc.frontmatter.stale_after = "2026-07-01T00:00:00";
+  assert.match(freshness(doc, options).reason ?? "", /invalid stale_after/);
+});
+
 test("freshness: offset-equivalent stale_after instants are independent of the host timezone", () => {
   const previous = process.env.TZ;
   try {
