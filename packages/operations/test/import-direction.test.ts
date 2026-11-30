@@ -15,9 +15,21 @@ const CORE_ROOT = path.resolve(PACKAGE_ROOT, "../core");
 const coreManifest = JSON.parse(readFileSync(path.join(CORE_ROOT, "package.json"), "utf8")) as {
   exports: Record<string, unknown>;
 };
+/** Core's door-client modules (a door's client of a remote service) are a door's code, not the
+ * engine's: operations never import them. */
+const DOOR_CLIENT_ENTRIES = /^@superbee\/core\/(?:hosted-client|hosted-transport)(?:\/|$)/;
 const CORE_ENTRY_POINTS = new Set(
-  Object.keys(coreManifest.exports).map((entry) => (entry === "." ? "@superbee/core" : `@superbee/core/${entry.slice(2)}`)),
+  Object.keys(coreManifest.exports)
+    .map((entry) => (entry === "." ? "@superbee/core" : `@superbee/core/${entry.slice(2)}`))
+    .filter((entry) => !DOOR_CLIENT_ENTRIES.test(entry)),
 );
+
+test("Core's door-client modules are not among the entry points operations may import", () => {
+  const all = Object.keys(coreManifest.exports).map((entry) => `@superbee/core/${entry.slice(2)}`);
+  const clients = all.filter((entry) => DOOR_CLIENT_ENTRIES.test(entry));
+  assert.ok(clients.length >= 2, `expected Core's door-client entries, found ${clients.join(", ")}`);
+  for (const entry of clients) assert.equal(CORE_ENTRY_POINTS.has(entry), false, entry);
+});
 
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

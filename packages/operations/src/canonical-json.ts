@@ -1,9 +1,10 @@
 /**
- * The one canonical JSON serialization operations measure and hash: keys sorted at every level,
- * `undefined` members dropped, and a bound on nodes and depth so a hostile value cannot run the
- * serializer away. Read identities (`modelVersion`, `readIdentity`) are `versionOfBytes` over
- * this form, so any host that recomputes an identity from the same data, a browser working copy
- * included, must serialize with this function and no other.
+ * The serialization operations measure and hash: keys sorted at every level, `undefined` members
+ * dropped, and a bound on nodes and depth so a hostile value cannot run the serializer away. An
+ * operation's byte bound is measured over this form, and the read identities operations compute
+ * (`modelVersion`, `readIdentity`) are `versionOfBytes` over it, so a host that recomputes one of
+ * those identities must use this function. Core keeps other serializers for its own identities
+ * (search cursors, recipe stamps); they are not interchangeable with this one.
  */
 export class ResultTooLargeError extends Error {
   constructor() {

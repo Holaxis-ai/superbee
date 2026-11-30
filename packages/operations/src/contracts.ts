@@ -3,8 +3,10 @@
  * code. A client that validates or advertises imports this entry; a door that runs imports ".".
  */
 export {
+  OperationRefusal,
   REFUSAL_CODES,
   REFUSAL_MESSAGES,
+  RETRYABLE_BY_DEFAULT,
   RUN_REFUSALS,
   answerSchema,
   defineContract,
@@ -15,8 +17,9 @@ export {
   type OperationAnswer,
   type OperationContext,
   type OperationContract,
-  type OperationPorts,
+  type RefusalAnswer,
   type RefusalCode,
+  type StorePorts,
 } from "./operation.js";
 export { documentIdSchema, frontmatterSchema, versionSchema } from "./document-schemas.js";
 export { documentsReadContract } from "./documents-read-contract.js";
