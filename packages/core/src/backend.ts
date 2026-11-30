@@ -673,6 +673,19 @@ export async function probeFilesystemPath(backend: FilesystemBackend, key: strin
   return (await probeExact(port, root, key)).state;
 }
 
+/**
+ * The content stamp of a document's file, by `lstat`, for derived state kept outside the bundle (the
+ * local search index): equal settled stamps mean equal bytes. `undefined` when the stamp cannot
+ * vouch for the file (absent, a link, an untrusted volume); the caller then reads the document.
+ */
+export function filesystemDocumentStamp(
+  backend: FilesystemBackend,
+  id: ConceptId,
+): Promise<{ value: string; settled: boolean } | undefined> {
+  const { root, port } = publicationContext(backend);
+  return port.pathContentStamp?.(path.join(root, pathFromConceptId(id))) ?? Promise.resolve(undefined);
+}
+
 /** Internal exact-byte authority for the publication adapter; not part of StorageBackend. */
 export async function readRawFilesystemDocument(
   backend: FilesystemBackend,

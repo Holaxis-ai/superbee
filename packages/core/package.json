@@ -255,6 +255,10 @@
       "types": "./dist/search/index.d.ts",
       "default": "./dist/search/index.js"
     },
+    "./search-index": {
+      "types": "./dist/search-index.d.ts",
+      "default": "./dist/search-index.js"
+    },
     "./builtin-recipes": {
       "types": "./dist/builtin-recipes.d.ts",
       "default": "./dist/builtin-recipes.js"

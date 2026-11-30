@@ -99,6 +99,8 @@ test("packed core installs, typechecks, and runs outside the monorepo", async ()
     assert.ok(paths.includes("dist/site-capabilities.d.ts"));
     assert.ok(paths.includes("dist/search/index.js"));
     assert.ok(paths.includes("dist/search/index.d.ts"));
+    assert.ok(paths.includes("dist/search-index.js"));
+    assert.ok(paths.includes("dist/search-index.d.ts"));
     assert.ok(paths.includes("dist/source-engine/index.js"));
     assert.ok(paths.includes("dist/source-engine/index.d.ts"));
     assert.ok(paths.includes("dist/source-profiles/index.js"));
@@ -887,6 +889,7 @@ export async function exerciseSourceEngine(): Promise<[SourceRunReceipt, Conform
     assert.ok(installedManifest.exports["./view-admission"]);
     assert.deepEqual(installedManifest.exports["./artifact-contract"], { types: "./dist/artifact-contract.d.ts", default: "./dist/artifact-contract.js" });
     assert.deepEqual(installedManifest.exports["./search"], { types: "./dist/search/index.d.ts", default: "./dist/search/index.js" });
+    assert.deepEqual(installedManifest.exports["./search-index"], { types: "./dist/search-index.d.ts", default: "./dist/search-index.js" });
     assert.deepEqual(installedManifest.exports["./hosted-client"], { types: "./dist/hosted-client/index.d.ts", default: "./dist/hosted-client/index.js" });
     assert.deepEqual(installedManifest.exports["./hosted-client/node"], { types: "./dist/hosted-client/node.d.ts", default: "./dist/hosted-client/node.js" });
     assert.deepEqual(installedManifest.exports["./recipe-lifecycle"], { types: "./dist/recipe-lifecycle/index.d.ts", default: "./dist/recipe-lifecycle/index.js" });
@@ -917,6 +920,7 @@ export async function exerciseSourceEngine(): Promise<[SourceRunReceipt, Conform
     assert.ok(installedFiles.includes("dist/bundle-health/kind-findings.js"), "the Kind findings rule is packed");
     assert.ok(installedFiles.includes("dist/search/index.js"), "the search subpath is packed");
     assert.ok(installedFiles.includes("dist/search/memory-source.js"), "the in-memory search source is packed");
+    assert.ok(installedFiles.includes("dist/local-search-index.js"), "the local search index is packed");
     assert.ok(workerBundle.outputFiles[0].text.includes("searchDocuments"), "the search subpath bundles for a Worker");
 
     const importPattern = /(?:from\s+|import\s*\()\s*["']([^"']+)["']/g;
