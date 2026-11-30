@@ -476,6 +476,8 @@ interface HostedOperation {
   readonly maximumOutputBytes: number;
   readonly inputJsonSchema: JsonObject;
   readonly resultJsonSchema: JsonObject;
+  /** The schema of `data` in a successful answer, when the host states it. */
+  readonly dataJsonSchema?: JsonObject;
   readonly annotations: Readonly<Record<string, boolean>>;
 }
 type RefusedOperation = {

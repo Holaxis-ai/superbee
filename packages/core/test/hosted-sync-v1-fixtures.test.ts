@@ -555,11 +555,12 @@ test("operations: the data schema is passed on when the host states one, and lef
     { ...older, operationId: "documents.read.v1" },
     { ...good, operationId: "documents.graph.v1", dataJsonSchema: "not an object" },
     { ...good, operationId: "bundles.inspect.v1", dataJsonSchema: nested(33) },
+    { ...good, operationId: "bundles.model.v1", dataJsonSchema: nested(32) },
     good,
   ];
   const { operations, notes } = decodeOperationListing({ operations: rows }, OPERATIONS_ROUTE);
   assert.deepEqual(notes, []);
-  assert.deepEqual(operations.map((operation) => "dataJsonSchema" in operation), [false, false, false, true]);
+  assert.deepEqual(operations.map((operation) => "dataJsonSchema" in operation), [false, false, false, true, true]);
 });
 
 test("refusal 404 bundle_not_found on operations is the capabilities refusal, with the host's status", async () => {
