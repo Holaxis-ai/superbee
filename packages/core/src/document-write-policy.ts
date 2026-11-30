@@ -7,7 +7,7 @@ import { assertAuthoredOkfStandardFields } from "./okf-standard-fields.js";
 import { assertAuthoredOkfTimestamps } from "./okf-timestamps.js";
 import { authoredOkfActorForms, isOkfActor } from "./okf-actor.js";
 import { normalizeDocumentBodyForStorage } from "./frontmatter.js";
-import { sameMarkdownMeaning } from "./markdown-syntax.js";
+import { markdownSource, sameMarkdownMeaning, type MarkdownRevision } from "./markdown-syntax.js";
 import { SUPERBEE_UPDATED_BY_FIELD } from "./mutation-attribution.js";
 import type { ConceptId, Frontmatter, OkfDocument } from "./types.js";
 
@@ -72,7 +72,8 @@ function withoutAutomaticMetadata(
   return copy;
 }
 
-type GenerationContext = { okfVersion: "0.2" } | { okfVersion: "0.3"; id: ConceptId };
+type GenerationContext = { okfVersion: "0.2" }
+  | { okfVersion: "0.3"; id: ConceptId; markdown?: MarkdownRevision };
 
 export function v02MeaningfulContentChanged(
   existing: Pick<OkfDocument, "frontmatter" | "body">,
@@ -98,7 +99,9 @@ function meaningfulContentChanged(
   delete existingFrontmatter.verified;
   delete candidateFrontmatter.verified;
   if (!sameValue(existingFrontmatter, candidateFrontmatter)) return true;
-  return context.okfVersion === "0.3" && before !== after && !sameMarkdownMeaning(context.id, before, after);
+  return context.okfVersion === "0.3" && before !== after && !sameMarkdownMeaning(
+    context.id, context.markdown?.before ?? markdownSource(before), context.markdown?.after ?? markdownSource(after),
+  );
 }
 
 interface MutationMetadataOptions {
@@ -164,7 +167,8 @@ function applyMetadata(opts: MutationMetadataOptions, context: GenerationContext
   // Invalid imported containers are opaque. Prevalidation already refused newly invalid input;
   // preserving or removing an old container must never spread it or manufacture its replacement.
   if ((hasOwn(opts.candidate.frontmatter, "generated") && opaqueGeneration(candidateValue))
-    || (opts.existing && hasOwn(opts.existing.frontmatter, "generated") && opaqueGeneration(existingValue)
+    || (okfVersion === "0.2" && opts.existing
+      && hasOwn(opts.existing.frontmatter, "generated") && opaqueGeneration(existingValue)
       && !hasOwn(opts.candidate.frontmatter, "generated"))) {
     const frontmatter = { ...opts.candidate.frontmatter };
     if (!hasOwn(frontmatter, "verified") && opts.existing && hasOwn(opts.existing.frontmatter, "verified")) {

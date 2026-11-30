@@ -24,6 +24,7 @@ import { assertAuthoredOkfStandardFields } from "./okf-standard-fields.js";
 import { applyDocumentMutationMetadata } from "./document-write-policy.js";
 import { assertFieldPreconditions } from "./document-precondition.js";
 import { normalizeDocumentBodyForStorage } from "./frontmatter.js";
+import { markdownSource, type MarkdownRevision } from "./markdown-syntax.js";
 import { parseTimestamp } from "./freshness.js";
 import { meaningfulChangeTimeValue } from "./meaningful-change-time.js";
 import { persistMutationActor, SUPERBEE_UPDATED_BY_FIELD } from "./mutation-attribution.js";
@@ -337,6 +338,7 @@ function withGenerationMetadata(
   actor: string | undefined,
   compareTimestamp: boolean,
   producer: string | undefined,
+  markdown?: MarkdownRevision,
 ): DocumentMutationCandidate {
   if (okfVersion === "0.1") return candidate;
   const kind = registry.kinds.get(String(candidate.frontmatter.type));
@@ -364,7 +366,7 @@ function withGenerationMetadata(
       && (okfVersion === "0.3" || !(kind?.fields.required.includes("timestamp") ?? false)
         || Object.hasOwn(candidate.frontmatter, "timestamp"))
       && parseTimestamp(clock, okfVersion) === null,
-  }, okfVersion === "0.3" ? { okfVersion, id } : { okfVersion });
+  }, okfVersion === "0.3" ? { okfVersion, id, markdown } : { okfVersion });
 }
 
 /** One stable instant per CAS decision, shared by every clock a bundle Kind explicitly carries. */
@@ -391,17 +393,33 @@ export interface PrepareDocumentMutationOptions {
   seedGenerationClock?: boolean;
 }
 
+interface PreparedMutationCandidate {
+  candidate: DocumentMutationCandidate;
+  changed: boolean;
+  warnings: ValidationWarning[];
+  guidance: KindValueGuidance[];
+}
+
 /** Pure candidate preparation shared by every mutation mode and governed previews. */
 export function prepareDocumentMutationCandidate(
   existing: OkfDocument | undefined,
   rawCandidate: DocumentMutationCandidate,
   opts: PrepareDocumentMutationOptions,
-): { candidate: DocumentMutationCandidate; changed: boolean; warnings: ValidationWarning[]; guidance: KindValueGuidance[] } {
+): PreparedMutationCandidate {
+  return prepareCandidate(existing, rawCandidate, opts);
+}
+
+function prepareCandidate(
+  existing: OkfDocument | undefined,
+  rawCandidate: DocumentMutationCandidate,
+  opts: PrepareDocumentMutationOptions,
+  markdown?: MarkdownRevision,
+): PreparedMutationCandidate {
   const persistActor = resolvePersistActor(opts);
   const mode = opts.mode ?? "patch";
   const decisionNow = onceNow(opts.now ?? (() => new Date().toISOString()));
   const withMetadata = withGenerationMetadata(opts.id, structuredClone(rawCandidate), existing, opts.okfVersion, opts.registry,
-    decisionNow, opts.seedGenerationClock ?? true, opts.actor, opts.compareTimestamp ?? false, opts.producer);
+    decisionNow, opts.seedGenerationClock ?? true, opts.actor, opts.compareTimestamp ?? false, opts.producer, markdown);
   // Legacy patch actor edits are authored content. Overwrite compares its automatically
   // attributed replacement, while patch compares the caller's candidate before attribution.
   const comparison = mode === "overwrite"
@@ -520,8 +538,6 @@ export async function mutateDocument(opts: MutateDocumentOptions): Promise<Docum
         assertOrdinaryPatch(existing.frontmatter, candidate.frontmatter);
       }
     }
-    if (existing) guardBodyReplace(opts.bundle, existing, candidate.body, opts.bodyReplace, okfVersion);
-    await opts.assertCandidate?.(existing === undefined ? undefined : structuredClone(existing), structuredClone(candidate), context);
     return candidate;
   };
   const prepare = async (existing: OkfDocument | undefined, decisionNow: () => string) => {
@@ -541,10 +557,15 @@ export async function mutateDocument(opts: MutateDocumentOptions): Promise<Docum
       }
       assertCanonicalNewDocumentId(opts.id, () => taken);
     }
-    return prepareDocumentMutationCandidate(existing, await build(existing, decisionNow), {
+    const candidate = await build(existing, decisionNow);
+    const markdown = okfVersion === "0.3" && existing && existing.body !== candidate.body
+      ? { before: markdownSource(existing.body), after: markdownSource(candidate.body) } : undefined;
+    if (existing) guardBodyReplace(opts.bundle, existing, candidate.body, opts.bodyReplace, okfVersion, markdown);
+    await opts.assertCandidate?.(existing === undefined ? undefined : structuredClone(existing), structuredClone(candidate), context);
+    return prepareCandidate(existing, candidate, {
       mode: opts.mode, id: opts.id, registry: opts.registry, strict: opts.strict, okfVersion, now: decisionNow,
       actor: opts.actor, producer: opts.producer, persistActor, compareTimestamp, seedGenerationClock: seedClock,
-    });
+    }, markdown);
   };
   const persist = (next: OkfDocument, options: WriteOptions) =>
     persistDocForEdition(backendFor(opts.bundle), next, assertWritableConceptDocument(next), okfVersion, options, opts.inventoryGuard);

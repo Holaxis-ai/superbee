@@ -112,14 +112,33 @@ function rememberDefinition(definitions: Map<string, Definition>, node: Markdown
   if (node.type === "definition" && !definitions.has(node.identifier)) definitions.set(node.identifier, node);
 }
 
-function boundedMarkdown(source: string): Root | null {
-  return source.length <= MAX_MARKDOWN_CHARS ? parseWithinLimits(source) : null;
+export interface MarkdownSource {
+  readonly text: string;
+  parse(): Root | null;
+}
+
+export interface MarkdownRevision {
+  before: MarkdownSource;
+  after: MarkdownSource;
+}
+
+/** Reuse one bounded parse when inspecting links and meaning for a candidate. */
+export function markdownSource(text: string): MarkdownSource {
+  let parsed: Root | null | undefined;
+  return {
+    text,
+    parse: () => {
+      if (parsed === undefined) parsed = text.length <= MAX_MARKDOWN_CHARS ? parseWithinLimits(text) : null;
+      return parsed;
+    },
+  };
 }
 
 /** Read authored inline and reference links, excluding images, code and unused definitions. */
-export function readCommonMarkLinks(source: string): Array<RawLink & { start: number; end: number }> | null {
-  if (!source.includes("[")) return [];
-  const root = boundedMarkdown(source);
+export function readCommonMarkLinks(source: string | MarkdownSource): Array<RawLink & { start: number; end: number }> | null {
+  const markdown = typeof source === "string" ? markdownSource(source) : source;
+  if (!markdown.text.includes("[")) return [];
+  const root = markdown.parse();
   if (!root) return null;
   const definitions = new Map<string, Definition>();
   const links: Array<Link | LinkReference> = [];
@@ -135,7 +154,7 @@ export function readCommonMarkLinks(source: string): Array<RawLink & { start: nu
     if (start === undefined || end === undefined) throw new Error("Markdown link has no source position.");
     const textStart = link.children[0]?.position?.start.offset;
     const textEnd = link.children.at(-1)?.position?.end.offset;
-    return [{ href, start, end, text: textStart === undefined || textEnd === undefined ? "" : source.slice(textStart, textEnd) }];
+    return [{ href, start, end, text: textStart === undefined || textEnd === undefined ? "" : markdown.text.slice(textStart, textEnd) }];
   });
 }
 
@@ -182,9 +201,9 @@ function markdownMeaning(id: ConceptId, root: Root): Generator<readonly [number,
 }
 
 /** A repaired spelling can keep trust only when both bodies have demonstrably equal meaning. */
-export function sameMarkdownMeaning(id: ConceptId, before: string, after: string): boolean {
-  const previous = boundedMarkdown(before);
-  const candidate = boundedMarkdown(after);
+export function sameMarkdownMeaning(id: ConceptId, before: MarkdownSource, after: MarkdownSource): boolean {
+  const previous = before.parse();
+  const candidate = after.parse();
   if (!previous || !candidate) return false;
   const prior = markdownMeaning(id, previous);
   const next = markdownMeaning(id, candidate);

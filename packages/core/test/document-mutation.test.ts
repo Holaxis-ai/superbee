@@ -124,6 +124,20 @@ test("OKF 0.3 does not keep old trust after the first substantive edit to an imp
   assert.equal(trustTier(changed.candidate.frontmatter, "0.3"), "unverified");
 });
 
+test("removing a malformed OKF 0.3 generation record cannot revive verification of the prior content", () => {
+  const verified = { by: "human:reviewer", at: "2026-07-15" };
+  const imported = {
+    id: "notes/a", frontmatter: { type: "Note", generated: "older import", verified }, body: "Original",
+  };
+  assert.equal(trustTier(imported.frontmatter, "0.3"), "unverified");
+  const updated = prepareDocumentMutationCandidate(imported, { frontmatter: { type: "Note", verified }, body: "Revised" }, {
+    okfVersion: "0.3", id: imported.id, registry: EMPTY_REGISTRY, strict: false, now: () => "2026-07-16",
+  });
+  assert.deepEqual(updated.candidate.frontmatter.generated, { by: "process:superbee", at: "2026-07-16" });
+  assert.deepEqual(updated.candidate.frontmatter.verified, verified);
+  assert.equal(trustTier(updated.candidate.frontmatter, "0.3"), "unverified");
+});
+
 test("OKF 0.3 guarded mutation uses the root edition, protects reference links, and checks the observed head", async () => {
   const backend = new MemoryBackend();
   await backend.writeReserved("", "index.md", "---\nokf_version: '0.3'\n---\n");
