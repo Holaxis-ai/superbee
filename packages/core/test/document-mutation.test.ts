@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { FilesystemBackend } from "../src/backend.js";
-import { readDocVersioned, writeDocVersioned } from "../src/bundle.js";
+import { deleteDoc, readDocVersioned, writeDocVersioned } from "../src/bundle.js";
 import {
   DocumentNotFoundError,
   KindConformanceError,
@@ -701,7 +701,7 @@ test("mutation edition is authoritative from the bundle root and cannot be overr
   );
 });
 
-test("versioned authoring refuses unknown bundle editions while raw bytes stay readable", async (t) => {
+test("versioned authoring and deletion refuse unknown bundle editions while raw bytes stay readable", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "superbee-unknown-write-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const bundle = { root };
@@ -713,6 +713,10 @@ test("versioned authoring refuses unknown bundle editions while raw bytes stay r
   const initial = await readDocVersioned(bundle, "notes/a");
   await assert.rejects(
     () => writeDocVersioned(bundle, { ...initial.doc, body: "Changed\n" }, { expectedVersion: initial.version }),
+    /Unsupported OKF mutation version '9[.]9'/,
+  );
+  await assert.rejects(
+    () => deleteDoc(bundle, initial.doc.id, { expectedVersion: initial.version }),
     /Unsupported OKF mutation version '9[.]9'/,
   );
   assert.equal(await readFile(file, "utf8"), source);

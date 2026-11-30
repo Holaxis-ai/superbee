@@ -42,7 +42,7 @@ import {
   type Version,
   type WriteOptions,
 } from "@superbee/core/storage";
-import { queryHeads, writeDocVersionedGuarded, BodyReplaceError, captureBodyReplacePosture } from "@superbee/core/engine";
+import { deleteDoc, queryHeads, writeDocVersionedGuarded, BodyReplaceError, captureBodyReplacePosture } from "@superbee/core/engine";
 import { isRequestIdentity } from "@superbee/core/storage";
 import { assertStorableFrontmatter, captureRemoteFrontmatter, FrontmatterRefusedError, RemoteDocumentValueError } from "@superbee/core/document-codec";
 
@@ -870,7 +870,7 @@ function buildRouter(options: RouterOptions): (req: Request) => Promise<Response
   async function handleDeleteDoc(backend: StorageBackend, id: ConceptId, req: Request): Promise<Response> {
     assertValidDocId(id);
     const options = deleteOptionsFromHeaders(req);
-    const deleted = await backend.delete(id, options);
+    const deleted = await deleteDoc(backend, id, options);
     const headers = options.expectedVersion === undefined ? {} : versionHeaders(options.expectedVersion);
     return jsonResponse(200, { deleted }, headers);
   }

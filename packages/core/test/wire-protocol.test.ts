@@ -359,6 +359,24 @@ test("wire: raw DELETE /docs/{id} response shape is exactly { deleted } with a 2
   assert.deepEqual((await absentRes.json()) as { deleted: boolean }, { deleted: false });
 });
 
+test("wire: direct DELETE in an unsupported edition leaves the readable document and head intact", async () => {
+  const backend = new ServerMemoryBackend();
+  await backend.writeReserved("", "index.md", "---\nokf_version: '9.9'\n---\n# Future\n");
+  const id = "notes/future";
+  const body = "Original\n";
+  const version = await backend.write(id, { id, frontmatter: { type: "Note" }, body });
+  const router = createBundleRouter({ root: "mem://future", backend });
+  const url = "http://wire.local/v0/bundles/test/docs/notes/future";
+  const response = await router(new Request(url, { method: "DELETE", headers: { "If-Match": `"${version}"` } }));
+  assert.equal(response.status, 400);
+  const { error } = await response.json() as { error: { code: string; message: string } };
+  assert.equal(error.code, "USAGE");
+  assert.match(error.message, /Unsupported OKF mutation version/);
+  const after = await backend.read(id);
+  assert.equal(after.version, version);
+  assert.equal(after.doc.body, body);
+});
+
 test("wire: GET /docs list endpoint carries count + type/tag filters + fields=frontmatter projection", async () => {
   const serverBackend = new ServerMemoryBackend();
   const bundle: Bundle = { root: "mem://wire-list", backend: serverBackend };
