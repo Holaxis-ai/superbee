@@ -40,7 +40,7 @@ All are reads. Each is a contract in `@superbee/operations/contracts` and an ope
 | `documents.read.v1` | One whole document and its version | `store` |
 | `documents.query.v1` | Heads matching exact filters, id order or newest first, at most 100, keyset paging in id order; unparsable documents named in `skipped` | `store`; optional `okfVersion` when the door already read the edition |
 | `bundles.model.v1` | The declared Kinds and relationships as Core projects them, the versions they came from, and a version over the model | `store` |
-| `documents.search.v1` | Core's ranked hits with excerpts, facets and a cursor; unreadable documents are left out of search, and `documents.query.v1` is what names them | `search` (Core's `SearchSource`); optional `searchScope`, what a cursor binds to besides the corpus |
+| `documents.search.v1` | Core's ranked hits with excerpts, facets and a cursor; search names unreadable documents in `skipped` (the first 20 in id order, reasons cut to 300 characters; `corpus.skipped` counts them all) | `search` (Core's `SearchSource`); optional `searchScope`, what a cursor binds to besides the corpus |
 | `documents.edges.v1` | Link rows matching `from`, `to` and `text` selectors, at most 1000 | `readEdges` (`EdgeReader`): a link index |
 | `bundles.folder.v1` | One page of a folder's direct children | `listFolder` (`FolderLister`): a folder listing |
 | `documents.history.v1` | One page of a document's versions, newest first | `history` (`HistoryReader`): a paged history |

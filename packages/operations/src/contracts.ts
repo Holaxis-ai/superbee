@@ -26,6 +26,8 @@ export { documentsReadContract } from "./documents-read-contract.js";
 export { READ_INPUT_BYTES, STORE_READ_REFUSALS, boundedString, optionalSection } from "./read-schemas.js";
 export {
   SEARCH_MAX_OUTPUT_BYTES,
+  SEARCH_MAX_SKIPPED,
+  SEARCH_SKIPPED_REASON_CHARS,
   SEARCH_TOO_LARGE,
   documentsSearchContract,
 } from "./documents-search-contract.js";

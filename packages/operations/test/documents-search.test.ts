@@ -131,32 +131,73 @@ test("a page too large for the bound ends early with a cursor at the cut", async
   assert.ok(new TextEncoder().encode(JSON.stringify(answer)).byteLength <= 64 * 1024);
 });
 
-test("an unparsable document is left out of search; the readable hit still answers", async () => {
-  const store = new MemoryBackend();
-  for (const id of ["notes/good", "notes/broken"])
-    await store.write(id, { id, frontmatter: { title: id }, body: "Bees everywhere.\n" });
-  // The broken file's stored bytes do not parse, on every read path.
-  const fail = () => new MalformedDocumentError("notes/broken", new Error("bad frontmatter"));
-  const folder = new Proxy(store, {
+/** The store with the documents in `bad` unparsable on every read path, each failing with `reason`. */
+function withUnparsable(store: MemoryBackend, bad: Set<string>, reason = (id: string) => `bad frontmatter in ${id}`) {
+  const fail = (id: string) => new MalformedDocumentError(id, new Error(reason(id)));
+  return new Proxy(store, {
     get(target, property) {
-      if (property === "read")
-        return async (id: string) => (id === "notes/broken" ? Promise.reject(fail()) : target.read(id));
+      if (property === "read") return async (id: string) => (bad.has(id) ? Promise.reject(fail(id)) : target.read(id));
       if (property === "readMany")
-        return async (ids: string[]) => (ids.includes("notes/broken") ? Promise.reject(fail()) : target.readMany(ids));
+        return async (ids: string[]) => {
+          const hit = ids.find((id) => bad.has(id));
+          return hit ? Promise.reject(fail(hit)) : target.readMany(ids);
+        };
       const value = Reflect.get(target, property, target);
       return typeof value === "function" ? value.bind(target) : value;
     },
   }) as StorageBackend;
-  const search = await searchSourceFromBackend(folder);
-  // Core's own result names the unreadable document; the operation's answer does not carry it.
-  const core = await searchDocuments(search, { query: "bees", match: "auto", limit: 10 });
-  assert.deepEqual(core.skipped?.map(({ id }) => id), ["notes/broken"]);
+}
+
+test("a search names the documents its source could not read, and still answers the readable hits", async () => {
+  const store = new MemoryBackend();
+  for (const id of ["notes/good", "notes/broken"])
+    await store.write(id, { id, frontmatter: { title: id }, body: "Bees everywhere.\n" });
+  const search = await searchSourceFromBackend(withUnparsable(store, new Set(["notes/broken"])));
   const answer = await runOperation(documentsSearch, { query: "bees" }, { search }, context());
   assert.equal(answer.ok, true);
-  const data = (answer as { data: { hits: Array<{ id: string }>; corpus: { skipped: number } } }).data;
-  assert.deepEqual(data.hits.map(({ id }) => id), ["notes/good"]);
-  assert.equal(Object.hasOwn(data, "skipped"), false);
+  const data = (answer as { data: Record<string, any> }).data;
+  assert.deepEqual(data.hits.map(({ id }: { id: string }) => id), ["notes/good"]);
+  assert.equal(data.skipped.length, 1);
+  assert.equal(data.skipped[0].id, "notes/broken");
+  assert.match(data.skipped[0].reason, /bad frontmatter/);
   assert.equal(data.corpus.skipped, 1);
+  // Core's key order: `skipped` after `total`.
+  assert.deepEqual(Object.keys(data).slice(0, 4), ["hits", "query", "total", "skipped"]);
+  // A source that reads everything answers no `skipped` key at all.
+  const clean = await runOperation(documentsSearch, { query: "bees" }, { search: await source(DOCS) }, context());
+  assert.equal(Object.hasOwn((clean as { data: object }).data, "skipped"), false);
+});
+
+test("many unreadable documents: the first 20 in id order, reasons cut to 300, and the answer fits", async () => {
+  const store = new MemoryBackend();
+  const bad = new Set<string>();
+  // Long ids and reasons that escape to six bytes a character: the largest list the bound admits.
+  const segment = "x".repeat(240);
+  for (let i = 0; i < 500; i += 1) {
+    const id = `broken/${segment}/${String(i).padStart(3, "0")}/${segment}`;
+    bad.add(id);
+    await store.write(id, { id, frontmatter: {}, body: "" });
+  }
+  for (let i = 0; i < 50; i += 1) {
+    const id = `notes/n${String(i).padStart(2, "0")}`;
+    await store.write(id, { id, frontmatter: { title: `Bees ${"and honey ".repeat(150)}` }, body: `${"bees ".repeat(300)}\n` });
+  }
+  const search = await searchSourceFromBackend(withUnparsable(store, bad, () => "\u0001".repeat(1000)));
+  const answer = await runOperation(documentsSearch, { query: "bees", limit: 50 }, { search }, context());
+  assert.equal(answer.ok, true);
+  const data = (answer as { data: Record<string, any> }).data;
+  assert.deepEqual(
+    data.skipped.map(({ id }: { id: string }) => id),
+    [...bad].sort().slice(0, 20),
+  );
+  assert.ok(data.skipped.every(({ reason }: { reason: string }) => reason.length === 300));
+  assert.equal(data.corpus.skipped, 500);
+  assert.ok(data.hits.length >= 1);
+  assert.equal(typeof data.nextCursor, "string");
+  assert.ok(new TextEncoder().encode(JSON.stringify(answer)).byteLength <= 64 * 1024);
+  // The cursor continues past the cut.
+  const next = await runOperation(documentsSearch, { query: "bees", limit: 50, cursor: data.nextCursor }, { search }, context());
+  assert.equal(next.ok, true);
 });
 
 test("a cancelled request answers cancelled", async () => {

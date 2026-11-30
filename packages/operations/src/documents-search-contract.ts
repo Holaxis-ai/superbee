@@ -15,6 +15,10 @@ export const SEARCH_MAX_OUTPUT_BYTES = 64 * 1024;
 export const SEARCH_TOO_LARGE =
   "This bundle is too large to search here. Use query_documents and read_document instead.";
 
+/** Unreadable documents a search names, and the reason kept for each (the bounds query uses). */
+export const SEARCH_MAX_SKIPPED = 20;
+export const SEARCH_SKIPPED_REASON_CHARS = 300;
+
 const encoder = new TextEncoder();
 const bytes = (value: string) => encoder.encode(value).byteLength;
 const facetValues = z
@@ -69,6 +73,12 @@ export const documentsSearchContract = defineContract({
         })
         .strict(),
       total: integer().min(0),
+      /** Documents the source could not read, first in id order; absent when it read them all.
+       * `corpus.skipped` counts every one. */
+      skipped: z
+        .array(z.object({ id: z.string(), reason: z.string().max(SEARCH_SKIPPED_REASON_CHARS) }).strict())
+        .max(SEARCH_MAX_SKIPPED)
+        .optional(),
       facets: z.object({ type: facetValues.optional(), tags: facetValues.optional() }).strict().optional(),
       nextCursor: z.string().optional(),
       corpus: z
