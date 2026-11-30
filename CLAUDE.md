@@ -184,6 +184,7 @@ refusals are tripwires; npm's require-2FA/disallow-tokens setting is the boundar
 
 The reusable `@superbee/cli` uses `cli/v<version>`, `release-cli-library.yml` and the read-only
 `release-cli-library-finalize.yml`; its first `0.1.0-pre.1` needed human bootstrap on `next`.
+`@superbee/operations` uses `operations/v<version>` and `release-operations.yml`: own version, no finalizer.
 Committed Core/Server files must match their library tags except for top-level `test/*.test.ts`
 entries. The finalizer binds registry bytes to workflow, tag and packed commit without a GitHub
 Release. CONTRIBUTING.md owns

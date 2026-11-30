@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { checkPackageVersions, peerAdmits } from './package-version-policy.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const files = ['packages/core/package.json', 'packages/browser-local/package.json', 'packages/server/package.json', 'packages/markdown-renderer/package.json', 'packages/cli/package.json', 'packages/view-host/package.json', 'package-lock.json'];
+const files = ['packages/core/package.json', 'packages/browser-local/package.json', 'packages/server/package.json', 'packages/markdown-renderer/package.json', 'packages/cli/package.json', 'packages/view-host/package.json', 'packages/operations/package.json', 'package-lock.json'];
 function fixture(t, mutate = () => {}) {
   const directory = mkdtempSync(path.join(tmpdir(), 'superbee-version-preflight-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -30,8 +30,8 @@ test('source preflight succeeds without dependencies, build outputs or network',
 
 test('a coherent future pair and independent renderer and cli versions need no validator edits', t => {
   const directory = fixture(t, d => {
-    for (const name of ['core', 'server', 'markdown-renderer', 'cli', 'view-host']) {
-      d[`packages/${name}/package.json`].version = { 'markdown-renderer': '3.1.0', cli: '4.0.0-pre.2', 'view-host': '2.0.0-pre.5' }[name] ?? '9.0.0-pre.3';
+    for (const name of ['core', 'server', 'markdown-renderer', 'cli', 'view-host', 'operations']) {
+      d[`packages/${name}/package.json`].version = { 'markdown-renderer': '3.1.0', cli: '4.0.0-pre.2', 'view-host': '2.0.0-pre.5', operations: '0.7.0-pre.4' }[name] ?? '9.0.0-pre.3';
       d['package-lock.json'].packages[`packages/${name}`].version = d[`packages/${name}/package.json`].version;
     }
     d['packages/browser-local/package.json'].dependencies['@superbee/core'] = d['packages/core/package.json'].version;
@@ -66,6 +66,8 @@ for (const [label, mutate, expected] of [
     d['package-lock.json'].packages['packages/view-host'].dependencies['@superbee/core'] = '^0.1.0';
   }, /view-host\/package.json dependencies.@superbee\/core:.*caret range that admits/],
   ['view-host published privately', d => { d['packages/view-host/package.json'].publishConfig.access = 'restricted'; }, /view-host\/package.json publishConfig.access:.*expected "public"/],
+  ['operations marked private', d => { d['packages/operations/package.json'].private = true; }, /operations\/package.json private: expected publishable/],
+  ['stale operations lock version', d => { d['package-lock.json'].packages['packages/operations'].version = '0.0.0'; }, /packages\/operations.version:.*from packages\/operations\/package.json/],
   ['stale browser-local lock dependency', d => { d['package-lock.json'].packages['packages/browser-local'].dependencies['@superbee/core'] = '0.0.0'; }, /packages\/browser-local.dependencies.@superbee\/core:.*from packages\/browser-local\/package.json/],
   ['stale exact dependency', d => { d['packages/server/package.json'].dependencies['@superbee/core'] = '*'; }, /dependencies.@superbee\/core:.*exact synchronized dependency/],
   ['missing dependency', d => { delete d['packages/server/package.json'].dependencies; }, /dependencies.@superbee\/core: found missing/],
