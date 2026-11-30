@@ -75,6 +75,10 @@
       "types": "./dist/source-harness/index.d.ts",
       "default": "./dist/source-harness/index.js"
     },
+    "./storage-harness": {
+      "types": "./dist/storage-harness/index.d.ts",
+      "default": "./dist/storage-harness/index.js"
+    },
     "./recipe-lifecycle": {
       "types": "./dist/recipe-lifecycle/index.d.ts",
       "default": "./dist/recipe-lifecycle/index.js"

@@ -12,27 +12,15 @@ import { IndexedDbBackend, INDEXEDDB_SCHEMA_VERSION } from "../src/indexeddb-bac
 import { IntentHoldConflict, IntentStateConflict } from "../src/journaled-backend.js";
 import { MemoryBackend } from "../src/memory-backend.js";
 import { RemoteBackend } from "../src/remote-backend.js";
-import type { StorageBackend } from "../src/types.js";
 import { contentVersion, VersionConflict, versionOfBytes } from "../src/versioning.js";
 import { registerJournaledBackendContract } from "./journaled-backend-contract.js";
 import {
-  registerClaimPreconditionContract,
-  registerFrontmatterReadContract,
   assertStorageInputRefusals,
-  registerOkfAuthoringContract,
-  registerStorageBackendAtomicCasContract,
-  registerStorageBackendBaseContract,
-  registerStorageBackendBlobContract,
-  registerStorageBackendHistoryContract,
-  registerStorageBackendIdentityContract,
-  registerStorageBackendQueryHeadsContract,
-  type AtomicBackendContractOptions,
+  EXACT_HOST,
+  registerStorageContract,
   type BackendFixture,
-} from "./storage-backend-contract.js";
+} from "../src/storage-harness/index.js";
 import { assertHostClassExpectation, detectHostAliasingIn } from "./host-class.js";
-
-// None of these adapters stores by filename, so no spelling pair aliases at either kind.
-const EXACT_HOST = { hostClass: "exact", case: false, normalization: false } as const;
 
 async function filesystemFixture(): Promise<BackendFixture> {
   const root = await mkdtemp(path.join(tmpdir(), "aslite-storage-contract-"));
@@ -54,22 +42,6 @@ function indexedDbFixture(): BackendFixture {
   const backend = new IndexedDbBackend({ databaseName: "storage-contract", indexedDB: new IDBFactory() });
   return { backend, cleanup: async () => backend.close() };
 }
-
-// Remote ownership, by row: see storage-backend-remote-ownership.md.
-
-const CONTRACTS = [
-  { name: "FilesystemBackend", create: filesystemFixture, retention: "current-only" as const, localYamlValues: true },
-  {
-    name: "MemoryBackend",
-    create: memoryFixture,
-    retention: "retained" as const,
-    retainsClientAgent: true,
-    localYamlValues: true,
-  },
-  // The authenticated hosted worker, not RemoteBackend clients, manufactures X-Agent.
-  { name: REMOTE_CONTRACT_SUBJECT, create: remoteFixture, retention: "retained" as const, localYamlValues: false },
-  { name: "IndexedDbBackend", create: indexedDbFixture, retention: "current-only" as const, localYamlValues: true },
-];
 
 test("MemoryBackend frontmatter read contract: returned metadata and version describe the same getter snapshot", async () => {
   const backend = new MemoryBackend();
@@ -109,19 +81,28 @@ test("IndexedDbBackend contract: invalid input rows do not open storage", async 
   backend.close();
 });
 
-for (const contract of CONTRACTS) {
-  registerStorageBackendBaseContract(contract);
-  registerFrontmatterReadContract(contract);
-  registerOkfAuthoringContract(contract);
-  registerStorageBackendBlobContract(contract);
-  registerStorageBackendHistoryContract(contract);
+// Remote ownership, by row: see storage-backend-remote-ownership.md. None of these adapters but
+// the filesystem stores by filename, so only it probes its host for aliasing.
+const NO_QUERY_HEADS = { out: "does not implement the optional queryHeads projection" };
+
+async function filesystemHost() {
+  const probeRoot = await mkdtemp(path.join(tmpdir(), "aslite-storage-identity-probe-"));
+  try {
+    const host = await detectHostAliasingIn(probeRoot);
+    assertHostClassExpectation(host.hostClass);
+    return host;
+  } finally {
+    await rm(probeRoot, { recursive: true, force: true });
+  }
 }
 
-// One set of peer fixtures serves every contract whose subject is concurrency, so the seam's
-// one-winner row and the engine's claim row are always scored against the same topology.
-const PEER_CONTRACTS: AtomicBackendContractOptions[] = [
-  {
-    name: "FilesystemBackend",
+registerStorageContract({
+  name: "FilesystemBackend",
+  create: filesystemFixture,
+  localYamlValues: true,
+  history: { retention: "current-only" },
+  host: filesystemHost,
+  atomicCas: {
     async createPeers() {
       const root = await mkdtemp(path.join(tmpdir(), "aslite-storage-cas-contract-"));
       const peers = [new FilesystemBackend(root), new FilesystemBackend(root)];
@@ -132,20 +113,43 @@ const PEER_CONTRACTS: AtomicBackendContractOptions[] = [
       };
     },
   },
-  {
-    name: "MemoryBackend",
+  queryHeads: NO_QUERY_HEADS,
+});
+
+registerStorageContract({
+  name: "MemoryBackend",
+  create: memoryFixture,
+  localYamlValues: true,
+  history: { retention: "retained", retainsClientAgent: true },
+  host: EXACT_HOST,
+  atomicCas: {
     createPeers() {
       const backend = new MemoryBackend();
       return { backend, peers: [backend], cleanup: async () => undefined };
     },
   },
-  {
-    name: REMOTE_CONTRACT_SUBJECT,
-    createPeers: remotePeerFixture,
-  },
-  {
+  queryHeads: NO_QUERY_HEADS,
+});
+
+// The authenticated hosted worker, not RemoteBackend clients, manufactures X-Agent.
+registerStorageContract({
+  name: REMOTE_CONTRACT_SUBJECT,
+  create: remoteFixture,
+  localYamlValues: false,
+  history: { retention: "retained" },
+  host: EXACT_HOST,
+  atomicCas: { createPeers: remotePeerFixture },
+  queryHeads: true,
+});
+
+registerStorageContract({
+  name: "IndexedDbBackend",
+  create: indexedDbFixture,
+  localYamlValues: true,
+  history: { retention: "current-only" },
+  host: EXACT_HOST,
+  atomicCas: {
     // Two adapter instances over one database name and one factory: the concurrent-tabs topology.
-    name: "IndexedDbBackend",
     createPeers() {
       const factory = new IDBFactory();
       const peers = [
@@ -161,47 +165,7 @@ const PEER_CONTRACTS: AtomicBackendContractOptions[] = [
       };
     },
   },
-];
-
-for (const contract of PEER_CONTRACTS) {
-  registerStorageBackendAtomicCasContract(contract);
-  registerClaimPreconditionContract(contract);
-}
-
-registerStorageBackendQueryHeadsContract({
-  name: REMOTE_CONTRACT_SUBJECT,
-  create: remoteFixture,
-});
-
-registerStorageBackendIdentityContract({
-  name: "FilesystemBackend",
-  async create() {
-    const probeRoot = await mkdtemp(path.join(tmpdir(), "aslite-storage-identity-probe-"));
-    const host = await detectHostAliasingIn(probeRoot);
-    await rm(probeRoot, { recursive: true, force: true });
-    assertHostClassExpectation(host.hostClass);
-    const root = await mkdtemp(path.join(tmpdir(), "aslite-storage-identity-contract-"));
-    return {
-      backend: new FilesystemBackend(root),
-      host,
-      cleanup: () => rm(root, { recursive: true, force: true }),
-    };
-  },
-});
-
-registerStorageBackendIdentityContract({
-  name: "MemoryBackend",
-  create: () => ({ ...memoryFixture(), host: EXACT_HOST }),
-});
-
-registerStorageBackendIdentityContract({
-  name: REMOTE_CONTRACT_SUBJECT,
-  create: () => ({ ...remoteFixture(), host: EXACT_HOST }),
-});
-
-registerStorageBackendIdentityContract({
-  name: "IndexedDbBackend",
-  create: () => ({ ...indexedDbFixture(), host: EXACT_HOST }),
+  queryHeads: NO_QUERY_HEADS,
 });
 
 // The journal rows: the seam the browser-local sync runtime programs against. The IndexedDB

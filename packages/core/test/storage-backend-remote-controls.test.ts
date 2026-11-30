@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { MemoryBackend as ServerMemoryBackend } from "@superbee/core";
 import type { OkfDocument, WriteOptions } from "../src/types.js";
-import { assertAtomicCasContract, assertSerializedBodyContract } from "./storage-backend-contract.js";
+import { assertAtomicCasContract, assertSerializedBodyContract } from "../src/storage-harness/index.js";
 import { remoteFixture, remotePeerFixture } from "./storage-backend-remote-fixture.js";
 
 /** Wire-valid responses with a body shape that violates the storage seam's read contract.

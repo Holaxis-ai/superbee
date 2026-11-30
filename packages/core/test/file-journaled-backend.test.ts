@@ -32,17 +32,7 @@ import { IntentHoldConflict, IntentStateConflict, JournalGuardConflict, type Jou
 import type { OkfDocument } from "../src/types.js";
 import { VersionConflict } from "../src/versioning.js";
 import { registerJournaledBackendContract } from "./journaled-backend-contract.js";
-import {
-  registerClaimPreconditionContract,
-  registerFrontmatterReadContract,
-  registerOkfAuthoringContract,
-  registerStorageBackendAtomicCasContract,
-  registerStorageBackendBaseContract,
-  registerStorageBackendBlobContract,
-  registerStorageBackendHistoryContract,
-  registerStorageBackendIdentityContract,
-  type BackendFixture,
-} from "./storage-backend-contract.js";
+import { EXACT_HOST, registerStorageContract, type BackendFixture } from "../src/storage-harness/index.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const NOW = "2026-09-22T00:00:00.000Z";
@@ -75,18 +65,15 @@ async function fixture(): Promise<BackendFixture & { backend: FileJournaledBacke
 
 // ── the contract kit ───────────────────────────────────────────────────────────────────────
 
-registerStorageBackendBaseContract({ name: "FileJournaledBackend", create: fixture });
-registerFrontmatterReadContract({ name: "FileJournaledBackend", create: fixture, localYamlValues: true });
-registerOkfAuthoringContract({ name: "FileJournaledBackend", create: fixture });
-registerStorageBackendBlobContract({ name: "FileJournaledBackend", create: fixture });
-registerStorageBackendHistoryContract({ name: "FileJournaledBackend", create: fixture, retention: "current-only" });
-for (const register of [registerStorageBackendAtomicCasContract, registerClaimPreconditionContract]) {
-  register({ name: "FileJournaledBackend", async createPeers() { const made = await fixture(); return { ...made, peers: [made.backend] }; } });
-}
 // The store keys by string, never by filename, so no spelling pair aliases.
-registerStorageBackendIdentityContract({
+registerStorageContract({
   name: "FileJournaledBackend",
-  create: async () => ({ ...(await fixture()), host: { hostClass: "exact", case: false, normalization: false } as const }),
+  create: fixture,
+  localYamlValues: true,
+  history: { retention: "current-only" },
+  host: EXACT_HOST,
+  atomicCas: { async createPeers() { const made = await fixture(); return { ...made, peers: [made.backend] }; } },
+  queryHeads: { out: "does not implement the optional queryHeads projection" },
 });
 registerJournaledBackendContract({
   name: "FileJournaledBackend",

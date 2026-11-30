@@ -6,7 +6,7 @@
  * `WriteOptions` concept documents use, guarded against traversal / `.md` collision /
  * dot-prefixed segments at every op.
  *
- * Universal backend semantics live in `storage-backend-contract.ts` and run against
+ * Universal backend semantics live in `src/storage-harness/contract.ts` and run against
  * FilesystemBackend, MemoryBackend, and RemoteBackend. This file owns the pure blob
  * primitives plus adapter- and engine-specific behavior.
  */
