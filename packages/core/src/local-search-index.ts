@@ -384,13 +384,24 @@ async function discardAndReopen(sqlite: Sqlite, db: Database, indexPath: string,
 /** FTS5 columns, in the contract's field order; the vocabulary tables report these names. */
 const FTS_COLUMNS: readonly SearchMatchFieldV1[] = SEARCH_MATCH_FIELDS;
 
+/** Drops whatever holds this schema's names in a foreign or older file: tables, views, triggers,
+ * indexes, and FTS5 shadow tables (dropped with their table, or alone when orphaned). */
+function dropOwnNames(db: Database): void {
+  db.exec("DROP TABLE IF EXISTS temp.vocab_instance; DROP TABLE IF EXISTS temp.vocab_row;");
+  const objects = db
+    .prepare("SELECT type, name FROM main.sqlite_master WHERE name IN ('meta', 'docs', 'fts') OR name LIKE 'fts\\_%' ESCAPE '\\'")
+    .all() as { type: string; name: string }[];
+  const order = ["trigger", "view", "index", "table"];
+  objects.sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type) || (a.name === "fts" ? -1 : b.name === "fts" ? 1 : 0));
+  for (const { type, name } of objects) {
+    const kind = type === "view" ? "VIEW" : type === "trigger" ? "TRIGGER" : type === "index" ? "INDEX" : "TABLE";
+    db.exec(`DROP ${kind} IF EXISTS main."${name.replaceAll('"', '""')}"`);
+  }
+}
+
 function createSchema(db: Database, edition: string): void {
+  dropOwnNames(db);
   db.exec(`
-    DROP TABLE IF EXISTS temp.vocab_instance;
-    DROP TABLE IF EXISTS temp.vocab_row;
-    DROP TABLE IF EXISTS main.fts;
-    DROP TABLE IF EXISTS main.docs;
-    DROP TABLE IF EXISTS main.meta;
     CREATE TABLE main.meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
     CREATE TABLE main.docs (
       rowid INTEGER PRIMARY KEY,
@@ -419,9 +430,10 @@ function readMeta(db: Database): Map<string, string> | undefined {
     const rows = db.prepare("SELECT key, value FROM main.meta").all() as { key: string; value: string }[];
     return new Map(rows.map((row) => [row.key, row.value]));
   } catch (error) {
-    // No meta table: a new or foreign file. Anything else (busy, I/O, corruption) is not an answer.
-    if (/no such table/.test(sqliteMessage(error))) return undefined;
-    throw error;
+    // A busy or corrupt file is not an answer; any other failure to read meta rows (no table, other
+    // columns, a view over something else) means the file is not this schema's index: rebuild it.
+    if (!isSqliteError(error) || isCorruption(error) || isBusy(error)) throw error;
+    return undefined;
   }
 }
 

@@ -231,6 +231,13 @@ test("the index is safe to lose: deleted, corrupt, truncated, foreign, older-sch
     await reopen(edit("UPDATE meta SET value = '0' WHERE key = 'schema'"), "older schema");
     await reopen(edit("UPDATE meta SET value = 'other/1/0000' WHERE key = 'textVersion'"), "other text version");
     await reopen(edit("DROP TABLE meta; CREATE TABLE unrelated (x)"), "foreign tables");
+    await reopen(edit("DROP TABLE meta; CREATE TABLE meta (name TEXT, data TEXT)"), "meta with other columns");
+    await reopen(edit("DROP TABLE meta; CREATE VIEW meta AS SELECT 1 AS other"), "meta as a view");
+    await reopen(edit("DROP TABLE meta; CREATE VIEW meta AS SELECT 'schema' AS key, 'x' AS value"), "meta as a view of rows");
+    await reopen(
+      edit("DROP TABLE meta; DROP TABLE fts; DROP TABLE docs; CREATE TABLE fts_data (x); CREATE VIEW docs AS SELECT 1; CREATE TABLE meta (key, value)"),
+      "orphaned and foreign objects under the index's names",
+    );
     // Damage between two searches of one open source is repaired on the next search.
     const index = await openLocalSearchIndex(fixture);
     try {
