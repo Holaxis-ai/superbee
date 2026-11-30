@@ -112,5 +112,12 @@ function reached(entry: string): Set<string> {
 test("the contract entries carry no engine code, so a browser client can validate and advertise", () => {
   assert.deepEqual([...reached("json-schema.ts")], ["zod"]);
   assert.deepEqual([...reached("canonical-json.ts")], []);
-  assert.deepEqual([...reached("contracts.ts")].sort(), ["@superbee/core/storage", "zod"]);
+  // Core's id rules, its search limits and vocabulary, and its section list: none reaches Core's
+  // engine, a store or a Node built-in.
+  assert.deepEqual([...reached("contracts.ts")].sort(), [
+    "@superbee/core/search",
+    "@superbee/core/storage",
+    "@superbee/core/system-documents",
+    "zod",
+  ]);
 });
