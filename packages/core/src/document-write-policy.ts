@@ -150,9 +150,10 @@ function applyMetadata(opts: MutationMetadataOptions, context: GenerationContext
   frontmatter: Frontmatter;
   body: string;
 } {
-  const producer = opts.producer !== undefined ? opts.producer : opts.actor;
+  const suppliedProducer = opts.producer !== undefined ? opts.producer : opts.actor;
+  const producer = suppliedProducer === undefined ? "process:superbee" : suppliedProducer;
   const { okfVersion } = context;
-  if (producer !== undefined && !isOkfActor(producer, okfVersion)) {
+  if (!isOkfActor(producer, okfVersion)) {
     throw new OkfActorError(
       producer,
       `OKF v${okfVersion} mutation ${opts.producer !== undefined ? "producer" : "actor"} '${producer}' must be ${authoredOkfActorForms(okfVersion)}`,
@@ -178,9 +179,9 @@ function applyMetadata(opts: MutationMetadataOptions, context: GenerationContext
   }
   let candidateGenerated = !opts.existing
     && opts.allowGeneratedProvenanceSeed !== false
-    && (opts.requireGenerationClock || producer !== undefined)
+    && (opts.requireGenerationClock || suppliedProducer !== undefined)
     && !declaredCandidateGenerated
-    ? { by: producer ?? "process:superbee" }
+    ? { by: producer }
     : declaredCandidateGenerated;
   const frontmatter: Frontmatter = candidateGenerated === declaredCandidateGenerated
     ? { ...opts.candidate.frontmatter }
@@ -232,7 +233,7 @@ function applyMetadata(opts: MutationMetadataOptions, context: GenerationContext
     && opts.allowGeneratedProvenanceSeed === false
     && candidateHasBy;
   const resolvedBy = meaningfulChange
-    ? preserveDeclaredSourceBy ? candidateBy : producer ?? "process:superbee"
+    ? preserveDeclaredSourceBy ? candidateBy : producer
     : comparisonBy;
   const generated: Generated = {
     ...existingGenerated, ...candidateGenerated,
