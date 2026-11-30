@@ -49,7 +49,7 @@ import {
 import type { WalkPathClass } from "./paths.js";
 import { assertStorableReservedWrite } from "./reserved-write.js";
 import { readManyExisting, type QueryOptions, type SkippedDoc } from "./document-scan.js";
-import { RELATIONSHIP_PARSER_VERSION, type RelationshipSource } from "./relationships.js";
+import { RELATIONSHIP_PARSER_VERSION, resolveRelationshipSources, type RelationshipSource } from "./relationships.js";
 import { ConcurrentReplacementError, InvalidInputError } from "./errors.js";
 import {
   mutateExact,
@@ -86,9 +86,14 @@ import type { FilesystemBackendOptions, FilesystemHostPolicy } from "./filesyste
 
 type CachedRelationshipSource = RelationshipSource & { stamp: string | null };
 
-function cachedRelationshipSource(value: unknown): CachedRelationshipSource | undefined {
+function relationshipCacheFormat(edition: string | undefined): number {
+  // Old readers must rebuild instead of reusing facts derived under the 0.3 rules.
+  return edition === "0.3" ? 2 : 1;
+}
+
+function cachedRelationshipSource(value: unknown, edition: string | undefined): CachedRelationshipSource | undefined {
   if (!isOkfRecord(value)) return;
-  const { id, title, stamp, links } = value;
+  const { id, title, stamp, links, concept } = value;
   if (typeof id !== "string" || (typeof title !== "string" && title !== null) ||
       typeof stamp !== "string" || !Array.isArray(links)) return;
   const occurrences: Link[] = [];
@@ -99,7 +104,8 @@ function cachedRelationshipSource(value: unknown): CachedRelationshipSource | un
         typeof text !== "string" || typeof href !== "string") return;
     occurrences.push({ from, to, text, href });
   }
-  return { id, title, stamp, links: occurrences };
+  if (edition === "0.3" && typeof concept !== "boolean") return;
+  return { id, title, stamp, links: occurrences, ...(typeof concept === "boolean" ? { concept } : {}) };
 }
 
 function cachedRelationshipSources(raw: string | undefined, edition: string | undefined): Map<string, CachedRelationshipSource> | undefined {
@@ -110,11 +116,11 @@ function cachedRelationshipSources(raw: string | undefined, edition: string | un
   } catch {
     return;
   }
-  if (!isOkfRecord(cache) || cache.format !== 1 || cache.parser !== RELATIONSHIP_PARSER_VERSION ||
+  if (!isOkfRecord(cache) || cache.format !== relationshipCacheFormat(edition) || cache.parser !== RELATIONSHIP_PARSER_VERSION ||
       cache.edition !== (edition ?? null) || !Array.isArray(cache.sources)) return;
   const records = new Map<string, CachedRelationshipSource>();
   for (const value of cache.sources) {
-    const record = cachedRelationshipSource(value);
+    const record = cachedRelationshipSource(value, edition);
     if (record === undefined) return;
     records.set(record.id, record);
   }
@@ -383,13 +389,13 @@ export class FilesystemBackend implements StorageBackend {
     for (const { skipped } of batches) for (const row of skipped) options.onSkip?.(row);
     if (records.length !== cached.size || records.some(record => cached.get(record.id) !== record)) {
       await cache.write(JSON.stringify({
-        format: 1,
+        format: relationshipCacheFormat(edition),
         parser: RELATIONSHIP_PARSER_VERSION,
         edition: edition ?? null,
         sources: records.filter(record => record.stamp !== null),
       }));
     }
-    return records;
+    return resolveRelationshipSources(records, edition);
   }
 
   async #observeRelationshipSource(
@@ -412,7 +418,7 @@ export class FilesystemBackend implements StorageBackend {
     if (observed.state === "absent") throw notFound(this.#root, rel);
     if (observed.value.cached) return observed.value.cached;
     const { frontmatter, body } = parseMarkdown(observed.value.bytes.toString("utf8"), rel, { okfVersion: edition });
-    return { ...relationshipSource({ id, frontmatter, body }), stamp: observed.value.stamp };
+    return { ...relationshipSource({ id, frontmatter, body }, edition), stamp: observed.value.stamp };
   }
 
   async write(id: ConceptId, doc: OkfDocument, options: WriteOptions = {}): Promise<Version> {

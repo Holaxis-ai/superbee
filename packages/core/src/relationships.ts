@@ -63,6 +63,16 @@ export interface RelationshipSource {
   id: ConceptId;
   title: string | null;
   links: Link[];
+  /** Required when the producer classified an OKF 0.3 source. */
+  concept?: boolean;
+}
+
+/** Keep v0.3 graph edges between concepts while leaving authored link diagnostics intact. */
+export function resolveRelationshipSources(sources: RelationshipSource[], okfVersion?: string): RelationshipSource[] {
+  if (okfVersion !== "0.3") return sources;
+  const concepts = sources.filter((source) => source.concept);
+  const ids = new Set(concepts.map(({ id }) => id));
+  return concepts.map((source) => ({ ...source, links: source.links.filter(({ to }) => ids.has(to)) }));
 }
 
 /** Shape one current, bounded neighborhood from derived occurrences. */
