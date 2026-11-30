@@ -542,8 +542,24 @@ test("operations 200: the listing decodes to its pinned descriptors, read and hi
     assert.equal(operation.maximumOutputBytes, 1048576);
     assert.deepEqual(operation.inputJsonSchema, raw.inputJsonSchema);
     assert.deepEqual(operation.resultJsonSchema, raw.resultJsonSchema);
+    assert.deepEqual(operation.dataJsonSchema, raw.dataJsonSchema);
+    assert.equal(typeof operation.dataJsonSchema, "object");
     assert.deepEqual(operation.annotations, raw.annotations);
   }
+});
+
+test("operations: the data schema is passed on when the host states one, and left out otherwise", () => {
+  const good = goldenDescriptor();
+  const { dataJsonSchema: _, ...older } = good as Record<string, unknown>;
+  const rows = [
+    { ...older, operationId: "documents.read.v1" },
+    { ...good, operationId: "documents.graph.v1", dataJsonSchema: "not an object" },
+    { ...good, operationId: "bundles.inspect.v1", dataJsonSchema: nested(33) },
+    good,
+  ];
+  const { operations, notes } = decodeOperationListing({ operations: rows }, OPERATIONS_ROUTE);
+  assert.deepEqual(notes, []);
+  assert.deepEqual(operations.map((operation) => "dataJsonSchema" in operation), [false, false, false, true]);
 });
 
 test("refusal 404 bundle_not_found on operations is the capabilities refusal, with the host's status", async () => {
