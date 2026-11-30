@@ -3,7 +3,19 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { isHostedBundleId } from "@superbee/core/dependencies";
-import { answerSchema, documentsRead, jsonSchema, utcTimestamp, versionSchema } from "../dist/index.js";
+import {
+  answerSchema,
+  bundlesFolder,
+  bundlesModel,
+  documentsEdges,
+  documentsHistory,
+  documentsQuery,
+  documentsRead,
+  documentsSearch,
+  jsonSchema,
+  utcTimestamp,
+  versionSchema,
+} from "../dist/index.js";
 
 /*
  * Expected values, from two independent sources:
@@ -17,13 +29,14 @@ import { answerSchema, documentsRead, jsonSchema, utcTimestamp, versionSchema } 
 const expected = JSON.parse(
   readFileSync(new URL("./fixtures/read-schemas-from-a-hosted-door.json", import.meta.url), "utf8"),
 ) as Record<"bareInput" | "bareData" | "answerWithDoorRefusals", unknown>;
-const advertised = (() => {
+const advertisedOperation = (operationId: string) => {
   const exchange = JSON.parse(
     readFileSync(new URL("../../core/test/fixtures/hosted-sync-v1/operations-200.json", import.meta.url), "utf8"),
   ) as { response: { body: string } };
   const { operations } = JSON.parse(exchange.response.body) as { operations: Array<Record<string, unknown>> };
-  return operations.find((operation) => operation.operationId === "documents.read.v1")!;
-})();
+  return operations.find((operation) => operation.operationId === operationId)!;
+};
+const advertised = advertisedOperation("documents.read.v1");
 const same = (actual: unknown, wanted: unknown) => assert.equal(JSON.stringify(actual), JSON.stringify(wanted));
 
 /** Every refusal a hosted door's read answer advertises, in its wire order. */
@@ -93,4 +106,35 @@ test("a door adds its own keys without forking the definition, and the wire equa
   assert.equal(advertised.maximumOutputBytes, documentsRead.maximumOutputBytes);
   assert.equal(accepted.safeParse({ bundleId: "notes.a", documentId: "notes/one" }).success, true);
   assert.equal(accepted.safeParse({ documentId: "notes/one" }).success, false);
+});
+
+test("the history read with a door's bundle key equals what the shared fixture advertises", () => {
+  const history = advertisedOperation("documents.history.v1");
+  const bundleId = z
+    .string()
+    .regex(/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/)
+    .refine(isHostedBundleId);
+  same(jsonSchema(z.object({ bundleId, ...documentsHistory.input.shape }).strict()), history.inputJsonSchema);
+  same(jsonSchema(answerSchema(documentsHistory, { refusals: DOOR_REFUSALS })), history.resultJsonSchema);
+  same(jsonSchema(documentsHistory.data), history.dataJsonSchema);
+  assert.equal(history.maximumOutputBytes, documentsHistory.maximumOutputBytes);
+});
+
+test("every operation's input, data and answer has an inline JSON Schema the generator accepts", () => {
+  for (const operation of [
+    documentsRead,
+    documentsSearch,
+    documentsQuery,
+    documentsEdges,
+    bundlesModel,
+    bundlesFolder,
+    documentsHistory,
+  ]) {
+    for (const schema of [operation.input, operation.data, answerSchema(operation)]) {
+      const text = JSON.stringify(jsonSchema(schema));
+      assert.equal(text.includes('"$ref"'), false, operation.id);
+    }
+    // A door's whole refusal list keeps every refusal the operation gives.
+    assert.ok(operation.refusals.every((code) => (DOOR_REFUSALS as readonly string[]).includes(code)), operation.id);
+  }
 });

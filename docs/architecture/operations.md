@@ -10,7 +10,7 @@ every door that offers it gives the same answer.
 |---|---|---|
 | Engine | `@superbee/core` | Files, Kinds, links, validation |
 | Operations | `@superbee/operations` | Each operation's id, input and answer schemas, refusal codes, bounds, and the code that runs it |
-| Ports | Handed to operations by a door | What an operation may touch. Today one member: `store`, Core's `StorageBackend` |
+| Ports | Handed to operations by a door | What an operation may touch: `store` (Core's `StorageBackend`), and for some reads one narrow member more (see below) |
 | Doors | The CLI, MCP servers, the View bridge, a hosted door | Transport, and who is calling |
 | Admission | A door, never this package | People, workspaces, tenants, grants |
 
@@ -26,8 +26,33 @@ every door that offers it gives the same answer.
    (`{ok, operationId, data}` or `{ok, operationId, error: {code, message, retryable}}`), its key
    order and its schemas. The JSON Schema a door advertises comes from `jsonSchema()`, and tests
    compare it with the shared sync fixtures in `packages/core/test/fixtures/hosted-sync-v1/`.
-4. **Search is a port.** When search moves here it arrives as a port a door hands in, like the
-   store. It is named now so no operation grows its own index.
+4. **Search is a port.** `documents.search.v1` runs Core's search engine over Core's
+   `SearchSource`, which a door hands in like the store. No operation builds an index or owns a
+   limit on the corpus; a source over its own bound throws Core's `SearchLimitError`.
+
+## The operations
+
+All are reads. Each is a contract in `@superbee/operations/contracts` and an operation in
+`@superbee/operations`, with the id and schemas a door already serves.
+
+| Operation | What it answers | Ports |
+|---|---|---|
+| `documents.read.v1` | One whole document and its version | `store` |
+| `documents.query.v1` | Heads matching exact filters, id order or newest first, at most 100, keyset paging in id order; unparsable documents named in `skipped` | `store`; optional `okfVersion` when the door already read the edition |
+| `bundles.model.v1` | The declared Kinds and relationships as Core projects them, the versions they came from, and a version over the model | `store` |
+| `documents.search.v1` | Core's ranked hits with excerpts, facets and a cursor; search names unreadable documents in `skipped` (the first 20 in id order, reasons cut to 300 characters; `corpus.skipped` counts them all) | `search` (Core's `SearchSource`); optional `searchScope`, what a cursor binds to besides the corpus |
+| `documents.edges.v1` | Link rows matching `from`, `to` and `text` selectors, at most 1000 | `readEdges` (`EdgeReader`): a link index |
+| `bundles.folder.v1` | One page of a folder's direct children | `listFolder` (`FolderLister`): a folder listing |
+| `documents.history.v1` | One page of a document's versions, newest first | `history` (`HistoryReader`): a paged history |
+
+Core's `StorageBackend` has no link index, folder listing or paged history with a sequence
+number, so those three reads take a port of their own. A door with a database index provides
+them; a door over plain files can build them from Core (`queryEdges`, `list`, `versions`) when it
+offers the operation.
+
+Not here yet: `documents.relationships.v1` (its cursor names its bundle, and changing that changes
+its schema), `bundles.graph.v1` (its read identity covers a door's bundle key, and it reads a
+door's graph index and cache), `bundles.inspect.v1`, `bundles.list.v1`, and every write.
 
 ## The pieces
 

@@ -5,9 +5,22 @@ limits, and the code that runs it. Every door that offers an operation (a CLI, a
 View bridge, a hosted service) calls the same code, so callers get the same answer everywhere.
 
 - `@superbee/core` is the engine: files, Kinds, links, validation.
-- `@superbee/operations` runs on top of Core, over ports a door hands in (today, one `store`).
+- `@superbee/operations` runs on top of Core, over ports a door hands in: a `store`, and for some
+  reads one narrow port more.
 - Doors handle transport and decide who is calling and what they may touch.
 - This package never decides who is allowed; the door does that before it calls an operation.
+
+## Operations
+
+| Operation | Answers | Ports |
+|---|---|---|
+| `documents.read.v1` (`documentsRead`) | One whole document and its version | `store` |
+| `documents.query.v1` (`documentsQuery`) | Document heads matching exact filters, at most 100 | `store`, optional `okfVersion` |
+| `bundles.model.v1` (`bundlesModel`) | The bundle's declared Kinds and relationships | `store` |
+| `documents.search.v1` (`documentsSearch`) | Ranked hits with excerpts | `search` (Core's `SearchSource`), optional `searchScope` |
+| `documents.edges.v1` (`documentsEdges`) | Link rows matching selectors | `readEdges`, a link index |
+| `bundles.folder.v1` (`bundlesFolder`) | One page of a folder's children | `listFolder`, a folder listing |
+| `documents.history.v1` (`documentsHistory`) | One page of a document's versions | `history`, a paged history |
 
 ## Install
 

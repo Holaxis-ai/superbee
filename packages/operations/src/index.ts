@@ -10,3 +10,15 @@ export {
   seal,
 } from "./run.js";
 export { documentsRead } from "./documents-read.js";
+export { documentsSearch, type SearchPorts } from "./documents-search.js";
+export { QUERY_MAX_FRONTMATTER_BYTES, documentsQuery, type QueryPorts } from "./documents-query.js";
+export {
+  documentsEdges,
+  type EdgeRead,
+  type EdgeReader,
+  type EdgeSelection,
+  type EdgesPorts,
+} from "./documents-edges.js";
+export { bundlesModel } from "./bundles-model.js";
+export { bundlesFolder, type FolderLister, type FolderPorts } from "./bundles-folder.js";
+export { documentsHistory, type HistoryPorts, type HistoryReader, type HistoryVersion } from "./documents-history.js";
