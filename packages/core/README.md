@@ -685,10 +685,15 @@ try {
 }
 ```
 
-The file is derived state and may be deleted at any time; a corrupt, foreign, older-schema or
+`localSearchIndexFileKey()` names what an index file was built by (its schema and `textVersion()`,
+which includes the runtime's normalizer fingerprint): put it in the file name, so two tool or Node
+versions sharing a state folder keep separate files instead of rebuilding each other's. Core owns
+that identity; the host owns the location. The file is derived state and may be deleted at any time; a corrupt, foreign, older-schema or
 other-`textVersion()` file is rebuilt. Several processes may search one index at once. When this
 Node has no `node:sqlite` or FTS5, or the index cannot be written, opening throws
-`LocalSearchIndexUnavailableError` with a `reason`; fall back to `searchSourceFromBackend`. The
+`LocalSearchIndexUnavailableError` with a `reason`; so does a search when the index cannot be
+written (another process held it past the busy timeout, a full or read-only disk). Fall back to
+`searchSourceFromBackend`. The
 loader drops only `node:sqlite`'s own ExperimentalWarning.
 
 ## Hosted document backend

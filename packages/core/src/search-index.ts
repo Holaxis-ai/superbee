@@ -5,6 +5,7 @@
  */
 export {
   LocalSearchIndexUnavailableError,
+  localSearchIndexFileKey,
   openLocalSearchIndex,
   type LocalSearchIndexOptionsV1,
   type LocalSearchIndexUnavailableReason,

@@ -21,7 +21,7 @@ import {
   type SearchDocumentV1,
   type SearchRequestV1,
 } from "../src/search/index.js";
-import { openLocalSearchIndex, LocalSearchIndexUnavailableError, type LocalSearchIndexV1 } from "../src/search-index.js";
+import { openLocalSearchIndex, localSearchIndexFileKey, LocalSearchIndexUnavailableError, type LocalSearchIndexV1 } from "../src/search-index.js";
 import { openLocalSearchIndexWith, type ContentStampV1 } from "../src/local-search-index.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -392,4 +392,83 @@ test("no corpus-size limit: more source bytes than maxIndexSourceBytes are index
       index.close();
     }
   });
+});
+
+test("a no-change search takes no write lock, and one that must write while another holds it refuses typed", { timeout: 60_000 }, async () => {
+  await withBundle(async (fixture) => {
+    await put(fixture, "notes/a", { type: "Note" }, "zebra\n");
+    await put(fixture, "notes/b", { type: "Note" }, "horse\n");
+    // Untrusted stamps (as on Windows): every search reads every file again.
+    const index = await openLocalSearchIndexWith(fixture, { contentStamp: async () => undefined, busyTimeoutMs: 200 });
+    const { DatabaseSync } = await import("node:sqlite");
+    const other = new DatabaseSync(fixture.indexPath);
+    try {
+      await searchDocuments(index, { query: "zebra" });
+      const committed = () => (other.prepare("PRAGMA data_version").get() as { data_version: number }).data_version;
+      const before = committed();
+      // Another process holds the write lock with a pending write.
+      other.exec("BEGIN IMMEDIATE; UPDATE meta SET value = value WHERE key = 'schema';");
+      assert.equal((await searchDocuments(index, { query: "zebra" })).total, 1, "a no-change search needs no write lock");
+      await writeFile(path.join(fixture.root, "notes", "a.md"), "---\ntype: Note\n---\ngiraffe\n");
+      await assert.rejects(
+        searchDocuments(index, { query: "giraffe" }),
+        (error: unknown) => error instanceof LocalSearchIndexUnavailableError && error.reason === "index-unusable" && error.cause !== undefined,
+      );
+      other.exec("ROLLBACK");
+      assert.equal(committed(), before, "no search committed a write while nothing changed");
+      await assertParity(index, fixture, [{ query: "giraffe" }, { query: "zebra horse", match: "any" }]);
+      assert.notEqual(committed(), before);
+    } finally {
+      other.close();
+      index.close();
+    }
+  });
+});
+
+test("corruption is recognized from SQLite's message when an error carries no result code", async () => {
+  await withBundle(async (fixture) => {
+    await writeParityCorpus(fixture);
+    const real = await import("node:sqlite");
+    // Errors as a node:sqlite without `errcode` and `errstr` would raise them.
+    const strip = (error: unknown) => {
+      const bare = new Error((error as Error).message);
+      return Object.assign(bare, { code: (error as { code?: unknown }).code });
+    };
+    const wrap = <T extends object>(target: T): T =>
+      new Proxy(target, {
+        get(object, key) {
+          const value = Reflect.get(object, key, object);
+          if (typeof value !== "function") return value;
+          return (...args: unknown[]) => {
+            try {
+              const result = value.apply(object, args);
+              return result !== null && typeof result === "object" && typeof (result as { all?: unknown }).all === "function" ? wrap(result) : result;
+            } catch (error) {
+              throw strip(error);
+            }
+          };
+        },
+      });
+    class Bare extends real.DatabaseSync {
+      constructor(...args: ConstructorParameters<typeof real.DatabaseSync>) {
+        super(...args);
+        return wrap(this);
+      }
+    }
+    const sqlite = { ...real, DatabaseSync: Bare };
+    await (await openLocalSearchIndex(fixture)).close();
+    await writeFile(fixture.indexPath, "not a database at all, just text ".repeat(200));
+    const index = await openLocalSearchIndexWith(fixture, { loadSqlite: async () => sqlite });
+    try {
+      await assertParity(index, fixture, [{ query: "alpha", limit: 50 }]);
+    } finally {
+      index.close();
+    }
+  });
+});
+
+test("the index file key is short, stable and names what built the file", () => {
+  const key = localSearchIndexFileKey();
+  assert.match(key, /^[0-9a-f]{16}$/);
+  assert.equal(localSearchIndexFileKey(), key);
 });

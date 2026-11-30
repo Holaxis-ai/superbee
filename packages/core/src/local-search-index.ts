@@ -53,6 +53,17 @@ type Database = InstanceType<Sqlite["DatabaseSync"]>;
 
 /** Bumped whenever the tables below change shape; an index of another schema is rebuilt. */
 const SCHEMA_VERSION = "1";
+
+/**
+ * Names what an index file was built by: this file's schema and `textVersion()` (the ranking
+ * algorithm, the text revision and the runtime's normalizer fingerprint). Two builds with different
+ * keys cannot share a file; put the key in the index file name so two tool versions or two Node
+ * versions sharing a state folder each keep their own index instead of rebuilding each other's.
+ * Sixteen lowercase hex characters. The file still records and checks these inputs itself.
+ */
+export function localSearchIndexFileKey(): string {
+  return sha256HexOfUtf8(`local-search-index\u0000${SCHEMA_VERSION}\u0000${textVersion()}`).slice(0, 16);
+}
 /** Documents read and derived between cancellation checks and memory bounds. */
 const BATCH = 128;
 /** A write transaction's most changes and most token text: each commit flushes and merges FTS5
@@ -122,7 +133,11 @@ export interface ContentStampV1 {
 
 /** Replaceable host edges, for tests. */
 export interface LocalSearchIndexSeams {
-  readonly loadSqlite?: () => Promise<Sqlite>;
+  /** Resolves to the `node:sqlite` module. Typed loosely so the published declarations need no
+   * `node:sqlite` types. */
+  readonly loadSqlite?: () => Promise<unknown>;
+  /** How long a write waits for another process's write transaction. */
+  readonly busyTimeoutMs?: number;
   /** A document's stamp by id; `undefined` when none is trustworthy: it is then read on every search. */
   readonly contentStamp?: (id: string) => Promise<ContentStampV1 | undefined>;
 }
@@ -147,7 +162,7 @@ export async function openLocalSearchIndexWith(
   await refuseInsideBundle(root, indexPath);
   let sqlite: Sqlite;
   try {
-    sqlite = await (seams.loadSqlite ?? loadSqlite)();
+    sqlite = (await (seams.loadSqlite ?? loadSqlite)()) as Sqlite;
   } catch (error) {
     throw new LocalSearchIndexUnavailableError("sqlite-unavailable", { cause: error });
   }
@@ -156,7 +171,8 @@ export async function openLocalSearchIndexWith(
   const contentStamp =
     seams.contentStamp ??
     (backend instanceof FilesystemBackend ? (id: string) => filesystemDocumentStamp(backend, id) : async () => undefined);
-  let db = await openDatabase(sqlite, indexPath);
+  const busyTimeoutMs = seams.busyTimeoutMs ?? BUSY_TIMEOUT_MS;
+  let db = await openDatabase(sqlite, indexPath, busyTimeoutMs);
   let closed = false;
 
   /** Runs `body`; a corrupt or non-database file is deleted and rebuilt once. */
@@ -165,7 +181,7 @@ export async function openLocalSearchIndexWith(
       return await body();
     } catch (error) {
       if (!isCorruption(error)) throw error;
-      db = await discardAndReopen(sqlite, db, indexPath, error);
+      db = await discardAndReopen(sqlite, db, indexPath, busyTimeoutMs);
       return body();
     }
   };
@@ -174,11 +190,17 @@ export async function openLocalSearchIndexWith(
     async evidence(terms, filters, bounds, stop) {
       if (closed) throw new TypeError("the local search index is closed");
       stopIfAsked(stop);
-      return recovering(async () => {
-        await refresh(db, backend, contentStamp, stop);
-        stopIfAsked(stop);
-        return readEvidence(db, terms, filters, bounds, stop);
-      });
+      try {
+        return await recovering(async () => {
+          await refresh(db, backend, contentStamp, stop);
+          stopIfAsked(stop);
+          return readEvidence(db, terms, filters, bounds, stop);
+        });
+      } catch (error) {
+        // A busy, full, read-only or failing index is one typed condition a caller can fall back on.
+        if (isSqliteError(error)) throw new LocalSearchIndexUnavailableError("index-unusable", { cause: error });
+        throw error;
+      }
     },
     async text(hits) {
       if (closed) throw new TypeError("the local search index is closed");
@@ -253,7 +275,7 @@ async function prepareIndexFile(indexPath: string): Promise<void> {
   }
 }
 
-async function openDatabase(sqlite: Sqlite, indexPath: string): Promise<Database> {
+async function openDatabase(sqlite: Sqlite, indexPath: string, busyTimeoutMs: number): Promise<Database> {
   let db: Database;
   try {
     db = new sqlite.DatabaseSync(indexPath);
@@ -262,8 +284,8 @@ async function openDatabase(sqlite: Sqlite, indexPath: string): Promise<Database
   }
   try {
     probeFts5(sqlite);
-    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
-    await useWal(db);
+    db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
+    await useWal(db, busyTimeoutMs);
     db.exec("PRAGMA synchronous = NORMAL");
     return db;
   } catch (error) {
@@ -278,16 +300,15 @@ async function openDatabase(sqlite: Sqlite, indexPath: string): Promise<Database
  * WAL mode, once per file. The switch needs the file to itself, and SQLite answers it busy without
  * waiting while another connection opens the same new file, so the switch is retried here.
  */
-async function useWal(db: Database): Promise<void> {
-  const deadline = Date.now() + BUSY_TIMEOUT_MS;
+async function useWal(db: Database, busyTimeoutMs: number): Promise<void> {
+  const deadline = Date.now() + busyTimeoutMs;
   for (;;) {
     try {
       const { journal_mode: mode } = db.prepare("PRAGMA journal_mode").get() as { journal_mode: string };
       if (mode === "wal") return;
       db.exec("PRAGMA journal_mode = WAL");
     } catch (error) {
-      const code = (error as { errcode?: unknown }).errcode;
-      if (typeof code !== "number" || (code & 0xff) !== 5 || Date.now() > deadline) throw error;
+      if (!isBusy(error) || Date.now() > deadline) throw error;
       await new Promise((resolve) => setTimeout(resolve, 10 + Math.random() * 40));
     }
   }
@@ -305,13 +326,41 @@ function probeFts5(sqlite: Sqlite): void {
   }
 }
 
-/** SQLITE_CORRUPT or SQLITE_NOTADB: the file is not an index this source can read. */
-function isCorruption(error: unknown): boolean {
+// SQLite's own result codes when the error carries them, else its fixed result-code text, so a
+// Node whose `node:sqlite` errors have no `errcode` still classifies them.
+const SQLITE_BUSY = 5;
+const SQLITE_CORRUPT = 11;
+const SQLITE_NOTADB = 26;
+
+function sqliteCode(error: unknown): number | undefined {
   const code = (error as { errcode?: unknown } | null)?.errcode;
-  return typeof code === "number" && ((code & 0xff) === 11 || (code & 0xff) === 26);
+  return typeof code === "number" ? code & 0xff : undefined;
 }
 
-async function discardAndReopen(sqlite: Sqlite, db: Database, indexPath: string, cause: unknown): Promise<Database> {
+function sqliteMessage(error: unknown): string {
+  const record = error as { errstr?: unknown; message?: unknown } | null;
+  return `${typeof record?.errstr === "string" ? record.errstr : ""} ${typeof record?.message === "string" ? record.message : ""}`;
+}
+
+/** An error raised by `node:sqlite` (by its code, or SQLite's result code). */
+function isSqliteError(error: unknown): boolean {
+  return sqliteCode(error) !== undefined || (error as { code?: unknown } | null)?.code === "ERR_SQLITE_ERROR";
+}
+
+/** SQLITE_CORRUPT or SQLITE_NOTADB: the file is not an index this source can read. */
+function isCorruption(error: unknown): boolean {
+  const code = sqliteCode(error);
+  if (code !== undefined) return code === SQLITE_CORRUPT || code === SQLITE_NOTADB;
+  return isSqliteError(error) && /database disk image is malformed|file is not a database/.test(sqliteMessage(error));
+}
+
+function isBusy(error: unknown): boolean {
+  const code = sqliteCode(error);
+  if (code !== undefined) return code === SQLITE_BUSY;
+  return isSqliteError(error) && /database is locked/.test(sqliteMessage(error));
+}
+
+async function discardAndReopen(sqlite: Sqlite, db: Database, indexPath: string, busyTimeoutMs: number): Promise<Database> {
   try {
     db.close();
   } catch {
@@ -324,10 +373,10 @@ async function discardAndReopen(sqlite: Sqlite, db: Database, indexPath: string,
       });
   } catch (error) {
     // Windows refuses to delete a file another process holds open.
-    throw new LocalSearchIndexUnavailableError("index-unusable", { cause: error ?? cause });
+    throw new LocalSearchIndexUnavailableError("index-unusable", { cause: error });
   }
   await prepareIndexFile(indexPath);
-  return openDatabase(sqlite, indexPath);
+  return openDatabase(sqlite, indexPath, busyTimeoutMs);
 }
 
 // ── schema ───────────────────────────────────────────────────────────────────
@@ -370,8 +419,9 @@ function readMeta(db: Database): Map<string, string> | undefined {
     const rows = db.prepare("SELECT key, value FROM main.meta").all() as { key: string; value: string }[];
     return new Map(rows.map((row) => [row.key, row.value]));
   } catch (error) {
-    if (isCorruption(error)) throw error;
-    return undefined; // No meta table: a new or foreign file.
+    // No meta table: a new or foreign file. Anything else (busy, I/O, corruption) is not an answer.
+    if (/no such table/.test(sqliteMessage(error))) return undefined;
+    throw error;
   }
 }
 
@@ -516,7 +566,10 @@ async function refresh(
       next += 1;
       const row = manifest.get(id);
       if (row !== undefined && row.state !== MALFORMED && row.version === result.version) {
-        queue({ kind: "stamp", id, version: result.version, stamp });
+        // An unchanged stamp (an untrusted one is always null) needs no write, so a search that
+        // finds nothing changed takes no write lock.
+        if (row.stamp !== (stamp?.value ?? null) || row.settled !== (stamp?.settled ? 1 : 0))
+          queue({ kind: "stamp", id, version: result.version, stamp });
         continue;
       }
       queue(derivedRow({ ...result.doc, version: result.version }, stamp));
