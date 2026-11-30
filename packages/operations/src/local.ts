@@ -1,0 +1,189 @@
+/**
+ * Ports for a door over a local bundle: the link index, folder listing, paged history and search
+ * source that some operations need beyond the store, each built from Core over the store itself.
+ * A store keeps no index, so each port reads the documents it needs on every call; that is the
+ * cost of a bundle that is plain files. Node only: this entry may reach Core's filesystem code,
+ * and nothing in `@superbee/operations/contracts` imports it.
+ */
+import { docVersions, queryEdges, queryHeads } from "@superbee/core/engine";
+import { stringifyDoc, type Frontmatter } from "@superbee/core/document-codec";
+import { FilesystemBackend } from "@superbee/core/filesystem";
+import { readRawFilesystemDocument } from "@superbee/core/publication-filesystem";
+import { searchSourceFromBackend, type SearchSource, type SearchStopV1 } from "@superbee/core/search";
+import type { StorageBackend } from "@superbee/core/storage";
+import type { z } from "zod";
+import { sectionOf } from "@superbee/core/system-documents";
+import { versionOfBytes } from "@superbee/core/versioning";
+import { FOLDER_PAGE_SIZE } from "./bundles-folder-contract.js";
+import { bundlesFolder, type FolderLister } from "./bundles-folder.js";
+import { bundlesModel } from "./bundles-model.js";
+import { documentsEdges, type EdgeReader } from "./documents-edges.js";
+import { documentsHistory, type HistoryReader, type HistoryVersion } from "./documents-history.js";
+import { documentsQuery } from "./documents-query.js";
+import { documentsRead } from "./documents-read.js";
+import { documentsSearch } from "./documents-search.js";
+import type { Operation } from "./operation.js";
+
+/** Code point order: UTF-8 byte order, the order an indexed store sorts ids in. */
+function compareCodePoints(a: string, b: string): number {
+  const left = a[Symbol.iterator]();
+  const right = b[Symbol.iterator]();
+  for (;;) {
+    const x = left.next();
+    const y = right.next();
+    if (x.done || y.done) return x.done ? (y.done ? 0 : -1) : 1;
+    const difference = x.value.codePointAt(0)! - y.value.codePointAt(0)!;
+    if (difference !== 0) return difference;
+  }
+}
+
+/**
+ * `documents.edges.v1`'s link index, from Core's `queryEdges` over every document. A document
+ * whose frontmatter does not parse has no links here, as it would have none in an index.
+ */
+export function localEdgeReader(store: StorageBackend): EdgeReader {
+  const selectors = (facet: { readonly ids: readonly string[]; readonly prefixes: readonly string[] } | undefined) =>
+    facet === undefined ? undefined : [...facet.ids, ...facet.prefixes];
+  return async (selection, limit) => {
+    const from = selectors(selection.from);
+    const to = selectors(selection.to);
+    const links = await queryEdges(
+      store,
+      {
+        ...(from === undefined ? {} : { from }),
+        ...(to === undefined ? {} : { to }),
+        ...(selection.text === undefined ? {} : { text: selection.text }),
+      },
+      { onSkip: () => {} },
+    );
+    if (links.length > limit) return { status: "too_large" };
+    return { status: "ready", edges: links.map(({ from, to, text }) => ({ from, to, text })) };
+  };
+}
+
+/**
+ * `bundles.folder.v1`'s folder listing, from the store's ids. Entries come in id order, a folder
+ * at the place of its first id; `after` resumes past a document entry, or past a folder's whole
+ * subtree. With `section`, documents are typed by their frontmatter, and one whose frontmatter does
+ * not parse is placed by its id alone.
+ */
+export function localFolderLister(store: StorageBackend): FolderLister {
+  return async (folder, after, { section }) => {
+    const prefix = folder === "" ? "" : `${folder}/`;
+    let ids: string[];
+    if (section === undefined) {
+      ids = await store.list(prefix === "" ? undefined : prefix);
+    } else {
+      const unparsed: string[] = [];
+      const heads = await queryHeads(store, prefix === "" ? {} : { prefix }, { onSkip: ({ id }) => void unparsed.push(id) });
+      ids = [
+        ...heads.filter((head) => sectionOf(head) === section).map((head) => head.id),
+        ...unparsed.filter((id) => sectionOf({ id, frontmatter: {} as Frontmatter }) === section),
+      ];
+    }
+    // A document entry resumes just past its id; a folder entry ("x/") past everything under it.
+    const bound =
+      after === "" ? undefined : after.endsWith("/") ? `${prefix}${after.slice(0, -1)}0` : `${prefix}${after}\0`;
+    const entries: string[] = [];
+    for (const id of ids.filter((id) => id.startsWith(prefix)).sort(compareCodePoints)) {
+      if (bound !== undefined && compareCodePoints(id, bound) < 0) continue;
+      const rest = id.slice(prefix.length);
+      const slash = rest.indexOf("/");
+      const entry = slash === -1 ? rest : rest.slice(0, slash + 1);
+      if (entries.at(-1) === entry) continue;
+      entries.push(entry);
+      if (entries.length > FOLDER_PAGE_SIZE) break;
+    }
+    if (entries.length <= FOLDER_PAGE_SIZE) return { entries };
+    const page = entries.slice(0, FOLDER_PAGE_SIZE);
+    return { entries: page, next: page.at(-1)! };
+  };
+}
+
+/**
+ * The stored bytes of `id` at `version`, when the store still holds that version. A plain folder
+ * holds only the current one, read as its exact bytes; another store's current document is
+ * serialized and kept only when that reproduces the version.
+ */
+async function contentAt(store: StorageBackend, id: string, version: string): Promise<string> {
+  if (store instanceof FilesystemBackend) {
+    const raw = await readRawFilesystemDocument(store, id);
+    if (raw.version === version) return new TextDecoder().decode(raw.bytes);
+  } else {
+    const { doc, version: current } = await store.read(id);
+    const text = stringifyDoc(doc.frontmatter, doc.body);
+    if (current === version && versionOfBytes(text) === version) return text;
+  }
+  throw new Error(`The store does not keep the content of '${id}' at ${version}`);
+}
+
+/**
+ * `documents.history.v1`'s paged history, from Core's `docVersions` (newest first). A version's
+ * `seq` counts from the oldest, 1. Content is read only for a version the store still holds;
+ * a plain folder holds one.
+ */
+export function localHistoryReader(store: StorageBackend): HistoryReader {
+  return async (documentId, { limit, before, includeContent, active }) => {
+    const all = await docVersions(store, documentId);
+    if (all.length === 0) {
+      throw Object.assign(new Error(`No document '${documentId}'`), { code: "ENOENT" });
+    }
+    const listed = all
+      .map((info, index) => ({ ...info, seq: all.length - index }))
+      .filter((row) => before === undefined || row.seq < before);
+    const versions: HistoryVersion[] = [];
+    for (const row of listed.slice(0, limit)) {
+      if (includeContent !== true) {
+        versions.push(row);
+        continue;
+      }
+      active?.();
+      versions.push({ ...row, content: await contentAt(store, documentId, row.version) });
+    }
+    return { versions, more: listed.length > limit, ...(before === undefined ? { total: all.length } : {}) };
+  };
+}
+
+/**
+ * `documents.search.v1`'s source: Core's in-memory source over every document, built on the first
+ * search and kept for the port's life. Core bounds the corpus; over that bound it throws
+ * `SearchLimitError`, which the operation answers `result_too_large`.
+ */
+export function localSearchSource(store: StorageBackend): SearchSource {
+  let built: Promise<SearchSource> | undefined;
+  const source = (stop?: SearchStopV1) => (built ??= searchSourceFromBackend(store, stop === undefined ? {} : { stop }));
+  return {
+    evidence: async (terms, filters, bounds, stop) => (await source(stop)).evidence(terms, filters, bounds, stop),
+    text: async (hits) => (await source()).text(hits),
+  };
+}
+
+/** Every port the local operations take, over one store. Each is built from Core and reads only
+ * when its operation runs. `searchScope` binds search cursors to this bundle. */
+export function localPorts(store: StorageBackend, options: { readonly searchScope?: string } = {}) {
+  return {
+    store,
+    readEdges: localEdgeReader(store),
+    listFolder: localFolderLister(store),
+    history: localHistoryReader(store),
+    search: localSearchSource(store),
+    ...(options.searchScope === undefined ? {} : { searchScope: options.searchScope }),
+  };
+}
+
+export type LocalPorts = ReturnType<typeof localPorts>;
+
+/** An operation {@link localPorts} answer: its ports are among them, and the runner parses its input
+ * against its own schema before `run`. */
+export type LocalOperation = Operation<string, z.ZodObject, z.ZodObject, LocalPorts, string>;
+
+/** The operations {@link localPorts} answer, in id order. */
+export const localOperations: readonly LocalOperation[] = Object.freeze([
+  bundlesFolder,
+  bundlesModel,
+  documentsEdges,
+  documentsHistory,
+  documentsQuery,
+  documentsRead,
+  documentsSearch,
+] as unknown[] as LocalOperation[]);

@@ -7,14 +7,17 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import {
   readDoc,
-  readDocVersioned,
   pathFromConceptId,
   assertSafeConceptId,
   inferContentTypeFromDocKey,
   stringifyDoc,
+  type Bundle,
   type OkfDocument,
   type Version,
 } from "@superbee/core";
+import { backendFor } from "@superbee/core/bundle-ops";
+import { documentsRead, runParsed } from "@superbee/operations";
+import { cliOperationContext } from "../../local-operations.js";
 import { currentExistingGitBoard } from "../../runtime-context.js";
 import { openReadBundle } from "../../read-bundle.js";
 import { CliError, toExit, asHandled } from "../../errors.js";
@@ -206,7 +209,7 @@ async function docReadInner(argv: string[], deps: Partial<DocCliDeps>, boardOnly
       let parsed: OkfDocument;
       let version: Version;
       try {
-        ({ doc: parsed, version } = await readDocVersioned(bundle, id));
+        ({ doc: parsed, version } = await readThroughOperation(bundle, id));
       } catch (err) {
         throw readErrorToCliError(err, id);
       }
@@ -256,7 +259,7 @@ async function docReadInner(argv: string[], deps: Partial<DocCliDeps>, boardOnly
     let parsed: OkfDocument;
     let version: Version;
     try {
-      ({ doc: parsed, version } = await readDocVersioned(bundle, id));
+      ({ doc: parsed, version } = await readThroughOperation(bundle, id));
     } catch (err) {
       throw readErrorToCliError(err, id);
     }
@@ -301,7 +304,7 @@ async function docReadInner(argv: string[], deps: Partial<DocCliDeps>, boardOnly
       let parsed: OkfDocument;
       let version: Version;
       try {
-        ({ doc: parsed, version } = await readDocVersioned(bundle, id));
+        ({ doc: parsed, version } = await readThroughOperation(bundle, id));
       } catch (err) {
         throw readErrorToCliError(err, id);
       }
@@ -321,7 +324,7 @@ async function docReadInner(argv: string[], deps: Partial<DocCliDeps>, boardOnly
     let parsed: OkfDocument;
     let version: Version;
     try {
-      ({ doc: parsed, version } = await readDocVersioned(bundle, id));
+      ({ doc: parsed, version } = await readThroughOperation(bundle, id));
     } catch (err) {
       throw readErrorToCliError(err, id);
     }
@@ -455,6 +458,16 @@ async function docReadInner(argv: string[], deps: Partial<DocCliDeps>, boardOnly
   };
 
   await runToTarget();
+}
+
+/**
+ * One document and its version, from `documents.read.v1` run on the bundle's store. The record,
+ * paging and byte channels stay here, and Core's errors reach `readErrorToCliError` unchanged. The
+ * operation's answer bound is not applied: a document of any size is read and paged by this command.
+ */
+async function readThroughOperation(bundle: Bundle, id: string): Promise<{ doc: OkfDocument; version: Version }> {
+  const { document, version } = await runParsed(documentsRead, { store: backendFor(bundle) }, { documentId: id }, cliOperationContext());
+  return { doc: document as OkfDocument, version };
 }
 
 /** True when raw argv reserves stdout for document/body bytes (split and --flag=- forms). */
