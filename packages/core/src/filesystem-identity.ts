@@ -54,7 +54,7 @@
 
 import { promises as fs } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
-import type { Stats } from "node:fs";
+import type { BigIntStats, Stats } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -135,6 +135,13 @@ export interface FilesystemIdentityPort {
   open(target: string): Promise<OpenedFile>;
   readAll(handle: PortHandle): Promise<Buffer>;
   contentStamp?(handle: PortHandle): Promise<{ value: string; settled: boolean } | undefined>;
+  /**
+   * {@link contentStamp} for the file at `target`, by `lstat` instead of an open handle: the same
+   * value, settling rule and volume trust. A link, a missing file or an untrusted volume gives
+   * `undefined`. For derived state kept outside the bundle that must notice any change to a file's
+   * bytes without reading them.
+   */
+  pathContentStamp?(target: string): Promise<{ value: string; settled: boolean } | undefined>;
   relationshipCache?(root: string, key: string): ReturnType<typeof filesystemRelationshipCache> | undefined;
   close(handle: PortHandle): Promise<void>;
   stat(target: string): Promise<{ mtime: Date }>;
@@ -1271,22 +1278,32 @@ async function darwinDataVolumeDevice(): Promise<bigint | undefined> {
   }
 }
 
-function contentWitnessTrust(): (dev: bigint, handle: FileHandle) => Promise<boolean> {
+/** `mount` names the file's mount for `statfs`: an open descriptor, or the file's own path. */
+function contentWitnessTrust(): (dev: bigint, mount: string) => Promise<boolean> {
   let darwin: Promise<bigint | undefined> | undefined;
   const linux = new Map<bigint, Promise<boolean>>();
-  return async (dev, handle) => {
+  return async (dev, mount) => {
     if (process.platform === "darwin") return (await (darwin ??= darwinDataVolumeDevice())) === dev;
     if (process.platform !== "linux") return false;
     let trusted = linux.get(dev);
     if (trusted === undefined) {
-      // The descriptor identifies the file's mount even for a separately mounted leaf.
-      trusted = fs.statfs(`/proc/self/fd/${handle.fd}`).then(
+      trusted = fs.statfs(mount).then(
         info => CONTENT_LINUX_FILESYSTEMS.has(Number(info.type)),
         () => false,
       );
       linux.set(dev, trusted);
     }
     return trusted;
+  };
+}
+
+/** A regular file's content stamp from its stats, or `undefined` when the stats cannot vouch for it. */
+function contentStampOf(stat: BigIntStats): { value: string; settled: boolean } | undefined {
+  if (!stat.isFile() || stat.ctimeNs <= 0n) return undefined;
+  const latest = stat.mtimeNs > stat.ctimeNs ? stat.mtimeNs : stat.ctimeNs;
+  return {
+    value: [stat.dev, stat.ino, stat.birthtimeNs, stat.ctimeNs, stat.mtimeNs, stat.size].join(":"),
+    settled: BigInt(Date.now()) * 1_000_000n - latest >= SETTLED_AFTER_NS,
   };
 }
 
@@ -1344,12 +1361,20 @@ export function createNodeFilesystemIdentityPort(hostPolicy?: FilesystemHostPoli
     async contentStamp(handle: PortHandle) {
       const file = handle as FileHandle;
       const stat = await file.stat({ bigint: true });
-      if (!stat.isFile() || stat.ctimeNs <= 0n || !(await contentWitnessTrustedOn(stat.dev, file))) return undefined;
-      const latest = stat.mtimeNs > stat.ctimeNs ? stat.mtimeNs : stat.ctimeNs;
-      return {
-        value: [stat.dev, stat.ino, stat.birthtimeNs, stat.ctimeNs, stat.mtimeNs, stat.size].join(":"),
-        settled: BigInt(Date.now()) * 1_000_000n - latest >= SETTLED_AFTER_NS,
-      };
+      const stamp = contentStampOf(stat);
+      // The descriptor identifies the file's mount even for a separately mounted leaf.
+      if (stamp === undefined || !(await contentWitnessTrustedOn(stat.dev, `/proc/self/fd/${file.fd}`))) return undefined;
+      return stamp;
+    },
+    async pathContentStamp(target: string) {
+      let stat: BigIntStats;
+      try {
+        stat = await fs.lstat(target, { bigint: true });
+      } catch {
+        return undefined;
+      }
+      const stamp = contentStampOf(stat);
+      return stamp !== undefined && (await contentWitnessTrustedOn(stat.dev, target)) ? stamp : undefined;
     },
     relationshipCache(root: string, key: string) {
       if (!policy.enforcePrivateMode || process.getuid === undefined) return undefined;
