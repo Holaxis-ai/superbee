@@ -76,7 +76,7 @@ test("OKF 0.3 graph links resolve path fields from their containing concept", as
   const bundle = { root, backend: new FilesystemBackend(root) };
   await fs.mkdir(path.join(root, "metrics"));
   await fs.writeFile(path.join(root, "index.md"), "---\nokf_version: '0.3'\n---\n# Metrics\n");
-  for (const target of ["peer.md", "metrics/peer.md", "root-only.md"]) {
+  for (const target of ["peer.md", "metrics/peer.md", "root-only.md", "metrics/all project records.md"]) {
     await fs.writeFile(path.join(root, target), "---\ntype: Metric\n---\nPeer metric.\n");
   }
   await fs.writeFile(path.join(root, "metrics", "untyped.md"), "# Plain Markdown\n");
@@ -84,7 +84,7 @@ test("OKF 0.3 graph links resolve path fields from their containing concept", as
     "---",
     "type: Metric",
     "resource: peer.md",
-    "sources: { resource: /peer.md }",
+    "sources: [{ resource: /peer.md }, { resource: all project records.md }]",
     "computation: root-only.md",
     "superseded_by: untyped.md",
     "executor: { resource: 'urn:peer.md' }",
@@ -97,6 +97,9 @@ test("OKF 0.3 graph links resolve path fields from their containing concept", as
   const targets = async () => (await queryEdges(bundle, { from: "metrics/source" })).map(({ to }) => to);
   assert.deepEqual(await targets(), ["metrics/peer", "peer"]);
   assert.deepEqual(await targets(), ["metrics/peer", "peer"], "cached facts resolve against the same bundle");
+  class BackendWithoutRelationshipCache extends FilesystemBackend {}
+  const uncached = { root, backend: new BackendWithoutRelationshipCache(root) };
+  assert.deepEqual(await queryEdges(uncached), await queryEdges(bundle));
   await fs.rm(path.join(root, "metrics", "peer.md"));
   assert.deepEqual(await targets(), ["peer"], "0.3 never retries a missing relative target from the root");
   const neighborhood = await readRelationshipPage(bundle, "metrics/source", 10);

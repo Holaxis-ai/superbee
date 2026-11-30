@@ -310,7 +310,7 @@ export function relationshipSource(doc: OkfDocument, okfVersion?: string): Relat
   return {
     ...source,
     concept: true,
-    links: [...parseLinksFromDoc(doc, { skipCode: true }), ...parsePathFieldLinks(doc)],
+    links: [...parseLinksFromDoc(doc, okfVersion), ...parsePathFieldLinks(doc)],
   };
 }
 

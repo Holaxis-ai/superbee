@@ -86,6 +86,11 @@ import type { FilesystemBackendOptions, FilesystemHostPolicy } from "./filesyste
 
 type CachedRelationshipSource = RelationshipSource & { stamp: string | null };
 
+function relationshipCacheFormat(edition: string | undefined): number {
+  // Old readers must rebuild instead of reusing facts derived under the 0.3 rules.
+  return edition === "0.3" ? 2 : 1;
+}
+
 function cachedRelationshipSource(value: unknown, edition: string | undefined): CachedRelationshipSource | undefined {
   if (!isOkfRecord(value)) return;
   const { id, title, stamp, links, concept } = value;
@@ -111,7 +116,7 @@ function cachedRelationshipSources(raw: string | undefined, edition: string | un
   } catch {
     return;
   }
-  if (!isOkfRecord(cache) || cache.format !== 1 || cache.parser !== RELATIONSHIP_PARSER_VERSION ||
+  if (!isOkfRecord(cache) || cache.format !== relationshipCacheFormat(edition) || cache.parser !== RELATIONSHIP_PARSER_VERSION ||
       cache.edition !== (edition ?? null) || !Array.isArray(cache.sources)) return;
   const records = new Map<string, CachedRelationshipSource>();
   for (const value of cache.sources) {
@@ -384,7 +389,7 @@ export class FilesystemBackend implements StorageBackend {
     for (const { skipped } of batches) for (const row of skipped) options.onSkip?.(row);
     if (records.length !== cached.size || records.some(record => cached.get(record.id) !== record)) {
       await cache.write(JSON.stringify({
-        format: 1,
+        format: relationshipCacheFormat(edition),
         parser: RELATIONSHIP_PARSER_VERSION,
         edition: edition ?? null,
         sources: records.filter(record => record.stamp !== null),

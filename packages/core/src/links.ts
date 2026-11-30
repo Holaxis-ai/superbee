@@ -412,9 +412,12 @@ type ConceptLinkTarget =
   | { kind: "outside_bundle" | "not_concept" };
 
 const NOT_CONCEPT = { kind: "not_concept" } as const;
+const URI_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
 /** Classify a Markdown href relative to its containing document or the explicit bundle root. */
-export function classifyConceptLink(fromId: ConceptId, href: string): ConceptLinkTarget {
+export function classifyConceptLink(fromId: ConceptId, href: string, okfVersion?: string): ConceptLinkTarget {
+  // OKF 0.3 paths are URI references. Preserve the earlier interpretation of legacy filenames.
+  if (okfVersion === "0.3" && (URI_SCHEME.test(href) || /\s|%(?![0-9a-f]{2})/i.test(href))) return NOT_CONCEPT;
   // Remove query and fragment syntax before decoding characters in the filename.
   const target = (href.split("#")[0] ?? "").split("?")[0]?.trim() ?? "";
   if (target === "" || target.startsWith("//") || isExternalHref(target)) return NOT_CONCEPT;
@@ -441,8 +444,8 @@ export function classifyConceptLink(fromId: ConceptId, href: string): ConceptLin
 }
 
 /** Resolve an internal Markdown concept href, or return null for any non-concept link. */
-export function resolveConceptId(fromId: ConceptId, href: string): ConceptId | null {
-  const target = classifyConceptLink(fromId, href);
+export function resolveConceptId(fromId: ConceptId, href: string, okfVersion?: string): ConceptId | null {
+  const target = classifyConceptLink(fromId, href, okfVersion);
   return target.kind === "concept" ? target.id : null;
 }
 
@@ -474,10 +477,13 @@ export function relativeHref(fromId: ConceptId, target: string): string {
  * Outbound resolved cross-links of a document. Non-concept links (external,
  * anchors, non-`.md`) are dropped; broken (unresolved-target) links are kept.
  */
-export function parseLinksFromDoc(doc: OkfDocument, options?: { skipCode?: boolean }): Link[] {
+export function parseLinksFromDoc(doc: OkfDocument, okfVersion?: string): Link[] {
   const links: Link[] = [];
-  for (const raw of extractMarkdownLinks(doc.body, options)) {
-    const to = resolveConceptId(doc.id, raw.href);
+  const rawLinks = okfVersion === "0.3"
+    ? extractMarkdownLinks(doc.body, { skipCode: true })
+    : extractMarkdownLinks(doc.body);
+  for (const raw of rawLinks) {
+    const to = resolveConceptId(doc.id, raw.href, okfVersion);
     if (to === null) continue;
     links.push({ from: doc.id, to, text: raw.text, href: raw.href });
   }
@@ -489,8 +495,8 @@ export function parsePathFieldLinks(doc: OkfDocument): Link[] {
   const fm = doc.frontmatter;
   const links: Link[] = [];
   const add = (text: string, href: unknown) => {
-    if (typeof href !== "string" || /^[a-z][a-z0-9+.-]*:/i.test(href.trim())) return;
-    const to = resolveConceptId(doc.id, href);
+    if (typeof href !== "string") return;
+    const to = resolveConceptId(doc.id, href, "0.3");
     if (to !== null) links.push({ from: doc.id, to, text, href });
   };
   add("resource", fm.resource);
@@ -500,6 +506,6 @@ export function parsePathFieldLinks(doc: OkfDocument): Link[] {
   add("computation", fm.computation);
   if (isOkfRecord(fm.executor)) add("executor.resource", fm.executor.resource);
   if (isOkfRecord(fm.attester)) add("attester.resource", fm.attester.resource);
-  add("superseded_by", fm.superseded_by);
+  if (fm.status === "deprecated") add("superseded_by", fm.superseded_by);
   return links;
 }
