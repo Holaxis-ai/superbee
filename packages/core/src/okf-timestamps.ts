@@ -1,17 +1,20 @@
-/** Known OKF v0.2 timestamp slots, shared by authored-write validation and read-only diagnostics. */
+/** Known OKF timestamp slots shared by authored-write validation and read-only diagnostics. */
 import { InvalidInputError } from "./errors.js";
-import { parseIsoInstant } from "./verification.js";
+import { parseIsoInstant, parseOkfTimestamp } from "./verification.js";
 
-import { isOkfRecord as record, okfValuesEqual as equal, authoredOkfRows, type OkfRecord as RecordValue } from "./okf-authored-values.js";
+import { isAbsentOkfValue, isOkfRecord as record, okfValuesEqual as equal, authoredOkfRows, type OkfRecord as RecordValue } from "./okf-authored-values.js";
 
 export interface InvalidOkfTimestamp { field: string; value: unknown }
 
-function scan(frontmatter: RecordValue, existing?: RecordValue): InvalidOkfTimestamp[] {
+function scan(frontmatter: RecordValue, existing: RecordValue | undefined, okfVersion: string): InvalidOkfTimestamp[] {
+  const currentEdition = okfVersion === "0.3";
   const findings: InvalidOkfTimestamp[] = [];
-  const slot = (owner: unknown, key: string, field: string, previous?: unknown): void => {
+  const slot = (owner: unknown, key: string, field: string, previous?: unknown, required = false): void => {
     if (!record(owner) || !Object.hasOwn(owner, key)) return;
     const value = owner[key];
-    if (typeof value === "string" && parseIsoInstant(value) !== null) return;
+    if (currentEdition) {
+      if ((!required && isAbsentOkfValue(value)) || parseOkfTimestamp(value) !== null) return;
+    } else if (typeof value === "string" && parseIsoInstant(value) !== null) return;
     if (record(previous) && Object.hasOwn(previous, key) && equal(value, previous[key])) return;
     findings.push({ field, value });
   };
@@ -23,9 +26,10 @@ function scan(frontmatter: RecordValue, existing?: RecordValue): InvalidOkfTimes
   slot(frontmatter, "stale_after", "stale_after", existing);
   window(frontmatter.usage_window, "usage_window", existing?.usage_window);
   for (const key of ["verified", "sources"] as const) {
-    authoredOkfRows(frontmatter[key], existing?.[key], key === "verified").forEach(({ entry, index }) => {
-      const path = key === "verified" && !Array.isArray(frontmatter.verified) ? key : `${key}[${index}]`;
-      if (key === "verified") slot(entry, "at", `${path}.at`);
+    const allowBare = key === "verified" || currentEdition;
+    authoredOkfRows(frontmatter[key], existing?.[key], allowBare).forEach(({ entry, index }) => {
+      const path = !Array.isArray(frontmatter[key]) ? key : `${key}[${index}]`;
+      if (key === "verified") slot(entry, "at", `${path}.at`, undefined, true);
       else {
         slot(entry, "last_modified", `${path}.last_modified`);
         if (record(entry)) window(entry.usage_window, `${path}.usage_window`);
@@ -36,14 +40,16 @@ function scan(frontmatter: RecordValue, existing?: RecordValue): InvalidOkfTimes
 }
 
 /** Inspect stored values without normalizing, inferring offsets, or validating arbitrary extensions. */
-export function invalidOkfTimestamps(frontmatter: RecordValue): InvalidOkfTimestamp[] {
-  return scan(frontmatter);
+export function invalidOkfTimestamps(frontmatter: RecordValue, okfVersion = "0.2"): InvalidOkfTimestamp[] {
+  return scan(frontmatter, undefined, okfVersion);
 }
 
 /** Reject newly supplied invalid timestamps while preserving unchanged imported values. */
-export function assertAuthoredOkfTimestamps(frontmatter: RecordValue, existing?: RecordValue): void {
-  const first = scan(frontmatter, existing)[0];
-  if (first) throw new InvalidInputError(
-    `OKF v0.2 ${first.field} requires a valid ISO-8601 date and time with an explicit UTC offset (e.g. 2026-09-08T18:30:00Z or 2026-09-08T12:30:00-06:00)`,
-  );
+export function assertAuthoredOkfTimestamps(frontmatter: RecordValue, existing?: RecordValue, okfVersion = "0.2"): void {
+  const first = scan(frontmatter, existing, okfVersion)[0];
+  if (!first) return;
+  const requirement = okfVersion === "0.3"
+    ? "a valid date or RFC 3339 date-time (e.g. 2026-09-08 or 2026-09-08T18:30:00Z)"
+    : "a valid ISO-8601 date and time with an explicit UTC offset (e.g. 2026-09-08T18:30:00Z or 2026-09-08T12:30:00-06:00)";
+  throw new InvalidInputError(`OKF v${okfVersion} ${first.field} requires ${requirement}`);
 }
