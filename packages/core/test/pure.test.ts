@@ -290,10 +290,17 @@ test("freshness: v0.2 stale_after expires at the instant, even without a generat
   for (const okfVersion of [undefined, "0.1"]) {
     assert.equal(freshness(doc, { okfVersion, now: new Date(expiry + 1) }).verdict, "empty");
   }
+  const recent: OkfDocument = { ...doc, frontmatter: { type: "T", generated: { at: "2026-07-01T12:00:00Z" } } };
+  const options = { okfVersion: "0.2", now: new Date(expiry) };
+  assert.equal(freshness(recent, options).verdict, "fresh");
   for (const invalid of ["2026-07-01", "2026-07-01T12:34:56", "2026-02-30T00:00:00Z", "", 123, null]) {
-    assert.equal(freshness({ ...doc, frontmatter: { type: "T", stale_after: invalid } }, {
-      okfVersion: "0.2", now: new Date(expiry),
-    }).verdict, "empty", String(invalid));
+    const malformed = { ...recent, frontmatter: { ...recent.frontmatter, stale_after: invalid } };
+    const result = freshness(malformed, options);
+    assert.equal(result.verdict, "empty", String(invalid));
+    assert.match(result.reason ?? "", /invalid stale_after/);
+    assert.equal(result.ageMs, expiry - Date.parse("2026-07-01T12:00:00Z"));
+    assert.match(freshness(malformed, { ...options, maxAgeMs: 1 }).reason ?? "", /exceeds/);
+    assert.match(freshness(malformed, { ...options, dependsOn: ["2026-07-01T12:01:00Z"] }).reason ?? "", /dependency/);
   }
 });
 

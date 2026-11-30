@@ -533,7 +533,7 @@ export interface FreshnessOptions {
 
 /** The outcome of a {@link freshness} judgment. */
 export interface FreshnessResult {
-  /** `fresh` / `stale` / `empty` (no usable clock and no elapsed v0.2 `stale_after`). */
+  /** `empty` means freshness is unknown because a usable clock is missing or an explicit deadline is invalid. */
   verdict: FreshnessVerdict;
   /** Age in milliseconds relative to the comparison instant, when a meaningful-change time was present. */
   ageMs?: number;

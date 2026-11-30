@@ -2,7 +2,7 @@
  * The bundle health report: every finding `superbee status` prints, computed from one bundle read.
  *
  * Composition only: Kind conformance is `validateAgainstKind`, links are `parseLinksFromDoc` and
- * `parseQualifiedLinks`, staleness is `freshness()`, View registrations are `parseRegistration`.
+ * `parseQualifiedLinks`, staleness is determined by `freshness.ts`, View registrations are `parseRegistration`.
  * One `loadKinds`, one lenient `query`, two prefix-scoped `listBlobs` and one root-index read per
  * call; every finding derives in memory from those results. Orphans and both graph lints come from
  * the edge sets built while scanning for unresolved links, never a per-document backlink query.
@@ -21,7 +21,7 @@ import {
   parseDependencies,
   type ParsedDependencies,
 } from "../dependencies.js";
-import { freshness, invalidLegacyTimestamp, staleAfterInstant } from "../freshness.js";
+import { freshnessAgainstDeadline, invalidLegacyTimestamp, readStaleAfter } from "../freshness.js";
 import { MalformedDocumentError } from "../frontmatter-contract.js";
 import {
   freshnessHorizonMs,
@@ -526,25 +526,20 @@ export async function bundleHealth(bundle: Bundle, options: BundleHealthOptions 
     }
     const kind = registry.kinds.get(docType(doc));
     const horizonMs = kind ? freshnessHorizonMs(kind) : undefined;
-    const hasStaleAfter = okfVersion === "0.2" && Object.hasOwn(doc.frontmatter, "stale_after");
-    const staleAfterIsInvalid = hasStaleAfter && staleAfterInstant(doc.frontmatter.stale_after) === null;
-    if (staleAfterIsInvalid) {
-      invalidStaleAfter.push({ id: doc.id, type: docType(doc), value: diagnosticValue(doc.frontmatter.stale_after) });
+    const deadline = readStaleAfter(doc.frontmatter, okfVersion);
+    if (deadline.state === "invalid") {
+      invalidStaleAfter.push({ id: doc.id, type: docType(doc), value: diagnosticValue(deadline.value) });
     }
-    // A readable stale_after is a string: staleAfterInstant accepts strings only.
-    const staleAfter = hasStaleAfter && !staleAfterIsInvalid
-      ? doc.frontmatter.stale_after as string
-      : undefined;
-    if (horizonMs === undefined && staleAfter === undefined) continue;
-    const result = freshness(doc, { maxAgeMs: horizonMs, now, okfVersion });
-    if (result.verdict === "empty" && horizonMs !== undefined) {
+    if (horizonMs === undefined && deadline.state !== "valid") continue;
+    const result = freshnessAgainstDeadline(doc, { maxAgeMs: horizonMs, now, okfVersion }, deadline);
+    if (result.verdict === "empty" && result.ageMs === undefined && horizonMs !== undefined) {
       noTimestamp.push({ id: doc.id, type: docType(doc) });
     } else if (result.verdict === "stale") {
       stale.push({
         id: doc.id,
         ...(result.ageMs === undefined ? {} : { age_ms: result.ageMs }),
         ...(horizonMs === undefined ? {} : { horizon_ms: horizonMs }),
-        ...(staleAfter === undefined ? {} : { stale_after: staleAfter }),
+        ...(deadline.state === "valid" ? { stale_after: deadline.value } : {}),
       });
     }
   }
