@@ -67,8 +67,8 @@ door's graph index and cache), `bundles.inspect.v1`, `bundles.list.v1`, and ever
   (the operation's own wording and retry table); optional `error` (keys a refusal carries after
   `code`, `message` and `retryable`, such as a write's state); `maximumInputBytes` and
   `maximumOutputBytes`. `defineContract()` checks one when its module loads.
-- `write` (on a contract that writes): `{unknownOutcome}`, the code for an answer the operation
-  cannot vouch for. See "Writes" below.
+- `writes: true` on a contract that changes the bundle (absent: it only reads), and `writeStates`
+  on a write. See "Writes" below.
 - `Operation`: a contract plus `run(ports, input, context)`. `Ports` is a type parameter
   (`StorePorts`, `{store}`, by default), so an operation that needs a search port asks for it and
   no other operation does. `defineOperation(contract, run)`.
@@ -115,55 +115,29 @@ There is no registry here. A door lists the operations it offers.
 
 `recipes.apply-evolution.v1` is the first operation that writes; later writes follow it.
 
-1. **A preview and an apply, two ids.** The preview reads and returns a token over everything it
-   read; the apply takes the token back, recomputes, and refuses `plan_changed` when it differs.
-   A door admits the two separately.
-2. **Every refusal says what was written.** A contract with `write` lists `writeState` first in
-   `error`; `refusal()` fills it in (`not_applied`, or `unknown` for the unknown-outcome code)
-   unless the operation gives its own. An operation that writes more than one document adds
-   `partial` and `applied` and names `completed` and `pending` targets.
-3. **The operation reports its own unknown outcome.** Once `run` may have saved, it throws its own
-   refusal with the write state, never a bare error. The runner then keeps that refusal ahead of a
-   cancelled or expired request, does not check the request again after `run` returns, and seals
-   with `saved`, so a failing answer reads `write_outcome_unknown`, never "nothing saved".
-4. **A refusal keeps its cause.** `OperationRefusal`'s `cause` is the failure behind it, for a
-   door in the same process that presents failures its own way (the CLI keeps its error codes this
+1. **A contract that writes says so, in one place: `writes: true`.** Absent, the operation only
+   reads, and a door may list it as read-only. A write lists
+   `WRITE_REFUSALS` (the runner's refusals and `write_outcome_unknown`), and may narrow
+   `WRITE_STATES` with `writeStates`.
+2. **Every refusal of a write says what was written, as `writeState`, first after `retryable`.**
+   `not_applied`: nothing. `partial`: some of its writes were made and the rest were not.
+   `applied`: every write was made, but the operation could not finish. `unknown`: a write may or
+   may not have saved. The runner owns the key: the answer schema adds it, and a contract may not
+   declare it.
+3. **Unknown unless known.** A refusal of a write's input says `not_applied`. Otherwise the
+   operation says what it knows by throwing its own refusal with a `writeState`; anything it does
+   not classify (`internal_error`, the request stopping, a door's own code for a failure) says
+   `unknown`. A write's own refusal comes before a stopped request; the runner does not check the
+   request again after `run`; and `seal` treats a write's data as saved, so an answer that fails
+   its check reads `write_outcome_unknown`.
+4. **A write retries nothing by default.** A refusal carrying `writeState` says `retryable: false`
+   unless the contract names the code in `retryable`.
+5. **A preview and an apply, two ids.** The preview's token binds what it read; the apply recomputes
+   and refuses `version_conflict` (with `not_applied`) when the preview no longer matches, the same
+   code a lost compare-and-swap during the writes gives (with what was written). There is no
+   request-id lookup; a re-preview shows the bundle as it is.
+6. **A refusal keeps its cause.** `OperationRefusal`'s `cause` is the failure behind it, for a door
+   in the same process that presents failures its own way (the CLI keeps its error codes this
    way). It never reaches the answer.
-5. **Who writes comes from the door.** An actor is a port the door fills from the caller it
+7. **Who writes comes from the door.** An actor is a port the door fills from the caller it
    admitted, never an input field.
-
-## How a door adds its own keys
-
-The definition stays as it is; a door composes around it with plain zod. Spreading `.shape` is
-safe because a contract's `input` carries no object-level checks.
-
-```ts
-import { z } from "zod";
-import { answerSchema, documentsReadContract as documentsRead, jsonSchema } from "@superbee/operations/contracts";
-
-// A key the door needs first, then the bare input.
-const input = z.object({ bundleId, ...documentsRead.input.shape }).strict();
-// The bare data first, then the door's own answer keys.
-const data = z.object({ ...documentsRead.data.shape, readSnapshot: snapshot.optional() }).strict();
-// The door's whole refusal list, in its wire order. It must keep the operation's own.
-const answer = answerSchema(documentsRead, { data, refusals: DOOR_REFUSALS });
-
-advertise({ input: jsonSchema(input), answer: jsonSchema(answer) });
-```
-
-At run time the door uses the same steps, with its own work between them:
-
-```ts
-const parsed = parseInput(documentsRead, raw, context, { schema: input });
-if (!parsed.ok) return parsed.answer;
-// ...the door admits the caller and scopes the store here...
-try {
-  const bare = await runParsed(documentsRead, { store }, { documentId: parsed.input.documentId }, context);
-  return seal(documentsRead, { ...bare, readSnapshot }, { schema: answer });
-} catch (error) {
-  return refusalFor(documentsRead, error, context, { refuse: doorRefusal });
-}
-```
-
-`seal` checks and measures the door's whole answer, so the bound holds for what the door sends.
-`doorRefusal` maps the door's own failures (admission, resolution, its stores) to its own codes.

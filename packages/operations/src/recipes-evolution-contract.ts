@@ -130,14 +130,6 @@ export const recipesPreviewEvolutionContract = defineContract({
   maximumOutputBytes: RECIPE_EVOLUTION_MAX_OUTPUT_BYTES,
 });
 
-/**
- * What an apply refusal says was written. `not_applied`: nothing. `partial`: the `completed` targets
- * were written and the `pending` ones were not. `applied`: every planned write was made, but the
- * bundle did not read as the plan promised afterwards. `unknown`: one write may or may not have
- * saved; `completed` were written before it.
- */
-export const APPLY_WRITE_STATES = ["not_applied", "partial", "applied", "unknown"] as const;
-
 export const recipesApplyEvolutionContract = defineContract({
   id: "recipes.apply-evolution.v1",
   input: z.object({ recipe: recipeReference, planToken: planTokenSchema }).strict(),
@@ -169,9 +161,8 @@ export const recipesApplyEvolutionContract = defineContract({
     "recipe_not_found",
     "recipe_invalid",
     "validation_failed",
-    "plan_changed",
+    "version_conflict",
     "plan_blocked",
-    "concurrent_change",
     "write_rejected",
     "postcondition_failed",
     "write_outcome_unknown",
@@ -183,17 +174,21 @@ export const recipesApplyEvolutionContract = defineContract({
   messages: {
     recipe_not_found: "No recipe source here offers that recipe.",
     recipe_invalid: "The recipe cannot be read, or cannot target this bundle.",
-    plan_changed: "The bundle or the recipe changed since that plan was previewed. Preview again and apply the new plan.",
+    version_conflict: "The preview no longer matches this bundle. Preview the recipe again.",
     plan_blocked: "That plan has blockers, so nothing was written.",
-    concurrent_change: "The bundle changed while the plan was being applied. Preview again to continue.",
     write_rejected: "The bundle refused a planned write. Preview again to continue.",
     postcondition_failed:
       "Every planned write was made, but the bundle could not be confirmed to match the plan afterwards. Preview again.",
     write_outcome_unknown: "A write may or may not have been saved. Preview again to see the bundle as it is.",
   },
+  /**
+   * A refusal says what was written (`writeState`, first): `not_applied`; `partial`, the `completed`
+   * targets were written and the `pending` ones were not; `applied`, every planned write was made but
+   * the bundle did not read as the plan promised afterwards; `unknown`, a write may or may not have
+   * saved, after the `completed` ones.
+   */
   error: {
-    writeState: z.enum(APPLY_WRITE_STATES),
-    /** The targets written before the refusal, in plan order; a Reference carries `assetKind`. */
+    /** The targets this apply wrote before the refusal, in plan order; a Reference carries `assetKind`. */
     completed: z
       .array(written.extend({ assetKind: z.literal("reference").optional() }).strict())
       .optional(),
@@ -203,7 +198,7 @@ export const recipesApplyEvolutionContract = defineContract({
      * (`unverifiable`). */
     reason: z.enum(["changed", "unverifiable"]).optional(),
   },
-  write: { unknownOutcome: "write_outcome_unknown" },
+  writes: true,
   maximumInputBytes: READ_INPUT_BYTES,
   maximumOutputBytes: RECIPE_EVOLUTION_MAX_OUTPUT_BYTES,
 });

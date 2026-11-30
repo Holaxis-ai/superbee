@@ -33,9 +33,14 @@ function localContext(): OperationContext {
   return { requestId: randomUUID(), now: new Date(), deadline: new Date(8.64e15), signal: new AbortController().signal };
 }
 
-function refusedError({ error }: RefusalAnswer, usage: string): CliError {
+/** Only an answer the command cannot present reaches here: one that fails its schema, or one past
+ * the canonical JSON's 10,000-value bound. The local door has no byte bound of its own. */
+function refusedError({ error }: RefusalAnswer, usage: string, help: string): CliError {
   if (error.code === "invalid_input") return new CliError("USAGE", usage);
-  return new CliError("RUNTIME", error.message, { details: { code: error.code, ...(error.writeState ? { write_state: error.writeState } : {}) } });
+  return new CliError("RUNTIME", error.message, {
+    details: { code: error.code, ...(error.writeState ? { write_state: error.writeState } : {}) },
+    help,
+  });
 }
 
 async function run<I extends z.ZodObject, D extends z.ZodObject, P extends object>(
@@ -43,18 +48,20 @@ async function run<I extends z.ZodObject, D extends z.ZodObject, P extends objec
   ports: P,
   input: z.input<I>,
   usage: string,
+  help: string,
 ): Promise<z.output<D>> {
   const context = localContext();
   const parsed = parseInput(operation, input, context);
-  if (!parsed.ok) throw refusedError(parsed.answer, usage);
+  if (!parsed.ok) throw refusedError(parsed.answer, usage, help);
   let data: z.output<D>;
   try {
     data = await runParsed(operation, ports, parsed.input as z.output<I>, context);
   } catch (error) {
     throw classifyBundleError(error instanceof OperationRefusal && error.cause !== undefined ? error.cause : error);
   }
-  const sealed = seal(operation, data, operation.write ? { saved: { code: operation.write.unknownOutcome } } : {});
-  if (!sealed.ok) throw refusedError(sealed, usage);
+  // A local command prints whatever size it is given, as it always has.
+  const sealed = seal(operation, data, { maximumOutputBytes: Number.MAX_SAFE_INTEGER });
+  if (!sealed.ok) throw refusedError(sealed, usage, help);
   return sealed.data;
 }
 
@@ -68,6 +75,7 @@ export async function previewRecipeEvolution(store: StorageBackend, reference: s
     { store, recipeSources: offering(reference, recipe) },
     { recipe: reference },
     "the recipe reference is longer than 1024 bytes",
+    "the plan is too large to present; evolve from a recipe that changes fewer definitions at a time",
   );
   return planReceipt(data);
 }
@@ -84,6 +92,7 @@ export async function applyRecipeEvolutionPlan(
     { store, recipeSources: offering(reference, recipe), ...(actor === undefined ? {} : { actor }) },
     { recipe: reference, planToken },
     "--apply requires the exact plan_token a 'recipe evolve' plan printed (sha256:<64 hex digits>)",
+    "the apply ran but its receipt is too large to present; run 'recipe evolve' without --apply to see the bundle as it is",
   );
   return applyReceipt(data);
 }

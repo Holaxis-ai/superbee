@@ -29,7 +29,7 @@ import {
   recipesPreviewEvolutionContract,
 } from "./recipes-evolution-contract.js";
 import { OperationRefusal, defineOperation, type OperationContext } from "./operation.js";
-import { OperationStopped, checkActive } from "./run.js";
+import { OperationStopped, checkActive, engineRefusal } from "./run.js";
 
 export interface RecipeEvolutionPorts {
   /** The bundle, already scoped to the caller. */
@@ -166,8 +166,9 @@ function applyData(result: RecipeEvolutionApplyResult): ApplyData {
   };
 }
 
-const completedRows = (rows: readonly RecipeEvolutionCompletedDefinition[]) =>
-  rows.map((row) => ({ ...writtenRow(row), ...(row.asset_kind ? { assetKind: row.asset_kind } : {}) }));
+/** The targets an apply wrote, out of the ones Core handled. */
+const writtenRows = (rows: readonly RecipeEvolutionCompletedDefinition[]) =>
+  rows.filter((row) => row.stamped).map((row) => ({ ...writtenRow(row), ...(row.asset_kind ? { assetKind: row.asset_kind } : {}) }));
 
 function causeOf<T>(error: unknown, type: abstract new (...args: never[]) => T): T | undefined {
   for (let current = error, depth = 0; current instanceof Error && depth < 8; current = current.cause, depth += 1) {
@@ -176,20 +177,41 @@ function causeOf<T>(error: unknown, type: abstract new (...args: never[]) => T):
   return undefined;
 }
 
+const APPLY_REFUSALS: readonly string[] = recipesApplyEvolutionContract.refusals;
+
+/**
+ * A failure the apply knows came before its first write: the same refusal, saying `not_applied`.
+ * Core's apply writes only inside its write loop and its postcondition, both of which it wraps, so
+ * anything else it throws came from its first plan.
+ */
+function beforeWriting(error: unknown): OperationRefusal {
+  const notApplied = { writeState: "not_applied" };
+  if (error instanceof OperationRefusal) {
+    return new OperationRefusal(error.code, error.answerMessage, { ...error.details, ...notApplied }, { cause: error.cause ?? error });
+  }
+  const engine = engineRefusal(error);
+  const code = error instanceof OperationStopped ? error.code : engine && APPLY_REFUSALS.includes(engine) ? engine : "internal_error";
+  return new OperationRefusal(code, undefined, notApplied, { cause: error });
+}
+
 /**
  * The refusal for a failure of Core's apply, saying what was written. Core's own refusals before
  * the first write (a stale token, a blocked plan) wrote nothing. Once writing, Core stops at the
- * first failed target and reports `completed` and `pending`: a lost compare-and-swap or a refused
- * write left that target unwritten, so the state is known; any other failure may have saved it.
+ * first failed target and reports what it handled: a lost compare-and-swap or a refused write left
+ * that target unwritten, so the state is known; any other failure may have saved it. Core's
+ * `completed` also lists targets the plan left alone; only the ones this apply wrote count.
  */
 function applyRefusal(error: unknown): OperationRefusal {
-  const refuse = (code: string, details?: Record<string, unknown>) => new OperationRefusal(code, undefined, details, { cause: error });
-  if (error instanceof RecipeEvolutionPlanChanged) return refuse("plan_changed");
-  if (error instanceof RecipeEvolutionBlocked) return refuse("plan_blocked");
+  const refuse = (code: string, details: Record<string, unknown>, message?: string) =>
+    new OperationRefusal(code, message, details, { cause: error });
+  if (error instanceof RecipeEvolutionPlanChanged) return refuse("version_conflict", { writeState: "not_applied" });
+  if (error instanceof RecipeEvolutionBlocked) return refuse("plan_blocked", { writeState: "not_applied" });
   if (error instanceof RecipeEvolutionInterrupted) {
-    const progress = { completed: completedRows(error.completed), pending: [...error.pending] };
-    const known = { writeState: error.completed.length > 0 ? "partial" : "not_applied", ...progress };
-    if (error.reason === "race" || error.reason === "edition_changed") return refuse("concurrent_change", known);
+    const completed = writtenRows(error.completed);
+    const progress = { completed, pending: [...error.pending] };
+    const known = { writeState: completed.length > 0 ? "partial" : "not_applied", ...progress };
+    if (error.reason === "race" || error.reason === "edition_changed")
+      return refuse("version_conflict", known, "The bundle changed while the plan was being applied. Preview the recipe again.");
     if (error.reason === "write_policy") return refuse("write_rejected", known);
     // The guarded store stopped the request before the call, so that target was not written.
     const stopped = causeOf(error.cause, OperationStopped);
@@ -201,14 +223,13 @@ function applyRefusal(error: unknown): OperationRefusal {
   if (error instanceof RecipeEvolutionPostcondition) {
     return refuse("postcondition_failed", {
       writeState: "applied",
-      completed: completedRows(error.completed),
+      completed: writtenRows(error.completed),
       pending: [],
       reason: error.reason,
     });
   }
-  if (error instanceof RecipeInputError) return refuse("recipe_invalid");
-  // Anything else came from Core's first plan, before its first write.
-  throw error;
+  if (error instanceof RecipeInputError) return beforeWriting(new OperationRefusal("recipe_invalid", error.message, undefined, { cause: error }));
+  return beforeWriting(error);
 }
 
 export const recipesPreviewEvolution = defineOperation(
@@ -224,8 +245,13 @@ export const recipesPreviewEvolution = defineOperation(
 export const recipesApplyEvolution = defineOperation(
   recipesApplyEvolutionContract,
   async ({ store, recipeSources, actor }: RecipeEvolutionApplyPorts, input, context) => {
-    const recipe = await recipeFor(recipeSources, input.recipe);
-    checkActive(context);
+    let recipe: LoadedRecipe;
+    try {
+      recipe = await recipeFor(recipeSources, input.recipe);
+      checkActive(context);
+    } catch (error) {
+      throw beforeWriting(error);
+    }
     let result: RecipeEvolutionApplyResult;
     try {
       result = await applyRecipeEvolution(bundleOf(store, context), recipe, input.planToken, {
@@ -238,7 +264,7 @@ export const recipesApplyEvolution = defineOperation(
     try {
       return applyData(result);
     } catch (error) {
-      throw new OperationRefusal("write_outcome_unknown", undefined, undefined, { cause: error });
+      throw new OperationRefusal("write_outcome_unknown", undefined, { writeState: "unknown" }, { cause: error });
     }
   },
 );

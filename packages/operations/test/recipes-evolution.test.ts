@@ -10,6 +10,7 @@ import {
   answerSchema,
   jsonSchema,
   recipesApplyEvolution,
+  refusal,
   recipesPreviewEvolution,
   runOperation,
   type OperationContext,
@@ -224,8 +225,8 @@ test("an apply writes exactly the previewed plan and says so", async () => {
   assert.equal((await store.versions("conventions/widget"))[0]!.actor, "process:recipe-test");
   // The bundle moved, so the same token is now a stale preview: nothing more is written.
   assert.deepEqual(errorOf(await apply(store, token)), {
-    code: "plan_changed",
-    message: "The bundle or the recipe changed since that plan was previewed. Preview again and apply the new plan.",
+    code: "version_conflict",
+    message: "The preview no longer matches this bundle. Preview the recipe again.",
     retryable: false,
     writeState: "not_applied",
   });
@@ -251,8 +252,8 @@ test("an apply refuses a stale preview without writing", async () => {
   await editElsewhere(store, "conventions/gadget");
   const before = (await store.read("conventions/widget")).version;
   assert.deepEqual(errorOf(await apply(store, token)), {
-    code: "plan_changed",
-    message: "The bundle or the recipe changed since that plan was previewed. Preview again and apply the new plan.",
+    code: "version_conflict",
+    message: "The preview no longer matches this bundle. Preview the recipe again.",
     retryable: false,
     writeState: "not_applied",
   });
@@ -293,7 +294,7 @@ test("a lost race part way through says which targets were written and which wer
   const racing = withWriteHook(store, (id) => (id === "conventions/widget" ? editElsewhere(store, id) : undefined), true);
   const error = errorOf(await apply(racing, token));
   assert.deepEqual(Object.keys(error), ["code", "message", "retryable", "writeState", "completed", "pending"]);
-  assert.equal(error.code, "concurrent_change");
+  assert.equal(error.code, "version_conflict");
   assert.equal(error.writeState, "partial");
   assert.deepEqual((error.completed as Array<{ id: string; changed: boolean }>).map((row) => [row.id, row.changed]), [["conventions/gadget", true]]);
   assert.deepEqual(error.pending, ["conventions/widget"]);
@@ -307,7 +308,7 @@ test("a lost race at the first target says nothing was written", async () => {
   const racing = withWriteHook(store, (id) => (id === "conventions/gadget" ? editElsewhere(store, id) : undefined), true);
   const error = errorOf(await apply(racing, token));
   assert.deepEqual([error.code, error.writeState, error.completed, error.pending], [
-    "concurrent_change",
+    "version_conflict",
     "not_applied",
     [],
     ["conventions/gadget", "conventions/widget"],
@@ -342,6 +343,45 @@ test("a request cancelled between writes answers what it wrote, not as if nothin
   assert.deepEqual(await optionalOf(store, "conventions/widget"), ["size"]);
 });
 
+test("a deadline between writes is not retryable: the same apply would no longer match", async () => {
+  const store = await installed();
+  const token = await tokenOf(store);
+  let expired = false;
+  const expiring = withWriteHook(store, (id) => void (id === "conventions/gadget" && (expired = true)));
+  const deadline = new Date(Date.now() + 60_000);
+  const ctx = context({ deadline });
+  const realNow = Date.now;
+  Date.now = () => (expired ? deadline.getTime() : realNow());
+  try {
+    const error = errorOf(await apply(expiring, token, V2, ctx));
+    assert.deepEqual([error.code, error.retryable, error.writeState], ["deadline_exceeded", false, "partial"]);
+  } finally {
+    Date.now = realNow;
+  }
+  assert.equal(errorOf(await apply(store, token)).code, "version_conflict");
+});
+
+test("a rerun after a partial apply that writes nothing says not_applied, and lists only what it wrote", async () => {
+  const store = await installed();
+  const controller = new AbortController();
+  const cancelling = withWriteHook(store, (id) => {
+    if (id === "conventions/gadget") controller.abort();
+  });
+  const first = errorOf(await apply(cancelling, await tokenOf(store), V2, context({ signal: controller.signal })));
+  assert.equal(first.writeState, "partial");
+  // The fresh plan leaves gadget alone and updates widget; the rerun loses its race at widget.
+  const fresh = (await preview(store)) as { data: { planToken: string; definitions: Array<{ id: string; action: string }> } };
+  assert.deepEqual(fresh.data.definitions.map((row) => [row.id, row.action]), [
+    ["conventions/gadget", "unchanged"],
+    ["conventions/widget", "update"],
+  ]);
+  const gadget = (await store.read("conventions/gadget")).version;
+  const racing = withWriteHook(store, (id) => (id === "conventions/widget" ? editElsewhere(store, id) : undefined), true);
+  const error = errorOf(await apply(racing, fresh.data.planToken));
+  assert.deepEqual([error.code, error.writeState, error.completed, error.pending], ["version_conflict", "not_applied", [], ["conventions/widget"]]);
+  assert.equal((await store.read("conventions/gadget")).version, gadget);
+});
+
 test("a bundle changed after the writes says every write was made, and the check failed", async () => {
   const store = await installed();
   const token = await tokenOf(store);
@@ -370,6 +410,8 @@ test("both contracts advertise as JSON Schema, and every apply refusal carries w
   assert.deepEqual(Object.keys(error.properties), ["code", "message", "retryable", "writeState", "completed", "pending", "reason"]);
   assert.deepEqual(error.properties.writeState.enum, ["not_applied", "partial", "applied", "unknown"]);
   assert.deepEqual(error.required, ["code", "message", "retryable", "writeState"]);
+  // A write retries nothing by default.
+  for (const code of recipesApplyEvolution.refusals) assert.equal(refusal(recipesApplyEvolution, code).error.retryable, false, code);
   const previewError = (jsonSchema(answerSchema(recipesPreviewEvolution)) as { anyOf: Array<{ properties: Record<string, any> }> }).anyOf[1]!
     .properties.error;
   assert.deepEqual(Object.keys(previewError.properties), ["code", "message", "retryable"]);

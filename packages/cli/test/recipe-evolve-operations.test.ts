@@ -87,3 +87,29 @@ test("a failed apply keeps the CLI's error for Core's failure, and a malformed t
     (error: unknown) => error instanceof CliError && error.code === "USAGE" && /--apply requires the exact plan_token/.test(error.message),
   );
 });
+
+test("a plan over the operation's 1 MiB answer bound still prints locally", async () => {
+  // Five Kinds whose recipe-owned descriptions are replaced: the plan carries both texts of each.
+  const kinds = ["Alpha", "Bravo", "Charlie", "Delta", "Echo"];
+  const described = (version: string, text: string) => {
+    const loaded = parseRecipeFiles(
+      [
+        { path: "recipe.md", bytes: `---\ntype: Recipe\nid: large\ntitle: Large\nversion: "${version}"\nsummary: Large.\n---\n` },
+        ...kinds.map((kind) => ({
+          path: `conventions/${kind.toLowerCase()}.md`,
+          bytes: `---\ntype: Convention\ntitle: ${kind}\ngoverns: ${kind}\nfields:\n  required: [title]\n  optional: [size]\n  descriptions:\n    size: "${text}"\n---\n# ${kind}\n`,
+        })),
+      ],
+      "test:large",
+      { okfVersion: "0.2" },
+    );
+    assert.ok(loaded.ok, loaded.ok ? "" : loaded.error.message);
+    return loaded.recipe;
+  };
+  const backend = new MemoryBackend();
+  await backend.writeReserved("", "index.md", "---\nokf_version: '0.2'\n---\n# Large\n");
+  await installRecipe({ root: "mem://large", backend }, described("1", "o".repeat(120 * 1024)), { now: NOW });
+  const plan = await previewRecipeEvolution(backend, "large", described("2", "n".repeat(120 * 1024)));
+  assert.ok(JSON.stringify(plan).length > 1024 * 1024);
+  assert.equal(plan.ready, true, JSON.stringify(plan.blockers));
+});
