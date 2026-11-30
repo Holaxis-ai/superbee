@@ -729,7 +729,7 @@ export function unsendable(
   rel: string,
   bytes: Uint8Array,
   stored: { frontmatter: Frontmatter } | null,
-  context: Pick<ScanContext, "bundleId" | "okfVersion" | "documentInputBytes">,
+  context: Pick<ScanContext, "bundleId" | "documentInputBytes"> & { readonly okfVersion: string | undefined },
   /**
    * The host kernel's fence, both halves ({@link heldPathReason}, {@link heldTypeReason}), for a
    * document sent to an existing bundle: the scan and a conflict's resolution pass what the host said about
