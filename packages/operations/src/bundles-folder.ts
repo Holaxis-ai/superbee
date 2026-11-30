@@ -24,6 +24,7 @@ export const bundlesFolder = defineOperation(
   async ({ listFolder }: FolderPorts, { folder, after, section }, context) => {
     const page = await listFolder(folder, after, section === undefined ? {} : { section });
     checkActive(context);
-    return { entries: [...page.entries], ...(page.next === undefined ? {} : { next: page.next }) };
+    // The listing's page as it is: a page the schema does not admit fails the seal.
+    return page as { entries: string[]; next?: string };
   },
 );

@@ -102,3 +102,11 @@ test("the definition names its id, bounds and every refusal it can give, in wire
   assert.equal(bundlesFolder.maximumOutputBytes, 32 * 1024);
   assert.deepEqual(bundlesFolder.refusals, ["invalid_input", "result_too_large", "cancelled", "deadline_exceeded", "internal_error"]);
 });
+
+test("a page with a key the schema does not name is internal_error, not a page with the key dropped", async () => {
+  const listFolder: FolderLister = async () => ({ entries: ["a"], cursor: "x" }) as never;
+  assert.deepEqual(
+    await runOperation(bundlesFolder, {}, { listFolder }, context()),
+    refusal("internal_error", "The operation could not be completed."),
+  );
+});

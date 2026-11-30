@@ -49,6 +49,7 @@ export const documentsEdges = defineOperation(
         "result_too_large",
         `More than ${EDGES_MAX_ROWS} links match, or their text is too large. Narrow the selectors.`,
       );
-    return { edges: result.edges.map(({ from, to, text }) => ({ from, to, text })) };
+    // The index's rows as they are: a row the schema does not admit fails the seal.
+    return { edges: result.edges as Array<{ from: string; to: string; text: string }> };
   },
 );
