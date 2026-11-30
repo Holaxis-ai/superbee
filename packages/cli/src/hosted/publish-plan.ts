@@ -29,10 +29,12 @@ import {
   CONVENTION_TYPE,
   CONVENTIONS_PREFIX,
   isReservedFile,
+  InvalidInputError,
   MalformedDocumentError,
   matchesFilter,
   nonCanonicalDocumentId,
   parseMarkdown,
+  resolveOkfAuthoringVersion,
   stringifyDoc,
   type OkfDocument,
 } from "@superbee/core";
@@ -45,6 +47,8 @@ import type { GitBoardFacts } from "../bundle-home.js";
 import { digestOf, findPathCollision } from "./projection.js";
 import { FRONTMATTER_JSON_BYTES, unsendable, utf8 } from "./sync-scan.js";
 import { foldPath, stripHostText } from "@superbee/core";
+
+type PublishEdition = ReturnType<typeof resolveOkfAuthoringVersion>;
 
 const MiB = 1024 * 1024;
 
@@ -205,7 +209,7 @@ interface HistoryOptions {
 const VERIFIED_STAMP_ROOM_BYTES = 512;
 
 /** Earlier Git versions of one document, oldest first, as import rows (the current version excluded). */
-function gitVersions(board: GitBoardFacts, id: string, rel: string, current: string, okfVersion: "0.1" | "0.2" | undefined, now: number, documentInputBytes: number | null): { rows: CreateHistory[]; skipped: number; oversized: string[] } {
+function gitVersions(board: GitBoardFacts, id: string, rel: string, current: string, okfVersion: PublishEdition | undefined, now: number, documentInputBytes: number | null): { rows: CreateHistory[]; skipped: number; oversized: string[] } {
   const repoPath = board.prefix === "" ? rel : `${board.prefix}/${rel}`;
   const log = runGit(board.top, ["log", "--no-renames", "--format=%H%x1f%an <%ae>%x1f%aI", "HEAD", "--", repoPath]);
   if (log.status !== 0) return { rows: [], skipped: 0, oversized: [] };
@@ -260,23 +264,16 @@ function gitVersions(board: GitBoardFacts, id: string, rel: string, current: str
   return { rows: rows.reverse(), skipped, oversized };
 }
 
-/**
- * The edition the root index declares, read by core's own `okfVersionOfRootIndex` (the parser
- * `readBundleOkfVersion` applies): undefined when it declares none (a write then uses 0.1),
- * `unsupported` for an `okf_version` other than 0.1 or 0.2 or root frontmatter that does not
- * parse, which no hosted write can use.
- */
-function okfVersionOf(rootIndex: string | null): "0.1" | "0.2" | "unsupported" | undefined {
+/** The declared edition must be understood locally. Hosted decides whether to admit the creation. */
+function okfVersionOf(rootIndex: string | null): PublishEdition | "unsupported" | undefined {
   if (rootIndex === null) return undefined;
-  let version: string | undefined;
   try {
-    version = okfVersionOfRootIndex(rootIndex);
+    const version = okfVersionOfRootIndex(rootIndex);
+    return version === undefined ? undefined : resolveOkfAuthoringVersion(version);
   } catch (error) {
-    if (error instanceof MalformedDocumentError) return "unsupported";
+    if (error instanceof MalformedDocumentError || error instanceof InvalidInputError) return "unsupported";
     throw error;
   }
-  if (version === undefined) return undefined;
-  return version === "0.1" || version === "0.2" ? version : "unsupported";
 }
 
 /**
@@ -285,7 +282,7 @@ function okfVersionOf(rootIndex: string | null): "0.1" | "0.2" | "unsupported" |
  * every hosted write refuses while the Kind registry has a warning, and each document is prepared
  * as its first hosted edit, so a timestamp or actor the write supplies is not a problem.
  */
-function kindBlockers(documents: readonly CreateDocument[], okfVersion: "0.1" | "0.2" | undefined): PublishBlocker[] {
+function kindBlockers(documents: readonly CreateDocument[], okfVersion: PublishEdition | undefined): PublishBlocker[] {
   // As the host will store them: serialized, then parsed back.
   const docs: OkfDocument[] = documents.map((doc) => ({ id: doc.id, ...parseMarkdown(stringifyDoc(doc.frontmatter as OkfDocument["frontmatter"], doc.body), doc.id) }));
   const ids = new Set(docs.map((doc) => doc.id));
@@ -432,7 +429,7 @@ export async function planPublish(
   }
   if (rootIndex === null) blockers.push({ path: "index.md", reason: "no_root_index", message: "a hosted bundle needs a root index.md" });
   if (edition === "unsupported") {
-    blockers.push({ path: "index.md", reason: "unsupported_okf_version", message: "index.md declares an okf_version other than 0.1 or 0.2, or its frontmatter does not parse; the host could not write to the bundle" });
+    blockers.push({ path: "index.md", reason: "unsupported_okf_version", message: "index.md declares an OKF edition this CLI cannot author, or its frontmatter does not parse" });
   } else blockers.push(...kindBlockers(documents, okfVersion));
   // Paths that would be one file on a case-insensitive disk: documents (and their folders), then
   // every path the host claims, documents, reserved files and files together.
