@@ -30,6 +30,7 @@
 
 import { assertSafeConceptId, isReservedFile } from "./paths.js";
 import { InvalidInputError } from "./errors.js";
+import { isOkfRecord, okfRows } from "./okf-authored-values.js";
 import type { ConceptId, Link, OkfDocument } from "./types.js";
 
 /** Normalize POSIX segments without clamping traversal at the root. */
@@ -473,12 +474,32 @@ export function relativeHref(fromId: ConceptId, target: string): string {
  * Outbound resolved cross-links of a document. Non-concept links (external,
  * anchors, non-`.md`) are dropped; broken (unresolved-target) links are kept.
  */
-export function parseLinksFromDoc(doc: OkfDocument): Link[] {
+export function parseLinksFromDoc(doc: OkfDocument, options?: { skipCode?: boolean }): Link[] {
   const links: Link[] = [];
-  for (const raw of extractMarkdownLinks(doc.body)) {
+  for (const raw of extractMarkdownLinks(doc.body, options)) {
     const to = resolveConceptId(doc.id, raw.href);
     if (to === null) continue;
     links.push({ from: doc.id, to, text: raw.text, href: raw.href });
   }
+  return links;
+}
+
+/** OKF 0.3 path-field targets. The graph projection checks which targets are concepts. */
+export function parsePathFieldLinks(doc: OkfDocument): Link[] {
+  const fm = doc.frontmatter;
+  const links: Link[] = [];
+  const add = (text: string, href: unknown) => {
+    if (typeof href !== "string" || /^[a-z][a-z0-9+.-]*:/i.test(href.trim())) return;
+    const to = resolveConceptId(doc.id, href);
+    if (to !== null) links.push({ from: doc.id, to, text, href });
+  };
+  add("resource", fm.resource);
+  for (const source of okfRows(fm.sources, true)) {
+    if (isOkfRecord(source)) add("sources.resource", source.resource);
+  }
+  add("computation", fm.computation);
+  if (isOkfRecord(fm.executor)) add("executor.resource", fm.executor.resource);
+  if (isOkfRecord(fm.attester)) add("attester.resource", fm.attester.resource);
+  add("superseded_by", fm.superseded_by);
   return links;
 }

@@ -15,12 +15,12 @@ import {
   normalizeV02DocumentForWrite,
 } from "./document-write-policy.js";
 import { InvalidInputError } from "./errors.js";
-import { isUsableTimestamp } from "./frontmatter-contract.js";
-import { parseLinksFromDoc } from "./links.js";
+import { isUsableTimestamp, MalformedDocumentError } from "./frontmatter-contract.js";
+import { parseLinksFromDoc, parsePathFieldLinks } from "./links.js";
 import { assertOkfMutationVersion } from "./okf-authoring.js";
 import { assertSafeConceptId, isReservedFile, pathFromConceptId } from "./paths.js";
 import { parseLeadingFrontmatter } from "./portable-frontmatter.js";
-import { MAX_RELATIONSHIP_PAGE_ROWS, pageRelationshipSources, type IndexedRelationshipPage, type RelationshipPosition, type RelationshipSource } from "./relationships.js";
+import { MAX_RELATIONSHIP_PAGE_ROWS, pageRelationshipSources, resolveRelationshipSources, type IndexedRelationshipPage, type RelationshipPosition, type RelationshipSource } from "./relationships.js";
 import { matchesFilter } from "./query-filter.js";
 import type {
   BlobKey,
@@ -256,8 +256,7 @@ export async function queryEdges(
 ): Promise<Link[]> {
   const fromSelectors = toSelectorList(filter.from)?.map(normalizeEdgeSelector);
   const toSelectors = toSelectorList(filter.to)?.map(normalizeEdgeSelector);
-  const indexed = await backend.relationshipSources?.(options);
-  const sources = indexed ?? (await query(backend, {}, options)).map(doc => ({ links: parseLinksFromDoc(doc) }));
+  const sources = await readRelationshipSources(backend, options);
   const edges: Link[] = [];
   for (const { links } of sources) {
     for (const link of links) {
@@ -285,16 +284,33 @@ export async function readRelationshipPage(
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_RELATIONSHIP_PAGE_ROWS) {
     throw new InvalidInputError(`Relationship page limit must be between 1 and ${MAX_RELATIONSHIP_PAGE_ROWS}.`);
   }
-  const sources = await backend.relationshipSources?.(options) ?? (await query(backend, {}, options)).map(relationshipSource);
+  const sources = await readRelationshipSources(backend, options);
   return pageRelationshipSources(sources, documentId, limit, after);
 }
 
-export function relationshipSource(doc: OkfDocument): RelationshipSource {
+async function readRelationshipSources(backend: StorageBackend, options: QueryOptions): Promise<RelationshipSource[]> {
+  const indexed = await backend.relationshipSources?.(options);
+  if (indexed !== undefined) return indexed;
+  const [docs, edition] = await Promise.all([
+    query(backend, {}, options),
+    readBundleOkfVersion(backend).catch((error: unknown) => {
+      if (!(error instanceof MalformedDocumentError)) throw error;
+      return undefined;
+    }),
+  ]);
+  return resolveRelationshipSources(docs.map((doc) => relationshipSource(doc, edition)), edition);
+}
+
+export function relationshipSource(doc: OkfDocument, okfVersion?: string): RelationshipSource {
   const title = doc.frontmatter.title;
+  const source = { id: doc.id, title: typeof title === "string" && title.trim() ? title.trim() : null };
+  if (okfVersion !== "0.3") return { ...source, links: parseLinksFromDoc(doc) };
+  const type = doc.frontmatter.type;
+  if (typeof type !== "string" || type.trim() === "") return { ...source, concept: false, links: [] };
   return {
-    id: doc.id,
-    title: typeof title === "string" && title.trim() ? title.trim() : null,
-    links: parseLinksFromDoc(doc),
+    ...source,
+    concept: true,
+    links: [...parseLinksFromDoc(doc, { skipCode: true }), ...parsePathFieldLinks(doc)],
   };
 }
 

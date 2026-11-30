@@ -70,6 +70,40 @@ test("queryEdges: no filter returns EVERY edge in the bundle, sorted (from, to, 
   });
 });
 
+test("OKF 0.3 graph links resolve path fields from their containing concept", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "superbee-okf03-path-edges-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bundle = { root, backend: new FilesystemBackend(root) };
+  await fs.mkdir(path.join(root, "metrics"));
+  await fs.writeFile(path.join(root, "index.md"), "---\nokf_version: '0.3'\n---\n# Metrics\n");
+  for (const target of ["peer.md", "metrics/peer.md", "root-only.md"]) {
+    await fs.writeFile(path.join(root, target), "---\ntype: Metric\n---\nPeer metric.\n");
+  }
+  await fs.writeFile(path.join(root, "metrics", "untyped.md"), "# Plain Markdown\n");
+  await fs.writeFile(path.join(root, "metrics", "source.md"), [
+    "---",
+    "type: Metric",
+    "resource: peer.md",
+    "sources: { resource: /peer.md }",
+    "computation: root-only.md",
+    "superseded_by: untyped.md",
+    "executor: { resource: 'urn:peer.md' }",
+    "attester: { resource: ../../peer.md }",
+    "x-reference: /root-only.md",
+    "---",
+    "Source metric with a literal `[example](/root-only.md)`.",
+    "",
+  ].join("\n"));
+  const targets = async () => (await queryEdges(bundle, { from: "metrics/source" })).map(({ to }) => to);
+  assert.deepEqual(await targets(), ["metrics/peer", "peer"]);
+  assert.deepEqual(await targets(), ["metrics/peer", "peer"], "cached facts resolve against the same bundle");
+  await fs.rm(path.join(root, "metrics", "peer.md"));
+  assert.deepEqual(await targets(), ["peer"], "0.3 never retries a missing relative target from the root");
+  const neighborhood = await readRelationshipPage(bundle, "metrics/source", 10);
+  assert.equal(neighborhood.status, "ready");
+  assert.deepEqual(neighborhood.rows.map(({ documentId }) => documentId), ["peer"]);
+});
+
 test("queryEdges --to <id>: exact match only (not a prefix) — a longer sibling id is excluded", async () => {
   await withBundle(async (bundle) => {
     await writeDoc(bundle, { id: "hub", frontmatter: { type: "T", timestamp: T }, body: "[x](tasks/a.md) [y](tasks/ab.md)" });
