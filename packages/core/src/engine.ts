@@ -19,7 +19,7 @@ import { isUsableTimestamp } from "./frontmatter-contract.js";
 import { parseLinksFromDoc } from "./links.js";
 import { assertOkfMutationVersion } from "./okf-authoring.js";
 import { assertSafeConceptId, isReservedFile, pathFromConceptId } from "./paths.js";
-import { parseLeadingFrontmatter } from "./portable-frontmatter.js";
+import { okfVersionOfRootIndex } from "./portable-frontmatter.js";
 import { MAX_RELATIONSHIP_PAGE_ROWS, pageRelationshipSources, type IndexedRelationshipPage, type RelationshipPosition, type RelationshipSource } from "./relationships.js";
 import { matchesFilter } from "./query-filter.js";
 import type {
@@ -44,6 +44,7 @@ export { readManyExisting } from "./document-scan.js";
 export type { QueryOptions, SkippedDoc } from "./document-scan.js";
 
 export { MalformedDocumentError } from "./frontmatter-contract.js";
+export { okfVersionOfRootIndex } from "./portable-frontmatter.js";
 export type { EdgeFilter, Link } from "./types.js";
 
 /** A normalized written document together with the backend version recorded for it. */
@@ -55,9 +56,7 @@ export interface WriteResult {
 /** Read the bundle-root OKF edition through an explicit backend. */
 export async function readBundleOkfVersion(backend: Pick<StorageBackend, "readReserved">): Promise<string | undefined> {
   const index = await backend.readReserved("", "index.md");
-  if (!index) return undefined;
-  const value = parseLeadingFrontmatter(index.content, "index.md").okf_version;
-  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+  return index ? okfVersionOfRootIndex(index.content) : undefined;
 }
 
 function assertWritableConceptDocument(doc: OkfDocument): string {

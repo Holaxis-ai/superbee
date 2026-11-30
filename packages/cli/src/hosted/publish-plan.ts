@@ -31,14 +31,13 @@ import {
   isReservedFile,
   MalformedDocumentError,
   matchesFilter,
-  MemoryBackend,
   nonCanonicalDocumentId,
   parseMarkdown,
-  readBundleOkfVersion,
   stringifyDoc,
   type OkfDocument,
 } from "@superbee/core";
 import { bundleKindFindings } from "@superbee/core/bundle-health";
+import { okfVersionOfRootIndex } from "@superbee/core/engine";
 import { IMPORT_CARRIED_FIELDS, IMPORT_DROPPED_FIELDS, wholeDocumentRequest, WholeDocumentInputError } from "@superbee/core/hosted-transport";
 import { versionOfBytes } from "@superbee/core/versioning";
 
@@ -262,18 +261,16 @@ function gitVersions(board: GitBoardFacts, id: string, rel: string, current: str
 }
 
 /**
- * The edition the root index declares, read by core's own `readBundleOkfVersion` (as
- * superbee-hosted `rootIndexEdition` reads it): undefined when it declares none (a write then uses
- * 0.1), `unsupported` for an `okf_version` other than 0.1 or 0.2 or root frontmatter that does not
+ * The edition the root index declares, read by core's own `okfVersionOfRootIndex` (the parser
+ * `readBundleOkfVersion` applies): undefined when it declares none (a write then uses 0.1),
+ * `unsupported` for an `okf_version` other than 0.1 or 0.2 or root frontmatter that does not
  * parse, which no hosted write can use.
  */
-async function okfVersionOf(rootIndex: string | null): Promise<"0.1" | "0.2" | "unsupported" | undefined> {
+function okfVersionOf(rootIndex: string | null): "0.1" | "0.2" | "unsupported" | undefined {
   if (rootIndex === null) return undefined;
-  const backend = new MemoryBackend();
-  await backend.writeReserved("", "index.md", rootIndex);
   let version: string | undefined;
   try {
-    version = await readBundleOkfVersion({ root: "/edition", backend });
+    version = okfVersionOfRootIndex(rootIndex);
   } catch (error) {
     if (error instanceof MalformedDocumentError) return "unsupported";
     throw error;
@@ -342,7 +339,7 @@ export async function planPublish(
   } catch {
     rootIndex = null;
   }
-  const edition = await okfVersionOf(rootIndex);
+  const edition = okfVersionOf(rootIndex);
   const okfVersion = edition === "unsupported" ? undefined : edition;
   for (const entry of entries) {
     if (entry.kind === "dot") {
