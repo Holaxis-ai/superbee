@@ -19,11 +19,13 @@ const clocks = [
   { scalar: "0", value: 0, legacy: "1970-01-01T00:00:00.000Z" },
 ];
 
-for (const edition of [undefined, "0.1", "0.2"]) {
+for (const edition of [undefined, "0.1", "0.2", "0.3"]) {
   test(`filesystem and server-backed remote preserve edition ${edition ?? "absent"} clock policy`, async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "superbee-clock-codec-"));
     try {
       if (edition) await writeFile(path.join(root, "index.md"), `---\nokf_version: '${edition}'\n---\n`);
+      const storedValue = (clock: (typeof clocks)[number]) =>
+        edition === "0.2" || edition === "0.3" ? clock.value : clock.legacy;
       const backend = new FilesystemBackend(root);
       const remote = new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl: createBundleRouter({ root, backend }) });
       for (const [index, clock] of clocks.entries()) {
@@ -32,7 +34,7 @@ for (const edition of [undefined, "0.1", "0.2"]) {
         await writeFile(path.join(root, `${id}.md`), raw);
         for (const reader of [backend, remote]) {
           const read = await reader.read(id);
-          assert.equal(read.doc.frontmatter.timestamp, edition === "0.2" ? clock.value : clock.legacy);
+          assert.equal(read.doc.frontmatter.timestamp, storedValue(clock));
           assert.equal(read.version, versionOfBytes(raw));
         }
       }
@@ -40,7 +42,7 @@ for (const edition of [undefined, "0.1", "0.2"]) {
         const rows = await query(reader);
         const heads = await queryHeads(reader);
         assert.equal(rows.length, clocks.length);
-        assert.deepEqual(rows.map((doc) => doc.frontmatter.timestamp), clocks.map((clock) => edition === "0.2" ? clock.value : clock.legacy));
+        assert.deepEqual(rows.map((doc) => doc.frontmatter.timestamp), clocks.map(storedValue));
         assert.deepEqual(heads.map((doc) => doc.frontmatter.timestamp), rows.map((doc) => doc.frontmatter.timestamp));
       }
       // A malformed sibling exercises the filesystem scan fallback without changing valid rows.
@@ -48,7 +50,7 @@ for (const edition of [undefined, "0.1", "0.2"]) {
       const skipped: string[] = [];
       assert.equal((await query(backend, {}, { onSkip: (row) => skipped.push(row.id) })).length, clocks.length);
       assert.deepEqual(skipped, ["malformed"]);
-      assert.equal((await queryHeads(backend, {}, { onSkip: () => {} }))[0].frontmatter.timestamp, edition === "0.2" ? clocks[0].value : clocks[0].legacy);
+      assert.equal((await queryHeads(backend, {}, { onSkip: () => {} }))[0].frontmatter.timestamp, storedValue(clocks[0]));
       // The adapter must observe a changed root edition, not retain a cached mode.
       await writeFile(path.join(root, "index.md"), "---\nokf_version: '0.2'\n---\n");
       assert.equal((await backend.read("clock-0")).doc.frontmatter.timestamp, clocks[0].value);

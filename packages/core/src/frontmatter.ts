@@ -73,12 +73,14 @@ export interface ParseDocumentOptions {
  * default schema. The parser above now retains all YAML timestamp scalars as strings so
  * date-only values remain distinguishable at any depth. This legacy field still keeps its
  * established canonical ISO behavior, including epoch-millisecond input, for default/v0.1
- * decoding. v0.2 and explicit stored decoding preserve its value so consumers can distinguish
+ * decoding. v0.2, v0.3 and explicit stored decoding preserve its value so consumers can distinguish
  * ambiguous legacy clocks.
  */
 function normalizeFrontmatter(data: Record<string, unknown>, options: ParseDocumentOptions): Frontmatter {
   const out: Record<string, unknown> = { ...data };
-  if (options.preserveTimestamp || options.okfVersion === "0.2") return out as Frontmatter;
+  if (options.preserveTimestamp || options.okfVersion === "0.2" || options.okfVersion === "0.3") {
+    return out as Frontmatter;
+  }
   const value = out.timestamp;
   if (value instanceof Date) {
     out.timestamp = value.toISOString();
