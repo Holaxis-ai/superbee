@@ -184,6 +184,28 @@ test("OKF 0.3 guarded mutation uses the root edition, protects reference links, 
   assert.deepEqual(persisted.doc.frontmatter.verified, reviewed.doc.frontmatter.verified);
   assert.equal(trustTier(persisted.doc.frontmatter, "0.3"), "unverified");
 });
+
+test("a guarded OKF 0.3 mutation persists the same candidate that supplied its link and trust evidence", async () => {
+  const backend = new MemoryBackend();
+  await backend.writeReserved("", "index.md", "---\nokf_version: '0.3'\n---\n");
+  const id = "notes/a";
+  const frontmatter = { type: "Note", generated: { by: "human:writer", at: "2026-07-15" },
+    verified: { by: "human:reviewer", at: "2026-07-16" } };
+  const head = await backend.write(id, { id, frontmatter, body: "Original [source](ref.md).\n" });
+  const submitted = "Original [source][r].\n\n[r]: ref.md\n";
+  const proposal = { frontmatter, body: submitted };
+  await mutateDocument({
+    bundle: bundleFor(backend), id, registry: EMPTY_REGISTRY, strict: false, mode: "patch",
+    expectedVersion: head, now: () => "2026-07-17", buildCandidate: () => proposal,
+    assertCandidate: async () => {
+      await Promise.resolve();
+      proposal.body = "Different content with the link removed.";
+    },
+  });
+  const saved = await backend.read(id);
+  assert.equal(saved.doc.body, submitted);
+  assert.equal(trustTier(saved.doc.frontmatter, "0.3"), "human-reviewed");
+});
 const FRESH_KIND: KindConvention = {
   id: "conventions/fresh",
   title: "Fresh",

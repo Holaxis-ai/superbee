@@ -406,7 +406,7 @@ export function prepareDocumentMutationCandidate(
   rawCandidate: DocumentMutationCandidate,
   opts: PrepareDocumentMutationOptions,
 ): PreparedMutationCandidate {
-  return prepareCandidate(existing, rawCandidate, opts);
+  return prepareCandidate(existing, structuredClone(rawCandidate), opts);
 }
 
 function prepareCandidate(
@@ -418,7 +418,7 @@ function prepareCandidate(
   const persistActor = resolvePersistActor(opts);
   const mode = opts.mode ?? "patch";
   const decisionNow = onceNow(opts.now ?? (() => new Date().toISOString()));
-  const withMetadata = withGenerationMetadata(opts.id, structuredClone(rawCandidate), existing, opts.okfVersion, opts.registry,
+  const withMetadata = withGenerationMetadata(opts.id, rawCandidate, existing, opts.okfVersion, opts.registry,
     decisionNow, opts.seedGenerationClock ?? true, opts.actor, opts.compareTimestamp ?? false, opts.producer, markdown);
   // Legacy patch actor edits are authored content. Overwrite compares its automatically
   // attributed replacement, while patch compares the caller's candidate before attribution.
@@ -532,7 +532,8 @@ export async function mutateDocument(opts: MutateDocumentOptions): Promise<Docum
       } else if (input.kind === "kind-field") candidate = prepareKindFieldMutation(existing, input.mutation, okfVersion);
       else throw new InvalidInputError("Unknown document mutation input.");
     } else {
-      candidate = await opts.buildCandidate!(existing === undefined ? undefined : structuredClone(existing), context);
+      // From here on, the guard, any callback, and persistence must observe one owned proposal.
+      candidate = structuredClone(await opts.buildCandidate!(existing === undefined ? undefined : structuredClone(existing), context));
       if (existing && opts.mode === "patch") {
         assertTypedAssignments(Object.keys(candidate.frontmatter).filter(field => !okfValuesEqual(existing.frontmatter[field], candidate.frontmatter[field])));
         assertOrdinaryPatch(existing.frontmatter, candidate.frontmatter);
