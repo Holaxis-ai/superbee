@@ -302,13 +302,13 @@ shape.
 
 Run `npm run check:package-versions` before installing or building after a runtime-library
 version edit. This dependency-free source check validates the synchronized core/server pair,
-their exact dependency, and core/server/markdown-renderer/cli/view-host workspace lock metadata
+their exact dependency, and core/server/markdown-renderer/cli/view-host/operations workspace lock metadata
 and links. It also checks browser-local's and view-host's exact source Core dependency and its lock
 projection: the CLI and browser-local exchange typed Core errors and must resolve one source
 cohort, and a View host page uses one Core. This source check does not alter independently
 published browser-local or view-host versions.
 It also checks their existing publish access and registry policy without publishing anything.
-The cli and view-host versions are independent of the core/server version.
+The cli, view-host and operations versions are independent of the core/server version.
 Manifests own versions and dependency declarations; the lockfile is their checked projection.
 The renderer's core peer policy permits `||` alternatives of exact versions and stable
 `^major.minor.patch` ranges; prereleases require an exact alternative. Other range syntax or
@@ -435,9 +435,23 @@ OIDC trusted publisher for `release-cli-library.yml`. Verify npm requires 2FA an
 and complete the new-package bootstrap. Existing `v*` and `libraries/v*` controls do not cover this
 namespace automatically. Local tests cannot establish these provider settings or authorize release.
 
-All three release workflows (`release.yml`, `release-cli-library.yml`, `release-libraries.yml`)
-publish without a human npm step. The gate is the reviewed merge to `main`, two separate tag
-rulesets on `v*`, `libraries/v*` and `cli/v*`, and the `release` environment's tag-pattern policy.
+`@superbee/operations` has its own version and its own small workflow, `release-operations.yml`,
+so it can release as often as operations move into it without touching the Core/Server pair. Its
+Core peer range says which Core it works with. To cut a release: bump `version` in
+`packages/operations/package.json` and the `packages/operations` entry in `package-lock.json`,
+run `npm run check:package-versions`, merge to `main`, then push the tag
+`operations/v<version>` on that `main` commit. The workflow builds Core and operations, runs the
+operations tests, packs once, and publishes those bytes through OIDC trusted publishing with
+provenance: prereleases on `next`, stable versions on `latest`. It has no attestation job, no
+finalizer and no staged fallback. While npm does not serve the package yet it publishes nothing;
+the run summary prints the one-time human publish of the retained tarball and the trusted
+publisher values. Before the first OIDC publish a maintainer allows `operations/v*` in the
+`release` environment and adds `refs/tags/operations/v*` to the release tag rulesets.
+
+All four release workflows (`release.yml`, `release-cli-library.yml`, `release-libraries.yml`,
+`release-operations.yml`) publish without a human npm step once a package exists. The gate is the
+reviewed merge to `main`, tag rulesets on `v*`, `libraries/v*`, `cli/v*` and `operations/v*`, and
+the `release` environment's tag-pattern policy.
 A creation-only ruleset with a repository-admin bypass means only admins create release tags. The
 existing "release tags are immutable" ruleset blocks update and deletion for everyone with no
 bypass; never add a bypass to it, since the finalizers rely on immutable tags. Pushing such a tag

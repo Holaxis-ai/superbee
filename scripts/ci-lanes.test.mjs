@@ -52,6 +52,7 @@ const RELEASE_CHECKOUT_INPUTS = {
   ".github/workflows/release.yml": {},
   ".github/workflows/release-libraries.yml": { "fetch-depth": 0 },
   ".github/workflows/release-cli-library.yml": { "fetch-depth": 0, "persist-credentials": false },
+  ".github/workflows/release-operations.yml": { "persist-credentials": false },
 };
 
 function requiredLaneNames(candidate) {
@@ -138,6 +139,7 @@ function validateNodePolicyAgreement({
     ".github/workflows/release-cli-library-finalize.yml": 1,
     ".github/workflows/release-libraries.yml": 3,
     ".github/workflows/release-libraries-finalize.yml": 1,
+    ".github/workflows/release-operations.yml": 2,
   };
   for (const [relative, expected] of Object.entries(releaseWorkflows)) {
     assert.equal(count(read(relative), new RegExp(`node-version: ${policy.default_runtime.replaceAll(".", "\\.")}`, "g")), expected, `${relative} release runtime drifted`);
@@ -146,6 +148,7 @@ function validateNodePolicyAgreement({
     ".github/workflows/release.yml",
     ".github/workflows/release-cli-library.yml",
     ".github/workflows/release-libraries.yml",
+    ".github/workflows/release-operations.yml",
   ]) {
     assertReleasePreflightOrder(read(relative), relative);
   }
