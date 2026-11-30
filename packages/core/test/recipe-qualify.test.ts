@@ -54,11 +54,14 @@ test("missing, unused, conflicting and absent bindings refuse instead of guessin
   assert.throws(() => qualifyRecipeSet(duplicates), /duplicate output governs/);
 });
 test("nested references, outside bundle links, cross-source links and fragments preserve meaning; code stays exact", () => {
-  const a = input("a", "Decision", {}, "[ref](../../references/guide.md#part) [outside](../../tasks/one.md#done) [base](../../../b/conventions/nested/kind.md#x)\n`[code](../../references/guide.md)`\nDecision prose\n");
+  const a = input("a", "Decision", {}, "[ref](../../references/guide.md#part) [outside](../../tasks/one.md#done) [base](../../../b/conventions/nested/kind.md#x) [encoded](../../../%62/conventions/nested/kind.md#encoded)\n`[code](../../references/guide.md)`\nDecision prose\n");
   a.files = [...a.files, { path: "references/guide.md", bytes: stringifyDoc({ type: "Reference", title: "Guide" }, "[kind](../conventions/nested/kind.md#intro)\n") }];
   a.files[0] = { path: "recipe.md", bytes: stringifyDoc({ type: "Recipe", id: "a", title: "A", summary: "A", version: "1", content_policy: "definitions-only", references: ["references/guide.md"] }, "") };
   const prepared = qualifyRecipeSet([a,input("b", "Asset")]); const doc = prepared.recipes[0]!.recipe.docs[0]!;
-  assert.deepEqual(extractMarkdownLinks(doc.body, { skipCode: true }).map(link => resolveConceptId(doc.id, link.href)), [prepared.recipes[0]!.recipe.references[0]!.doc.id, "tasks/one", prepared.recipes[1]!.recipe.docs[0]!.id]);
+  const selected = prepared.recipes[1]!.recipe.docs[0]!.id;
+  assert.deepEqual(extractMarkdownLinks(doc.body, { skipCode: true }).map(link => resolveConceptId(doc.id, link.href)), [
+    prepared.recipes[0]!.recipe.references[0]!.doc.id, "tasks/one", selected, selected,
+  ]);
   assert.match(doc.body, /#part/); assert.ok(doc.body.includes("`[code](../../references/guide.md)`")); assert.match(doc.body, /Decision prose/);
 });
 test("relocation preserves the first query or fragment delimiter and long suffixes", () => {

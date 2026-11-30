@@ -319,7 +319,7 @@ test("the filesystem relationship cache reopens files and refreshes from direct 
   const source = path.join(root, "source.md");
   const target = path.join(root, "target.md");
   const frontmatter = "---\ntype: Note\ntitle: Example\n---\n\n";
-  const original = frontmatter + "[first](target.md) [first](/target.md) [dangling](absent.md)";
+  const original = frontmatter + "[first](target%2Emd) [first](/target.md) [dangling](absent.md) [outside](../target.md)";
   await fs.mkdir(root);
   await fs.writeFile(source, original);
   await fs.writeFile(target, frontmatter);
@@ -363,7 +363,7 @@ test("the filesystem relationship cache reopens files and refreshes from direct 
   });
   const readEdges = () => backlinks(bundle(), "target");
   const expected = await readEdges();
-  assert.deepEqual(expected.map(row => [row.text, row.href]), [["first", "target.md"], ["first", "/target.md"]]);
+  assert.deepEqual(expected.map(row => [row.text, row.href]), [["first", "target%2Emd"], ["first", "/target.md"]]);
   assert.equal(documentBodyReads, 2);
   documentBodyReads = 0;
   assert.deepEqual(await readEdges(), expected);
@@ -420,7 +420,10 @@ test("the filesystem relationship cache reopens files and refreshes from direct 
   assert.deepEqual(await readEdges(), expected);
   assert.equal(documentBodyReads, 2, "an invalid occurrence invalidates the cache");
   const wrongGeneration = JSON.parse(await fs.readFile(cacheFile, "utf8"));
-  await fs.writeFile(cacheFile, JSON.stringify({ ...wrongGeneration, parser: "links/old" }));
+  const oldSource = wrongGeneration.sources.find((entry: { id: string }) => entry.id === "source");
+  oldSource.links = oldSource.links.filter((link: { href: string }) => link.href !== "target%2Emd");
+  oldSource.links.push({ from: "source", to: "target", href: "../target.md", text: "outside" });
+  await fs.writeFile(cacheFile, JSON.stringify({ ...wrongGeneration, parser: "links/v2" }));
   documentBodyReads = 0;
   assert.deepEqual(await readEdges(), expected);
   assert.equal(documentBodyReads, 2, "a different parser generation is rebuilt");

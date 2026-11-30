@@ -48,7 +48,7 @@ import { foldPath } from "./path-fold.js";
 import { loadKinds } from "./kinds-load.js";
 import { CONVENTIONS_PREFIX, type KindRegistry } from "./kinds.js";
 import { emitLinkHref } from "./link-emit.js";
-import { extractMarkdownLinkSpans, maskMarkdownCode, normalizeSegments, resolveConceptId, rewriteMarkdownLinks, type MarkdownLinkSpan } from "./links.js";
+import { classifyConceptLink, extractMarkdownLinkSpans, maskMarkdownCode, rewriteMarkdownLinks, type MarkdownLinkSpan } from "./links.js";
 import { isOkfActor } from "./okf-actor.js";
 import { SUPERBEE_UPDATED_BY_FIELD } from "./mutation-attribution.js";
 import { assertCanonicalNewDocumentId, assertSafeConceptId, compareStorageKeys, isReservedFile, pathFromConceptId, trimTrailingSlashes } from "./paths.js";
@@ -376,11 +376,6 @@ interface RewriteContext {
   mapping: ReadonlyMap<ConceptId, ConceptId>;
 }
 
-function folderOf(id: ConceptId): string {
-  const slash = id.lastIndexOf("/");
-  return slash >= 0 ? id.slice(0, slash) : "";
-}
-
 function targetAliasFor(dependencies: ParsedDependencies, bundleId: string): string | undefined {
   for (const entry of dependencies.dependencies.values()) if (entry.bundle_id === bundleId) return entry.alias;
   return undefined;
@@ -434,16 +429,9 @@ function planLink(
   const pathPart = hash < 0 ? href : href.slice(0, hash);
   const fragment = hash < 0 ? undefined : href.slice(hash + 1);
   if (pathPart.includes("?")) return keep("has_query");
-  if (!pathPart.endsWith(".md")) return keep("non_document");
-  // Normalize against the source document's folder before any stripping: a link that climbs
-  // above the root has no target in the source bundle, so no id is guessed for it.
-  const segments = pathPart.startsWith("/")
-    ? normalizeSegments(pathPart.slice(1).split("/"))
-    : normalizeSegments([...folderOf(sourceId).split("/"), ...pathPart.split("/")]);
-  if (segments[0] === "..") return keep("escapes_source_root");
-  if (isReservedFile(segments.join("/"))) return keep("non_document");
-  const resolved = resolveConceptId(sourceId, pathPart);
-  if (resolved === null) return keep("non_document");
+  const target = classifyConceptLink(sourceId, pathPart);
+  if (target.kind !== "concept") return keep(target.kind === "outside_bundle" ? "escapes_source_root" : "non_document");
+  const resolved = target.id;
 
   const present = ctx.source.ids.has(resolved);
   // A spelling variant of a source id names no document under the exact-identity rule; qualifying

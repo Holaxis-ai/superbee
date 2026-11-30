@@ -32,7 +32,6 @@ const npmReadme = readFileSync(path.join(root, "packages", "superbee", "README.m
 const cliLibraryPkg = JSON.parse(readFileSync(path.join(root, "packages", "cli", "package.json"), "utf8"));
 const packageLock = JSON.parse(readFileSync(path.join(root, "package-lock.json"), "utf8"));
 const okfAuthoringSource = readFileSync(path.join(root, "packages", "core", "src", "okf-authoring.ts"), "utf8");
-const linkSource = readFileSync(path.join(root, "packages", "core", "src", "links.ts"), "utf8");
 const sampleOkfReference = readFileSync(
   path.join(root, "examples", "sample-bundle", "references", "okf-spec.md"),
   "utf8",
@@ -457,7 +456,7 @@ function validateContributorAuthority(
   text,
   candidateManifest = manifest,
   packageJson = pkg,
-  sources = { okfAuthoringSource, linkSource, sampleOkfReference },
+  sources = { okfAuthoringSource, sampleOkfReference },
 ) {
   for (const heading of ["## OKF compatibility", "## Findings and commitments", "## Assurance evolution"]) {
     assert.match(text, new RegExp(`^${heading}$`, "m"), `missing exact contributor anchor ${heading}`);
@@ -509,7 +508,6 @@ function validateContributorAuthority(
   ]) {
     assert.equal(meaningfulChangeTimeValue({ generated, timestamp: "legacy" }), expected);
   }
-  assert.match(sources.linkSource, /return relativePosix\(fromDir, `\$\{targetId\}\.md`\);/);
   assert.match(sources.sampleOkfReference, /description: A version-scoped OKF v0\.1 interop reference/);
   assert.match(sources.sampleOkfReference, /This reference is scoped to OKF v0\.1 interop/);
 
@@ -596,7 +594,7 @@ test("contributor projections fail red on lane, edition, pointer, and assurance 
     okfAuthoringSource.replace('DEFAULT_OKF_AUTHORING_VERSION = "0.2"', 'DEFAULT_OKF_AUTHORING_VERSION = "0.1"'),
   ]) {
     assert.throws(() => validateContributorAuthority(contributing, manifest, pkg, {
-      okfAuthoringSource: source, linkSource, sampleOkfReference,
+      okfAuthoringSource: source, sampleOkfReference,
     }));
   }
 

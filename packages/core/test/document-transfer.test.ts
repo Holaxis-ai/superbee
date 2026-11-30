@@ -150,7 +150,7 @@ test("rewriteMarkdownLinks replaces hrefs by offset and never touches text", () 
 test("emitLinkHref reads its own output back and refuses what would not", () => {
   assert.equal(emitLinkHref({ kind: "local", from: "imp/themes/a", to: "imp/memo", fragment: "s" }), "../memo.md#s");
   assert.equal(emitLinkHref({ kind: "qualified", alias: "wave", id: "findings/f1" }), "okf://wave/findings/f1.md");
-  assert.throws(() => emitLinkHref({ kind: "local", from: "a", to: "has space" }), InvalidInputError);
+  assert.equal(emitLinkHref({ kind: "local", from: "a", to: "has space" }), "has%20space.md");
   assert.throws(() => emitLinkHref({ kind: "local", from: "a", to: "b", fragment: "x)y" }), InvalidInputError);
   assert.throws(() => emitLinkHref({ kind: "qualified", alias: "Bad", id: "x" }), InvalidInputError);
   assert.throws(() => emitLinkHref({ kind: "qualified", alias: "wave", id: "x", fragment: "a b" }), InvalidInputError);
@@ -179,9 +179,11 @@ const RULES: RuleRow[] = [
   { name: "5 query", body: "[t](../findings/f1.md?x=1)", kind: "unchanged", reason: "has_query" },
   { name: "6 non-document", body: "[t](../files/chart.png)", kind: "unchanged", reason: "non_document" },
   { name: "7 escapes the root", body: "[t](../../../x.md)", kind: "unchanged", reason: "escapes_source_root" },
+  { name: "7 encoded path escapes the root", body: "[t](../%2e%2e/x.md)", kind: "unchanged", reason: "escapes_source_root" },
   { name: "8 reserved index", body: "[t](../index.md)", kind: "unchanged", reason: "non_document" },
   { name: "8 reserved log", body: "[t](log.md)", kind: "unchanged", reason: "non_document" },
   { name: "9 selected relative", body: "[t](b.md)", kind: "local", to: "b.md", present: true },
+  { name: "9 selected encoded relative", body: "[t](%62.md)", kind: "local", to: "b.md", present: true },
   { name: "9 selected with fragment", body: "[t](b.md#part)", kind: "local", to: "b.md#part", present: true },
   { name: "9 selected root-absolute", body: "[t](/memo.md)", kind: "local", to: "../memo.md", present: true },
   { name: "9 unselected existing", body: "[t](../findings/f1.md)", kind: "qualified", to: "okf://wave/findings/f1.md", present: true },

@@ -117,15 +117,15 @@ test("linkTargetAbsentFinding propagates read failures other than absence", asyn
   }), /backend down/);
 });
 
-test("suggestions are dropped when they still would not register, and lifted to the root when they climb above it", () => {
+test("suggestions are dropped when they cannot register or would point outside the bundle", () => {
   const report = inspectDocumentLinks(doc("notes/a", "[[Some Page]] and [[ok-page]] and [up](../../../tasks/t)"));
   const details = report.findings.map((f) => f.details as Record<string, unknown>);
   assert.equal(details[0]!.reason, "wikilink");
   assert.equal(details[0]!.suggestedHref, undefined, "a target with a space cannot be a link target");
   assert.equal(details[1]!.suggestedHref, "/ok-page.md");
   assert.equal(details[2]!.reason, "missing-md-extension");
-  assert.equal(details[2]!.suggestedHref, "/tasks/t.md");
-  assert.equal(details[2]!.suggestedTo, "tasks/t");
+  assert.equal(details[2]!.suggestedHref, undefined);
+  assert.equal(details[2]!.suggestedTo, undefined);
 });
 
 test("link-shaped text inside code is not reported, while edges inside code stay edges", () => {

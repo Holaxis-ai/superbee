@@ -8,6 +8,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import type { Frontmatter } from "../src/types.js";
+import { parseLinksFromDoc } from "../src/links.js";
 import {
   applyRecordOverlay,
   planFindings,
@@ -60,10 +61,12 @@ for (const edition of ["0.1", "0.2"] as const) {
 
   test(`(${edition}) a feed id holding a space links its Signals to the feed`, async () => {
     const w = await overlayWorld({ edition });
-    const policy = readOverlayPolicy({ id: "source-feeds/synthetic library", frontmatter: FEED_FRONTMATTER as unknown as Frontmatter }, { targetKind: w.content.registry.kinds.get("Event")! });
+    const feedId = "source-feeds/synthetic library";
+    const policy = readOverlayPolicy({ id: feedId, frontmatter: FEED_FRONTMATTER as unknown as Frontmatter }, { targetKind: w.content.registry.kinds.get("Event")! });
     const { receipt } = await run(w, [change(UID("202"), "new", null, { title: "Book Swap" }, DIGEST("4"))], { policy });
     assert.deepEqual(outcomes(receipt), [["create-signal", "applied", undefined]]);
-    assert.match(await signalBody(w, receipt.results[0]!.target!), /^\[from feed\]\(\.\.\/source-feeds\/synthetic library\.md\)$/m);
+    const signal = (await w.read(receipt.results[0]!.target!, "ops")).doc;
+    assert.deepEqual(parseLinksFromDoc(signal).map(({ to, text }) => [to, text]), [[feedId, "from feed"]]);
   });
 
   test(`(${edition}) a correlation reason holding a line break is kept to one line and the Signal is written`, async () => {

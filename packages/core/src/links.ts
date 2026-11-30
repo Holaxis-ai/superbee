@@ -9,7 +9,7 @@
  *   - absolute bundle-relative: `/tables/users.md`   (spec-recommended, move-stable)
  *   - relative:                 `./x.md`, `../refs/m.md`
  * External (`scheme://…`, `mailto:`), in-page (`#…`) and non-`.md` targets are
- * ignored — they never become concept edges. A link to a nonexistent target is
+ * ignored. Paths that leave the bundle do not name concept edges. A link to a nonexistent target is
  * still returned (broken links are valid, §5). A link whose resolved target's
  * FINAL SEGMENT is a reserved OKF filename (`index.md`/`log.md`, at any directory
  * level per §3.1) is likewise dropped: reserved files are never concept documents
@@ -22,7 +22,7 @@
  * These functions are pure and dependency-free — INCLUDING free of `node:path`:
  * this module is the ONE link resolver and it now also runs in
  * the BROWSER (the shell's doc reader routes links through it), where `node:path`
- * does not bundle. The posix join/relative logic is implemented as pure
+ * does not bundle. POSIX normalization and relative path logic use pure
  * string helpers below, parity-pinned against `node:path.posix` by
  * `links-path-parity.test.ts` and against browser bundling by `browser-bundle.test.ts` (the
  * isomorphic-boundary gate over every browser-consumed core subpath).
@@ -32,7 +32,7 @@ import { assertSafeConceptId, isReservedFile } from "./paths.js";
 import { InvalidInputError } from "./errors.js";
 import type { ConceptId, Link, OkfDocument } from "./types.js";
 
-/** Normalize posix segments with a stack: `.` drops, `..` pops (or survives at the front when nothing is left to pop — matching `path.posix.join` semantics), empty segments drop. Exported for the direct parity pin (links-path-parity.test.ts) — the resolver's `..`-past-root guard is otherwise masked by its leading-`../` post-strip. */
+/** Normalize POSIX segments without clamping traversal at the root. */
 export function normalizeSegments(segments: string[]): string[] {
   const out: string[] = [];
   for (const segment of segments) {
@@ -44,11 +44,6 @@ export function normalizeSegments(segments: string[]): string[] {
     out.push(segment);
   }
   return out;
-}
-
-/** Pure `path.posix.join(base, rel)` for the two-argument, relative-path case this module uses. */
-function joinPosix(base: string, rel: string): string {
-  return normalizeSegments([...base.split("/"), ...rel.split("/")]).join("/");
 }
 
 /** Pure `path.posix.relative(from, to)` for already-rooted bundle paths (no leading `/`). */
@@ -394,43 +389,60 @@ function maskCodeSpans(body: string, from: number, to: number, blank: (from: num
   }
 }
 
-/**
- * Resolve a raw markdown href to a bundle-relative {@link ConceptId}, or `null`
- * when the href is not an internal `.md` concept link. Absolute hrefs resolve
- * from the bundle root; relative hrefs resolve against the directory of `fromId`.
- */
-export function resolveConceptId(fromId: ConceptId, href: string): ConceptId | null {
-  // Drop anchor and query before reasoning about the path.
-  const target = (href.split("#")[0] ?? "").split("?")[0]?.trim() ?? "";
-  if (target === "" || isExternalHref(target)) return null;
-  if (!target.endsWith(".md")) return null; // only `.md` targets become concept links
+/** Encode one path component for a Markdown href. */
+export function encodeMarkdownPathSegment(segment: string): string {
+  return encodeURIComponent(segment).replace(/[!'()*]/g, (char) =>
+    `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+}
 
-  let resolved: string;
-  if (target.startsWith("/")) {
-    resolved = target.slice(1);
-  } else {
-    const slash = fromId.lastIndexOf("/");
-    const fromDir = slash >= 0 ? fromId.slice(0, slash) : "";
-    // posix.join normalizes `.`/`..` segments deterministically.
-    resolved = joinPosix(fromDir, target);
+function decodeMarkdownPathSegment(segment: string): string {
+  if (!segment.includes("%")) return segment;
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    // A malformed escape can still be literal text in an existing filename.
+    return segment;
   }
-  // Strip any residual leading `../` that escaped the bundle root (best-effort).
-  resolved = resolved.replace(/^(\.\.\/)+/, "");
-  // Reserved files (index.md/log.md, any directory level) are never concept
-  // documents — a link to one is not a concept edge. Check BEFORE dropping the
-  // `.md` suffix, since `isReservedFile` matches on the filename incl. extension.
-  if (isReservedFile(resolved)) return null;
-  // Drop the `.md` suffix to yield the concept id, then enforce the same canonical grammar used
-  // at the storage seam. For example, `/foo.md/bar.md` cannot become `foo.md/bar`: that id would
-  // collide with the concept file `foo.md` and no backend can expose it consistently.
-  const id = resolved.replace(/\.md$/, "");
+}
+
+type ConceptLinkTarget =
+  | { kind: "concept"; id: ConceptId }
+  | { kind: "outside_bundle" | "not_concept" };
+
+const NOT_CONCEPT = { kind: "not_concept" } as const;
+
+/** Classify a Markdown href relative to its containing document or the explicit bundle root. */
+export function classifyConceptLink(fromId: ConceptId, href: string): ConceptLinkTarget {
+  // Remove query and fragment syntax before decoding characters in the filename.
+  const target = (href.split("#")[0] ?? "").split("?")[0]?.trim() ?? "";
+  if (target === "" || target.startsWith("//") || isExternalHref(target)) return NOT_CONCEPT;
+
+  const path = target.split("/").map(decodeMarkdownPathSegment);
+  if (!path.at(-1)?.endsWith(".md")) return NOT_CONCEPT;
+  // An encoded separator is never a new directory boundary.
+  if (path.some((segment) => segment.includes("/") || segment.includes("\\"))) return NOT_CONCEPT;
+  const base = target.startsWith("/") ? [] : fromId.split("/").slice(0, -1);
+  const segments = normalizeSegments([...base, ...path]);
+  if (segments[0] === "..") return { kind: "outside_bundle" };
+
+  const resolved = segments.join("/");
+  // Reserved files are never concept documents, including when the href encodes their names.
+  if (isReservedFile(resolved)) return NOT_CONCEPT;
+  const id = resolved.slice(0, -3);
   try {
     assertSafeConceptId(id);
-    return id;
+    return { kind: "concept", id };
   } catch (error) {
-    if (error instanceof InvalidInputError) return null;
+    if (error instanceof InvalidInputError) return NOT_CONCEPT;
     throw error;
   }
+}
+
+/** Resolve an internal Markdown concept href, or return null for any non-concept link. */
+export function resolveConceptId(fromId: ConceptId, href: string): ConceptId | null {
+  const target = classifyConceptLink(fromId, href);
+  return target.kind === "concept" ? target.id : null;
 }
 
 /**
@@ -454,7 +466,7 @@ export function relativeHref(fromId: ConceptId, target: string): string {
   // Relativize to the target's FILE path, not its id: a hub id that equals or prefixes the
   // source's directory (`projects` from `projects/a`) must emit `../projects.md`, never an empty
   // or `..` path. Non-final id segments cannot end in `.md`, so the result is never empty.
-  return relativePosix(fromDir, `${targetId}.md`);
+  return relativePosix(fromDir, `${targetId}.md`).split("/").map(encodeMarkdownPathSegment).join("/");
 }
 
 /**

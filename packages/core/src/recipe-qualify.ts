@@ -9,7 +9,7 @@ import { buildKindRegistry } from "./kinds.js";
 import { materializeRecipeForEdition, assertRecipeStorable } from "./recipe-lifecycle/install.js";
 import { recipeSourceDigest } from "./recipe-lifecycle/stamp.js";
 import { recipeFilesDigest } from "./recipe-sources.js";
-import { extractMarkdownLinkSpans, rewriteMarkdownLinks, resolveConceptId, relativeHref, isExternalHref, maskMarkdownCode, normalizeSegments } from "./links.js";
+import { classifyConceptLink, extractMarkdownLinkSpans, rewriteMarkdownLinks, resolveConceptId, relativeHref, isExternalHref, maskMarkdownCode, normalizeSegments } from "./links.js";
 
 export type RecipeKindBinding = { recipe: string; kind: string } | { existing: string };
 export interface RecipeQualificationEntry {
@@ -239,23 +239,19 @@ export function qualifyRecipeSet(inputs: readonly RecipeQualificationInput[], ex
       if (unsupportedLine !== undefined) fail(`${entry.key}/${from}:line ${unsupportedLine}: unsupported HTML or Markdown link syntax; use plain inline Markdown links or code-fenced examples`);
       return rewriteMarkdownLinks(body, spans, span => {
         if (isExternalHref(span.href)) return undefined;
-        const local = resolveConceptId(from, span.href);
-        if (local === null) fail(`${entry.key}/${from}: cannot relocate non-concept link '${span.href}'`);
-        let destination = destinations.get(local);
-        if (!span.href.startsWith("/")) {
-          const fromLocation = coordinate(input.source, from);
-          const structural = resolveConceptId(fromLocation, span.href);
-          const cross = structural ? coordinates.get(structural) : undefined;
-          if (cross) destination = cross;
-          const relativePath = span.href.split(/[?#]/)[0]!;
-          const localSegments = normalizeSegments([...from.split("/").slice(0,-1), ...relativePath.split("/")]);
-          if (localSegments[0] === ".." && !cross) fail(`${entry.key}/${from}: structural link '${span.href}' leaves its recipe without an unambiguous selected destination`);
-        }
+        const local = classifyConceptLink(from, span.href);
+        if (local.kind === "not_concept") fail(`${entry.key}/${from}: cannot relocate non-concept link '${span.href}'`);
+
+        // A recipe may refer to another explicitly selected source coordinate.
+        const structural = span.href.startsWith("/") ? null : resolveConceptId(coordinate(input.source, from), span.href);
+        const cross = structural === null ? undefined : coordinates.get(structural);
+        const destination = cross ?? (local.kind === "concept" ? destinations.get(local.id) ?? local.id : undefined);
+        if (destination === undefined) fail(`${entry.key}/${from}: structural link '${span.href}' leaves its recipe without an unambiguous selected destination`);
         const queryStart = span.href.indexOf("?");
         const fragmentStart = span.href.indexOf("#");
         const suffixStart = queryStart < 0 ? fragmentStart
           : fragmentStart < 0 ? queryStart : Math.min(queryStart, fragmentStart);
-        return relativeHref(to, destination ?? local) + (suffixStart < 0 ? "" : span.href.slice(suffixStart));
+        return relativeHref(to, destination) + (suffixStart < 0 ? "" : span.href.slice(suffixStart));
       });
     }
     const output: RecipeFile[] = [];
