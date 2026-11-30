@@ -64,4 +64,7 @@ test("OKF 0.3 resolves URI references without aliasing opaque schemes or source 
   assert.equal(resolveConceptId("metrics/source", "%FF.md", "0.2"), "metrics/%FF");
   assert.equal(resolveConceptId("metrics/source", "a[b].md", "0.3"), null);
   assert.equal(resolveConceptId("metrics/source", "a%5Bb%5D.md", "0.3"), "metrics/a[b]");
+  assert.equal(resolveConceptId("metrics/source", "1:a.md", "0.3"), null);
+  assert.equal(resolveConceptId("metrics/source", "./1:a.md", "0.3"), "metrics/1:a");
+  assert.equal(resolveConceptId("metrics/source", "1%3Aa.md", "0.3"), "metrics/1:a");
 });

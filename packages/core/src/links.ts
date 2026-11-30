@@ -412,7 +412,6 @@ type ConceptLinkTarget =
   | { kind: "outside_bundle" | "not_concept" };
 
 const NOT_CONCEPT = { kind: "not_concept" } as const;
-const URI_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 // RFC 3986 path characters, including `/` and the start of a percent-encoded byte.
 const URI_PATH = /^[a-z0-9._~!$&'()*+,;=:@%/-]+$/i;
 
@@ -423,7 +422,7 @@ export function classifyConceptLink(fromId: ConceptId, href: string, okfVersion?
   // OKF 0.3 paths are URI references. Preserve the earlier interpretation of legacy filenames.
   const uriReference = okfVersion === "0.3";
   const target = uriReference ? rawPath : rawPath.trim();
-  if (uriReference && (URI_SCHEME.test(target) || !URI_PATH.test(target))) return NOT_CONCEPT;
+  if (uriReference && (!URI_PATH.test(target) || target.split("/", 1)[0]!.includes(":"))) return NOT_CONCEPT;
   if (target === "" || target.startsWith("//") || isExternalHref(target)) return NOT_CONCEPT;
 
   const path: string[] = [];
