@@ -1,9 +1,9 @@
 /**
- * The one CLI rendering of OKF v0.2 trust-tier counts, shared by `status` and `home` so the two
+ * The one CLI rendering of OKF trust-tier counts, shared by `status` and `home` so the two
  * reports never disagree on key names or order. Highest tier first: the signal a reader wants is
  * "how much of this bundle has a human behind it".
  */
-import { trustTierCounts, type OkfDocument, type TrustTierCounts } from "@superbee/core";
+import { bundleTrustTierCounts, type OkfDocument, type TrustTierCounts } from "@superbee/core";
 
 export interface TrustCountsRow {
   human_reviewed: number;
@@ -12,15 +12,14 @@ export interface TrustCountsRow {
 }
 
 /**
- * Present only for an OKF v0.2 bundle holding at least one document: v0.1 defines no trust family,
- * and an empty bundle keeps its byte-identical baseline report.
+ * Present when Core can compute a trust summary for this bundle.
  */
 export function trustCountsRow(
   okfVersion: string | null | undefined,
   docs: ReadonlyArray<Pick<OkfDocument, "frontmatter">>,
 ): TrustCountsRow | undefined {
-  if (okfVersion !== "0.2" || docs.length === 0) return undefined;
-  return trustCountsRowFromCounts(trustTierCounts(docs));
+  const counts = bundleTrustTierCounts(okfVersion, docs);
+  return counts === null ? undefined : trustCountsRowFromCounts(counts);
 }
 
 /** Core's trust-tier counts (as the bundle health report carries them) in the CLI's key names and order. */

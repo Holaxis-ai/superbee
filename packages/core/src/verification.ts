@@ -1,5 +1,5 @@
 /**
- * OKF v0.2 `verified` events and the trust tier consumers derive from them (SPEC 5.2, 5.3).
+ * OKF `verified` events and the trust tier consumers derive from them (SPEC 5.2, 5.3).
  *
  * Read side: `verified` is a list of `{ by, at }` events. A producer MAY write a single event as
  * a bare mapping; consumers MUST treat it as a one-element list. Every surface that classifies
@@ -57,9 +57,20 @@ export function verificationEvents(frontmatter: Readonly<Record<string, unknown>
   return entries.filter(isEvent).map((event) => ({ ...event }));
 }
 
-/** Derive the trust tier (SPEC 5.3): keyed on the `human:` prefix of any verifier. */
-export function trustTier(frontmatter: Readonly<Record<string, unknown>>): TrustTier {
-  const events = verificationEvents(frontmatter);
+/** OKF 0.3 requires current events. Earlier readers retain their historical behavior. */
+export function trustTier(frontmatter: Readonly<Record<string, unknown>>, okfVersion?: string): TrustTier {
+  let events = verificationEvents(frontmatter);
+  if (okfVersion === "0.3") {
+    const generated = frontmatter.generated;
+    const absent = generated == null || generated === "" || (Array.isArray(generated) && generated.length === 0);
+    const clock = isRecord(generated) ? readOkfTimestamp(generated.at) : null;
+    if (!absent && clock === null) return "unverified";
+    events = events.filter((event) => {
+      const at = readOkfTimestamp(event.at);
+      return at !== null && (clock === null || at.ms > clock.ms ||
+        (at.ms === clock.ms && at.fraction >= clock.fraction));
+    });
+  }
   if (events.length === 0) return "unverified";
   return events.some((event) => isHumanActor(event.by)) ? "human-reviewed" : "machine-confirmed";
 }
@@ -81,10 +92,20 @@ export type TrustTierCounts = Record<TrustTier, number>;
 
 export function trustTierCounts(
   docs: Iterable<{ frontmatter: Readonly<Record<string, unknown>> }>,
+  okfVersion?: string,
 ): TrustTierCounts {
   const counts: TrustTierCounts = { unverified: 0, "machine-confirmed": 0, "human-reviewed": 0 };
-  for (const doc of docs) counts[trustTier(doc.frontmatter)] += 1;
+  for (const doc of docs) counts[trustTier(doc.frontmatter, okfVersion)] += 1;
   return counts;
+}
+
+/** Trust summaries are available for a populated bundle with a known trust family. */
+export function bundleTrustTierCounts(
+  okfVersion: string | null | undefined,
+  docs: readonly { frontmatter: Readonly<Record<string, unknown>> }[],
+): TrustTierCounts | null {
+  if ((okfVersion !== "0.2" && okfVersion !== "0.3") || docs.length === 0) return null;
+  return trustTierCounts(docs, okfVersion);
 }
 
 /**
@@ -92,7 +113,7 @@ export function trustTierCounts(
  * (`Z`, `±hh`, `±hhmm`, or `±hh:mm`). Fractional seconds optional. Lowercase `t`/`z` accepted as
  * ISO permits.
  */
-const ISO_INSTANT = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(?:([Zz])|([+-])(\d{2})(?::?(\d{2}))?)$/;
+const ISO_INSTANT = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:([Zz])|([+-])(\d{2})(?:(:?)(\d{2}))?)$/;
 
 /**
  * Parse an instant a verifier supplies, or return `null`. Unlike `Date.parse`, this refuses what
@@ -103,15 +124,36 @@ const ISO_INSTANT = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2})(?::(\d{2})(?:\.
  * deadlines against a millisecond clock without expiring before a fractional deadline.
  */
 export function parseIsoInstant(raw: string, rounding: "truncate" | "ceil" = "truncate"): number | null {
+  const instant = parseExactInstant(raw, false);
+  if (instant === null) return null;
+  return instant.ms + (rounding === "ceil" && instant.fraction !== "" ? 1 : 0);
+}
+
+// Store sub-millisecond digits separately to keep equal instants comparable across offsets and
+// precision. Dropping trailing zeroes gives the remainder its natural lexicographic order.
+type ExactInstant = { ms: number; fraction: string };
+
+function readOkfTimestamp(value: unknown): ExactInstant | null {
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? { ms, fraction: "" } : null;
+  }
+  if (typeof value !== "string") return null;
+  const instant = /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00Z` : value;
+  return parseExactInstant(instant, true);
+}
+
+function parseExactInstant(raw: string, rfc3339: boolean): ExactInstant | null {
   const match = ISO_INSTANT.exec(raw);
   if (!match) return null;
-  const [, y, mo, d, h, mi, sec = "0", frac = "0", zulu, sign, oh, om = "0"] = match;
+  const [, y, mo, d, h, mi, sec, frac = "", zulu, sign, oh, offsetColon, om = "0"] = match;
+  if (rfc3339 ? !sec || (!zulu && offsetColon !== ":") : frac.length > 9) return null;
   const year = Number(y);
   const month = Number(mo);
   const day = Number(d);
   const hour = Number(h);
   const minute = Number(mi);
-  const second = Number(sec);
+  const second = Number(sec ?? "0");
   if (month < 1 || month > 12) return null;
   const probe = new Date(0);
   probe.setUTCFullYear(year, month, 0); // day 0 of the NEXT month = last day of this one
@@ -124,14 +166,14 @@ export function parseIsoInstant(raw: string, rounding: "truncate" | "ceil" = "tr
     if (offsetHours > 23 || offsetMins > 59) return null;
     offsetMinutes = (sign === "-" ? -1 : 1) * (offsetHours * 60 + offsetMins);
   }
-  // Truncate, never round: a recorded instant must not be later than the one the caller supplied.
   const millis = Number(frac.padEnd(3, "0").slice(0, 3));
   const instant = new Date(0);
   instant.setUTCFullYear(year, month - 1, day);
   instant.setUTCHours(hour, minute, second, millis);
-  // Expiration consumers round up so a sub-millisecond deadline never expires early.
-  const remainder = rounding === "ceil" && /[1-9]/.test(frac.slice(3)) ? 1 : 0;
-  return instant.getTime() - offsetMinutes * 60_000 + remainder;
+  return {
+    ms: instant.getTime() - offsetMinutes * 60_000,
+    fraction: frac.slice(3).replace(/(?:^|(?<=[1-9]))0+$/, ""),
+  };
 }
 
 /**

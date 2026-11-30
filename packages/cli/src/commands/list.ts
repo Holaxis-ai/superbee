@@ -369,9 +369,9 @@ export async function list(argv: string[], deps: Partial<ListCliDeps> = {}): Pro
         const kind = projectionRegistry.kinds.get(String(d.frontmatter.type ?? ""));
         row[f] = cell(kind ? readKindField(projectionVersion, kind, d.frontmatter, f) : undefined);
       } else if (f === TRUST_TIER_FIELD) {
-        // A DERIVED column (OKF v0.2 5.3): the tier core computes from `verified`, never a raw
+        // A DERIVED column (OKF 5.3): the tier core computes from `verified`, never a raw
         // frontmatter key — so a producer's own `trust` field cannot impersonate the derivation.
-        row[f] = trustTier(d.frontmatter);
+        row[f] = trustTier(d.frontmatter, orderVersion);
       } else {
         row[f] = cell((d.frontmatter as Record<string, unknown>)[f]);
       }

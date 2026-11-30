@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { bundleHealth, type BundleHealthReport } from "../src/bundle-health/index.js";
 import { QUALIFIED_EDGE_CASES } from "./fixtures/qualified-edge-cases.js";
@@ -67,6 +68,16 @@ async function copy(bundleId: string | null, docs: Record<string, Doc> = {}): Pr
 const convention = (governs: string, extra: Record<string, unknown> = {}): Doc => ({
   frontmatter: { type: "Convention", title: governs, governs, ...extra },
   body: "",
+});
+
+test("bundle health reads OKF 0.3 trust from current verifications in a portable bundle", async () => {
+  const root = fileURLToPath(new URL("./fixtures/okf-v0.3/", import.meta.url));
+  const backend = new FilesystemBackend(root);
+  const before = await backend.read("concepts/release-policy");
+  const report = await bundleHealth({ root, backend }, { now: NOW });
+  assert.equal(report.okfVersion, "0.3");
+  assert.deepEqual(report.trust, { "human-reviewed": 0, "machine-confirmed": 1, unverified: 0 });
+  assert.deepEqual(await backend.read("concepts/release-policy"), before);
 });
 
 test("bundle health: every section fires on an in-memory v0.2 bundle", async () => {

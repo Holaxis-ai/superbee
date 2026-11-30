@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { initBundle, readDoc, writeDoc } from "@superbee/core";
 
@@ -304,4 +305,15 @@ test("status: a v0.1 bundle with docs carries no trust block; a v0.2 bundle with
     await cleanup();
     await rm(v01, { recursive: true, force: true });
   }
+});
+
+test("status, list and home agree on current trust in the OKF 0.3 reader fixture", async () => {
+  const dir = fileURLToPath(new URL("../../core/test/fixtures/okf-v0.3/", import.meta.url));
+  const id = "concepts/release-policy";
+  const counts = { human_reviewed: 0, machine_confirmed: 1, unverified: 0 };
+  assert.deepEqual((await runJson(status, ["--dir", dir])).trust, counts);
+  const rows = (await runJson(list, ["--fields", "trust", "--dir", dir])).docs as Array<Record<string, unknown>>;
+  assert.equal(rows.find((row) => row.id === id)?.trust, "machine-confirmed");
+  const { frontmatter } = await readDoc({ root: dir }, id);
+  assert.deepEqual(summarizeDocs([{ id, frontmatter }], dir, { okfVersion: "0.3" }).trust, counts);
 });
