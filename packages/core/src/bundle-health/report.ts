@@ -525,7 +525,7 @@ export async function bundleHealth(bundle: Bundle, options: BundleHealthOptions 
       }
     }
     const kind = registry.kinds.get(docType(doc));
-    const horizonMs = kind ? freshnessHorizonMs(kind) : undefined;
+    const horizonMs = kind && okfVersion !== "0.3" ? freshnessHorizonMs(kind) : undefined;
     const deadline = readStaleAfter(doc.frontmatter, okfVersion);
     if (deadline.state === "invalid") {
       invalidStaleAfter.push({ id: doc.id, type: docType(doc), value: diagnosticValue(deadline.value) });
@@ -544,7 +544,7 @@ export async function bundleHealth(bundle: Bundle, options: BundleHealthOptions 
     }
   }
 
-  // OKF v0.2 trust tiers (SPEC 5.3); v0.1 defines no trust family.
+  // Trust tiers are edition-specific (SPEC 5.3).
   const trust = bundleTrustTierCounts(okfVersion, docs);
 
   // Inbound expectations: one row per instance of a Kind declaring `expects_inbound` that lacks a

@@ -9,13 +9,15 @@
  *               OR the concept's age exceeds `maxAgeMs`.
  *   - `fresh` — otherwise.
  * The v0.2 absolute instant takes precedence, then dependency-newer, then the age rule.
+ * OKF 0.3 uses the explicit deadline for its freshness verdict.
  *
  * Pure and dependency-free, hence directly unit-testable.
  */
 
 import type { FreshnessOptions, FreshnessResult, OkfDocument } from "./types.js";
 import { meaningfulChangeTimeField, meaningfulChangeTimeValue } from "./meaningful-change-time.js";
-import { parseIsoInstant } from "./verification.js";
+import { parseIsoInstant, parseOkfTimestamp } from "./verification.js";
+import { isAbsentOkfValue } from "./okf-authored-values.js";
 
 /** A deadline must name an explicit instant; rounding up avoids expiring sub-ms instants early. */
 export function staleAfterInstant(value: unknown): number | null {
@@ -29,15 +31,21 @@ type Deadline =
 
 /** The report and verdict share one interpretation of the stored deadline. */
 export function readStaleAfter(frontmatter: OkfDocument["frontmatter"], okfVersion?: string): Deadline {
-  if (okfVersion !== "0.2" || !Object.hasOwn(frontmatter, "stale_after")) return { state: "absent" };
+  if ((okfVersion !== "0.2" && okfVersion !== "0.3") || !Object.hasOwn(frontmatter, "stale_after")) {
+    return { state: "absent" };
+  }
   const value = frontmatter.stale_after;
-  const instant = staleAfterInstant(value);
-  if (typeof value !== "string" || instant === null) return { state: "invalid", value };
-  return { state: "valid", value, instant };
+  if (okfVersion === "0.3" && isAbsentOkfValue(value)) {
+    return { state: "absent" };
+  }
+  const instant = okfVersion === "0.3" ? parseOkfTimestamp(value, "ceil") : staleAfterInstant(value);
+  if (instant === null) return { state: "invalid", value };
+  return { state: "valid", value: value instanceof Date ? value.toISOString() : String(value), instant };
 }
 
 /** Parse a clock to epoch milliseconds. v0.2 requires an explicit ISO instant; legacy mode is permissive. */
 export function parseTimestamp(ts: unknown, okfVersion?: string): number | null {
+  if (okfVersion === "0.3") return parseOkfTimestamp(ts);
   if (okfVersion === "0.2") return typeof ts === "string" ? parseIsoInstant(ts) : null;
   if (ts instanceof Date) {
     const ms = ts.getTime();
@@ -86,6 +94,14 @@ export function freshnessAgainstDeadline(doc: OkfDocument, options: FreshnessOpt
   }
   const invalidDeadline = deadline.state === "invalid";
   const invalidReason = "invalid stale_after (expected an ISO instant with a time zone)";
+  if (options.okfVersion === "0.3") {
+    const age = tsMs === null ? {} : { ageMs: now - tsMs };
+    if (deadline.state === "valid") return { verdict: "fresh", ...age };
+    const reason = invalidDeadline
+      ? "invalid stale_after (expected a calendar date or RFC 3339 instant)"
+      : "no stale_after deadline";
+    return { verdict: "empty", ...age, reason };
+  }
   if (tsMs === null) {
     return { verdict: "empty", reason: invalidDeadline ? invalidReason : "no usable meaningful-change time (`generated.at` or `timestamp`)" };
   }

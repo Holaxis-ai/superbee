@@ -1,6 +1,7 @@
 ---
 type: Policy
 title: Release policy
+stale_after: 2026-10-03
 generated:
   by: producer/1
   at: '2026-10-02T00:00:00Z'

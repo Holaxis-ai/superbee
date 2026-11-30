@@ -523,7 +523,7 @@ export type FreshnessVerdict = "fresh" | "stale" | "empty";
 export interface FreshnessOptions {
   /** Instant to compare against; defaults to "now". */
   now?: Date;
-  /** Bundle edition; v0.2 activates the standard `stale_after` lifecycle field. */
+  /** Bundle edition; v0.2 and v0.3 interpret the standard `stale_after` field. */
   okfVersion?: string;
   /** Maximum age before a concept is judged `stale`. */
   maxAgeMs?: number;
