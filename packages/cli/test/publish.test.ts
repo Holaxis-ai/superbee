@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { decode } from "@toon-format/toon";
-import { stringifyDoc } from "@superbee/core";
+import { FRONTMATTER_LIMITS, stringifyDoc } from "@superbee/core";
 import { FileJournaledBackend } from "@superbee/core/file-journaled-backend";
 
 import { hostedCheckoutAt } from "../src/autopull.js";
@@ -582,6 +582,13 @@ test("a document that does not satisfy its Kind, or a Kind convention with a pro
   const edition = await run(h, ["--to", "hosted", "--dir", folder, "--host", HOST], fake);
   assert.deepEqual(
     (edition.blockers as { rows: { path: string; reason: string }[] }).rows.filter((row) => row.path === "index.md").map((row) => row.reason),
+    ["unsupported_okf_version"],
+  );
+  // Root frontmatter over a parse limit is an edition no write can use, not a failed preview.
+  await writeFile(path.join(folder, "index.md"), `---\nokf_version: "0.2"\nroot: ${"{a: ".repeat(FRONTMATTER_LIMITS.depth + 1)}1${"}".repeat(FRONTMATTER_LIMITS.depth + 1)}\n---\n# Team notes\n`);
+  const overLimit = await run(h, ["--to", "hosted", "--dir", folder, "--host", HOST], fake);
+  assert.deepEqual(
+    (overLimit.blockers as { rows: { path: string; reason: string }[] }).rows.filter((row) => row.path === "index.md").map((row) => row.reason),
     ["unsupported_okf_version"],
   );
   assert.equal(fake.requests.length, 0);

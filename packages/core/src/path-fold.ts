@@ -51,3 +51,55 @@
 export function foldPath(path: string): string {
   return path.normalize("NFD").toLowerCase().toUpperCase().toLowerCase().normalize("NFC");
 }
+
+/** Each folder above `path`, then `path` itself, as `[folded, spelling]`. */
+function prefixes(path: string): [folded: string, spelling: string][] {
+  const segments = path.split("/");
+  return segments.map((_, index) => {
+    const spelling = segments.slice(0, index + 1).join("/");
+    return [foldPath(spelling), spelling];
+  });
+}
+
+type Holder<T> = { owner: T; order: number };
+
+/**
+ * Paths one folder tree must hold apart under {@link foldPath}, per segment: two paths meet when
+ * one is the same file as the other under the fold, a file where the other needs a folder, or when
+ * they spell one folded folder two ways (a case-insensitive disk would merge them). The portable
+ * export's `findEntryCollision` is built on it. Unlike that check, it answers one path at a time
+ * and names every recorded owner the path meets.
+ */
+export class FoldedPaths<T> {
+  /** Under one folded path: the owners whose file it is, and for each folder spelling the first
+   * owner under it. */
+  readonly #byFold = new Map<string, { files: Holder<T>[]; folders: Map<string, Holder<T>> }>();
+  #order = 0;
+
+  /** Records `path` for `owner`, without checking it. */
+  add(path: string, owner: T): void {
+    const order = this.#order++;
+    const all = prefixes(path);
+    all.forEach(([folded, spelling], index) => {
+      let slot = this.#byFold.get(folded);
+      if (slot === undefined) this.#byFold.set(folded, (slot = { files: [], folders: new Map() }));
+      if (index === all.length - 1) slot.files.push({ owner, order });
+      else if (!slot.folders.has(spelling)) slot.folders.set(spelling, { owner, order });
+    });
+  }
+
+  /** The owners `path` meets, in the order they were added; for a folder spelled another way, the
+   * first owner under that spelling. A path recorded under the same spelling is a file `path` meets. */
+  meets(path: string): T[] {
+    const found = new Map<T, number>();
+    const all = prefixes(path);
+    all.forEach(([folded, spelling], index) => {
+      const slot = this.#byFold.get(folded);
+      if (slot === undefined) return;
+      for (const held of slot.files) found.set(held.owner, held.order);
+      const file = index === all.length - 1;
+      for (const [other, held] of slot.folders) if (file || other !== spelling) found.set(held.owner, held.order);
+    });
+    return [...found].sort(([, a], [, b]) => a - b).map(([owner]) => owner);
+  }
+}

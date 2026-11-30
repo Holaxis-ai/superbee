@@ -15,6 +15,16 @@ export function parseLeadingFrontmatter(raw: string, context?: string): Frontmat
   return parseReservedMarkdown(raw, context).frontmatter;
 }
 
+/**
+ * The OKF edition a bundle-root `index.md` declares: its `okf_version` when that is a non-empty
+ * string, else undefined. Throws {@link MalformedDocumentError} for frontmatter that does not parse.
+ * Pure, so a caller that already holds the root's text needs no backend to read it.
+ */
+export function okfVersionOfRootIndex(content: string): string | undefined {
+  const value = parseLeadingFrontmatter(content, "index.md").okf_version;
+  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
 /** Parse a reserved Markdown file using the same metadata rules as the edition reader. */
 export function parseReservedMarkdown(raw: string, context?: string): { frontmatter: Frontmatter; body: string } {
   const split = splitLeadingFrontmatter(raw, context);

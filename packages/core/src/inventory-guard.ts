@@ -1,5 +1,5 @@
 import { InvalidInputError } from "./errors.js";
-import { parseLeadingFrontmatter } from "./portable-frontmatter.js";
+import { okfVersionOfRootIndex } from "./portable-frontmatter.js";
 import { assertSafeConceptId, compareStorageKeys, isReservedFile, pathFromConceptId } from "./paths.js";
 import { sha256HexOfUtf8 } from "./sha256.js";
 import type { OkfDocument, StorageBackend, Version, WriteOptions } from "./types.js";
@@ -147,7 +147,7 @@ export function captureInventoryGuardRequest(input: InventoryGuardRequest): Inve
 }
 export function guardEdition(content: string | null): "0.1" | "0.2" {
   if (content === null) throw new InventoryGuardUnsupported("root_metadata_absent");
-  const edition = parseLeadingFrontmatter(content, "index.md").okf_version;
+  const edition = okfVersionOfRootIndex(content);
   if (edition !== "0.1" && edition !== "0.2") throw new InventoryGuardUnsupported("root_edition_unestablished");
   return edition;
 }
