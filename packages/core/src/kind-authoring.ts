@@ -302,14 +302,14 @@ export function draftPlanToken(input: {
   return `sha256:${sha256HexOfUtf8(JSON.stringify(input))}`;
 }
 
-import { CONVENTION_TYPE, parseConventionDoc } from "./kinds.js";
+import { CONVENTION_TYPE, parseConventionDoc, replaceConventionFieldDeclarations } from "./kinds.js";
 import { loadKinds } from "./kinds-load.js";
-import { query, readBundleOkfVersion, readDoc } from "./bundle-ops.js";
+import { query, readBundleOkfVersion, readDocVersioned } from "./bundle-ops.js";
 import { builtinNames, resolveBuiltinSync } from "./builtin-recipes.js";
 import { materializeRecipeForEdition } from "./recipe-lifecycle/install.js";
 import { droppedLinks } from "./body-replace-guards.js";
 import { mutateDocument, type MutateDocumentOptions, type DocumentMutationResult } from "./document-mutation.js";
-import type { Bundle, Frontmatter, Link } from "./types.js";
+import type { Bundle, Frontmatter, Link, Version } from "./types.js";
 import type { KindRegistry } from "./kinds.js";
 
 export type KindAuthoringFailure = "already-governed" | "no-instances" | "plan-changed" | "edition-changed" | "redraft-changed" | "dismiss-governed";
@@ -386,6 +386,8 @@ export interface KindDraftPlan {
   registry: KindRegistry;
   /** The declaration-free convention this draft would upgrade in place (redraft), if any. */
   redraftOver: KindConvention | undefined;
+  /** Exact source of the approved redraft candidate for the existing write guard. */
+  redraftVersion?: Version;
   candidateDoc: { id: string; frontmatter: Frontmatter; body: string };
   candidateKind: KindConvention;
   catalog: CatalogConvention | undefined;
@@ -462,18 +464,26 @@ export async function prepareKindDraft(bundle: Bundle, type: string, text: KindA
   // changes, and the token binds the merged candidate plus those current values.
   const replacesProse: ReplacedProse[] = [];
   const replacesFields: ReplacedField[] = [];
+  let redraftVersion: Version | undefined;
   if (existing) {
-    const current = await readDoc(bundle, existing.id);
+    const { doc: current, version } = await readDocVersioned(bundle, existing.id);
+    const parsed = parseConventionDoc(current, { okfVersion });
+    if (current.frontmatter.type !== CONVENTION_TYPE || !parsed.ok || parsed.kind.governs !== type || kindDeclaresAnything(parsed.kind)) {
+      throw new KindAuthoringError("redraft-changed", type, { id: existing.id });
+    }
+    redraftVersion = version;
     const owned = new Set([...DRAFT_OWNED_KEYS, ...Object.keys(candidateDoc.frontmatter)]);
     const frontmatter: Frontmatter = { type: CONVENTION_TYPE };
     for (const [key, value] of Object.entries(current.frontmatter)) {
       if (!owned.has(key) && !isManagedDocumentMetadataField(key)) defineKey(frontmatter, key, structuredClone(value));
     }
     for (const [key, value] of Object.entries(candidateDoc.frontmatter)) defineKey(frontmatter, key, value);
+    const fields = replaceConventionFieldDeclarations(current.frontmatter.fields, candidateDoc.frontmatter.fields);
+    if (Object.keys(fields).length > 0) frontmatter.fields = fields;
     const title = current.frontmatter.title;
     if (typeof title === "string" && title.trim() !== "") frontmatter.title = title;
     candidateDoc = { ...candidateDoc, id: existing.id, frontmatter };
-    const reparsed = parseConventionDoc({ id: candidateDoc.id, frontmatter, body: candidateDoc.body });
+    const reparsed = parseConventionDoc(candidateDoc, { okfVersion });
     if (reparsed.ok) candidateKind = reparsed.kind;
     for (const key of [...owned].sort()) {
       if (key === "description" || !Object.hasOwn(current.frontmatter, key)) continue;
@@ -501,6 +511,7 @@ export async function prepareKindDraft(bundle: Bundle, type: string, text: KindA
     okfVersion,
     registry,
     redraftOver: existing,
+    ...(redraftVersion === undefined ? {} : { redraftVersion }),
     candidateDoc,
     candidateKind,
     catalog,
@@ -517,7 +528,7 @@ export async function prepareKindDraft(bundle: Bundle, type: string, text: KindA
 export interface KindAuthoringWriteOptions { actor?: string; now?: () => string }
 export interface PreparedKindDraftMutation {
   options: MutateDocumentOptions;
-  /** Updated from the deciding fresh read, including after a CAS retry. */
+  /** Updated from the deciding, version-checked read. */
   droppedLinks: Link[];
 }
 /** The one guarded mutation specification used by public apply and presentation adapters. */
@@ -529,17 +540,12 @@ export function prepareKindDraftMutation(bundle: Bundle, plan: KindDraftPlan, ex
     options: {
       seedGenerationClock: false, bundle, id: plan.candidateDoc.id,
       mode: plan.redraftOver ? "replace-document" : "create-only",
+      expectedVersion: plan.redraftVersion,
       registry: plan.registry, strict: false, actor: options.actor, now: options.now,
       // An accepted redraft replaces the decline prose; report any removed links explicitly.
       bodyReplace: { replaceLinks: true },
       buildCandidate: (existing, context) => {
         if (context.okfVersion !== plan.okfVersion) throw new KindAuthoringError("edition-changed", plan.type);
-        if (plan.redraftOver) {
-          const parsed = existing && parseConventionDoc(existing);
-          if (!parsed || !parsed.ok || parsed.kind.governs !== plan.type || kindDeclaresAnything(parsed.kind)) {
-            throw new KindAuthoringError("redraft-changed", plan.type, { id: plan.redraftOver.id });
-          }
-        }
         prepared.droppedLinks = existing ? droppedLinks(bundle, existing, plan.candidateDoc.body) : [];
         return { frontmatter: structuredClone(plan.candidateDoc.frontmatter), body: plan.candidateDoc.body };
       },

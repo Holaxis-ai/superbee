@@ -600,14 +600,18 @@ test("kind draft: redraft keeps frontmatter the draft does not own, lists owned 
     const authored = {
       type: CONVENTION_TYPE, title: "Memo records", governs: "Memo", owner: "human:ada",
       tags: ["ops"], related: ["memos/m1"], x_recipe: "house-style", x_note: { kept: true },
-      sections: [],
+      sections: [], fields: { "x-note": { kept: true } },
     };
     await seed(dir, "conventions/memo", authored, "Memos are short.\n");
 
     const plan = await runKind(["draft", "Memo", "--dir", dir]);
-    assert.deepEqual(plan.replaces_fields, [{ field: "sections", current: [], proposed: null }]);
+    assert.deepEqual(plan.replaces_fields, [
+      { field: "fields", current: authored.fields, proposed: { ...authored.fields, required: ["title"] } },
+      { field: "sections", current: [], proposed: null },
+    ]);
     const stale = plan.plan_token as string;
-    await seed(dir, "conventions/memo", { ...authored, tags: ["ops", "edited"] }, "Memos are short.\n");
+    const editedFields = { "x-note": { kept: true, edited: true } };
+    await seed(dir, "conventions/memo", { ...authored, fields: editedFields }, "Memos are short.\n");
     const err = await kindError(["draft", "Memo", "--apply", stale, "--dir", dir]);
     assert.equal(err.code, "STALE_HEAD");
 
@@ -616,7 +620,8 @@ test("kind draft: redraft keeps frontmatter the draft does not own, lists owned 
     const doc = await readDoc({ root: dir }, "conventions/memo");
     assert.equal(doc.frontmatter.title, "Memo records");
     assert.equal(doc.frontmatter.owner, "human:ada");
-    assert.deepEqual(doc.frontmatter.tags, ["ops", "edited"]);
+    assert.deepEqual(doc.frontmatter.tags, ["ops"]);
+    assert.deepEqual(doc.frontmatter.fields, { ...editedFields, required: ["title"] });
     assert.deepEqual(doc.frontmatter.related, ["memos/m1"]);
     assert.equal(doc.frontmatter.x_recipe, "house-style");
     assert.deepEqual(doc.frontmatter.x_note, { kept: true });
