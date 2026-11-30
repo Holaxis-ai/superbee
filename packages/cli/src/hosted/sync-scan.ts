@@ -715,6 +715,7 @@ function droppedLinksHeld(id: string, rel: string, stored: OkfDocument, bytes: B
     guardDroppedLinks({ root: "", backend: undefined as never }, stored, body, false, okfVersion, undefined, okfVersion === "0.3" ? "exact-edge" : undefined);
   } catch (error) {
     if (error instanceof BodyReplaceError && error.finding.reason === "dropped_links") return droppedLinksRow(id, rel, error.finding.dropped_links);
+    if (error instanceof InvalidInputError) return held(id, rel, "not_sendable", `'${id}' is not a valid document: ${error.message}`);
     throw error;
   }
   return null;
