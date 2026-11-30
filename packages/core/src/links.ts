@@ -397,13 +397,13 @@ export function encodeMarkdownPathSegment(segment: string): string {
   );
 }
 
-function decodeMarkdownPathSegment(segment: string): string {
+function decodeMarkdownPathSegment(segment: string, uriReference: boolean): string | null {
   if (!segment.includes("%")) return segment;
   try {
     return decodeURIComponent(segment);
   } catch {
     // A malformed escape can still be literal text in an existing filename.
-    return segment;
+    return uriReference ? null : segment;
   }
 }
 
@@ -413,19 +413,27 @@ type ConceptLinkTarget =
 
 const NOT_CONCEPT = { kind: "not_concept" } as const;
 const URI_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+// RFC 3986 path characters, including `/` and the start of a percent-encoded byte.
+const URI_PATH = /^[a-z0-9._~!$&'()*+,;=:@%/-]+$/i;
 
 /** Classify a Markdown href relative to its containing document or the explicit bundle root. */
 export function classifyConceptLink(fromId: ConceptId, href: string, okfVersion?: string): ConceptLinkTarget {
-  // OKF 0.3 paths are URI references. Preserve the earlier interpretation of legacy filenames.
-  if (okfVersion === "0.3" && (URI_SCHEME.test(href) || /\s|%(?![0-9a-f]{2})/i.test(href))) return NOT_CONCEPT;
   // Remove query and fragment syntax before decoding characters in the filename.
-  const target = (href.split("#")[0] ?? "").split("?")[0]?.trim() ?? "";
+  const rawPath = href.split("#")[0]!.split("?")[0]!;
+  // OKF 0.3 paths are URI references. Preserve the earlier interpretation of legacy filenames.
+  const uriReference = okfVersion === "0.3";
+  const target = uriReference ? rawPath : rawPath.trim();
+  if (uriReference && (URI_SCHEME.test(target) || !URI_PATH.test(target))) return NOT_CONCEPT;
   if (target === "" || target.startsWith("//") || isExternalHref(target)) return NOT_CONCEPT;
 
-  const path = target.split("/").map(decodeMarkdownPathSegment);
+  const path: string[] = [];
+  for (const segment of target.split("/")) {
+    const decoded = decodeMarkdownPathSegment(segment, uriReference);
+    // An encoded separator is never a new directory boundary.
+    if (decoded === null || decoded.includes("/") || decoded.includes("\\")) return NOT_CONCEPT;
+    path.push(decoded);
+  }
   if (!path.at(-1)?.endsWith(".md")) return NOT_CONCEPT;
-  // An encoded separator is never a new directory boundary.
-  if (path.some((segment) => segment.includes("/") || segment.includes("\\"))) return NOT_CONCEPT;
   const base = target.startsWith("/") ? [] : fromId.split("/").slice(0, -1);
   const segments = normalizeSegments([...base, ...path]);
   if (segments[0] === "..") return { kind: "outside_bundle" };
