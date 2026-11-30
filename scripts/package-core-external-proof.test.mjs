@@ -157,6 +157,20 @@ import {
   type Link,
 } from "@superbee/core/engine";
 import { MalformedDocumentError as StorageMalformedDocumentError } from "@superbee/core/storage";
+// Rules adapters outside this repository take from Core instead of copying them.
+import { assertStorableReservedWrite, encodeBlobKey, isSafeBlobKey } from "@superbee/core/storage";
+import { okfVersionOfRootIndex } from "@superbee/core/engine";
+import { FoldedPaths } from "@superbee/core/path-fold";
+import { MANAGED_DOCUMENT_METADATA_FIELDS } from "@superbee/core";
+import { crc32, EXPORT_MANIFEST, findEntryCollision, unsafeEntrySegment } from "@superbee/core/portable-export-contract";
+const folded = new FoldedPaths<string>();
+folded.add("Notes/a.md", "a");
+const adapterRules: [string[], string | undefined, boolean, string, readonly string[], number, string, readonly [string, string] | null, string | null] = [
+  folded.meets("notes/b.md"), okfVersionOfRootIndex("# Root"), isSafeBlobKey("a.png"), encodeBlobKey("a.png"),
+  MANAGED_DOCUMENT_METADATA_FIELDS, crc32(new Uint8Array()), EXPORT_MANIFEST, findEntryCollision(["a.md"]), unsafeEntrySegment(".git"),
+];
+assertStorableReservedWrite("", "index.md", "");
+void adapterRules;
 import { admitActiveView, MAX_ACTIVE_VIEW_BYTES, ACTIVE_VIEW_CONTENT_TYPE } from "@superbee/core/view-admission";
 
 import { decodeDocumentTargetV1, type DocumentTargetV1, type ArtifactDecodeResult } from "@superbee/core/artifact-contract";

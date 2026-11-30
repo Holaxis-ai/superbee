@@ -1158,6 +1158,11 @@ inventory SHA-256. Keep that evidence outside the directory and private when it 
 private source. Handles cannot be reconstructed from JSON or moved between independently bundled
 module instances; modified handles are refused. This surface requires Node, not a browser or Worker.
 
+`@superbee/core/portable-export-contract` holds the rules an archive writer needs without Node
+built-ins: `EXPORT_MANIFEST`, `EXPORT_FORMAT`, `crc32`, `unsafeEntrySegment` (why one path
+segment cannot be kept, or null) and `findEntryCollision`. They are the functions the verifier
+applies, and `@superbee/core/portable-export` re-exports them.
+
 ## Built-in recipes and Kind authoring
 
 `@superbee/core/builtin-recipes` is an opt-in catalog: `builtinNames()` lists names,

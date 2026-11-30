@@ -243,6 +243,10 @@
       "types": "./dist/portable-export.d.ts",
       "default": "./dist/portable-export.js"
     },
+    "./portable-export-contract": {
+      "types": "./dist/portable-export-contract.d.ts",
+      "default": "./dist/portable-export-contract.js"
+    },
     "./search": {
       "types": "./dist/search/index.d.ts",
       "default": "./dist/search/index.js"

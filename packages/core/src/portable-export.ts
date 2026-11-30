@@ -12,7 +12,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { FoldedPaths, foldPath } from "./path-fold.js";
+import { EXPORT_FORMAT, EXPORT_MANIFEST, crc32, findEntryCollision, unsafeEntrySegment } from "./portable-export-contract.js";
 
 import {
   assertSafeBlobKey,
@@ -23,9 +23,9 @@ import {
   pathFromConceptId,
 } from "./paths.js";
 
-export const EXPORT_MANIFEST = "superbee-export.json";
-
-export const EXPORT_FORMAT = "superbee-export/1";
+// The export's path and archive rules, with no Node built-ins, for a writer in a runtime without them.
+export { EXPORT_FORMAT, EXPORT_MANIFEST, crc32, findEntryCollision, unsafeEntrySegment } from "./portable-export-contract.js";
+export type { UnsafeEntrySegmentReason } from "./portable-export-contract.js";
 
 /** The host's own bounds (20,000 objects, 64 MiB stored), plus room for headers and the manifest. */
 export const MAX_EXPORT_ENTRIES = 20_001;
@@ -88,22 +88,6 @@ export interface ExportPage {
   readonly next?: string;
   /** The whole bundle's counts, as every page's manifest states them. */
   readonly counts: VerifiedExport["counts"];
-}
-
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n += 1) {
-    let c = n;
-    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    table[n] = c >>> 0;
-  }
-  return table;
-})();
-
-export function crc32(bytes: Uint8Array): number {
-  let crc = 0xffffffff;
-  for (let i = 0; i < bytes.length; i += 1) crc = CRC_TABLE[(crc ^ bytes[i]!) & 0xff]! ^ (crc >>> 8);
-  return (crc ^ 0xffffffff) >>> 0;
 }
 
 const sha256Hex = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -199,18 +183,14 @@ export function readStoredZip(archive: Uint8Array): RawEntry[] {
   return entries;
 }
 
-const WINDOWS_DEVICE_NAMES = new Set(["CON", "PRN", "AUX", "NUL", ...Array.from({ length: 9 }, (_, i) => `COM${i + 1}`), ...Array.from({ length: 9 }, (_, i) => `LPT${i + 1}`)]);
-
 /** What an archive path is in a bundle, or an `unsafe_path` refusal. The core guards decide. */
 export function classifyEntryPath(entryPath: string): EntryKind {
   const unsafe = (why: string) => new ExportArchiveError("unsafe_path", `the archive holds a path a bundle cannot keep (${why}): ${JSON.stringify(entryPath.slice(0, 200))}`);
   if (entryPath === "" || entryPath.length > 4096) throw unsafe("empty or too long");
   const segments = entryPath.split("/");
   for (const segment of segments) {
-    // Dot-folders are invisible to the bundle walk, and `.git` among them would be Git's own.
-    if (segment.startsWith(".")) throw unsafe("a dot-prefixed segment");
-    if (segment.endsWith(".") || segment.endsWith(" ")) throw unsafe("a segment ending in a dot or a space");
-    if (WINDOWS_DEVICE_NAMES.has(segment.split(".")[0]!.toUpperCase())) throw unsafe("a reserved device name");
+    const why = unsafeEntrySegment(segment);
+    if (why !== null) throw unsafe(why);
   }
   try {
     if (isReservedFile(entryPath)) {
@@ -230,30 +210,6 @@ export function classifyEntryPath(entryPath: string): EntryKind {
   } catch (error) {
     throw unsafe(error instanceof Error ? error.message : String(error));
   }
-}
-
-/**
- * The first two paths that one folder cannot hold apart: the same file under folding, a file where
- * a folder must be, or one folder spelled two ways (a case-insensitive disk would merge them, and
- * the files in it would no longer be at the paths their ids name).
- */
-export function findEntryCollision(paths: readonly string[]): readonly [string, string] | null {
-  const index = new FoldedPaths<string>();
-  for (const entryPath of paths) {
-    const met = index.meets(entryPath);
-    if (met.length > 0) {
-      // The pair this check has always named: a path at the entry's own folded path (the same file,
-      // or a folder the entry would be a file over) first, else the first path the entry meets.
-      const key = foldPath(entryPath);
-      const atKey = met.find((other) => {
-        const folded = foldPath(other);
-        return folded === key || folded.startsWith(`${key}/`);
-      });
-      return [atKey ?? met[0]!, entryPath];
-    }
-    index.add(entryPath, entryPath);
-  }
-  return null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
