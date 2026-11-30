@@ -107,11 +107,11 @@ test("portable operation leaves preserve legacy identity and authoring version v
   assert.equal(loadKinds, legacy.loadKinds);
   assert.equal(portable.DEFAULT_OKF_AUTHORING_VERSION, "0.2");
   assert.equal(portable.resolveOkfAuthoringVersion(), "0.2");
-  for (const version of ["0.1", "0.2"]) assert.equal(portable.resolveOkfAuthoringVersion(version), version);
-  for (const version of ["", "0.3", " 0.2", "0.2 "]) {
+  for (const version of ["0.1", "0.2", "0.3"]) assert.equal(portable.resolveOkfAuthoringVersion(version), version);
+  for (const version of ["", "0.4", " 0.2", "0.2 "]) {
     assert.throws(() => portable.resolveOkfAuthoringVersion(version), (error: unknown) => {
       assert.ok(error instanceof InvalidInputError);
-      assert.equal(error.message, `Unsupported OKF authoring version '${version}'. This build can author 0.1 and 0.2; bundles declaring other versions can still be read or transported.`);
+      assert.ok(error.message.startsWith(`Unsupported OKF authoring version '${version}'.`));
       return true;
     });
   }

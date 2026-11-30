@@ -11,16 +11,19 @@ import { evaluateRequiredResults, REQUIRED_JOBS } from "./ci-aggregate.mjs";
 import { validateNodeRuntimeManifest, validateNodeRuntimePolicy } from "./node-runtime-policy.mjs";
 import { requiredTrustedReleasePrefix } from "./workflow-step-test-helper.mjs";
 import { parseActionDocument } from "./workflow-actions.mjs";
-const clockModule = new URL("../packages/core/dist/meaningful-change-time.js", import.meta.url);
-let meaningfulChangeTimeValue;
-try {
-  ({ meaningfulChangeTimeValue } = await import(clockModule.href));
-} catch (error) {
-  if (error?.code === "ERR_MODULE_NOT_FOUND" && error.url === clockModule.href) {
-    throw new Error("Built core clock helper is missing. Run npm run build before npm run test:scripts.", { cause: error });
+async function importBuiltCore(leaf) {
+  const module = new URL(`../packages/core/dist/${leaf}.js`, import.meta.url);
+  try {
+    return await import(module.href);
+  } catch (error) {
+    if (error?.code === "ERR_MODULE_NOT_FOUND" && error.url === module.href) {
+      throw new Error("Built Core is missing. Run npm run build before npm run test:scripts.", { cause: error });
+    }
+    throw error;
   }
-  throw error;
 }
+const { meaningfulChangeTimeValue } = await importBuiltCore("meaningful-change-time");
+const { DEFAULT_OKF_AUTHORING_VERSION, SUPPORTED_OKF_AUTHORING_VERSIONS } = await importBuiltCore("okf-authoring");
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
@@ -31,7 +34,6 @@ const rootReadme = readFileSync(path.join(root, "README.md"), "utf8");
 const npmReadme = readFileSync(path.join(root, "packages", "superbee", "README.md"), "utf8");
 const cliLibraryPkg = JSON.parse(readFileSync(path.join(root, "packages", "cli", "package.json"), "utf8"));
 const packageLock = JSON.parse(readFileSync(path.join(root, "package-lock.json"), "utf8"));
-const okfAuthoringSource = readFileSync(path.join(root, "packages", "core", "src", "okf-authoring.ts"), "utf8");
 const sampleOkfReference = readFileSync(
   path.join(root, "examples", "sample-bundle", "references", "okf-spec.md"),
   "utf8",
@@ -456,7 +458,11 @@ function validateContributorAuthority(
   text,
   candidateManifest = manifest,
   packageJson = pkg,
-  sources = { okfAuthoringSource, sampleOkfReference },
+  sources = {
+    authoringVersions: SUPPORTED_OKF_AUTHORING_VERSIONS,
+    defaultAuthoringVersion: DEFAULT_OKF_AUTHORING_VERSION,
+    sampleOkfReference,
+  },
 ) {
   for (const heading of ["## OKF compatibility", "## Findings and commitments", "## Assurance evolution"]) {
     assert.match(text, new RegExp(`^${heading}$`, "m"), `missing exact contributor anchor ${heading}`);
@@ -486,18 +492,12 @@ function validateContributorAuthority(
     "the contributor lane projection must match the executable manifest and package scripts",
   );
 
-  assert.deepEqual(projectionRows(text, "okf-matrix"), [
-    ["0.1", "--okf-version 0.1", "retain 0.1", "top-level timestamp", "this section plus core edition tests"],
-    [
-      "0.2",
-      "default",
-      "retain 0.2",
-      "generated.at when present, with legacy timestamp fallback for reads",
-      "this section plus core edition tests",
-    ],
-  ]);
-  assert.match(sources.okfAuthoringSource, /SUPPORTED_OKF_AUTHORING_VERSIONS = \["0\.1", "0\.2"\]/);
-  assert.match(sources.okfAuthoringSource, /DEFAULT_OKF_AUTHORING_VERSION = "0\.2"/);
+  const editionRows = projectionRows(text, "okf-matrix");
+  assert.deepEqual(editionRows.map(([edition]) => edition), sources.authoringVersions);
+  for (const [edition, provision, preserve] of editionRows) {
+    assert.equal(provision, edition === sources.defaultAuthoringVersion ? "default" : `--okf-version ${edition}`);
+    assert.equal(preserve, `retain ${edition}`, `existing bundles retain edition ${edition}`);
+  }
   for (const [generated, expected] of [
     [{ at: "standard" }, "standard"],
     [{ at: null }, null],
@@ -584,17 +584,20 @@ test("the lane manifest accounts for every complete local-check component", () =
   assert.deepEqual(REQUIRED_JOBS, manifest.required_jobs);
 });
 
-test("the contributor authority agrees with CI topology and both OKF editions", () => {
+test("the contributor authority agrees with CI topology and supported OKF editions", () => {
   validateContributorAuthority(contributing);
 });
 
 test("contributor projections fail red on lane, edition, pointer, and assurance drift", () => {
-  for (const source of [
-    okfAuthoringSource.replace('["0.1", "0.2"]', '["0.2"]'),
-    okfAuthoringSource.replace('DEFAULT_OKF_AUTHORING_VERSION = "0.2"', 'DEFAULT_OKF_AUTHORING_VERSION = "0.1"'),
+  for (const mismatch of [
+    { authoringVersions: SUPPORTED_OKF_AUTHORING_VERSIONS.slice(1) },
+    { defaultAuthoringVersion: "0.1" },
   ]) {
     assert.throws(() => validateContributorAuthority(contributing, manifest, pkg, {
-      okfAuthoringSource: source, sampleOkfReference,
+      authoringVersions: SUPPORTED_OKF_AUTHORING_VERSIONS,
+      defaultAuthoringVersion: DEFAULT_OKF_AUTHORING_VERSION,
+      sampleOkfReference,
+      ...mismatch,
     }));
   }
 
@@ -611,7 +614,7 @@ test("contributor projections fail red on lane, edition, pointer, and assurance 
   );
   assert.throws(
     () => validateContributorAuthority(contributing.replace("retain 0.2", "upgrade to 0.2")),
-    /strictly deep-equal/,
+    /existing bundles retain edition 0\.2/,
   );
   assert.throws(
     () => validateContributorAuthority(contributing.replace(".github/workflows/ci-tests.yml", "CI")),

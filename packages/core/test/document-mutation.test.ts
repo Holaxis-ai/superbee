@@ -13,14 +13,199 @@ import {
   prepareDocumentMutationCandidate,
 } from "../src/document-mutation.js";
 import { InvalidInputError } from "../src/errors.js";
+import { writeDocVersionedForEdition } from "../src/engine.js";
 import { MemoryBackend } from "../src/memory-backend.js";
 import { validateAgainstKind } from "../src/kinds.js";
+import { appendVerificationEvent, trustTier } from "../src/verification.js";
 import { defaultActor, VersionConflict } from "../src/versioning.js";
 import type { KindConvention, KindRegistry } from "../src/kinds.js";
 import type { DocumentMutationMode, MutateDocumentOptions } from "../src/document-mutation.js";
 import type { Bundle, ConceptId, OkfDocument, Version, WriteOptions } from "../src/types.js";
 
 const EMPTY_REGISTRY: KindRegistry = { kinds: new Map(), warnings: [] };
+
+test("OKF 0.3 preparation separates stored revisions, content generation, and verification", () => {
+  const at = "2026-07-16T12:00:00Z";
+  const original: OkfDocument = {
+    id: "notes/a",
+    frontmatter: {
+      type: "Note",
+      timestamp: "producer-extension",
+      generated: { by: "human:writer", at: "2026-07-15", tool: { name: "fixture" } },
+      verified: { by: "human:reviewer", at: "2026-07-16", evidence: ["first"] },
+      extension: { policy: { revision: 2 } },
+    },
+    body: "# Scope\n\nSee [source](../refs/source.md#facts) for the *current* value.\n",
+  };
+  const prepare = (existing: OkfDocument, raw: { frontmatter: OkfDocument["frontmatter"]; body: string }) =>
+    prepareDocumentMutationCandidate(existing, raw, {
+      okfVersion: "0.3", id: existing.id, registry: EMPTY_REGISTRY, strict: false,
+      now: () => at, actor: "process:editor",
+    });
+  const same = prepare(original, original);
+  assert.equal(same.changed, false);
+  assert.deepEqual(same.candidate, { frontmatter: original.frontmatter, body: original.body });
+
+  const body = "Scope\n=====\n\nSee  [source][r]\nfor the _current_ value.\n\n[r]: /refs/source.md#facts\n";
+  const trivial = prepare(original, { ...original, body });
+  assert.equal(trivial.changed, true);
+  assert.equal(trivial.candidate.body, body);
+  assert.deepEqual(trivial.candidate.frontmatter.generated, original.frontmatter.generated);
+  assert.equal(trustTier(trivial.candidate.frontmatter, "0.3"), "human-reviewed");
+
+  const changed = prepare(original, { ...original, body: body.replace("#facts", "#projections") });
+  assert.equal(changed.changed, true);
+  assert.deepEqual(changed.candidate.frontmatter.generated, {
+    by: "process:editor", at, tool: { name: "fixture" },
+  });
+  assert.deepEqual(changed.candidate.frontmatter.verified, original.frontmatter.verified);
+  assert.deepEqual(changed.candidate.frontmatter.extension, original.frontmatter.extension);
+  assert.equal(changed.candidate.frontmatter.timestamp, original.frontmatter.timestamp);
+  assert.equal(trustTier(changed.candidate.frontmatter, "0.3"), "unverified");
+
+  const newDoc = { id: original.id, ...changed.candidate };
+  const verified = prepare(newDoc, {
+    ...newDoc,
+    frontmatter: appendVerificationEvent(newDoc.frontmatter, { by: "qa:check", at }, "0.3"),
+  });
+  assert.equal(verified.changed, true);
+  assert.deepEqual(verified.candidate.frontmatter.generated, changed.candidate.frontmatter.generated);
+  assert.deepEqual(verified.candidate.frontmatter.verified, [
+    original.frontmatter.verified, { by: "qa:check", at },
+  ]);
+  assert.equal(trustTier(verified.candidate.frontmatter, "0.3"), "machine-confirmed");
+  assert.equal(prepare({ id: original.id, ...verified.candidate }, verified.candidate).changed, false);
+});
+
+test("OKF 0.3 preparation retains the meaning of block structure, literal text and claim keys", () => {
+  const cases = [
+    ["A line\nanother line", "A line  \nanother line"],
+    ["`a b`", "`a  b`"],
+    ["<code>a b</code>", "<code>a  b</code>"],
+    ["```text\na b\n```", "```text\na  b\n```"],
+    ["# Scope", "## Scope"],
+    ["[source](ref.md?from=1#facts)", "[source](./ref.md?from=2#facts)"],
+    ["[source](ref.md)", "[source](other.md)"],
+    ["Claim.[^source]\n\n[^source]: same", "Claim.[^other]\n\n[^other]: same"],
+  ];
+  for (const [before, after] of cases) {
+    const existing = {
+      id: "notes/a", frontmatter: { type: "Note", generated: { by: "human:writer", at: "2026-07-15" } },
+      body: before!,
+    };
+    const prepared = prepareDocumentMutationCandidate(existing, { ...existing, body: after! }, {
+      okfVersion: "0.3", id: existing.id, registry: EMPTY_REGISTRY, strict: false,
+      now: () => "2026-07-16",
+    });
+    assert.deepEqual(prepared.candidate.frontmatter.generated, {
+      by: "process:superbee", at: "2026-07-16",
+    }, after);
+  }
+});
+
+test("OKF 0.3 does not keep old trust after the first substantive edit to an imported empty generation record", () => {
+  const existing = {
+    id: "notes/a",
+    frontmatter: {
+      type: "Note",
+      generated: null,
+      verified: { by: "human:reviewer", at: "2026-07-15" },
+    },
+    body: "Original content.",
+  };
+  const opts = { okfVersion: "0.3" as const, id: existing.id, registry: EMPTY_REGISTRY, strict: false,
+    now: () => "2026-07-16", seedGenerationClock: false };
+  const unchanged = prepareDocumentMutationCandidate(existing, existing, opts);
+  assert.equal(unchanged.changed, false);
+  assert.equal(trustTier(unchanged.candidate.frontmatter, "0.3"), "human-reviewed");
+  const changed = prepareDocumentMutationCandidate(existing, { ...existing, body: "New content." }, opts);
+  assert.deepEqual(changed.candidate.frontmatter.generated, { by: "process:superbee", at: "2026-07-16" });
+  assert.deepEqual(changed.candidate.frontmatter.verified, existing.frontmatter.verified);
+  assert.equal(trustTier(changed.candidate.frontmatter, "0.3"), "unverified");
+});
+
+test("removing a malformed OKF 0.3 generation record cannot revive verification of the prior content", () => {
+  const verified = { by: "human:reviewer", at: "2026-07-15" };
+  const imported = {
+    id: "notes/a", frontmatter: { type: "Note", generated: "older import", verified }, body: "Original",
+  };
+  assert.equal(trustTier(imported.frontmatter, "0.3"), "unverified");
+  const updated = prepareDocumentMutationCandidate(imported, { frontmatter: { type: "Note", verified }, body: "Revised" }, {
+    okfVersion: "0.3", id: imported.id, registry: EMPTY_REGISTRY, strict: false, now: () => "2026-07-16",
+  });
+  assert.deepEqual(updated.candidate.frontmatter.generated, { by: "process:superbee", at: "2026-07-16" });
+  assert.deepEqual(updated.candidate.frontmatter.verified, verified);
+  assert.equal(trustTier(updated.candidate.frontmatter, "0.3"), "unverified");
+});
+
+test("OKF 0.3 guarded mutation uses the root edition, protects reference links, and checks the observed head", async () => {
+  const backend = new MemoryBackend();
+  await backend.writeReserved("", "index.md", "---\nokf_version: '0.3'\n---\n");
+  const opts = { bundle: bundleFor(backend), id: "notes/a", registry: EMPTY_REGISTRY, strict: false };
+  const initial = await mutateDocument({
+    ...opts, mode: "create-only", actor: "human:me", now: () => "2026-07-15",
+    buildCandidate: () => ({ frontmatter: { type: "Note", extension: { keep: 1 } },
+      body: "See [source](ref.md) for details.\n" }),
+  });
+  const reviewed = await mutateDocument({
+    ...opts, mode: "patch", expectedVersion: initial.version,
+    input: { kind: "verify", event: { by: "human:reviewer", at: "2026-07-16" } },
+  });
+  const formatting = "See [source][r] for details.\n\n[r]: ./ref.md\n";
+  const patched = await mutateDocument({
+    ...opts, mode: "patch", expectedVersion: reviewed.version, now: () => "2026-07-17",
+    input: { kind: "assign", assignments: {}, body: formatting },
+  });
+  assert.notEqual(patched.version, reviewed.version);
+  assert.equal(trustTier(patched.doc.frontmatter, "0.3"), "human-reviewed");
+  await assert.rejects(() => mutateDocument({
+    ...opts, mode: "patch", expectedVersion: reviewed.version,
+    input: { kind: "assign", assignments: { title: "Stale" } },
+  }), VersionConflict);
+  await assert.rejects(() => mutateDocument({
+    ...opts, mode: "patch", expectedVersion: patched.version,
+    input: { kind: "assign", assignments: {}, body: "No reference." },
+  }), /dropped_links/);
+  await assert.rejects(() => writeDocVersioned(opts.bundle, patched.doc), /Unsupported OKF mutation version '0.3'/);
+  await assert.rejects(() => writeDocVersionedForEdition(backend, { ...patched.doc, body: "Blind replacement" },
+    "0.2", { expectedVersion: patched.version }), /Unsupported OKF mutation version '0.3'/);
+  await assert.rejects(() => mutateDocument({
+    ...opts, mode: "replace-document", expectedVersion: patched.version,
+    buildCandidate: () => ({ frontmatter: { type: "Note" }, body: "Replacement" }),
+  }), /Unsupported OKF mutation version '0.3'/);
+  const substantive = await mutateDocument({
+    ...opts, mode: "patch", expectedVersion: patched.version, now: () => "2026-07-17",
+    input: { kind: "assign", assignments: { title: "New conclusion" } },
+  });
+  const persisted = await backend.read(opts.id);
+  assert.equal(persisted.version, substantive.version);
+  assert.equal(persisted.doc.body, formatting);
+  assert.deepEqual(persisted.doc.frontmatter.extension, { keep: 1 });
+  assert.deepEqual(persisted.doc.frontmatter.verified, reviewed.doc.frontmatter.verified);
+  assert.equal(trustTier(persisted.doc.frontmatter, "0.3"), "unverified");
+});
+
+test("a guarded OKF 0.3 mutation persists the same candidate that supplied its link and trust evidence", async () => {
+  const backend = new MemoryBackend();
+  await backend.writeReserved("", "index.md", "---\nokf_version: '0.3'\n---\n");
+  const id = "notes/a";
+  const frontmatter = { type: "Note", generated: { by: "human:writer", at: "2026-07-15" },
+    verified: { by: "human:reviewer", at: "2026-07-16" } };
+  const head = await backend.write(id, { id, frontmatter, body: "Original [source](ref.md).\n" });
+  const submitted = "Original [source][r].\n\n[r]: ref.md\n";
+  const proposal = { frontmatter, body: submitted };
+  await mutateDocument({
+    bundle: bundleFor(backend), id, registry: EMPTY_REGISTRY, strict: false, mode: "patch",
+    expectedVersion: head, now: () => "2026-07-17", buildCandidate: () => proposal,
+    assertCandidate: async () => {
+      await Promise.resolve();
+      proposal.body = "Different content with the link removed.";
+    },
+  });
+  const saved = await backend.read(id);
+  assert.equal(saved.doc.body, submitted);
+  assert.equal(trustTier(saved.doc.frontmatter, "0.3"), "human-reviewed");
+});
 const FRESH_KIND: KindConvention = {
   id: "conventions/fresh",
   title: "Fresh",
@@ -686,7 +871,7 @@ test("mutation edition is authoritative from the bundle root and cannot be overr
   assert.equal(typeof v01.doc.frontmatter.timestamp, "string");
 
   const futureBackend = new MemoryBackend();
-  await futureBackend.writeReserved("", "index.md", "---\nokf_version: '0.3'\n---\n# Bundle\n");
+  await futureBackend.writeReserved("", "index.md", "---\nokf_version: '9.9'\n---\n# Bundle\n");
   await assert.rejects(
     () => mutateDocument({
       bundle: bundleFor(futureBackend),
@@ -697,7 +882,7 @@ test("mutation edition is authoritative from the bundle root and cannot be overr
       buildCandidate: () => ({ frontmatter: { type: "Note" }, body: "body" }),
       okfVersion: "0.2",
     } as MutateDocumentOptions & { okfVersion: string }),
-    (error: unknown) => error instanceof Error && /Unsupported OKF mutation version '0\.3'/.test(error.message),
+    (error: unknown) => error instanceof Error && /Unsupported OKF mutation version '9\.9'/.test(error.message),
   );
 });
 

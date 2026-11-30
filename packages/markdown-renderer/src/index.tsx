@@ -33,7 +33,7 @@
 import type { MouseEvent, ReactNode } from "react";
 import type { AlignType, Node, Parent, RootContent } from "mdast";
 import { resolveConceptId } from "@superbee/core/links";
-import { parseWithinLimits } from "./parse.js";
+import { MAX_MARKDOWN_CHARS, parseWithinLimits } from "@superbee/core/markdown-syntax";
 import type { ExternalLinkPolicy } from "./external-link-policy.js";
 
 export type { ExternalLinkPolicy } from "./external-link-policy.js";
@@ -49,7 +49,7 @@ function renderableConceptId(fromId: string, raw: string): string | null {
 }
 
 /** Body cap before parsing (chars ≈ bytes for the ASCII-dominant common case; honest notice on cut). */
-export const MAX_BODY_CHARS = 262_144;
+export const MAX_BODY_CHARS = MAX_MARKDOWN_CHARS;
 /** Maximum mdast nodes rendered before the walk stops with a notice. */
 export const MAX_NODES = 20_000;
 /** Maximum nesting depth rendered before a subtree collapses to text. */

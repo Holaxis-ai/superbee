@@ -82,6 +82,30 @@ async function linkShow(dir: string, args: string[]): Promise<Record<string, unk
   return JSON.parse(out);
 }
 
+test("OKF 0.3 link inspection and addition agree on an authored reference link", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "superbee-link-v03-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const bundle = await initBundle(dir, { okfVersion: "0.3" });
+  const id = "notes/a";
+  const body = "[Related][r]\n\n[r]: ./b.md\n";
+  const head = await bundle.backend!.write(id, { id, frontmatter: { type: "Note" }, body });
+  await bundle.backend!.write("notes/b", { id: "notes/b", frontmatter: { type: "Note" }, body: "Target." });
+  const shown = await linkShow(dir, [id]);
+  assert.deepEqual(shown.outbound, [{ to: "notes/b", text: "Related", href: "./b.md" }]);
+  const add = await linkAdd(dir, [id, "notes/b", "--text", "Related", "--actor", "human:reader"]);
+  assert.equal(add.changed, false);
+  assert.equal((await readDocVersioned(bundle, id)).version, head);
+});
+
+test("link show can inspect an ordinary document when the bundle root needs repair", async (t) => {
+  const { dir, cleanup } = await makeFixtureBundle();
+  t.after(cleanup);
+  await linkAdd(dir, ["concepts/a", "concepts/b", "--text", "Related"]);
+  await writeFile(path.join(dir, "index.md"), "---\nokf_version: [\n---\nBroken bundle metadata.\n");
+  const shown = await linkShow(dir, ["concepts/a"]);
+  assert.deepEqual(shown.outbound, [{ to: "concepts/b", text: "Related", href: "b.md" }]);
+});
+
 /** Match the near-miss hint through the same always-quote producer it uses. */
 function matchesNoLinks(hint: string, filter: string): boolean {
   return hint.includes(`no links matched --text ${renderedQuoted(filter)}`);

@@ -59,8 +59,8 @@ export function backendFor(bundle: Bundle): StorageBackend {
   return defaultBackendFactory(bundle.root);
 }
 
-export async function readBundleOkfVersion(bundle: Bundle): Promise<string | undefined> {
-  return engine.readBundleOkfVersion(backendFor(bundle));
+export async function readBundleOkfVersion(bundle: Bundle, options?: engine.BundleEditionReadOptions): Promise<string | undefined> {
+  return engine.readBundleOkfVersion(backendFor(bundle), options);
 }
 
 export async function writeDocVersioned(
@@ -132,8 +132,8 @@ export function classifyChangedPath(bundle: Bundle, relPath: string): WalkPathCl
   return backendFor(bundle).classifyChangedPath?.(relPath);
 }
 
-export function parseLinks(_bundle: Bundle, doc: OkfDocument): Link[] {
-  return engine.parseLinks(doc);
+export function parseLinks(_bundle: Bundle, doc: OkfDocument, okfVersion?: string): Link[] {
+  return engine.parseLinks(doc, okfVersion);
 }
 
 export async function queryEdges(

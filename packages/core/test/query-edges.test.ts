@@ -107,6 +107,32 @@ test("OKF 0.3 graph links resolve path fields from their containing concept", as
   assert.deepEqual(neighborhood.rows.map(({ documentId }) => documentId), ["peer"]);
 });
 
+test("OKF 0.3 graph follows CommonMark inline and reference links with their authored labels", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "superbee-okf03-reference-edges-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bundle = { root, backend: new FilesystemBackend(root) };
+  await fs.mkdir(path.join(root, "metrics"));
+  await fs.writeFile(path.join(root, "index.md"), "---\nokf_version: '0.3'\n---\n# Metrics\n");
+  for (const id of ["first", "second"]) await fs.writeFile(path.join(root, "metrics", `${id}.md`), "---\ntype: Metric\n---\nA metric.\n");
+  const body = [
+    '[inline](./first.md "Title")',
+    '[full link][ Label ] [Label][] [Label] [**formatted**][Label]',
+    '',
+    '![image][Label] `[code][Label]` [missing][unknown]',
+    '',
+    '> [label]: /metrics/first.md',
+    '',
+    '[label]: ./second.md',
+    '',
+  ].join('\n');
+  await fs.writeFile(path.join(root, "metrics", "source.md"), `---\ntype: Metric\n---\n${body}`);
+  const links = await queryEdges(bundle, { from: "metrics/source" });
+  assert.deepEqual(links.map(({ to, text }) => [to, text]), [
+    ["metrics/first", "**formatted**"], ["metrics/first", "Label"], ["metrics/first", "Label"],
+    ["metrics/first", "full link"], ["metrics/first", "inline"],
+  ]);
+});
+
 test("queryEdges --to <id>: exact match only (not a prefix) — a longer sibling id is excluded", async () => {
   await withBundle(async (bundle) => {
     await writeDoc(bundle, { id: "hub", frontmatter: { type: "T", timestamp: T }, body: "[x](tasks/a.md) [y](tasks/ab.md)" });

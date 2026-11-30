@@ -2,13 +2,14 @@ import { parseTimestamp } from "./freshness.js";
 /** Pure document-shape policies applied before a normalized document reaches storage. */
 
 import { OkfActorError } from "./errors.js";
-import { isOkfRecord as isRecord, okfValuesEqual as sameValue } from "./okf-authored-values.js";
+import { isAbsentOkfValue, isOkfRecord as isRecord, okfValuesEqual as sameValue } from "./okf-authored-values.js";
 import { assertAuthoredOkfStandardFields } from "./okf-standard-fields.js";
 import { assertAuthoredOkfTimestamps } from "./okf-timestamps.js";
-import { isOkfActor } from "./okf-actor.js";
+import { authoredOkfActorForms, isOkfActor } from "./okf-actor.js";
 import { normalizeDocumentBodyForStorage } from "./frontmatter.js";
+import { markdownSource, sameMarkdownMeaning, type MarkdownRevision } from "./markdown-syntax.js";
 import { SUPERBEE_UPDATED_BY_FIELD } from "./mutation-attribution.js";
-import type { Frontmatter, OkfDocument } from "./types.js";
+import type { ConceptId, Frontmatter, OkfDocument } from "./types.js";
 
 type Generated = Record<string, unknown>;
 
@@ -50,7 +51,7 @@ export function normalizeV02DocumentForWrite(doc: OkfDocument, validatedType: st
   return { id: doc.id, frontmatter: { type: validatedType, ...rest }, body: normalizeDocumentBodyForStorage(doc.body ?? "") };
 }
 
-function withoutV02AutomaticMetadata(
+function withoutAutomaticMetadata(
   frontmatter: Frontmatter,
   kindRequiresActor: boolean,
   compareTimestamp: boolean,
@@ -71,32 +72,39 @@ function withoutV02AutomaticMetadata(
   return copy;
 }
 
-/** Whether content/provenance changed, excluding verification history and the generation clock. */
+type GenerationContext = { okfVersion: "0.2" }
+  | { okfVersion: "0.3"; id: ConceptId; markdown?: MarkdownRevision };
+
 export function v02MeaningfulContentChanged(
   existing: Pick<OkfDocument, "frontmatter" | "body">,
   candidate: Pick<OkfDocument, "frontmatter" | "body">,
   options: { kindRequiresActor?: boolean; compareTimestamp?: boolean } = {},
 ): boolean {
-  if (
-    normalizeDocumentBodyForStorage(existing.body)
-    !== normalizeDocumentBodyForStorage(candidate.body)
-  ) return true;
-  const existingFrontmatter = withoutV02AutomaticMetadata(
-    existing.frontmatter,
-    options.kindRequiresActor ?? false,
-    options.compareTimestamp ?? false,
-  );
-  const candidateFrontmatter = withoutV02AutomaticMetadata(
-    candidate.frontmatter,
-    options.kindRequiresActor ?? false,
-    options.compareTimestamp ?? false,
-  );
-  delete existingFrontmatter.verified;
-  delete candidateFrontmatter.verified;
-  return !sameValue(existingFrontmatter, candidateFrontmatter);
+  return meaningfulContentChanged(existing, candidate, options, { okfVersion: "0.2" });
 }
 
-export interface V02MutationMetadataOptions {
+/** Whether content/provenance changed, excluding verification history and the generation clock. */
+function meaningfulContentChanged(
+  existing: Pick<OkfDocument, "frontmatter" | "body">,
+  candidate: Pick<OkfDocument, "frontmatter" | "body">,
+  options: { kindRequiresActor?: boolean; compareTimestamp?: boolean },
+  context: GenerationContext,
+): boolean {
+  const before = normalizeDocumentBodyForStorage(existing.body);
+  const after = normalizeDocumentBodyForStorage(candidate.body);
+  if (context.okfVersion === "0.2" && before !== after) return true;
+  const compareTimestamp = context.okfVersion === "0.2" && (options.compareTimestamp ?? false);
+  const existingFrontmatter = withoutAutomaticMetadata(existing.frontmatter, options.kindRequiresActor ?? false, compareTimestamp);
+  const candidateFrontmatter = withoutAutomaticMetadata(candidate.frontmatter, options.kindRequiresActor ?? false, compareTimestamp);
+  delete existingFrontmatter.verified;
+  delete candidateFrontmatter.verified;
+  if (!sameValue(existingFrontmatter, candidateFrontmatter)) return true;
+  return context.okfVersion === "0.3" && before !== after && !sameMarkdownMeaning(
+    context.id, context.markdown?.before ?? markdownSource(before), context.markdown?.after ?? markdownSource(after),
+  );
+}
+
+interface MutationMetadataOptions {
   existing?: Pick<OkfDocument, "frontmatter" | "body">;
   candidate: { frontmatter: Frontmatter; body: string };
   meaningfulChangeAt: string;
@@ -120,35 +128,48 @@ export interface V02MutationMetadataOptions {
  * `generated` is optional. When present, a create or meaningful content change records the
  * explicit producer or resolved mutation actor; an unattributed engine mutation records `process:superbee`.
  */
-export function applyV02MutationMetadata(opts: V02MutationMetadataOptions): {
+export function applyV02MutationMetadata(opts: MutationMetadataOptions): {
   frontmatter: Frontmatter;
   body: string;
 } {
-  assertAuthoredOkfStandardFields(opts.candidate.frontmatter, opts.existing?.frontmatter, { phase: "input" });
-  const result = applyMetadata(opts);
-  assertAuthoredOkfStandardFields(result.frontmatter, opts.existing?.frontmatter);
+  return applyDocumentMutationMetadata(opts, { okfVersion: "0.2" });
+}
+
+export function applyDocumentMutationMetadata(opts: MutationMetadataOptions, context: GenerationContext): {
+  frontmatter: Frontmatter;
+  body: string;
+} {
+  const { okfVersion } = context;
+  assertAuthoredOkfStandardFields(opts.candidate.frontmatter, opts.existing?.frontmatter, { okfVersion, phase: "input" });
+  const result = applyMetadata(opts, context);
+  assertAuthoredOkfStandardFields(result.frontmatter, opts.existing?.frontmatter, { okfVersion });
   return result;
 }
 
-function applyMetadata(opts: V02MutationMetadataOptions): {
+function applyMetadata(opts: MutationMetadataOptions, context: GenerationContext): {
   frontmatter: Frontmatter;
   body: string;
 } {
-  const producer = opts.producer !== undefined ? opts.producer : opts.actor;
-  if (producer !== undefined && !isOkfActor(producer)) {
+  const suppliedProducer = opts.producer !== undefined ? opts.producer : opts.actor;
+  const producer = suppliedProducer === undefined ? "process:superbee" : suppliedProducer;
+  const { okfVersion } = context;
+  if (!isOkfActor(producer, okfVersion)) {
     throw new OkfActorError(
       producer,
-      `OKF v0.2 mutation ${opts.producer !== undefined ? "producer" : "actor"} '${producer}' must be human:<id>, process:<id>, or <producer>/<version>`,
+      `OKF v${okfVersion} mutation ${opts.producer !== undefined ? "producer" : "actor"} '${producer}' must be ${authoredOkfActorForms(okfVersion)}`,
     );
   }
   const existingValue = opts.existing?.frontmatter.generated;
   const candidateValue = opts.candidate.frontmatter.generated;
   const existingGenerated = isRecord(existingValue) ? existingValue : undefined;
   const declaredCandidateGenerated = isRecord(candidateValue) ? candidateValue : undefined;
+  const opaqueGeneration = (value: unknown) => !isRecord(value)
+    && (okfVersion === "0.2" || !isAbsentOkfValue(value));
   // Invalid imported containers are opaque. Prevalidation already refused newly invalid input;
   // preserving or removing an old container must never spread it or manufacture its replacement.
-  if ((hasOwn(opts.candidate.frontmatter, "generated") && !declaredCandidateGenerated)
-    || (opts.existing && hasOwn(opts.existing.frontmatter, "generated") && !existingGenerated
+  if ((hasOwn(opts.candidate.frontmatter, "generated") && opaqueGeneration(candidateValue))
+    || (okfVersion === "0.2" && opts.existing
+      && hasOwn(opts.existing.frontmatter, "generated") && opaqueGeneration(existingValue)
       && !hasOwn(opts.candidate.frontmatter, "generated"))) {
     const frontmatter = { ...opts.candidate.frontmatter };
     if (!hasOwn(frontmatter, "verified") && opts.existing && hasOwn(opts.existing.frontmatter, "verified")) {
@@ -158,9 +179,9 @@ function applyMetadata(opts: V02MutationMetadataOptions): {
   }
   let candidateGenerated = !opts.existing
     && opts.allowGeneratedProvenanceSeed !== false
-    && (opts.requireGenerationClock || producer !== undefined)
+    && (opts.requireGenerationClock || suppliedProducer !== undefined)
     && !declaredCandidateGenerated
-    ? { by: producer ?? "process:superbee" }
+    ? { by: producer }
     : declaredCandidateGenerated;
   const frontmatter: Frontmatter = candidateGenerated === declaredCandidateGenerated
     ? { ...opts.candidate.frontmatter }
@@ -185,15 +206,12 @@ function applyMetadata(opts: V02MutationMetadataOptions): {
     ...candidateGenerated,
     ...(comparisonBy === undefined ? {} : { by: comparisonBy }),
   };
-  const meaningfulChange = opts.existing === undefined || v02MeaningfulContentChanged(opts.existing, {
+  const meaningfulChange = opts.existing === undefined || meaningfulContentChanged(opts.existing, {
     ...opts.candidate,
     frontmatter: existingGenerated || candidateGenerated
       ? { ...frontmatter, generated: comparisonGenerated }
       : frontmatter,
-  }, {
-    kindRequiresActor: opts.kindRequiresActor,
-    compareTimestamp: opts.compareTimestamp,
-  });
+  }, opts, context);
   if (
     !meaningfulChange
     && !existingGenerated
@@ -215,7 +233,7 @@ function applyMetadata(opts: V02MutationMetadataOptions): {
     && opts.allowGeneratedProvenanceSeed === false
     && candidateHasBy;
   const resolvedBy = meaningfulChange
-    ? preserveDeclaredSourceBy ? candidateBy : producer ?? "process:superbee"
+    ? preserveDeclaredSourceBy ? candidateBy : producer
     : comparisonBy;
   const generated: Generated = {
     ...existingGenerated, ...candidateGenerated,
@@ -241,7 +259,7 @@ function applyMetadata(opts: V02MutationMetadataOptions): {
   }
 
   // A newly produced clock is authored even when it repeats an invalid imported spelling.
-  if (clockAuthored) assertAuthoredOkfTimestamps({ generated });
+  if (clockAuthored) assertAuthoredOkfTimestamps({ generated }, undefined, okfVersion);
   return {
     ...opts.candidate,
     frontmatter: { ...frontmatter, generated },

@@ -18,7 +18,7 @@ import {
   MAX_TABLES,
   isCallStackExhausted,
   parseWithinLimits,
-} from "../dist/parse.js";
+} from "@superbee/core/markdown-syntax";
 import { renderDocumentToStaticHtml, renderMarkdownToStaticHtml } from "../dist/static.js";
 
 // A generous limit so a slow runner stays green.
@@ -163,6 +163,7 @@ test("a CRLF document counts each line end once", () => {
 });
 
 test("each document total stops at its limit, sharing the limit with block scores", () => {
+  assert.equal(parseWithinLimits("a".repeat(MAX_BODY_CHARS + 1)), null);
   assert.notEqual(parseWithinLimits("- a\n\n".repeat(Math.floor(MAX_LINE_MARKERS * 0.98))), null);
   assert.equal(parseWithinLimits("- a\n\n".repeat(MAX_LINE_MARKERS + 1)), null);
   assert.notEqual(parseWithinLimits("a|b\n-|-\n\n".repeat(Math.floor(MAX_TABLES * 0.98))), null);

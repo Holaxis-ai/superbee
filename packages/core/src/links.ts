@@ -484,15 +484,16 @@ export function relativeHref(fromId: ConceptId, target: string): string {
  * Outbound resolved cross-links of a document. Non-concept links (external,
  * anchors, non-`.md`) are dropped; broken (unresolved-target) links are kept.
  */
-export function parseLinksFromDoc(doc: OkfDocument, okfVersion?: string): Link[] {
+export function parseLinksFromDoc(doc: OkfDocument): Link[] {
+  return resolveDocumentLinks(doc.id, extractMarkdownLinks(doc.body));
+}
+
+export function resolveDocumentLinks(from: ConceptId, rawLinks: readonly RawLink[], okfVersion?: string): Link[] {
   const links: Link[] = [];
-  const rawLinks = okfVersion === "0.3"
-    ? extractMarkdownLinks(doc.body, { skipCode: true })
-    : extractMarkdownLinks(doc.body);
   for (const raw of rawLinks) {
-    const to = resolveConceptId(doc.id, raw.href, okfVersion);
+    const to = resolveConceptId(from, raw.href, okfVersion);
     if (to === null) continue;
-    links.push({ from: doc.id, to, text: raw.text, href: raw.href });
+    links.push({ from, to, text: raw.text, href: raw.href });
   }
   return links;
 }

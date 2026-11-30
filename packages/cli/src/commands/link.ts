@@ -29,6 +29,7 @@ import { renderUsage } from "../output.js";
 import { parseArgs } from "node:util";
 import {
   readDoc,
+  readBundleOkfVersion,
   parseLinks,
   backlinks,
   queryEdges,
@@ -447,7 +448,7 @@ export async function addLink(
       sourceTypeAtWrite = docType(existing);
       // Link text is the relationship-type signal, so identity is target + exact text. Re-adding
       // that edge is a no-op; different text to the same target is a distinct semantic edge.
-      const already = parseLinks(bundle, existing).some((l) => l.to === normalizedTo && l.text === text);
+      const already = parseLinks(bundle, existing, context.okfVersion).some((l) => l.to === normalizedTo && l.text === text);
       if (already) return { frontmatter: { ...existing.frontmatter }, body: existing.body };
 
       const trimmed = existing.body.replace(/\s*$/, "");
@@ -455,7 +456,7 @@ export async function addLink(
       const nextFrontmatter = { ...existing.frontmatter };
       // v0.1 retains link add's historical explicit clock refresh. v0.2's `generated.at` is
       // advanced centrally by mutateDocument, and top-level timestamp/actor stay untouched.
-      if (context.okfVersion !== "0.2" && !opts.keepTimestamp) {
+      if (context.okfVersion === "0.1" && !opts.keepTimestamp) {
         nextFrontmatter.timestamp = new Date().toISOString();
       }
       return { frontmatter: nextFrontmatter, body: nextBody };
@@ -608,14 +609,14 @@ export async function addQualifiedLink(
     buildCandidate: (source, context) => {
       const existing = source!;
       sourceTypeAtWrite = docType(existing);
-      const already = parseQualifiedLinks(existing).some(
+      const already = parseQualifiedLinks(existing, context.okfVersion).some(
         (l) => l.ref?.alias === finalAlias && l.ref.id === id && l.text === text,
       );
       if (already) return { frontmatter: { ...existing.frontmatter }, body: existing.body };
       const trimmed = existing.body.replace(/\s*$/, "");
       const nextBody = `${trimmed}${trimmed ? "\n\n" : ""}[${text}](${href})\n`;
       const nextFrontmatter = { ...existing.frontmatter };
-      if (context.okfVersion !== "0.2" && !opts.keepTimestamp) {
+      if (context.okfVersion === "0.1" && !opts.keepTimestamp) {
         nextFrontmatter.timestamp = new Date().toISOString();
       }
       return { frontmatter: nextFrontmatter, body: nextBody };
@@ -869,13 +870,16 @@ async function linkShow(
   let exists = !impossibleExactId;
   if (!impossibleExactId) {
     try {
-      const source = await readDoc(bundle, id);
+      const [source, okfVersion] = await Promise.all([
+        readDoc(bundle, id),
+        readBundleOkfVersion(bundle, { allowMalformedRoot: true }),
+      ]);
       // A malformed `okf:` href without `//` would also parse as a local link; it belongs only to
       // the qualified table.
-      outbound = parseLinks(bundle, source)
+      outbound = parseLinks(bundle, source, okfVersion)
         .filter((l) => !isQualifiedHref(l.href))
         .map((l) => ({ to: l.to, text: l.text, href: l.href }));
-      qualified = parseQualifiedLinks(source);
+      qualified = parseQualifiedLinks(source, okfVersion);
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
         throw classifyBundleError(err);

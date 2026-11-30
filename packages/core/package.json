@@ -103,6 +103,10 @@
       "types": "./dist/links.d.ts",
       "default": "./dist/links.js"
     },
+    "./markdown-syntax": {
+      "types": "./dist/markdown-syntax.d.ts",
+      "default": "./dist/markdown-syntax.js"
+    },
     "./relationships": {
       "types": "./dist/relationships.d.ts",
       "default": "./dist/relationships.js"
@@ -296,13 +300,14 @@
     "registry": "https://registry.npmjs.org/"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node scripts/build-markdown-syntax.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --test --import ./test/ts-loader.mjs ./test/*.test.ts",
     "mutation": "node --test --import ./test/ts-loader.mjs ./test/source-egress.test.ts ./test/search-boundary.test.ts ./test/performance.test.ts ./test/filesystem-identity-boundary.test.ts ./test/import-direction.test.ts && stryker run",
     "prepublishOnly": "node -e \"console.error('@superbee/core is released by .github/workflows/release-libraries.yml; do not run npm publish here'); process.exit(1)\""
   },
   "dependencies": {
+    "@types/mdast": "4.0.4",
     "graphql": "17.0.2",
     "gray-matter": "^4.0.3",
     "js-yaml": "3.15.2"
@@ -311,7 +316,11 @@
     "@superbee/server": "*",
     "@types/js-yaml": "3.12.10",
     "@types/node": "^22.0.0",
+    "esbuild": "0.25.12",
     "fake-indexeddb": "6.2.5",
+    "mdast-util-from-markdown": "^2.0.3",
+    "mdast-util-gfm": "^3.1.0",
+    "micromark-extension-gfm": "^3.0.0",
     "typescript": "^5.4.0"
   }
 }

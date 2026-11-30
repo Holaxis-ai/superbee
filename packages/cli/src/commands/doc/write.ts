@@ -191,7 +191,7 @@ export async function docWrite(argv: string[], deps: Partial<DocCliDeps>): Promi
       assertAuthoredLegacyTimestamp(values.timestamp?.trim(), context.okfVersion);
       // v0.1 retains its permissive input contract; v0.2 validity belongs solely to core's parser.
       const legacyTimestamp = values.timestamp?.trim();
-      if (context.okfVersion !== "0.2" && legacyTimestamp && Number.isNaN(Date.parse(legacyTimestamp))) {
+      if (context.okfVersion === "0.1" && legacyTimestamp && Number.isNaN(Date.parse(legacyTimestamp))) {
         throw new CliError(
           "USAGE",
           `--timestamp ${commandToken(legacyTimestamp)} is not a valid date/time (expected ISO-8601, e.g. 2026-07-03T12:00:00Z)`,
@@ -248,7 +248,7 @@ export async function docWrite(argv: string[], deps: Partial<DocCliDeps>): Promi
               k !== "timestamp"
               && !(k in frontmatter)
               && !(k === "actor" && actor !== undefined)
-              && !(k === SUPERBEE_UPDATED_BY_FIELD && actor !== undefined && context.okfVersion === "0.2"),
+              && !(k === SUPERBEE_UPDATED_BY_FIELD && actor !== undefined && context.okfVersion !== "0.1"),
           )
         : [];
 

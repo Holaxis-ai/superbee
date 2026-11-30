@@ -80,14 +80,14 @@ async function verifyRuntimeLibraries() {
 
     await writeFile(
       path.join(scratch, "worker-entry.js"),
-      `import { writeDocVersioned } from "@superbee/core/engine";
+      `import { relationshipSource, writeDocVersioned } from "@superbee/core/engine";
 import { VersionConflict } from "@superbee/core/storage";
 import { parseMarkdown, stringifyDoc, versionFromBytes, resolveContentType } from "@superbee/core/document-codec";
 import { RemoteError } from "@superbee/core/remote";
 import { MemoryBackend } from "@superbee/core/memory-backend";
 import { mutateDocument } from "@superbee/core/document-mutation";
 import { createRouter, resolveWireRequest } from "@superbee/server/router";
-export const runtime = { createRouter, resolveWireRequest, writeDocVersioned, VersionConflict, RemoteError, MemoryBackend, mutateDocument, parseMarkdown, stringifyDoc, versionFromBytes, resolveContentType };
+export const runtime = { createRouter, resolveWireRequest, relationshipSource, writeDocVersioned, VersionConflict, RemoteError, MemoryBackend, mutateDocument, parseMarkdown, stringifyDoc, versionFromBytes, resolveContentType };
 `,
     );
     const result = await build({
@@ -102,6 +102,8 @@ export const runtime = { createRouter, resolveWireRequest, writeDocVersioned, Ve
     });
     assert.equal(result.errors.length, 0);
     assert.ok(result.outputFiles[0].text.includes("resolveWireRequest"));
+    assert.match(result.outputFiles[0].text, /mdast-util-from-markdown@\d+\./);
+    assert.match(result.outputFiles[0].text, /Permission is hereby granted, free of charge/);
     assert.ok(Object.keys(result.metafile.inputs).every((name) => !name.includes("gray-matter")));
     await writeFile(path.join(scratch, "worker-bundle.mjs"), result.outputFiles[0].text);
     await execFileAsync(process.execPath, ["--input-type=module", "-e", `
@@ -115,6 +117,11 @@ const raw = runtime.stringifyDoc(doc.frontmatter, doc.body);
 assert.deepEqual(runtime.parseMarkdown(raw), doc);
 assert.match(await runtime.versionFromBytes(new TextEncoder().encode(raw)), /^sha256:[a-f0-9]{64}$/);
 assert.equal(runtime.resolveContentType("image.svg"), "image/svg+xml");
+const reference = runtime.relationshipSource({
+  id: "proof/reference", frontmatter: { type: "Note" },
+  body: "[Related][ref]\\n\\n[ref]: ./target&period;md\\n",
+}, "0.3");
+assert.deepEqual(reference.links.map(link => link.to), ["proof/target"]);
 const backend = new runtime.MemoryBackend();
 await backend.writeReserved("", "index.md", "---\\nokf_version: '0.2'\\n---\\n");
 const bundle = { root: "/unused", backend };

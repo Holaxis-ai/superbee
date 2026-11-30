@@ -3,6 +3,7 @@ import { isKindFieldType, RESERVED_KIND_FIELD_NAMES, type KindFieldType } from "
 import { InvalidInputError } from "./errors.js";
 import type { Frontmatter, OkfDocument } from "./types.js";
 import type { DocumentMutationCandidate } from "./document-mutation.js";
+import type { OkfAuthoringVersion } from "./okf-authoring.js";
 export class KindFieldMutationConflict extends InvalidInputError {}
 export interface KindFieldMutation {
   governs: string;
@@ -44,7 +45,7 @@ function deleteOwn(record: Record<string, unknown>, key: string): boolean {
 }
 
 
-export function prepareKindFieldMutation(existing: OkfDocument, input: KindFieldMutation, okfVersion: "0.1" | "0.2"): DocumentMutationCandidate {
+export function prepareKindFieldMutation(existing: OkfDocument, input: KindFieldMutation, okfVersion: OkfAuthoringVersion): DocumentMutationCandidate {
   if (typeof input.field !== "string" || input.field.trim() === "" || !["add", "remove"].includes(input.action)) throw new InvalidInputError("A Kind field mutation requires add/remove and a nonempty field name.");
   if (input.action === "add" && (RESERVED_KIND_FIELD_NAMES as readonly string[]).includes(input.field)) throw new InvalidInputError(`'${input.field}' is reserved and cannot be added as a Kind field.`);
   if (input.values !== undefined && (!Array.isArray(input.values) || input.values.length === 0 || input.values.some(value => typeof value !== "string" || value.trim() === ""))) throw new InvalidInputError("Kind enum values must be nonempty strings.");

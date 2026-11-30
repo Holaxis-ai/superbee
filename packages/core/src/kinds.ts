@@ -1504,9 +1504,10 @@ export function defaultTimestampAndValidateAgainstRegistry(
   options: { okfVersion?: string; now?: () => string } = {},
 ): RegistryValidationResult {
   const kind = registry.kinds.get(String(doc.frontmatter.type));
-  const shouldDefaultTimestamp = options.okfVersion !== "0.2"
+  const hasGenerationClock = options.okfVersion === "0.2" || options.okfVersion === "0.3";
+  const shouldDefaultTimestamp = !hasGenerationClock
     || kind?.fields.required.includes("timestamp") === true;
-  if (shouldDefaultTimestamp && (options.okfVersion === "0.2"
+  if (shouldDefaultTimestamp && (hasGenerationClock
     ? !Object.hasOwn(doc.frontmatter, "timestamp")
     : !isUsableTimestamp(doc.frontmatter.timestamp))) {
     doc.frontmatter.timestamp = (options.now ?? (() => new Date().toISOString()))();

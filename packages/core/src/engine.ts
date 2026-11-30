@@ -1,7 +1,6 @@
 import { compareCodePoints } from "./code-point-order.js";
 import { compareCodeUnits } from "./code-unit-order.js";
 import { captureBodyReplacePosture, guardBodyReplace } from "./body-replace-guards.js";
-import { inventoryGuardFor, InventoryGuardConflict, type InventoryGuardRequest } from "./inventory-guard.js";
 import { VersionConflict } from "./version-transport.js";
 /**
  * Runtime-neutral Superbee engine operations.
@@ -10,13 +9,11 @@ import { VersionConflict } from "./version-transport.js";
  * only in the legacy root adapter (`bundle.ts`); Worker and browser consumers import this module.
  */
 
-import {
-  normalizeV01DocumentForWrite,
-  normalizeV02DocumentForWrite,
-} from "./document-write-policy.js";
+import { assertWritableConceptDocument, persistDocForEdition, type DocumentInventoryPremise, type WriteResult } from "./document-persistence.js";
 import { InvalidInputError } from "./errors.js";
-import { isUsableTimestamp, MalformedDocumentError } from "./frontmatter-contract.js";
-import { parseLinksFromDoc, parsePathFieldLinks } from "./links.js";
+import { MalformedDocumentError } from "./frontmatter-contract.js";
+import { parseLinksFromDoc, parsePathFieldLinks, resolveDocumentLinks } from "./links.js";
+import { readCommonMarkLinks } from "./markdown-syntax.js";
 import { assertOkfMutationVersion } from "./okf-authoring.js";
 import { assertSafeConceptId, isReservedFile, pathFromConceptId } from "./paths.js";
 import { okfVersionOfRootIndex } from "./portable-frontmatter.js";
@@ -47,65 +44,25 @@ export { MalformedDocumentError } from "./frontmatter-contract.js";
 export { okfVersionOfRootIndex } from "./portable-frontmatter.js";
 export type { EdgeFilter, Link } from "./types.js";
 
-/** A normalized written document together with the backend version recorded for it. */
-export interface WriteResult {
-  doc: OkfDocument;
-  version: Version;
+export type { DocumentInventoryPremise, WriteResult } from "./document-persistence.js";
+
+export interface BundleEditionReadOptions {
+  /** Repair readers can still read documents when a damaged root has no interpretable edition. */
+  allowMalformedRoot?: boolean;
 }
 
 /** Read the bundle-root OKF edition through an explicit backend. */
-export async function readBundleOkfVersion(backend: Pick<StorageBackend, "readReserved">): Promise<string | undefined> {
-  const index = await backend.readReserved("", "index.md");
-  return index ? okfVersionOfRootIndex(index.content) : undefined;
-}
-
-function assertWritableConceptDocument(doc: OkfDocument): string {
-  assertSafeConceptId(doc.id);
-  const rel = pathFromConceptId(doc.id);
-  if (isReservedFile(rel)) {
-    throw new InvalidInputError(
-      `'${doc.id}' maps to a reserved file (${rel}); use the index/log accessors, not writeDoc.`,
-    );
+export async function readBundleOkfVersion(
+  backend: Pick<StorageBackend, "readReserved">,
+  options: BundleEditionReadOptions = {},
+): Promise<string | undefined> {
+  try {
+    const index = await backend.readReserved("", "index.md");
+    return index ? okfVersionOfRootIndex(index.content) : undefined;
+  } catch (error) {
+    if (options.allowMalformedRoot && error instanceof MalformedDocumentError) return undefined;
+    throw error;
   }
-  const type = doc.frontmatter?.type;
-  if (typeof type !== "string" || type.trim() === "") {
-    throw new InvalidInputError(
-      `OKF conformance: frontmatter.type is required and must be non-empty (concept '${doc.id}').`,
-    );
-  }
-  return type;
-}
-
-export type DocumentInventoryPremise = Pick<InventoryGuardRequest, "target" | "domain" | "inventory">;
-
-async function persistDocForEdition(
-  backend: StorageBackend,
-  doc: OkfDocument,
-  type: string,
-  okfVersion: string,
-  options?: WriteOptions,
-  inventoryPremise?: DocumentInventoryPremise,
-): Promise<WriteResult> {
-  assertOkfMutationVersion(okfVersion);
-  let saved: OkfDocument;
-  if (okfVersion === "0.1") {
-    const existingTimestamp = doc.frontmatter.timestamp;
-    const timestamp = isUsableTimestamp(existingTimestamp)
-      ? { preserveExisting: true as const, existingTimestamp }
-      : { preserveExisting: false as const, fallbackTimestamp: new Date().toISOString() };
-    saved = normalizeV01DocumentForWrite(doc, type, timestamp);
-  } else {
-    saved = normalizeV02DocumentForWrite(doc, type);
-  }
-  let version: Version;
-  if (inventoryPremise) {
-    if (inventoryPremise.target.edition !== okfVersion) throw new InventoryGuardConflict("edition");
-    if (typeof options?.expectedVersion !== "string") throw new InvalidInputError("Inventory-guarded persistence requires a target version.");
-    const result = await inventoryGuardFor(backend).compareInventoryAndWrite({ ...inventoryPremise, id: doc.id, expectedVersion: options.expectedVersion, doc: saved,
-      options: { ...(options.actor === undefined ? {} : { actor: options.actor }), ...(options.agent === undefined ? {} : { agent: options.agent }) } });
-    version = result.version;
-  } else version = await backend.write(doc.id, saved, options);
-  return { doc: saved, version };
 }
 
 /** Validate, normalize for the backend's bundle edition, and atomically persist a document. */
@@ -116,10 +73,11 @@ export async function writeDocVersioned(
 ): Promise<WriteResult> {
   const type = assertWritableConceptDocument(doc);
   const okfVersion = (await readBundleOkfVersion(backend)) ?? "0.1";
+  assertOkfMutationVersion(okfVersion);
   return persistDocForEdition(backend, doc, type, okfVersion, options);
 }
 
-/** Edition-pinned sibling for mutation policy after it has read the root once. */
+/** Write against an explicit compatibility premise, checked against the authoritative root. */
 export async function writeDocVersionedForEdition(
   backend: StorageBackend,
   doc: OkfDocument,
@@ -127,7 +85,11 @@ export async function writeDocVersionedForEdition(
   options?: WriteOptions,
   inventoryPremise?: DocumentInventoryPremise,
 ): Promise<WriteResult> {
-  return persistDocForEdition(backend, doc, assertWritableConceptDocument(doc), okfVersion, options, inventoryPremise);
+  const type = assertWritableConceptDocument(doc);
+  const storedEdition = (await readBundleOkfVersion(backend)) ?? "0.1";
+  assertOkfMutationVersion(storedEdition);
+  if (storedEdition !== okfVersion) throw new InvalidInputError("The bundle edition changed. Retry against its current declaration.");
+  return persistDocForEdition(backend, doc, type, storedEdition, options, inventoryPremise);
 }
 
 /** Persist a document while keeping the historical document-only result. */
@@ -223,8 +185,11 @@ export async function queryHeads(
   }));
 }
 
-export function parseLinks(doc: OkfDocument): Link[] {
-  return parseLinksFromDoc(doc);
+export function parseLinks(doc: OkfDocument, okfVersion?: string): Link[] {
+  if (okfVersion !== "0.3") return parseLinksFromDoc(doc);
+  const bodyLinks = readCommonMarkLinks(doc.body);
+  if (bodyLinks === null) throw new InvalidInputError(`Cannot derive links for '${doc.id}': Markdown exceeds parser limits.`);
+  return resolveDocumentLinks(doc.id, bodyLinks, okfVersion);
 }
 
 function normalizeEdgeSelector(raw: string): string {
@@ -293,25 +258,23 @@ async function readRelationshipSources(backend: StorageBackend, options: QueryOp
   if (indexed !== undefined) return indexed;
   const [docs, edition] = await Promise.all([
     query(backend, {}, options),
-    readBundleOkfVersion(backend).catch((error: unknown) => {
-      if (!(error instanceof MalformedDocumentError)) throw error;
-      return undefined;
-    }),
+    readBundleOkfVersion(backend, { allowMalformedRoot: true }),
   ]);
-  return resolveRelationshipSources(docs.map((doc) => relationshipSource(doc, edition)), edition);
+  return resolveRelationshipSources(docs.map(doc => relationshipSource(doc, edition)), edition);
 }
 
-export function relationshipSource(doc: OkfDocument, okfVersion?: string): RelationshipSource {
+function relationshipTitle(doc: OkfDocument): string | null {
   const title = doc.frontmatter.title;
-  const source = { id: doc.id, title: typeof title === "string" && title.trim() ? title.trim() : null };
-  if (okfVersion !== "0.3") return { ...source, links: parseLinksFromDoc(doc) };
+  return typeof title === "string" && title.trim() ? title.trim() : null;
+}
+
+/** Derive unfiltered relationships from a document using its admitted root edition. */
+export function relationshipSource(doc: OkfDocument, okfVersion?: string): RelationshipSource {
+  const source = { id: doc.id, title: relationshipTitle(doc) };
+  if (okfVersion !== "0.3") return { ...source, links: parseLinks(doc, okfVersion) };
   const type = doc.frontmatter.type;
   if (typeof type !== "string" || type.trim() === "") return { ...source, concept: false, links: [] };
-  return {
-    ...source,
-    concept: true,
-    links: [...parseLinksFromDoc(doc, okfVersion), ...parsePathFieldLinks(doc)],
-  };
+  return { ...source, concept: true, links: [...parseLinks(doc, okfVersion), ...parsePathFieldLinks(doc)] };
 }
 
 export async function backlinks(backend: StorageBackend, target: ConceptId, options: QueryOptions = {}): Promise<Link[]> {

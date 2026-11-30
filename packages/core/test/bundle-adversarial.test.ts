@@ -151,7 +151,7 @@ test("initBundle rejects unsupported authoring-version claims before touching th
         (error: unknown) =>
           error instanceof InvalidInputError &&
           error.message.includes(`'${requested}'`) &&
-          /author 0\.1 and 0\.2/.test(error.message) &&
+          /author 0\.1 and 0\.2 and 0\.3/.test(error.message) &&
           /read or transported/.test(error.message),
       );
       assert.equal(existsSync(root), false, `unsupported version ${JSON.stringify(requested)} must not create its target`);

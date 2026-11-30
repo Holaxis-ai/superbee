@@ -148,6 +148,7 @@ export async function buildPublicationBundle(outfile, surface = "full", options)
       "@superbee/core/page": r("../core/src/page.ts"),
       "@superbee/core/view-admission": r("../core/src/view-admission.ts"),
       "@superbee/core/links": r("../core/src/links.ts"),
+      "@superbee/core/markdown-syntax": r("../core/src/markdown-syntax.ts"),
       "@superbee/core/meaningful-change-time": r("../core/src/meaningful-change-time.ts"),
       "@superbee/core/mutation-attribution": r("../core/src/mutation-attribution.ts"),
       "@superbee/core/query-order": r("../core/src/query-order.ts"),

@@ -6,6 +6,7 @@ import { InvalidInputError } from "./errors.js";
 import type { KindConvention } from "./kinds.js";
 import type { Bundle, Link, OkfDocument } from "./types.js";
 import { bodyPage } from "./body-pages.js";
+import { readCommonMarkLinks, type MarkdownRevision, type MarkdownSource } from "./markdown-syntax.js";
 
 /** The preview bound, in characters, for records that may list many bodies (`doc history`,
  * `sync show-incoming`). */
@@ -229,7 +230,7 @@ export function computeDroppedLinks(existingLinks: readonly Link[], nextLinks: r
   return dropped;
 }
 
-function aloneOnLine(body: string, span: MarkdownLinkSpan): boolean {
+function aloneOnLine(body: string, span: Pick<MarkdownLinkSpan, "start" | "end">): boolean {
   const lineStart = body.lastIndexOf("\n", span.start - 1) + 1;
   const newline = body.indexOf("\n", span.end);
   const lineEnd = newline < 0 ? body.length : newline;
@@ -241,26 +242,28 @@ function aloneOnLine(body: string, span: MarkdownLinkSpan): boolean {
  * `parseLinksFromDoc` reads them) and well-formed `okf:` links into another bundle outside code (as
  * `parseQualifiedLinks` reads them). Web links are not cross-links.
  */
-export function outboundLinks(doc: OkfDocument): Link[] {
-  const live = new Set(extractMarkdownLinkSpans(doc.body, { skipCode: true }).map((span) => span.start));
+export function outboundLinks(doc: OkfDocument, okfVersion?: string, markdown?: MarkdownSource): Link[] {
+  const current = okfVersion === "0.3";
+  const spans = current ? readCommonMarkLinks(markdown ?? doc.body) : extractMarkdownLinkSpans(doc.body).filter(span => !span.image);
+  if (!spans) throw new InvalidInputError("The document exceeds the Markdown link check budget. Review its links, then explicitly allow link replacement.");
+  const live = current ? undefined : new Set(extractMarkdownLinkSpans(doc.body, { skipCode: true }).map((span) => span.start));
   const links: GuardedLink[] = [];
-  for (const span of extractMarkdownLinkSpans(doc.body)) {
-    if (span.image) continue;
+  for (const span of spans) {
     const standalone = aloneOnLine(doc.body, span);
     if (isQualifiedHref(span.href)) {
-      if (!live.has(span.start)) continue;
+      if (live && !live.has(span.start)) continue;
       const parsed = parseQualifiedHref(span.href);
       if (parsed.ok) links.push({ from: doc.id, to: parsed.ref.id, text: span.text, href: span.href, bundle: parsed.ref.alias, standalone });
       continue;
     }
-    const to = resolveConceptId(doc.id, span.href);
+    const to = resolveConceptId(doc.id, span.href, okfVersion);
     if (to !== null) links.push({ from: doc.id, to, text: span.text, href: span.href, standalone });
   }
   return links;
 }
 
-export function droppedLinks(_bundle: Bundle, existing: OkfDocument, nextBody: string): Link[] {
-  return computeDroppedLinks(outboundLinks(existing), outboundLinks({ ...existing, body: nextBody }))
+export function droppedLinks(_bundle: Bundle, existing: OkfDocument, nextBody: string, okfVersion?: string, markdown?: MarkdownRevision): Link[] {
+  return computeDroppedLinks(outboundLinks(existing, okfVersion, markdown?.before), outboundLinks({ ...existing, body: nextBody }, okfVersion, markdown?.after))
     .map(({ standalone: _standalone, ...link }: GuardedLink) => link);
 }
 export function guardTruncatedBodyPreview(existing: OkfDocument, nextBody: string, acceptTruncatedBody: boolean): void {
@@ -268,15 +271,15 @@ export function guardTruncatedBodyPreview(existing: OkfDocument, nextBody: strin
   const finding = bodyPreviewFinding(existing, nextBody);
   if (finding) throw new BodyReplaceError(existing.id, finding, BODY_PREVIEW_TRUNCATION_SIGNATURE.test(existing.body));
 }
-export function guardDroppedLinks(bundle: Bundle, existing: OkfDocument, nextBody: string, replaceLinks: boolean): void {
+export function guardDroppedLinks(bundle: Bundle, existing: OkfDocument, nextBody: string, replaceLinks: boolean, okfVersion?: string, markdown?: MarkdownRevision): void {
   if (replaceLinks || isSameStoredBody(nextBody, existing.body)) return;
-  const dropped = droppedLinks(bundle, existing, nextBody);
+  const dropped = droppedLinks(bundle, existing, nextBody, okfVersion, markdown);
   if (dropped.length) throw new BodyReplaceError(existing.id, { reason: "dropped_links", dropped_links: dropped });
 }
-export function guardBodyReplace(bundle: Bundle, existing: OkfDocument, nextBody: string, posture?: BodyReplacePosture): void {
+export function guardBodyReplace(bundle: Bundle, existing: OkfDocument, nextBody: string, posture?: BodyReplacePosture, okfVersion?: string, markdown?: MarkdownRevision): void {
   if (isSameStoredBody(nextBody, existing.body)) return;
   guardTruncatedBodyPreview(existing, nextBody, Boolean(posture?.acceptTruncatedBody));
-  guardDroppedLinks(bundle, existing, nextBody, Boolean(posture?.replaceLinks));
+  guardDroppedLinks(bundle, existing, nextBody, Boolean(posture?.replaceLinks), okfVersion, markdown);
 }
 
 /** A scalar patch cannot replace a declared list, even when the stored field is absent. */

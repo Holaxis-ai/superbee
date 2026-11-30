@@ -10,7 +10,11 @@ import ts from "typescript";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PACKAGE_ROOT = path.resolve(here, "..");
 const SOURCE_ROOT = path.resolve(PACKAGE_ROOT, "src");
+const MARKDOWN_SOURCE = path.join(SOURCE_ROOT, "markdown-syntax.ts");
+const MARKDOWN_BUILD_IMPORTS = new Set(["mdast-util-from-markdown", "mdast-util-gfm", "micromark-extension-gfm"]);
 const RUNTIME_DEPENDENCIES: ReadonlyArray<{name: string; specifiers: readonly string[]; version?: string}> = [
+  // The portable parser is bundled at build time, but its exported declarations reference mdast.
+  { name: "@types/mdast", specifiers: [] },
   { name: "graphql", specifiers: ["graphql/language/index.js"], version: "17.0.2" },
   { name: "gray-matter", specifiers: ["gray-matter"] },
   { name: "js-yaml", specifiers: ["js-yaml"] },
@@ -29,8 +33,9 @@ function assertRuntimeDependencyContract(manifest: RuntimeManifest): void {
   assert.equal(manifest.peerDependencies, undefined);
 }
 
-function specifierViolation(file: string, specifier: string): string | null {
+function specifierViolation(file: string, specifier: string, typeOnly: boolean): string | null {
   if (isBuiltin(specifier) || RUNTIME_DEPENDENCIES.some((row) => row.specifiers.includes(specifier))) return null;
+  if (file === MARKDOWN_SOURCE && (MARKDOWN_BUILD_IMPORTS.has(specifier) || (typeOnly && specifier === "mdast"))) return null;
 
   if (specifier.startsWith("./") || specifier.startsWith("../")) {
     const resolved = path.resolve(path.dirname(file), specifier);
@@ -56,12 +61,12 @@ function violationsIn(file: string, source: string): string[] {
     violations.push(`${relativeFile}:${line + 1} — ${message}`);
   };
 
-  const checkSpecifier = (node: ts.Node, specifier: ts.Expression): void => {
+  const checkSpecifier = (node: ts.Node, specifier: ts.Expression, typeOnly = false): void => {
     if (!ts.isStringLiteralLike(specifier)) {
       flag(node, "non-literal module specifier");
       return;
     }
-    const violation = specifierViolation(file, specifier.text);
+    const violation = specifierViolation(file, specifier.text, typeOnly);
     if (violation !== null) flag(node, violation);
   };
 
@@ -70,7 +75,7 @@ function violationsIn(file: string, source: string): string[] {
       (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
       node.moduleSpecifier !== undefined
     ) {
-      checkSpecifier(node, node.moduleSpecifier);
+      checkSpecifier(node, node.moduleSpecifier, ts.isImportDeclaration(node) ? node.importClause?.isTypeOnly : node.isTypeOnly);
     }
 
     if (ts.isImportEqualsDeclaration(node)) {
@@ -152,9 +157,10 @@ test("GraphQL admission is limited to the reviewed AST subpath and exact depende
   for (const specifier of ["graphql", "graphql/index.js", "graphql/language", "graphql/language/parser.js", "graphql/validation/index.js", "graphql/language/index.js?extra", "graphql-tools"]) {
     assert.deepEqual(violationsIn(syntheticFile, `import parser from "${specifier}";`), [`src/synthetic.ts:1 — disallowed specifier "${specifier}"`]);
   }
-  const manifest: RuntimeManifest = {dependencies: {graphql: "17.0.2", "gray-matter": "^4.0.3", "js-yaml": "^3.15.2"}};
+  const manifest: RuntimeManifest = {dependencies: {"@types/mdast": "4.0.4", graphql: "17.0.2", "gray-matter": "^4.0.3", "js-yaml": "^3.15.2"}};
   assert.doesNotThrow(() => assertRuntimeDependencyContract(manifest));
   for (const version of ["^17.0.2", "17.0.3", "17.0.2-beta.1"]) assert.throws(() => assertRuntimeDependencyContract({...manifest, dependencies: {...manifest.dependencies, graphql: version}}));
-  assert.throws(() => assertRuntimeDependencyContract({dependencies: {"gray-matter": "^4.0.3", "js-yaml": "^3.15.2"}}));
+  const { graphql: _graphql, ...withoutGraphql } = manifest.dependencies!;
+  assert.throws(() => assertRuntimeDependencyContract({dependencies: withoutGraphql}));
   assert.throws(() => assertRuntimeDependencyContract({...manifest, dependencies: {...manifest.dependencies, "graphql-tools": "1.0.0"}}));
 });

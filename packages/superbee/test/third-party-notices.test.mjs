@@ -10,7 +10,7 @@ import {
   metafileModulePaths,
   packageRootOf,
   renderThirdPartyNotices,
-} from "../scripts/third-party-notices.mjs";
+} from "../../../scripts/third-party-notices.mjs";
 import { requireBundledModules } from "../build.mjs";
 
 const repoRoot = resolve(fileURLToPath(new URL("../../..", import.meta.url)));

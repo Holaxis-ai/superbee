@@ -746,13 +746,13 @@ test("artifact contract imports and decodes without storage, network or DOM glob
 
 test("public source target preparation and identified delivery execute in a Worker sandbox", async () => {
   const result = await build({ stdin: { contents: `
-    export { createSourceTargetAdapter, sourceTargetId, MemoryMachineState, observeSource, fetchIdentity } from "./source-engine/index.js";
-    export { MemoryBackend } from "./memory-backend.js";
-    export { mutateDocument } from "./document-mutation.js";
-    export { parseMarkdown } from "./document-codec.js";
-    export { buildKindRegistry } from "./kinds.js";
-    export { SourceIndex } from "./record-overlay/source-index.js";
-  `, resolveDir: path.resolve(here, "../src"), sourcefile: "source-target-consumer.ts", loader: "ts" }, bundle: true, platform: "browser", format: "iife", globalName: "SourceTargets", write: false });
+    export { createSourceTargetAdapter, sourceTargetId, MemoryMachineState, observeSource, fetchIdentity } from "@superbee/core/source-engine";
+    export { MemoryBackend } from "@superbee/core/memory-backend";
+    export { mutateDocument } from "@superbee/core/document-mutation";
+    export { parseMarkdown } from "@superbee/core/document-codec";
+    export { buildKindRegistry } from "@superbee/core/kinds";
+    export { SourceIndex } from "@superbee/core/record-overlay";
+  `, resolveDir: path.resolve(here, ".."), sourcefile: "source-target-consumer.ts", loader: "ts" }, bundle: true, platform: "browser", format: "iife", globalName: "SourceTargets", write: false });
   const sandbox = { TextEncoder, URL, AbortController, setTimeout, clearTimeout };
   runInNewContext(`globalThis.structuredClone = function clone(v) {
     if (v instanceof Map) return new Map([...v].map(([k,x])=>[clone(k),clone(x)]));

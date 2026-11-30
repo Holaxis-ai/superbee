@@ -35,9 +35,8 @@ Options:
   --dir <path>            Directory to init the bundle in (default: the current directory; inside
                            a Git work tree, its top-level .superbee/ folder, which
                            'sync --establish' shares, unless the current directory is a bundle)
-  --okf-version <v>       Compatibility override for legacy integrations (normally omit; use 0.1
-                           only when a legacy consumer requires it). Other versions remain readable
-                           but are not authorable
+  --okf-version <v>       Bundle edition (default: 0.2). Use 0.1 for legacy integrations.
+                           Choose 0.3 for guarded local authoring in a bare bundle
   --recipe <name-or-path> Apply a recipe on create (default: context-notes; 'none' for a bare
                            bundle) — a built-in name or a path to a recipe folder; see
                            'superbee recipes' to list built-ins
@@ -159,7 +158,12 @@ export async function init(argv: string[], deps: Partial<InitCliDeps> = {}): Pro
   // Recipe RESOLUTION is hoisted before any write: a recipe typo must fail at exit 2
   // with NOTHING created — under --create-only the old ordering left a bundle behind and wedged
   // the retry at exit 5. Resolution needs no bundle; APPLICATION still runs after create.
-  const recipeRef = values.recipe?.trim() || DEFAULT_RECIPE_REF;
+  const createOnly = Boolean(values["create-only"]);
+  const okfVersion = resolveOkfAuthoringVersion(values["okf-version"]?.trim());
+  const recipeRef = values.recipe?.trim() || (okfVersion === "0.3" ? "none" : DEFAULT_RECIPE_REF);
+  if (okfVersion === "0.3" && recipeRef !== "none") {
+    throw new CliError("USAGE", "OKF 0.3 initialization creates a bare bundle. Omit --recipe or use --recipe none.");
+  }
   let loadedRecipe: Awaited<ReturnType<typeof resolveRecipe>> | undefined;
   if (recipeRef !== "none") {
     loadedRecipe = await resolveRecipe(recipeRef);
@@ -168,11 +172,6 @@ export async function init(argv: string[], deps: Partial<InitCliDeps> = {}): Pro
     }
   }
 
-  const createOnly = Boolean(values["create-only"]);
-  const requestedOkfVersion = values["okf-version"];
-  const okfVersion = resolveOkfAuthoringVersion(
-    requestedOkfVersion === undefined ? undefined : requestedOkfVersion.trim(),
-  );
   // The engine (`initBundle`) no longer seeds anything (the kind-convention contract: core special-cases
   // nothing about conventions) — it just creates the bundle. `init` applies the default recipe
   // via the SAME generic machinery `recipe add` uses (decision 2: full self-hosting from day

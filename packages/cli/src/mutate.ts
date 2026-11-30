@@ -171,7 +171,7 @@ async function translateMutationError(error: unknown, opts: MutateDocOptions): P
 
 export async function mutateDoc(opts: MutateDocOptions): Promise<MutateResult> {
   try {
-    let okfVersion: "0.1" | "0.2" | undefined;
+    let okfVersion: DocumentMutationContext["okfVersion"] | undefined;
     const result = await mutateDocument({
       ...(opts.seedGenerationClock === undefined ? {} : { seedGenerationClock: opts.seedGenerationClock }),
       bundle: opts.bundle,
