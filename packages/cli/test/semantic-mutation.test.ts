@@ -25,12 +25,17 @@ for (const semantic of [true, false]) test(`${semantic ? "semantic assignment" :
   assert.equal(current.doc.frontmatter.title, "Other");
 });
 
-for (const row of ["unconditional", "matching", "stale", "absent-with-token", "backend-failure", "throwing-hook"] as const) {
-  test(`document deletion seam: ${row} preserves one attempt, no reads and true-only hooks`, async () => {
+for (const row of ["unconditional", "matching", "stale", "absent-with-token", "backend-failure", "throwing-hook", "unsupported-edition"] as const) {
+  test(`document deletion seam: ${row} checks the edition once and calls hooks for persisted deletes`, async () => {
     class DeleteBackend extends MemoryBackend {
       calls: Array<DeleteOptions | undefined> = [];
+      editionReads = 0;
       override async read(): Promise<never> { assert.fail("deletion must not read a target"); }
-      override async readReserved(): Promise<never> { assert.fail("deletion seam must not read edition metadata"); }
+      override async readReserved(...args: Parameters<MemoryBackend["readReserved"]>) {
+        assert.deepEqual(args, ["", "index.md"]);
+        this.editionReads++;
+        return super.readReserved(...args);
+      }
       override async delete(id: string, options?: DeleteOptions): Promise<boolean> {
         this.calls.push(options);
         if (row === "backend-failure") throw new Error("backend unavailable");
@@ -39,12 +44,14 @@ for (const row of ["unconditional", "matching", "stale", "absent-with-token", "b
     }
     const backend = new DeleteBackend();
     const id = "notes/remove";
+    const unsupported = row === "unsupported-edition";
+    if (unsupported) await backend.writeReserved("", "index.md", "---\nokf_version: '0.3'\n---\n");
     const head = await backend.write(id, { id, frontmatter: { type: "Note" }, body: "preserve until removed" });
     await backend.write(id, { id, frontmatter: { type: "Note", title: "Newest" }, body: "latest" });
     const newest = (await backend.versions(id))[0]!.version;
     if (row === "absent-with-token") await MemoryBackend.prototype.delete.call(backend, id);
     const expectedVersion = row === "unconditional" || row === "throwing-hook" || row === "backend-failure"
-      ? undefined : row === "matching" ? newest : head;
+      ? undefined : row === "matching" || unsupported ? newest : head;
     let hooks = 0;
     const stale = new CliError("STALE_HEAD", "caller-specific conflict", { help: "caller fix" });
     const run = () => deleteMutatedDoc({ bundle: { root: "/unused", backend }, id, expectedVersion,
@@ -53,10 +60,12 @@ for (const row of ["unconditional", "matching", "stale", "absent-with-token", "b
     });
     if (row === "stale") await assert.rejects(run, error => error === stale);
     else if (row === "backend-failure") await assert.rejects(run, (error: unknown) => error instanceof CliError && error.code === "RUNTIME" && /backend unavailable/.test(error.message));
+    else if (unsupported) await assert.rejects(run, { code: "USAGE", message: /Unsupported OKF mutation version '0.3'/ });
     else assert.equal(await run(), row !== "absent-with-token");
-    assert.deepEqual(backend.calls, [expectedVersion === undefined ? undefined : { expectedVersion }]);
+    assert.equal(backend.editionReads, 1);
+    assert.deepEqual(backend.calls, unsupported ? [] : [expectedVersion === undefined ? undefined : { expectedVersion }]);
     const persisted = row === "unconditional" || row === "matching" || row === "throwing-hook";
     assert.equal(hooks, persisted ? 1 : 0);
-    assert.equal((await backend.versions(id)).length, row === "stale" || row === "backend-failure" ? 2 : 0);
+    assert.equal((await backend.versions(id)).length, row === "stale" || row === "backend-failure" || unsupported ? 2 : 0);
   });
 }

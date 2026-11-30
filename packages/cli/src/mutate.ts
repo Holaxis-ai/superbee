@@ -110,7 +110,7 @@ async function firePostPersist(hook: (() => void | Promise<void>) | undefined): 
   }
 }
 
-/** CLI deletion uses Core's idempotent delete directly; it has no candidate or read/retry phase. */
+/** Core admits the bundle edition and makes one delete attempt without reading a target candidate. */
 export async function deleteMutatedDoc(opts: {
   bundle: Bundle;
   id: ConceptId;
