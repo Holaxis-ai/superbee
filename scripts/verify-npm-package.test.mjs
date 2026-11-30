@@ -321,6 +321,7 @@ test("the expected tarball set is the fixed base plus the references tree", () =
     "dist/bundle-descriptor/index.d.ts",
     "dist/bundle-descriptor/schema.d.ts",
     "dist/bundle-descriptor/schema/bundle-descriptor-v1.schema.json",
+    "dist/portable-export-contract.d.ts",
     "dist/portable-export.d.ts",
     "dist/portable-export.mjs",
     "dist/publication-bridge.mjs",

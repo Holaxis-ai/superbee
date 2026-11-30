@@ -135,13 +135,15 @@ export async function buildCli(artifactChannel, { source, packageIdentity, updat
     ...(packageIdentity === undefined ? {} : { packageIdentity }),
   });
   await prepareDistributionTypes(compiledWorkspaces);
-  const [publicationBuild, bridgeBuild, descriptorBuild, , portableBuild, , , siteBuild] = await Promise.all([
+  const [publicationBuild, bridgeBuild, descriptorBuild, , portableBuild, , , , siteBuild] = await Promise.all([
     buildPublicationBundle(publicationOutfile, "full", metafile),
     buildPublicationBundle(publicationBridgeOutfile, "bridge", metafile),
     buildBundleDescriptorBundle(bundleDescriptorOutfile, metafile),
     buildPublicationTypes(),
     buildPortableExportBundle(r("dist/portable-export.mjs"), metafile),
     cp(r("../core/dist/portable-export.d.ts"), r("dist/portable-export.d.ts")),
+    // The declarations above re-export the export contract's from this sibling file.
+    cp(r("../core/dist/portable-export-contract.d.ts"), r("dist/portable-export-contract.d.ts")),
     buildBundleDescriptorTypes(),
     buildPublicationBundle(publicationSiteOutfile, "site-manifest", metafile),
   ]);

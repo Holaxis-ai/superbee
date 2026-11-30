@@ -508,7 +508,7 @@ export type {
   BodyLocalSnapshot, BodyReconciliationProposal,
 } from "./governed-body-write.js";
 
-export { isManagedDocumentMetadataField } from "./managed-document-metadata.js";
+export { isManagedDocumentMetadataField, MANAGED_DOCUMENT_METADATA_FIELDS } from "./managed-document-metadata.js";
 
 export { kindCoverage } from "./kind-coverage.js";
 export { KIND_FIELD_UNDECLARED, KIND_TYPE_UNDECLARED, isKindEnvelopeField, kindDeclaredFieldNames, kindDeclaredStorageFields, kindFieldsUndeclaredFinding, undeclaredFrontmatterKeys, undeclaredFieldWarnings, undeclaredTypeFinding, unknownKindFieldNames } from "./kind-undeclared-fields.js";

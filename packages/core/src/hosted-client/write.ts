@@ -2,7 +2,7 @@
 // expected version, settled through the shared uncertain-write primitive over the whole-document
 // transport. The client owns only what an app without a checkout lacks: a binding (minted once
 // per client), an intent store the lookup rebuilds its request from, and the result's shape.
-import { readBundleOkfVersion } from "../engine.js";
+import { okfVersionOfRootIndex } from "../engine.js";
 import {
   createHostedReadAdapter,
   createPortRunner,
@@ -238,7 +238,7 @@ export function writeSide(context: HostedWriteContext, workspace: string | null,
   const answer = reader.hostedCapabilities().then(async (capabilities): Promise<WriteSideAnswer> => {
     // The edition from this same answer's root; the editions core parses, any other reads as
     // none, as the CLI's checkout reads it.
-    const edition = await readBundleOkfVersion({ readReserved: async () => capabilities.root });
+    const edition = capabilities.root ? okfVersionOfRootIndex(capabilities.root.content) : undefined;
     return { capabilities, okfVersion: edition === "0.1" || edition === "0.2" ? edition : null };
   });
   const side: WriteSide = { reader, answer, answeredAt: undefined };

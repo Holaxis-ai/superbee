@@ -60,6 +60,8 @@ const BROWSER_SUBPATHS: Array<{ module: string; symbol: string }> = [
   { module: "domain-model.js", symbol: "projectDomainModelV0" },
   { module: "remote.js", symbol: "parseHeadsAnswer" },
   { module: "storage.js", symbol: "assertSafeConceptId" },
+  { module: "path-fold.js", symbol: "FoldedPaths" },
+  { module: "portable-export-contract.js", symbol: "findEntryCollision" },
   { module: "versioning.js", symbol: "contentVersion" },
   { module: "memory-backend.js", symbol: "MemoryBackend" },
   { module: "indexeddb-backend.js", symbol: "IndexedDbBackend" },
