@@ -76,6 +76,19 @@ test("trustTier: no key -> unverified; non-human verifiers only -> machine-confi
   assert.equal(trustTier({ verified: [{ by: "human:" }] }), "machine-confirmed");
 });
 
+test("OKF 0.3 trust counts valid verification at or after the meaningful change", () => {
+  const verified = { by: "human:reviewer", at: "2026-10-02T00:00:00.000000001Z" };
+  const earlier = { generated: { at: "2026-10-01T20:00:00.000000001-04:00" }, verified };
+  const later = { generated: { at: "2026-10-02T00:00:00.000000002Z" }, verified };
+  assert.equal(trustTier(earlier, "0.3"), "human-reviewed");
+  assert.equal(trustTier(later, "0.3"), "unverified");
+  assert.equal(trustTier(later, "0.2"), "human-reviewed");
+  assert.equal(trustTier({ verified }, "0.3"), "human-reviewed");
+  assert.equal(trustTier({ generated: { at: "unusable" }, verified }, "0.3"), "unverified");
+  assert.equal(trustTier({ verified: { by: "human:reviewer" } }, "0.3"), "unverified");
+  assert.equal(trustTier({ verified: { by: "human:reviewer", at: "2026-10-02T10:00:00" } }, "0.3"), "unverified");
+});
+
 test("latestVerifiedAt: the newest parseable instant wins; unparseable or missing `at` is ignored", () => {
   assert.equal(latestVerifiedAt([]), undefined);
   assert.equal(latestVerifiedAt([{ by: "human:a" }]), undefined);

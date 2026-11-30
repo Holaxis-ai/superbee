@@ -49,7 +49,7 @@ import {
 import { isQualifiedHref, parseQualifiedLinks, type QualifiedLink, type QualifiedRef } from "../qualified-links.js";
 import type { Bundle, OkfDocument } from "../types.js";
 import type { ValidationWarning } from "../validation.js";
-import { trustTierCounts, type TrustTierCounts } from "../verification.js";
+import { bundleTrustTierCounts, type TrustTierCounts } from "../verification.js";
 import { isGraphDefinitionDocument } from "../system-documents.js";
 
 /**
@@ -545,7 +545,7 @@ export async function bundleHealth(bundle: Bundle, options: BundleHealthOptions 
   }
 
   // OKF v0.2 trust tiers (SPEC 5.3); v0.1 defines no trust family.
-  const trust = okfVersion === "0.2" && docs.length > 0 ? trustTierCounts(docs) : null;
+  const trust = bundleTrustTierCounts(okfVersion, docs);
 
   // Inbound expectations: one row per instance of a Kind declaring `expects_inbound` that lacks a
   // conforming inbound edge. An instance whose Kind declares a terminal set it currently matches is

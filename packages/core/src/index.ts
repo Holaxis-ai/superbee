@@ -90,7 +90,7 @@ export { escapeHostJson, stripHostControls, stripHostData, stripHostText } from 
 // The one equality for OKF frontmatter values: what the write policy treats as unchanged.
 export { okfValuesEqual } from "./okf-authored-values.js";
 
-// OKF v0.2 trust: the one actor grammar and the one `verified` read/append policy every surface
+// OKF trust: the one actor grammar and the one `verified` read/append policy every surface
 // (CLI receipts, status counts, list projection, the UI header) derives the trust tier through.
 export { OKF_ACTOR_FORMS, isOkfActor, isHumanActor, suggestOkfActor } from "./okf-actor.js";
 export type { OkfActorSuggestion } from "./okf-actor.js";
@@ -98,6 +98,7 @@ export {
   TRUST_TIERS,
   TRUST_TIER_FIELD,
   appendVerificationEvent,
+  bundleTrustTierCounts,
   latestVerifiedAt,
   parseIsoInstant,
   storedInstant,
