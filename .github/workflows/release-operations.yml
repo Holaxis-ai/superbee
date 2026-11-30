@@ -60,8 +60,9 @@ jobs:
             if (!parsed) { console.error(`::error::invalid operations version ${process.argv[1]}`); process.exit(1); }
             process.stdout.write(parsed.prerelease === null ? "latest" : "next");
           ' -- "$V")"
-          # The registry decides the bootstrap: a package npm does not serve yet cannot be created by
-          # trusted publishing. Read anonymously; any failure other than not-found refuses.
+          # Trusted publishing cannot create a package, so the first version is a human bootstrap.
+          # Read anonymously. Not-found means bootstrap only for the first version; for any other
+          # version it (like any other failure) refuses, so a stale read never ends green unpublished.
           ERR="$(mktemp)"
           if TAGS="$(NPM_CONFIG_USERCONFIG=/dev/null npm view @superbee/operations dist-tags --json --registry https://registry.npmjs.org/ 2>"$ERR")"; then
             BOOTSTRAP=false
@@ -75,8 +76,11 @@ jobs:
               const c = compareStrictSemver(v, cur);
               if (c === undefined || c < 0) { console.error(`::error::${v} would move the npm ${t} tag backwards (currently ${cur})`); process.exit(1); }
             ' -- "$V" "$T" "$TAGS"
-          elif grep -q 'E404' "$ERR"; then
+          elif grep -q 'E404' "$ERR" && [ "$V" = "0.1.0-pre.1" ]; then
             BOOTSTRAP=true
+          elif grep -q 'E404' "$ERR"; then
+            echo "::error::npm does not serve @superbee/operations but $V is not the bootstrap version 0.1.0-pre.1; re-run once npm serves it"
+            exit 1
           else
             cat "$ERR" >&2
             echo "::error::cannot read npm dist-tags for @superbee/operations; refusing to build without them"
@@ -159,6 +163,8 @@ jobs:
             echo "npm publish \"./$TGZ\" --access public --tag $DIST_TAG --ignore-scripts --registry https://registry.npmjs.org/"
             echo '```'
             echo ""
+            echo "npm also puts a new package's first version on \`latest\`; that is expected for this one publish."
+            echo ""
             echo "Then, on npmjs.com, add the package's trusted publisher (GitHub Actions) with \`npm publish\` allowed:"
             echo ""
             echo "- Organization or user: \`${GITHUB_REPOSITORY%%/*}\`"
@@ -166,7 +172,7 @@ jobs:
             echo "- Workflow filename: \`release-operations.yml\`"
             echo "- Environment name: \`release\`"
             echo ""
-            echo "Set the package's publishing access to require 2FA and disallow tokens. In GitHub, allow tag \`operations/v*\` in the \`release\` environment and add \`refs/tags/operations/v*\` to the release tag rulesets. Later \`operations/v*\` tags publish here with no human npm step."
+            echo "Set the package's publishing access to require 2FA and disallow tokens. The GitHub settings belong before this tag; if any is missing, add it now: tag \`operations/v*\` in the \`release\` environment, and \`refs/tags/operations/v*\` in the creation-only and the immutable tag rulesets. Later \`operations/v*\` tags publish here with no human npm step."
           } >> "$GITHUB_STEP_SUMMARY"
 
   publish:

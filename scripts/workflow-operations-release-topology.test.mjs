@@ -100,6 +100,13 @@ test("the version guard: current main, matching tag, registry-decided bootstrap,
   assert.equal(first.output, "version=0.1.0-pre.1\ndist_tag=next\nbootstrap=true\n");
   assert.equal(first.npmArgs, "view @superbee/operations dist-tags --json --registry https://registry.npmjs.org/");
 
+  // Only the first version may be a bootstrap: a later E404 (a cached or failing registry read)
+  // must fail red rather than end green with nothing published.
+  const lateNotFound = resolve({ version: "0.1.0-pre.2", registry: "E404" });
+  assert.notEqual(lateNotFound.status, 0);
+  assert.match(lateNotFound.stdout + lateNotFound.stderr, /is not the bootstrap version/);
+  assert.equal(lateNotFound.output, "");
+
   const advance = resolve({ registry: '{"next":"0.1.0-pre.1"}' });
   assert.equal(advance.status, 0, advance.stderr);
   assert.equal(advance.output, "version=0.1.0-pre.2\ndist_tag=next\nbootstrap=false\n");
