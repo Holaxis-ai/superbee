@@ -84,7 +84,7 @@ export function isCallStackExhausted(error: unknown): boolean {
 
 /** The parse tree, or null when the document is over the limit. */
 export function parseWithinLimits(source: string): Root | null {
-  if (!withinParseLimits(source)) return null;
+  if (source.length > MAX_MARKDOWN_CHARS || !withinParseLimits(source)) return null;
   try {
     return fromMarkdown(source, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
   } catch (error) {
@@ -128,7 +128,7 @@ export function markdownSource(text: string): MarkdownSource {
   return {
     text,
     parse: () => {
-      if (parsed === undefined) parsed = text.length <= MAX_MARKDOWN_CHARS ? parseWithinLimits(text) : null;
+      if (parsed === undefined) parsed = parseWithinLimits(text);
       return parsed;
     },
   };
