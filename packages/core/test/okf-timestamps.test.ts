@@ -7,6 +7,7 @@ import { createBundleRouter } from "../../ui-server/dist/bundle-router.js";
 import { FilesystemBackend } from "../src/backend.js";
 import { RemoteBackend } from "../src/remote-backend.js";
 import { invalidOkfTimestamps, assertAuthoredOkfTimestamps } from "../src/okf-timestamps.js";
+import { assertAuthoredOkfStandardFields } from "../src/okf-standard-fields.js";
 import { mutateDocument } from "../src/document-mutation.js";
 import { MemoryBackend } from "../src/memory-backend.js";
 import { readDocVersioned, writeDocVersioned } from "../src/bundle.js";
@@ -48,6 +49,22 @@ test("every standard timestamp slot shares strict validation and exact field dia
     }
   }
   assert.deepEqual(invalidOkfTimestamps({ type: "Note", custom: { at: "yesterday" }, timestamp: "2026-09-08", date: "2026-09-08" }), []);
+});
+
+test("OKF 0.3 authored fields accept dates and scheme actors through the shared clock rules", () => {
+  for (const [field, make] of slots) {
+    for (const date of ["2026-09-08", new Date("2026-09-08T00:00:00Z"), NOW]) {
+      assert.doesNotThrow(() => assertAuthoredOkfStandardFields(make(date), undefined, { okfVersion: "0.3" }), field);
+    }
+    const ambiguous = "2026-09-08T18:30:00+00";
+    assert.throws(() => assertAuthoredOkfStandardFields(make(ambiguous), undefined, { okfVersion: "0.3" }),
+      error => error instanceof Error && error.message.includes(field));
+  }
+  const document = { type: "Note", generated: { by: "team:review", at: "2026-09-08" },
+    sources: { resource: "./evidence.md", author: "provider:research" }, stale_after: null };
+  assert.doesNotThrow(() => assertAuthoredOkfStandardFields(document, undefined, { okfVersion: "0.3" }));
+  assert.throws(() => assertAuthoredOkfStandardFields(document), /generated\.by/);
+  assert.throws(() => assertAuthoredOkfStandardFields({ ...document, sources: { resource: "./evidence.md", author: "missing-scheme" } }, undefined, { okfVersion: "0.3" }), /sources\.author/);
 });
 
 test("authored create, complete replacement and overwrite reject invalid slots before any persistence", async () => {

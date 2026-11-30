@@ -14,7 +14,8 @@
  * `@superbee/core/verification` subpath without pulling the storage engine.
  */
 import { InvalidInputError, OkfActorError } from "./errors.js";
-import { isHumanActor, isOkfActor } from "./okf-actor.js";
+import { authoredOkfActorForms, isHumanActor, isOkfActor } from "./okf-actor.js";
+import { compareCodeUnits } from "./code-unit-order.js";
 import { isAbsentOkfValue } from "./okf-authored-values.js";
 
 /** One verification event. Producer extras beyond `by`/`at` are preserved, never interpreted. */
@@ -67,8 +68,7 @@ export function trustTier(frontmatter: Readonly<Record<string, unknown>>, okfVer
     if (clock === null && !isAbsentOkfValue(generated)) return "unverified";
     events = events.filter((event) => {
       const at = readOkfTimestamp(event.at);
-      return at !== null && (clock === null || at.ms > clock.ms ||
-        (at.ms === clock.ms && at.fraction >= clock.fraction));
+      return at !== null && (clock === null || compareExactInstants(at, clock) >= 0);
     });
   }
   if (events.length === 0) return "unverified";
@@ -141,6 +141,10 @@ function roundedMillis(instant: ExactInstant | null, rounding: "truncate" | "cei
 // precision. Dropping trailing zeroes gives the remainder its natural lexicographic order.
 type ExactInstant = { ms: number; fraction: string };
 
+function compareExactInstants(first: ExactInstant, second: ExactInstant): number {
+  return first.ms - second.ms || compareCodeUnits(first.fraction, second.fraction);
+}
+
 function readOkfTimestamp(value: unknown): ExactInstant | null {
   if (value instanceof Date) {
     const ms = value.getTime();
@@ -201,8 +205,10 @@ export function storedInstant(value: unknown): number | null {
 export interface AppendVerificationOptions {
   /** The verifier; must satisfy the OKF actor convention (SPEC 7). */
   by: string;
-  /** ISO-8601 instant of the confirmation, with a zone designator (see {@link parseIsoInstant}). */
+  /** An explicit instant. OKF 0.3 also accepts a date at UTC midnight. */
   at: string;
+  /** Compatibility default for callers of the original verification API is 0.2. */
+  okfVersion?: "0.2" | "0.3";
 }
 
 /**
@@ -219,16 +225,22 @@ export function appendVerificationEvent<F extends Readonly<Record<string, unknow
   frontmatter: F,
   options: AppendVerificationOptions,
 ): F & { verified: VerificationEvent[] } {
-  if (!isOkfActor(options.by)) {
+  const okfVersion = options.okfVersion ?? "0.2";
+  const currentEdition = okfVersion === "0.3";
+  if (!isOkfActor(options.by, okfVersion)) {
     throw new OkfActorError(
       options.by,
-      `OKF v0.2 verifier '${options.by}' must be human:<id>, process:<id>, or <producer>/<version>`,
+      `OKF v${okfVersion} verifier '${options.by}' must be ${authoredOkfActorForms(okfVersion)}`,
     );
   }
-  const instant = typeof options.at === "string" ? parseIsoInstant(options.at) : null;
+  const instant = typeof options.at === "string"
+    ? currentEdition ? readOkfTimestamp(options.at) : parseIsoInstant(options.at)
+    : null;
   if (instant === null) {
     throw new InvalidInputError(
-      "OKF v0.2 verified.at must be a real ISO-8601 date-time with a timezone designator (e.g. 2026-09-07T12:00:00Z)",
+      currentEdition
+        ? "OKF v0.3 verified.at must be a valid date or RFC 3339 date-time (e.g. 2026-09-07 or 2026-09-07T12:00:00Z)"
+        : "OKF v0.2 verified.at must be a real ISO-8601 date-time with a timezone designator (e.g. 2026-09-07T12:00:00Z)",
     );
   }
   const raw = frontmatter.verified;
@@ -239,14 +251,19 @@ export function appendVerificationEvent<F extends Readonly<Record<string, unknow
     const entries = Array.isArray(raw) ? raw : [raw];
     if (!entries.every(isEvent)) {
       throw new InvalidInputError(
-        "OKF v0.2 verified must be a list of { by, at } events (or one bare event) before a verification can be appended",
+        `OKF v${okfVersion} verified must be a list of { by, at } events (or one bare event) before a verification can be appended`,
       );
     }
     existing = entries;
   }
   // Same resolver as the read side, so any spelling the grammar accepts on write (including an
   // imported `+02` offset) is recognized as the same instant on repeat.
-  const alreadyRecorded = existing.some((prior) => prior.by === options.by && storedInstant(prior.at) === instant);
+  const alreadyRecorded = existing.some((prior) => {
+    if (prior.by !== options.by) return false;
+    if (typeof instant === "number") return storedInstant(prior.at) === instant;
+    const previous = readOkfTimestamp(prior.at);
+    return previous !== null && compareExactInstants(previous, instant) === 0;
+  });
   if (alreadyRecorded) return frontmatter as F & { verified: VerificationEvent[] };
   const event: VerificationEvent = { by: options.by, at: options.at };
   return { ...frontmatter, verified: [...existing, event] };

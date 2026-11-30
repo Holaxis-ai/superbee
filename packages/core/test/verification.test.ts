@@ -134,6 +134,20 @@ test("appendVerificationEvent: an already-recorded event (same by, same instant)
   assert.equal((appendVerificationEvent(list, { by: "human:c", at: "2026-06-25T09:00:00Z" }).verified as unknown[]).length, 3);
 });
 
+test("OKF 0.3 verification appends scheme actors and deduplicates exact instants", () => {
+  const by = "team:produce-qa";
+  const nativeDate = new Date("2026-10-02T00:00:00Z");
+  const existing = { verified: { by, at: nativeDate, evidence: { ok: true } } };
+  const append = (at: string) => appendVerificationEvent(existing, { by, at, okfVersion: "0.3" });
+  assert.equal(append("2026-10-02"), existing);
+  assert.equal(append("2026-10-01T20:00:00-04:00"), existing);
+  const later = append("2026-10-02T00:00:00.000000001Z");
+  assert.deepEqual(later.verified, [existing.verified, { by, at: "2026-10-02T00:00:00.000000001Z" }]);
+  assert.equal(appendVerificationEvent(later, { by, at: "2026-10-01T20:00:00.000000001-04:00", okfVersion: "0.3" }), later);
+  assert.throws(() => append("2026-10-02T00:00Z"), InvalidInputError);
+  assert.throws(() => appendVerificationEvent({}, { by, at: "2026-10-02T00:00:00Z" }), InvalidInputError);
+});
+
 test("stored instants resolve through one grammar: hour-only offsets compare and rank like every other spelling", () => {
   // Date.parse alone cannot read `+02`; the strict grammar must be consulted first.
   assert.equal(storedInstant("2026-09-07T14:00:00+02"), Date.UTC(2026, 8, 7, 12));

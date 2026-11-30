@@ -1,16 +1,21 @@
 /**
- * The OKF v0.2 actor convention (SPEC 7). One grammar owns every identity-bearing field
+ * The OKF actor convention (SPEC 7). One grammar owns every identity-bearing field
  * (`generated.by`, `verified[].by`, the resolved mutation actor) so trust classification and
  * provenance validation cannot drift apart.
  */
 
-/** OKF v0.2 actor spellings: human/process identities or a producer/version pair. */
-export function isOkfActor(value: unknown): value is string {
+/** An actor in the selected edition's provenance convention. */
+export function isOkfActor(value: unknown, okfVersion?: string): value is string {
   if (typeof value !== "string" || value.trim() !== value || value.length === 0 || /\s/.test(value)) {
     return false;
   }
-  if (/^(?:human|process):[^\s:]+$/.test(value)) return true;
+  const schemeActor = okfVersion === "0.3" ? /^[a-z][a-z0-9+.-]*:\S+$/i : /^(?:human|process):[^\s:]+$/;
+  if (schemeActor.test(value)) return true;
   return /^[^\s/:]+\/[^\s/]+$/.test(value);
+}
+
+export function authoredOkfActorForms(okfVersion: string): string {
+  return okfVersion === "0.3" ? "<scheme>:<id> or <producer>/<version>" : "human:<id>, process:<id>, or <producer>/<version>";
 }
 
 /**
