@@ -27,6 +27,7 @@ import { normalizeDocumentBodyForStorage } from "./frontmatter.js";
 import { parseTimestamp } from "./freshness.js";
 import { meaningfulChangeTimeValue } from "./meaningful-change-time.js";
 import { persistMutationActor, SUPERBEE_UPDATED_BY_FIELD } from "./mutation-attribution.js";
+import { assertOkfMutationVersion } from "./okf-authoring.js";
 import {
   defaultTimestampAndValidateAgainstRegistry,
   kindValueGuidance,
@@ -459,11 +460,7 @@ export async function mutateDocument(opts: MutateDocumentOptions): Promise<Docum
   const persistActor = resolvePersistActor(opts);
   const seedClock = opts.seedGenerationClock ?? true;
   const okfVersion = await readBundleOkfVersion(opts.bundle) ?? "0.1";
-  if (okfVersion !== "0.1" && okfVersion !== "0.2") {
-    throw new InvalidInputError(
-      `Unsupported OKF mutation version '${okfVersion}'. This build can mutate 0.1 and 0.2 bundles.`,
-    );
-  }
+  assertOkfMutationVersion(okfVersion);
   const now = opts.now ?? (() => new Date().toISOString());
   const context: DocumentMutationContext = { okfVersion };
   if ((opts.input === undefined) === (opts.buildCandidate === undefined)) throw new InvalidInputError("Supply exactly one semantic input or buildCandidate.");
