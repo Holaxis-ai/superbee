@@ -5,7 +5,7 @@
 // the lock without waiting and treat a held lock as "busy". One helper, so the three agree on how.
 import { cliPushRoleLocks, openCliJournaledBackend } from "../filesystem-runtime.js";
 import { storeOpenFailure } from "./sync-rows.js";
-import { readBundleOkfVersion, type JournaledBackend, type StorageBackend } from "@superbee/core";
+import { readBundleOkfVersion, SUPPORTED_OKF_AUTHORING_VERSIONS, type OkfAuthoringVersion, type StorageBackend } from "@superbee/core";
 import type { FileJournaledBackend } from "@superbee/core/file-journaled-backend";
 
 import { checkoutLockName, checkoutStoreDir, type CheckoutBinding } from "./binding.js";
@@ -37,7 +37,7 @@ export async function withIdleCheckoutStore<T>(
  * The OKF edition a backend's root index declares (core's `readBundleOkfVersion`), or undefined
  * for an absent, malformed or unknown one: the checkout's store, or its folder.
  */
-export async function storeOkfVersion(store: StorageBackend): Promise<"0.1" | "0.2" | undefined> {
+export async function storeOkfVersion(store: StorageBackend): Promise<OkfAuthoringVersion | undefined> {
   const version = await readBundleOkfVersion({ root: "", backend: store }).catch(() => undefined);
-  return version === "0.1" || version === "0.2" ? version : undefined;
+  return SUPPORTED_OKF_AUTHORING_VERSIONS.find((edition) => edition === version);
 }

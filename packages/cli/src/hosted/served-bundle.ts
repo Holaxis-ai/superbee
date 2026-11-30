@@ -26,7 +26,7 @@
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { assertSafeConceptId, okfValuesEqual, pathFromConceptId, stringifyDoc, type Bundle, type Frontmatter, type OkfDocument, type StorageBackend, type WriteOptions } from "@superbee/core";
+import { assertSafeConceptId, okfValuesEqual, pathFromConceptId, stringifyDoc, type Bundle, type Frontmatter, type OkfDocument, type StorageBackend, type WriteOptions, type OkfAuthoringVersion } from "@superbee/core";
 
 import { maybeHostedAutoPull, type HostedAutoPullOptions } from "../autopull.js";
 import { resolveLocalBundleTarget } from "../bundle.js";
@@ -248,7 +248,7 @@ function checkoutGuard(binding: CheckoutBinding, home: string, folder: StorageBa
  * a file already retyped by hand is not caught then, and the scan still holds it (`type_change`), so
  * nothing wrong is ever sent.
  */
-async function storedDocument(binding: CheckoutBinding, home: string, folder: StorageBackend, id: string): Promise<{ frontmatter: Frontmatter | null; okfVersion: "0.1" | "0.2" | undefined }> {
+async function storedDocument(binding: CheckoutBinding, home: string, folder: StorageBackend, id: string): Promise<{ frontmatter: Frontmatter | null; okfVersion: OkfAuthoringVersion | undefined }> {
   const fromStore = await withIdleCheckoutStore(binding, home, async (store) => ({
     frontmatter: (await store.readWithJournal(id)).document?.doc.frontmatter ?? null,
     okfVersion: await storeOkfVersion(store),

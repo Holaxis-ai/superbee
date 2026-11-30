@@ -515,6 +515,44 @@ test("a stale tombstone is a conflict again, never last-writer-wins: a second de
   assert.equal((fresh.remote as { deleted_as?: string }).deleted_as, second);
 });
 
+test("an OKF 0.3 checkout journals edits and deletions with their observed edition and recovers a lost answer", async () => {
+  const host = new FakeHost();
+  host.putRoot('---\nokf_version: "0.3"\n---\n');
+  const id = "notes/sync-03";
+  host.put("notes/linker", { type: "Note" }, "See [the document][doc].\n\n[doc]: ./sync-03.md\n");
+  const h = await harness(host);
+  const file = path.join(h.folder, `${id}.md`);
+  await writeFile(file, "---\ntype: Note\n---\nSee [source](beta.md).\n");
+  assert.equal(rowFor(await runSync(h), id)?.state, "committed");
+  const base = hostDoc(h, id).version;
+
+  await writeFile(file, "---\ntype: Note\n---\nSee the [source][ref] for more.\n\n[ref]: ./beta.md\n");
+  host.writes.length = 0;
+  host.hook = (call) => call.route === "replace" ? { kind: "apply-then-drop" } : undefined;
+  assert.equal(rowFor(await runSync(h), id)?.state, "committed");
+  const [replacement, lookup] = host.writes;
+  assert.equal(replacement?.route, "replace");
+  assert.equal(replacement.body.expectedVersion, base);
+  assert.equal(replacement.expectedOkfVersion, "0.3");
+  assert.equal(lookup?.route, "outcome");
+  assert.equal(lookup.requestId, replacement.requestId);
+  assert.deepEqual(lookup.body, replacement.body);
+  assert.equal(lookup.expectedOkfVersion, null);
+  const edited = hostDoc(h, id).version;
+
+  host.hook = undefined;
+  host.writes.length = 0;
+  await unlink(file);
+  const receipt = await runSync(h);
+  assert.equal(rowFor(receipt, id)?.reason, "deleted");
+  assert.deepEqual((receipt.deletions as { still_linked_from?: string[] }[])[0]?.still_linked_from, ["notes/linker"]);
+  const [deletion] = writeRoutes(h);
+  assert.equal(deletion?.route, "delete");
+  assert.equal(deletion.expectedOkfVersion, "0.3");
+  assert.deepEqual(deletion.body, { bundleId: BUNDLE, documentId: id, expectedVersion: edited });
+  assert.equal(host.docs.has(id), false);
+});
+
 test("a deleted file syncs as a CAS-bound delete; the checkout's own later re-create acknowledges its tombstone", async () => {
   const h = await harness();
   const base = hostDoc(h, "notes/alpha").version;

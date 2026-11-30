@@ -45,7 +45,7 @@ for (const row of ["unconditional", "matching", "stale", "absent-with-token", "b
     const backend = new DeleteBackend();
     const id = "notes/remove";
     const unsupported = row === "unsupported-edition";
-    if (unsupported) await backend.writeReserved("", "index.md", "---\nokf_version: '0.3'\n---\n");
+    if (unsupported) await backend.writeReserved("", "index.md", "---\nokf_version: '9.9'\n---\n");
     const head = await backend.write(id, { id, frontmatter: { type: "Note" }, body: "preserve until removed" });
     await backend.write(id, { id, frontmatter: { type: "Note", title: "Newest" }, body: "latest" });
     const newest = (await backend.versions(id))[0]!.version;
@@ -60,7 +60,7 @@ for (const row of ["unconditional", "matching", "stale", "absent-with-token", "b
     });
     if (row === "stale") await assert.rejects(run, error => error === stale);
     else if (row === "backend-failure") await assert.rejects(run, (error: unknown) => error instanceof CliError && error.code === "RUNTIME" && /backend unavailable/.test(error.message));
-    else if (unsupported) await assert.rejects(run, { code: "USAGE", message: /Unsupported OKF mutation version '0.3'/ });
+    else if (unsupported) await assert.rejects(run, { code: "USAGE", message: /Unsupported OKF mutation version '9.9'/ });
     else assert.equal(await run(), row !== "absent-with-token");
     assert.equal(backend.editionReads, 1);
     assert.deepEqual(backend.calls, unsupported ? [] : [expectedVersion === undefined ? undefined : { expectedVersion }]);

@@ -4,6 +4,12 @@ Read this when you work in a folder made by `superbee checkout`, or when `superb
 conflict there. The hosted bundle is the authority. The folder is a working copy. `superbee sync`
 applies changes directly under the signed-in person's own access, and nobody has to approve them.
 
+For an OKF 0.3 bundle with Hosted authoring enabled, edit a document's Markdown in the checkout
+and run `superbee sync`. To delete it, remove the file and sync. The `doc delete` command requires
+`--expected-version` from a prior `doc read` for OKF 0.3. A replacement or deletion is checked against
+the document version last seen by the checkout. When the host has moved on, sync reports a conflict
+or restores the newer file. Update the CLI before syncing 0.3 edits and deletes from an older install.
+
 ## Finding a bundle to check out
 
 While the person is signed in, plain `superbee catalog list` also lists, under `hosted`, the

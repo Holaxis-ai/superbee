@@ -20,9 +20,19 @@ export function resolveOkfAuthoringVersion(requested?: string): OkfAuthoringVers
   return version;
 }
 
-export function assertOkfMutationVersion(version: string, mode?: OkfDocumentMutationMode): asserts version is OkfAuthoringVersion {
-  if (version === "0.3" && mode !== "create-only" && mode !== "patch") {
-    throw new InvalidInputError("Unsupported OKF mutation version '0.3' for this operation. Use a guarded create or patch.");
+export function assertOkfMutationVersion(
+  version: string,
+  mode?: OkfDocumentMutationMode | "delete",
+  expectedVersion?: string,
+): asserts version is OkfAuthoringVersion {
+  if (version === "0.3") {
+    if (mode === "replace-document" || mode === "delete") {
+      if (typeof expectedVersion !== "string" || expectedVersion.length === 0) {
+        throw new InvalidInputError("OKF 0.3 replacement and deletion require expectedVersion from an observed document.");
+      }
+    } else if (mode !== "create-only" && mode !== "patch") {
+      throw new InvalidInputError("Unsupported OKF mutation version '0.3' for this operation. Use a guarded create or patch.");
+    }
   }
   if (!canAuthor(version)) {
     throw new InvalidInputError(

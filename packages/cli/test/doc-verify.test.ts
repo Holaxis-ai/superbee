@@ -115,6 +115,12 @@ test("local OKF 0.3 CLI writes, repairs a link, and records a date verification 
   assert.deepEqual(persisted.frontmatter.retained, { key: "value" });
   assert.equal((persisted.frontmatter.generated as { import_context: string }).import_context, "fixture");
   assert.deepEqual(persisted.frontmatter.verified, [{ by: "human:reviewer", at: "2025-02-01" }]);
+
+  await expectCliError(run(["delete", id]), "USAGE", /require expectedVersion/);
+  await expectCliError(run(["delete", id, "--expected-version", String(format.version)]), "STALE_HEAD");
+  const deleted = await run(["delete", id, "--expected-version", String(historical.version)]);
+  assert.equal(deleted.deleted, true);
+  await assert.rejects(() => readDoc(bundle, id), { code: "ENOENT" });
 });
 
 test("doc verify: appends one {by, at} event for the actor, reports human-reviewed, and leaves body + generated untouched", async () => {

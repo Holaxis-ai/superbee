@@ -177,13 +177,15 @@ test("OKF 0.3 guarded mutation uses the root edition, protects reference links, 
   await assert.rejects(() => writeDocVersionedForEdition(backend, { ...patched.doc, body: "Blind replacement" },
     "0.2", { expectedVersion: patched.version }), /Unsupported OKF mutation version '0.3'/);
   await assert.rejects(() => mutateDocument({
-    ...opts, mode: "replace-document", expectedVersion: patched.version,
+    ...opts, mode: "replace-document",
     buildCandidate: () => ({ frontmatter: { type: "Note" }, body: "Replacement" }),
-  }), /Unsupported OKF mutation version '0.3'/);
-  const substantive = await mutateDocument({
-    ...opts, mode: "patch", expectedVersion: patched.version, now: () => "2026-07-17",
-    input: { kind: "assign", assignments: { title: "New conclusion" } },
-  });
+  }), /require expectedVersion/);
+  const replacement = {
+    ...opts, mode: "replace-document" as const, now: () => "2026-07-17",
+    buildCandidate: () => ({ frontmatter: { type: "Note", title: "New conclusion", extension: { keep: 1 } }, body: formatting }),
+  };
+  await assert.rejects(() => mutateDocument({ ...replacement, expectedVersion: reviewed.version }), VersionConflict);
+  const substantive = await mutateDocument({ ...replacement, expectedVersion: patched.version });
   const persisted = await backend.read(opts.id);
   assert.equal(persisted.version, substantive.version);
   assert.equal(persisted.doc.body, formatting);
