@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MemoryBackend } from "@superbee/core/memory-backend";
+import { MalformedDocumentError, type StorageBackend } from "@superbee/core/storage";
 import { SearchLimitError, searchDocuments, searchSourceFromBackend, type SearchSource } from "@superbee/core/search";
 import { documentsSearch, runOperation, type OperationContext } from "../dist/index.js";
 
@@ -128,6 +129,34 @@ test("a page too large for the bound ends early with a cursor at the cut", async
   assert.ok(data.hits.length < 50);
   assert.equal(typeof data.nextCursor, "string");
   assert.ok(new TextEncoder().encode(JSON.stringify(answer)).byteLength <= 64 * 1024);
+});
+
+test("an unparsable document is left out of search; the readable hit still answers", async () => {
+  const store = new MemoryBackend();
+  for (const id of ["notes/good", "notes/broken"])
+    await store.write(id, { id, frontmatter: { title: id }, body: "Bees everywhere.\n" });
+  // The broken file's stored bytes do not parse, on every read path.
+  const fail = () => new MalformedDocumentError("notes/broken", new Error("bad frontmatter"));
+  const folder = new Proxy(store, {
+    get(target, property) {
+      if (property === "read")
+        return async (id: string) => (id === "notes/broken" ? Promise.reject(fail()) : target.read(id));
+      if (property === "readMany")
+        return async (ids: string[]) => (ids.includes("notes/broken") ? Promise.reject(fail()) : target.readMany(ids));
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as StorageBackend;
+  const search = await searchSourceFromBackend(folder);
+  // Core's own result names the unreadable document; the operation's answer does not carry it.
+  const core = await searchDocuments(search, { query: "bees", match: "auto", limit: 10 });
+  assert.deepEqual(core.skipped?.map(({ id }) => id), ["notes/broken"]);
+  const answer = await runOperation(documentsSearch, { query: "bees" }, { search }, context());
+  assert.equal(answer.ok, true);
+  const data = (answer as { data: { hits: Array<{ id: string }>; corpus: { skipped: number } } }).data;
+  assert.deepEqual(data.hits.map(({ id }) => id), ["notes/good"]);
+  assert.equal(Object.hasOwn(data, "skipped"), false);
+  assert.equal(data.corpus.skipped, 1);
 });
 
 test("a cancelled request answers cancelled", async () => {

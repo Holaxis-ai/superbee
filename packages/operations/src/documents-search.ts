@@ -45,9 +45,10 @@ export const documentsSearch = defineOperation(
         stop,
         { maxResultBytes: RESULT_BYTES },
       );
-      // Core's result is the answer as it is. A key the contract does not name (a source's
-      // unreadable documents) fails the seal: the answer's schema decides, not this cast.
-      return result as unknown as z.output<typeof documentsSearchContract.data>;
+      // Unreadable documents are left out of search; query is what names them. Any other key the
+      // contract does not name still fails the seal.
+      const { skipped: _skipped, ...answer } = result;
+      return answer as unknown as z.output<typeof documentsSearchContract.data>;
     } catch (error) {
       if (error instanceof SearchLimitError) throw new OperationRefusal("result_too_large", SEARCH_TOO_LARGE);
       if (error instanceof SearchInputError) throw new OperationRefusal("invalid_input");
