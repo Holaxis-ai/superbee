@@ -16,7 +16,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getDoc, listAllHeadsReport, ApiError } from "../api/client.js";
-import { fetchDocumentOpenCommand, fetchEdges, fetchKinds } from "../api/pages.js";
+import { fetchDocumentOpenCommand, fetchEdges, fetchKindContext } from "../api/pages.js";
 import { subscribeToChanges, subscribeToResync } from "../pages/pageEvents.js";
 import { navigate } from "../routing.js";
 import { formatWhen } from "./format.js";
@@ -83,7 +83,7 @@ export function DocPage({ docId }: { docId: string }) {
     retry: false,
     refetchInterval: false,
   });
-  const kindsQuery = useQuery({ queryKey: ["kinds"], queryFn: fetchKinds, refetchInterval: false });
+  const kindsQuery = useQuery({ queryKey: ["kinds"], queryFn: fetchKindContext, refetchInterval: false });
   const backlinksQuery = useQuery({
     queryKey: ["doc-backlinks", docId],
     queryFn: () => fetchEdges({ to: docId }),
@@ -173,13 +173,12 @@ export function DocPage({ docId }: { docId: string }) {
   const title = stringField(fm.title) ?? doc.id;
   const actor = mutationActorFromFrontmatter(fm);
   const when = formatWhen(stringField(meaningfulChangeTimeValue(fm)));
-  // OKF v0.2 trust tier (SPEC 5.3), derived by the one core rule from `verified` — a bare mapping
-  // reads as one event. Always shown: "unverified" is itself the signal a reader needs.
-  const trust = trustTier(fm);
+  const edition = kindsQuery.data?.okfVersion;
+  const trust = edition === undefined ? undefined : trustTier(fm, edition);
   // Chips show the KIND-DECLARED fields present on this doc (required first, then optional) —
   // mechanism in the shell, meaning from the bundle's own conventions. An ungoverned doc shows
   // no chips (its identity fields are already on the card).
-  const declared = kindsQuery.data?.find((k) => k.governs === kind);
+  const declared = kindsQuery.data?.kinds.find((k) => k.governs === kind);
   const chips: Array<[string, string]> = [];
   for (const key of declared ? [...declared.fields.required, ...declared.fields.optional] : []) {
     if (STANDARD_FIELDS.has(key)) continue;
@@ -236,9 +235,11 @@ export function DocPage({ docId }: { docId: string }) {
                 {key}: {value}
               </span>
             ))}
-            <span className={`doc-chip doc-trust doc-trust-${trust}`} title="OKF trust tier derived from verified events">
-              trust: {trust}
-            </span>
+            {trust !== undefined && (
+              <span className={`doc-chip doc-trust doc-trust-${trust}`} title="OKF trust tier derived from verified events">
+                trust: {trust}
+              </span>
+            )}
             {actor && <span>{actor}</span>}
             {when && <span className="doc-when">{when}</span>}
           </p>

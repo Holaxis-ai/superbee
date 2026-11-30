@@ -9,7 +9,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { DocumentBrowser, GROUP_CAP } from "./DocumentBrowser.js";
 import { listAllHeadsReport } from "../api/client.js";
-import { fetchKinds } from "../api/pages.js";
+import { fetchKindContext } from "../api/pages.js";
 import { navigate } from "../routing.js";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -18,7 +18,7 @@ vi.mock("../api/client.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../api/client.js")>();
   return { ...original, listAllHeadsReport: vi.fn(async () => ({ heads: [], skipped: [] })) };
 });
-vi.mock("../api/pages.js", () => ({ fetchKinds: vi.fn(async () => []), invalidateKinds: vi.fn() }));
+vi.mock("../api/pages.js", () => ({ fetchKindContext: vi.fn(async () => ({ kinds: [] })), invalidateKinds: vi.fn() }));
 vi.mock("../pages/pageEvents.js", () => ({
   subscribeToChanges: vi.fn(() => () => {}),
   subscribeToResync: vi.fn(() => () => {}),
@@ -45,8 +45,8 @@ describe("DocumentBrowser", () => {
   beforeEach(() => {
     vi.mocked(listAllHeadsReport).mockReset();
     vi.mocked(listAllHeadsReport).mockResolvedValue({ heads: HEADS, skipped: [] } as never);
-    vi.mocked(fetchKinds).mockReset();
-    vi.mocked(fetchKinds).mockResolvedValue(KINDS as never);
+    vi.mocked(fetchKindContext).mockReset();
+    vi.mocked(fetchKindContext).mockResolvedValue({ kinds: KINDS } as never);
     vi.mocked(navigate).mockReset();
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -146,7 +146,7 @@ describe("DocumentBrowser", () => {
   it("waits for the kinds registry before rendering groups — collapse state must be known first (F1)", async () => {
     // Heads resolve but kinds is still pending: rendering groups now would open a browse_collapsed
     // kind (empty collapsed set). The browser must show loading until kinds lands.
-    vi.mocked(fetchKinds).mockReturnValue(new Promise(() => {}) as never); // never resolves
+    vi.mocked(fetchKindContext).mockReturnValue(new Promise(() => {}) as never); // never resolves
     await render();
     expect(container.querySelector(".browse-groups")).toBeNull();
     expect(container.textContent).toContain("Loading documents");

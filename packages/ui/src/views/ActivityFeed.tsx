@@ -135,7 +135,7 @@ export function ActivityFeed() {
   }, [queryClient]);
 
   const rows = feedQuery.data
-    ? feedRows(feedQuery.data.heads, feedQuery.data.okfVersion, feedQuery.data.kinds)
+    ? feedRows(feedQuery.data.heads, feedQuery.data.okfVersion ?? "0.1", feedQuery.data.kinds)
     : [];
   const fresh = freshIds(rows, previousRef.current);
 

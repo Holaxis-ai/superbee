@@ -73,7 +73,7 @@ vi.mock("../api/pages.js", () => ({
   commitTrustedAction: vi.fn(),
   cancelTrustedAction: vi.fn(async () => ({ status: "cancelled", action: "document.set-field" })),
   fetchConfig: vi.fn(async () => ({ root: "/tmp/b", name: "b", mode: "dir" })),
-  fetchKinds: vi.fn(async () => []),
+  fetchKindContext: vi.fn(async () => ({ kinds: [] })),
   fetchEdges: vi.fn(async () => []),
   invalidateKinds: vi.fn(),
   resolvePageTarget: vi.fn(async () => true),

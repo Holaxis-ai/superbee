@@ -122,8 +122,8 @@ export async function resolvePageTarget(pageId: string): Promise<boolean> {
  */
 export interface KindContext {
   kinds: KindConvention[];
-  /** Internal storage edition used to project stable product-level field names. */
-  okfVersion: string;
+  /** Internal storage edition, when the bundle metadata could be read. */
+  okfVersion?: string;
 }
 
 let kindsCache: Promise<KindContext> | null = null;
@@ -134,17 +134,13 @@ export function fetchKindContext(): Promise<KindContext> {
       const body = await readShellJson<{ kinds?: KindConvention[]; okfVersion?: string }>("/__ui/kinds");
       return {
         kinds: Array.isArray(body.kinds) ? body.kinds : [],
-        okfVersion: typeof body.okfVersion === "string" ? body.okfVersion : "0.1",
+        ...(typeof body.okfVersion === "string" ? { okfVersion: body.okfVersion } : {}),
       };
     } catch {
-      return { kinds: [], okfVersion: "0.1" };
+      return { kinds: [] };
     }
   })();
   return kindsCache;
-}
-
-export function fetchKinds(): Promise<KindConvention[]> {
-  return fetchKindContext().then(({ kinds }) => kinds);
 }
 
 /** Drop the cached kind registry when a `conventions/` doc moved (`ids` = changed+removed doc ids from a change event), or unconditionally when `ids` is omitted (the SSE-resync case: anything may have changed during the gap). */
@@ -157,7 +153,7 @@ export function invalidateKinds(ids?: string[]): void {
  * server-proxied), for the bridge's `edges` request. `from`/`to` each accept an id, a
  * trailing-slash prefix, or an array-union of either — sent as repeated query params (the
  * server's `EdgeFilter` union, mirroring `link list --from/--to`); `text` is exact-match. Unlike
- * `fetchKinds` (an auxiliary display filter, best-effort), this is primary data like `query`/`read`
+ * `fetchKindContext` (an auxiliary display filter, best-effort), this is primary data like `query`/`read`
  * — a non-2xx throws the SAME typed {@link ApiError} they do, so a dead session (403) reaches the
  * bridge's error reply / the interceptor instead of masquerading as "zero edges".
  */
