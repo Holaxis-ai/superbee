@@ -252,6 +252,7 @@ test("invalid root metadata and malformed nested YAML are refused unless explici
   const invalidRoots = [
     stringifyWithData({ okf_version: 7 }, byDir(plan, "")),
     "---\nbroken: [\n---\n",
+    "---\n- stray entry\n---\n" + byDir(plan, ""),
   ];
 
   for (const rootContent of invalidRoots) {
@@ -263,6 +264,15 @@ test("invalid root metadata and malformed nested YAML are refused unless explici
     assert.equal(refused.ready, false);
     assert.equal(refused.refused.find((target) => target.dir === "")?.reason, "malformed-root");
     assert.equal(backend.writes.length, 0);
+
+    const repaired = await prepareIndexProjection(bundle, plan, { force: true });
+    assert.equal(repaired.ready, true);
+    assert.equal(repaired.targets[0]?.disposition, "adopted");
+    await applyIndexProjection(bundle, repaired);
+    assert.equal(
+      (await backend.readReserved("", "index.md"))?.content,
+      stringifyWithData({ okf_version: "0.1" }, byDir(plan, "")),
+    );
   }
 
   const backend = new RecordingMemoryBackend();

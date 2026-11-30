@@ -13,6 +13,7 @@ import { InvalidInputError } from "./errors.js";
 import { parseMarkdown, stringifyWithData } from "./frontmatter.js";
 import { GENERATED_INDEX_MARKER } from "./index-marker.js";
 import { assertSafeConceptId, toPosix } from "./paths.js";
+import { parseReservedMarkdown } from "./portable-frontmatter.js";
 import type { Bundle, HeadResult, Version } from "./types.js";
 
 export { GENERATED_INDEX_MARKER } from "./index-marker.js";
@@ -217,7 +218,7 @@ function markerOwnership(body: string): Pick<Ownership, "owned" | "reason"> {
 function inspectExisting(dir: string, content: string): Ownership {
   if (dir === "") {
     try {
-      const { frontmatter, body } = parseMarkdown(content, "index.md");
+      const { frontmatter, body } = parseReservedMarkdown(content, "index.md");
       if (Object.hasOwn(frontmatter, "okf_version") && typeof frontmatter.okf_version !== "string") {
         return { owned: false, reason: "malformed-root" };
       }
