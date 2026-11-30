@@ -422,9 +422,10 @@ export { SUPPORTED_OKF_AUTHORING_VERSIONS, DEFAULT_OKF_AUTHORING_VERSION, resolv
   const result = Operations.prepareDocumentFieldAction({ id: "notes/a", frontmatter: { type: "Note", title: "Before" }, body: "Body" },
     { action: "set", field: "title", value: "After" }, { registry, okfVersion: "0.2" });
   let refused = false;
-  try { Operations.resolveOkfAuthoringVersion("0.3"); } catch (error) { refused = error.name === "InvalidInputError"; }
+  try { Operations.resolveOkfAuthoringVersion("0.4"); } catch (error) { refused = error.name === "InvalidInputError"; }
   return refused && result.candidate.frontmatter.title === "After" && registry.kinds.size === 0 &&
-    Operations.resolveOkfAuthoringVersion() === "0.2" && Operations.isOkfActor("openai/codex") &&
+    Operations.resolveOkfAuthoringVersion() === "0.2" && Operations.resolveOkfAuthoringVersion("0.3") === "0.3" &&
+    Operations.isOkfActor("openai/codex") &&
     Operations.OkfActorError.prototype instanceof Error && Operations.FieldActionError.prototype instanceof Error;
 })()`, { TextEncoder, TextDecoder, structuredClone }, { timeout: 5000 }), true);
     await run(process.execPath, ["--input-type=module", "-e", `
