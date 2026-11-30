@@ -156,19 +156,17 @@ export class BodyReplaceError extends InvalidInputError {
 export interface BodyReplacePosture {
   acceptTruncatedBody?: boolean;
   replaceLinks?: boolean;
-  /** Require each outbound link's target and text to survive a guarded edit. */
-  preserveLinkText?: boolean;
 }
 
 /** Capture explicit per-write intent; truthy values and unknown flags never grant an override. */
 export function captureBodyReplacePosture(value: unknown): BodyReplacePosture | undefined {
   if (value === undefined) return;
   if (value === null || typeof value !== "object" || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) {
-    throw new InvalidInputError("bodyReplace must be an object with boolean acceptTruncatedBody, replaceLinks, or preserveLinkText fields.");
+    throw new InvalidInputError("bodyReplace must be an object with boolean acceptTruncatedBody and/or replaceLinks fields.");
   }
   const captured: BodyReplacePosture = {};
   for (const key of Reflect.ownKeys(value)) {
-    if (key !== "acceptTruncatedBody" && key !== "replaceLinks" && key !== "preserveLinkText") throw new InvalidInputError("Unknown bodyReplace field.");
+    if (key !== "acceptTruncatedBody" && key !== "replaceLinks") throw new InvalidInputError("Unknown bodyReplace field.");
     const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
     if (!("value" in descriptor) || typeof descriptor.value !== "boolean") throw new InvalidInputError(`bodyReplace.${key} must be a boolean.`);
     captured[key] = descriptor.value;
@@ -289,13 +287,13 @@ export function guardDroppedLinks(
   const dropped = droppedLinks(bundle, existing, nextBody, okfVersion, markdown, comparison);
   if (dropped.length) throw new BodyReplaceError(existing.id, { reason: "dropped_links", dropped_links: dropped });
 }
-export function guardBodyReplace(bundle: Bundle, existing: OkfDocument, nextBody: string, posture?: BodyReplacePosture, okfVersion?: string, markdown?: MarkdownRevision): void {
+export function guardBodyReplace(
+  bundle: Bundle, existing: OkfDocument, nextBody: string, posture?: BodyReplacePosture,
+  okfVersion?: string, markdown?: MarkdownRevision, comparison?: LinkComparison,
+): void {
   if (isSameStoredBody(nextBody, existing.body)) return;
   guardTruncatedBodyPreview(existing, nextBody, Boolean(posture?.acceptTruncatedBody));
-  guardDroppedLinks(
-    bundle, existing, nextBody, Boolean(posture?.replaceLinks), okfVersion, markdown,
-    posture?.preserveLinkText === true ? "exact-edge" : "target",
-  );
+  guardDroppedLinks(bundle, existing, nextBody, Boolean(posture?.replaceLinks), okfVersion, markdown, comparison);
 }
 
 /** A scalar patch cannot replace a declared list, even when the stored field is absent. */

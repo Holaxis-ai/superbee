@@ -119,6 +119,8 @@ export interface MutateDocumentOptions {
   input?: DocumentMutationInput | ((existing: OkfDocument, context: DocumentMutationContext) => DocumentMutationInput | Promise<DocumentMutationInput>);
   /** Explicit acceptance of preview bodies or outbound link removal on a whole-body replacement. */
   bodyReplace?: BodyReplacePosture;
+  /** Authoring policy for consumers that preserve every link's text as well as its target. */
+  preserveLinkText?: boolean;
   /** Adapter invariants observe every fresh candidate, regardless of input route. */
   assertCandidate?: (existing: OkfDocument | undefined, candidate: DocumentMutationCandidate, context: DocumentMutationContext) => void | Promise<void>;
   /** Patch only: require an existing target or allow an expect-absent create. */
@@ -561,7 +563,10 @@ export async function mutateDocument(opts: MutateDocumentOptions): Promise<Docum
     const candidate = await build(existing, decisionNow);
     const markdown = okfVersion === "0.3" && existing && existing.body !== candidate.body
       ? { before: markdownSource(existing.body), after: markdownSource(candidate.body) } : undefined;
-    if (existing) guardBodyReplace(opts.bundle, existing, candidate.body, opts.bodyReplace, okfVersion, markdown);
+    if (existing) guardBodyReplace(
+      opts.bundle, existing, candidate.body, opts.bodyReplace, okfVersion, markdown,
+      opts.preserveLinkText === true ? "exact-edge" : "target",
+    );
     await opts.assertCandidate?.(existing === undefined ? undefined : structuredClone(existing), structuredClone(candidate), context);
     return prepareCandidate(existing, candidate, {
       mode: opts.mode, id: opts.id, registry: opts.registry, strict: opts.strict, okfVersion, now: decisionNow,
