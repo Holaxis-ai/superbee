@@ -86,7 +86,7 @@ test("bundle health: every section fires on an in-memory v0.2 bundle", async () 
     "conventions/menu-item": convention("Menu Item", { links: { pours: "beers:Beer" } }),
     "conventions/page": convention("Page"),
     "widgets/missing-title": { frontmatter: { type: "Widget", priority: "low", generated: { at: "2026-10-17T11:30:00Z" } }, body: "# Notes\n" },
-    "widgets/no-section": { frontmatter: { type: "Widget", title: "N", priority: "high", generated: { at: "2026-10-17T11:30:00Z" } }, body: "" },
+    "widgets/no-section": { frontmatter: { type: "Widget", title: "N", priority: "high", stale_after: "2026-12-01", generated: { at: "2026-10-17T11:30:00Z" } }, body: "" },
     "widgets/stale": { frontmatter: { type: "Widget", title: "S", priority: "low", generated: { at: "2026-10-17T09:00:00Z" } }, body: "# Notes\n[t](missing-title.md)\n" },
     "widgets/no-ts": { frontmatter: { type: "Widget", title: "T", priority: "low" }, body: "# Notes\n" },
     "notes/expired": { frontmatter: { type: "Note", stale_after: "2026-01-01T00:00:00Z" }, body: "[t](target.md)" },
@@ -143,8 +143,14 @@ test("bundle health: every section fires on an in-memory v0.2 bundle", async () 
     { id: "widgets/stale", age_ms: 3 * 3_600_000, horizon_ms: 3_600_000 },
   ]);
   assert.deepEqual(report.noTimestamp, [{ id: "widgets/no-ts", type: "Widget" }]);
-  assert.deepEqual(report.invalidStaleAfter, [{ id: "notes/date-only", type: "Note", value: "2026-12-01" }]);
-  assert.deepEqual(report.invalidTimestamps, [{ id: "notes/date-only", type: "Note", field: "stale_after", value: "2026-12-01" }]);
+  assert.deepEqual(report.invalidStaleAfter, [
+    { id: "notes/date-only", type: "Note", value: "2026-12-01" },
+    { id: "widgets/no-section", type: "Widget", value: "2026-12-01" },
+  ]);
+  assert.deepEqual(report.invalidTimestamps, [
+    { id: "notes/date-only", type: "Note", field: "stale_after", value: "2026-12-01" },
+    { id: "widgets/no-section", type: "Widget", field: "stale_after", value: "2026-12-01" },
+  ]);
   assert.deepEqual(report.invalidLegacyTimestamps, [{ id: "notes/bad-legacy", type: "Note", field: "timestamp", value: "2026-09-08" }]);
   assert.equal(report.trust?.["human-reviewed"], 1);
   assert.deepEqual(report.views, {

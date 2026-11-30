@@ -4,7 +4,7 @@
  * OKF v0.2's `stale_after` supplies an absolute instant; v0.1 `timestamp` and v0.2
  * `generated.at` supply the instant of the last meaningful change. The remaining
  * staleness rules are consumer judgments layered on top:
- *   - `empty` — no usable meaningful-change time is present.
+ *   - `empty` — the meaningful-change time is unavailable or an explicit deadline is invalid.
  *   - `stale` — a declared dependency was written more recently than this concept,
  *               OR the concept's age exceeds `maxAgeMs`.
  *   - `fresh` — otherwise.
@@ -20,6 +20,20 @@ import { parseIsoInstant } from "./verification.js";
 /** A deadline must name an explicit instant; rounding up avoids expiring sub-ms instants early. */
 export function staleAfterInstant(value: unknown): number | null {
   return typeof value === "string" ? parseIsoInstant(value, "ceil") : null;
+}
+
+type Deadline =
+  | { state: "absent" }
+  | { state: "invalid"; value: unknown }
+  | { state: "valid"; value: string; instant: number };
+
+/** The report and verdict share one interpretation of the stored deadline. */
+export function readStaleAfter(frontmatter: OkfDocument["frontmatter"], okfVersion?: string): Deadline {
+  if (okfVersion !== "0.2" || !Object.hasOwn(frontmatter, "stale_after")) return { state: "absent" };
+  const value = frontmatter.stale_after;
+  const instant = staleAfterInstant(value);
+  if (typeof value !== "string" || instant === null) return { state: "invalid", value };
+  return { state: "valid", value, instant };
 }
 
 /** Parse a clock to epoch milliseconds. v0.2 requires an explicit ISO instant; legacy mode is permissive. */
@@ -56,24 +70,27 @@ export function invalidLegacyTimestamp(
  *                the ISO timestamps of upstream `dependsOn` artifacts.
  */
 export function freshness(doc: OkfDocument, options: FreshnessOptions = {}): FreshnessResult {
+  return freshnessAgainstDeadline(doc, options, readStaleAfter(doc.frontmatter, options.okfVersion));
+}
+
+export function freshnessAgainstDeadline(doc: OkfDocument, options: FreshnessOptions, deadline: Deadline): FreshnessResult {
   const parseClock = (value: unknown) => parseTimestamp(value, options.okfVersion);
   const tsMs = parseClock(meaningfulChangeTimeValue(doc.frontmatter));
-  const now = options.now ?? new Date();
-  const ageMs = tsMs === null ? undefined : now.getTime() - tsMs;
-  const staleAfter = options.okfVersion === "0.2"
-    ? staleAfterInstant(doc.frontmatter.stale_after)
-    : null;
-  if (staleAfter !== null && now.getTime() >= staleAfter) {
+  const now = (options.now ?? new Date()).getTime();
+  if (deadline.state === "valid" && now >= deadline.instant) {
     return {
       verdict: "stale",
-      ...(ageMs === undefined ? {} : { ageMs }),
-      reason: `now is on or after stale_after ${doc.frontmatter.stale_after}`,
+      ...(tsMs === null ? {} : { ageMs: now - tsMs }),
+      reason: `now is on or after stale_after ${deadline.value}`,
     };
   }
+  const invalidDeadline = deadline.state === "invalid";
+  const invalidReason = "invalid stale_after (expected an ISO instant with a time zone)";
   if (tsMs === null) {
-    return { verdict: "empty", reason: "no usable meaningful-change time (`generated.at` or `timestamp`)" };
+    return { verdict: "empty", reason: invalidDeadline ? invalidReason : "no usable meaningful-change time (`generated.at` or `timestamp`)" };
   }
-  const meaningfulAgeMs = now.getTime() - tsMs;
+
+  const ageMs = now - tsMs;
 
   // Dependency-based staleness wins: any dependency newer than this concept.
   if (options.dependsOn && options.dependsOn.length > 0) {
@@ -82,20 +99,21 @@ export function freshness(doc: OkfDocument, options: FreshnessOptions = {}): Fre
       if (depMs !== null && depMs > tsMs) {
         return {
           verdict: "stale",
-          ageMs: meaningfulAgeMs,
+          ageMs,
           reason: `a dependency (${dep}) is newer than this concept`,
         };
       }
     }
   }
 
-  if (typeof options.maxAgeMs === "number" && meaningfulAgeMs > options.maxAgeMs) {
+  if (typeof options.maxAgeMs === "number" && ageMs > options.maxAgeMs) {
     return {
       verdict: "stale",
-      ageMs: meaningfulAgeMs,
-      reason: `age ${meaningfulAgeMs}ms exceeds max ${options.maxAgeMs}ms`,
+      ageMs,
+      reason: `age ${ageMs}ms exceeds max ${options.maxAgeMs}ms`,
     };
   }
 
-  return { verdict: "fresh", ageMs: meaningfulAgeMs };
+  if (invalidDeadline) return { verdict: "empty", ageMs, reason: invalidReason };
+  return { verdict: "fresh", ageMs };
 }
