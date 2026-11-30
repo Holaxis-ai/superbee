@@ -27,7 +27,9 @@ import { parseLeafOrUsage } from "../args.js";
 import { CLI_LEAVES } from "../command-spec.js";
 import { render, resolveMode } from "../output.js";
 import { cliInvocation, exactCliInvocation } from "../invocation.js";
-import { applyRecipeEvolution, installRecipe, planRecipeEvolution, planRecipeDeclarationRetirement, planRecipeDeclarationRetirementApply, applyRecipeDeclarationRetirement, RecipeRetirementApplyError } from "@superbee/core/recipe-lifecycle";
+import { installRecipe, planRecipeDeclarationRetirement, planRecipeDeclarationRetirementApply, applyRecipeDeclarationRetirement, RecipeRetirementApplyError } from "@superbee/core/recipe-lifecycle";
+import { backendFor } from "@superbee/core/bundle-ops";
+import { applyRecipeEvolutionPlan, previewRecipeEvolution } from "../recipe-evolution-operations.js";
 import { resolveRecipe, type LoadedRecipe, type RecipeError } from "../recipe-source.js";
 import { resolveIndexRecipe, resolveCookbook, type VerifiedIndexRecipe } from "@superbee/core/recipe-sources";
 import { acquireRecipeIndex, type FetchLike, type RecipeIndexLimits } from "../recipe-source-index.js";
@@ -269,22 +271,12 @@ async function recipeEvolve(argv: string[], stdout: (s: string) => void): Promis
     // Before apply: the evolution's own error wrapping would present a write-policy refusal as
     // CONFLICT; the actor rule is a usage error with a corrected spelling, decided up front.
     await assertActorAcceptedByBundle(bundle, values.actor?.trim());
-    let result: Awaited<ReturnType<typeof applyRecipeEvolution>>;
-    try {
-      result = await applyRecipeEvolution(bundle, loaded.recipe, values.apply.trim(), { actor: values.actor?.trim() });
-    } catch (error) {
-      throw classifyBundleError(error);
-    }
+    const result = await applyRecipeEvolutionPlan(backendFor(bundle), ref, loaded.recipe, values.apply.trim(), values.actor?.trim());
     stdout(render({ ...result, ...(result.orphaned_definitions ? { orphaned_help: ORPHANED_HELP } : {}), help: [planCommand, `${cliInvocation()} kinds`] }, resolveMode(values)));
     return;
   }
 
-  let plan: Awaited<ReturnType<typeof planRecipeEvolution>>;
-  try {
-    plan = await planRecipeEvolution(bundle, loaded.recipe);
-  } catch (error) {
-    throw classifyBundleError(error);
-  }
+  const plan = await previewRecipeEvolution(backendFor(bundle), ref, loaded.recipe);
   const receipt: Record<string, unknown> = {
     ...plan,
     blockers: plan.blockers.slice(0, 20),

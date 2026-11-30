@@ -59,7 +59,13 @@ export const workspaceAliases = {
       "@superbee/core/site-capabilities": r("../core/src/site-capabilities.ts"),
       "@superbee/core/source-profiles": r("../core/src/source-profiles/index.ts"),
       "@superbee/core/search": r("../core/src/search/index.ts"),
+      // The core subpaths only `@superbee/operations` reaches, so the bundle keeps one copy of core.
+      "@superbee/core/code-unit-order": r("../core/src/code-unit-order.ts"),
+      "@superbee/core/domain-model": r("../core/src/domain-model.ts"),
+      "@superbee/core/kinds-load": r("../core/src/kinds-load.ts"),
+      "@superbee/core/system-documents": r("../core/src/system-documents.ts"),
       "@superbee/core": r("../core/src/index.ts"),
+      "@superbee/operations": r("../operations/src/index.ts"),
       "@superbee/workspace-access": r("../workspace-access/src/index.ts"),
       "@superbee/browser-local": r("../browser-local/src/index.ts"),
       // The git tier lives in its own workspace package (board-git A1); alias to source so the

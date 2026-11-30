@@ -73,7 +73,8 @@ export function parseInput<C extends AnyContract, S extends z.ZodType = C["input
   }
 }
 
-/** Step 2. Runs the operation on its bare input. Throws; map what it throws with `refusalFor`. */
+/** Step 2. Runs the operation on its bare input. Throws; map what it throws with `refusalFor`. A
+ * door seals the data of an operation that writes with `saved` (see `seal`). */
 export async function runParsed<Input extends z.ZodObject, Data extends z.ZodObject, Ports extends object>(
   operation: Operation<string, Input, Data, Ports, string>,
   ports: Ports,
@@ -81,7 +82,8 @@ export async function runParsed<Input extends z.ZodObject, Data extends z.ZodObj
   context: OperationContext,
 ): Promise<z.output<Data>> {
   const data = await operation.run(ports, input, context);
-  checkActive(context);
+  // An operation that writes has saved by now; stopping here would answer as if it had not.
+  if (!operation.write) checkActive(context);
   return data;
 }
 
@@ -128,7 +130,8 @@ export function seal<Data>(
  * `OperationRefusal` with one of the operation's codes; Core's errors the operation lists; then
  * the door's own mapping (`refuse`, for its admission, its ports and its stores); otherwise
  * `internal_error`. After a write has saved, a door passes `saved` instead of letting the failure
- * read as nothing saved.
+ * read as nothing saved. An operation that writes has its own refusal answered before the
+ * request's state, because that refusal says what was saved.
  */
 export function refusalFor(
   operation: AnyContract,
@@ -138,15 +141,18 @@ export function refusalFor(
 ): RefusalAnswer {
   const listed = (code: string | undefined) => code !== undefined && operation.refusals.includes(code);
   const state = requestState(context) ?? (error instanceof OperationStopped ? error.code : undefined);
+  const own = error instanceof OperationRefusal && listed(error.code) ? error : undefined;
+  const ownRefusal = (refused: OperationRefusal) =>
+    refusal(operation, refused.code, {
+      ...(refused.answerMessage === undefined ? {} : { message: refused.answerMessage }),
+      ...(refused.details === undefined ? {} : { details: refused.details }),
+    });
   if (door.saved) return refusal(operation, door.saved);
+  // A write's own refusal says what it saved, which a stopped request must not hide.
+  if (own && operation.write) return ownRefusal(own);
   if (state) return refusal(operation, state);
   if (error instanceof ResultTooLargeError) return refusal(operation, "result_too_large");
-  if (error instanceof OperationRefusal && listed(error.code)) {
-    return refusal(operation, error.code, {
-      ...(error.answerMessage === undefined ? {} : { message: error.answerMessage }),
-      ...(error.details === undefined ? {} : { details: error.details }),
-    });
-  }
+  if (own) return ownRefusal(own);
   const engine = engineRefusal(error);
   if (listed(engine)) return refusal(operation, engine!);
   return door.refuse?.(error) ?? refusal(operation, "internal_error");
@@ -165,7 +171,8 @@ export async function runOperation<Input extends z.ZodObject, Data extends z.Zod
   const parsed = parseInput(operation, input, context);
   if (!parsed.ok) return parsed.answer;
   try {
-    return seal(operation, await runParsed(operation, ports, parsed.input, context));
+    const data = await runParsed(operation, ports, parsed.input, context);
+    return seal(operation, data, operation.write ? { saved: { code: operation.write.unknownOutcome } } : {});
   } catch (error) {
     return refusalFor(operation, error, context);
   }

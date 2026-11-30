@@ -225,3 +225,96 @@ test("after a write saved, a failing seal or a late failure says the outcome is 
     "write_outcome_unknown",
   );
 });
+
+// An operation that saves inside its own run: the shape every write in this package follows.
+const writing = defineOperation(
+  {
+    id: "example.writing.v1",
+    input: z.object({ text: z.string() }).strict(),
+    data: z.object({ version: z.string() }).strict(),
+    refusals: ["version_conflict", "write_outcome_unknown", ...RUN],
+    messages: { version_conflict: "The document changed.", write_outcome_unknown: "The write may have saved." },
+    error: { writeState: z.enum(["not_applied", "partial", "unknown"]), written: z.number().optional() },
+    write: { unknownOutcome: "write_outcome_unknown" },
+    maximumInputBytes: 64,
+    maximumOutputBytes: 128,
+  },
+  async (ports: { save: (text: string) => Promise<unknown> }, { text }) => {
+    const version = await ports.save(text);
+    if (text === "conflict") throw new OperationRefusal("version_conflict", undefined, { writeState: "partial", written: 1 });
+    return { version } as { version: string };
+  },
+);
+
+test("a contract that writes lists its unknown-outcome refusal and writeState first", () => {
+  const base = {
+    id: "example.badwrite.v1",
+    input: z.object({}).strict(),
+    data: z.object({}).strict(),
+    refusals: ["write_outcome_unknown", ...RUN],
+    messages: { write_outcome_unknown: "Unknown." },
+    maximumInputBytes: 10,
+    maximumOutputBytes: 10,
+  };
+  assert.throws(() => defineContract({ ...base, write: { unknownOutcome: "write_outcome_unknown" } }), /writeState first/);
+  assert.throws(
+    () => defineContract({ ...base, error: { other: z.string().optional(), writeState: z.string() }, write: { unknownOutcome: "write_outcome_unknown" } }),
+    /writeState first/,
+  );
+  assert.throws(
+    () => defineContract({ ...base, refusals: [...RUN], messages: {}, error: { writeState: z.string() }, write: { unknownOutcome: "nope" as never } }),
+    /unknown-outcome/,
+  );
+});
+
+test("every refusal of a write carries writeState: not_applied by default, unknown for its unknown outcome", async () => {
+  const save = async () => "v1";
+  assert.deepEqual(await runOperation(writing, {}, { save }, context()), {
+    ok: false,
+    operationId: "example.writing.v1",
+    error: { code: "invalid_input", message: "The operation input is invalid.", retryable: false, writeState: "not_applied" },
+  });
+  assert.deepEqual(refusal(writing, "write_outcome_unknown").error, {
+    code: "write_outcome_unknown",
+    message: "The write may have saved.",
+    retryable: false,
+    writeState: "unknown",
+  });
+  // A store failure before the write is internal, and nothing was written.
+  const broken = async () => Promise.reject(new Error("offline"));
+  assert.equal((await runOperation(writing, { text: "a" }, { save: broken }, context()) as any).error.writeState, "not_applied");
+});
+
+test("a write that saved is never answered as stopped, nor as nothing saved when its answer fails", async () => {
+  const controller = new AbortController();
+  // The request is cancelled while the write saves: the answer is still the saved write.
+  const saveThenCancel = async () => {
+    controller.abort();
+    return "v1";
+  };
+  assert.deepEqual(await runOperation(writing, { text: "a" }, { save: saveThenCancel }, context({ signal: controller.signal })), {
+    ok: true,
+    operationId: "example.writing.v1",
+    data: { version: "v1" },
+  });
+  // Its own refusal, which says what was saved, wins over the stopped request.
+  const late = new AbortController();
+  const conflict = await runOperation(writing, { text: "conflict" }, { save: async () => (late.abort(), "v1") }, context({ signal: late.signal }));
+  assert.deepEqual((conflict as any).error, {
+    code: "version_conflict",
+    message: "The document changed.",
+    retryable: false,
+    writeState: "partial",
+    written: 1,
+  });
+  // An answer that fails its own check after saving says the outcome is unknown.
+  for (const version of [1, "v".repeat(100)]) {
+    const answer = await runOperation(writing, { text: "a" }, { save: async () => version }, context());
+    assert.deepEqual((answer as any).error, {
+      code: "write_outcome_unknown",
+      message: "The write may have saved.",
+      retryable: false,
+      writeState: "unknown",
+    });
+  }
+});

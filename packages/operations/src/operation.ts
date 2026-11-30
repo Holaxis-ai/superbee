@@ -78,6 +78,13 @@ export interface OperationContract<
   readonly retryable?: readonly Code[];
   /** Keys a refusal may carry after `code`, `message` and `retryable`, such as a write's state. */
   readonly error?: z.ZodRawShape;
+  /**
+   * Present on an operation that writes. Its `error` lists `writeState` first, and every refusal
+   * carries one: `"not_applied"` unless the refusal says otherwise, and `"unknown"` for
+   * `unknownOutcome`, the code for an answer the operation cannot vouch for once it may have
+   * saved. The runner never answers a stopped request or a failed seal as if nothing was written.
+   */
+  readonly write?: { readonly unknownOutcome: Code };
   /** Bounds on the canonical JSON of the input and of the whole answer, in UTF-8 bytes. */
   readonly maximumInputBytes: number;
   readonly maximumOutputBytes: number;
@@ -103,8 +110,11 @@ export class OperationRefusal extends Error {
     readonly answerMessage?: string,
     /** Keys the refusal carries after `retryable`; they must be in the contract's `error`. */
     readonly details?: Readonly<Record<string, unknown>>,
+    /** `cause`: the failure behind the refusal, for a door in the same process that presents
+     * failures its own way. It never reaches the answer. */
+    options?: { readonly cause?: unknown },
   ) {
-    super(answerMessage ?? code);
+    super(answerMessage ?? code, options);
     this.name = "OperationRefusal";
   }
 }
@@ -128,6 +138,10 @@ export function defineContract<
   if (unlisted.length) fail(`retries a code it does not list: ${unlisted.join(", ")}`);
   // A door composes by spreading `.shape`, which would drop an object-level check silently.
   if (contract.input.def.checks?.length) fail("input has an object-level check; put rules across fields in run");
+  if (contract.write) {
+    if (!contract.refusals.includes(contract.write.unknownOutcome)) fail("does not list its unknown-outcome refusal");
+    if (Object.keys(contract.error ?? {})[0] !== "writeState") fail("writes, so its error must list writeState first");
+  }
   return Object.freeze(contract);
 }
 
@@ -210,7 +224,10 @@ export function refusal<Code extends string>(
   options: { readonly message?: string; readonly details?: Readonly<Record<string, unknown>> } = {},
 ): RefusalAnswer<Code> {
   if (!operation.refusals.includes(code)) throw new Error(`${operation.id} does not list the refusal ${code}`);
-  const { code: _code, message: _message, retryable: _retryable, ...details } = options.details ?? {};
+  const { code: _code, message: _message, retryable: _retryable, ...given } = options.details ?? {};
+  const details = operation.write
+    ? { writeState: code === operation.write.unknownOutcome ? "unknown" : "not_applied", ...given }
+    : given;
   return {
     ok: false,
     operationId: operation.id,

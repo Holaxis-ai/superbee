@@ -4,7 +4,8 @@
  * captured on these scenarios under a fixed clock and a fixed recipe source; a diff here is a
  * contract change (AXI-CONTRACT, "Recipe evolve may add field types and enums" and "Recipe install
  * stamps", which added `writes`, each definition's `stamp` and `counts.stamp_writes`, and moved
- * every token), not a fixture refresh.
+ * every token, and "Recipe evolve plan tokens leave out the source", which moved every token
+ * again), not a fixture refresh.
  */
 import test from "node:test";
 import assert from "node:assert/strict";

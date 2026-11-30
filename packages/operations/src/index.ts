@@ -22,3 +22,9 @@ export {
 export { bundlesModel } from "./bundles-model.js";
 export { bundlesFolder, type FolderLister, type FolderPorts } from "./bundles-folder.js";
 export { documentsHistory, type HistoryPorts, type HistoryReader, type HistoryVersion } from "./documents-history.js";
+export {
+  recipesApplyEvolution,
+  recipesPreviewEvolution,
+  type RecipeEvolutionApplyPorts,
+  type RecipeEvolutionPorts,
+} from "./recipes-evolution.js";
