@@ -31,9 +31,13 @@ every door that offers it gives the same answer.
 
 ## The pieces
 
-- `Operation`: `id`, `input` and `data` (strict zod objects), `refusals` (every code it can give,
-  in wire order), `maximumInputBytes`, `maximumOutputBytes`, and `run(ports, input, context)`.
-- `defineOperation()`: checks a definition when its module loads.
+- `OperationContract`: `id`, `input` and `data` (strict zod objects), `refusals` (every code it
+  can give, in wire order), `maximumInputBytes` and `maximumOutputBytes`. `defineContract()`
+  checks one when its module loads.
+- `Operation`: a contract plus `run(ports, input, context)`. `defineOperation(contract, run)`.
+- Entry points: `@superbee/operations/contracts` carries contracts, schemas, envelopes and the two
+  generators with no engine code, so a browser client can validate and advertise without Core's
+  engine. `@superbee/operations` adds the operations and the runner.
 - `runOperation(operation, input, ports, context)`: bounds and parses the input, runs, checks the
   answer against `data`, bounds the canonical JSON of the whole answer, maps engine errors
   (`engineRefusal`) to refusal codes, and builds the envelope. It never throws.
@@ -45,13 +49,14 @@ every door that offers it gives the same answer.
 1. Write the tests first: the exact answer bytes over `MemoryBackend`, each refusal, the bound,
    and, for an operation that already has a door, its JSON Schema against what that door
    advertises today.
-2. Add `src/<area>-<verb>.ts` with `defineOperation({...})`. `run` calls Core; refuse by throwing
-   Core's errors, and call `checkActive(context)` between long steps.
+2. Add `src/<area>-<verb>-contract.ts` with `defineContract({...})`, and `src/<area>-<verb>.ts`
+   with `defineOperation(contract, run)`. `run` calls Core; refuse by throwing Core's errors, and
+   call `checkActive(context)` between long steps.
 3. If it needs to touch something besides the store, add one narrowly typed member to
    `OperationPorts` and say which doors can provide it. Do not widen `StorageBackend` for it.
 4. If it can give a refusal the package does not have yet, add the code to `REFUSAL_CODES` in its
    wire position, with its message.
-5. Export it from `src/index.ts`.
+5. Export the contract from `src/contracts.ts` and the operation from `src/index.ts`.
 
 There is no registry here. A door lists the operations it offers.
 
@@ -61,7 +66,7 @@ The definition stays as it is; a door composes around it with plain zod.
 
 ```ts
 import { z } from "zod";
-import { answerSchema, documentsRead, jsonSchema, runOperation } from "@superbee/operations";
+import { answerSchema, documentsReadContract as documentsRead, jsonSchema } from "@superbee/operations/contracts";
 
 // A key the door needs first, then the bare input.
 const input = z.object({ bundleId, ...documentsRead.input.shape }).strict();

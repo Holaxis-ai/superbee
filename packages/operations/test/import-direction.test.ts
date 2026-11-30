@@ -80,3 +80,25 @@ test("runtime dependencies are peers only: Core and zod, one copy each, shared w
   assert.deepEqual(Object.keys(manifest.peerDependencies).sort(), ["@superbee/core", "zod"]);
   assert.equal(manifest.peerDependencies.zod, "~4.6.7");
 });
+
+/** Every bare specifier an entry reaches through its own relative imports. */
+function reached(entry: string): Set<string> {
+  const bare = new Set<string>();
+  const seen = new Set<string>();
+  const walk = (file: string): void => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    for (const specifier of specifiers(file)) {
+      if (specifier.startsWith(".")) walk(path.resolve(path.dirname(file), specifier.replace(/\.js$/, ".ts")));
+      else bare.add(specifier);
+    }
+  };
+  walk(path.join(SOURCE_ROOT, entry));
+  return bare;
+}
+
+test("the contract entries carry no engine code, so a browser client can validate and advertise", () => {
+  assert.deepEqual([...reached("json-schema.ts")], ["zod"]);
+  assert.deepEqual([...reached("canonical-json.ts")], []);
+  assert.deepEqual([...reached("contracts.ts")].sort(), ["@superbee/core/storage", "zod"]);
+});

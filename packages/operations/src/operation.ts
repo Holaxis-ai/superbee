@@ -53,7 +53,9 @@ export const REFUSAL_MESSAGES: Readonly<Record<RefusalCode, string>> = Object.fr
   internal_error: "The operation could not be completed.",
 });
 
-export interface Operation<
+/** An operation's contract: everything but the code that runs it. Imports no engine code, so a
+ * client can validate and advertise without bundling Core's engine. */
+export interface OperationContract<
   Id extends string = string,
   Input extends z.ZodObject = z.ZodObject,
   Data extends z.ZodObject = z.ZodObject,
@@ -68,20 +70,35 @@ export interface Operation<
   /** Bounds on the canonical JSON of the input and of the whole answer, in UTF-8 bytes. */
   readonly maximumInputBytes: number;
   readonly maximumOutputBytes: number;
+}
+
+export interface Operation<
+  Id extends string = string,
+  Input extends z.ZodObject = z.ZodObject,
+  Data extends z.ZodObject = z.ZodObject,
+> extends OperationContract<Id, Input, Data> {
   /** Runs the parsed input against the ports. Throw an engine error to refuse. */
   readonly run: (ports: OperationPorts, input: z.output<Input>, context: OperationContext) => Promise<z.output<Data>>;
 }
 
-/** Checks a definition once, when its module loads, and keeps its types. */
-export function defineOperation<Id extends string, Input extends z.ZodObject, Data extends z.ZodObject>(
-  operation: Operation<Id, Input, Data>,
-): Operation<Id, Input, Data> {
+/** Checks a contract once, when its module loads, and keeps its types. */
+export function defineContract<Id extends string, Input extends z.ZodObject, Data extends z.ZodObject>(
+  operation: OperationContract<Id, Input, Data>,
+): OperationContract<Id, Input, Data> {
   const missing = RUN_REFUSALS.filter((code) => !operation.refusals.includes(code));
   if (missing.length) throw new Error(`${operation.id} must list the runner's refusals: ${missing.join(", ")}`);
   const order = operation.refusals.map((code) => REFUSAL_CODES.indexOf(code));
   if (order.some((index, at) => index < 0 || (at > 0 && index <= order[at - 1]!)))
     throw new Error(`${operation.id} must list its refusals once each, in REFUSAL_CODES order`);
   return Object.freeze(operation);
+}
+
+/** An operation: its contract and the code that runs it. */
+export function defineOperation<Id extends string, Input extends z.ZodObject, Data extends z.ZodObject>(
+  contract: OperationContract<Id, Input, Data>,
+  run: Operation<Id, Input, Data>["run"],
+): Operation<Id, Input, Data> {
+  return Object.freeze({ ...defineContract(contract), run });
 }
 
 export type OperationAnswer<Data = unknown, Code extends string = RefusalCode> =
@@ -115,7 +132,7 @@ export function answerSchema<
   Data extends z.ZodObject,
   D extends z.ZodType = Data,
   const C extends readonly [string, ...string[]] = readonly [RefusalCode, ...RefusalCode[]],
->(operation: Operation<Id, z.ZodObject, Data>, door: { readonly data?: D; readonly refusals?: C } = {}) {
+>(operation: OperationContract<Id, z.ZodObject, Data>, door: { readonly data?: D; readonly refusals?: C } = {}) {
   const refusals = (door.refusals ?? operation.refusals) as C;
   const dropped = operation.refusals.filter((code) => !refusals.includes(code));
   if (dropped.length) throw new Error(`a door's refusals must keep ${operation.id}'s own: ${dropped.join(", ")}`);
