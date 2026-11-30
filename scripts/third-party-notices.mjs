@@ -1,8 +1,4 @@
-// The one owner of the third-party notices that travel with the published `superbee` tarball.
-// esbuild inlines npm dependencies into dist/*.mjs, so their MIT/ISC/BSD/Apache notices must ship
-// as a file of their own: the package declares no runtime dependencies that npm could fetch with
-// their licenses attached. The package set is DERIVED from the module paths each build stage
-// actually bundled, never from a hand-maintained list, so it cannot drift from the artifact.
+// Build notices for the installed packages whose modules contribute bytes to the output.
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 
@@ -128,11 +124,11 @@ export function collectThirdPartyNotices(modulePaths, read = readPackageNotice) 
 }
 
 /** Deterministic plain-text rendering: sorted entries, no timestamps or local paths. */
-export function renderThirdPartyNotices(entries) {
+export function renderThirdPartyNotices(entries, packageName = "superbee") {
   const header = [
     "Third-party software notices",
     "",
-    "The superbee package bundles the following third-party open-source packages into its",
+    `The ${packageName} package bundles the following third-party open-source packages into its`,
     "dist/ files. Each is redistributed under the license named below; its full license text",
     "follows.",
   ].join("\n");

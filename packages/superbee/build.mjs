@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { isMainModule } from "../../scripts/is-main-module.mjs";
 import { BUNDLE_WORKING_DIR, buildBundleDescriptorBundle, buildCliBundle, buildPublicationBundle, buildPortableExportBundle } from "./scripts/build-bundle.mjs";
-import { metafileModulePaths, writeThirdPartyNotices } from "./scripts/third-party-notices.mjs";
+import { metafileModulePaths, writeThirdPartyNotices } from "../../scripts/third-party-notices.mjs";
 import { prepareCliBundleInputs } from "../cli/scripts/prepare-bundle-inputs.mjs";
 import { FUNCTIONAL_VERSION_FLOOR } from "./scripts/functional-version-floor.mjs";
 

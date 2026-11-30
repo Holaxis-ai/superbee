@@ -102,6 +102,8 @@ export const runtime = { createRouter, resolveWireRequest, relationshipSource, w
     });
     assert.equal(result.errors.length, 0);
     assert.ok(result.outputFiles[0].text.includes("resolveWireRequest"));
+    assert.match(result.outputFiles[0].text, /mdast-util-from-markdown@\d+\./);
+    assert.match(result.outputFiles[0].text, /Permission is hereby granted, free of charge/);
     assert.ok(Object.keys(result.metafile.inputs).every((name) => !name.includes("gray-matter")));
     await writeFile(path.join(scratch, "worker-bundle.mjs"), result.outputFiles[0].text);
     await execFileAsync(process.execPath, ["--input-type=module", "-e", `
