@@ -1,8 +1,8 @@
 /**
  * The Kind problems a strict host write would refuse a bundle over, before the bundle exists. A
  * strict write refuses while the Kind registry has any warning, and it prepares and validates its
- * candidate with `prepareDocumentMutationCandidate`, which supplies the timestamp, actor and v0.2
- * metadata a write adds. This is the one rule for "what would the host refuse": the CLI's publish
+ * candidate with `prepareDocumentMutationCandidate`, which supplies edition-specific timestamps,
+ * attribution, and metadata. This is the one rule for "what would the host refuse": the CLI's publish
  * preview runs it, and a host's bundle creation runs it with its own producer.
  *
  * It asks a different question from the health report's Kind lint (`kindLint`,
@@ -12,6 +12,7 @@
 import { KindConformanceError, prepareDocumentMutationCandidate } from "../document-mutation.js";
 import { InvalidInputError, OkfActorError } from "../errors.js";
 import { buildKindRegistry, isConventionRecord, type KindRegistry } from "../kinds.js";
+import type { OkfAuthoringVersion } from "../okf-authoring.js";
 import type { OkfDocument } from "../types.js";
 import type { ValidationWarning } from "../validation.js";
 
@@ -46,7 +47,7 @@ export function isRegistryConvention(doc: OkfDocument): boolean {
 }
 
 /** The Kind registry a bundle holding `documents` loads, built with `loadKinds`' own filter and builder. */
-export function bundleKindRegistry(documents: readonly OkfDocument[], okfVersion: "0.1" | "0.2"): KindRegistry {
+export function bundleKindRegistry(documents: readonly OkfDocument[], okfVersion: OkfAuthoringVersion): KindRegistry {
   return buildKindRegistry(documents.filter(isRegistryConvention), [], { okfVersion });
 }
 
@@ -59,7 +60,7 @@ export function bundleKindRegistry(documents: readonly OkfDocument[], okfVersion
 export function documentKindFinding(
   doc: OkfDocument,
   registry: KindRegistry,
-  okfVersion: "0.1" | "0.2",
+  okfVersion: OkfAuthoringVersion,
   write: KindWriteIdentity,
 ): KindFinding | null {
   try {
@@ -94,7 +95,7 @@ export function documentKindFinding(
  */
 export function bundleKindFindings(
   documents: readonly OkfDocument[],
-  okfVersion: "0.1" | "0.2",
+  okfVersion: OkfAuthoringVersion,
   write: KindWriteIdentity,
 ): BundleKindFindings {
   const registry = bundleKindRegistry(documents, okfVersion);

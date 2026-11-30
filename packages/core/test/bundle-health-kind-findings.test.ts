@@ -33,17 +33,19 @@ function stored(id: string, text: string): OkfDocument {
 test("kind findings: a bundle checked in parts, against the registry its conventions alone build, finds what the whole-bundle check finds", () => {
   // The identity superbee-hosted's wrapper passes: the creating person, and the host as producer.
   const write = { actor: "person:ada", producer: "process:superbee-hosted" };
-  for (const conventions of [[task], [task, { ...task, id: "conventions/task-again" }]]) {
-    const documents = [...conventions, ready, unowned, plain];
-    const whole = bundleKindFindings(documents, "0.2", write);
-    const registry = bundleKindRegistry(conventions, "0.2");
-    const found = [documents.slice(0, 2), documents.slice(2)].flatMap((part) =>
-      part.flatMap((doc) => documentKindFinding(doc, registry, "0.2", write) ?? []),
-    );
-    assert.deepEqual({ conventions: registry.warnings, documents: found }, whole);
-    assert.equal(whole.conventions.length, conventions.length - 1);
+  for (const edition of ["0.2", "0.3"] as const) {
+    for (const conventions of [[task], [task, { ...task, id: "conventions/task-again" }]]) {
+      const documents = [...conventions, ready, unowned, plain];
+      const whole = bundleKindFindings(documents, edition, write);
+      const registry = bundleKindRegistry(conventions, edition);
+      const found = [documents.slice(0, 2), documents.slice(2)].flatMap((part) =>
+        part.flatMap((doc) => documentKindFinding(doc, registry, edition, write) ?? []),
+      );
+      assert.deepEqual({ conventions: registry.warnings, documents: found }, whole);
+      assert.equal(whole.conventions.length, conventions.length - 1);
+      assert.deepEqual(whole.documents.map((finding) => finding.id), ["tasks/unowned"]);
+    }
   }
-  assert.deepEqual(bundleKindFindings([task, ready, unowned, plain], "0.2", write).documents.map((d) => d.id), ["tasks/unowned"]);
 });
 
 test("kind findings: a value of the wrong declared type is found, with core's sentence and the violation codes", () => {
