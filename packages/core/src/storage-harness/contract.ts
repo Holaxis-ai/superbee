@@ -2,9 +2,8 @@
  * The storage adapter contract, published as `@superbee/core/storage-harness`. Base persistence
  * guarantees are mandatory; stronger guarantees are registered explicitly so a backend cannot pass
  * through hidden capability skips. Engine validation, wire mechanics, and adapter internals stay in
- * their dedicated suites. Core's remote registrations are end-to-end compositions; see
- * `packages/core/test/storage-backend-remote-ownership.md` for each row's adapter/server/engine
- * obligations.
+ * their dedicated suites. Core's own remote registration is an end-to-end composition (client,
+ * reference router and server backend), not adapter-only evidence.
  *
  * One row is deliberately an ENGINE-over-adapter row rather than a seam row:
  * {@link registerClaimPreconditionContract} drives `mutateDocument`'s field precondition, whose
@@ -687,9 +686,12 @@ export function registerStorageBackendHistoryContract(
   options: BackendContractOptions & {
     retention: "current-only" | "retained";
     retainsClientAgent?: boolean;
+    /** Where `versions()[].actor` comes from: the write's `WriteOptions.actor` (default), or the
+     * signed-in principal the adapter attributes every write to. */
+    actor?: "write-options" | { principal: string };
   },
 ): void {
-  const { name, create, retention, retainsClientAgent = false } = options;
+  const { name, create, retention, retainsClientAgent = false, actor = "write-options" } = options;
   const test = options.test ?? nodeTest;
 
   test(`${name} history contract: reports ${retention} revisions newest-first`, async () => {
@@ -703,7 +705,8 @@ export function registerStorageBackendHistoryContract(
         assert.deepEqual(versions.map((entry) => entry.version), [second]);
       } else {
         assert.deepEqual(versions.map((entry) => entry.version), [second, first]);
-        assert.deepEqual(versions.map((entry) => entry.actor), ["beta", "alpha"]);
+        const actors = actor === "write-options" ? ["beta", "alpha"] : [actor.principal, actor.principal];
+        assert.deepEqual(versions.map((entry) => entry.actor), actors);
         if (retainsClientAgent) {
           assert.deepEqual(versions.map((entry) => entry.agent), ["agent-b", "agent-a"]);
         }

@@ -21,13 +21,43 @@ import {
   registerStorageBackendHistoryContract,
   registerStorageBackendIdentityContract,
   registerStorageBackendQueryHeadsContract,
+  assertAtomicCasContract,
+  assertSerializedBodyContract,
+  assertStorageInputRefusals,
+  INVALID_RESERVED_NAMES,
+  INVALID_STORAGE_PATHS,
   type AtomicBackendContractOptions,
+  type BackendContractOptions,
   type BackendFixture,
   type ContractTest,
   type HostAliasing,
+  type IdentityBackendContractOptions,
 } from "./contract.js";
 
-export * from "./contract.js";
+export {
+  assertAtomicCasContract,
+  assertSerializedBodyContract,
+  assertStorageInputRefusals,
+  INVALID_RESERVED_NAMES,
+  INVALID_STORAGE_PATHS,
+  registerClaimPreconditionContract,
+  registerFrontmatterReadContract,
+  registerOkfAuthoringContract,
+  registerStorageBackendAtomicCasContract,
+  registerStorageBackendBaseContract,
+  registerStorageBackendBlobContract,
+  registerStorageBackendHistoryContract,
+  registerStorageBackendIdentityContract,
+  registerStorageBackendQueryHeadsContract,
+};
+export type {
+  AtomicBackendContractOptions,
+  BackendContractOptions,
+  BackendFixture,
+  ContractTest,
+  HostAliasing,
+  IdentityBackendContractOptions,
+};
 
 /** The host of any adapter that does not store by filename: no spelling pair aliases. */
 export const EXACT_HOST: HostAliasing = Object.freeze({ hostClass: "exact", case: false, normalization: false });
@@ -46,8 +76,13 @@ export interface StorageContractSubject {
   test?: ContractTest;
   /** Frontmatter keeps YAML-only values (Dates); false when the adapter admits JSON values only. */
   localYamlValues: boolean;
-  /** What `versions()` reports: only the current revision, or every retained revision. */
-  history: { retention: "current-only" | "retained"; retainsClientAgent?: boolean };
+  /** What `versions()` reports: only the current revision, or every retained revision, and where
+   * each revision's actor comes from (`WriteOptions.actor` unless a signed-in principal is named). */
+  history: {
+    retention: "current-only" | "retained";
+    retainsClientAgent?: boolean;
+    actor?: "write-options" | { principal: string };
+  };
   /** The host the store sits on, for the identity rows; {@link EXACT_HOST} unless it stores by filename. */
   host: HostAliasing | (() => HostAliasing | Promise<HostAliasing>);
   /** Peers over one store for the one-winner rows (atomic CAS, claim precondition). */

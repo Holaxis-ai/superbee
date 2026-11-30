@@ -573,7 +573,10 @@ registerStorageContract({
 Each capability is declared, never inferred. `atomicCas` and `queryHeads` take `{ out: reason }`
 when the adapter lacks them; their rows still register, as skipped with `declared out: <reason>`,
 so the gap shows in every run. History is declared by `retention`: an adapter with no history
-declares `"current-only"` and its row checks that only the current revision is reported. Blobs
+declares `"current-only"` and its row checks that only the current revision is reported. An
+adapter that attributes every write to the signed-in principal rather than the caller's
+`WriteOptions.actor` declares `history.actor: { principal }`, and the retained-history row then
+expects that principal on every revision. Blobs
 and reserved files cannot be declared out, since `StorageBackend` requires them and the base rows
 use them. Pass `test` to register rows another way: a wrapper over `node:test` can mark a known
 failing row `todo` with a pointer to its tracking issue. The `register*Contract` functions behind
