@@ -41,6 +41,12 @@ export interface HostedOperation {
   readonly inputJsonSchema: JsonObject;
   /** For rendering only: never compiled, never followed. */
   readonly resultJsonSchema: JsonObject;
+  /**
+   * The schema of `data` in a successful answer, when the host states it: for a caller that hands
+   * on only `data`. For rendering only: never compiled, never followed. Left out when the host
+   * does not send an object, or sends one nested deeper than the listing admits.
+   */
+  readonly dataJsonSchema?: JsonObject;
   /** The boolean hints the host states (`readOnlyHint`, `destructiveHint`, ...); any other value is left out. */
   readonly annotations: Readonly<Record<string, boolean>>;
 }
@@ -64,7 +70,7 @@ function deeperThan(value: unknown, limit: number, level = 1): boolean {
 /** One descriptor, admitted, or the reason it is dropped. */
 function admitDescriptor(raw: unknown): HostedOperation | string {
   if (!isRecord(raw)) return "not an object";
-  const { operationId, title, description, maximumOutputBytes, inputJsonSchema, resultJsonSchema, annotations } = raw;
+  const { operationId, title, description, maximumOutputBytes, inputJsonSchema, resultJsonSchema, dataJsonSchema, annotations } = raw;
   if (!isOperationId(operationId)) return "its id is not an operation id";
   if (typeof title !== "string" || typeof description !== "string") return "it has no title or description";
   if (typeof maximumOutputBytes !== "number" || !Number.isSafeInteger(maximumOutputBytes) || maximumOutputBytes <= 0) return "its maximumOutputBytes is not a positive integer";
@@ -80,6 +86,7 @@ function admitDescriptor(raw: unknown): HostedOperation | string {
     maximumOutputBytes,
     inputJsonSchema,
     resultJsonSchema,
+    ...(isRecord(dataJsonSchema) && !deeperThan(dataJsonSchema, HOSTED_READ_BOUNDS.operationSchemaDepth) ? { dataJsonSchema } : {}),
     annotations: Object.freeze(hints),
   });
 }
