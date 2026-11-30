@@ -12,16 +12,21 @@ import type { Frontmatter } from "./types.js";
  * constructs a Node Buffer while parsing even a string, so it cannot execute in a Worker runtime.
  */
 export function parseLeadingFrontmatter(raw: string, context?: string): Frontmatter {
+  return parseReservedMarkdown(raw, context).frontmatter;
+}
+
+/** Parse a reserved Markdown file using the same metadata rules as the edition reader. */
+export function parseReservedMarkdown(raw: string, context?: string): { frontmatter: Frontmatter; body: string } {
   const split = splitLeadingFrontmatter(raw, context);
-  if (!("yamlSource" in split)) return {} as Frontmatter;
+  if (!("yamlSource" in split)) return { frontmatter: {} as Frontmatter, body: split.body };
 
   try {
     const parsed = loadBoundedYaml(split.yamlSource);
-    if (parsed === undefined || parsed === null) return {} as Frontmatter;
+    if (parsed === undefined || parsed === null) return { frontmatter: {} as Frontmatter, body: split.body };
     if (typeof parsed !== "object" || Array.isArray(parsed)) {
       throw new TypeError("YAML frontmatter must be a mapping");
     }
-    return parsed as Frontmatter;
+    return { frontmatter: parsed as Frontmatter, body: split.body };
   } catch (error) {
     if (error instanceof MalformedDocumentError) throw error;
     throw new MalformedDocumentError(context, error);

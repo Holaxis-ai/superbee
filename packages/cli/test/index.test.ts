@@ -132,7 +132,8 @@ test("curated root refuses the whole write, force adopts deliberately, marker re
       frontmatter: { type: "Note", title: "Item", timestamp: T },
       body: "",
     });
-    const curated = "---\nokf_version: '0.1'\n---\n# My curated introduction\n";
+    const prefix = "---\n# Owner comment\nokf_version: '0.1'\ncustom: { owner: Mike }\n---\n";
+    const curated = prefix + "# My curated introduction\n";
     await writeFile(path.join(scratch.root, "index.md"), curated);
 
     const refused = await expectConflict(["generate", "--dir", scratch.root]);
@@ -145,6 +146,8 @@ test("curated root refuses the whole write, force adopts deliberately, marker re
     assert.equal(category(adopted, "adopted").total, 1);
     assert.equal(category(adopted, "created").total, 1);
     assert.equal(adopted.writes, 2);
+    const adoptedRoot = await readFile(path.join(scratch.root, "index.md"), "utf8");
+    assert.ok(adoptedRoot.startsWith(prefix + "<!-- agentstate-lite:generated-index:v1 -->\n"));
 
     const childPath = path.join(scratch.root, "child", "index.md");
     const childGenerated = await readFile(childPath, "utf8");
