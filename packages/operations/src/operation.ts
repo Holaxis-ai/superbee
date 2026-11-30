@@ -1,0 +1,224 @@
+/**
+ * What an operation is, what it may touch, and the envelope every answer travels in.
+ *
+ * An operation knows its id, its input and answer schemas, the refusals it can give, its bounds,
+ * and the code that runs it against ports. It never decides who may call it: a door admits the
+ * caller first and hands in ports already scoped to what that caller may touch.
+ */
+import { z } from "zod";
+import type { StorageBackend } from "@superbee/core/storage";
+
+/** What every caller has, whoever it is and whichever door it came through. */
+export interface OperationContext {
+  readonly requestId: string;
+  readonly now: Date;
+  readonly deadline: Date;
+  readonly signal: AbortSignal;
+}
+
+/** The ports most operations use: the bundle the caller is reading or writing, already scoped
+ * to that caller. An operation that needs another port names its own ports type instead. */
+export interface StorePorts {
+  readonly store: StorageBackend;
+}
+
+/** The refusals this package has a message for. An operation may list others with its own. */
+export const REFUSAL_CODES = [
+  "invalid_input",
+  "document_not_found",
+  "validation_failed",
+  "result_too_large",
+  "cancelled",
+  "deadline_exceeded",
+  "internal_error",
+] as const;
+export type RefusalCode = (typeof REFUSAL_CODES)[number];
+
+/** The refusals the runner itself can give for any operation. Every operation lists them. */
+export const RUN_REFUSALS = [
+  "invalid_input",
+  "result_too_large",
+  "cancelled",
+  "deadline_exceeded",
+  "internal_error",
+] as const satisfies readonly RefusalCode[];
+
+export const REFUSAL_MESSAGES: Readonly<Record<RefusalCode, string>> = Object.freeze({
+  invalid_input: "The operation input is invalid.",
+  document_not_found: "The document was not found.",
+  validation_failed: "Stored bundle data failed validation.",
+  result_too_large: "The operation result exceeds its safe size limit.",
+  cancelled: "The operation was cancelled.",
+  deadline_exceeded: "The operation deadline was exceeded.",
+  internal_error: "The operation could not be completed.",
+});
+
+/** The codes a caller may retry unchanged, for an operation that names none of its own. */
+export const RETRYABLE_BY_DEFAULT: readonly string[] = Object.freeze(["deadline_exceeded"]);
+
+/** An operation's contract: everything but the code that runs it. Imports no engine code, so a
+ * client can validate and advertise without bundling Core's engine. */
+export interface OperationContract<
+  Id extends string = string,
+  Input extends z.ZodObject = z.ZodObject,
+  Data extends z.ZodObject = z.ZodObject,
+  Code extends string = string,
+> {
+  readonly id: Id;
+  /** The bare input: a strict object with no object-level checks, so a door can spread its
+   * `.shape` without losing a rule. Rules across fields belong in `run`. */
+  readonly input: Input;
+  /** The bare `data` of an ok answer: a strict object. A door may add keys after it. */
+  readonly data: Data;
+  /** Every refusal this operation can give, the runner's included, in its wire order. */
+  readonly refusals: readonly Code[];
+  /** Messages for codes the package has none for, or that this operation words its own way. */
+  readonly messages?: Readonly<Partial<Record<Code, string>>>;
+  /** The codes a caller may retry unchanged. Defaults to `RETRYABLE_BY_DEFAULT`. */
+  readonly retryable?: readonly Code[];
+  /** Keys a refusal may carry after `code`, `message` and `retryable`, such as a write's state. */
+  readonly error?: z.ZodRawShape;
+  /** Bounds on the canonical JSON of the input and of the whole answer, in UTF-8 bytes. */
+  readonly maximumInputBytes: number;
+  readonly maximumOutputBytes: number;
+}
+
+export interface Operation<
+  Id extends string = string,
+  Input extends z.ZodObject = z.ZodObject,
+  Data extends z.ZodObject = z.ZodObject,
+  Ports extends object = StorePorts,
+  Code extends string = string,
+> extends OperationContract<Id, Input, Data, Code> {
+  /** Runs the parsed input against the ports. Refuse by throwing `OperationRefusal` or one of
+   * Core's errors. */
+  readonly run: (ports: Ports, input: z.output<Input>, context: OperationContext) => Promise<z.output<Data>>;
+}
+
+/** Thrown by an operation (or by a port it calls) to refuse with one of the operation's codes. */
+export class OperationRefusal extends Error {
+  constructor(
+    readonly code: string,
+    /** The answer's message; the operation's message for the code when absent. */
+    readonly answerMessage?: string,
+    /** Keys the refusal carries after `retryable`; they must be in the contract's `error`. */
+    readonly details?: Readonly<Record<string, unknown>>,
+  ) {
+    super(answerMessage ?? code);
+    this.name = "OperationRefusal";
+  }
+}
+
+/** Checks a contract once, when its module loads, and keeps its types. */
+export function defineContract<
+  Id extends string,
+  Input extends z.ZodObject,
+  Data extends z.ZodObject,
+  const Code extends string,
+>(contract: OperationContract<Id, Input, Data, Code>): OperationContract<Id, Input, Data, Code> {
+  const fail = (why: string): never => {
+    throw new Error(`${contract.id}: ${why}`);
+  };
+  const missing = RUN_REFUSALS.filter((code) => !(contract.refusals as readonly string[]).includes(code));
+  if (missing.length) fail(`must list the runner's refusals: ${missing.join(", ")}`);
+  if (new Set(contract.refusals).size !== contract.refusals.length) fail("lists a refusal twice");
+  const silent = contract.refusals.filter((code) => messageFor(contract, code) === undefined);
+  if (silent.length) fail(`has no message for ${silent.join(", ")}`);
+  const unlisted = (contract.retryable ?? []).filter((code) => !contract.refusals.includes(code));
+  if (unlisted.length) fail(`retries a code it does not list: ${unlisted.join(", ")}`);
+  // A door composes by spreading `.shape`, which would drop an object-level check silently.
+  if (contract.input.def.checks?.length) fail("input has an object-level check; put rules across fields in run");
+  return Object.freeze(contract);
+}
+
+/** An operation: its contract and the code that runs it. */
+export function defineOperation<
+  Id extends string,
+  Input extends z.ZodObject,
+  Data extends z.ZodObject,
+  Code extends string,
+  Ports extends object = StorePorts,
+>(
+  contract: OperationContract<Id, Input, Data, Code>,
+  run: Operation<Id, Input, Data, Ports, Code>["run"],
+): Operation<Id, Input, Data, Ports, Code> {
+  return Object.freeze({ ...defineContract(contract), run });
+}
+
+export type RefusalAnswer<Code extends string = string> = {
+  readonly ok: false;
+  readonly operationId: string;
+  readonly error: { readonly code: Code; readonly message: string; readonly retryable: boolean } & Readonly<
+    Record<string, unknown>
+  >;
+};
+export type OperationAnswer<Data = unknown, Code extends string = string> =
+  | { readonly ok: true; readonly operationId: string; readonly data: Data }
+  | RefusalAnswer<Code>;
+
+/** The envelope every answer travels in: `{ok, operationId, data}` or `{ok, operationId, error}`.
+ * `error` adds keys after `code`, `message` and `retryable`. */
+export function envelopeSchema<
+  I extends string,
+  D extends z.ZodType,
+  const C extends readonly [string, ...string[]],
+  E extends z.ZodRawShape = {},
+>(operationId: I, data: D, refusals: C, error?: E) {
+  const refused = z
+    .object({ code: z.enum(refusals), message: z.string(), retryable: z.boolean(), ...(error ?? ({} as E)) })
+    .strict();
+  return z.union([
+    z.object({ ok: z.literal(true), operationId: z.literal(operationId), data }).strict(),
+    z.object({ ok: z.literal(false), operationId: z.literal(operationId), error: refused }).strict(),
+  ]);
+}
+
+/**
+ * An operation's answer schema. A door that adds its own answer keys passes `data` (the bare
+ * `data` shape spread first, its keys after); one that gives refusals of its own passes its whole
+ * `refusals` list in its wire order, which must keep every refusal the operation gives; and one
+ * whose refusals carry keys of their own passes `error`, after the operation's.
+ */
+export function answerSchema<
+  Id extends string,
+  Data extends z.ZodObject,
+  D extends z.ZodType = Data,
+  const C extends readonly [string, ...string[]] = readonly [string, ...string[]],
+  E extends z.ZodRawShape = {},
+>(
+  operation: OperationContract<Id, z.ZodObject, Data, string>,
+  door: { readonly data?: D; readonly refusals?: C; readonly error?: E } = {},
+) {
+  const refusals = (door.refusals ?? operation.refusals) as C;
+  const dropped = operation.refusals.filter((code) => !refusals.includes(code));
+  if (dropped.length) throw new Error(`a door's refusals must keep ${operation.id}'s own: ${dropped.join(", ")}`);
+  return envelopeSchema(operation.id, (door.data ?? operation.data) as D, refusals, {
+    ...operation.error,
+    ...door.error,
+  } as E);
+}
+
+function messageFor(contract: OperationContract<string, z.ZodObject, z.ZodObject, string>, code: string) {
+  return (contract.messages as Record<string, string> | undefined)?.[code] ?? (REFUSAL_MESSAGES as Record<string, string>)[code];
+}
+
+/** A refusal answer for one of the operation's own codes, with its message and retry hint.
+ * Throws for a code the operation does not list: a door answers its own codes itself. */
+export function refusal<Code extends string>(
+  operation: OperationContract<string, z.ZodObject, z.ZodObject, Code>,
+  code: NoInfer<Code>,
+  options: { readonly message?: string; readonly details?: Readonly<Record<string, unknown>> } = {},
+): RefusalAnswer<Code> {
+  if (!operation.refusals.includes(code)) throw new Error(`${operation.id} does not list the refusal ${code}`);
+  const { code: _code, message: _message, retryable: _retryable, ...details } = options.details ?? {};
+  return {
+    ok: false,
+    operationId: operation.id,
+    error: {
+      code,
+      message: options.message ?? messageFor(operation, code)!,
+      retryable: (operation.retryable ?? (RETRYABLE_BY_DEFAULT as readonly Code[])).includes(code),
+      ...details,
+    },
+  };
+}
