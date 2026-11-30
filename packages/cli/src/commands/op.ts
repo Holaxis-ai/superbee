@@ -15,7 +15,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 
 import { escapeHostJson, stripHostData } from "@superbee/core";
-import { jsonSchema, runOperation } from "@superbee/operations";
+import { jsonSchema } from "@superbee/operations";
 import { localOperations, type LocalOperation } from "@superbee/operations/local";
 import { HOSTED_READ_BOUNDS, isOperationId, namesOtherBundle, type HostedOperation, type HostedOperationRefusal, type JsonObject } from "@superbee/core/hosted-transport";
 
@@ -146,7 +146,7 @@ async function homeOf(dir: string | undefined, deps: Partial<OpDeps>): Promise<W
 
 /** The input property names an operation's schema names, required first. */
 function localInputsOf(operation: LocalOperation): { required: string[]; optional: string[] } {
-  const schema = jsonSchema(operation.input) as { properties?: Record<string, unknown>; required?: string[] };
+  const schema = jsonSchema(operation.contract.input) as { properties?: Record<string, unknown>; required?: string[] };
   const names = Object.keys(schema.properties ?? {});
   const required = new Set(schema.required ?? []);
   return { required: names.filter((name) => required.has(name)), optional: names.filter((name) => !required.has(name)) };
@@ -225,7 +225,11 @@ async function opList(argv: string[], deps: Partial<OpDeps> & Pick<OpDeps, "stdo
       render(
         {
           home: where.home,
-          operations: localOperations.map((operation) => ({ id: operation.id, inputs: localInputsOf(operation), read_only: true })),
+          operations: localOperations.map((operation) => ({
+            id: operation.contract.id,
+            inputs: localInputsOf(operation),
+            read_only: operation.contract.writes !== true,
+          })),
           help: [
             `typed verbs come first (${TYPED_VERBS}); op run is for a read that has no verb yet`,
             `${cliInvocation()} op run <id> --input '<json object>' --dir ${commandToken(where.root)}`,
@@ -407,7 +411,7 @@ async function runLocal(
   mode: OutputMode,
   deps: Partial<OpDeps> & Pick<OpDeps, "stdout">,
 ): Promise<void> {
-  const operation = localOperations.find((candidate) => candidate.id === operationId);
+  const operation = localOperations.find((candidate) => candidate.contract.id === operationId);
   if (operation === undefined) {
     throw new CliError("NOT_IMPLEMENTED", `${operationId} is not an operation this CLI runs on a ${where.home} bundle`, {
       details: { home: where.home, operation: operationId },
@@ -415,17 +419,8 @@ async function runLocal(
     });
   }
   const bundle = await openReadBundle(where.root, commandLiteral("op run <operationId> --dir <standalone-board>"));
-  const controller = new AbortController();
-  const abort = () => controller.abort();
-  process.once("SIGINT", abort);
-  process.once("SIGTERM", abort);
-  let answer: Awaited<ReturnType<typeof runOperation>>;
-  try {
-    answer = await runOperation(operation, input, localBundlePorts(bundle), cliOperationContext(controller.signal));
-  } finally {
-    process.removeListener("SIGINT", abort);
-    process.removeListener("SIGTERM", abort);
-  }
+  // No signal handler: Ctrl-C ends the process at once, which a read can always afford.
+  const answer = await operation.answer(input, localBundlePorts(bundle), cliOperationContext());
   deps.stdout(render(answer, mode));
   if (!answer.ok) {
     throw new CliError(refusalCode(answer.error.code), answer.error.message, { details: { ...answer }, handled: true });

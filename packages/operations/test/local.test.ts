@@ -8,7 +8,7 @@ import { FilesystemBackend } from "@superbee/core/filesystem";
 import { MemoryBackend } from "@superbee/core/memory-backend";
 import { searchDocuments, searchSourceFromBackend } from "@superbee/core/search";
 import type { StorageBackend } from "@superbee/core/storage";
-import { runOperation, type OperationContext } from "../dist/index.js";
+import { type OperationContext } from "../dist/index.js";
 import {
   localEdgeReader,
   localFolderLister,
@@ -26,8 +26,8 @@ const context = (overrides: Partial<OperationContext> = {}): OperationContext =>
   ...overrides,
 });
 const run = (id: string, input: unknown, store: StorageBackend) => {
-  const operation = localOperations.find((op) => op.id === id)!;
-  return runOperation(operation as never, input, localPorts(store, { searchScope: "here" }) as never, context());
+  const operation = localOperations.find((op) => op.contract.id === id)!;
+  return operation.answer(input, localPorts(store, { searchScope: "here" }), context());
 };
 const data = (answer: unknown) => {
   assert.equal((answer as { ok: boolean }).ok, true, JSON.stringify(answer));
@@ -47,9 +47,10 @@ async function folder(t: test.TestContext, files: Record<string, string>): Promi
 
 const doc = (type: string, title: string, body = "") => `---\ntype: ${type}\ntitle: ${title}\n---\n${body}`;
 
-test("the local operations are the seven packaged reads, in id order, each with a distinct id", () => {
+test("the local operations are the seven packaged reads, in id order, none marked as writing", () => {
+  assert.deepEqual(localOperations.map((op) => op.contract.writes), Array(7).fill(undefined));
   assert.deepEqual(
-    localOperations.map((op) => op.id),
+    localOperations.map((op) => op.contract.id),
     [
       "bundles.folder.v1",
       "bundles.model.v1",
@@ -168,29 +169,50 @@ test("history: an absent document is document_not_found; an older version's cont
   );
 });
 
-test("search: Core's answer over Core's source from the store, built once, on the first search", async (t) => {
+test("search: Core's answer over Core's source from the store, built on each search, so a kept port sees later edits", async (t) => {
   const store = await folder(t, {
     "tasks/a.md": doc("Task", "Hive inspection", "Check the bees.\n"),
     "notes/b.md": doc("Note", "Honey", "Bees make honey.\n"),
   });
-  let lists = 0;
-  const counted = new Proxy(store, {
-    get(target, property) {
-      if (property === "list") return async (prefix?: string) => (lists++, target.list(prefix));
-      const value = Reflect.get(target, property, target);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
-  const search = localSearchSource(counted);
-  assert.equal(lists, 0);
+  const search = localSearchSource(store);
   const request = { query: "bees", match: "auto" as const, limit: 10 };
   const ours = await searchDocuments(search, request, { scope: "here" });
-  await searchDocuments(search, request, { scope: "here" });
-  assert.equal(lists, 1);
   const core = await searchDocuments(await searchSourceFromBackend(store), request, { scope: "here" });
   assert.deepEqual(ours, core);
-  const answer = data(await run("documents.search.v1", { query: "bees" }, store));
-  assert.deepEqual(answer.hits.map((hit: { id: string }) => hit.id).sort(), ["notes/b", "tasks/a"]);
+  await store.write("notes/c", { id: "notes/c", frontmatter: { type: "Note", title: "More bees" }, body: "Bees again.\n" });
+  const later = await searchDocuments(search, request, { scope: "here" });
+  assert.deepEqual(later.hits.map((hit) => hit.id).sort(), ["notes/b", "notes/c", "tasks/a"]);
+  // The same through the operation, over one set of ports kept across calls.
+  const ports = localPorts(store);
+  const operation = localOperations.find((op) => op.contract.id === "documents.search.v1")!;
+  const ids = async () =>
+    data(await operation.answer({ query: "honey" }, ports, context())).hits.map((hit: { id: string }) => hit.id).sort();
+  assert.deepEqual(await ids(), ["notes/b"]);
+  await store.write("notes/d", { id: "notes/d", frontmatter: { title: "Jar" }, body: "Honey jar.\n" });
+  assert.deepEqual(await ids(), ["notes/b", "notes/d"]);
+});
+
+test("search: a failed or cancelled build leaves nothing behind, and a door's own source builder is used", async () => {
+  const store = new MemoryBackend();
+  await store.write("a", { id: "a", frontmatter: { title: "Bees" }, body: "Bees.\n" });
+  let calls = 0;
+  const search = localSearchSource(store, async (s, stop) => {
+    calls++;
+    if (calls === 1) throw new Error("build failed");
+    return searchSourceFromBackend(s, stop === undefined ? {} : { stop });
+  });
+  const request = { query: "bees", match: "auto" as const, limit: 10 };
+  await assert.rejects(searchDocuments(search, request, { scope: "here" }), /build failed/);
+  assert.deepEqual((await searchDocuments(search, request, { scope: "here" })).hits.map((hit) => hit.id), ["a"]);
+  assert.equal(calls, 2);
+  // A search cancelled before it answers does not poison the next one on the same ports.
+  const ports = localPorts(store);
+  const operation = localOperations.find((op) => op.contract.id === "documents.search.v1")!;
+  const cancelled = new AbortController();
+  cancelled.abort();
+  const stopped = await operation.answer({ query: "bees" }, ports, context({ signal: cancelled.signal }));
+  assert.equal((stopped as { error?: { code: string } }).error?.code, "cancelled");
+  assert.deepEqual(data(await operation.answer({ query: "bees" }, ports, context())).hits.map((hit: { id: string }) => hit.id), ["a"]);
 });
 
 test("read, query and model answer over the same ports a door hands in", async (t) => {

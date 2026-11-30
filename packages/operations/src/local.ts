@@ -22,7 +22,8 @@ import { documentsHistory, type HistoryReader, type HistoryVersion } from "./doc
 import { documentsQuery } from "./documents-query.js";
 import { documentsRead } from "./documents-read.js";
 import { documentsSearch } from "./documents-search.js";
-import type { Operation } from "./operation.js";
+import type { Operation, OperationAnswer, OperationContext, OperationContract } from "./operation.js";
+import { runOperation } from "./run.js";
 
 /** Code point order: UTF-8 byte order, the order an indexed store sorts ids in. */
 function compareCodePoints(a: string, b: string): number {
@@ -144,46 +145,79 @@ export function localHistoryReader(store: StorageBackend): HistoryReader {
   };
 }
 
+/** Builds a search source over a store. Core's in-memory source is the default; a door may hand in
+ * another, such as a disk-backed index. */
+export type SearchSourceBuilder = (store: StorageBackend, stop?: SearchStopV1) => Promise<SearchSource>;
+
+const inMemorySource: SearchSourceBuilder = (store, stop) =>
+  searchSourceFromBackend(store, stop === undefined ? {} : { stop });
+
 /**
- * `documents.search.v1`'s source: Core's in-memory source over every document, built on the first
- * search and kept for the port's life. Core bounds the corpus; over that bound it throws
- * `SearchLimitError`, which the operation answers `result_too_large`.
+ * `documents.search.v1`'s source. Each search builds its source afresh when it asks for evidence,
+ * so a port kept across calls always sees the store as it is, and a failed or cancelled build
+ * leaves nothing behind; that search's excerpts come from the same build. Core's in-memory source
+ * bounds the corpus and throws `SearchLimitError` over it, which the operation answers
+ * `result_too_large`.
  */
-export function localSearchSource(store: StorageBackend): SearchSource {
-  let built: Promise<SearchSource> | undefined;
-  const source = (stop?: SearchStopV1) => (built ??= searchSourceFromBackend(store, stop === undefined ? {} : { stop }));
+export function localSearchSource(store: StorageBackend, build: SearchSourceBuilder = inMemorySource): SearchSource {
+  let current: SearchSource | undefined;
   return {
-    evidence: async (terms, filters, bounds, stop) => (await source(stop)).evidence(terms, filters, bounds, stop),
-    text: async (hits) => (await source()).text(hits),
+    evidence: async (terms, filters, bounds, stop) => {
+      current = undefined;
+      const source = await build(store, stop);
+      current = source;
+      return source.evidence(terms, filters, bounds, stop);
+    },
+    text: async (hits) => {
+      if (current === undefined) throw new Error("Search text was asked for before any evidence");
+      return current.text(hits);
+    },
   };
 }
 
-/** Every port the local operations take, over one store. Each is built from Core and reads only
- * when its operation runs. `searchScope` binds search cursors to this bundle. */
-export function localPorts(store: StorageBackend, options: { readonly searchScope?: string } = {}) {
+/** Every port the local operations take, over one store. Each is built from Core and reads the
+ * store when its operation runs, so one set of ports serves a long-lived caller; give each
+ * concurrent search its own. `searchScope` binds search cursors to this bundle, and `searchSource`
+ * replaces Core's in-memory search source. */
+export function localPorts(
+  store: StorageBackend,
+  options: { readonly searchScope?: string; readonly searchSource?: SearchSourceBuilder } = {},
+) {
   return {
     store,
     readEdges: localEdgeReader(store),
     listFolder: localFolderLister(store),
     history: localHistoryReader(store),
-    search: localSearchSource(store),
+    search: localSearchSource(store, options.searchSource),
     ...(options.searchScope === undefined ? {} : { searchScope: options.searchScope }),
   };
 }
 
 export type LocalPorts = ReturnType<typeof localPorts>;
 
-/** An operation {@link localPorts} answer: its ports are among them, and the runner parses its input
- * against its own schema before `run`. */
-export type LocalOperation = Operation<string, z.ZodObject, z.ZodObject, LocalPorts, string>;
+/** An operation the local ports answer: its contract, and its run over those ports. */
+export interface LocalOperation {
+  readonly contract: OperationContract<string, z.ZodObject, z.ZodObject, string>;
+  /** `runOperation` over the local ports: never throws, answers the envelope. */
+  readonly answer: (input: unknown, ports: LocalPorts, context: OperationContext) => Promise<OperationAnswer>;
+}
+
+/** `ports` hands the operation its own ports out of the local ones; an operation whose ports the
+ * local ones lack is a type error here. */
+function local<Id extends string, I extends z.ZodObject, D extends z.ZodObject, P extends object, C extends string>(
+  operation: Operation<Id, I, D, P, C>,
+  ports: (all: LocalPorts) => P,
+): LocalOperation {
+  return { contract: operation, answer: (input, all, context) => runOperation(operation, input, ports(all), context) };
+}
 
 /** The operations {@link localPorts} answer, in id order. */
 export const localOperations: readonly LocalOperation[] = Object.freeze([
-  bundlesFolder,
-  bundlesModel,
-  documentsEdges,
-  documentsHistory,
-  documentsQuery,
-  documentsRead,
-  documentsSearch,
-] as unknown[] as LocalOperation[]);
+  local(bundlesFolder, (all) => all),
+  local(bundlesModel, (all) => all),
+  local(documentsEdges, (all) => all),
+  local(documentsHistory, (all) => all),
+  local(documentsQuery, (all) => all),
+  local(documentsRead, (all) => all),
+  local(documentsSearch, (all) => all),
+]);

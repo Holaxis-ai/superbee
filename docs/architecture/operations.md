@@ -53,7 +53,9 @@ offers the operation.
 `@superbee/operations/local` builds those ports, and a search source, from Core over any store:
 `localPorts(store)` hands in every port and `localOperations` lists what they answer. It is for a
 door over a local bundle (the CLI's `op run`, a local MCP server); it reads the documents it needs
-on each call, so it is no index. Search uses Core's in-memory source, with Core's corpus bound.
+on each call, so it is no index, and one set of ports may serve a long-lived caller. Search builds
+Core's in-memory source on each search, with Core's corpus bound, unless the door hands in its own
+source builder (`searchSource`).
 
 Not here yet: `documents.relationships.v1` (its cursor names its bundle, and changing that changes
 its schema), `bundles.graph.v1` (its read identity covers a door's bundle key, and it reads a
@@ -65,7 +67,8 @@ door's graph index and cache), `bundles.inspect.v1`, `bundles.list.v1`, and ever
   can give, the runner's included, in its own wire order); optional `messages` and `retryable`
   (the operation's own wording and retry table); optional `error` (keys a refusal carries after
   `code`, `message` and `retryable`, such as a write's state); `maximumInputBytes` and
-  `maximumOutputBytes`. `defineContract()` checks one when its module loads.
+  `maximumOutputBytes`; `writes: true` on an operation that changes the bundle (absent: it only
+  reads). `defineContract()` checks one when its module loads.
 - `Operation`: a contract plus `run(ports, input, context)`. `Ports` is a type parameter
   (`StorePorts`, `{store}`, by default), so an operation that needs a search port asks for it and
   no other operation does. `defineOperation(contract, run)`.

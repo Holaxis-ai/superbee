@@ -8,7 +8,6 @@ import path from "node:path";
 
 import { versionOfBytes } from "@superbee/core";
 import { FilesystemBackend } from "@superbee/core/filesystem";
-import { runOperation } from "@superbee/operations";
 import { localOperations, localPorts } from "@superbee/operations/local";
 import { decode } from "@toon-format/toon";
 
@@ -80,8 +79,8 @@ test("op list on a local bundle names every packaged read with its inputs, and a
     operations: Array<{ id: string; inputs: { required: string[]; optional: string[] }; read_only: boolean }>;
   };
   assert.equal(record.home, "local");
-  assert.deepEqual(record.operations.map(({ id }) => id), localOperations.map(({ id }) => id));
-  assert.deepEqual(Object.keys(INPUTS), localOperations.map(({ id }) => id), "every local operation has a run below");
+  assert.deepEqual(record.operations.map(({ id }) => id), localOperations.map(({ contract }) => contract.id));
+  assert.deepEqual(Object.keys(INPUTS), localOperations.map(({ contract }) => contract.id), "every local operation has a run below");
   const read = record.operations.find(({ id }) => id === "documents.read.v1")!;
   assert.deepEqual(read, { id: "documents.read.v1", inputs: { required: ["documentId"], optional: [] }, read_only: true });
 });
@@ -90,13 +89,13 @@ test("op run answers every packaged read on a local bundle with the envelope the
   const where = await bundle();
   const ports = localPorts(new FilesystemBackend(where.dir), { searchScope: versionOfBytes(where.dir) });
   for (const operation of localOperations) {
-    const input = INPUTS[operation.id]!;
-    const { out, error } = await runIn(where, [operation.id, "--input", JSON.stringify(input), "--json"]);
-    assert.equal(error, undefined, `${operation.id}: ${error?.message}`);
+    const input = INPUTS[operation.contract.id]!;
+    const { out, error } = await runIn(where, [operation.contract.id, "--input", JSON.stringify(input), "--json"]);
+    assert.equal(error, undefined, `${operation.contract.id}: ${error?.message}`);
     const printed = JSON.parse(out) as { ok: boolean; operationId: string };
-    assert.deepEqual(Object.keys(printed), ["ok", "operationId", "data"], operation.id);
+    assert.deepEqual(Object.keys(printed), ["ok", "operationId", "data"], operation.contract.id);
     assert.equal(printed.ok, true, out);
-    assert.deepEqual(printed, await runOperation(operation, input, ports, cliOperationContext()), operation.id);
+    assert.deepEqual(printed, await operation.answer(input, ports, cliOperationContext()), operation.contract.id);
   }
 });
 

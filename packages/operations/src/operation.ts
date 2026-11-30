@@ -78,6 +78,8 @@ export interface OperationContract<
   readonly retryable?: readonly Code[];
   /** Keys a refusal may carry after `code`, `message` and `retryable`, such as a write's state. */
   readonly error?: z.ZodRawShape;
+  /** Set on an operation that changes the bundle. Absent, the operation only reads. */
+  readonly writes?: true;
   /** Bounds on the canonical JSON of the input and of the whole answer, in UTF-8 bytes. */
   readonly maximumInputBytes: number;
   readonly maximumOutputBytes: number;
