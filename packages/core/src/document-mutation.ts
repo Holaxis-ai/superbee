@@ -21,13 +21,14 @@ import { kindDeprecationTransition } from "./kind-deprecation.js";
 import { KindConformanceError } from "./kind-conformance-error.js";
 import { undeclaredFieldWarnings } from "./kind-undeclared-fields.js";
 import { assertAuthoredOkfStandardFields } from "./okf-standard-fields.js";
-import { applyV02MutationMetadata } from "./document-write-policy.js";
+import { applyDocumentMutationMetadata } from "./document-write-policy.js";
 import { assertFieldPreconditions } from "./document-precondition.js";
 import { normalizeDocumentBodyForStorage } from "./frontmatter.js";
 import { parseTimestamp } from "./freshness.js";
 import { meaningfulChangeTimeValue } from "./meaningful-change-time.js";
 import { persistMutationActor, SUPERBEE_UPDATED_BY_FIELD } from "./mutation-attribution.js";
-import { assertOkfMutationVersion } from "./okf-authoring.js";
+import { assertOkfMutationVersion, type OkfEdition } from "./okf-authoring.js";
+import { isOkfRecord } from "./okf-authored-values.js";
 import {
   defaultTimestampAndValidateAgainstRegistry,
   kindValueGuidance,
@@ -169,7 +170,7 @@ export interface DocumentMutationResult {
 /** Guidance for a write that persists `after` over `before`; never consulted for a refused write. */
 function writeGuidance(
   registry: KindRegistry,
-  okfVersion: "0.1" | "0.2",
+  okfVersion: OkfEdition,
   before: OkfDocument | undefined,
   after: { frontmatter: Frontmatter },
 ): KindValueGuidance[] {
@@ -179,7 +180,7 @@ function writeGuidance(
 
 function withoutAutomaticMutationActor(
   frontmatter: Frontmatter,
-  okfVersion: "0.1" | "0.2",
+  okfVersion: OkfEdition,
   kindRequiresActor: boolean,
 ): Frontmatter {
   if (okfVersion === "0.1") {
@@ -205,7 +206,7 @@ function isNoopMutation(
   existing: OkfDocument,
   candidate: DocumentMutationCandidate,
   compareTimestamp: boolean,
-  okfVersion: "0.1" | "0.2",
+  okfVersion: OkfEdition,
   ignoreAutomaticActor = false,
   kindRequiresActor = false,
 ): boolean {
@@ -221,13 +222,14 @@ function isNoopMutation(
   const candidateFrontmatterWithActorPolicy = ignoreAutomaticActor
     ? withoutAutomaticMutationActor(candidate.frontmatter, okfVersion, kindRequiresActor)
     : candidate.frontmatter;
-  const existingFrontmatter = compareTimestamp
+  const compareLegacyTimestamp = compareTimestamp && okfVersion !== "0.3";
+  const existingFrontmatter = compareLegacyTimestamp
     ? withCanonicalComparableTimestamp(existingFrontmatterWithActorPolicy, okfVersion)
     : existingFrontmatterWithActorPolicy;
-  const candidateFrontmatter = compareTimestamp
+  const candidateFrontmatter = compareLegacyTimestamp
     ? withCanonicalComparableTimestamp(candidateFrontmatterWithActorPolicy, okfVersion)
     : candidateFrontmatterWithActorPolicy;
-  if (okfVersion === "0.2") {
+  if (okfVersion !== "0.1") {
     const withoutGeneratedAt = (frontmatter: Frontmatter): Frontmatter => {
       const generated = frontmatter.generated;
       if (generated === null || typeof generated !== "object" || Array.isArray(generated)) {
@@ -252,7 +254,7 @@ function attributeCandidate(
   candidate: DocumentMutationCandidate,
   actor: string | undefined,
   persistActor: boolean,
-  okfVersion: "0.1" | "0.2",
+  okfVersion: OkfEdition,
   registry: KindRegistry,
 ): DocumentMutationCandidate {
   if (!persistActor) return candidate;
@@ -282,7 +284,7 @@ function validateCandidate(
   candidate: DocumentMutationCandidate,
   registry: KindRegistry,
   strict: boolean,
-  okfVersion: "0.1" | "0.2",
+  okfVersion: OkfEdition,
   now: () => string,
   existing?: OkfDocument,
 ): RegistryValidationResult & { undeclared: ValidationWarning[] } {
@@ -292,7 +294,7 @@ function validateCandidate(
     registry,
     { okfVersion, now },
   );
-  if (okfVersion === "0.2") assertAuthoredOkfStandardFields(candidate.frontmatter, existing?.frontmatter);
+  if (okfVersion !== "0.1") assertAuthoredOkfStandardFields(candidate.frontmatter, existing?.frontmatter, { okfVersion });
   if (strict && result.kind && result.warnings.length > 0) {
     throw new KindConformanceError(id, result.kind.governs, result.warnings, okfVersion);
   }
@@ -312,7 +314,7 @@ function validateUnchangedDocument(
   existing: OkfDocument,
   registry: KindRegistry,
   strict: boolean,
-  okfVersion: "0.1" | "0.2",
+  okfVersion: OkfEdition,
 ): ValidationWarning[] {
   assertDeprecation(existing.id, existing, registry, existing);
   const kind = registry.kinds.get(String(existing.frontmatter.type));
@@ -323,10 +325,11 @@ function validateUnchangedDocument(
   return warnings;
 }
 
-function withV02Metadata(
+function withGenerationMetadata(
+  id: ConceptId,
   candidate: DocumentMutationCandidate,
   existing: OkfDocument | undefined,
-  okfVersion: string,
+  okfVersion: OkfEdition,
   registry: KindRegistry,
   now: () => string,
   seedGenerationClock: boolean,
@@ -334,9 +337,13 @@ function withV02Metadata(
   compareTimestamp: boolean,
   producer: string | undefined,
 ): DocumentMutationCandidate {
-  if (okfVersion !== "0.2") return candidate;
+  if (okfVersion === "0.1") return candidate;
   const kind = registry.kinds.get(String(candidate.frontmatter.type));
-  return applyV02MutationMetadata({
+  const generated = candidate.frontmatter.generated;
+  const clock = okfVersion === "0.3"
+    ? isOkfRecord(generated) ? generated.at : undefined
+    : meaningfulChangeTimeValue(candidate.frontmatter);
+  return applyDocumentMutationMetadata({
     existing,
     candidate,
     meaningfulChangeAt: now(),
@@ -353,10 +360,10 @@ function withV02Metadata(
     // already existing. Callers installing definitions opt out via `seedGenerationClock: false`.
     requireGenerationClock: existing === undefined
       && seedGenerationClock
-      && (!(kind?.fields.required.includes("timestamp") ?? false)
+      && (okfVersion === "0.3" || !(kind?.fields.required.includes("timestamp") ?? false)
         || Object.hasOwn(candidate.frontmatter, "timestamp"))
-      && parseTimestamp(meaningfulChangeTimeValue(candidate.frontmatter), okfVersion) === null,
-  });
+      && parseTimestamp(clock, okfVersion) === null,
+  }, okfVersion === "0.3" ? { okfVersion, id } : { okfVersion });
 }
 
 /** One stable instant per CAS decision, shared by every clock a bundle Kind explicitly carries. */
@@ -372,7 +379,7 @@ export interface PrepareDocumentMutationOptions {
   id: ConceptId;
   registry: KindRegistry;
   strict: boolean;
-  okfVersion: "0.1" | "0.2";
+  okfVersion: OkfEdition;
   now?: () => string;
   actor?: string;
   /** Content producer for generated.by; defaults to actor when omitted. */
@@ -392,7 +399,7 @@ export function prepareDocumentMutationCandidate(
   const persistActor = resolvePersistActor(opts);
   const mode = opts.mode ?? "patch";
   const decisionNow = onceNow(opts.now ?? (() => new Date().toISOString()));
-  const withMetadata = withV02Metadata(structuredClone(rawCandidate), existing, opts.okfVersion, opts.registry,
+  const withMetadata = withGenerationMetadata(opts.id, structuredClone(rawCandidate), existing, opts.okfVersion, opts.registry,
     decisionNow, opts.seedGenerationClock ?? true, opts.actor, opts.compareTimestamp ?? false, opts.producer);
   // Legacy patch actor edits are authored content. Overwrite compares its automatically
   // attributed replacement, while patch compares the caller's candidate before attribution.
@@ -401,7 +408,7 @@ export function prepareDocumentMutationCandidate(
     : withMetadata;
   if (mode !== "create-only") assertDeprecation(opts.id, comparison, opts.registry, existing);
   if (mode !== "create-only" && existing && isNoopMutation(existing, comparison, opts.compareTimestamp ?? false, opts.okfVersion,
-    (mode === "overwrite" || opts.okfVersion === "0.2") && persistActor && opts.actor !== undefined,
+    (mode === "overwrite" || opts.okfVersion !== "0.1") && persistActor && opts.actor !== undefined,
     opts.registry.kinds.get(String(comparison.frontmatter.type))?.fields.required.includes("actor") ?? false)) {
     return { candidate: { frontmatter: structuredClone(existing.frontmatter), body: existing.body }, changed: false, warnings: validateUnchangedDocument(existing, opts.registry, opts.strict, opts.okfVersion), guidance: [] };
   }

@@ -37,7 +37,7 @@ function buildCompletingUpdateCommand(
   id: ConceptId,
   violations: ValidationWarning[],
   kind: KindConvention | undefined,
-  okfVersion?: "0.1" | "0.2",
+  okfVersion?: KindConformanceError["okfVersion"],
 ): string | undefined {
   if (!kind) return undefined;
   const declaredFields = new Set([...kind.fields.required, ...kind.fields.optional]);

@@ -15,12 +15,113 @@ import {
 import { InvalidInputError } from "../src/errors.js";
 import { MemoryBackend } from "../src/memory-backend.js";
 import { validateAgainstKind } from "../src/kinds.js";
+import { appendVerificationEvent, trustTier } from "../src/verification.js";
 import { defaultActor, VersionConflict } from "../src/versioning.js";
 import type { KindConvention, KindRegistry } from "../src/kinds.js";
 import type { DocumentMutationMode, MutateDocumentOptions } from "../src/document-mutation.js";
 import type { Bundle, ConceptId, OkfDocument, Version, WriteOptions } from "../src/types.js";
 
 const EMPTY_REGISTRY: KindRegistry = { kinds: new Map(), warnings: [] };
+
+test("OKF 0.3 preparation separates stored revisions, content generation, and verification", () => {
+  const at = "2026-07-16T12:00:00Z";
+  const original: OkfDocument = {
+    id: "notes/a",
+    frontmatter: {
+      type: "Note",
+      timestamp: "producer-extension",
+      generated: { by: "human:writer", at: "2026-07-15", tool: { name: "fixture" } },
+      verified: { by: "human:reviewer", at: "2026-07-16", evidence: ["first"] },
+      extension: { policy: { revision: 2 } },
+    },
+    body: "# Scope\n\nSee [source](../refs/source.md#facts) for the *current* value.\n",
+  };
+  const prepare = (existing: OkfDocument, raw: { frontmatter: OkfDocument["frontmatter"]; body: string }) =>
+    prepareDocumentMutationCandidate(existing, raw, {
+      okfVersion: "0.3", id: existing.id, registry: EMPTY_REGISTRY, strict: false,
+      now: () => at, actor: "process:editor",
+    });
+  const same = prepare(original, original);
+  assert.equal(same.changed, false);
+  assert.deepEqual(same.candidate, { frontmatter: original.frontmatter, body: original.body });
+
+  const body = "Scope\n=====\n\nSee  [source][r]\nfor the _current_ value.\n\n[r]: /refs/source.md#facts\n";
+  const trivial = prepare(original, { ...original, body });
+  assert.equal(trivial.changed, true);
+  assert.equal(trivial.candidate.body, body);
+  assert.deepEqual(trivial.candidate.frontmatter.generated, original.frontmatter.generated);
+  assert.equal(trustTier(trivial.candidate.frontmatter, "0.3"), "human-reviewed");
+
+  const changed = prepare(original, { ...original, body: body.replace("#facts", "#projections") });
+  assert.equal(changed.changed, true);
+  assert.deepEqual(changed.candidate.frontmatter.generated, {
+    by: "process:editor", at, tool: { name: "fixture" },
+  });
+  assert.deepEqual(changed.candidate.frontmatter.verified, original.frontmatter.verified);
+  assert.deepEqual(changed.candidate.frontmatter.extension, original.frontmatter.extension);
+  assert.equal(changed.candidate.frontmatter.timestamp, original.frontmatter.timestamp);
+  assert.equal(trustTier(changed.candidate.frontmatter, "0.3"), "unverified");
+
+  const newDoc = { id: original.id, ...changed.candidate };
+  const verified = prepare(newDoc, {
+    ...newDoc,
+    frontmatter: appendVerificationEvent(newDoc.frontmatter, { by: "qa:check", at }, "0.3"),
+  });
+  assert.equal(verified.changed, true);
+  assert.deepEqual(verified.candidate.frontmatter.generated, changed.candidate.frontmatter.generated);
+  assert.deepEqual(verified.candidate.frontmatter.verified, [
+    original.frontmatter.verified, { by: "qa:check", at },
+  ]);
+  assert.equal(trustTier(verified.candidate.frontmatter, "0.3"), "machine-confirmed");
+  assert.equal(prepare({ id: original.id, ...verified.candidate }, verified.candidate).changed, false);
+});
+
+test("OKF 0.3 preparation retains the meaning of block structure, literal text and claim keys", () => {
+  const cases = [
+    ["A line\nanother line", "A line  \nanother line"],
+    ["`a b`", "`a  b`"],
+    ["<code>a b</code>", "<code>a  b</code>"],
+    ["```text\na b\n```", "```text\na  b\n```"],
+    ["# Scope", "## Scope"],
+    ["[source](ref.md?from=1#facts)", "[source](./ref.md?from=2#facts)"],
+    ["[source](ref.md)", "[source](other.md)"],
+    ["Claim.[^source]\n\n[^source]: same", "Claim.[^other]\n\n[^other]: same"],
+  ];
+  for (const [before, after] of cases) {
+    const existing = {
+      id: "notes/a", frontmatter: { type: "Note", generated: { by: "human:writer", at: "2026-07-15" } },
+      body: before!,
+    };
+    const prepared = prepareDocumentMutationCandidate(existing, { ...existing, body: after! }, {
+      okfVersion: "0.3", id: existing.id, registry: EMPTY_REGISTRY, strict: false,
+      now: () => "2026-07-16",
+    });
+    assert.deepEqual(prepared.candidate.frontmatter.generated, {
+      by: "process:superbee", at: "2026-07-16",
+    }, after);
+  }
+});
+
+test("OKF 0.3 does not keep old trust after the first substantive edit to an imported empty generation record", () => {
+  const existing = {
+    id: "notes/a",
+    frontmatter: {
+      type: "Note",
+      generated: null,
+      verified: { by: "human:reviewer", at: "2026-07-15" },
+    },
+    body: "Original content.",
+  };
+  const opts = { okfVersion: "0.3" as const, id: existing.id, registry: EMPTY_REGISTRY, strict: false,
+    now: () => "2026-07-16" };
+  const unchanged = prepareDocumentMutationCandidate(existing, existing, opts);
+  assert.equal(unchanged.changed, false);
+  assert.equal(trustTier(unchanged.candidate.frontmatter, "0.3"), "human-reviewed");
+  const changed = prepareDocumentMutationCandidate(existing, { ...existing, body: "New content." }, opts);
+  assert.deepEqual(changed.candidate.frontmatter.generated, { by: "process:superbee", at: "2026-07-16" });
+  assert.deepEqual(changed.candidate.frontmatter.verified, existing.frontmatter.verified);
+  assert.equal(trustTier(changed.candidate.frontmatter, "0.3"), "unverified");
+});
 const FRESH_KIND: KindConvention = {
   id: "conventions/fresh",
   title: "Fresh",

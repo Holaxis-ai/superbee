@@ -3,7 +3,7 @@ import { isOkfLifecycleStatus } from "./okf-lifecycle.js";
 import { InvalidInputError } from "./errors.js";
 import { authoredOkfActorForms, isOkfActor } from "./okf-actor.js";
 import { assertAuthoredOkfTimestamps } from "./okf-timestamps.js";
-import { authoredOkfRows, isOkfRecord, okfValuesEqual, type OkfRecord } from "./okf-authored-values.js";
+import { authoredOkfRows, isAbsentOkfValue, isOkfRecord, okfValuesEqual, type OkfRecord } from "./okf-authored-values.js";
 
 /** Standard authoring coordinates cannot be retired by a domain Kind convention. */
 export const OKF_STANDARD_FIELD_NAMES = ["type", "title", "description", "resource", "tags", "status", "sources", "generated", "verified", "stale_after", "usage_window", "runtime", "computation", "parameters", "executor", "attester", "okf_version"] as const;
@@ -69,7 +69,9 @@ export function assertAuthoredOkfStandardFields(
   if (Object.hasOwn(frontmatter, "tags") && !(existing && Object.hasOwn(existing, "tags") && okfValuesEqual(frontmatter.tags, existing.tags))) strings(frontmatter.tags, "tags");
   field(frontmatter, "status", "status", isOkfLifecycleStatus, "draft, stable, or deprecated", existing);
   mapping(frontmatter, "usage_window", "usage_window", existing);
-  const generated = mapping(frontmatter, "generated", "generated", existing);
+  const generated = currentEdition && isAbsentOkfValue(frontmatter.generated)
+    ? undefined
+    : mapping(frontmatter, "generated", "generated", existing);
   if (generated) {
     const previous = isOkfRecord(existing?.generated) ? existing.generated : undefined;
     // A missing actor is grandfathered only on an entirely unchanged imported record.

@@ -1,5 +1,6 @@
 import { InvalidInputError } from "./errors.js";
 import type { ValidationWarning } from "./content-type.js";
+import type { OkfEdition } from "./okf-authoring.js";
 import type { ConceptId } from "./types.js";
 
 /**
@@ -10,13 +11,13 @@ export class KindConformanceError extends InvalidInputError {
   readonly id: ConceptId;
   readonly governs: string;
   readonly violations: ValidationWarning[];
-  readonly okfVersion?: "0.1" | "0.2";
+  readonly okfVersion?: OkfEdition;
 
   constructor(
     id: ConceptId,
     governs: string,
     violations: ValidationWarning[],
-    okfVersion?: "0.1" | "0.2",
+    okfVersion?: OkfEdition,
   ) {
     super(`'${id}' does not satisfy the '${governs}' kind: ${violations.map((warning) => warning.message).join("; ")}`);
     this.name = "KindConformanceError";

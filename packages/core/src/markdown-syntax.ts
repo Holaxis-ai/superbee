@@ -5,8 +5,10 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfm } from "micromark-extension-gfm";
 import { gfmFromMarkdown } from "mdast-util-gfm";
-import type { Link, LinkReference, Root, RootContent } from "mdast";
-import type { RawLink } from "./links.js";
+import type { Definition, Link, LinkReference, Root, RootContent } from "mdast";
+import { resolveConceptId, type RawLink } from "./links.js";
+import { okfValuesEqual } from "./okf-authored-values.js";
+import type { ConceptId } from "./types.js";
 
 export const MAX_MARKDOWN_CHARS = 262_144;
 
@@ -92,27 +94,100 @@ export function parseWithinLimits(source: string): Root | null {
   }
 }
 
+type MarkdownNode = Root | RootContent;
+
+function* markdownNodes(root: Root): Generator<{ node: MarkdownNode; depth: number }> {
+  const pending = [{ node: root as MarkdownNode, depth: 0 }];
+  while (pending.length > 0) {
+    const row = pending.pop()!;
+    yield row;
+    const { node, depth } = row;
+    if ("children" in node) {
+      for (let i = node.children.length - 1; i >= 0; i--) pending.push({ node: node.children[i]!, depth: depth + 1 });
+    }
+  }
+}
+
+function rememberDefinition(definitions: Map<string, Definition>, node: MarkdownNode): void {
+  if (node.type === "definition" && !definitions.has(node.identifier)) definitions.set(node.identifier, node);
+}
+
+function boundedMarkdown(source: string): Root | null {
+  return source.length <= MAX_MARKDOWN_CHARS ? parseWithinLimits(source) : null;
+}
+
 /** Read authored inline and reference links, excluding images, code and unused definitions. */
 export function readCommonMarkLinks(source: string): RawLink[] | null {
   if (!source.includes("[")) return [];
-  const root = source.length <= MAX_MARKDOWN_CHARS ? parseWithinLimits(source) : null;
+  const root = boundedMarkdown(source);
   if (!root) return null;
-  const definitions = new Map<string, string>();
+  const definitions = new Map<string, Definition>();
   const links: Array<Link | LinkReference> = [];
-  const pending: Array<Root | RootContent> = [root];
-  while (pending.length > 0) {
-    const node = pending.pop()!;
-    if (node.type === "definition" && !definitions.has(node.identifier)) definitions.set(node.identifier, node.url);
+  for (const { node } of markdownNodes(root)) {
+    rememberDefinition(definitions, node);
     if (node.type === "link" || node.type === "linkReference") links.push(node);
-    if ("children" in node) {
-      for (let i = node.children.length - 1; i >= 0; i--) pending.push(node.children[i]!);
-    }
   }
   return links.flatMap((link) => {
-    const href = link.type === "link" ? link.url : definitions.get(link.identifier);
+    const href = link.type === "link" ? link.url : definitions.get(link.identifier)?.url;
     if (href === undefined) return [];
     const start = link.children[0]?.position?.start.offset;
     const end = link.children.at(-1)?.position?.end.offset;
     return [{ href, text: start === undefined || end === undefined ? "" : source.slice(start, end) }];
   });
+}
+
+function linkDestination(id: ConceptId, href: string): string | { id: ConceptId; suffix: string } {
+  const target = resolveConceptId(id, href, "0.3");
+  if (target === null) return href;
+  return { id: target, suffix: href.match(/[?#][\s\S]*$/)?.[0] ?? "" };
+}
+
+function nodeMeaning(
+  id: ConceptId, node: MarkdownNode, definitions: ReadonlyMap<string, Definition>,
+): Record<string, unknown> {
+  if (node.type === "link" || node.type === "image") {
+    return { type: node.type, url: linkDestination(id, node.url), title: node.title ?? null,
+      ...(node.type === "image" ? { alt: node.alt ?? null } : {}) };
+  }
+  if (node.type === "linkReference" || node.type === "imageReference") {
+    const reference = definitions.get(node.identifier);
+    if (reference) {
+      return { type: node.type === "linkReference" ? "link" : "image",
+        url: linkDestination(id, reference.url), title: reference.title ?? null,
+        ...(node.type === "imageReference" ? { alt: node.alt ?? null } : {}) };
+    }
+  }
+  if (node.type === "text") return { type: node.type, value: node.value.replace(/[\t\r\n ]+/g, " ") };
+  const properties: Record<string, unknown> = { ...node };
+  delete properties.position;
+  delete properties.children;
+  return properties;
+}
+
+function markdownMeaning(id: ConceptId, root: Root): Generator<readonly [number, Record<string, unknown>]> | null {
+  const definitions = new Map<string, Definition>();
+  for (const { node } of markdownNodes(root)) {
+    // Inline HTML can change how adjacent Markdown text interprets whitespace, such as in <pre>.
+    if (node.type === "html") return null;
+    rememberDefinition(definitions, node);
+  }
+  return (function* () {
+    for (const { node, depth } of markdownNodes(root)) {
+      if (node.type !== "definition") yield [depth, nodeMeaning(id, node, definitions)] as const;
+    }
+  })();
+}
+
+/** A repaired spelling can keep trust only when both bodies have demonstrably equal meaning. */
+export function sameMarkdownMeaning(id: ConceptId, before: string, after: string): boolean {
+  const previous = boundedMarkdown(before);
+  const candidate = boundedMarkdown(after);
+  if (!previous || !candidate) return false;
+  const prior = markdownMeaning(id, previous);
+  const next = markdownMeaning(id, candidate);
+  if (!prior || !next) return false;
+  for (const node of prior) {
+    if (!okfValuesEqual(node, next.next().value)) return false;
+  }
+  return next.next().done === true;
 }

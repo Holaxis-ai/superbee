@@ -3,6 +3,7 @@ import { InvalidInputError } from "./errors.js";
 export const SUPPORTED_OKF_AUTHORING_VERSIONS = ["0.1", "0.2"] as const;
 export const DEFAULT_OKF_AUTHORING_VERSION = "0.2";
 export type OkfAuthoringVersion = (typeof SUPPORTED_OKF_AUTHORING_VERSIONS)[number];
+export type OkfEdition = OkfAuthoringVersion | "0.3";
 
 function canAuthor(version: string): version is OkfAuthoringVersion {
   return (SUPPORTED_OKF_AUTHORING_VERSIONS as readonly string[]).includes(version);
