@@ -1,0 +1,39 @@
+{
+  "name": "@superbee/operations",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Superbee operations: each operation's id, input and answer schemas, refusal codes, bounds and the code that runs it over narrow ports. Doors call operations; admission stays with the door.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Holaxis-ai/superbee.git",
+    "directory": "packages/operations"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test ./test/*.test.ts"
+  },
+  "peerDependencies": {
+    "@superbee/core": ">=0.2.0-pre.52 <0.3.0-0",
+    "zod": "~4.6.7"
+  },
+  "devDependencies": {
+    "@superbee/core": "*",
+    "typescript": "^5.4.0",
+    "zod": "4.6.7"
+  }
+}
