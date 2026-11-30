@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -699,6 +699,23 @@ test("mutation edition is authoritative from the bundle root and cannot be overr
     } as MutateDocumentOptions & { okfVersion: string }),
     (error: unknown) => error instanceof Error && /Unsupported OKF mutation version '0\.3'/.test(error.message),
   );
+});
+
+test("versioned authoring refuses unknown bundle editions while raw bytes stay readable", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "superbee-unknown-write-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bundle = { root };
+  const file = path.join(root, "notes", "a.md");
+  await mkdir(path.dirname(file));
+  const source = "---\ntype: Note\nx-producer: future\n---\nOriginal\n";
+  await writeFile(path.join(root, "index.md"), "---\nokf_version: '9.9'\n---\n# Bundle\n");
+  await writeFile(file, source);
+  const initial = await readDocVersioned(bundle, "notes/a");
+  await assert.rejects(
+    () => writeDocVersioned(bundle, { ...initial.doc, body: "Changed\n" }, { expectedVersion: initial.version }),
+    /Unsupported OKF mutation version '9[.]9'/,
+  );
+  assert.equal(await readFile(file, "utf8"), source);
 });
 
 test("v0.2 substantive mutation advances generated.at and replaces producer with the mutation actor", async () => {

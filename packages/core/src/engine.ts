@@ -17,6 +17,7 @@ import {
 import { InvalidInputError } from "./errors.js";
 import { isUsableTimestamp } from "./frontmatter-contract.js";
 import { parseLinksFromDoc } from "./links.js";
+import { assertOkfMutationVersion } from "./okf-authoring.js";
 import { assertSafeConceptId, isReservedFile, pathFromConceptId } from "./paths.js";
 import { parseLeadingFrontmatter } from "./portable-frontmatter.js";
 import { MAX_RELATIONSHIP_PAGE_ROWS, pageRelationshipSources, type IndexedRelationshipPage, type RelationshipPosition, type RelationshipSource } from "./relationships.js";
@@ -86,6 +87,7 @@ async function persistDocForEdition(
   options?: WriteOptions,
   inventoryPremise?: DocumentInventoryPremise,
 ): Promise<WriteResult> {
+  assertOkfMutationVersion(okfVersion);
   let saved: OkfDocument;
   if (okfVersion === "0.1") {
     const existingTimestamp = doc.frontmatter.timestamp;
