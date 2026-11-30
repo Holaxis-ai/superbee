@@ -12,7 +12,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { foldPath } from "./path-fold.js";
+import { FoldedPaths, foldPath } from "./path-fold.js";
 
 import {
   assertSafeBlobKey,
@@ -238,25 +238,20 @@ export function classifyEntryPath(entryPath: string): EntryKind {
  * the files in it would no longer be at the paths their ids name).
  */
 export function findEntryCollision(paths: readonly string[]): readonly [string, string] | null {
-  const files = new Map<string, string>();
-  /** Folded folder path to its spelling and the entry that first needed it. */
-  const dirs = new Map<string, { spelling: string; by: string }>();
+  const index = new FoldedPaths<string>();
   for (const entryPath of paths) {
-    const segments = entryPath.split("/");
-    // One spelling per path under `foldPath`: two entries that fold together would overwrite one another.
-    const key = segments.map(foldPath).join("/");
-    const file = files.get(key) ?? dirs.get(key)?.by;
-    if (file !== undefined) return [file, entryPath];
-    files.set(key, entryPath);
-    for (let depth = 1; depth < segments.length; depth += 1) {
-      const spelling = segments.slice(0, depth).join("/");
-      const dirKey = segments.slice(0, depth).map(foldPath).join("/");
-      const asFile = files.get(dirKey);
-      if (asFile !== undefined) return [asFile, entryPath];
-      const seen = dirs.get(dirKey);
-      if (seen === undefined) dirs.set(dirKey, { spelling, by: entryPath });
-      else if (seen.spelling !== spelling) return [seen.by, entryPath];
+    const met = index.meets(entryPath);
+    if (met.length > 0) {
+      // The pair this check has always named: a path at the entry's own folded path (the same file,
+      // or a folder the entry would be a file over) first, else the first path the entry meets.
+      const key = foldPath(entryPath);
+      const atKey = met.find((other) => {
+        const folded = foldPath(other);
+        return folded === key || folded.startsWith(`${key}/`);
+      });
+      return [atKey ?? met[0]!, entryPath];
     }
+    index.add(entryPath, entryPath);
   }
   return null;
 }
