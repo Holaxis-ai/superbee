@@ -488,7 +488,7 @@ export async function mutateDocument(opts: MutateDocumentOptions): Promise<Docum
   const persistActor = resolvePersistActor(opts);
   const seedClock = opts.seedGenerationClock ?? true;
   const okfVersion = await readBundleOkfVersion(opts.bundle) ?? "0.1";
-  assertOkfMutationVersion(okfVersion, opts.mode);
+  assertOkfMutationVersion(okfVersion, opts.mode, opts.expectedVersion);
   const now = opts.now ?? (() => new Date().toISOString());
   const context: DocumentMutationContext = { okfVersion };
   if ((opts.input === undefined) === (opts.buildCandidate === undefined)) throw new InvalidInputError("Supply exactly one semantic input or buildCandidate.");

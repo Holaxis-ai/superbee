@@ -39,7 +39,7 @@ import {
   type PullReport,
   type SharedBase,
 } from "@superbee/browser-local";
-import { queryHeads, listBlobs, assertSafeConceptId, conceptIdFromPath, foldPath, FilesystemMutationLockError, FrontmatterRefusedError, isConventionId, InvalidInputError, parseMarkdown, RemoteError, type JournaledBackend } from "@superbee/core";
+import { queryHeads, listBlobs, assertSafeConceptId, conceptIdFromPath, foldPath, FilesystemMutationLockError, FrontmatterRefusedError, isConventionId, InvalidInputError, parseMarkdown, RemoteError, type JournaledBackend, type OkfAuthoringVersion } from "@superbee/core";
 import { decodePreparedBlobIntent, isOrdinaryBlobKey, type BlobIntentRecord, type BlobTargetScope } from "@superbee/core/storage";
 import { performHostedBlobDelivery } from "@superbee/core/hosted-client";
 import { createHostedBlobReadAdapter, createHostedBlobWriteAdapter } from "@superbee/core/hosted-transport";
@@ -405,7 +405,7 @@ interface Session {
   readonly routes: string;
   readonly store: FileJournaledBackend;
   readonly local: LocalBundle;
-  readonly okfVersion: "0.1" | "0.2" | undefined;
+  readonly okfVersion: OkfAuthoringVersion | undefined;
   readonly projection: ProjectionRecord;
   /** Host documents whose id cannot be a file in the folder, to the reason: left out of every listing, each held with a row. */
   readonly unsafeIds: Map<string, string>;
@@ -662,7 +662,7 @@ async function requeueRefused(store: JournaledBackend, eligible: (row: IntentRec
 }
 
 /** The frontmatter an intent's document carries: its content, or for a delete the version it removes. */
-function intentFrontmatter(row: IntentRecord, okfVersion: "0.1" | "0.2" | undefined): Record<string, unknown> | null {
+function intentFrontmatter(row: IntentRecord, okfVersion: OkfAuthoringVersion | undefined): Record<string, unknown> | null {
   const text = row.kind === DOCUMENT_DELETE_KIND ? row.baseContent : row.content;
   if (!text) return null;
   try {
@@ -714,7 +714,7 @@ interface Landed {
   conventionChanged: boolean;
 }
 
-function recordLanded(landed: Landed, row: IntentRecord, okfVersion: "0.1" | "0.2" | undefined): void {
+function recordLanded(landed: Landed, row: IntentRecord, okfVersion: OkfAuthoringVersion | undefined): void {
   const frontmatter = intentFrontmatter(row, okfVersion);
   if (isConventionId(row.target)) {
     if (typeof frontmatter?.governs === "string") landed.governed.add(frontmatter.governs);
@@ -730,7 +730,7 @@ function recordLanded(landed: Landed, row: IntentRecord, okfVersion: "0.1" | "0.
  * the documents in a later sync lands the Kind without touching its file. Anything else is not
  * resent: each resend spends the person's sync capacity.
  */
-function definitionRetry(row: IntentRecord, landed: Landed, okfVersion: "0.1" | "0.2" | undefined, models: boolean): boolean {
+function definitionRetry(row: IntentRecord, landed: Landed, okfVersion: OkfAuthoringVersion | undefined, models: boolean): boolean {
   const code = row.refusal?.code;
   if (isConventionId(row.target)) {
     // Only while the host answers `allowed`: otherwise the resend could only be refused.
@@ -2287,7 +2287,7 @@ async function resolveFolder(session: Session, id: string, choice: "keep" | "tak
     // conflict's resolution may.
     const reviewed = (await store.readWithJournal(id)).document;
     committed = await commitLocal(local, id, {
-      mode: "replace-document",
+      mode: session.okfVersion === "0.3" && !reviewed ? "create-only" : "replace-document",
       onAbsent: "create",
       ...(reviewed ? { bodyReplace: { replaceLinks: true }, expectedVersion: reviewed.version } : {}),
       buildCandidate: () => ({ frontmatter: parsed.frontmatter, body: parsed.body }),

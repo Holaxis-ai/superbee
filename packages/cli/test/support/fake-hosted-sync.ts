@@ -1071,8 +1071,8 @@ const onlyKeys = (body: Record<string, unknown>, allowed: readonly string[]) => 
 /** The strict input of each write (the outcome route takes the body of the write it identifies). */
 const WRITE_BODY_KEYS = {
   create: ["bundleId", "documentId", "expectAbsent", "frontmatter", "body"],
-  replace: ["bundleId", "documentId", "expectedVersion", "frontmatter", "body"],
-  delete: ["bundleId", "documentId", "expectedVersion"],
+  replace: ["bundleId", "documentId", "expectedVersion", "expectedOkfVersion", "frontmatter", "body"],
+  delete: ["bundleId", "documentId", "expectedVersion", "expectedOkfVersion"],
 } as const;
 
 const outcomeOf = (body: Record<string, unknown>): keyof typeof WRITE_BODY_KEYS => (body.expectAbsent === true ? "create" : body.body === undefined ? "delete" : "replace");
