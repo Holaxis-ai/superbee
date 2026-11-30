@@ -42,7 +42,7 @@ import {
   type Version,
   type WriteOptions,
 } from "@superbee/core/storage";
-import { queryHeads, writeDocVersionedGuarded, BodyReplaceError, captureBodyReplacePosture } from "@superbee/core/engine";
+import { deleteDoc, queryHeads, writeDocVersionedGuarded, BodyReplaceError, captureBodyReplacePosture } from "@superbee/core/engine";
 import { isRequestIdentity } from "@superbee/core/storage";
 import { assertStorableFrontmatter, captureRemoteFrontmatter, FrontmatterRefusedError, RemoteDocumentValueError } from "@superbee/core/document-codec";
 
@@ -855,11 +855,9 @@ function buildRouter(options: RouterOptions): (req: Request) => Promise<Response
   /**
    * `DELETE /docs/{id}`. Same validate-id-before-backend posture as `handleReadDoc`
    * (`assertValidDocId` — traversal and reserved-filename ids reject `400 USAGE`, backend
-   * never called). `backend.delete` already returns `false` for an absent target rather
-   * than throwing, so there is no `try/catch` shaping needed here beyond the shared
-   * catch-all (`VersionConflict` -> `412` via `errorFromCaught`, same as a write). `200
-   * { deleted }` unconditionally — never a `404`, matching the wire's absence-is-success
-   * contract (AXI P6).
+   * never called). Core admits the bundle edition before attempting deletion. A missing target
+   * in an admitted bundle returns `200 { deleted: false }`. The shared error handler maps
+   * `VersionConflict` to `412` as on a write.
    *
    * A delete that carried `If-Match` answers with the version headers naming that token: the
    * revision the delete acted on, and the version an identified delete's recorded outcome is
@@ -870,7 +868,7 @@ function buildRouter(options: RouterOptions): (req: Request) => Promise<Response
   async function handleDeleteDoc(backend: StorageBackend, id: ConceptId, req: Request): Promise<Response> {
     assertValidDocId(id);
     const options = deleteOptionsFromHeaders(req);
-    const deleted = await backend.delete(id, options);
+    const deleted = await deleteDoc(backend, id, options);
     const headers = options.expectedVersion === undefined ? {} : versionHeaders(options.expectedVersion);
     return jsonResponse(200, { deleted }, headers);
   }
