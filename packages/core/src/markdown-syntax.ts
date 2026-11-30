@@ -1,12 +1,14 @@
 /**
- * Parsing runs under a linear pre-scan limit. A document over the limit renders as source text with
- * `bounded` set. The scan uses counts and no clock, so the same document renders the same bytes on
- * every machine.
+ * The parser checks a linear pre-scan budget before building the tree. The scan uses source counts
+ * rather than a clock, so the same document meets the same budget on every machine.
  */
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfm } from "micromark-extension-gfm";
 import { gfmFromMarkdown } from "mdast-util-gfm";
-import type { Root } from "mdast";
+import type { Link, LinkReference, Root, RootContent } from "mdast";
+import type { RawLink } from "./links.js";
+
+export const MAX_MARKDOWN_CHARS = 262_144;
 
 /** Sum over blank-line blocks of (ASCII punctuation + 2 per line, `]` counting twice) squared. Real files peak near 3.8e8. */
 export const MAX_BLOCK_SCORE = 4.4e8;
@@ -88,4 +90,29 @@ export function parseWithinLimits(source: string): Root | null {
     if (isCallStackExhausted(error)) return null;
     throw error;
   }
+}
+
+/** Read authored inline and reference links, excluding images, code and unused definitions. */
+export function readCommonMarkLinks(source: string): RawLink[] | null {
+  if (!source.includes("[")) return [];
+  const root = source.length <= MAX_MARKDOWN_CHARS ? parseWithinLimits(source) : null;
+  if (!root) return null;
+  const definitions = new Map<string, string>();
+  const links: Array<Link | LinkReference> = [];
+  const pending: Array<Root | RootContent> = [root];
+  while (pending.length > 0) {
+    const node = pending.pop()!;
+    if (node.type === "definition" && !definitions.has(node.identifier)) definitions.set(node.identifier, node.url);
+    if (node.type === "link" || node.type === "linkReference") links.push(node);
+    if ("children" in node) {
+      for (let i = node.children.length - 1; i >= 0; i--) pending.push(node.children[i]!);
+    }
+  }
+  return links.flatMap((link) => {
+    const href = link.type === "link" ? link.url : definitions.get(link.identifier);
+    if (href === undefined) return [];
+    const start = link.children[0]?.position?.start.offset;
+    const end = link.children.at(-1)?.position?.end.offset;
+    return [{ href, text: start === undefined || end === undefined ? "" : source.slice(start, end) }];
+  });
 }

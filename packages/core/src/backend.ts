@@ -29,7 +29,7 @@ import { assertInventoryGuardBound, bindInventoryGuard, captureInventoryGuardReq
 
 import { MalformedDocumentError, parseMarkdown, stringifyDoc } from "./frontmatter.js";
 import { isOkfRecord } from "./okf-authored-values.js";
-import { readBundleOkfVersion, relationshipSource } from "./engine.js";
+import { readBundleOkfVersion, relationshipSourceForEdition } from "./engine.js";
 import { resolveContentType } from "./content-type.js";
 import {
   assertSafeBlobKey,
@@ -88,7 +88,7 @@ type CachedRelationshipSource = RelationshipSource & { stamp: string | null };
 
 function relationshipCacheFormat(edition: string | undefined): number {
   // Old readers must rebuild instead of reusing facts derived under the 0.3 rules.
-  return edition === "0.3" ? 2 : 1;
+  return edition === "0.3" ? 3 : 1;
 }
 
 function cachedRelationshipSource(value: unknown, edition: string | undefined): CachedRelationshipSource | undefined {
@@ -366,8 +366,9 @@ export class FilesystemBackend implements StorageBackend {
     const cache = this.#port.relationshipCache?.(this.#root, key);
     if (!cache) return undefined;
     const cached = cachedRelationshipSources(await cache.read(), edition) ?? new Map();
+    const deriveSource = await relationshipSourceForEdition(edition);
     const read = (id: ConceptId, pass?: ObservationPass) =>
-      this.#observeRelationshipSource(id, edition, cached.get(id), pass);
+      this.#observeRelationshipSource(id, edition, deriveSource, cached.get(id), pass);
     const backend = { read, readMany: (batch: ConceptId[]) => this.#readBatch(batch, read) };
 
     // The exact path observation pass is sequential. A bounded cohort of independent passes
@@ -401,6 +402,7 @@ export class FilesystemBackend implements StorageBackend {
   async #observeRelationshipSource(
     id: ConceptId,
     edition: string | undefined,
+    deriveSource: (doc: OkfDocument) => RelationshipSource,
     cached: CachedRelationshipSource | undefined,
     pass?: ObservationPass,
   ): Promise<CachedRelationshipSource> {
@@ -418,7 +420,7 @@ export class FilesystemBackend implements StorageBackend {
     if (observed.state === "absent") throw notFound(this.#root, rel);
     if (observed.value.cached) return observed.value.cached;
     const { frontmatter, body } = parseMarkdown(observed.value.bytes.toString("utf8"), rel, { okfVersion: edition });
-    return { ...relationshipSource({ id, frontmatter, body }, edition), stamp: observed.value.stamp };
+    return { ...deriveSource({ id, frontmatter, body }), stamp: observed.value.stamp };
   }
 
   async write(id: ConceptId, doc: OkfDocument, options: WriteOptions = {}): Promise<Version> {

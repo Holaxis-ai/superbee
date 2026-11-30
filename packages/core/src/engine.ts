@@ -16,7 +16,7 @@ import {
 } from "./document-write-policy.js";
 import { InvalidInputError } from "./errors.js";
 import { isUsableTimestamp, MalformedDocumentError } from "./frontmatter-contract.js";
-import { parseLinksFromDoc, parsePathFieldLinks } from "./links.js";
+import { parseLinksFromDoc, parsePathFieldLinks, resolveDocumentLinks } from "./links.js";
 import { assertOkfMutationVersion } from "./okf-authoring.js";
 import { assertSafeConceptId, isReservedFile, pathFromConceptId } from "./paths.js";
 import { okfVersionOfRootIndex } from "./portable-frontmatter.js";
@@ -298,19 +298,29 @@ async function readRelationshipSources(backend: StorageBackend, options: QueryOp
       return undefined;
     }),
   ]);
-  return resolveRelationshipSources(docs.map((doc) => relationshipSource(doc, edition)), edition);
+  const deriveSource = await relationshipSourceForEdition(edition);
+  return resolveRelationshipSources(docs.map(deriveSource), edition);
 }
 
-export function relationshipSource(doc: OkfDocument, okfVersion?: string): RelationshipSource {
+function relationshipTitle(doc: OkfDocument): string | null {
   const title = doc.frontmatter.title;
-  const source = { id: doc.id, title: typeof title === "string" && title.trim() ? title.trim() : null };
-  if (okfVersion !== "0.3") return { ...source, links: parseLinksFromDoc(doc) };
-  const type = doc.frontmatter.type;
-  if (typeof type !== "string" || type.trim() === "") return { ...source, concept: false, links: [] };
-  return {
-    ...source,
-    concept: true,
-    links: [...parseLinksFromDoc(doc, okfVersion), ...parsePathFieldLinks(doc)],
+  return typeof title === "string" && title.trim() ? title.trim() : null;
+}
+
+export function relationshipSource(doc: OkfDocument): RelationshipSource {
+  return { id: doc.id, title: relationshipTitle(doc), links: parseLinksFromDoc(doc) };
+}
+
+export async function relationshipSourceForEdition(okfVersion?: string): Promise<typeof relationshipSource> {
+  if (okfVersion !== "0.3") return relationshipSource;
+  const { readCommonMarkLinks } = await import("./markdown-syntax.js");
+  return (doc) => {
+    const source = { id: doc.id, title: relationshipTitle(doc) };
+    const type = doc.frontmatter.type;
+    if (typeof type !== "string" || type.trim() === "") return { ...source, concept: false, links: [] };
+    const bodyLinks = readCommonMarkLinks(doc.body);
+    if (bodyLinks === null) throw new InvalidInputError(`Cannot derive links for '${doc.id}': Markdown exceeds parser limits.`);
+    return { ...source, concept: true, links: [...resolveDocumentLinks(doc.id, bodyLinks, okfVersion), ...parsePathFieldLinks(doc)] };
   };
 }
 

@@ -18,7 +18,7 @@ import {
   MAX_TABLES,
   isCallStackExhausted,
   parseWithinLimits,
-} from "../dist/parse.js";
+} from "@superbee/core/markdown-syntax";
 import { renderDocumentToStaticHtml, renderMarkdownToStaticHtml } from "../dist/static.js";
 
 // A generous limit so a slow runner stays green.
