@@ -1173,10 +1173,11 @@ Public draft/apply/dismiss operations trim type names and refuse blank or non-st
 any backend access, matching convention parsing. `prepareKindDraft` selects a catalog definition
 or infers from instances. Its token binds candidate
 bytes (including supplied `inferredBody`/`inferredDescription`), edition, presence statistics and
-warning forecast. Pass the same prose options to `applyKindDraft`, which recomputes the plan and
-checks edition and declaration-free redraft eligibility against every fresh CAS head. New
-conventions are expect-absent creates. A redraft keeps the existing record's id, authored
-title and every frontmatter key the draft does not own; `plan.replacesProse` names each existing
+warning forecast. Pass the same prose options to `applyKindDraft`, which recomputes the plan,
+checks the bundle edition, and applies the replacement against the exact declaration-free source
+version checked during preparation. A competing edit requires a fresh plan. New conventions are
+expect-absent creates. A redraft keeps the existing record's id, authored title, and metadata outside
+the draft's declarations, including unrecognized keys inside `fields`. `plan.replacesProse` names each existing
 description or body it overwrites and `plan.replacesFields` each other existing value it changes
 (current and proposed). The token binds the merged candidate and those current values, and apply
 reports dropped links. `dismissKind` accepts presentation-owned description/body, records no schema

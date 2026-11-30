@@ -535,6 +535,9 @@ export interface PreparedKindDraftMutation {
 export function prepareKindDraftMutation(bundle: Bundle, plan: KindDraftPlan, expectedToken: string, options: KindAuthoringWriteOptions = {}): PreparedKindDraftMutation {
   const expected = expectedToken.trim();
   if (plan.token !== expected) throw new KindAuthoringError("plan-changed", plan.type, { expected, current: plan.token });
+  if (plan.redraftOver && (typeof plan.redraftVersion !== "string" || plan.redraftVersion.length === 0)) {
+    throw new InvalidInputError("A redraft requires a current prepared plan with the observed document version.");
+  }
   const prepared: PreparedKindDraftMutation = {
     droppedLinks: [],
     options: {

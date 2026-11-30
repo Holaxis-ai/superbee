@@ -136,6 +136,8 @@ test("shared mutation spec refuses a changed edition and preserves racing Kind e
   const { bundle, backend } = await fixture(new RacingBackend());
   await dismissKind(bundle, "Research");
   const plan = await prepareKindDraft(bundle, "Research");
+  const { redraftVersion: _version, ...unboundPlan } = plan;
+  assert.throws(() => prepareKindDraftMutation(bundle, unboundPlan, plan.token), InvalidInputError);
   const prepared = prepareKindDraftMutation(bundle, plan, plan.token);
   await backend.writeReserved("", "index.md", "---\nokf_version: '0.1'\n---\n");
   await assert.rejects(() => mutateDocument(prepared.options), refusal("edition-changed"));
