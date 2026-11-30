@@ -17,17 +17,12 @@ import { lstat, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import type { HostAliasing } from "../src/storage-harness/contract.js";
+
 export type HostClass = "aliasing" | "exact" | "normalizing";
 
-/** The kinds of spelling pair a contract row can write. Keys match the row labels. */
-export interface HostAliasing {
-  /** Aggregate class: "aliasing" when the host aliases ANY probed pair kind. */
-  hostClass: HostClass;
-  /** A differently cased spelling reaches the entry that was written. */
-  case: boolean;
-  /** A differently normalized (NFC/NFD) spelling reaches the entry that was written. */
-  normalization: boolean;
-}
+/** The kinds of spelling pair a contract row can write; the storage harness owns the shape. */
+export type { HostAliasing } from "../src/storage-harness/contract.js";
 
 const NFC_PROBE = "café-probe".normalize("NFC");
 const NFD_PROBE = NFC_PROBE.normalize("NFD");

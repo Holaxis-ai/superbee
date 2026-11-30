@@ -105,6 +105,8 @@ test("packed core installs, typechecks, and runs outside the monorepo", async ()
     assert.ok(paths.includes("dist/source-profiles/index.d.ts"));
     assert.ok(paths.includes("dist/source-harness/index.js"));
     assert.ok(paths.includes("dist/source-harness/index.d.ts"));
+    assert.ok(paths.includes("dist/storage-harness/index.js"));
+    assert.ok(paths.includes("dist/storage-harness/index.d.ts"));
     assert.ok(paths.every((file) => file === "package.json" || file === "README.md" || file.startsWith("dist/")));
 
     await writeFile(
@@ -878,6 +880,7 @@ export async function exerciseSourceEngine(): Promise<[SourceRunReceipt, Conform
     assert.deepEqual(installedManifest.exports["./source-engine"], { types: "./dist/source-engine/index.d.ts", default: "./dist/source-engine/index.js" });
     assert.deepEqual(installedManifest.exports["./source-profiles"], { types: "./dist/source-profiles/index.d.ts", default: "./dist/source-profiles/index.js" });
     assert.deepEqual(installedManifest.exports["./source-harness"], { types: "./dist/source-harness/index.d.ts", default: "./dist/source-harness/index.js" });
+    assert.deepEqual(installedManifest.exports["./storage-harness"], { types: "./dist/storage-harness/index.d.ts", default: "./dist/storage-harness/index.js" });
     assert.deepEqual(installedManifest.exports["./bundle-health"], { types: "./dist/bundle-health/index.d.ts", default: "./dist/bundle-health/index.js" });
     const installedFiles = await filesUnder(installed);
     assert.ok(installedFiles.includes("dist/recipe-set-preflight.js"));

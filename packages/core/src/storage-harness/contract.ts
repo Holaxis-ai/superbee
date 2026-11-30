@@ -1,17 +1,21 @@
 /**
- * Internal adapter contract kit. Base persistence guarantees are mandatory; stronger
- * guarantees are registered explicitly so a new backend cannot pass through hidden
- * capability skips. Engine validation, wire mechanics, and adapter internals stay in
- * their dedicated suites. Remote registrations are end-to-end compositions; see
- * `storage-backend-remote-ownership.md` for each row's adapter/server/engine obligations.
+ * The storage adapter contract, published as `@superbee/core/storage-harness`. Base persistence
+ * guarantees are mandatory; stronger guarantees are registered explicitly so a backend cannot pass
+ * through hidden capability skips. Engine validation, wire mechanics, and adapter internals stay in
+ * their dedicated suites. Core's remote registrations are end-to-end compositions; see
+ * `packages/core/test/storage-backend-remote-ownership.md` for each row's adapter/server/engine
+ * obligations.
  *
  * One row is deliberately an ENGINE-over-adapter row rather than a seam row:
  * {@link registerClaimPreconditionContract} drives `mutateDocument`'s field precondition, whose
  * field predicate needs no backend participation. Stating it once per adapter is what
  * proves the guard behaves identically across adapters with conforming CAS; a seam-only row
  * could not observe it at all. The server must enforce CAS for remote contenders.
+ *
+ * Rows register through `node:test` unless the caller passes its own `test` (same call shape:
+ * `test(name, fn)`, and `test(name, { skip }, fn)` for a declared-out capability).
  */
-import test from "node:test";
+import nodeTest from "node:test";
 import assert from "node:assert/strict";
 
 import type {
@@ -22,17 +26,32 @@ import type {
   ReservedFilename,
   StorageBackend,
   Version,
-} from "../src/types.js";
-import { blobVersion, contentVersion, VersionConflict, versionOfBytes } from "../src/versioning.js";
-import { normalizeDocumentBodyForStorage } from "../src/frontmatter.js";
-import { FilesystemIdentityAliasError, FrontmatterRefusedError, InvalidInputError } from "../src/errors.js";
-import { FRONTMATTER_LIMITS } from "../src/bounded-yaml.js";
-import { mutateDocument } from "../src/document-mutation.js";
-import { PreconditionFailed } from "../src/document-precondition.js";
-import { parseMarkdown, stringifyDoc } from "../src/frontmatter.js";
-import type { DocumentMutationResult } from "../src/document-mutation.js";
-import type { KindRegistry } from "../src/kinds.js";
-import type { HostAliasing } from "./host-class.js";
+} from "../types.js";
+import { blobVersion, contentVersion, VersionConflict, versionOfBytes } from "../versioning.js";
+import { normalizeDocumentBodyForStorage } from "../frontmatter.js";
+import { FilesystemIdentityAliasError, FrontmatterRefusedError, InvalidInputError } from "../errors.js";
+import { FRONTMATTER_LIMITS } from "../bounded-yaml.js";
+import { mutateDocument } from "../document-mutation.js";
+import { PreconditionFailed } from "../document-precondition.js";
+import { parseMarkdown, stringifyDoc } from "../frontmatter.js";
+import type { DocumentMutationResult } from "../document-mutation.js";
+import type { KindRegistry } from "../kinds.js";
+
+/** Registers one row. `node:test`'s `test` has this shape; pass a wrapper to mark rows `todo`. */
+export interface ContractTest {
+  (name: string, fn: () => Promise<void>): unknown;
+  (name: string, options: { skip?: string; todo?: string }, fn: () => Promise<void>): unknown;
+}
+
+/** The kinds of spelling pair an identity row can write: does the host equate each kind? */
+export interface HostAliasing {
+  /** Aggregate class: "aliasing" when the host aliases ANY probed pair kind. */
+  hostClass: "aliasing" | "exact" | "normalizing";
+  /** A differently cased spelling reaches the entry that was written. */
+  case: boolean;
+  /** A differently normalized (NFC/NFD) spelling reaches the entry that was written. */
+  normalization: boolean;
+}
 
 export interface BackendFixture {
   backend: StorageBackend;
@@ -41,17 +60,20 @@ export interface BackendFixture {
 
 export interface BackendContractOptions {
   name: string;
+  test?: ContractTest;
   create(): Promise<BackendFixture> | BackendFixture;
 }
 
 export interface IdentityBackendContractOptions {
   name: string;
+  test?: ContractTest;
   /** The fixture reports the host class its storage actually sits on ("exact" for non-filesystem adapters). */
   create(): Promise<BackendFixture & { host: HostAliasing }> | (BackendFixture & { host: HostAliasing });
 }
 
 export interface AtomicBackendContractOptions {
   name: string;
+  test?: ContractTest;
   createPeers(): Promise<BackendFixture & { peers: StorageBackend[] }> | BackendFixture & {
     peers: StorageBackend[];
   };
@@ -127,6 +149,7 @@ export function registerFrontmatterReadContract(
   options: BackendContractOptions & { localYamlValues: boolean },
 ): void {
   const { name, create, localYamlValues } = options;
+  const test = options.test ?? nodeTest;
   const instant = "2026-01-02T03:04:05.000Z";
   const expectedDates = { when: instant, nested: { when: instant }, dates: [instant] };
 
@@ -187,7 +210,7 @@ export function registerFrontmatterReadContract(
 
   test(`${name} frontmatter read contract: current edition governs decoding without changing stored version`, async () => {
     await withFixture(create, async (backend) => {
-      const value: OkfDocument = { id: "metadata/edition", frontmatter: { type: "ContractFixture", timestamp: 0 }, body: "body\n" };
+      const value: OkfDocument = { id: "metadata/edition", frontmatter: { type: "ContractFixture", timestamp: 0 as unknown as string }, body: "body\n" };
       const version = await backend.write(value.id, value);
       const rows = [
         { marker: undefined, timestamp: "1970-01-01T00:00:00.000Z" },
@@ -314,6 +337,7 @@ export async function assertSerializedBodyContract(backend: StorageBackend): Pro
 
 export function registerStorageBackendBaseContract(options: BackendContractOptions): void {
   const { name, create } = options;
+  const test = options.test ?? nodeTest;
 
   test(`${name} contract: shared invalid input rows refuse without changing stored content`, async () => {
     await withFixture(create, async (backend) => {
@@ -528,6 +552,7 @@ export function registerStorageBackendBaseContract(options: BackendContractOptio
 
 export function registerStorageBackendBlobContract(options: BackendContractOptions): void {
   const { name, create } = options;
+  const test = options.test ?? nodeTest;
 
   test(`${name} blob contract: unsafe keys fail at the storage boundary`, async () => {
     await withFixture(create, async (backend) => {
@@ -665,6 +690,7 @@ export function registerStorageBackendHistoryContract(
   },
 ): void {
   const { name, create, retention, retainsClientAgent = false } = options;
+  const test = options.test ?? nodeTest;
 
   test(`${name} history contract: reports ${retention} revisions newest-first`, async () => {
     await withFixture(create, async (backend) => {
@@ -723,6 +749,7 @@ export function registerStorageBackendAtomicCasContract(
   options: AtomicBackendContractOptions,
 ): void {
   const { name, createPeers } = options;
+  const test = options.test ?? nodeTest;
 
   test(`${name} atomic CAS contract: concurrent writers produce one winner`, async () => {
     await assertAtomicCasContract(createPeers);
@@ -738,6 +765,7 @@ export function registerStorageBackendAtomicCasContract(
  */
 export function registerClaimPreconditionContract(options: AtomicBackendContractOptions): void {
   const { name, createPeers } = options;
+  const test = options.test ?? nodeTest;
   const OWNER = "assignee";
 
   test(`${name} claim precondition contract: concurrent claimants produce one winner and terminal refusals`, async () => {
@@ -801,6 +829,7 @@ export function registerClaimPreconditionContract(options: AtomicBackendContract
 
 export function registerStorageBackendQueryHeadsContract(options: BackendContractOptions): void {
   const { name, create } = options;
+  const test = options.test ?? nodeTest;
 
   test(`${name} queryHeads contract: an implemented projection does not under-return body-free heads`, async () => {
     await withFixture(create, async (backend) => {
@@ -872,6 +901,7 @@ export function registerStorageBackendQueryHeadsContract(options: BackendContrac
  */
 export function registerStorageBackendIdentityContract(options: IdentityBackendContractOptions): void {
   const { name, create } = options;
+  const test = options.test ?? nodeTest;
   const isAlias = (error: unknown): boolean =>
     error instanceof FilesystemIdentityAliasError && error instanceof InvalidInputError;
   const isEnoent = (error: unknown): boolean => (error as NodeJS.ErrnoException)?.code === "ENOENT";
@@ -1013,6 +1043,7 @@ export function registerStorageBackendIdentityContract(options: IdentityBackendC
 
 /** One authored-OKF decision above every adapter, with raw import compatibility beneath it. */
 export function registerOkfAuthoringContract(options: BackendContractOptions): void {
+  const test = options.test ?? nodeTest;
   test(`${options.name} contract: authored standard refusals preserve raw imported values and versions`, async () => {
     await withFixture(options.create, async (backend) => {
       await backend.writeReserved("", "index.md", "---\nokf_version: '0.2'\n---\n");

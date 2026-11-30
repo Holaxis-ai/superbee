@@ -549,6 +549,36 @@ over the bound is refused while one at the bound is returned whole, and behind t
 redirect to another host or a private address reaches nothing. `peerTransport` is a memory
 transport that passes it.
 
+## Storage harness
+
+`@superbee/core/storage-harness` is the contract every storage adapter passes: versions,
+create-if-absent, conflicts, deletes, blobs, reserved files, history, identity and input refusals.
+Core's own adapters run these same rows. It is Node-only: rows register through `node:test` and
+assert with `node:assert`.
+
+```ts
+import { EXACT_HOST, registerStorageContract } from "@superbee/core/storage-harness";
+
+registerStorageContract({
+  name: "MyBackend",
+  create: async () => ({ backend: new MyBackend(), cleanup: async () => {} }),
+  localYamlValues: false,              // frontmatter admits JSON values only
+  history: { retention: "retained" },  // or "current-only": versions() reports the current revision
+  host: EXACT_HOST,                    // the store does not key by filename
+  atomicCas: { createPeers },          // or { out: "why" }
+  queryHeads: { out: "not implemented" },
+});
+```
+
+Each capability is declared, never inferred. `atomicCas` and `queryHeads` take `{ out: reason }`
+when the adapter lacks them; their rows still register, as skipped with `declared out: <reason>`,
+so the gap shows in every run. History is declared by `retention`: an adapter with no history
+declares `"current-only"` and its row checks that only the current revision is reported. Blobs
+and reserved files cannot be declared out, since `StorageBackend` requires them and the base rows
+use them. Pass `test` to register rows another way: a wrapper over `node:test` can mark a known
+failing row `todo` with a pointer to its tracking issue. The `register*Contract` functions behind
+`registerStorageContract` stay exported for a suite that needs one group.
+
 ## Bundle health
 
 `@superbee/core/bundle-health` computes the health report behind `superbee status` from a core

@@ -4,7 +4,7 @@
  * The point of these tests is to prove the engine leaks NO filesystem assumptions:
  * representative engine operations run over BOTH the degenerate
  * {@link FilesystemBackend} and the full {@link MemoryBackend}. Universal direct-seam
- * behavior is owned by `storage-backend-contract.ts`.
+ * behavior is owned by `src/storage-harness/contract.ts`.
  *
  * Unlike `pure.test.ts`, these touch the YAML/fs runtime (via the filesystem adapter),
  * still under Node's built-in TypeScript stripping (see test/ts-loader.mjs).

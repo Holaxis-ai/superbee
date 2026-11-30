@@ -3,7 +3,7 @@ import { createBundleRouter } from "../../ui-server/dist/bundle-router.js";
 
 import { RemoteBackend } from "../src/remote-backend.js";
 import type { StorageBackend } from "../src/types.js";
-import type { BackendFixture } from "./storage-backend-contract.js";
+import type { BackendFixture } from "../src/storage-harness/index.js";
 
 // These are end-to-end subjects, not evidence of adapter-only enforcement.
 // Per-row ownership is recorded in storage-backend-remote-ownership.md.
