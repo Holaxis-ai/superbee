@@ -129,8 +129,8 @@ export type WholeDocumentRequest =
       /** An `import` request only: the managed fields the document held, carried and dropped. */
       provenance?: { carried: string[]; dropped: string[] };
     }
-  | { kind: "replace"; operationId: "documents.replace.v1"; payload: { bundleId: string; documentId: string; expectedVersion: Version; expectedOkfVersion?: "0.3"; frontmatter: Frontmatter; body: string } }
-  | { kind: "delete"; operationId: typeof DELETE_OPERATION_ID; payload: { bundleId: string; documentId: string; expectedVersion: Version; expectedOkfVersion?: "0.3" } };
+  | { kind: "replace"; operationId: "documents.replace.v1"; payload: { bundleId: string; documentId: string; expectedVersion: Version; frontmatter: Frontmatter; body: string } }
+  | { kind: "delete"; operationId: typeof DELETE_OPERATION_ID; payload: { bundleId: string; documentId: string; expectedVersion: Version } };
 
 /**
  * The intent kinds this transport sends, each with the base it requires. `document.write` is the
@@ -212,9 +212,8 @@ export function wholeDocumentRequest(
   const operation = operationOf(intent);
   const importing = options.mode === "import";
   if (importing && operation !== "create") throw new WholeDocumentInputError(`'${intent.target}' is a ${operation}, and only a create may carry imported provenance`, "unsupported_operation");
-  const expectedEdition = okfVersion === "0.3" ? { expectedOkfVersion: "0.3" as const } : {};
-  // A delete names the observed version and edition. Its content is never read or sent.
-  if (operation === "delete") return { kind: "delete", operationId: OPERATION_IDS.delete, payload: { bundleId, documentId: intent.target, expectedVersion: intent.base!, ...expectedEdition } };
+  // A delete names the version that leaves and nothing else: its content is never read or sent.
+  if (operation === "delete") return { kind: "delete", operationId: OPERATION_IDS.delete, payload: { bundleId, documentId: intent.target, expectedVersion: intent.base! } };
   let parsed: { frontmatter: Frontmatter; body: string };
   try {
     parsed = parseMarkdown(intent.content, intent.target, { okfVersion });
@@ -249,7 +248,7 @@ export function wholeDocumentRequest(
         ...(intent.recreates !== undefined ? { recreates: intent.recreates } : {}),
         ...(importing ? { provenance: { carried, dropped } } : {}),
       }
-    : { kind: "replace", operationId: OPERATION_IDS.replace, payload: { ...common, expectedVersion: intent.base, ...expectedEdition } };
+    : { kind: "replace", operationId: OPERATION_IDS.replace, payload: { ...common, expectedVersion: intent.base } };
 }
 
 export interface WholeDocumentTransportOptions {
@@ -402,6 +401,8 @@ export function createWholeDocumentTransport(options: WholeDocumentTransportOpti
       binding,
       ...(request.kind === "create" && request.recreates !== undefined ? { recreate: request.recreates } : {}),
       ...(via !== undefined ? { via } : {}),
+      // Admission only. A lookup must still find a receipt from a client that omitted it.
+      ...(write && request.kind !== "create" && options.okfVersion === "0.3" ? { expectedOkfVersion: "0.3" as const } : {}),
       // Admission only, never identity: a delete write carries it, its lookup never needs it.
       ...(write && request.kind === "delete" && options.acceptDeletes !== undefined ? { acceptDeletes: options.acceptDeletes } : {}),
     };

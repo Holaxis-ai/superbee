@@ -533,10 +533,11 @@ test("an OKF 0.3 checkout journals edits and deletions with their observed editi
   const [replacement, lookup] = host.writes;
   assert.equal(replacement?.route, "replace");
   assert.equal(replacement.body.expectedVersion, base);
-  assert.equal(replacement.body.expectedOkfVersion, "0.3");
+  assert.equal(replacement.expectedOkfVersion, "0.3");
   assert.equal(lookup?.route, "outcome");
   assert.equal(lookup.requestId, replacement.requestId);
   assert.deepEqual(lookup.body, replacement.body);
+  assert.equal(lookup.expectedOkfVersion, null);
   const edited = hostDoc(h, id).version;
 
   host.hook = undefined;
@@ -547,7 +548,8 @@ test("an OKF 0.3 checkout journals edits and deletions with their observed editi
   assert.deepEqual((receipt.deletions as { still_linked_from?: string[] }[])[0]?.still_linked_from, ["notes/linker"]);
   const [deletion] = writeRoutes(h);
   assert.equal(deletion?.route, "delete");
-  assert.deepEqual(deletion.body, { bundleId: BUNDLE, documentId: id, expectedVersion: edited, expectedOkfVersion: "0.3" });
+  assert.equal(deletion.expectedOkfVersion, "0.3");
+  assert.deepEqual(deletion.body, { bundleId: BUNDLE, documentId: id, expectedVersion: edited });
   assert.equal(host.docs.has(id), false);
 });
 
