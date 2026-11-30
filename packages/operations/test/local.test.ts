@@ -215,6 +215,46 @@ test("search: a failed or cancelled build leaves nothing behind, and a door's ow
   assert.deepEqual(data(await operation.answer({ query: "bees" }, ports, context())).hits.map((hit: { id: string }) => hit.id), ["a"]);
 });
 
+test("search: two searches that overlap on one set of ports both answer from their own source", async () => {
+  const store = new MemoryBackend();
+  await store.write("a", { id: "a", frontmatter: { title: "Bees" }, body: "Bees and honey.\n" });
+  await store.write("b", { id: "b", frontmatter: { title: "Jars" }, body: "Honey jars.\n" });
+  // The second search starts after the first has its evidence and before the first reads its
+  // excerpts, and the second's build finishes only after the first has answered.
+  let builds = 0;
+  let firstHasEvidence!: () => void;
+  const evidenceReady = new Promise<void>((resolve) => (firstHasEvidence = resolve));
+  let secondStarted!: () => void;
+  const started = new Promise<void>((resolve) => (secondStarted = resolve));
+  let firstAnswered!: Promise<unknown>;
+  const ports = localPorts(store, {
+    searchSource: async (s, stop) => {
+      const source = await searchSourceFromBackend(s, stop === undefined ? {} : { stop });
+      if (++builds === 1) {
+        return {
+          evidence: async (...args: Parameters<typeof source.evidence>) => {
+            const batch = await source.evidence(...args);
+            firstHasEvidence();
+            await started;
+            return batch;
+          },
+          text: (hits: Parameters<typeof source.text>[0]) => source.text(hits),
+        };
+      }
+      secondStarted();
+      await firstAnswered;
+      return source;
+    },
+  });
+  const operation = localOperations.find((op) => op.contract.id === "documents.search.v1")!;
+  firstAnswered = operation.answer({ query: "bees" }, ports, context());
+  await evidenceReady;
+  const secondAnswered = operation.answer({ query: "jars" }, ports, context());
+  const [first, second] = await Promise.all([firstAnswered, secondAnswered]);
+  assert.deepEqual(data(first).hits.map((hit: { id: string }) => hit.id), ["a"]);
+  assert.deepEqual(data(second).hits.map((hit: { id: string }) => hit.id), ["b"]);
+});
+
 test("read, query and model answer over the same ports a door hands in", async (t) => {
   const store = await folder(t, {
     "index.md": '---\nokf_version: "0.2"\ntitle: Example\n---\n',

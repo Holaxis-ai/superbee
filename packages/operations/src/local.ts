@@ -176,9 +176,9 @@ export function localSearchSource(store: StorageBackend, build: SearchSourceBuil
 }
 
 /** Every port the local operations take, over one store. Each is built from Core and reads the
- * store when its operation runs, so one set of ports serves a long-lived caller; give each
- * concurrent search its own. `searchScope` binds search cursors to this bundle, and `searchSource`
- * replaces Core's in-memory search source. */
+ * store when its operation runs, so one set of ports serves a long-lived caller and overlapping
+ * runs: `search` is a fresh source on each read of it, one per search. `searchScope` binds search
+ * cursors to this bundle, and `searchSource` replaces Core's in-memory search source. */
 export function localPorts(
   store: StorageBackend,
   options: { readonly searchScope?: string; readonly searchSource?: SearchSourceBuilder } = {},
@@ -188,7 +188,9 @@ export function localPorts(
     readEdges: localEdgeReader(store),
     listFolder: localFolderLister(store),
     history: localHistoryReader(store),
-    search: localSearchSource(store, options.searchSource),
+    get search(): SearchSource {
+      return localSearchSource(store, options.searchSource);
+    },
     ...(options.searchScope === undefined ? {} : { searchScope: options.searchScope }),
   };
 }

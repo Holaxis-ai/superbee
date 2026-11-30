@@ -53,7 +53,7 @@ offers the operation.
 `@superbee/operations/local` builds those ports, and a search source, from Core over any store:
 `localPorts(store)` hands in every port and `localOperations` lists what they answer. It is for a
 door over a local bundle (the CLI's `op run`, a local MCP server); it reads the documents it needs
-on each call, so it is no index, and one set of ports may serve a long-lived caller. Search builds
+on each call, so it is no index, and one set of ports may serve a long-lived caller and overlapping runs. Search builds
 Core's in-memory source on each search, with Core's corpus bound, unless the door hands in its own
 source builder (`searchSource`).
 
