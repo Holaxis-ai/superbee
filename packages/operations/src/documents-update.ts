@@ -21,6 +21,7 @@ import {
   MANAGED_MESSAGE,
   assertBodyPreserved,
   bundleEdition,
+  checkCandidate,
   checkJsonData,
   fits,
   fittedReceipt,
@@ -33,13 +34,14 @@ import {
   writeReport,
   writeClock,
   writeKinds,
+  type CandidateCheckPorts,
   type DocumentWritePorts,
 } from "./document-writes.js";
 import { documentsUpdateContract, fieldActionDetailsSchema, type FieldActionDetails } from "./documents-update-contract.js";
 import { OperationRefusal, defineOperation } from "./operation.js";
 
-/** An update's ports: the document-write ports. */
-export type UpdatePorts = DocumentWritePorts;
+/** An update's ports: the document-write ports and the door's candidate check. */
+export interface UpdatePorts extends DocumentWritePorts, CandidateCheckPorts {}
 
 type UpdateInput = z.output<typeof documentsUpdateContract.input>;
 type UpdateData = z.output<typeof documentsUpdateContract.data>;
@@ -221,10 +223,15 @@ export const documentsUpdate = defineOperation<
               return patched(existing, input);
             },
           }),
-      assertCandidate: (existing, candidate) => {
+      // Core calls this on the one candidate it could save (with `expectedVersion` there is one
+      // attempt; a concurrent write answers `version_conflict`), after its own body guard and
+      // before the Kind check. The door's check answers before this write's own.
+      assertCandidate: async (existing, candidate) => {
         stillActive(context);
+        if (!existing) return;
+        await checkCandidate(ports, existing, { id, ...candidate }, context);
         // OKF 0.3 keeps each link's text in Core's own guard (`preserveLinkText`).
-        if (existing && !okf03) assertBodyPreserved(existing, candidate.body);
+        if (!okf03) assertBodyPreserved(existing, candidate.body);
       },
     });
     const scope = result.scope && receiptScope(result.scope);

@@ -154,6 +154,44 @@ export interface DocumentWritePorts {
   readonly clock?: () => Date;
 }
 
+/**
+ * A door's own check of a change to a stored document: given the stored document and the
+ * candidate (the stored document with the change applied, before the managed frontmatter is
+ * stamped), it refuses by throwing an `OperationRefusal` with its own code. It runs on the
+ * candidate the write would save (with `expectedVersion` there is one attempt; a concurrent write
+ * answers `version_conflict`), after the candidate is built and before the Kind check, so its
+ * refusal answers before any Kind finding. Its arguments are copies. A throw that is not an
+ * `OperationRefusal` is read like one of Core's own errors (an `InvalidInputError` during a
+ * `setFields` update answers `field_action_refused`), so a door refuses with an `OperationRefusal`.
+ */
+export type CandidateCheck = (stored: OkfDocument, candidate: OkfDocument) => void | Promise<void>;
+
+/** The port of a write that changes a stored document (update, replace). */
+export interface CandidateCheckPorts {
+  /** The door's check of the candidate. Absent: no check beyond the operation's own. */
+  readonly checkCandidate?: CandidateCheck;
+}
+
+/**
+ * Runs the door's `checkCandidate`, if any, on copies. Nothing is saved yet, so its refusal says
+ * `not_applied` whatever it carried. Anything else it throws is read as any failure before the save.
+ */
+export async function checkCandidate(
+  ports: CandidateCheckPorts,
+  stored: OkfDocument,
+  candidate: OkfDocument,
+  context: OperationContext,
+): Promise<void> {
+  if (!ports.checkCandidate) return;
+  try {
+    await ports.checkCandidate(structuredClone(stored), structuredClone(candidate));
+  } catch (error) {
+    if (!(error instanceof OperationRefusal) || error.details?.writeState === "not_applied") throw error;
+    throw new OperationRefusal(error.code, error.answerMessage, { ...error.details, writeState: "not_applied" }, { cause: error.cause });
+  }
+  stillActive(context);
+}
+
 /** The Kind registry a write validates against: the door's, else loaded from `backend`. */
 export async function writeKinds(ports: DocumentWritePorts, backend: StorageBackend): Promise<KindRegistry> {
   return ports.kinds ?? (await loadKinds({ root: "/", backend }));

@@ -19,6 +19,7 @@ import { MANAGED_FIELDS } from "./document-write-schemas.js";
 import {
   assertBodyPreserved,
   bundleEdition,
+  checkCandidate,
   checkFrontmatter,
   fittedReceipt,
   notApplied,
@@ -29,12 +30,13 @@ import {
   writeReport,
   writeClock,
   writeKinds,
+  type CandidateCheckPorts,
   type DocumentWritePorts,
 } from "./document-writes.js";
 import { documentsReplaceContract } from "./documents-replace-contract.js";
 import { defineOperation } from "./operation.js";
 
-export interface ReplacePorts extends DocumentWritePorts {
+export interface ReplacePorts extends DocumentWritePorts, CandidateCheckPorts {
   /** Whether this caller's replace may drop or relabel a link: the door's to decide, for example
    * when the caller holds the whole document it read or a person approved a diff showing the
    * removal. Absent: links are kept. */
@@ -90,9 +92,13 @@ export const documentsReplace = defineOperation<
         if (!existing) throw new DocumentNotFoundError(id);
         return replacement(existing, frontmatter, body);
       },
-      assertCandidate: (existing, candidate) => {
+      // Core calls this on the one candidate it could save (with `expectedVersion` there is one
+      // attempt; a concurrent write answers `version_conflict`), after its own body guard and
+      // before the Kind check. The door's check answers before this write's own.
+      assertCandidate: async (existing, candidate) => {
         stillActive(context);
         if (!existing) return;
+        await checkCandidate(ports, existing, { id, ...candidate }, context);
         if (candidate.frontmatter.type !== existing.frontmatter.type) throw notApplied("invalid_input");
         // OKF 0.3 keeps each link's text in Core's own guard (`preserveLinkText`).
         if (!okf03) assertBodyPreserved(existing, candidate.body, allowLinkRemoval);

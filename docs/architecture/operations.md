@@ -46,8 +46,8 @@ All are reads except the four document writes (`documents.create.v1`, `documents
 | `bundles.folder.v1` | One page of a folder's direct children | `listFolder` (`FolderLister`): a folder listing |
 | `documents.history.v1` | One page of a document's versions, newest first | `history` (`HistoryReader`): a paged history |
 | `documents.create.v1` | Creates one new document with Core's create-only mutation, never overwriting; refuses an id that is not canonical or would share a file or folder with a stored one under the export's fold; a refusal says `not_applied` or `unknown` | `store`; optional `actor` and `producer` |
-| `documents.update.v1` | Changes part of a stored document with Core's patch mutation at the version read: fields to set or remove, one passage (`bodyEdit`) or the whole body, or one field action alone (tags, sources); never the type or managed frontmatter, and never a link (a body that drops or relabels one, or is a truncated preview, is refused) | `store`; optional `actor` and `producer` |
-| `documents.replace.v1` | Replaces a stored document's whole authored frontmatter and body with Core's replace-document mutation at the version read, keeping its managed frontmatter; never creates or changes type; refuses a truncated preview always, and a body that drops a link unless the door allows it | `store`; optional `actor`, `producer` and `allowLinkRemoval` |
+| `documents.update.v1` | Changes part of a stored document with Core's patch mutation at the version read: fields to set or remove, one passage (`bodyEdit`) or the whole body, or one field action alone (tags, sources); never the type or managed frontmatter, and never a link (a body that drops or relabels one, or is a truncated preview, is refused) | `store`; optional `actor`, `producer` and `checkCandidate` |
+| `documents.replace.v1` | Replaces a stored document's whole authored frontmatter and body with Core's replace-document mutation at the version read, keeping its managed frontmatter; never creates or changes type; refuses a truncated preview always, and a body that drops a link unless the door allows it | `store`; optional `actor`, `producer`, `allowLinkRemoval` and `checkCandidate` |
 | `documents.delete.v1` | Removes a stored document at the version read; links to it are neither checked nor changed; the receipt's `version` names the removal | `store`; `deleteDocument` (`DocumentDeleter`): the removal, with its own compare-and-swap |
 | `recipes.preview-evolution.v1` | Core's plan to upgrade what a recipe installed, with the token an apply sends back; at most 100 blockers, all counted | `store`; `recipeSources` (Core's `RecipeSource` list) |
 | `recipes.apply-evolution.v1` | Applies exactly the previewed plan, or refuses saying what was written | `store`; `recipeSources`; optional `actor` |
@@ -208,7 +208,18 @@ the message of each refusal code, the same for every write but `invalid_input`.
   and optionally `actor`, `producer`, `kinds` (the Kind registry, when the door already loaded it
   from this store for this write; otherwise the write loads it) and `clock` (the instant the write
   stamps, such as one instant for every document a recipe installs; otherwise the request's `now`).
-  A delete reads no Kinds and stamps no time.
+  A delete reads no Kinds and stamps no time. Update and replace also take an optional
+  `checkCandidate(stored, candidate)` (`CandidateCheck`): the door's own check of the change, given
+  copies of the stored document and the candidate (the stored document with the change applied,
+  before the managed frontmatter is stamped). It runs on the candidate the write would save (with
+  `expectedVersion` there is one attempt, and a concurrent write answers `version_conflict`
+  rather than building another), after Core's body guard and before the write's own checks and
+  the Kind check, so a door that refuses a caller for what it may write answers before any Kind
+  finding. It refuses by throwing an `OperationRefusal`, answered with `writeState:
+  "not_applied"`; for a code outside the contract, `refusalFor` keeps that state when the door's
+  `refuse` names none. Anything else it throws is read like one of Core's own errors. Create has
+  no such port: its candidate is its input, which a door checks before it runs the create. Delete
+  builds no candidate.
 - **The edition gate.** A bundle whose edition Core cannot author is not changed: update, replace
   and create get Core's gate inside the mutation, and delete runs the same gate (`deleteDoc`'s)
   before it reads, each answering `validation_failed`.

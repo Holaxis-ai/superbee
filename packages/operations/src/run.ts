@@ -13,6 +13,7 @@ import { ResultTooLargeError, canonicalJson } from "./canonical-json.js";
 import { inputIssuesOf } from "./input-issues.js";
 import {
   OperationRefusal,
+  WRITE_STATES,
   answerSchema,
   refusal,
   retryableFor,
@@ -145,7 +146,8 @@ export function seal<Data>(
  * `internal_error`. After a write has saved, a door passes `saved` instead of letting the failure
  * read as nothing saved. For a write: its own refusal comes before the request's state, because
  * it says what was saved; every other refusal, the door's included, says `writeState: "unknown"`
- * unless it says otherwise, and is not retryable unless the contract names its code.
+ * unless the door's answer, or an `OperationRefusal` the write threw, says otherwise, and is not
+ * retryable unless the contract names its code.
  */
 export function refusalFor(
   operation: AnyContract,
@@ -172,11 +174,20 @@ export function refusalFor(
   const mapped = door.refuse?.(error);
   if (!mapped) return refusal(operation, "internal_error");
   if (!operation.writes) return mapped;
-  // The door's own code for a failure the operation did not classify: it may have followed a save.
+  // The door's own code for a failure the operation did not classify: it may have followed a save,
+  // unless the door's answer or the refusal the write threw says what was saved.
   const { code, message, retryable: _retryable, writeState, ...rest } = mapped.error;
+  const said = error instanceof OperationRefusal ? error.details?.writeState : undefined;
+  const states: readonly unknown[] = operation.writeStates ?? WRITE_STATES;
   return {
     ...mapped,
-    error: { code, message, retryable: retryableFor(operation, code), writeState: writeState ?? "unknown", ...rest },
+    error: {
+      code,
+      message,
+      retryable: retryableFor(operation, code),
+      writeState: writeState ?? (states.includes(said) ? said : "unknown"),
+      ...rest,
+    },
   };
 }
 
