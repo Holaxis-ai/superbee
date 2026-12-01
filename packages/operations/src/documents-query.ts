@@ -16,13 +16,16 @@ import { checkActive } from "./run.js";
 /** The most frontmatter one head may carry, in UTF-8 bytes of canonical JSON. */
 export const QUERY_MAX_FRONTMATTER_BYTES = 16 * 1024;
 
-/** The `result_too_large` failure for one head over {@link QUERY_MAX_FRONTMATTER_BYTES}: the first
- * such head in row order, and the unparsable documents the query had named by then. A door in the
- * same process may name them; the answer never does. */
+/** The `result_too_large` failure for the first head in row order whose frontmatter the answer
+ * cannot carry: over {@link QUERY_MAX_FRONTMATTER_BYTES} (`unencodable` false), or holding what
+ * canonical JSON does not encode, such as a non-finite number or nesting past its depth
+ * (`unencodable` true). It keeps the unparsable documents the query had named by then. A door in
+ * the same process may name them; the answer never does. */
 export class QueryHeadTooLargeError extends ResultTooLargeError {
   constructor(
     readonly documentId: string,
     readonly skipped: readonly { readonly id: string; readonly reason: string }[] = [],
+    readonly unencodable = false,
   ) {
     super();
     this.name = "QueryHeadTooLargeError";
@@ -80,7 +83,7 @@ export const documentsQuery = defineOperation(
       try {
         bytes = canonicalJsonByteLength(head.frontmatter);
       } catch (error) {
-        if (error instanceof ResultTooLargeError) throw new QueryHeadTooLargeError(head.id, named);
+        if (error instanceof ResultTooLargeError) throw new QueryHeadTooLargeError(head.id, named, true);
         throw error;
       }
       if (bytes > QUERY_MAX_FRONTMATTER_BYTES) throw new QueryHeadTooLargeError(head.id, named);

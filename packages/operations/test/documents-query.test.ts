@@ -198,14 +198,22 @@ test("a door in the same process learns which head is too large; the answer does
   await assert.rejects(
     runParsed(documentsQuery, { store }, { limit: 100, order: "id" }, context()),
     (error: unknown) =>
-      error instanceof QueryHeadTooLargeError && error.documentId === "notes/b" && error.skipped.length === 0,
+      error instanceof QueryHeadTooLargeError &&
+      error.documentId === "notes/b" &&
+      error.skipped.length === 0 &&
+      !error.unencodable,
   );
   const deep: Record<string, unknown> = {};
   let level = deep;
   for (let i = 0; i < 20; i++) level = (level.next = {}) as Record<string, unknown>;
   await assert.rejects(
     runParsed(documentsQuery, { store: await storeWith([["notes/deep", { nest: deep }]]) }, { limit: 1 }, context()),
-    (error: unknown) => error instanceof QueryHeadTooLargeError && error.documentId === "notes/deep",
+    (error: unknown) =>
+      error instanceof QueryHeadTooLargeError && error.documentId === "notes/deep" && error.unencodable,
+  );
+  await assert.rejects(
+    runParsed(documentsQuery, { store: await storeWith([["notes/inf", { score: Infinity }]]) }, { limit: 1 }, context()),
+    (error: unknown) => error instanceof QueryHeadTooLargeError && error.documentId === "notes/inf" && error.unencodable,
   );
   const withBad = withUnparsable(await storeWith([["notes/a", { title: "A" }], ["notes/b", big]]), new Set(["notes/a"]));
   await assert.rejects(

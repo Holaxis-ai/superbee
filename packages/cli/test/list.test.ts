@@ -803,6 +803,34 @@ test("list reads every page of documents.query.v1: --limit 0 lists past 100, an 
   }
 });
 
+test("list skips and names a head whose frontmatter cannot be encoded (.inf, .nan, deep nesting), with a true reason", async () => {
+  const dir = await tempDir();
+  try {
+    await initBundle(dir);
+    await mkdir(path.join(dir, "notes"), { recursive: true });
+    const doc = (extra: string) => `---\ntype: Concept\ntitle: x\ntimestamp: "${T}"\n${extra}---\nbody\n`;
+    await writeFile(path.join(dir, "notes", "a-ok.md"), doc(""));
+    await writeFile(path.join(dir, "notes", "b-inf.md"), doc("score: .inf\n"));
+    await writeFile(path.join(dir, "notes", "c-nan.md"), doc("score: .nan\n"));
+    await writeFile(path.join(dir, "notes", "d-deep.md"), doc("l0:\n  l1:\n    l2:\n      l3:\n        l4:\n          l5:\n            l6:\n              l7:\n                l8:\n                  l9:\n                    l10:\n                      l11:\n                        l12:\n                          l13:\n                            l14:\n                              l15:\n                                l16:\n                                  l17:\n                                    leaf: 1\n"));
+    await writeFile(path.join(dir, "notes", "e-ok.md"), doc(""));
+
+    const out = await runJson(["--prefix", "notes/", "--dir", dir]);
+    assert.deepEqual((out.docs as Array<{ id: string }>).map((d) => d.id).sort(), ["notes/a-ok", "notes/e-ok"]);
+    const skipped = out.skipped as Array<{ id: string; reason: string }>;
+    assert.deepEqual(skipped.map((s) => s.id).sort(), ["notes/b-inf", "notes/c-nan", "notes/d-deep"]);
+    for (const skip of skipped) {
+      assert.match(skip.reason, /cannot be listed/);
+      assert.doesNotMatch(skip.reason, /too large/);
+    }
+    const help = out.help as string[];
+    assert.ok(help.some((line) => /3 document\(s\) skipped \(frontmatter holds a value the listing cannot encode\)/.test(line)));
+    assert.ok(!help.some((line) => /too large to list|unparseable/.test(line)));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("list --fields caps each cell at 80 chars, like kind columns (A3)", async () => {
   const dir = await tempDir();
   try {
