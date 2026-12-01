@@ -4,7 +4,6 @@ import { renderUsage } from "../../output.js";
 // the stdin-detection rule this verb's body-source guard depends on.
 import { parseArgs } from "node:util";
 import {
-  assertWholeDocumentReplace,
   DocumentReplaceRefusedError,
   loadKinds,
   readBundleOkfVersion,
@@ -23,7 +22,7 @@ import { CLI_LEAVES } from "../../command-spec.js";
 import { render, resolveMode } from "../../output.js";
 import { cliInvocation } from "../../invocation.js";
 import { writeFindings, writeFindingsHelp } from "../../write-findings.js";
-import { firePostPersist, mutationCliError, runMutation, type MutateResult } from "../../mutate.js";
+import { firePostPersist, mutationCliError, runWholeWrite, type MutateResult } from "../../mutate.js";
 import { isLegacyPageDoc, LEGACY_PAGE_TYPE_HINT } from "../../legacy-page.js";
 import type { BodyReplacePosture } from "../../body-replace-guards.js";
 import { boardPostPersistHook } from "../../board-attribution.js";
@@ -76,7 +75,6 @@ interface DocWriteInput {
   id: ConceptId;
   mode: "create-only" | "overwrite";
   registry: KindRegistry;
-  strict: boolean;
   actor?: string;
   compareTimestamp: boolean;
   bodyReplace: BodyReplacePosture;
@@ -114,68 +112,65 @@ class DocWriteInputRefusedError extends Error {
 }
 
 /**
- * Create or wholly replace one document. "overwrite" mode re-reads the CURRENT doc (present or
- * absent) immediately before EACH write attempt, so every read-dependent decision below
- * (schema-loss refusal, F1 body-blank refusal, dropped-fields) and the seam's own body-replace
- * guards evaluate against a version-matched snapshot on EVERY attempt, never a stale read from
- * before a concurrent writer's change. These guards must not ride a single upfront peek, because a
- * Convention created concurrently between that peek and the write, or a competing writer
- * filling/racing the body, could slip past a guard that decided from stale bytes.
+ * Create or wholly replace one document with the write operations (`runWholeWrite`): a create, or
+ * in "overwrite" mode a replace at the version read, Core deciding the managed frontmatter as its
+ * overwrite does. Every read-dependent decision (this command's edition refusals, dropped fields)
+ * and the operation's whole-replace rules (a Convention is refused: `doc write` has no
+ * governs/fields flags, so it would drop the schema and un-declare the kind; and a non-empty body
+ * is never blanked when no body source was given and --blank-body was not passed, F1, P1 data loss)
+ * are judged against EACH attempt's read, never a stale one from before a concurrent writer's
+ * change. A new doc always passes them.
  *
- * Words nothing: Core's errors, its whole-replace refusals and this command's edition refusals
+ * Words nothing: Core's errors, the whole-replace refusals and this command's edition refusals
  * reach the caller as thrown.
  */
 async function writeDocument(bundle: Bundle, input: DocWriteInput): Promise<DocWritten> {
   const { id, frontmatter, actor } = input;
-  // Set inside `buildCandidate` on the WINNING attempt (overwrite calls it once per CAS attempt;
-  // the last call before a successful write is the one whose `existing` snapshot was replaced).
+  // Set on each attempt; the last one read the document the write replaced.
   let droppedFields: string[] = [];
-  let prior: OkfDocument | undefined;
-  const result = await runMutation({
+  const blanks = !input.bodySupplied && !input.allowBlankBody;
+  const { result, prior } = await runWholeWrite({
     bundle,
     id,
-    mode: input.mode,
     registry: input.registry,
-    strict: input.strict,
-    actor,
-    persistActor: true,
-    compareTimestamp: input.compareTimestamp,
-    bodyReplace: input.bodyReplace,
-    buildCandidate: (fresh: OkfDocument | undefined, context) => {
-      prior = fresh;
-      const staleAfter = staleAfterEditionRefusal(input.staleAfter, context.okfVersion);
+    ...(actor === undefined ? {} : { actor }),
+    mode: input.mode,
+    settings: {
+      managed: "core",
+      allowTypeChange: true,
+      links: input.bodyReplace.replaceLinks ? "replace" : "relabel",
+      ...(input.bodyReplace.acceptTruncatedBody ? { allowTruncatedBody: true } : {}),
+      ...(input.compareTimestamp ? { authoredTimestamp: true } : {}),
+      rules: blanks ? ["convention_overwrite", "body_would_blank"] : ["convention_overwrite"],
+    },
+    document: (fresh, okfVersion) => {
+      const staleAfter = staleAfterEditionRefusal(input.staleAfter, okfVersion);
       if (staleAfter !== undefined) throw new DocWriteInputRefusedError({ reason: "stale_after", refusal: staleAfter });
-      if (authoredLegacyTimestampRefused(input.authoredTimestamp, context.okfVersion)) {
+      if (authoredLegacyTimestampRefused(input.authoredTimestamp, okfVersion)) {
         throw new DocWriteInputRefusedError({ reason: "authored_timestamp" });
       }
       // v0.1 retains its permissive input contract; v0.2 validity belongs solely to core's parser.
       const legacyTimestamp = input.authoredTimestamp;
-      if (context.okfVersion === "0.1" && legacyTimestamp && Number.isNaN(Date.parse(legacyTimestamp))) {
+      if (okfVersion === "0.1" && legacyTimestamp && Number.isNaN(Date.parse(legacyTimestamp))) {
         throw new DocWriteInputRefusedError({ reason: "legacy_timestamp_invalid", timestamp: legacyTimestamp });
       }
-      // Core's whole-replace rules, judged against this attempt's fresh read: a kind CONVENTION is
-      // refused (`doc write` has no governs/fields flags, so it would drop the schema and
-      // un-declare the kind), and so is silently blanking a non-empty body (F1, P1 data loss) when
-      // no body source was given and --blank-body was not passed. A new doc always passes.
-      assertWholeDocumentReplace(id, fresh, { bodySupplied: input.bodySupplied, allowBlankBody: input.allowBlankBody });
 
       // Dropped-frontmatter warning (cold-start study r3): `doc write` replaces the WHOLE document, so
       // an overwrite (e.g. re-running the "same" write, expecting idempotency) silently REGRESSES
       // frontmatter fields the existing doc carried that this write didn't re-supply — e.g. a `status`
       // a prior `doc update`/`new` set. Computed fresh on EVERY attempt (never a stale upfront peek),
       // so a competing writer's concurrent field addition is honestly reported too, not misreported
-      // from a snapshot the write is about to clobber. (Conventions are REFUSED above; this only
-      // reaches ordinary docs / kind instances.)
+      // from a snapshot the write is about to clobber. (Conventions are REFUSED by the replace; this
+      // only reaches ordinary docs / kind instances.)
       droppedFields = fresh
         ? Object.keys(fresh.frontmatter).filter(
             (k) =>
               k !== "timestamp"
               && !(k in frontmatter)
               && !(k === "actor" && actor !== undefined)
-              && !(k === SUPERBEE_UPDATED_BY_FIELD && actor !== undefined && context.okfVersion !== "0.1"),
+              && !(k === SUPERBEE_UPDATED_BY_FIELD && actor !== undefined && okfVersion !== "0.1"),
           )
         : [];
-
       return { frontmatter, body: input.body };
     },
   });
@@ -207,6 +202,10 @@ async function docWriteCliError(
     mode,
     registry,
     helpOnKindReject: `${cliInvocation()} kinds`,
+    strictWrite: true,
+    // A whole write that a Kind refused cannot be completed with 'doc update': nothing was written,
+    // and 'doc write' would drop again whatever field 'doc update' set first.
+    completesStored: false,
     errors: {
       alreadyExists: () => new CliError("ALREADY_EXISTS", `'${id}' already exists`, {
         help: `${cliInvocation()} doc update ${commandToken(id)}`,
@@ -336,10 +335,9 @@ export async function docWrite(argv: string[], deps: Partial<DocCliDeps>): Promi
   const replaceLinks = Boolean(values["replace-links"]);
   const acceptTruncatedBody = Boolean(values["accept-truncated-body"]);
 
-  // If a kind convention governs `type`, validate against it — WARN-by-default (attach `warnings[]`
-  // to the receipt, still write, exit 0); `--strict` upgrades a non-empty warning set to a USAGE
-  // error (exit 2) that does NOT write. Core's shared document mutation service runs this decision
-  // before writing, defaulting `frontmatter.timestamp` first so a kind that requires
+  // If a kind convention governs `type`, the write validates strictly against it: a finding is a
+  // USAGE error (exit 2) that does NOT write, with or without `--strict`. The operation runs this
+  // decision before writing, defaulting `frontmatter.timestamp` first so a kind that requires
   // `timestamp` validates against the value that will actually be persisted. A conventions-free
   // bundle (no Convention docs) loads an empty registry, so this is a no-op.
   const registry = await loadKinds(bundle);
@@ -358,7 +356,6 @@ export async function docWrite(argv: string[], deps: Partial<DocCliDeps>): Promi
       id,
       mode,
       registry,
-      strict: Boolean(values.strict),
       actor,
       compareTimestamp: values.timestamp !== undefined,
       bodyReplace: { acceptTruncatedBody, replaceLinks },

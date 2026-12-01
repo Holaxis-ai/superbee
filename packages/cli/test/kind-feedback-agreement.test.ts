@@ -65,8 +65,11 @@ for (const edition of ["0.1", "0.2"] as const) {
       const strictWrite = await rejected(doc, ["write", "tasks/strict", "--type", governs, "--title", "A", "--body", "hi", "--strict", ...suffix]);
       assert.equal(strictWrite[0]?.field, "progress_status");
       await assert.rejects(() => readDoc(bundle, "tasks/strict"));
-      const write = await json(doc, ["write", "tasks/write", "--type", governs, "--title", "A", "--body", "hi", ...suffix]);
-      if (row.value !== undefined) await writeDoc(bundle, { id: "tasks/write", frontmatter: { type: governs, title: "A", [stored]: row.value }, body: "hi" });
+      // Every doc write is strict too: the same finding refuses with or without --strict. The
+      // nonconforming document the later surfaces judge is planted through Core.
+      const write = await rejected(doc, ["write", "tasks/write", "--type", governs, "--title", "A", "--body", "hi", ...suffix]);
+      await assert.rejects(() => readDoc(bundle, "tasks/write"));
+      await writeDoc(bundle, { id: "tasks/write", frontmatter: { type: governs, title: "A", ...(row.value === undefined ? {} : { [stored]: row.value }) }, body: "hi" });
       const before = await readFile(path.join(dir, "tasks/write.md")); const head = await readDocVersioned(bundle, "tasks/write");
       // Every update is strict (decided 2026-12-01): the same finding refuses with or without --strict.
       const update = await rejected(doc, ["update", "tasks/write", "--title", "A", ...suffix]);
@@ -75,7 +78,7 @@ for (const edition of ["0.1", "0.2"] as const) {
       const seam = await mutateDoc({ bundle, id: "tasks/write", registry, strict: false, mode: "overwrite", helpOnKindReject: "fix", errors: {}, onPersisted: () => { hooks++; }, buildCandidate: () => ({ frontmatter: structuredClone(head.doc.frontmatter), body: head.doc.body }) });
       const patchSeam = await mutateDoc({ bundle, id: "tasks/write", registry, strict: false, mode: "patch", helpOnKindReject: "fix", errors: {}, onPersisted: () => { hooks++; }, buildCandidate: () => ({ frontmatter: structuredClone(head.doc.frontmatter), body: head.doc.body }) });
       const blockers = await blockedEvolution(dir);
-      const groups: ValidationWarning[][] = [patchSeam.warnings, newWarnings, update, strict, seam.warnings, ...(row.value === undefined ? [write.warnings] : [])];
+      const groups: ValidationWarning[][] = [patchSeam.warnings, newWarnings, update, strict, seam.warnings, ...(row.value === undefined ? [write] : [])];
       for (const warnings of groups) {
         const warning = warnings.find(w => w.code === row.code); assert.ok(warning, JSON.stringify(warnings));
         assert.equal(warning.field, "progress_status");
@@ -114,7 +117,7 @@ test("same-value dynamic update rejects other missing requirements; help gives s
     assert.ok(warnings.some(w => w.field === "owner")); assert.deepEqual(await readFile(path.join(dir, "listings/a.md")), before);
     let help = ""; await newCommand(["Listing", "--help", "--dir", dir], { stdout: s => { help += s; } });
     assert.match(help, /kind field Listing add <name>/); assert.doesNotMatch(help, /edit fields.optional/);
-    assert.match(DOC_WRITE_USAGE, /advisory/i); assert.match(DOC_UPDATE_USAGE, /every patch is validated strictly/i);
+    assert.match(DOC_WRITE_USAGE, /validated strictly/i); assert.doesNotMatch(DOC_WRITE_USAGE, /Kind validation is\s+advisory/i); assert.match(DOC_UPDATE_USAGE, /every patch is validated strictly/i);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -152,9 +155,10 @@ for (const edition of ["0.1", "0.2"] as const) {
       const groups: ValidationWarning[][] = [];
       groups.push(await rejected(newCommand, ["Listing", "listings/new", "--title", "Started", ...suffix]));
       await assert.rejects(() => readDoc(bundle, "listings/new"));
-      const write = await json(doc, ["write", "listings/write", "--type", "Listing", "--title", "Started", "--body", "hi", ...suffix]);
-      assert.equal(write.changed, true);
-      groups.push(write.warnings);
+      // Every doc write is strict: refused with or without --strict.
+      groups.push(await rejected(doc, ["write", "listings/write", "--type", "Listing", "--title", "Started", "--body", "hi", ...suffix]));
+      await assert.rejects(() => readDoc(bundle, "listings/write"));
+      await writeDoc(bundle, { id: "listings/write", frontmatter: { type: "Listing", title: "Started" }, body: "hi" });
       groups.push(await rejected(doc, ["write", "listings/strict", "--type", "Listing", "--title", "Started", "--body", "hi", "--strict", ...suffix]));
       await assert.rejects(() => readDoc(bundle, "listings/strict"));
       const writeBytes = await readFile(path.join(dir, "listings/write.md"));

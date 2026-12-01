@@ -284,16 +284,16 @@ async function slugTitledBundle() {
   return fixture;
 }
 
-test("doc write: a type violation warns by default and --strict refuses", async () => {
+test("doc write: a type violation refuses, with or without --strict", async () => {
   const { dir, bundle, cleanup } = await slugTitledBundle();
   try {
     const deps = { stdout: () => {}, readStdin: async () => undefined };
-    let out = "";
-    await doc(["write", "codes/a", "--type", "Code", "--title", "Not A Slug", "--body", "b", "--dir", dir, "--json"], {
-      ...deps, stdout: (s: string) => (out += s),
-    });
-    const receipt = JSON.parse(out) as { warnings?: Array<{ code: string }> };
-    assert.ok(receipt.warnings?.some((w) => w.code === "KIND_FIELD_TYPE"), out);
+    // It used to warn and write without --strict; every write is strict now.
+    await assert.rejects(
+      () => doc(["write", "codes/a", "--type", "Code", "--title", "Not A Slug", "--body", "b", "--dir", dir, "--json"], deps),
+      rejectsAsTypeViolation("title"),
+    );
+    await assert.rejects(() => readDoc(bundle, "codes/a"));
     await assert.rejects(
       () => doc(["write", "codes/b", "--type", "Code", "--title", "Also Bad", "--body", "b", "--strict", "--dir", dir, "--json"], deps),
       rejectsAsTypeViolation("title"),

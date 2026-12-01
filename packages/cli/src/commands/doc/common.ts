@@ -80,9 +80,10 @@ In OKF 0.3, this command creates a document only when its ID is absent. Use 'doc
 edit an existing document. In OKF 0.1 and 0.2, a full overwrite with identical content is a no-op.
 
 If a declared Kind governs the document type, prefer 'superbee new "<Kind>" <id> ...'; its
-authoring is strict and create-only. Use 'doc write' for a generic type. Kind validation is
-advisory by default. --strict rejects violations without writing. A changed replacement of a
-previously conforming document cannot be nonconforming, even in advisory mode.
+authoring is strict and create-only. Use 'doc write' for a generic type. Every write is
+validated strictly: when a declared Kind governs the type, a document that does not satisfy it
+is refused (exit 2) and nothing is written. Ids that differ from a stored document, folder or
+bundle file (index, log) only by letter case or Unicode form are refused on every disk.
 
 After a changed write, warnings also name what it introduced that will not work as meant: a link
 that will not register (LINK_NOT_RECOGNIZED, with the href that would), a link to a document that
@@ -123,9 +124,8 @@ Options:
                        exactly the preview slice of this doc's own longer stored body. Without it
                        such a write is refused (exit 2) and nothing is written; read the complete
                        body with 'doc read <id> --body-out <path>' instead.
-  --strict             If a kind convention governs --type, reject (exit 2) instead of writing with
-                       warnings when the doc does not satisfy it (default: warn-and-write, exit 0 —
-                       see 'superbee kinds')
+  --strict             Accepted for compatibility: a Kind finding always rejects the write (exit 2)
+                       ('superbee kinds' lists what each Kind declares)
                        A new or changed key the kind does not declare is only a warning unless
                        the kind sets undeclared_fields: error
   --actor <name>       Attribute this write using the bundle's compatible advisory field, used by

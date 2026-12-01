@@ -53,12 +53,15 @@ import { assertTypedListPatch } from "@superbee/core/document-mutation";
 import { assertOkfMutationVersion, type OkfAuthoringVersion } from "@superbee/core/okf-authoring";
 import { readRawFilesystemDocument } from "@superbee/core/publication-filesystem";
 import {
+  documentsCreate,
   documentsDelete,
+  documentsReplace,
   documentsUpdate,
   OperationRefusal,
   runParsed,
   type ChangePorts,
   type DocumentWritePorts,
+  type ReplacePorts,
   type SavedWrite,
 } from "@superbee/operations";
 import { CliError, classifyBundleError } from "./errors.js";
@@ -241,8 +244,9 @@ export interface OperationWritten {
 }
 
 /** What a CLI command lets its caller change on a stored document, as the write operations' door
- * settings (`ChangePorts`), and whether its caller authors the legacy `timestamp`. */
-export type DocumentWriteSettings = ChangePorts & Pick<DocumentWritePorts, "authoredTimestamp">;
+ * settings (`ChangePorts`), whether its caller authors the legacy `timestamp`, and for a whole
+ * write, who decides the managed frontmatter and which of Core's rules run. */
+export type DocumentWriteSettings = ChangePorts & Pick<DocumentWritePorts, "authoredTimestamp"> & Pick<ReplacePorts, "managed" | "rules">;
 
 /** The ports a CLI write hands an operation: `bundle`'s store with the checkout guard's refusals
  * said as the operation's own, the Kind registry the command loaded, its actor and settings; and
@@ -339,6 +343,68 @@ export async function runUpdate(run: UpdateRun): Promise<OperationWritten> {
   }
 }
 
+/** What `doc write` saves: a document's whole authored frontmatter and body. */
+export interface WholeDocument {
+  frontmatter: Frontmatter;
+  body: string;
+}
+
+export interface WholeWriteRun {
+  bundle: Bundle;
+  id: ConceptId;
+  registry: KindRegistry;
+  actor?: string;
+  /** `create-only` never overwrites; `overwrite` creates the document or replaces it whole. */
+  mode: "create-only" | "overwrite";
+  settings: DocumentWriteSettings;
+  /** The document to save, decided over the stored one this attempt read (none for a create), on
+   * the bundle's edition. What it throws reaches the caller as thrown. */
+  document: (existing: OkfDocument | undefined, edition: OkfAuthoringVersion) => WholeDocument | Promise<WholeDocument>;
+}
+
+/**
+ * Creates a document with `documents.create.v1`, or, in `overwrite` mode, replaces a stored one
+ * whole with `documents.replace.v1` at the version it read, Core deciding the managed frontmatter
+ * as its overwrite does. Core's own checks run first, in its order and words: the edition gate,
+ * then (overwrite) the read, which judges the id as Core's read does. Another writer creating,
+ * replacing or removing the document in between retries the read, up to Core's attempts; past
+ * them, the last conflict is Core's `VersionConflict`. Words nothing: the failure behind a refusal
+ * (Core's error, or the checkout guard's) reaches the caller as thrown.
+ */
+export async function runWholeWrite(run: WholeWriteRun): Promise<OperationWritten> {
+  const { bundle, id, registry, mode } = run;
+  for (let attempt = 1; ; attempt += 1) {
+    const edition = (await readBundleOkfVersion(bundle)) ?? "0.1";
+    assertOkfMutationVersion(edition, mode);
+    let stored: { doc: OkfDocument; version: Version } | undefined;
+    if (mode === "overwrite") {
+      try {
+        stored = await readStored(bundle, id);
+      } catch (error) {
+        if (!(error instanceof DocumentNotFoundError)) throw error;
+      }
+    }
+    const { frontmatter, body } = await run.document(stored === undefined ? undefined : structuredClone(stored.doc), edition);
+    const { ports, written } = writePorts(bundle, registry, run.actor, run.settings);
+    try {
+      if (stored === undefined) {
+        await runParsed(documentsCreate, ports, { documentId: id, expectAbsent: true, frontmatter, body }, cliOperationContext());
+      } else {
+        const input = { documentId: id, expectedVersion: stored.version, frontmatter, body };
+        await runParsed(documentsReplace, ports, input, cliOperationContext());
+      }
+      return written();
+    } catch (error) {
+      const raced = mode === "overwrite" && retriesConflict(error, ["document_exists", "document_not_found", "version_conflict"], undefined, attempt);
+      if (raced) continue;
+      // Removed under the last attempt's replace: a change the write lost, as Core's overwrite says it.
+      if (mode === "overwrite" && error instanceof OperationRefusal && error.code === "document_not_found")
+        throw new VersionConflict(id, stored?.version ?? null, null);
+      throw operationFailure(error);
+    }
+  }
+}
+
 /**
  * Whether `id` can safely be assumed to already exist in `bundle`, and its stored type, for a kind
  * refusal's `help` (see `kindConformanceCliError`): a completing `doc update <id>` command needs an
@@ -360,6 +426,9 @@ async function storedForMode(bundle: Bundle, id: ConceptId, mode: MutateMode): P
 export type MutationWording = Pick<MutateDocOptions, "bundle" | "id" | "mode" | "registry" | "helpOnKindReject" | "scopedRecovery" | "errors"> & {
   /** The command refuses every Kind finding: a Kind refusal says nothing was written and how to fix it. */
   strictWrite?: boolean;
+  /** False for a command that replaces a document whole (`doc write`): a `doc update` of the stored
+   * document cannot complete a write a Kind refused, so the refusal names no such command. */
+  completesStored?: false;
 };
 
 /**
@@ -371,7 +440,7 @@ export async function mutationCliError(error: unknown, opts: MutationWording): P
   if (error instanceof BodyReplaceError) return bodyReplaceCliError(error, opts.scopedRecovery);
   if (error instanceof KindFieldMutationConflict) return new CliError("STALE_HEAD", error.message, { help: opts.scopedRecovery?.updateHelp ?? opts.helpOnKindReject });
   if (error instanceof KindConformanceError) {
-    const stored = await storedForMode(opts.bundle, opts.id, opts.mode);
+    const stored = opts.completesStored === false ? { exists: false } : await storedForMode(opts.bundle, opts.id, opts.mode);
     return kindConformanceCliError(
       error, opts.registry, opts.helpOnKindReject, stored.exists, opts.scopedRecovery?.updateHelp, opts.strictWrite, stored.type,
     );

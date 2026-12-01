@@ -91,7 +91,9 @@ test("golden: site-types.writes.txt — doc update, doc field set and doc write 
         const failure = error as { code?: string; message?: string };
         out = `refused ${failure.code}: ${failure.message}\n`;
       }
-      transcript += `## ${label} ${argv.slice(1).join(" ")}\n${out}--- ${file}\n${await readFile(path.join(dir, file), "utf8")}\n`;
+      // A refused create leaves no file (every write is strict: a Kind finding refuses doc write too).
+      const saved = await readFile(path.join(dir, file), "utf8").catch(() => "(absent)\n");
+      transcript += `## ${label} ${argv.slice(1).join(" ")}\n${out}--- ${file}\n${saved}\n`;
     }
     assert.equal(transcript.split(dir).join("<dir>"), await readFile(path.join(GOLDEN_DIR, "site-types.writes.txt"), "utf8"));
   } finally {

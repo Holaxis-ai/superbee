@@ -1519,7 +1519,7 @@ test("doc update --strict: a kind refusal's help is a literal completing 'doc up
   }
 });
 
-test("doc write --strict: a kind refusal OVERWRITING an EXISTING doc gets the same literal completing 'doc update' help (the id is still readable — the refused write never touched disk)", async () => {
+test("doc write: a kind refusal OVERWRITING an EXISTING doc points to what the Kind declares, not a 'doc update' of the stored doc (the refused write never touched disk)", async () => {
   const { dir, cleanup } = await makeTaskBundle();
   try {
     await writeDoc(
@@ -1536,15 +1536,15 @@ test("doc write --strict: a kind refusal OVERWRITING an EXISTING doc gets the sa
         assert.ok(err instanceof CliError);
         assert.equal(err.code, "USAGE");
         assert.equal(err.exitCode, 2);
-        assert.equal(
-          err.help,
-          `${cliInvocation()} doc update tasks/z --progress_status ${rendered("<todo|in_progress|blocked|done|canceled>")}`,
-        );
+        // 'doc write' replaces the whole document: a 'doc update' of the stored one cannot complete
+        // it, since the write would drop again whatever that update set. It used to suggest one.
+        assert.equal(err.help, `${cliInvocation()} kinds`);
+        assert.match(err.message, /Nothing was written: every write must satisfy its Kind\. Fix this and retry; '.*kinds' lists what the Kind declares\./);
         return true;
       },
     );
 
-    // The refused write never touched disk — the id is still there for the emitted 'doc update'.
+    // The refused write never touched disk.
     const after = await readDoc({ root: dir }, "tasks/z");
     assert.equal(after.frontmatter.title, "Zed");
   } finally {
@@ -1936,7 +1936,7 @@ test("doc update: a standard value flag with no value (final argv token) is a cl
   }
 });
 
-test("doc write over a CONFORMING existing doc now REFUSES dropping a REQUIRED frontmatter field — the monotone conformance ratchet upgrades the old warn-only contract to a refusal, with a completing 'doc update' help (cold-start study r3; superseded by tasks/overwrite-monotone-ratchet)", async () => {
+test("doc write over a CONFORMING existing doc REFUSES dropping a REQUIRED frontmatter field, pointing to what the Kind declares (cold-start study r3; superseded by tasks/overwrite-monotone-ratchet, then strict Kinds on every write)", async () => {
   const { dir, cleanup } = await makeTaskBundle();
   try {
     await writeDoc(
@@ -1959,12 +1959,9 @@ test("doc write over a CONFORMING existing doc now REFUSES dropping a REQUIRED f
         assert.equal(err.code, "USAGE");
         assert.equal(err.exitCode, 2);
         assert.match(err.message, /status/);
-        // Composition with PR #115: the refusal's help is a literal completing 'doc update' argv
-        // naming the dropped required field — docExists resolves true (the doc exists by construction).
-        assert.equal(
-          err.help,
-          `${cliInvocation()} doc update tasks/x --progress_status ${rendered("<todo|in_progress|blocked|done|canceled>")}`,
-        );
+        // It used to suggest 'doc update tasks/x --progress_status <...>', which sets the field on
+        // the stored doc this write would drop it from again: a whole write points to the Kind.
+        assert.equal(err.help, `${cliInvocation()} kinds`);
         return true;
       },
     );

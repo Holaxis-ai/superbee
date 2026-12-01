@@ -65,6 +65,7 @@ export const workspaceAliases = {
       // so the artifact carries one copy of Core.
       "@superbee/core/code-unit-order": r("../core/src/code-unit-order.ts"),
       "@superbee/core/dependencies": r("../core/src/dependencies.ts"),
+      "@superbee/core/document-replace-rules": r("../core/src/document-replace-rules.ts"),
       "@superbee/core/domain-model": r("../core/src/domain-model.ts"),
       "@superbee/core/kind-changes": r("../core/src/kind-changes.ts"),
       "@superbee/core/kinds-load": r("../core/src/kinds-load.ts"),
