@@ -10,14 +10,17 @@ import { OPERATION_TOOLS, operationTool } from "../dist/tools.js";
 
 const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../dist");
 
+/** Operations this package defines as a contract only, with no local run. */
+const CONTRACT_ONLY = ["bundles.list.v1"];
+
 test("every operation has exactly one row, in operation id order", () => {
-  const ids = localOperations.map(({ contract }) => contract.id);
+  const ids = [...localOperations.map(({ contract }) => contract.id), ...CONTRACT_ONLY].sort();
   assert.deepEqual(
     OPERATION_TOOLS.map(({ operationId }) => operationId),
     ids,
   );
   for (const id of ids) assert.equal(operationTool(id)?.operationId, id);
-  assert.equal(operationTool("bundles.graph.v1"), undefined);
+  assert.equal(operationTool("comments.read.v1"), undefined);
 });
 
 test("tool names are unique snake_case, and a description names only tools in the table", () => {
@@ -58,5 +61,5 @@ test("the tools entry loads with Core unresolvable", () => {
   `;
   const ran = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8" });
   assert.equal(ran.status, 0, ran.stderr);
-  assert.deepEqual(JSON.parse(ran.stdout), [localOperations.length, "read_document"]);
+  assert.deepEqual(JSON.parse(ran.stdout), [localOperations.length + CONTRACT_ONLY.length, "read_document"]);
 });

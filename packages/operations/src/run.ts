@@ -9,7 +9,7 @@
  */
 import { z } from "zod";
 import { InvalidInputError, MalformedDocumentError } from "@superbee/core/storage";
-import { ResultTooLargeError, canonicalJson } from "./canonical-json.js";
+import { ResultTooLargeError, canonicalGraphJson, canonicalJson } from "./canonical-json.js";
 import { inputIssuesOf } from "./input-issues.js";
 import {
   OperationRefusal,
@@ -120,9 +120,10 @@ export function seal<Data>(
   const saved = door.saved ?? (operation.writes ? { code: "write_outcome_unknown" } : undefined);
   const schema = door.schema ?? answerSchema(operation);
   const limit = door.maximumOutputBytes ?? operation.maximumOutputBytes;
+  const measure = operation.largeAnswer ? canonicalGraphJson : canonicalJson;
   const fits = (value: unknown) => {
     try {
-      return byteLength(value) <= limit;
+      return encoder.encode(measure(value)).byteLength <= limit;
     } catch (error) {
       if (error instanceof ResultTooLargeError) return false;
       throw error;

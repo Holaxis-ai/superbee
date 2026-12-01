@@ -33,6 +33,9 @@ export {
 } from "./documents-edges.js";
 export { bundlesModel } from "./bundles-model.js";
 export { bundlesFolder, type FolderLister, type FolderPorts } from "./bundles-folder.js";
+export { bundlesGraph, type GraphCache, type GraphPorts, type IndexedGraph } from "./bundles-graph.js";
+export { documentsRelationships, type RelationshipsPorts } from "./documents-relationships.js";
+export { bundlesInspect, type InspectPorts } from "./bundles-inspect.js";
 export { documentsHistory, type HistoryPorts, type HistoryReader, type HistoryVersion } from "./documents-history.js";
 export { kindsChangeField, type KindChangePorts } from "./kinds-change-field.js";
 export { linksAdd, type LinkAddPorts } from "./links-add.js";

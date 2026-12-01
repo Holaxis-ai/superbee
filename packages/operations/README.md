@@ -21,6 +21,10 @@ View bridge, a hosted service) calls the same code, so callers get the same answ
 | `documents.edges.v1` (`documentsEdges`) | Link rows matching selectors | `readEdges`, a link index |
 | `bundles.folder.v1` (`bundlesFolder`) | One page of a folder's children | `listFolder`, a folder listing |
 | `documents.history.v1` (`documentsHistory`) | One page of a document's versions | `history`, a paged history |
+| `bundles.graph.v1` (`bundlesGraph`) | Every document head, the declared model and every link, in one bounded read | `store`, and `listDocumentIds` or `readIndexedGraph`; optional `validateSnapshot`, `graphCache`, `bundleId` |
+| `documents.relationships.v1` (`documentsRelationships`) | One page of a document's direct incoming and outgoing links | the graph's ports, or `readRelationshipPage` (a relationship index) with `bundleId` |
+| `bundles.inspect.v1` (`bundlesInspect`) | The bundle's description, the tools the caller may use, its store's capabilities | `describeBundle`, `offeredTools`, `capabilities` |
+| `bundles.list.v1` (`bundlesListContract`) | The bundles a connection can reach: contract only, for a door to parse and seal with | none |
 | `documents.create.v1` (`documentsCreate`) | Creates one new document, never overwriting; a refusal says whether anything was saved | `store`, optional `actor`, `producer`, `kinds`, `clock`, `authoredTimestamp` and `onSaved` |
 | `documents.update.v1` (`documentsUpdate`) | Changes fields, one passage or the body of a document at the version read, or applies one field action; keeps every link unless the door allows otherwise | `store`, optional `actor`, `producer`, `kinds`, `clock`, `authoredTimestamp`, `onSaved`, `checkCandidate`, `links`, `allowTruncatedBody` and `allowTypeChange` |
 | `documents.replace.v1` (`documentsReplace`) | Replaces a document's whole authored frontmatter and body at the version read | as update |

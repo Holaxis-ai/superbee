@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
+import { isHostedBundleId } from "@superbee/core/dependencies";
 import { assertSafeConceptId } from "@superbee/core/storage";
 import { SEARCH_FACETS, SEARCH_LIMITS, SEARCH_MATCHES, SEARCH_MATCH_FIELDS } from "@superbee/core/search";
 import { BUNDLE_SECTIONS } from "@superbee/core/system-documents";
@@ -65,4 +66,16 @@ test("Core's concept-id rule is the one the copy was made from: any edit to it f
   assert.equal(functions.length, 2, "Core's assertSafeConceptId and assertPortablePath, in paths.ts");
   const hash = createHash("sha256").update(functions.map((node) => node.getText(source)).join("\n")).digest("hex");
   assert.equal(hash, "766b300b8aa70a5928474aeb4c5cec27e37d443d9ac1450bc05115a48f1eb901", "Core's concept-id rule changed: update src/contract-rules.ts");
+});
+
+test("the bundle-id rule agrees with Core's", () => {
+  const ids = [
+    "team", "team-notes", "a.b_c-d", "a1", "a", "x".repeat(128), "x".repeat(129), "", "Team", "1team", "-team", "team-",
+    "team--notes", "team.", "a..b", "a b", "\u00e9t\u00e9", "team/notes", "a-1-b",
+  ];
+  for (const id of ids) assert.equal(copies.isBundleId(id), isHostedBundleId(id), JSON.stringify(id));
+  // Core's pattern, by its source: an edit to it fails here.
+  const source = readFileSync(new URL("../../core/src/dependencies.ts", import.meta.url), "utf8");
+  assert.ok(source.includes(`const BUNDLE_ID = ${copies.BUNDLE_ID_PATTERN.toString()};`), "Core's bundle-id pattern changed");
+  assert.ok(source.includes("const BUNDLE_ID_MAX_LENGTH = 128;"), "Core's bundle-id length changed");
 });

@@ -21,6 +21,14 @@ export function isSafeConceptId(id: unknown): id is string {
   return !segments.slice(0, -1).some((segment) => segment.toLowerCase().endsWith(".md"));
 }
 
+/** Whether `id` is a portable bundle id: Core's `isHostedBundleId` (`@superbee/core/dependencies`).
+ * Lower-case letters and digits joined by `.`, `_` or `-`, starting with a letter, at most 128
+ * characters. */
+export const BUNDLE_ID_PATTERN = /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/;
+export function isBundleId(id: string): boolean {
+  return id.length <= 128 && BUNDLE_ID_PATTERN.test(id);
+}
+
 /** Core's `BUNDLE_SECTIONS` (`@superbee/core/system-documents`). */
 export const BUNDLE_SECTIONS = Object.freeze(["documents", "conventions", "views", "superbee"] as const);
 export type BundleSection = (typeof BUNDLE_SECTIONS)[number];

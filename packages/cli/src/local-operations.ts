@@ -24,10 +24,11 @@ export function cliOperationContext(signal: AbortSignal = new AbortController().
  * search cursor is bound to the bundle's root, as `superbee search` binds it; `close()` releases the
  * index, which otherwise stays open for the ports' lifetime, one command. Recipes resolve as
  * `recipe evolve` resolves them (registered plugins, built-ins, then a folder path), and writes are
- * attributed to `actor`. */
+ * attributed to `actor`. `operations` are the ids the door offers, which `bundles.inspect.v1` lists
+ * as its tools (every local operation unless the door says otherwise). */
 export function localBundlePorts(
   bundle: Bundle,
-  options: { readonly actor?: string; readonly search?: LocalSearchDeps } = {},
+  options: { readonly actor?: string; readonly search?: LocalSearchDeps; readonly operations?: readonly string[] } = {},
 ): LocalPorts & { readonly close: () => void } {
   const local = new LocalSearch(bundle, options.search);
   const ports = localPorts(backendFor(bundle), {
@@ -35,6 +36,7 @@ export function localBundlePorts(
     searchSource: async (store) => local.source(store),
     recipeSources: DEFAULT_SOURCES,
     ...(options.actor === undefined ? {} : { actor: options.actor }),
+    ...(options.operations === undefined ? {} : { operations: options.operations }),
   });
   // Defined, not spread: `search` is a getter that hands each run its own source.
   return Object.defineProperty(ports, "close", { value: () => local.close(), enumerable: false }) as LocalPorts & {
@@ -81,6 +83,16 @@ export function localOperationTools(): readonly LocalOperationTool[] {
     }),
   );
   return tools;
+}
+
+/** The ids of every local operation offered as a tool: what the typed-tools door runs. */
+export function localToolOperationIds(): readonly string[] {
+  return localOperationTools().map(({ operationId }) => operationId);
+}
+
+/** The ids of the local reads offered as tools: what a door that runs reads only runs and lists. */
+export function localReadOperationIds(): readonly string[] {
+  return localOperationTools().filter(({ writes }) => !writes).map(({ operationId }) => operationId);
 }
 
 /** True when `operationId` names a local operation that writes. */
@@ -135,17 +147,23 @@ export function operationFailure(error: unknown): unknown {
  * Runs one local operation on `bundle` and answers its envelope, as `op run --dir` runs it: the
  * bundle's own files, the disk search index, writes attributed to `actor` (checked against the
  * bundle's edition first). `bundle` may be a hosted checkout served with its guard: a write sync
- * could not send answers `invalid_input` with the guard's reason. An id with no local operation
- * answers `unknown_operation`.
+ * could not send answers `invalid_input` with the guard's reason. `operations` are the ids the
+ * calling door offers (every local operation by default): `bundles.inspect.v1` lists exactly those,
+ * and an id outside them, or with no local operation, answers `unknown_operation`.
  */
 export async function runLocalOperation(
   bundle: Bundle,
   operationId: string,
   input: unknown,
-  options: { readonly actor?: string; readonly search?: LocalSearchDeps; readonly signal?: AbortSignal } = {},
+  options: {
+    readonly actor?: string;
+    readonly search?: LocalSearchDeps;
+    readonly signal?: AbortSignal;
+    readonly operations?: readonly string[];
+  } = {},
 ): Promise<OperationAnswer> {
   const operation = localOperations.find((candidate) => candidate.contract.id === operationId);
-  if (operation === undefined) {
+  if (operation === undefined || (options.operations !== undefined && !options.operations.includes(operationId))) {
     return {
       ok: false,
       operationId,
@@ -157,6 +175,7 @@ export async function runLocalOperation(
   const ports = localBundlePorts(operation.contract.writes ? guardedForWrites(bundle) : bundle, {
     ...(actor === undefined ? {} : { actor }),
     ...(options.search === undefined ? {} : { search: options.search }),
+    ...(options.operations === undefined ? {} : { operations: options.operations }),
   });
   try {
     return await operation.answer(input, ports, cliOperationContext(options.signal));

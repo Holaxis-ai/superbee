@@ -1,13 +1,17 @@
 /** Schemas several read operations share: bounded strings, the bundle section filter, and the
  * refusal lists reads give. No engine code: a browser client imports these through the contracts. */
 import { z } from "zod";
-import { BUNDLE_SECTIONS } from "./contract-rules.js";
+import { BUNDLE_ID_PATTERN, BUNDLE_SECTIONS, isBundleId } from "./contract-rules.js";
 
 const encoder = new TextEncoder();
 
 /** A string of at most `max` UTF-8 bytes, non-empty unless `empty`. */
 export const boundedString = (max: number, empty = false) =>
   z.string().refine((value) => (empty || value.length > 0) && encoder.encode(value).byteLength <= max);
+
+/** A portable bundle id (Core's `isHostedBundleId`). The pattern is what JSON Schema advertises;
+ * the length bound is the rule's too. */
+export const bundleIdSchema = z.string().regex(BUNDLE_ID_PATTERN).refine(isBundleId);
 
 /** A section of the bundle (Core's `BUNDLE_SECTIONS`, decided by Core's `sectionOf`). It only
  * narrows what a listing returns; every record stays readable by id. */
