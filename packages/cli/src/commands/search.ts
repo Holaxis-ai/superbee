@@ -18,7 +18,8 @@ Usage:
 
 Searches current local bytes, including unsent checkout edits. Default limit: 10.
 Keeps a search index for each bundle in private Superbee state, never in the bundle; the first
-search of a large bundle builds it and says so on stderr.
+search of a large bundle builds it and says so on stderr. The search-index folder there is derived,
+grows with the number of bundles searched, and is safe to delete.
 Unreadable documents are omitted and reported under skipped; storage failures still stop the search.
 Prefixes are literal canonical bundle-relative ID prefixes; a trailing / is allowed.
 Use --cursor with the same query, filters and unchanged bundle to continue.
@@ -79,7 +80,10 @@ export async function search(argv: string[], deps: { stdout?: (s: string) => voi
     if (error instanceof SearchBroadQueryError)
       throw new CliError("SEARCH_TOO_BROAD", error.message);
     if (error instanceof SearchCorpusTooLargeError)
-      throw new CliError("SEARCH_TOO_LARGE", error.message, { details: { limit: error.limit, index: error.indexReason } });
+      throw new CliError("SEARCH_TOO_LARGE", error.message, {
+        details: { limit: error.limit, index: error.indexReason },
+        ...(error.help === undefined ? {} : { help: error.help }),
+      });
     if (error instanceof SearchInputError || error instanceof SearchLimitError)
       throw new CliError("USAGE", error.message, { help: `${cliInvocation()} search --help` });
     throw error;

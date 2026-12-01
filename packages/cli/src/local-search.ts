@@ -29,7 +29,14 @@ import {
 } from "@superbee/core/search-index";
 import type { StorageBackend } from "@superbee/core/storage";
 
-import { ensureUserStateRoot, privateStateEntryIsSafe, type UserStateInput } from "./user-state.js";
+import { CliError } from "./errors.js";
+import {
+  ensureUserStateRoot,
+  privateStateEntryIsSafe,
+  userStatePathDisplay,
+  userStateWriteRefusal,
+  type UserStateInput,
+} from "./user-state.js";
 
 /** The folder under the private state root that holds one index file per bundle folder. */
 export const SEARCH_INDEX_DIR_NAME = "search-index";
@@ -45,8 +52,11 @@ export const SEARCH_INDEX_BUILD_NOTICE_DOCUMENTS = 1_000;
  */
 export class SearchCorpusTooLargeError extends SearchLimitError {
   readonly indexReason: string;
+  /** The fix for what kept the index from being used, when there is one (such as the state
+   * root's own guidance). */
+  readonly help?: string;
 
-  constructor(limit: SearchLimitError, unavailable: LocalSearchIndexUnavailableError) {
+  constructor(limit: SearchLimitError, unavailable: IndexUnavailable) {
     super(
       limit.limit,
       limit.max,
@@ -56,6 +66,64 @@ export class SearchCorpusTooLargeError extends SearchLimitError {
     );
     this.name = "SearchCorpusTooLargeError";
     this.indexReason = unavailable.reason;
+    if (unavailable.help !== undefined) this.help = unavailable.help;
+  }
+}
+
+/** Why the disk index was not used: Core's reason, or the private state root's own refusal with
+ * its guidance. Messages name state paths only as the state root's own refusals display them. */
+export interface IndexUnavailable {
+  readonly reason: string;
+  readonly message: string;
+  readonly help?: string;
+}
+
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
+/** A refusal from the private state root keeps its own reason and fix; any other failure there is
+ * named by its error code. */
+function stateRootUnavailable(error: unknown, home: UserStateInput): IndexUnavailable {
+  const refusal = error instanceof CliError ? error : userStateWriteRefusal(error, home);
+  if (refusal !== null) {
+    const reason = refusal.details?.reason;
+    return {
+      reason: typeof reason === "string" ? reason : "state_root_unusable",
+      message: oneLine(refusal.message),
+      ...(refusal.help === undefined ? {} : { help: oneLine(refusal.help) }),
+    };
+  }
+  // `setup harden-state` repairs the state root and its marker; a loose or foreign search-index
+  // folder below an already private root is derived state, so the fix is to remove it.
+  if (error instanceof SearchIndexFolderNotPrivate)
+    return {
+      reason: "search_index_not_private",
+      message: `${error.display} is not a private directory owned by you`,
+      help: `delete ${error.display} (it is derived and rebuilt on the next search)`,
+    };
+  // A filesystem error's own text names absolute paths, so only its code is shown; the state
+  // root's guards throw plain errors whose text names no path.
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  const cause = typeof code === "string" ? ` (${code})` : error instanceof Error ? `: ${oneLine(error.message)}` : "";
+  return { reason: "index-unusable", message: `Superbee's private state could not hold the search index${cause}.` };
+}
+
+/** Core's refusal, with the cause's code when the file could not be written. */
+function coreUnavailable(error: LocalSearchIndexUnavailableError, home: UserStateInput): IndexUnavailable {
+  if (error.reason === "index-unusable" && error.cause !== undefined) {
+    const refusal = userStateWriteRefusal(error.cause, home);
+    if (refusal !== null) return stateRootUnavailable(refusal, home);
+    const code = (error.cause as NodeJS.ErrnoException).code;
+    if (typeof code === "string") return { reason: error.reason, message: `${error.message} (${code})` };
+  }
+  return { reason: error.reason, message: error.message };
+}
+
+class SearchIndexFolderNotPrivate extends Error {
+  readonly display: string;
+
+  constructor(display: string) {
+    super(`${display} is not a private directory`);
+    this.display = display;
   }
 }
 
@@ -80,7 +148,7 @@ export async function searchIndexPath(stateRoot: string, bundleRoot: string): Pr
   return path.join(stateRoot, SEARCH_INDEX_DIR_NAME, `${folder}-${localSearchIndexFileKey()}.sqlite`);
 }
 
-type Opened = { readonly index: LocalSearchIndexV1 } | { readonly unavailable: LocalSearchIndexUnavailableError };
+type Opened = { readonly index: LocalSearchIndexV1 } | { readonly unavailable: IndexUnavailable };
 
 /**
  * The local search of one bundle folder. `source()` answers one search: the disk index when it can,
@@ -105,7 +173,7 @@ export class LocalSearch {
       evidence: async (terms, filters, bounds, stop) => {
         answered = undefined;
         const opened = await this.#open(store);
-        let unavailable: LocalSearchIndexUnavailableError;
+        let unavailable: IndexUnavailable;
         if ("index" in opened) {
           try {
             const batch = await opened.index.evidence(terms, filters, bounds, stop);
@@ -113,12 +181,16 @@ export class LocalSearch {
             return batch;
           } catch (error) {
             if (!(error instanceof LocalSearchIndexUnavailableError)) throw error;
-            unavailable = error;
+            unavailable = coreUnavailable(error, this.#home);
           }
         } else {
           unavailable = opened.unavailable;
         }
-        this.#note("fallback", `note: the local search index is unavailable (${unavailable.reason}); searching in memory instead.\n`);
+        this.#note(
+          "fallback",
+          `note: the local search index is unavailable (${unavailable.reason}: ${unavailable.message.replace(/\.$/, "")}); searching in memory instead.` +
+            `${unavailable.help === undefined ? "" : ` To use the index, ${unavailable.help}.`.replace(/\.\.$/, ".")}\n`,
+        );
         const memory = await inMemory(store, stop, unavailable);
         const batch = await memory.evidence(terms, filters, bounds, stop);
         answered = memory;
@@ -138,6 +210,10 @@ export class LocalSearch {
     void opening?.then((opened) => ("index" in opened ? opened.index.close() : undefined), () => undefined);
   }
 
+  get #home(): UserStateInput {
+    return this.#deps.home ?? homedir();
+  }
+
   #note(kind: "build" | "fallback", line: string): void {
     if (this.#noted.has(kind)) return;
     this.#noted.add(kind);
@@ -148,7 +224,8 @@ export class LocalSearch {
     this.#opening ??= this.#openIndex(store).then(
       (index) => ({ index }),
       (error: unknown) => {
-        if (error instanceof LocalSearchIndexUnavailableError) return { unavailable: error };
+        if (error instanceof StateRootUnusable) return { unavailable: error.unavailable };
+        if (error instanceof LocalSearchIndexUnavailableError) return { unavailable: coreUnavailable(error, this.#home) };
         throw error;
       },
     );
@@ -158,14 +235,14 @@ export class LocalSearch {
   async #openIndex(store: StorageBackend): Promise<LocalSearchIndexV1> {
     let indexPath: string;
     try {
-      const stateRoot = await ensureUserStateRoot(this.#deps.home ?? homedir());
+      const stateRoot = await ensureUserStateRoot(this.#home);
       indexPath = await searchIndexPath(stateRoot, this.#bundle.root);
       const folder = path.dirname(indexPath);
       await mkdir(folder, { recursive: true, mode: 0o700 });
-      if (!privateStateEntryIsSafe(await lstat(folder), "directory", this.#deps.home))
-        throw new Error("the search index folder is not a private directory");
+      if (!privateStateEntryIsSafe(await lstat(folder), "directory", this.#home))
+        throw new SearchIndexFolderNotPrivate(userStatePathDisplay(this.#home, folder));
     } catch (error) {
-      throw new LocalSearchIndexUnavailableError("index-unusable", { cause: error });
+      throw new StateRootUnusable(stateRootUnavailable(error, this.#home));
     }
     const fresh = await isEmptyOrAbsent(indexPath);
     const index = await (this.#deps.openIndex ?? openLocalSearchIndex)({ backend: store, root: this.#bundle.root, indexPath });
@@ -185,6 +262,15 @@ export class LocalSearch {
   }
 }
 
+class StateRootUnusable extends Error {
+  readonly unavailable: IndexUnavailable;
+
+  constructor(unavailable: IndexUnavailable) {
+    super(unavailable.message);
+    this.unavailable = unavailable;
+  }
+}
+
 async function isEmptyOrAbsent(file: string): Promise<boolean> {
   try {
     return (await lstat(file)).size === 0;
@@ -197,7 +283,7 @@ async function isEmptyOrAbsent(file: string): Promise<boolean> {
 async function inMemory(
   store: StorageBackend,
   stop: SearchStopV1 | undefined,
-  unavailable: LocalSearchIndexUnavailableError,
+  unavailable: IndexUnavailable,
 ): Promise<SearchSource> {
   try {
     return await searchSourceFromBackend(store, stop === undefined ? {} : { stop });

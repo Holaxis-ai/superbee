@@ -18,8 +18,10 @@ for(const row of unreadableDocuments)test(`discovery agrees on ${row.name} and v
     await writeDoc(bundle,{id:'good',frontmatter:{type:'Note',title:'Alpha'},body:'alpha\n\n[related](other.md)\n'});
     await writeDoc(bundle,{id:'other',frontmatter:{type:'Note'},body:'alpha'});
     await writeDoc(bundle,{id:'nested/bad',frontmatter:{type:'Note'},body:'alpha'});
+    // Search keeps its index in private state; give it a home of its own, inside the scratch folder.
+    const home=path.join(dir,'..',`${path.basename(dir)}-home`);
     const run=async(command:typeof search,args:string[])=>{
-      let output='';await command([...args,'--dir',dir,'--json'],{stdout:s=>{output+=s;}});return JSON.parse(output);
+      let output='';await command([...args,'--dir',dir,'--json'],{stdout:s=>{output+=s;},local:{home}});return JSON.parse(output);
     };
     await run(indexCommand,['generate','--force']);
     await writeFile(path.join(dir,'nested/bad.md'),row.source);
@@ -42,5 +44,5 @@ for(const row of unreadableDocuments)test(`discovery agrees on ${row.name} and v
     const repaired=await run(indexCommand,['generate']);assert.equal(repaired.skipped,undefined);
     for(const file of ['index.md','nested/index.md'])assert.doesNotMatch(await readFile(path.join(dir,file),'utf8'),/Incomplete index/);
     assert.equal((await run(search,['alpha'])).count,3);
-  }finally{await rm(dir,{recursive:true,force:true});}
+  }finally{await rm(dir,{recursive:true,force:true});await rm(path.join(dir,'..',`${path.basename(dir)}-home`),{recursive:true,force:true});}
 });

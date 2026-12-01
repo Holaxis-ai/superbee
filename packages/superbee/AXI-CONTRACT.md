@@ -489,14 +489,16 @@ their frontmatter-only behavior.
 
 `search`, `op run documents.search.v1` on a local bundle and the View workspace's search share one
 local source: core's search index kept on disk, one file per bundle folder under
-`<state root>/search-index/`, never inside the bundle, with no corpus-size limit. The first search
+`<state root>/search-index/`, never inside the bundle, with no corpus-size limit. That folder is
+derived, grows with the number of bundles searched, and is safe to delete. The first search
 of a bundle of 1,000 or more documents builds it and says so in one stderr line; later searches
 print nothing. When the index cannot be used here (no `node:sqlite` or FTS5, an unusable state
 root, a lock held too long), search falls back to the in-memory source with one stderr line naming
-the reason. stdout stays the answer. A query whose terms occur too often to rank is
+the reason; a refusal from the state root keeps its own reason and fix. stdout stays the answer. A query whose terms occur too often to rank is
 `SEARCH_TOO_BROAD` (exit 2; retry with fewer or more specific terms). A bundle over the in-memory
 bounds, reachable only on that fallback, is `SEARCH_TOO_LARGE` (exit 1, `details.limit` and
-`details.index`), never USAGE: no change to the query fixes it. Evidence:
+`details.index`, and the state root's `help` when it refused), never USAGE: no change to the
+query fixes it. Both were `USAGE` (exit 2) before the disk index. Evidence:
 `packages/cli/test/local-search.test.ts`.
 
 ## Integration authoring: inert validation and recorded tests

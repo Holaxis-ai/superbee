@@ -3,7 +3,7 @@
 // in-memory fallback with its one note, and the error codes a refusal reaches the CLI with.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -185,16 +185,59 @@ test("an unavailable index falls back to the in-memory source with one note on s
   const { dir, home, cleanup } = await fixture();
   try {
     const memory = await run(["honey", "--dir", dir], { home, openIndex: unavailable("sqlite-unavailable") });
-    assert.equal(memory.err, "note: the local search index is unavailable (sqlite-unavailable); searching in memory instead.\n");
+    assert.equal(
+      memory.err,
+      "note: the local search index is unavailable (sqlite-unavailable: The local search index needs node:sqlite, which this Node.js does not provide); searching in memory instead.\n",
+    );
     assert.equal(JSON.parse(memory.out).count, 4);
 
-    // A private state root that cannot be used is the same condition, reached for real.
+    // A private state root that cannot be used is the same condition, reached for real, and the
+    // note says what is wrong with it.
     const blocked = path.join(path.dirname(home), "blocked-home");
     await mkdir(blocked);
     await writeFile(canonicalUserStateDir(blocked), "not a directory\n");
     const fallback = await run(["honey", "--dir", dir], { home: blocked });
-    assert.equal(fallback.err, "note: the local search index is unavailable (index-unusable); searching in memory instead.\n");
+    assert.equal(
+      fallback.err,
+      "note: the local search index is unavailable (index-unusable: Superbee's private state could not hold the search index: private user-state path is not a real directory); searching in memory instead.\n",
+    );
     assert.equal(fallback.out, memory.out);
+  } finally {
+    await cleanup();
+  }
+});
+
+const posixUser = process.platform !== "win32" && process.getuid?.() !== 0;
+
+test("a state root the process may not write keeps the state root's own reason and fix", { skip: !posixUser && "needs a non-root POSIX user" }, async () => {
+  const { dir, home, cleanup } = await fixture();
+  try {
+    const locked = path.join(path.dirname(home), "locked-home");
+    await mkdir(locked, { mode: 0o500 });
+    try {
+      const fallback = await run(["honey", "--dir", dir], { home: locked });
+      assert.match(fallback.err, /^note: the local search index is unavailable \(state_dir_not_writable: cannot write Superbee's private state directory ~\/\.superbee-state \(EACCES on mkdir\).*; searching in memory instead\. To use the index, allow this agent to write ~\/\.superbee-state .*\.\n$/);
+      assert.equal(fallback.err.split("\n").length, 2);
+      assert.equal(JSON.parse(fallback.out).count, 4);
+    } finally {
+      await chmod(locked, 0o700);
+    }
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a search-index folder that is not private names itself and says it is safe to delete", { skip: !posixUser && "needs a non-root POSIX user" }, async () => {
+  const { dir, home, cleanup } = await fixture();
+  try {
+    await run(["honey", "--dir", dir], { home });
+    await chmod(path.join(canonicalUserStateDir(home), SEARCH_INDEX_DIR_NAME), 0o755);
+    const fallback = await run(["honey", "--dir", dir], { home });
+    assert.equal(
+      fallback.err,
+      "note: the local search index is unavailable (search_index_not_private: ~/.superbee-state/search-index is not a private directory owned by you); searching in memory instead. To use the index, delete ~/.superbee-state/search-index (it is derived and rebuilt on the next search).\n",
+    );
+    assert.equal(JSON.parse(fallback.out).count, 4);
   } finally {
     await cleanup();
   }
@@ -242,6 +285,18 @@ test("a bundle over the old 64 MiB in-memory cap searches; without the index it 
       assert.deepEqual(error.details, { limit: "maxIndexSourceBytes", index: "fts5-unavailable" });
       return true;
     });
+    if (posixUser) {
+      // A state-root refusal keeps its reason and its fix on the too-large refusal too.
+      await chmod(path.join(canonicalUserStateDir(home), SEARCH_INDEX_DIR_NAME), 0o755);
+      await assert.rejects(run(["bulkneedle", "--dir", dir], { home }), (error: unknown) => {
+        assert.ok(error instanceof CliError);
+        assert.equal(error.code, "SEARCH_TOO_LARGE");
+        assert.match(error.message, /The on-disk search index was not used: ~\/\.superbee-state\/search-index is not a private directory owned by you/);
+        assert.deepEqual(error.details, { limit: "maxIndexSourceBytes", index: "search_index_not_private" });
+        assert.equal(error.help, "delete ~/.superbee-state/search-index (it is derived and rebuilt on the next search)");
+        return true;
+      });
+    }
   } finally {
     await cleanup();
   }

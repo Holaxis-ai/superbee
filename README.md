@@ -174,6 +174,9 @@ same directory when inspecting or resolving conflicts after a restart. Reusing t
 across clones keeps each clone's state and conflict copies separate. On macOS and Linux, use
 owner-only permissions (`0700`) for an existing directory. With no override, board state
 uses the host's normal private state location (`~/.superbee-state/sync` on macOS and Linux).
+Local `superbee search` keeps one index file per bundle searched under
+`~/.superbee-state/search-index` (never in the bundle); that folder is derived, grows with the
+number of bundles searched, and is safe to delete.
 Hosted checkout sync and account credentials follow their own storage policies.
 
 The pending marker helps session start recognize a board. The cursor and awareness cache feed
