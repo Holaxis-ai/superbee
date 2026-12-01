@@ -2,8 +2,8 @@
  * Ports for a door over a local bundle: the link index, folder listing, document list, paged
  * history, search source and bundle description that some operations need beyond the store, each
  * built from Core over the store itself. A store keeps no index, so each port reads the documents
- * it needs on every call; that is the cost of a bundle that is plain files. Node only: this entry may reach Core's filesystem code,
- * and nothing in `@superbee/operations/contracts` imports it.
+ * it needs on every call; that is the cost of a bundle that is plain files. Node only: this entry
+ * may reach Core's filesystem code, and nothing in `@superbee/operations/contracts` imports it.
  */
 import { builtinRecipeSource } from "@superbee/core/builtin-recipes";
 import { BUNDLE_NAME_DOC_ID, BUNDLE_NAME_DOC_TYPE, declaredBundleId } from "@superbee/core/dependencies";
@@ -295,6 +295,7 @@ export function localPorts(
     deleteDocument: localDocumentDeleter(store),
     readEdges: localEdgeReader(store),
     listFolder: localFolderLister(store),
+    // Every id, whatever the maximum: the graph refuses a list longer than its own.
     listDocumentIds: () => store.list(),
     describeBundle: async () => options.bundle ?? localBundleDescription(store),
     offeredTools: localToolLister(offered),

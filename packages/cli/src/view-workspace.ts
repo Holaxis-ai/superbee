@@ -20,6 +20,7 @@ import { CliError } from "./errors.js";
 import { folderIdentity } from "./folder-identity.js";
 import {
   localOperationTools as localTools,
+  localToolOperationIds,
   refusalCode,
   runLocalOperation,
 } from "./local-operations.js";
@@ -266,6 +267,7 @@ function createViewWorkspace(
   };
   const runOperation = (operationId: string, input: unknown) =>
     runLocalOperation(bundle, operationId, input, {
+      operations: localToolOperationIds(),
       ...(actor === undefined ? {} : { actor }),
       search: { stderr: searchNote },
     }) as Promise<OperationEnvelope>;

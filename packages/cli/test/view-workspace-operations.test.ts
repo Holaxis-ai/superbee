@@ -12,8 +12,10 @@ import { initBundle } from "@superbee/core";
 import { localOperations } from "@superbee/operations/local";
 import { OPERATION_TOOLS } from "@superbee/operations/tools";
 
+import { openBundle } from "../src/bundle.js";
 import { addCatalogEntry } from "../src/catalog.js";
 import { CliError } from "../src/errors.js";
+import { runLocalOperation } from "../src/local-operations.js";
 import { localOperationTools, openViewWorkspace } from "../src/view-workspace.js";
 import { createCatalogWorkspaceResolver } from "../src/workspace-resolver.js";
 import { withIsolatedUserEnv } from "./support/user-env.js";
@@ -130,6 +132,51 @@ test("the catalog's by-id door refuses every write in the tools table on a local
     // An input that is not an object reaches the operation's parse, not a TypeError.
     const odd = await resolver.runOperation!("planning", "documents.read.v1", "notes/offsite" as never);
     assert.deepEqual("ok" in odd && !odd.ok ? odd.refusal.code : undefined, "invalid_input");
+  });
+  assert.equal(await readFile(path.join(dir, "notes", "offsite.md"), "utf8"), before);
+});
+
+test("each local door's bundles.inspect.v1 lists exactly the tools that door runs", async (t) => {
+  const { home, dir } = await folder(t);
+  await addCatalogEntry("planning", dir, { home });
+  const before = await readFile(path.join(dir, "notes", "offsite.md"), "utf8");
+  await withIsolatedUserEnv(home, async () => {
+    const resolver = createCatalogWorkspaceResolver({ home, actor: "process:agent-test" });
+    const workspace = await openViewWorkspace("directory", dir, { actor: "process:agent-test" });
+    const bundle = await openBundle(dir);
+    type Run = (operationId: string, input: Record<string, unknown>) => Promise<{ ok: boolean; data?: unknown; code?: string }>;
+    const doors: Record<string, Run> = {
+      catalog: async (id, input) => {
+        const ran = await resolver.runOperation!("planning", id, input);
+        assert.ok("ok" in ran);
+        return ran.ok ? { ok: true, data: ran.data } : { ok: false, code: ran.refusal.code };
+      },
+      tools: async (id, input) => {
+        const ran = await workspace.runOperation(id, input);
+        return ran.ok ? { ok: true, data: ran.data } : { ok: false, code: ran.error.code };
+      },
+      "op run": async (id, input) => {
+        const ran = await runLocalOperation(bundle, id, input);
+        return ran.ok ? { ok: true, data: ran.data } : { ok: false, code: ran.error.code };
+      },
+    };
+    const offered: Record<string, string[]> = {};
+    for (const [door, run] of Object.entries(doors)) {
+      const inspected = await run("bundles.inspect.v1", {});
+      assert.ok(inspected.ok, door);
+      const listed = (inspected.data as { operations: string[] }).operations;
+      // An empty input is refused by every write's parse, so nothing is written.
+      const runs: string[] = [];
+      for (const { operationId, toolName } of OPERATION_TOOLS) {
+        const ran = await run(operationId, {});
+        if (ran.ok || ran.code !== "unknown_operation") runs.push(toolName);
+      }
+      assert.deepEqual([...listed].sort(), runs.sort(), door);
+      offered[door] = listed;
+    }
+    // The read-only door lists no write; the doors that write list them.
+    assert.ok(!offered.catalog!.includes("create_document"));
+    assert.ok(offered.tools!.includes("create_document") && offered["op run"]!.includes("create_document"));
   });
   assert.equal(await readFile(path.join(dir, "notes", "offsite.md"), "utf8"), before);
 });

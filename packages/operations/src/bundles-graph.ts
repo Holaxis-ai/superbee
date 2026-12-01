@@ -59,7 +59,7 @@ export async function readGraph(ports: GraphPorts, includeBodies: boolean, conte
   if (!ports.readIndexedGraph && !ports.listDocumentIds) throw unavailable();
   active();
   // A stored result is this snapshot's own released answer; the snapshot is still validated.
-  const cached = ports.readIndexedGraph ? undefined : cachedGraph(ports.graphCache, includeBodies);
+  const cached = ports.readIndexedGraph ? undefined : cachedGraph(ports.graphCache, includeBodies, ports.bundleId);
   if (cached !== undefined) {
     active();
     await ports.validateSnapshot?.();
@@ -108,10 +108,10 @@ export async function readGraph(ports: GraphPorts, includeBodies: boolean, conte
   active();
   await ports.validateSnapshot?.();
   active();
-  // Stored only after the size, schema and snapshot checks. Plain JSON keeps the key order, so a
-  // hit is the object a miss returns.
+  // Stored only after the size, schema and snapshot checks, with the bundle it was read as. Plain
+  // JSON keeps the key order, so a hit is the object a miss returns.
   try {
-    if (!indexed) ports.graphCache?.put(includeBodies, JSON.stringify(result));
+    if (!indexed) ports.graphCache?.put(includeBodies, JSON.stringify(scoped(result)));
   } catch {}
   return result;
 }
@@ -196,13 +196,17 @@ async function readBodies(
   }
 }
 
-function cachedGraph(cache: GraphCache | undefined, includeBodies: boolean): Graph | undefined {
+/** A stored graph, only when it names the bundle this read is for: the cache key and the stored
+ * bundle agree today, and a disagreement is a full read rather than another bundle's answer. */
+function cachedGraph(cache: GraphCache | undefined, includeBodies: boolean, bundleId: string | undefined): Graph | undefined {
   if (!cache) return undefined;
   try {
     const stored = cache.get(includeBodies);
     if (typeof stored !== "string") return undefined;
     const parsed: unknown = JSON.parse(stored);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Graph) : undefined;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+    const { bundleId: storedBundleId, ...graph } = parsed as Graph & { bundleId?: unknown };
+    return storedBundleId === bundleId ? graph : undefined;
   } catch {
     return undefined;
   }

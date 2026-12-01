@@ -186,6 +186,23 @@ test("the snapshot is validated last, a rejection is the door's, and a released 
   assert.equal((await runOperation(bundlesGraph, {}, { ...listed(store), graphCache: broken }, context())).ok, true);
 });
 
+test("a cached graph is stored with its bundle, and one stored for another bundle is a full read", async () => {
+  const store = await bundle();
+  const kept = new Map<boolean, string>();
+  const cache: GraphCache = { get: (bodies) => kept.get(bodies), put: (bodies, text) => void kept.set(bodies, text) };
+  const first = await runOperation(bundlesGraph, {}, { ...listed(store), graphCache: cache, bundleId: "team" }, context());
+  // The stored text is the bundle's id and then the graph, as the hosted door stores it.
+  assert.equal(kept.get(false), JSON.stringify({ bundleId: "team", ...data(first) }));
+  await store.write("notes/new", { id: "notes/new", frontmatter: { title: "New" }, body: "" });
+  const hit = await runOperation(bundlesGraph, {}, { ...listed(store), graphCache: cache, bundleId: "team" }, context());
+  assert.equal(JSON.stringify(hit), JSON.stringify(first));
+  // Another bundle under the same key, or a door with no bundle id, reads the store again.
+  for (const other of [{ bundleId: "elsewhere" }, {}]) {
+    const reread = await runOperation(bundlesGraph, {}, { ...listed(store), graphCache: { get: () => kept.get(false), put: () => {} }, ...other }, context());
+    assert.equal(data(reread).counts.documents, data(first).counts.documents + 1);
+  }
+});
+
 test("a cancelled request answers cancelled", async () => {
   const controller = new AbortController();
   controller.abort();

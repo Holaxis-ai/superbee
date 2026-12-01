@@ -30,7 +30,7 @@ import type { CheckoutBinding } from "./hosted/binding.js";
 import { openCheckoutConnection, type CheckoutConnection } from "./hosted/checkout-connection.js";
 import { isFolderAnswered } from "./hosted/folder-answered.js";
 import { bindingHostArgument } from "./hosted/marker.js";
-import { localOperationTools, runLocalOperation, writesLocally } from "./local-operations.js";
+import { localOperationTools, localReadOperationIds, runLocalOperation, writesLocally } from "./local-operations.js";
 
 /** Hosted discovery time budget and lifetime of a cached answer. */
 export const WORKSPACE_HOSTED_BUDGET_MS = 1_500;
@@ -115,7 +115,11 @@ export function createCatalogWorkspaceResolver(
     if (bundleId !== undefined && bundleId !== selector && bundleId !== entry.id && bundleId !== entry.label) {
       return { ok: false, refusal: { code: "invalid_input", message: "the input names another bundle than this workspace's: leave bundleId out", retryable: false } };
     }
-    const answer = await runLocalOperation(workspace.bundle, operationId, isObject ? rest : input, options.actor === undefined ? {} : { actor: options.actor });
+    // The door's own list goes to the ports, so `bundles.inspect.v1` names only what this door runs.
+    const answer = await runLocalOperation(workspace.bundle, operationId, isObject ? rest : input, {
+      operations: localReadOperationIds(),
+      ...(options.actor === undefined ? {} : { actor: options.actor }),
+    });
     return answer.ok ? { ok: true, data: answer.data } : { ok: false, refusal: answer.error };
   };
 
