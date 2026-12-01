@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { FilesystemBackend } from "@superbee/core/filesystem";
 import { MemoryBackend } from "@superbee/core/memory-backend";
+import { queryHeads } from "@superbee/core/engine";
 import type { StorageBackend } from "@superbee/core/storage";
 import {
   answerSchema,
@@ -211,6 +212,99 @@ test("more documents than the check reads is instance_bound; a door's read bound
   })) as { error: any };
   assert.equal(answer.error.code, "definition_incompatible");
   assert.equal(answer.error.definitionDetails.findings[0].rule, "instance_bound");
+});
+
+/** `store` whose first read of the Task heads runs `during` after it, before the save. */
+function racing(store: StorageBackend, during: (target: StorageBackend) => Promise<void>) {
+  let calls = 0;
+  return new Proxy(store, {
+    get(target, property) {
+      if (property === "queryHeads")
+        return async (filter: { type?: string }, options: unknown) => {
+          const heads = await queryHeads(target, filter as never, options as never);
+          if (filter?.type === "Task" && calls++ === 0) await during(target);
+          return heads;
+        };
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as StorageBackend;
+}
+
+test("a document written between the check and the save is checked again: saved, with a warning naming it", async () => {
+  const { store } = await bundle("0.2", { a: { stage: "open", owner: "ada" } });
+  const raced = racing(store, (target) =>
+    target.write("tasks/z", { id: "tasks/z", frontmatter: { type: "Task", title: "z", stage: "open" }, body: "" }).then(() => {}),
+  );
+  const saved = data(await run(raced, { kind: "Task", field: "owner", action: "add", required: true }));
+  assert.equal(saved.changed, true);
+  assert.equal(saved.instancesChecked, 1);
+  assert.deepEqual((await fields(store)).required, ["stage", "owner"]);
+  assert.deepEqual(saved.warnings, [
+    {
+      code: "instances_invalid_after_save",
+      severity: "warning",
+      definitionDetails: {
+        version: 1,
+        findings: [
+          {
+            rule: "instance_invalid",
+            detail: "KIND_FIELD_MISSING",
+            field: "owner",
+            conventionId: "conventions/task",
+            type: "Task",
+            instances: { count: 1, ids: ["tasks/z"] },
+          },
+        ],
+        truncated: false,
+      },
+    },
+  ]);
+  // Nothing written meanwhile: no warning.
+  const calm = await bundle("0.2", { a: { stage: "open", owner: "ada" } });
+  assert.equal(Object.hasOwn(data(await run(calm.store, { kind: "Task", field: "owner", action: "add", required: true })), "warnings"), false);
+});
+
+test("when the check after the save cannot complete, the change is still saved and says it was not checked again", async () => {
+  class ReadLimit extends Error {}
+  const readLimitExceeded = (error: unknown) => error instanceof ReadLimit;
+  // The door's read bound on the second read.
+  const first = await bundle("0.2", { a: { stage: "open", owner: "ada" } });
+  let reads = 0;
+  const limited = new Proxy(first.store, {
+    get(target, property) {
+      if (property === "queryHeads")
+        return async (filter: { type?: string }, options: unknown) => {
+          if (filter?.type === "Task" && reads++ > 0) throw new ReadLimit("too many");
+          return queryHeads(target, filter as never, options as never);
+        };
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as StorageBackend;
+  const bounded = data(await run(limited, { kind: "Task", field: "owner", action: "add", required: true }, { readLimitExceeded }));
+  assert.deepEqual((await fields(first.store)).required, ["stage", "owner"]);
+  assert.deepEqual(bounded.warnings, [
+    {
+      code: "instances_not_rechecked",
+      severity: "warning",
+      definitionDetails: {
+        version: 1,
+        findings: [{ rule: "instance_bound", detail: "the documents this check must read exceed its read limits" }],
+        truncated: false,
+      },
+    },
+  ]);
+  // More documents than the check reads, written meanwhile.
+  const second = await bundle("0.2", { a: { stage: "open", owner: "ada" } });
+  const crowded = racing(second.store, async (target) => {
+    for (let n = 0; n < 5_000; n++)
+      await target.write(`tasks/n${n}`, { id: `tasks/n${n}`, frontmatter: { type: "Task", title: "n", stage: "open", owner: "ada" }, body: "" });
+  });
+  const over = data(await run(crowded, { kind: "Task", field: "owner", action: "add", required: true }));
+  assert.deepEqual((await fields(second.store)).required, ["stage", "owner"]);
+  assert.equal(over.warnings[0].code, "instances_not_rechecked");
+  assert.equal(over.warnings[0].definitionDetails.findings[0].rule, "instance_bound");
 });
 
 test("onSaved gets Core's result for the definition", async () => {

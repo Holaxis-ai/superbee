@@ -15,7 +15,13 @@
  * more documents than the check reads is `instance_bound`. A Kind that governs Convention,
  * Connector, Site or View is not changed here. The check runs on each attempt Core makes, so it
  * judges the definition it saves; it does not hold the documents still while the definition
- * saves (a door whose store is a snapshot closes that).
+ * saves. So a narrowing change that saved is checked again, best effort: a document saved before
+ * that second read that fails the saved Kind is named in a warning, and the answer stays saved; a
+ * document saved after the second read is still missed. A door closes the gap through its `store`
+ * alone only when every write through that store, documents included, saves only while the
+ * request's snapshot is current, refusing otherwise as its compare-and-swap does (Core then tries
+ * again, or answers `version_conflict` with `expectedVersion`). Guarding the definition save
+ * alone is not enough: a document checked against the old Kind could still save after it.
  *
  * Every refusal says what was saved (`document-writes.ts`).
  */
@@ -35,6 +41,7 @@ import {
 } from "@superbee/core/kinds";
 import type { StorageBackend } from "@superbee/core/storage";
 import type { z } from "zod";
+import { canonicalJsonByteLength } from "./canonical-json.js";
 import {
   bundleEdition,
   fits,
@@ -71,9 +78,9 @@ type Finding = DefinitionDetails["findings"][number] & { instances?: { count: nu
 const RESERVED_GOVERNED_TYPES: ReadonlySet<string> = new Set([CONVENTION_TYPE, "Connector", "View", "Site"]);
 const RESERVED_FIELD_NAMES: ReadonlySet<string> = new Set(RESERVED_KIND_FIELD_NAMES);
 
-/** A `definition_incompatible` refusal with `findings`, each string at most 256 bytes (a longer one
- * is left out and marks the set truncated), at most 16 findings and 16 ids each. */
-function incompatible(findings: readonly Finding[]) {
+/** `findings` as `definitionDetails`: each string at most 256 bytes (a longer one is left out and
+ * marks the set truncated), at most 16 findings and 16 ids each. */
+function details(findings: readonly Finding[]): DefinitionDetails {
   let truncated = findings.length > 16;
   const items = findings.slice(0, 16).map((finding) => {
     const item: Finding = { rule: finding.rule };
@@ -90,9 +97,13 @@ function incompatible(findings: readonly Finding[]) {
     }
     return item;
   });
-  const definitionDetails: DefinitionDetails = { version: 1, findings: items, truncated };
-  return notApplied("definition_incompatible", { definitionDetails });
+  return { version: 1, findings: items, truncated };
 }
+
+/** A `definition_incompatible` refusal naming `findings`. */
+const incompatible = (findings: readonly Finding[]) => notApplied("definition_incompatible", { definitionDetails: details(findings) });
+
+const BOUND: Finding = { rule: "instance_bound", detail: "the documents this check must read exceed its read limits" };
 
 /** The input's rules across fields, in this order, before anything is read. */
 function checkInput({ kind, field, action, required, values, type }: ChangeInput): void {
@@ -105,43 +116,43 @@ function checkInput({ kind, field, action, required, values, type }: ChangeInput
   if (type === "https-url-list" && values !== undefined) throw invalidInput("values", "An https-url-list field takes no values.");
 }
 
-/**
- * Proves the change from `before` to `after` against the documents `after` governs, reading their
- * heads only, and answers how many it checked. A change that narrows nothing reads nothing.
- */
-async function prove(
-  store: StorageBackend,
-  before: KindConvention,
-  after: KindConvention,
-  ports: KindChangePorts,
-  context: Parameters<typeof stillActive>[0],
-): Promise<number> {
+/** The fields a change from `before` to `after` restricts, or nothing when it narrows nothing (no
+ * required field, values or type added or changed, no values taken away). */
+function narrowed(before: KindConvention, after: KindConvention): ReadonlySet<string> | undefined {
   const changes = classifyKindChanges(before, after);
-  // The fields whose values or type the change adds to, changes or takes values from.
   const restricted = new Set([
     ...changes.enumsAdded.map(({ field }) => field),
     ...changes.enumsNarrowed.map(({ field }) => field),
     ...changes.typesUpdated.map(({ field }) => field),
   ]);
-  if (changes.requiredAdded.length === 0 && restricted.size === 0) return 0;
-  const bounded = () =>
-    incompatible([{ rule: "instance_bound", detail: "the documents this check must read exceed its read limits" }]);
+  return changes.requiredAdded.length === 0 && restricted.size === 0 ? undefined : restricted;
+}
+
+/**
+ * Checks the documents `kind` governs against it, reading their heads only: how many it read and
+ * the findings on those that fail, or `bound` when there are more than the check reads.
+ */
+async function check(
+  store: StorageBackend,
+  kind: KindConvention,
+  restricted: ReadonlySet<string>,
+  ports: KindChangePorts,
+): Promise<{ checked: number; findings: Finding[] } | "bound"> {
   let heads;
   try {
-    heads = await queryHeads(store, { type: after.governs }, { onSkip: () => {} });
+    heads = await queryHeads(store, { type: kind.governs }, { onSkip: () => {} });
   } catch (error) {
-    if (ports.readLimitExceeded?.(error)) throw bounded();
+    if (ports.readLimitExceeded?.(error)) return "bound";
     throw error;
   }
-  stillActive(context);
   // The rule a Kind governs by, `String(type)`, as validation reads it.
-  heads = heads.filter((head) => String(head.frontmatter.type) === after.governs);
-  if (heads.length > KIND_CHANGE_MAX_INSTANCES) throw bounded();
+  heads = heads.filter((head) => String(head.frontmatter.type) === kind.governs);
+  if (heads.length > KIND_CHANGE_MAX_INSTANCES) return "bound";
   // Section debt is not this change's to judge: only the frontmatter is checked.
-  const kind: KindConvention = { ...after, sections: [] };
+  const frontmatterOnly: KindConvention = { ...kind, sections: [] };
   const failing = new Map<string, { rule: string; detail: string; field?: string; ids: string[] }>();
   for (const head of heads) {
-    for (const warning of validateAgainstKind({ id: head.id, frontmatter: head.frontmatter, body: "" }, kind)) {
+    for (const warning of validateAgainstKind({ id: head.id, frontmatter: head.frontmatter, body: "" }, frontmatterOnly)) {
       const key = JSON.stringify([warning.code, warning.field ?? null]);
       const rule =
         (warning.code === "KIND_FIELD_VALUE" || warning.code === "KIND_FIELD_ARITY" || warning.code === "KIND_FIELD_TYPE") &&
@@ -154,18 +165,51 @@ async function prove(
       failing.set(key, entry);
     }
   }
-  if (failing.size > 0)
-    throw incompatible(
-      [...failing.values()]
-        .sort((a, b) => `${a.detail}:${a.field ?? ""}`.localeCompare(`${b.detail}:${b.field ?? ""}`))
-        .map(({ ids, ...entry }) => ({
-          ...entry,
-          conventionId: after.id,
-          type: after.governs,
-          instances: { count: ids.length, ids: [...ids].sort().slice(0, 16) },
-        })),
-    );
-  return heads.length;
+  const findings = [...failing.values()]
+    .sort((a, b) => `${a.detail}:${a.field ?? ""}`.localeCompare(`${b.detail}:${b.field ?? ""}`))
+    .map(({ ids, ...entry }) => ({
+      ...entry,
+      conventionId: kind.id,
+      type: kind.governs,
+      instances: { count: ids.length, ids: [...ids].sort().slice(0, 16) },
+    }));
+  return { checked: heads.length, findings };
+}
+
+/**
+ * The check after the save, for a change that narrowed: the first check does not hold the
+ * documents still, so the saved Kind is checked again. Every document failed nothing before the
+ * save, so any finding now is a document saved after the first read and before this one. Best
+ * effort: a document saved after this read is still missed. It never fails the saved write: what
+ * it cannot do, it says.
+ */
+async function recheck(
+  store: StorageBackend,
+  kind: KindConvention,
+  restricted: ReadonlySet<string>,
+  ports: KindChangePorts,
+  context: Parameters<typeof stillActive>[0],
+  limit: number,
+): Promise<ChangeData["warnings"]> {
+  let result: Awaited<ReturnType<typeof check>> | undefined;
+  if (!context.signal.aborted && Date.now() < context.deadline.getTime()) {
+    try {
+      result = await check(store, kind, restricted, ports);
+    } catch {
+      result = undefined;
+    }
+  }
+  if (result === undefined) return [{ code: "instances_not_rechecked", severity: "warning" }];
+  if (result === "bound") return [{ code: "instances_not_rechecked", severity: "warning", definitionDetails: details([BOUND]) }];
+  if (result.findings.length === 0) return undefined;
+  // Bounded as the receipt must be: findings are dropped, last first, until the answer fits.
+  const definitionDetails = details(result.findings);
+  const warning = { code: "instances_invalid_after_save" as const, severity: "warning" as const, definitionDetails };
+  while (definitionDetails.findings.length > 0 && canonicalJsonByteLength(warning) > limit) {
+    definitionDetails.findings.pop();
+    definitionDetails.truncated = true;
+  }
+  return [warning];
 }
 
 export const kindsChangeField = defineOperation<
@@ -183,6 +227,8 @@ export const kindsChangeField = defineOperation<
   let registry: KindRegistry | undefined;
   let edition: string | undefined;
   let instancesChecked = 0;
+  // The Kind the last attempt proved and the fields it restricts, when the change narrows.
+  let proved: { kind: KindConvention; restricted: ReadonlySet<string> } | undefined;
   // Set once Core is asked for the change: from then on its input refusals are about the change.
   let constructing = false;
   try {
@@ -237,10 +283,22 @@ export const kindsChangeField = defineOperation<
         const after = parseConventionDoc({ id: target.id, ...candidate }, { okfVersion: edition });
         if (!before.ok || !after.ok || after.kind.governs !== governs)
           throw incompatible([{ rule: "definition_invalid", conventionId: target.id, type: governs }]);
-        instancesChecked = await prove(backend, before.kind, after.kind, ports, context);
+        const restricted = narrowed(before.kind, after.kind);
+        proved = restricted && { kind: after.kind, restricted };
+        instancesChecked = 0;
+        if (!restricted) return;
+        const result = await check(backend, after.kind, restricted, ports);
+        stillActive(context);
+        if (result === "bound") throw incompatible([BOUND]);
+        if (result.findings.length > 0) throw incompatible(result.findings);
+        instancesChecked = result.checked;
       },
     });
     await reportSaved(ports, { ...result, edition });
+    // What is left of the answer's bound for the warning, past the receipt and the array around it.
+    const room = (receipt: ChangeData) =>
+      kindsChangeFieldContract.maximumOutputBytes -
+      canonicalJsonByteLength({ ok: true, operationId: kindsChangeFieldContract.id, data: { ...receipt, warnings: [] } });
     const data: ChangeData = {
       documentId: target.id,
       version: result.version,
@@ -249,7 +307,8 @@ export const kindsChangeField = defineOperation<
       field,
       instancesChecked,
     };
-    return data;
+    const warnings = result.changed && proved ? await recheck(backend, proved.kind, proved.restricted, ports, context, room(data)) : undefined;
+    return warnings ? { ...data, warnings } : data;
   } catch (error) {
     throw writeRefusal(kindsChangeFieldContract, error, {
       started: started(),

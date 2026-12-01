@@ -159,6 +159,22 @@ test("the door's candidate check runs on the candidate and refuses before the sa
   assert.equal((await store.read("tasks/b")).version, version);
 });
 
+test("without expectedVersion, a write that lands first is kept and the link is added onto it", async () => {
+  const { store } = await bundle();
+  let attempts = 0;
+  const checkCandidate = async () => {
+    // Another writer saves between this attempt's read and its save, once.
+    if (attempts++ === 0)
+      await store.write("tasks/b", { id: "tasks/b", frontmatter: { type: "Task", title: "B", stage: "done" }, body: "Other writer.\n" });
+  };
+  const added = data(await run(store, { documentId: "tasks/b", to: "tasks/a", text: "depends on" }, { checkCandidate }));
+  assert.equal(attempts, 2);
+  const stored = await store.read("tasks/b");
+  assert.equal(stored.version, added.version);
+  assert.equal(stored.doc.frontmatter.stage, "done");
+  assert.equal(stored.doc.body, "Other writer.\n\n[depends on](a.md)\n");
+});
+
 test("onSaved gets Core's result with the stored document it replaced", async () => {
   const { store } = await bundle();
   let saved: any;
