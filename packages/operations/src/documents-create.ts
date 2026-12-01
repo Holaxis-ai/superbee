@@ -16,11 +16,14 @@ import { nonCanonicalDocumentId, pathFromConceptId, type OkfDocument, type Stora
 import type { z } from "zod";
 import { documentsCreateContract } from "./documents-create-contract.js";
 import {
+  bundleEdition,
+  checkAuthoredTimestamp,
   checkFrontmatter,
   fittedReceipt,
   invalidInput,
   notApplied,
   refuseReservedId,
+  reportSaved,
   stillActive,
   watchedStore,
   writeRefusal,
@@ -58,7 +61,7 @@ export const documentsCreate = defineOperation<
   const { store, actor, producer } = ports;
   const { documentId: id, frontmatter, body } = input;
   if (frontmatter === undefined || body === undefined) throw invalidInput("(input)", "Send frontmatter and body.");
-  checkFrontmatter(frontmatter);
+  checkFrontmatter(frontmatter, ports);
   refuseReservedId(id);
   if (nonCanonicalDocumentId(id) !== null) throw notApplied("document_id_not_canonical");
 
@@ -68,6 +71,8 @@ export const documentsCreate = defineOperation<
     stillActive(context);
     if (await collisions(store, id)) throw notApplied("document_id_collision");
     stillActive(context);
+    const edition = await bundleEdition(backend);
+    checkAuthoredTimestamp(frontmatter, edition, "frontmatter");
     registry = await writeKinds(ports, backend);
     stillActive(context);
     const result = await mutateDocument({
@@ -82,6 +87,7 @@ export const documentsCreate = defineOperation<
       buildCandidate: () => ({ frontmatter: structuredClone(frontmatter) as OkfDocument["frontmatter"], body }),
       assertCandidate: () => stillActive(context),
     });
+    await reportSaved(ports, { ...result, edition });
     const data: CreateData = { documentId: id, version: result.version, changed: result.changed, ...writeReport(result) };
     return fittedReceipt(documentsCreateContract, data);
   } catch (error) {

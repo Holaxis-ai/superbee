@@ -1,8 +1,9 @@
 /**
  * `documents.replace.v1`'s contract: replace one stored document's whole authored frontmatter and
  * body at the version a caller read. The write that may restructure a document or remove its
- * links; it never creates, deletes, renames or changes type. The answer and refusal shapes are the
- * document writes' (`document-write-schemas.ts`); a replace never reports a field-action scope.
+ * links; it never creates, deletes or renames, and changes type only where the door allows it. The
+ * answer and refusal shapes are the document writes' (`document-write-schemas.ts`); a replace
+ * never reports a field-action scope.
  */
 import { z } from "zod";
 import { documentIdSchema, versionSchema } from "./document-schemas.js";

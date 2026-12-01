@@ -11,7 +11,14 @@ export {
 } from "./run.js";
 export { documentsRead } from "./documents-read.js";
 export { documentsCreate, type CreatePorts } from "./documents-create.js";
-export type { CandidateCheck, CandidateCheckPorts, DocumentWritePorts } from "./document-writes.js";
+export type {
+  CandidateCheck,
+  CandidateCheckPorts,
+  ChangePorts,
+  DocumentWritePorts,
+  LinkChange,
+  SavedWrite,
+} from "./document-writes.js";
 export { documentsUpdate, type UpdatePorts } from "./documents-update.js";
 export { documentsReplace, type ReplacePorts } from "./documents-replace.js";
 export { documentsDelete, type DeletePorts, type DocumentDeleter, type DocumentRemoval } from "./documents-delete.js";

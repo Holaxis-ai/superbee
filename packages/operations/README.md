@@ -21,12 +21,25 @@ View bridge, a hosted service) calls the same code, so callers get the same answ
 | `documents.edges.v1` (`documentsEdges`) | Link rows matching selectors | `readEdges`, a link index |
 | `bundles.folder.v1` (`bundlesFolder`) | One page of a folder's children | `listFolder`, a folder listing |
 | `documents.history.v1` (`documentsHistory`) | One page of a document's versions | `history`, a paged history |
-| `documents.create.v1` (`documentsCreate`) | Creates one new document, never overwriting; a refusal says whether anything was saved | `store`, optional `actor`, `producer`, `kinds` and `clock` |
-| `documents.update.v1` (`documentsUpdate`) | Changes fields, one passage or the body of a document at the version read, or applies one field action; keeps every link | `store`, optional `actor`, `producer`, `kinds`, `clock` and `checkCandidate` |
-| `documents.replace.v1` (`documentsReplace`) | Replaces a document's whole authored frontmatter and body at the version read | `store`, optional `actor`, `producer`, `kinds`, `clock`, `allowLinkRemoval` and `checkCandidate` |
+| `documents.create.v1` (`documentsCreate`) | Creates one new document, never overwriting; a refusal says whether anything was saved | `store`, optional `actor`, `producer`, `kinds`, `clock`, `authoredTimestamp` and `onSaved` |
+| `documents.update.v1` (`documentsUpdate`) | Changes fields, one passage or the body of a document at the version read, or applies one field action; keeps every link unless the door allows otherwise | `store`, optional `actor`, `producer`, `kinds`, `clock`, `authoredTimestamp`, `onSaved`, `checkCandidate`, `links`, `allowTruncatedBody` and `allowTypeChange` |
+| `documents.replace.v1` (`documentsReplace`) | Replaces a document's whole authored frontmatter and body at the version read | as update |
 | `documents.delete.v1` (`documentsDelete`) | Removes a document at the version read, and names the removal | `store`, `deleteDocument`, the removal |
 | `recipes.preview-evolution.v1` (`recipesPreviewEvolution`) | The plan to upgrade what a recipe installed, and its token | `store`, `recipeSources` |
 | `recipes.apply-evolution.v1` (`recipesApplyEvolution`) | Applies exactly a previewed plan; a refusal says what was written | `store`, `recipeSources`, optional `actor` |
+
+The optional write ports are the door's to set, never input keys:
+
+- `onSaved(saved)` receives what the write saved in full (the document, the stored one it replaced,
+  Core's warnings with their messages, a field action's whole scope, the edition). The answer never
+  carries more for it.
+- `authoredTimestamp` lets the caller send the legacy `timestamp` field, in a form the bundle's
+  OKF edition reads.
+- `links` is what an update or replace may do to a link: `keep` it (the default), `relabel` it
+  (change its text, keep its target) or `replace` it (drop or relabel it).
+- `allowTruncatedBody` lets it save a body that looks like a truncated preview.
+- `allowTypeChange` lets it change the type, checked strictly under the new Kind; the type is never
+  removed. Off, a type change is refused.
 
 `checkCandidate(stored, candidate)` is a door's own check of an update or replace: it sees the
 candidate the write would save, before the Kind check, and refuses by throwing an

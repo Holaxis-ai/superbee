@@ -216,6 +216,39 @@ test("type is never changed or removed by an update: the answer says so, and not
   assert.equal((await store.read("tasks/b")).version, version);
 });
 
+test("where the door allows it, an update changes the type when the result is valid under the new Kind, and never removes it", async () => {
+  const { store, version } = await bundle();
+  const retype = (input: Record<string, unknown>) =>
+    runOperation(documentsUpdate, { documentId: "tasks/b", ...input }, { store, allowTypeChange: true }, context());
+  await store.write("conventions/note", { id: "conventions/note", frontmatter: { type: "Convention", title: "Note", governs: "Note", fields: { required: [], optional: [] } }, body: "" });
+  const removed = {
+    ok: false,
+    operationId: "documents.update.v1",
+    error: {
+      code: "invalid_input",
+      message: "Document type cannot be removed by an update. To change it, send the new type in setFields.",
+      retryable: false,
+      writeState: "not_applied",
+    },
+  };
+  assert.deepEqual(await retype({ expectedVersion: version, removeFields: ["type"] }), removed);
+  assert.deepEqual(await retype({ expectedVersion: version, setFields: { type: null } }), removed);
+  // Checked strictly against the new Kind, as every write: Strict requires an owner.
+  await store.write("conventions/strict", { id: "conventions/strict", frontmatter: { type: "Convention", title: "Strict", governs: "Strict", fields: { required: ["owner"], optional: [] } }, body: "" });
+  const invalid = await retype({ expectedVersion: version, setFields: { type: "Strict" } });
+  assert.equal((invalid as { error?: { code: string } }).error?.code, "validation_failed");
+  assert.equal((await store.read("tasks/b")).version, version);
+  assert.equal((await retype({ expectedVersion: version, setFields: { type: "Note" }, removeFields: ["stage"] })).ok, true);
+  const note = await store.read("tasks/b");
+  assert.equal(note.doc.frontmatter.type, "Note");
+  const back = await retype({ expectedVersion: note.version, fieldAction: { action: "set", field: "type", value: "Strict" } });
+  assert.equal((back as { error?: { code: string } }).error?.code, "validation_failed");
+  await retype({ expectedVersion: note.version, setFields: { owner: "ada" } });
+  const owned = await store.read("tasks/b");
+  assert.equal((await retype({ expectedVersion: owned.version, fieldAction: { action: "set", field: "type", value: "Strict" } })).ok, true);
+  assert.equal((await store.read("tasks/b")).doc.frontmatter.type, "Strict");
+});
+
 test("an input refusal says nothing was saved and names what to fix", async () => {
   const { store, version } = await bundle();
   const at = (change: Record<string, unknown>) => run(store, { documentId: "tasks/b", expectedVersion: version, ...change });

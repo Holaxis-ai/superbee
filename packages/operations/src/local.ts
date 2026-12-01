@@ -19,6 +19,7 @@ import { versionOfBytes } from "@superbee/core/versioning";
 import { FOLDER_PAGE_SIZE } from "./bundles-folder-contract.js";
 import { bundlesFolder, type FolderLister } from "./bundles-folder.js";
 import { bundlesModel } from "./bundles-model.js";
+import type { LinkChange } from "./document-writes.js";
 import { documentsCreate } from "./documents-create.js";
 import { documentsDelete, type DocumentDeleter } from "./documents-delete.js";
 import { documentsEdges, type EdgeReader } from "./documents-edges.js";
@@ -213,9 +214,9 @@ export function localSearchSource(store: StorageBackend, build: SearchSourceBuil
  * runs: `search` is a fresh source on each read of it, one per search. `searchScope` binds search
  * cursors to this bundle, and `searchSource` replaces Core's in-memory search source.
  * `recipeSources` are where recipe evolution finds a recipe (Core's built-ins unless the door offers
- * its own), and `actor` is who the door attributes writes to. A replace may remove links
- * (`allowLinkRemoval`, true unless the door says otherwise): a local bundle is the person's own
- * folder, and a replace names the exact version its caller read. */
+ * its own), and `actor` is who the door attributes writes to. `links` is what a replace may do to
+ * links (`replace` unless the door says otherwise): a local bundle is the person's own folder, and
+ * a replace names the exact version its caller read. An update keeps them. */
 export function localPorts(
   store: StorageBackend,
   options: {
@@ -223,14 +224,14 @@ export function localPorts(
     readonly searchSource?: SearchSourceBuilder;
     readonly recipeSources?: readonly RecipeSource[];
     readonly actor?: string;
-    readonly allowLinkRemoval?: boolean;
+    readonly links?: LinkChange;
   } = {},
 ) {
   return {
     store,
     recipeSources: options.recipeSources ?? [builtinRecipeSource()],
     ...(options.actor === undefined ? {} : { actor: options.actor }),
-    allowLinkRemoval: options.allowLinkRemoval ?? true,
+    links: options.links ?? ("replace" as LinkChange),
     deleteDocument: localDocumentDeleter(store),
     readEdges: localEdgeReader(store),
     listFolder: localFolderLister(store),
@@ -272,7 +273,8 @@ export const localOperations: readonly LocalOperation[] = Object.freeze([
   local(documentsRead, (all) => all),
   local(documentsReplace, (all) => all),
   local(documentsSearch, (all) => all),
-  local(documentsUpdate, (all) => all),
+  // A local replace may remove links; a local update keeps them, as it always has.
+  local(documentsUpdate, ({ links: _links, ...all }) => all),
   local(recipesApplyEvolution, (all) => all),
   local(recipesPreviewEvolution, (all) => all),
 ]);
