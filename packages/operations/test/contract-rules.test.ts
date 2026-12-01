@@ -2,6 +2,9 @@
 // (`src/contract-rules.ts`). Each copy must equal Core's own: change Core, and this fails.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
 import { assertSafeConceptId } from "@superbee/core/storage";
 import { SEARCH_FACETS, SEARCH_LIMITS, SEARCH_MATCHES, SEARCH_MATCH_FIELDS } from "@superbee/core/search";
 import { BUNDLE_SECTIONS } from "@superbee/core/system-documents";
@@ -46,4 +49,20 @@ test("the concept-id rule agrees with Core's on whole ids", () => {
     "x".repeat(600), `${"a/".repeat(100)}b`, 5, null, undefined, {},
   ];
   for (const id of ids) assert.equal(copies.isSafeConceptId(id), core(id), JSON.stringify(id));
+});
+
+test("Core's concept-id rule is the one the copy was made from: any edit to it fails here", () => {
+  // The sweeps above see only what their characters can show; a new rule in Core (a refused
+  // segment, a length cap) would pass them. So the source of Core's two functions is pinned. When
+  // this fails, bring `isSafeConceptId` in `src/contract-rules.ts` in line with Core's rule, then
+  // record the new hash.
+  const file = new URL("../../core/src/paths.ts", import.meta.url);
+  const source = ts.createSourceFile("paths.ts", readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+  const functions = source.statements.filter(
+    (node): node is ts.FunctionDeclaration =>
+      ts.isFunctionDeclaration(node) && ["assertSafeConceptId", "assertPortablePath"].includes(node.name?.text ?? ""),
+  );
+  assert.equal(functions.length, 2, "Core's assertSafeConceptId and assertPortablePath, in paths.ts");
+  const hash = createHash("sha256").update(functions.map((node) => node.getText(source)).join("\n")).digest("hex");
+  assert.equal(hash, "766b300b8aa70a5928474aeb4c5cec27e37d443d9ac1450bc05115a48f1eb901", "Core's concept-id rule changed: update src/contract-rules.ts");
 });

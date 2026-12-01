@@ -1,9 +1,10 @@
 /**
  * The rules and constants of Core's that the contracts carry, copied here so that
  * `@superbee/operations/contracts` imports no Core: a client that only validates and advertises
- * (a browser bundle that may not load Core) can import every contract. Each copy is pinned to
- * Core's own by `test/contract-rules.test.ts`, which fails when they differ; change Core first, and
- * that test says what to change here.
+ * (a browser bundle that may not load Core) can import every contract. `test/contract-rules.test.ts`
+ * checks each copy against Core's: the constants for equality, and the concept-id rule by
+ * comparing answers over a sweep of ids and by pinning the source text of Core's functions, so an
+ * edit to them fails the test and points here.
  */
 
 /**
