@@ -94,6 +94,10 @@ async function rewrite(h: Harness, id: string, change: (frontmatter: Record<stri
   await writeFile(file, `---\n${Object.entries(frontmatter).map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join("\n")}\n---\n${parsed.body}`);
 }
 
+/** A narrowing the Note documents fail, made by hand: `kind field` checks the documents first and
+ * refuses it locally, so only a hand edit reaches sync for the host to refuse. */
+const requireStageByHand = (h: Harness) => rewrite(h, "conventions/note", (frontmatter) => void (frontmatter.fields = { required: ["stage"] }));
+
 const fieldsOf = (h: Harness, id: string) => h.host.docs.get(id)?.frontmatter.fields as { required?: string[]; optional?: string[]; values?: Record<string, string[]> } | undefined;
 const sentOrder = (h: Harness) => h.host.writes.filter((call) => call.route !== "outcome").map((call) => `${call.route} ${String(call.body.documentId)}`);
 
@@ -112,7 +116,7 @@ test("allowed: kind field add --required runs in the checkout and the Kind reach
 
 test("allowed: a narrowing its documents fail is refused with the host's findings, and the file stays", async () => {
   const h = await harness("allowed");
-  await runKind(h, ["field", "Note", "add", "stage", "--required"]);
+  await requireStageByHand(h);
   const { rows, error } = await runSync(h);
   assert.equal(error?.code, "CONFLICT");
   const row = rows.find((candidate) => candidate.id === "conventions/note")!;
@@ -134,7 +138,7 @@ test("allowed: a narrowing its documents fail is refused with the host's finding
 
 test("allowed: a narrowing whose documents are fixed in the same sync lands through the one retry pass", async () => {
   const h = await harness("allowed");
-  await runKind(h, ["field", "Note", "add", "stage", "--required"]);
+  await requireStageByHand(h);
   for (const id of ["notes/alpha", "notes/beta"]) await rewrite(h, id, (frontmatter) => void (frontmatter.stage = "open"));
   const { rows, error } = await runSync(h);
   assert.equal(error, null, JSON.stringify(rows));
@@ -319,7 +323,7 @@ test("allowed: a document refused for a Kind no change in the run touches is not
 
 test("a convention change journaled while allowed waits, held, once the host says refused, and is never resent", async () => {
   const h = await harness("allowed");
-  await runKind(h, ["field", "Note", "add", "stage", "--required"]);
+  await requireStageByHand(h);
   const refusedOnce = await runSync(h);
   assert.equal(refusedOnce.rows.find((row) => row.id === "conventions/note")?.reason, "definition_incompatible");
   answer(h, "refused");
@@ -368,7 +372,7 @@ test("deleted files under held folders are held and no delete is sent", async ()
 
 test("allowed: a retry that fails again leaves the Kind refused, sent exactly twice, and nothing unrelated resends it", async () => {
   const h = await harness("allowed");
-  await runKind(h, ["field", "Note", "add", "stage", "--required"]);
+  await requireStageByHand(h);
   // Only one of the two documents gets the field: the retry is sent, and refused again.
   await rewrite(h, "notes/alpha", (frontmatter) => void (frontmatter.stage = "open"));
   const { rows } = await runSync(h);

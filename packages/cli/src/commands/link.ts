@@ -4,10 +4,11 @@ import { renderUsage } from "../output.js";
 // OKF cross-links are STANDARD markdown links in a concept's body (never wikilinks); backlinks are
 // DERIVED by reversing the resolved link graph, never stored. `link add <from> <to>` appends a
 // markdown link to `<from>`'s body in the bundle-RELATIVE form (`../<to>.md` — the form VISION, the
-// OKF samples, and the reference graph builder use — via core `relativeHref`), then rewrites the doc.
-// Appending a cross-link is a meaningful change: v0.1 refreshes `frontmatter.timestamp` by default
-// (`--keep-timestamp` preserves it), while v0.2 advances `generated.at` through the shared mutation
-// service without inventing legacy metadata. The idempotent no-op path (source already carries the
+// OKF samples, and the reference graph builder use — via core `relativeHref`) with the
+// `links.add.v1` operation, the one hosted and the local app run too. The source must satisfy its
+// Kind, as every write must. Appending a cross-link is a meaningful change: v0.1 refreshes
+// `frontmatter.timestamp` by default (`--keep-timestamp` preserves it), while v0.2 advances
+// `generated.at` without inventing legacy metadata. The idempotent no-op path (source already carries the
 // same target + exact text) advances neither clock. `link show <id>` reports
 // the concept's
 // outbound links (core `parseLinks`) and its "cited by" set (core `backlinks`), each row carrying
@@ -23,7 +24,7 @@ import { renderUsage } from "../output.js";
 // LEGAL — forward-declaration by design — this is receipt HONESTY, not a refusal); a present
 // target's receipt is unaffected.
 //
-// The mutation itself (versioned-read → idempotency check → CAS write → lint) is factored into
+// The write itself (versioned-read → idempotency check → CAS write → lint) is factored into
 // the exported `addLink`, so `new --link` (`commands/new.ts`, one-step create+link) rides the
 // EXACT SAME path this file's own `link add` subcommand uses — never a second link-writer.
 import { parseArgs } from "node:util";
@@ -42,7 +43,6 @@ import {
   parseQualifiedLinks,
   planLocalLinkAdd,
   planQualifiedLinkAdd,
-  appendedLinkBody,
   assertLinkTextWritable,
   LinkAddRefusedError,
   type LinkAddRefusal,
@@ -73,7 +73,10 @@ import { collectLinkDeclarations, qualifiedEdgeViolation } from "@superbee/core"
 import { resolveBundleBindings } from "../bundle-bindings.js";
 import { resolveActor } from "../actor.js";
 import { conceptIdFromCliArgument, resolveConceptIdCliArgument } from "../concept-id.js";
-import { mutationCliError, runMutation, type MutateResult } from "../mutate.js";
+import { mutationCliError, readStored } from "../mutate.js";
+import { backendFor } from "@superbee/core/bundle-ops";
+import { linksAdd, runParsed, type LinkAddPorts, type SavedWrite } from "@superbee/operations";
+import { cliOperationContext, guardedForWrites, operationFailure } from "../local-operations.js";
 import { commandQuoted, commandToken } from "../command-text.js";
 
 /** The common flags every `link` subcommand accepts — appended to each verb's focused help. */
@@ -196,9 +199,6 @@ Examples:
   superbee link list --from tasks/
   superbee link list --to tasks/review --text "depends on"
 `;
-
-/** Bounded compare-and-swap retry budget for `link add` (a concurrent writer moved the source doc). */
-const LINK_ADD_MAX_ATTEMPTS = 5;
 
 export interface LinkCliDeps {
   stdout: (s: string) => void;
@@ -403,8 +403,8 @@ export interface AddLinkResult {
 }
 
 /**
- * Core link-add mutation: idempotent versioned-read → idempotency check → CAS write (bounded
- * retry) → write-time link guidance. Extracted out of `linkAdd` below (the CLI
+ * Link add: idempotent versioned-read → idempotency check → CAS write (bounded retry), run by
+ * `links.add.v1` → write-time link guidance. Extracted out of `linkAdd` below (the CLI
  * subcommand, which composes this into its own receipt shape unchanged) so `new --link`
  * (`commands/new.ts` — one-step create+link) rides the EXACT SAME machinery instead of a second
  * hand-rolled link-writer (one link resolver, no parallel implementation).
@@ -442,12 +442,12 @@ export async function addLink(
   let appended: LinkAppended;
   try {
     appended = await appendLink(bundle, {
-      from, href, text, registry, target: { kind: "local", to: normalizedTo },
-      keepTimestamp: Boolean(opts.keepTimestamp), actor: opts.actor, now: () => new Date().toISOString(),
+      from, text, registry, target: { kind: "local", to: normalizedTo },
+      keepTimestamp: Boolean(opts.keepTimestamp), actor: opts.actor,
     });
   } catch (error) {
     throw await mutationCliError(error, {
-      bundle, id: from, mode: "patch", registry, helpOnKindReject: `${cliInvocation()} kinds`,
+      bundle, id: from, mode: "patch", registry, helpOnKindReject: `${cliInvocation()} kinds`, strictWrite: true,
       errors: {
         notFound: () => new CliError("NOT_FOUND", `no source concept at id '${from}'`, {
           help: `${cliInvocation()} list`,
@@ -458,7 +458,7 @@ export async function addLink(
       },
     });
   }
-  const { result: mutation, sourceType: sourceTypeAtWrite } = appended;
+  const { saved: mutation, sourceType: sourceTypeAtWrite } = appended;
 
   if (!mutation.changed) {
     return { from: mutation.doc.id, normalizedTo, href, text, changed: false, version: mutation.version };
@@ -503,62 +503,53 @@ export async function addLink(
     };
 }
 
-/** What a link append needs: the resolved source, the planned href and text, and its target. */
+/** What a link append needs: the resolved source, the text, and its target. */
 interface LinkAppendInput {
   from: ConceptId;
-  href: string;
   text: string;
-  /** What the link points at, for the idempotency check: a local id, or an alias and id. */
+  /** What the link points at: a local id, or an alias and an id in that bundle. */
   target: { kind: "local"; to: string } | { kind: "qualified"; alias: string; id: string };
   registry: KindRegistry;
-  /** Keep the source's v0.1 timestamp instead of refreshing it from `now`. */
+  /** Keep the source's v0.1 timestamp instead of refreshing it. */
   keepTimestamp: boolean;
   actor?: string;
-  now: () => string;
 }
 
 interface LinkAppended {
-  result: MutateResult;
+  /** What the operation saved: the source document as saved (or as stored, unchanged). */
+  saved: SavedWrite;
   /** The source document's type on the winning attempt. */
   sourceType: string;
 }
 
 /**
- * Append `[text](href)` to the source's body through Core's mutation, idempotent on target plus
- * exact text. Link addition is an ordinary body patch through the shared document mutation
- * service: that service owns CAS/retry, edition-aware clocks, actor persistence, no-op receipts
- * and Kind validation; this step owns only the markdown-link candidate. Words nothing: Core's
- * errors reach the caller as thrown.
+ * Append `[text](href)` to the source's body with `links.add.v1`, idempotent on target plus exact
+ * text. Core's read of the source answers first; then Core plans the href again from the same input, appends, checks the result strictly against
+ * the source's Kind, and saves it with a compare-and-swap, retried on a concurrent change. The
+ * store goes through the checkout guard. Words nothing: the failure behind a refusal (Core's error,
+ * or the checkout guard's) reaches the caller as thrown.
  */
 async function appendLink(bundle: Bundle, input: LinkAppendInput): Promise<LinkAppended> {
-  const { text, href, target } = input;
-  let sourceType = "";
-  const result = await runMutation({
-    bundle,
-    id: input.from,
-    mode: "patch",
-    onAbsent: "fail",
-    registry: input.registry,
-    strict: false,
-    actor: input.actor,
-    persistActor: true,
-    maxAttempts: LINK_ADD_MAX_ATTEMPTS,
-    buildCandidate: (source, context) => {
-      const existing = source!;
-      sourceType = docType(existing);
-      // Core's append: identity is target + exact text, so re-adding that edge is a no-op.
-      const nextBody = appendedLinkBody(existing, { href, text, target }, context.okfVersion);
-      if (nextBody === undefined) return { frontmatter: { ...existing.frontmatter }, body: existing.body };
-      const nextFrontmatter = { ...existing.frontmatter };
-      // v0.1 retains link add's historical explicit clock refresh. v0.2's `generated.at` is
-      // advanced centrally by mutateDocument, and top-level timestamp/actor stay untouched.
-      if (context.okfVersion === "0.1" && !input.keepTimestamp) {
-        nextFrontmatter.timestamp = input.now();
-      }
-      return { frontmatter: nextFrontmatter, body: nextBody };
-    },
-  });
-  return { result, sourceType };
+  // Core's read of the source answers first, in its words, as its mutation read it: a safe id,
+  // never a bundle's own file, another spelling of an existing document, a file that does not parse.
+  await readStored(bundle, input.from);
+  let saved: SavedWrite | undefined;
+  const ports: LinkAddPorts = {
+    store: backendFor(guardedForWrites(bundle)),
+    kinds: input.registry,
+    ...(input.actor === undefined ? {} : { actor: input.actor }),
+    keepLegacyTimestamp: input.keepTimestamp,
+    onSaved: (write) => void (saved = write),
+  };
+  const { target } = input;
+  const link = target.kind === "local" ? { to: target.to } : { to: target.id, alias: target.alias };
+  try {
+    await runParsed(linksAdd, ports, { documentId: input.from, ...link, text: input.text }, cliOperationContext());
+  } catch (error) {
+    throw operationFailure(error);
+  }
+  if (saved === undefined) throw new Error("The link was added without reporting what it saved.");
+  return { saved, sourceType: docType(saved.doc) };
 }
 
 /** The bundle's `docs/dependencies` declaration, or an empty one when the doc is absent. */
@@ -628,12 +619,12 @@ export async function addQualifiedLink(
   let appended: LinkAppended;
   try {
     appended = await appendLink(bundle, {
-      from, href, text, registry, target: { kind: "qualified", alias: finalAlias, id },
-      keepTimestamp: Boolean(opts.keepTimestamp), actor: opts.actor, now: () => new Date().toISOString(),
+      from, text, registry, target: { kind: "qualified", alias: finalAlias, id },
+      keepTimestamp: Boolean(opts.keepTimestamp), actor: opts.actor,
     });
   } catch (error) {
     throw await mutationCliError(error, {
-      bundle, id: from, mode: "patch", registry, helpOnKindReject: `${cliInvocation()} kinds`,
+      bundle, id: from, mode: "patch", registry, helpOnKindReject: `${cliInvocation()} kinds`, strictWrite: true,
       errors: {
         notFound: () => new CliError("NOT_FOUND", `no source concept at id '${from}'`, {
           help: `${cliInvocation()} list`,
@@ -644,7 +635,7 @@ export async function addQualifiedLink(
       },
     });
   }
-  const { result: mutation, sourceType: sourceTypeAtWrite } = appended;
+  const { saved: mutation, sourceType: sourceTypeAtWrite } = appended;
 
   const base = { from: mutation.doc.id, to: id, alias: finalAlias, href, text, version: mutation.version };
   if (!mutation.changed) return { ...base, changed: false };

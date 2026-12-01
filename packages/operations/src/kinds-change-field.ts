@@ -10,10 +10,13 @@
  *
  * Before the save, a change that narrows the Kind (Core's `classifyKindChanges`: a required field,
  * values or a type added, or values taken away) is checked against the frontmatter of every
- * document of that type, as the hosted service proves a model change: each document must be valid
- * under the changed Kind, sections aside. A failure is `definition_incompatible` with findings, and
+ * document of that type, as the hosted service proves a model change: the change must not make any
+ * document invalid, sections aside. Only findings the change introduces count (ones a document
+ * did not already have under the Kind as it was), so a document already out of step on another
+ * field does not block it. A failure is `definition_incompatible` with findings, and
  * more documents than the check reads is `instance_bound`. A Kind that governs Convention,
- * Connector, Site or View is not changed here. The check runs on each attempt Core makes, so it
+ * Connector, Site or View is not changed here, and only on OKF 0.1 and 0.2, unless the door says
+ * otherwise (`allowReservedKinds`, `editions`). The check runs on each attempt Core makes, so it
  * judges the definition it saves; it does not hold the documents still while the definition
  * saves. So a narrowing change that saved is checked again, best effort: a document saved before
  * that second read that fails the saved Kind is named in a warning, and the answer stays saved; a
@@ -39,6 +42,7 @@ import {
   type KindConvention,
   type KindRegistry,
 } from "@superbee/core/kinds";
+import { SUPPORTED_OKF_AUTHORING_VERSIONS, type OkfAuthoringVersion } from "@superbee/core/okf-authoring";
 import type { StorageBackend } from "@superbee/core/storage";
 import type { z } from "zod";
 import { canonicalJsonByteLength } from "./canonical-json.js";
@@ -68,7 +72,17 @@ export interface KindChangePorts extends Omit<DocumentWritePorts, "authoredTimes
   /** Whether `error` means a read went past the store's own bound. The check then answers
    * `instance_bound` instead of a failure. Absent: no error means that. */
   readonly readLimitExceeded?: (error: unknown) => boolean;
+  /** The OKF editions the door changes Kinds on. Absent: 0.1 and 0.2. */
+  readonly editions?: readonly string[];
+  /** The caller may change a Kind that governs Convention, Connector, Site or View, for a door over
+   * the caller's own folder. Absent: refused, as the hosted service refuses them. */
+  readonly allowReservedKinds?: boolean;
 }
+
+/** The editions a Kind changes on when the door names none. */
+const DEFAULT_EDITIONS: readonly string[] = ["0.1", "0.2"];
+const isAuthoringEdition = (edition: string): edition is OkfAuthoringVersion =>
+  (SUPPORTED_OKF_AUTHORING_VERSIONS as readonly string[]).includes(edition);
 
 type ChangeInput = z.output<typeof kindsChangeFieldContract.input>;
 type ChangeData = z.output<typeof kindsChangeFieldContract.data>;
@@ -130,10 +144,15 @@ function narrowed(before: KindConvention, after: KindConvention): ReadonlySet<st
 
 /**
  * Checks the documents `kind` governs against it, reading their heads only: how many it read and
- * the findings on those that fail, or `bound` when there are more than the check reads.
+ * the findings the change from `before` introduces, or `bound` when there are more than the check
+ * reads. A finding counts only when the document did not already have it under `before`: the same
+ * code on the same field, counted (Core gives one per offending value, so a second bad value on a
+ * field already flagged counts), never by message, which names the allowed values. So a document already out of step on an unrelated field never blocks a
+ * change, and a new optional field, which no document can fail, never does either.
  */
 async function check(
   store: StorageBackend,
+  before: KindConvention,
   kind: KindConvention,
   restricted: ReadonlySet<string>,
   ports: KindChangePorts,
@@ -150,19 +169,30 @@ async function check(
   if (heads.length > KIND_CHANGE_MAX_INSTANCES) return "bound";
   // Section debt is not this change's to judge: only the frontmatter is checked.
   const frontmatterOnly: KindConvention = { ...kind, sections: [] };
+  const priorOnly: KindConvention = { ...before, sections: [] };
+  const key = (warning: { code: string; field?: string }) => JSON.stringify([warning.code, warning.field ?? null]);
   const failing = new Map<string, { rule: string; detail: string; field?: string; ids: string[] }>();
   for (const head of heads) {
-    for (const warning of validateAgainstKind({ id: head.id, frontmatter: head.frontmatter, body: "" }, frontmatterOnly)) {
-      const key = JSON.stringify([warning.code, warning.field ?? null]);
+    const doc = { id: head.id, frontmatter: head.frontmatter, body: "" };
+    // How many of each finding the document had: Core gives one per offending value, so a second
+    // bad value on a field already flagged is a new finding.
+    const prior = new Map<string, number>();
+    for (const warning of validateAgainstKind(doc, priorOnly)) prior.set(key(warning), (prior.get(key(warning)) ?? 0) + 1);
+    for (const warning of validateAgainstKind(doc, frontmatterOnly)) {
+      const left = prior.get(key(warning)) ?? 0;
+      if (left > 0) {
+        prior.set(key(warning), left - 1);
+        continue;
+      }
       const rule =
         (warning.code === "KIND_FIELD_VALUE" || warning.code === "KIND_FIELD_ARITY" || warning.code === "KIND_FIELD_TYPE") &&
         warning.field !== undefined &&
         restricted.has(warning.field)
           ? "restriction_violated"
           : "instance_invalid";
-      const entry = failing.get(key) ?? { rule, detail: warning.code, ...(warning.field === undefined ? {} : { field: warning.field }), ids: [] };
+      const entry = failing.get(key(warning)) ?? { rule, detail: warning.code, ...(warning.field === undefined ? {} : { field: warning.field }), ids: [] };
       if (!entry.ids.includes(head.id)) entry.ids.push(head.id);
-      failing.set(key, entry);
+      failing.set(key(warning), entry);
     }
   }
   const findings = [...failing.values()]
@@ -178,13 +208,15 @@ async function check(
 
 /**
  * The check after the save, for a change that narrowed: the first check does not hold the
- * documents still, so the saved Kind is checked again. Every document failed nothing before the
- * save, so any finding now is a document saved after the first read and before this one. Best
+ * documents still, so the saved Kind is checked again. No document had a finding the change
+ * introduced before the save, so any such finding now is a document saved after the first read
+ * and before this one. Best
  * effort: a document saved after this read is still missed. It never fails the saved write: what
  * it cannot do, it says.
  */
 async function recheck(
   store: StorageBackend,
+  before: KindConvention,
   kind: KindConvention,
   restricted: ReadonlySet<string>,
   ports: KindChangePorts,
@@ -194,7 +226,7 @@ async function recheck(
   let result: Awaited<ReturnType<typeof check>> | undefined;
   if (!context.signal.aborted && Date.now() < context.deadline.getTime()) {
     try {
-      result = await check(store, kind, restricted, ports);
+      result = await check(store, before, kind, restricted, ports);
     } catch {
       result = undefined;
     }
@@ -228,7 +260,7 @@ export const kindsChangeField = defineOperation<
   let edition: string | undefined;
   let instancesChecked = 0;
   // The Kind the last attempt proved and the fields it restricts, when the change narrows.
-  let proved: { kind: KindConvention; restricted: ReadonlySet<string> } | undefined;
+  let proved: { before: KindConvention; kind: KindConvention; restricted: ReadonlySet<string> } | undefined;
   // Set once Core is asked for the change: from then on its input refusals are about the change.
   let constructing = false;
   try {
@@ -238,10 +270,10 @@ export const kindsChangeField = defineOperation<
     stillActive(context);
     const target = registry.kinds.get(governs);
     if (!target) throw invalidInput("kind", "No Kind governs this type. inspect_bundle_model lists the Kinds this bundle declares.");
-    if (RESERVED_GOVERNED_TYPES.has(governs))
+    if (RESERVED_GOVERNED_TYPES.has(governs) && ports.allowReservedKinds !== true)
       throw incompatible([{ rule: "definition_invalid", conventionId: target.id, type: governs, field: "governs" }]);
-    if (edition !== "0.1" && edition !== "0.2")
-      throw incompatible([{ rule: "definition_invalid", conventionId: target.id, detail: "Kind field changes are made on OKF 0.1 and 0.2 bundles." }]);
+    if (!isAuthoringEdition(edition) || !(ports.editions ?? DEFAULT_EDITIONS).includes(edition))
+      throw incompatible([{ rule: "definition_invalid", conventionId: target.id, detail: ports.editions ? "Kind field changes are not made on this bundle's OKF edition." : "Kind field changes are made on OKF 0.1 and 0.2 bundles." }]);
     const okfVersion = edition;
     // The model's name for a declared field, else a new field where this edition stores it.
     const field =
@@ -284,10 +316,10 @@ export const kindsChangeField = defineOperation<
         if (!before.ok || !after.ok || after.kind.governs !== governs)
           throw incompatible([{ rule: "definition_invalid", conventionId: target.id, type: governs }]);
         const restricted = narrowed(before.kind, after.kind);
-        proved = restricted && { kind: after.kind, restricted };
+        proved = restricted && { before: before.kind, kind: after.kind, restricted };
         instancesChecked = 0;
         if (!restricted) return;
-        const result = await check(backend, after.kind, restricted, ports);
+        const result = await check(backend, before.kind, after.kind, restricted, ports);
         stillActive(context);
         if (result === "bound") throw incompatible([BOUND]);
         if (result.findings.length > 0) throw incompatible(result.findings);
@@ -307,7 +339,7 @@ export const kindsChangeField = defineOperation<
       field,
       instancesChecked,
     };
-    const warnings = result.changed && proved ? await recheck(backend, proved.kind, proved.restricted, ports, context, room(data)) : undefined;
+    const warnings = result.changed && proved ? await recheck(backend, proved.before, proved.kind, proved.restricted, ports, context, room(data)) : undefined;
     return warnings ? { ...data, warnings } : data;
   } catch (error) {
     throw writeRefusal(kindsChangeFieldContract, error, {

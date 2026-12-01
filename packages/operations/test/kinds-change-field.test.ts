@@ -134,6 +134,57 @@ test("a required field the documents lack is definition_incompatible, naming the
   assert.equal(Object.hasOwn(await fields(store), "optional"), false);
 });
 
+test("only findings the change introduces count: a document out of step on another field does not block it", async () => {
+  // tasks/debt already lacks the required stage; every task carries owner.
+  const { store } = await bundle("0.2", { a: { stage: "open", owner: "ada" }, debt: { owner: "bo" }, c: { stage: "done", owner: "cy" } });
+  data(await run(store, { kind: "Task", field: "effort", action: "add" }));
+  data(await run(store, { kind: "Task", field: "size", action: "add", values: ["s", "m"] }));
+  data(await run(store, { kind: "Task", field: "points", action: "add", type: "integer" }));
+  assert.equal(data(await run(store, { kind: "Task", field: "owner", action: "add", required: true })).instancesChecked, 3);
+  assert.deepEqual((await fields(store)).required, ["stage", "owner"]);
+  // A required field a document lacks is still refused, naming only what the change introduces.
+  await store.write("tasks/a", { id: "tasks/a", frontmatter: { type: "Task", title: "a", stage: "open", owner: "ada", effort: "x" }, body: "" });
+  const answer = (await run(store, { kind: "Task", field: "effort", action: "add", required: true })) as { error: any };
+  assert.equal(answer.error.code, "definition_incompatible");
+  assert.deepEqual(
+    answer.error.definitionDetails.findings.map((finding: any) => [finding.detail, finding.field, finding.instances.ids]),
+    [["KIND_FIELD_MISSING", "effort", ["tasks/c", "tasks/debt"]]],
+  );
+});
+
+test("a second bad value on a field already flagged is introduced by the change; the same bad value alone is not", async () => {
+  const { store } = await bundle("0.2", { a: { stage: "open" } });
+  data(await run(store, { kind: "Task", field: "labels", action: "add", type: "string-list", values: ["x", "y", "z"] }));
+  // Out of step already: bad is not among the values.
+  await store.write("tasks/b", { id: "tasks/b", frontmatter: { type: "Task", title: "b", stage: "open", labels: ["bad", "y"] }, body: "" });
+  // Narrowing to y, z: [bad, y] gains nothing new and is accepted.
+  data(await run(store, { kind: "Task", field: "labels", action: "add", type: "string-list", values: ["y", "z"] }));
+  // [bad, x] gains x as a second bad value: refused, naming it.
+  data(await run(store, { kind: "Task", field: "labels", action: "add", type: "string-list", values: ["x", "y", "z"] }));
+  await store.write("tasks/b", { id: "tasks/b", frontmatter: { type: "Task", title: "b", stage: "open", labels: ["bad", "x"] }, body: "" });
+  const answer = (await run(store, { kind: "Task", field: "labels", action: "add", type: "string-list", values: ["y", "z"] })) as { error: any };
+  assert.equal(answer.error?.code, "definition_incompatible", JSON.stringify(answer));
+  assert.deepEqual(
+    answer.error.definitionDetails.findings.map((finding: any) => [finding.detail, finding.field, finding.instances.ids]),
+    [["KIND_FIELD_VALUE", "labels", ["tasks/b"]]],
+  );
+});
+
+test("the check after the save names only what the change introduced", async () => {
+  const { store } = await bundle("0.2", { a: { stage: "open", priority: "hi" }, debt: { priority: "lo" } });
+  // A document saved between the check and the save: out of step on stage (already a finding) and
+  // on the newly required field.
+  const raced = racing(store, (target) =>
+    target.write("tasks/z", { id: "tasks/z", frontmatter: { type: "Task", title: "z", owner: "cy" }, body: "" }).then(() => {}),
+  );
+  const saved = data(await run(raced, { kind: "Task", field: "priority", action: "add", required: true }));
+  assert.equal(saved.changed, true);
+  assert.deepEqual(
+    saved.warnings[0].definitionDetails.findings.map((finding: any) => [finding.detail, finding.field, finding.instances.ids]),
+    [["KIND_FIELD_MISSING", "priority", ["tasks/z"]]],
+  );
+});
+
 test("values that a document's value is not among are restriction_violated", async () => {
   const { store } = await bundle("0.2", { a: { stage: "open", owner: "ada" } });
   const answer = (await run(store, { kind: "Task", field: "owner", action: "add", values: ["bo"] })) as { error: any };
@@ -195,6 +246,16 @@ test("a stale version is version_conflict; the model's own Kinds and OKF 0.3 are
   const answer = (await run(okf03.store, { kind: "Task", field: "x", action: "add" })) as { error: any };
   assert.equal(answer.error.code, "definition_incompatible");
   assert.equal((await okf03.store.read("conventions/task")).version, okf03.version);
+});
+
+test("a door may change Kinds on other editions and the model's own Kinds", async () => {
+  const okf03 = await bundle("0.3", { a: { stage: "open" } });
+  const changed = data(await run(okf03.store, { kind: "Task", field: "note", action: "add" }, { editions: ["0.1", "0.2", "0.3"] }));
+  assert.equal(changed.changed, true);
+  assert.deepEqual(((await okf03.store.read("conventions/task")).doc.frontmatter.fields as { optional: string[] }).optional, ["owner", "note"]);
+  const { store } = await bundle();
+  data(await run(store, { kind: "View", field: "x", action: "add" }, { allowReservedKinds: true }));
+  assert.deepEqual(((await store.read("conventions/view")).doc.frontmatter.fields as { optional: string[] }).optional, ["x"]);
 });
 
 test("more documents than the check reads is instance_bound; a door's read bound says the same", async () => {
