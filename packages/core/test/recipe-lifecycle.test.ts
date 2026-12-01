@@ -1752,7 +1752,7 @@ test("list order: occurrences deliberately declared by the recipe retain their m
 });
 
 
-test("read-only preparation and direct install agree on every carried artifact in both editions without mutating the source", async () => {
+test("read-only preparation and direct install agree on every carried artifact in each supported edition", async () => {
   const calendar = parseRecipeFiles(RECIPE_FILES, "test:prepared-calendar", { okfVersion: "0.2" });
   assert.ok(calendar.ok);
   const recipe = galleryRecipe("1", ["progress_status"]);
@@ -1764,7 +1764,7 @@ test("read-only preparation and direct install agree on every carried artifact i
   recipe.docs[0]!.body = "# Exhibit\n\nWorkflow field: {{superbee:progress_status}}.\n";
   const original = structuredClone(recipe);
   const identities: unknown[] = [];
-  for (const okfVersion of ["0.1", "0.2"] as const) {
+  for (const okfVersion of ["0.1", "0.2", "0.3"] as const) {
     const backend = new MemoryBackend();
     await backend.writeReserved("", "index.md", `---\nokf_version: '${okfVersion}'\n---\n`);
     const bundle = { root: `memory://prepare-${okfVersion}`, backend };
@@ -1796,6 +1796,7 @@ test("read-only preparation and direct install agree on every carried artifact i
     assert.deepEqual(recipe, original, "candidate changes do not mutate parsed source or its nested Connector");
   }
   assert.deepEqual(identities[0], identities[1], "source identity precedes edition materialization");
+  assert.deepEqual(identities[1], identities[2], "0.3 retains the same recipe source identity");
   assert.throws(() => prepareRecipeInstall(recipe, { okfVersion: "0.2", now: undefined as unknown as string }), RecipeInputError);
 });
 

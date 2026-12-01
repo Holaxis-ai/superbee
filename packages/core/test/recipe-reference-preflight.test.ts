@@ -26,7 +26,7 @@ class CountingBackend extends MemoryBackend {
   }
   counts(): number[] { return [this.documentAttempts, this.documentWrites, this.blobAttempts, this.blobWrites]; }
 }
-async function target(edition: "0.1" | "0.2") {
+async function target(edition: "0.1" | "0.2" | "0.3") {
   const backend = new CountingBackend();
   await backend.writeReserved("", "index.md", `---\nokf_version: '${edition}'\n---\n`);
   const bundle: Bundle = { root: "mem://reference-preflight", backend };
@@ -65,6 +65,14 @@ for (const [name, extra] of invalid) {
     assert.deepEqual(backend.counts(), [3, 3, 1, 1]);
   });
 }
+test("OKF 0.3 refuses an invalid Reference before the recipe can write its View entry", async () => {
+  const { backend, bundle } = await target("0.3");
+  await assert.rejects(
+    () => installRecipe(bundle, recipe({ verified: { by: "human:tester", at: "not-a-time" } }, true)),
+    { name: "RecipeInputError", message: /cannot install Reference.*OKF v0\.3 .*nothing was written/ },
+  );
+  assert.deepEqual(backend.counts(), [0, 0, 0, 0]);
+});
 test("valid OKF 0.2 Reference installs with provenance and re-add remains create-only", async () => {
   const { backend, bundle } = await target("0.2");
   const source = recipe({ tags: ["guide"], generated: { by: "process:recipe-author", at: NOW }, sources: [{ resource: "https://example.test/help", author: "Team" }] });

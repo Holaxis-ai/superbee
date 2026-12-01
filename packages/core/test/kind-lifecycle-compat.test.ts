@@ -37,8 +37,9 @@ test("real convention status conflict is edition-aware, nonfatal and preserves e
     assert.ok(parsed.ok);
     assert.deepEqual(parsed.kind, legacy.kind);
     assert.deepEqual(parsed.reservedFieldsIgnored, []);
-    assert.equal(parsed.warnings.filter(w => w.code === collision).length, okfVersion === "0.2" ? 1 : 0);
-    if (okfVersion === "0.2") {
+    const hasLifecycleStatus = okfVersion === "0.2" || okfVersion === "0.3";
+    assert.equal(parsed.warnings.filter(w => w.code === collision).length, hasLifecycleStatus ? 1 : 0);
+    if (hasLifecycleStatus) {
       assert.equal(parsed.warnings[0]!.field, "fields.values.status");
       assert.match(parsed.warnings[0]!.message, /superbee_progress_status.*--progress_status/);
       assert.equal(parsed.warnings[0]!.severity, "warning");

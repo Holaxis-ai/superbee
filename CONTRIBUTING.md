@@ -483,17 +483,17 @@ same family is pushed meanwhile, GitHub may cancel that pending run, so re-dispa
 
 ## OKF compatibility
 
-Superbee preserves the edition declared by an existing bundle. New bundles default to OKF v0.2.
-Select v0.1 or the local v0.3 authoring preview explicitly. If edition discovery is missing on
-an older existing bundle, the compatibility fallback is v0.1. Never silently upgrade an existing
-root during an ordinary document write.
+The CLI defaults new bundles to OKF v0.3. Choose v0.2 or v0.1 explicitly for older clients.
+Existing bundles keep their declared edition, with a v0.1 fallback for older bundles without a
+declaration. Core's programmatic `initBundle` keeps its v0.2 default for callers of the older
+document write API.
 
 <!-- contributing-okf-matrix:start -->
 | Edition | New bundle | Existing writes | Meaningful-change clock | Offline authority |
 | --- | --- | --- | --- | --- |
 | 0.1 | `--okf-version 0.1` | retain 0.1 | top-level `timestamp` | this section plus core edition tests |
-| 0.2 | default | retain 0.2 | `generated.at` when present, with legacy `timestamp` fallback for reads | this section plus core edition tests |
-| 0.3 | `--okf-version 0.3` | retain 0.3 | `generated.at` for meaningful edits, preserved for formatting and verification | local Core mutation and CLI tests |
+| 0.2 | `--okf-version 0.2` | retain 0.2 | `generated.at` when present, with legacy `timestamp` fallback for reads | this section plus core edition tests |
+| 0.3 | CLI default | retain 0.3 | `generated.at` for meaningful edits, preserved for formatting and verification | local Core mutation and CLI tests |
 <!-- contributing-okf-matrix:end -->
 
 Across supported editions:
@@ -521,9 +521,9 @@ Across supported editions:
   mapping as a one-element list and derive one trust tier (unverified, machine-confirmed,
   human-reviewed) through core's `trustTier`; `status`, `list --fields trust`, `home`, and the UI
   header all use that one derivation.
-- The local v0.3 preview covers guarded creation and patches. Verification history survives edits.
-  Trust follows verification at or after the latest meaningful edit. Whole-file replacement and
-  Hosted authoring have separate qualification.
+- In v0.3, `doc write` creates a new document and `doc update` edits an existing document.
+  Whole-file replacement through Hosted Sync and document deletion require an observed version.
+  Reviews stay in history and count toward trust when they follow the latest meaningful edit.
 - A Kind convention may declare an optional `order` (a finite number). It survives round trips
   through the convention serializer and orders Kinds in registry iteration and listings: declared
   orders first, ascending, ties by convention id, then the undeclared by id. A bundle declaring no

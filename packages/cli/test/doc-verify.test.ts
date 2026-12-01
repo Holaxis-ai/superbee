@@ -104,7 +104,7 @@ test("local OKF 0.3 CLI writes, repairs a link, and records a date verification 
   assert.equal(stillReviewed.trust, "human-reviewed");
   assert.equal(stillReviewed.changed, false);
   await expectCliError(run(["update", id, "--title", "Stale", "--expected-version", String(reviewed.version)]), "STALE_HEAD");
-  await expectCliError(run(["write", id, "--type", "Note", "--body", original]), "USAGE", /guarded create or patch/);
+  await expectCliError(run(["write", id, "--type", "Note", "--body", original]), "ALREADY_EXISTS", /already exists/);
 
   await run(["update", id, "--title", "Updated conclusion", "--expected-version", String(format.version)]);
   const historical = await run(["verify", id, "--at", "2025-02-01"], "human:reviewer");

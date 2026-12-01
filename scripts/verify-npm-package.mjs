@@ -741,7 +741,7 @@ async function runInstalledProof(spec) {
     });
     await stat(path.join(bundle, "index.md"));
     await stat(quickstartMarker);
-    assert.match(await readFile(path.join(bundle, "index.md"), "utf8"), /okf_version: ['"]?0\.2['"]?/);
+    assert.match(await readFile(path.join(bundle, "index.md"), "utf8"), /okf_version: ['"]?0\.3['"]?/);
     const defaultTaskConvention = await readFile(path.join(bundle, "conventions", "task.md"), "utf8");
     assert.match(defaultTaskConvention, /superbee_progress_status/);
     assert.doesNotMatch(defaultTaskConvention, /^\s*status:/m);

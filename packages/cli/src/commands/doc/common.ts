@@ -71,19 +71,18 @@ Examples:
   superbee doc open tasks/42 --dir .superbee
 `;
 
-export const DOC_WRITE_USAGE = `superbee doc write — create or overwrite a generic OKF concept document
+export const DOC_WRITE_USAGE = `superbee doc write — create a generic OKF concept document
 
 Usage:
   superbee doc write <id> --type <t> [--title <t>] [--body <s> | --body-file <p>] [options]
 
-Idempotent: re-writing a doc with identical frontmatter + body is a no-op (exit 0, no error, no
-duplication — a plain overwrite that converges to the same on-disk state).
+In OKF 0.3, this command creates a document only when its ID is absent. Use 'doc update' to
+edit an existing document. In OKF 0.1 and 0.2, a full overwrite with identical content is a no-op.
 
 If a declared Kind governs the document type, prefer 'superbee new "<Kind>" <id> ...'; its
-authoring is strict and create-only. Use 'doc write' for a generic type or a deliberate full
-replacement. Kind validation is advisory by default: violations appear as warnings, including on
-no-ops. --strict rejects violations without writing. A changed replacement of a previously conforming
-document cannot be nonconforming, even in advisory mode.
+authoring is strict and create-only. Use 'doc write' for a generic type. Kind validation is
+advisory by default. --strict rejects violations without writing. A changed replacement of a
+previously conforming document cannot be nonconforming, even in advisory mode.
 
 After a changed write, warnings also name what it introduced that will not work as meant: a link
 that will not register (LINK_NOT_RECOGNIZED, with the href that would), a link to a document that
@@ -100,8 +99,8 @@ Options:
   --tag <t>            A tag (repeatable)
   --timestamp <iso>    Explicit legacy last-change time. OKF v0.2 requires a real ISO-8601 date
                        and time with an explicit UTC offset (Z or numeric). v0.1 stays compatible.
-  --stale-after <iso>  Explicit expiration instant (OKF v0.2 only); requires a valid date, time,
-                       and zone, e.g. 2026-09-07T12:00:00Z. Preserves the supplied spelling.
+  --stale-after <iso>  Expiration in OKF 0.2 or 0.3, e.g. 2026-09-07T12:00:00Z.
+                       OKF 0.3 also accepts a date alone. Preserves the supplied spelling.
   --body <s>           Markdown body inline
   --body-file <path>   Read the markdown body from a file (else: piped stdin)
   --blank-body         Required to deliberately overwrite an EXISTING doc's non-empty body with an
