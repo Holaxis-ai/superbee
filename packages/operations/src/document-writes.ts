@@ -157,15 +157,18 @@ export interface DocumentWritePorts {
 /**
  * A door's own check of a change to a stored document: given the stored document and the
  * candidate (the stored document with the change applied, before the managed frontmatter is
- * stamped), it refuses by throwing an `OperationRefusal` with its own code. It runs once for every
- * candidate the write could save, after the candidate is built and before the Kind check, so its
- * refusal answers before any Kind finding. Its arguments are copies.
+ * stamped), it refuses by throwing an `OperationRefusal` with its own code. It runs on the
+ * candidate the write would save (with `expectedVersion` there is one attempt; a concurrent write
+ * answers `version_conflict`), after the candidate is built and before the Kind check, so its
+ * refusal answers before any Kind finding. Its arguments are copies. A throw that is not an
+ * `OperationRefusal` is read like one of Core's own errors (an `InvalidInputError` during a
+ * `setFields` update answers `field_action_refused`), so a door refuses with an `OperationRefusal`.
  */
 export type CandidateCheck = (stored: OkfDocument, candidate: OkfDocument) => void | Promise<void>;
 
 /** The port of a write that changes a stored document (update, replace). */
 export interface CandidateCheckPorts {
-  /** The door's check of each candidate. Absent: no check beyond the operation's own. */
+  /** The door's check of the candidate. Absent: no check beyond the operation's own. */
   readonly checkCandidate?: CandidateCheck;
 }
 

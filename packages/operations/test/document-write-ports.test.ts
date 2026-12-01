@@ -10,6 +10,7 @@ import {
   documentsCreate,
   documentsReplace,
   documentsUpdate,
+  refusalFor,
   runOperation,
   type CandidateCheck,
   type OperationContext,
@@ -135,6 +136,17 @@ test("a door's candidate check sees the stored document and the candidate, and r
     assert.equal(refused.code, "outside_limit");
     assert.equal(refused.answerMessage, "Not yours to change.");
     assert.equal(refused.details?.writeState, "not_applied");
+    // The door maps its own code and names no state: the answer keeps the refusal's `not_applied`.
+    const refuse = (error: unknown) =>
+      error instanceof OperationRefusal && error.code === "outside_limit"
+        ? { ok: false as const, operationId: operation.id, error: { code: "outside_limit", message: "Not yours to change.", retryable: false } }
+        : undefined;
+    assert.deepEqual(refusalFor(operation, refused, context(), { refuse }).error, {
+      code: "outside_limit",
+      message: "Not yours to change.",
+      retryable: false,
+      writeState: "not_applied",
+    });
     assert.equal(seen.length, 1);
     const [stored, candidate] = seen[0]!;
     assert.deepEqual(stored, (await store.read("tasks/a")).doc);

@@ -211,12 +211,15 @@ the message of each refusal code, the same for every write but `invalid_input`.
   A delete reads no Kinds and stamps no time. Update and replace also take an optional
   `checkCandidate(stored, candidate)` (`CandidateCheck`): the door's own check of the change, given
   copies of the stored document and the candidate (the stored document with the change applied,
-  before the managed frontmatter is stamped). It runs for every candidate the write could save,
-  including one Core rebuilds after a concurrent write, after Core's body guard and before the
-  write's own checks and the Kind check, so a door that refuses a caller for what it may write
-  answers before any Kind finding. It refuses by throwing an `OperationRefusal`, which the write
-  answers with `writeState: "not_applied"`. Create has no such port: its candidate is its input,
-  which a door checks before it runs the create. Delete builds no candidate.
+  before the managed frontmatter is stamped). It runs on the candidate the write would save (with
+  `expectedVersion` there is one attempt, and a concurrent write answers `version_conflict`
+  rather than building another), after Core's body guard and before the write's own checks and
+  the Kind check, so a door that refuses a caller for what it may write answers before any Kind
+  finding. It refuses by throwing an `OperationRefusal`, answered with `writeState:
+  "not_applied"`; for a code outside the contract, `refusalFor` keeps that state when the door's
+  `refuse` names none. Anything else it throws is read like one of Core's own errors. Create has
+  no such port: its candidate is its input, which a door checks before it runs the create. Delete
+  builds no candidate.
 - **The edition gate.** A bundle whose edition Core cannot author is not changed: update, replace
   and create get Core's gate inside the mutation, and delete runs the same gate (`deleteDoc`'s)
   before it reads, each answering `validation_failed`.

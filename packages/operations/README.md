@@ -28,8 +28,8 @@ View bridge, a hosted service) calls the same code, so callers get the same answ
 | `recipes.preview-evolution.v1` (`recipesPreviewEvolution`) | The plan to upgrade what a recipe installed, and its token | `store`, `recipeSources` |
 | `recipes.apply-evolution.v1` (`recipesApplyEvolution`) | Applies exactly a previewed plan; a refusal says what was written | `store`, `recipeSources`, optional `actor` |
 
-`checkCandidate(stored, candidate)` is a door's own check of an update or replace: it sees every
-candidate the write could save, before the Kind check, and refuses by throwing an
+`checkCandidate(stored, candidate)` is a door's own check of an update or replace: it sees the
+candidate the write would save, before the Kind check, and refuses by throwing an
 `OperationRefusal`, answered with `writeState: "not_applied"`.
 
 ## Install

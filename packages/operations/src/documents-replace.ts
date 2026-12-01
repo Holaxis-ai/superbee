@@ -92,8 +92,9 @@ export const documentsReplace = defineOperation<
         if (!existing) throw new DocumentNotFoundError(id);
         return replacement(existing, frontmatter, body);
       },
-      // Core calls this for every candidate it could save, a rebuilt one included, after its own
-      // body guard and before the Kind check. The door's check answers before this write's own.
+      // Core calls this on the one candidate it could save (with `expectedVersion` there is one
+      // attempt; a concurrent write answers `version_conflict`), after its own body guard and
+      // before the Kind check. The door's check answers before this write's own.
       assertCandidate: async (existing, candidate) => {
         stillActive(context);
         if (!existing) return;
