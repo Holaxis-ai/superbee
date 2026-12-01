@@ -2,7 +2,7 @@
 // the bundle's store, and the request context a command runs an operation under. Nothing here
 // decides who may read: a local bundle is the person's own folder, so the ports are the whole store.
 //
-// Unrelated to `local-operation.ts`, which runs trusted plugin code bound by `op bind --local`.
+// Unrelated to `local-plugin-run.ts`, which runs trusted plugin code bound by `op bind --local`.
 import { versionOfBytes, type Bundle } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
 import type { OperationContext } from "@superbee/operations";

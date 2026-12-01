@@ -107,14 +107,14 @@ function registeredProfileImports(source, external) {
 
 // The operation module is loaded only inside a serialized fresh child, after accepted
 // selection. Recognize that dispatch and its parent authorization handshake, not arbitrary imports.
-function localOperationImports(source, external) {
-  const loaders = source.statements.filter(node => ts.isFunctionDeclaration(node) && node.name?.text === 'localOperationChild');
+function localPluginRunImports(source, external) {
+  const loaders = source.statements.filter(node => ts.isFunctionDeclaration(node) && node.name?.text === 'localPluginRunChild');
   if (!loaders.length) return [];
   assert.equal(loaders.length, 1, 'unique local operation child');
   const loader = loaders[0];
   assert.ok(loader.parameters.length === 0 || (loader.parameters.length === 1 && ts.isIdentifier(loader.parameters[0].name) && /^readBytes\d*$/.test(loader.parameters[0].name.text)), 'reviewed child signature');
   const names = new Map();
-  const stable = ['pathToFileURL','request','module','capabilities','descriptors','message','send','port','resources','invocation','controller','selection','operation','home','binding','canonicalJson','refuse','spawn','workspace','child','maximumOutputBytes','profile','input','id','outputDirectory','localOperationChild','boundedLocalFileBytes'];
+  const stable = ['pathToFileURL','request','module','capabilities','descriptors','message','send','port','resources','invocation','controller','selection','operation','home','binding','canonicalJson','refuse','spawn','workspace','child','maximumOutputBytes','profile','input','id','outputDirectory','localPluginRunChild','boundedLocalFileBytes'];
   function identify(node) { if (ts.isIdentifier(node)) for (const name of stable) if(new RegExp('^'+name+'\\d*$').test(node.text)) names.set(node.text,name); ts.forEachChild(node,identify); }
   identify(source);
   const text = node => printed(node,source,names);
@@ -208,15 +208,15 @@ function localOperationImports(source, external) {
   assert.ok(ts.isPropertyAccessExpression(member)&&member.name.text==='toString'&&ts.isCallExpression(member.parent)&&member.parent.arguments.length===0);
   let launch=ref;while(launch.parent&&!ts.isVariableStatement(launch))launch=launch.parent;
   assert.ok(ts.isVariableStatement(launch));
-  const serialized = loader.parameters.length === 0 ? '(${localOperationChild.toString()})()' : '(${localOperationChild.toString()})(${boundedLocalFileBytes.toString()})';
+  const serialized = loader.parameters.length === 0 ? '(${localPluginRunChild.toString()})()' : '(${localPluginRunChild.toString()})(${boundedLocalFileBytes.toString()})';
   requireStatement([launch],'const child = spawn(process.execPath, ["--input-type=module", "--eval", `'+serialized+'`], { detached: true, env: { PATH: "/usr/bin:/bin" }, cwd: workspace, stdio: ["ignore", "pipe", "pipe", "ipc"] });');
   let owner=launch;while(owner.parent&&!ts.isFunctionDeclaration(owner))owner=owner.parent;
-  assert.ok(ts.isFunctionDeclaration(owner)&&owner.name?.text==='runLocalOperation');
+  assert.ok(ts.isFunctionDeclaration(owner)&&owner.name?.text==='runLocalPlugin');
   const parent=owner.body.statements;
-  requireStatement(parent,'const selection = await selectLocalOperation(operation, home);');
+  requireStatement(parent,'const selection = await selectLocalPlugin(operation, home);');
   requireStatement(parent,'if (!selection) throw refuse("unknown_local_operation");');
   requireStatement(parent,'if (binding.v !== 1 || binding.bundle !== bundle || binding.operation !== operation || binding.pluginDigest !== selection.digest || binding.generation !== selection.generation || canonicalJson(binding.capability) !== canonicalJson(selection.capability)) throw refuse("binding_changed_rebind_required");');
-  const selectionIndex=parent.findIndex(node=>text(node)===expected('const selection = await selectLocalOperation(operation, home);'));
+  const selectionIndex=parent.findIndex(node=>text(node)===expected('const selection = await selectLocalPlugin(operation, home);'));
   const rebindIndex=parent.findIndex(node=>text(node).includes('binding_changed_rebind_required'));
   assert.ok(selectionIndex>=0&&rebindIndex>selectionIndex&&parent.indexOf(launch)>rebindIndex,'accepted selection/rebind precede child launch');
   const initialize=all.filter(node=>ts.isCallExpression(node)&&text(node).startsWith('child.send({ type: "initialize",'));
@@ -252,7 +252,7 @@ export async function assertClosedCliImports(text) {
   const source = ts.createSourceFile("retained-cli.mjs", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   assert.equal(source.parseDiagnostics.length, 0, "invalid retained CLI syntax");
   const registered = registeredProfileImports(source, external);
-  const operations = localOperationImports(source, external);
+  const operations = localPluginRunImports(source, external);
   external = external.filter(item => !registered.includes(item) && !operations.includes(item));
   if (!external.length) return;
   assert.equal(external.length, 1, "unclosed imports outside the explicit author-profile boundary");
