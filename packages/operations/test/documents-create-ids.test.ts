@@ -3,7 +3,12 @@
 // the host-class lane too (`test:host-class`), since the ids differ only by case or Unicode form.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { FilesystemBackend } from "@superbee/core/filesystem";
 import { MemoryBackend } from "@superbee/core/memory-backend";
+import type { StorageBackend } from "@superbee/core/storage";
 import { documentsCreate, documentsCreateContract, runOperation, type OperationContext } from "../dist/index.js";
 
 const context = (): OperationContext => ({
@@ -21,7 +26,7 @@ async function bundle(): Promise<MemoryBackend> {
   return store;
 }
 
-const run = (store: MemoryBackend, documentId: string) =>
+const run = (store: StorageBackend, documentId: string) =>
   runOperation(documentsCreate, { documentId, expectAbsent: true, frontmatter: { type: "Note" }, body: "" }, { store }, context());
 const refused = (code: string) => ({
   ok: false,
@@ -55,4 +60,27 @@ test("the exact stored id is the create's own refusal, document_exists, not a co
   const answer = await run(store, "notes/one");
   assert.equal(answer.ok, false);
   assert.equal((answer as { error: { code: string } }).error.code, "document_exists");
+});
+
+test("on a filesystem bundle: a folder held under another spelling is document_id_collision, never an unknown outcome", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "documents-create-fs-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(path.join(dir, "index.md"), '---\nokf_version: "0.2"\n---\n');
+  // An empty folder: no document or blob lists it, so only the filesystem itself can see the clash.
+  await mkdir(path.join(dir, "Drafts"));
+  const caseInsensitive = (await stat(path.join(dir, "DRAFTS")).catch(() => null)) !== null;
+  const store = new FilesystemBackend(dir);
+
+  const reserved = await run(store, "Index");
+  assert.equal((reserved as { error: { code: string } }).error.code, "invalid_input");
+  assert.equal((reserved as { error: { writeState: string } }).error.writeState, "not_applied");
+  assert.deepEqual(await readdir(dir), ["Drafts", "index.md"]);
+
+  const answer = await run(store, "drafts/x");
+  if (caseInsensitive) {
+    assert.deepEqual(answer, refused("document_id_collision"));
+    assert.deepEqual(await readdir(path.join(dir, "Drafts")), []);
+  } else {
+    assert.equal(answer.ok, true);
+  }
 });

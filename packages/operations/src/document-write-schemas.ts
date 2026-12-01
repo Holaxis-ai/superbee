@@ -82,7 +82,9 @@ export const OKF03_LINK_REMOVAL_MESSAGE =
   "The edit removes or relabels an existing link. Keep each link’s target and label, then try again.";
 
 /** The messages of the earlier answer shape, which stored answers and pinned clients may still
- * carry; a finding with one of them is still a valid finding. */
+ * carry; a finding with one of them is still a valid finding. This (and diagnostic set version 1)
+ * is answer history a door already serves, kept so that door can seal its answers through these
+ * schemas; it is not dead code, and no door's later history belongs here. */
 const EARLIER_FINDING_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
   KIND_FIELD_MISSING: "A required field is missing.",
   KIND_FIELD_ARITY: "A field must contain exactly one value.",

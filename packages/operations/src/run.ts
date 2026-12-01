@@ -7,9 +7,10 @@
  * between. A door that adds keys seals with its own answer schema, so the self-check and the byte
  * bound see the whole answer it sends.
  */
-import type { z } from "zod";
+import { z } from "zod";
 import { InvalidInputError, MalformedDocumentError } from "@superbee/core/storage";
 import { ResultTooLargeError, canonicalJson } from "./canonical-json.js";
+import { inputIssuesOf } from "./input-issues.js";
 import {
   OperationRefusal,
   answerSchema,
@@ -53,9 +54,16 @@ export function engineRefusal(error: unknown): "document_not_found" | "invalid_i
 const requestState = (context: OperationContext) =>
   context.signal.aborted ? "cancelled" : Date.now() >= context.deadline.getTime() ? "deadline_exceeded" : undefined;
 
-/** A refusal given before the operation ran: for a write, nothing was written. */
-const unrun = (operation: AnyContract, code: string) =>
-  refusal(operation, code, operation.writes ? { details: { writeState: "not_applied" } } : {});
+/** A refusal given before the operation ran: for a write, nothing was written. A contract whose
+ * refusals carry `inputIssues` gets them for a schema failure. */
+const unrun = (operation: AnyContract, code: string, error?: unknown) => {
+  const issues =
+    code === "invalid_input" && error instanceof z.ZodError && operation.error && Object.hasOwn(operation.error, "inputIssues")
+      ? inputIssuesOf(error)
+      : undefined;
+  const details = { ...(operation.writes ? { writeState: "not_applied" } : {}), ...(issues ? { inputIssues: issues } : {}) };
+  return refusal(operation, code, Object.keys(details).length ? { details } : {});
+};
 
 /**
  * Step 1. Bounds and parses the input. A door that accepts keys of its own passes its whole
@@ -73,8 +81,8 @@ export function parseInput<C extends AnyContract, S extends z.ZodType = C["input
     const parsed = (door.schema ?? operation.input).parse(input) as z.output<S>;
     checkActive(context);
     return { ok: true, input: parsed };
-  } catch {
-    return { ok: false, answer: unrun(operation, requestState(context) ?? "invalid_input") };
+  } catch (error) {
+    return { ok: false, answer: unrun(operation, requestState(context) ?? "invalid_input", error) };
   }
 }
 

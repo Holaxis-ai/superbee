@@ -161,10 +161,15 @@ then what the write passes on: `scope`, `warnings`, `guidance`, `links`) and the
 - **Two write states.** A document write saves one document, so `writeStates` is `not_applied` and
   `unknown`. `retryable` is the literal `false` in the contract's `error`, so the schema says what
   the runner does.
-- **The store's write is the line.** The operation wraps the store; every refusal before its
-  `write` is called says `not_applied`, the request stopping included. After it, the
-  compare-and-swap's own refusal (`document_exists`) still says `not_applied`, and anything else
-  says `unknown`.
+- **The store's first write is the line.** The shared runtime (`document-writes.ts`) wraps the
+  store; the first `write*` or `delete*` call starts the save. Every refusal before it says
+  `not_applied`, the request stopping included. After it, the store's own refusals before it writes
+  a byte (the compare-and-swap's, a non-canonical id, an id the filesystem holds under another
+  spelling) still say `not_applied`, and anything else says `unknown`. Each write reuses this
+  runtime with its own contract rather than copying it.
+- **Schema refusals name what to fix.** A contract whose refusals carry `inputIssues` gets them from
+  `parseInput` for a schema failure: the input path and a fixed message per issue code, never
+  Zod's text, which can quote a value.
 - **Nothing quotes a value.** A Kind finding carries a fixed message per code (or Core's words where
   they name only the Kind's declarations), the field or section, the Kind id, the allowed values and
   the declared type. An input issue carries a path of keys and positions and a fixed message.
