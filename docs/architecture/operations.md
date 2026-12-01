@@ -38,7 +38,7 @@ All are reads except `recipes.apply-evolution.v1`. Each is a contract in `@super
 | Operation | What it answers | Ports |
 |---|---|---|
 | `documents.read.v1` | One whole document and its version | `store` |
-| `documents.query.v1` | Heads matching exact filters, id order or newest first, at most 100, keyset paging in id order; unparsable documents named in `skipped`; a head whose frontmatter is over 16 KiB refuses the page (`result_too_large`; in the same process, `QueryHeadTooLargeError` names it and the unparsable documents named so far) | `store`; optional `okfVersion` when the door already read the edition |
+| `documents.query.v1` | Heads matching exact filters, id order or newest first, at most 100, keyset paging in id order; unparsable documents named in `skipped`; a head whose frontmatter is over 16 KiB, or holds what canonical JSON cannot encode (`.inf`, `.nan`, nesting past 16 levels), refuses the page (`result_too_large`; in the same process, `QueryHeadTooLargeError` names it, says which of the two, and keeps the unparsable documents named so far) | `store`; optional `okfVersion` when the door already read the edition |
 | `bundles.model.v1` | The declared Kinds and relationships as Core projects them, the versions they came from, and a version over the model | `store` |
 | `documents.search.v1` | Core's ranked hits with excerpts, facets and a cursor; search names unreadable documents in `skipped` (the first 20 in id order, reasons cut to 300 characters; `corpus.skipped` counts them all) | `search` (Core's `SearchSource`); optional `searchScope`, what a cursor binds to besides the corpus |
 | `documents.edges.v1` | Link rows matching `from`, `to` and `text` selectors, at most 1000 | `readEdges` (`EdgeReader`): a link index |
@@ -61,8 +61,8 @@ source builder (`searchSource`).
 
 The CLI runs its local reads through these: `doc read` (`documents.read.v1`), `list`/`query`
 (`documents.query.v1`, every page in id order; the comma sets, logical `progress_status`, `--open`,
-newest-first order and the total count are the command's own, over those pages; an oversized head
-is skipped and named), `search` (`documents.search.v1` over the local search index) and `doc
+newest-first order and the total count are the command's own, over those pages, with the folder
+listed once per command; a head the operation cannot answer is skipped and named), `search` (`documents.search.v1` over the local search index) and `doc
 history` (`documents.history.v1`, paged). A local MCP server reads through the same entries.
 
 A door chooses the recipe sources it offers: built-ins anywhere, a folder or a plugin only where the
