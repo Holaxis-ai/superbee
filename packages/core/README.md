@@ -660,7 +660,9 @@ instances (a `searchDocuments` option, at most `SEARCH_LIMITS.maxEvidenceInstanc
 `SearchBroadQueryError`, a `SearchLimitError` whose message asks for fewer or more specific terms.
 A source must hold one document per id.
 A document over 65,536 body terms is left out and counted: the result's `corpus` reports
-`documents`, `indexed`, `skipped` and `reindexPending`. `searchRowText` is what one document
+`documents`, `indexed`, `skipped` and `reindexPending`. A token over 32,768 UTF-8 bytes
+(`SEARCH_LIMITS.maxTermBytes`, the longest term SQLite FTS5 keeps whole) is no term anywhere: the
+tokenizer drops it from fields, body and query alike, so every source agrees. `searchRowText` is what one document
 contributes to any index, and `textVersion()` names the algorithm, `SEARCH_TEXT_REVISION` and the
 runtime's normalizer fingerprint, so a stored index can tell when its rows need re-deriving.
 

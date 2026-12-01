@@ -474,6 +474,33 @@ test("corruption is recognized from SQLite's message when an error carries no re
   });
 });
 
+test("a token over SEARCH_LIMITS.maxTermBytes is no term in either source; one at the bound is", async () => {
+  // FTS5 keeps a token's first 32,768 bytes, so without the rule the disk source would find the
+  // longer run by its prefix and the in-memory source by the whole run.
+  const max = SEARCH_LIMITS.maxTermBytes;
+  const [over, prefix, atBound, wide] = ["7".repeat(max + 7_232), "7".repeat(max), "8".repeat(max), "é".repeat(max / 2 + 1)];
+  await withBundle(async (fixture) => {
+    await put(fixture, "notes/blob", { title: `Blob ${wide}` }, `alpha ${over} ${atBound} ${wide}\n`);
+    await put(fixture, "notes/plain", { title: "Plain" }, "alpha beta\n");
+    const index = await openLocalSearchIndex(fixture);
+    try {
+      const memory = await searchSourceFromBackend(fixture.backend);
+      const read = async (source: typeof memory, terms: string[]): Promise<string> => {
+        const batch = await source.evidence(terms, {}, { maxInstances: SEARCH_LIMITS.maxEvidenceInstances });
+        return JSON.stringify(batch, (_key, value: unknown) => (value instanceof Map ? [...value] : value));
+      };
+      for (const terms of [[over], [prefix], [atBound], [wide], ["alpha", over, atBound]]) {
+        assert.equal(await read(index, terms), await read(memory, terms), `${terms.map((term) => term.length).join(",")}`);
+      }
+      assert.equal((await memory.evidence([atBound], {}, { maxInstances: 10 })).documents.length, 1);
+      assert.equal((await memory.evidence([prefix], {}, { maxInstances: 10 })).documents.length, 0);
+      await assertParity(index, fixture, [{ query: "alpha", limit: 50 }, { query: "blob" }]);
+    } finally {
+      index.close();
+    }
+  });
+});
+
 test("the index file key is short, stable and names what built the file", () => {
   const key = localSearchIndexFileKey();
   assert.match(key, /^[0-9a-f]{16}$/);

@@ -39,6 +39,7 @@ export const SEARCH_LIMITS = Object.freeze({
   maxIndexDocuments: 20_000,
   maxIndexSourceBytes: 67_108_864,
   maxTermsPerDocument: 65_536,
+  maxTermBytes: 32_768,
   maxEvidenceInstances: 400_000,
 } as const);
 /** Core's `SEARCH_MATCHES`. */
