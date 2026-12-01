@@ -9,8 +9,11 @@ import {
   loadKinds,
   readBundleOkfVersion,
   SUPERBEE_UPDATED_BY_FIELD,
+  type Bundle,
+  type ConceptId,
   type DocumentReplaceRefusal,
   type Frontmatter,
+  type KindRegistry,
   type OkfDocument,
 } from "@superbee/core";
 import { assertResolvedLocalRouteIdentity, boardAttributionForRoute, resolveLocalBundleRoute } from "../../bundle.js";
@@ -20,8 +23,9 @@ import { CLI_LEAVES } from "../../command-spec.js";
 import { render, resolveMode } from "../../output.js";
 import { cliInvocation } from "../../invocation.js";
 import { writeFindings, writeFindingsHelp } from "../../write-findings.js";
-import { mutateDoc } from "../../mutate.js";
+import { firePostPersist, mutationCliError, runMutation, type MutateResult } from "../../mutate.js";
 import { isLegacyPageDoc, LEGACY_PAGE_TYPE_HINT } from "../../legacy-page.js";
+import type { BodyReplacePosture } from "../../body-replace-guards.js";
 import { boardPostPersistHook } from "../../board-attribution.js";
 import { resolveActor } from "../../actor.js";
 import { conceptIdFromCliArgument, resolveConceptIdCliArgument } from "../../concept-id.js";
@@ -36,9 +40,9 @@ import {
 import { currentExistingGitBoard } from "../../runtime-context.js";
 import { resolveOnboardingRoute } from "../../local-onboarding.js";
 import { docReadCommand } from "../../doc-read-command.js";
-import { assertAuthoredLegacyTimestamp } from "../../legacy-timestamp.js";
+import { authoredLegacyTimestampCliError, authoredLegacyTimestampRefused } from "../../legacy-timestamp.js";
 import { commandToken } from "../../command-text.js";
-import { assertStaleAfterEdition, parseStaleAfter } from "../../stale-after.js";
+import { parseStaleAfter, staleAfterEditionCliError, staleAfterEditionRefusal, type StaleAfterEditionRefusal } from "../../stale-after.js";
 
 /** `doc write`'s wording for Core's whole-replace refusals: both are USAGE. */
 function docWriteRefusal(refusal: DocumentReplaceRefusal): CliError {
@@ -65,6 +69,157 @@ function docWriteRefusal(refusal: DocumentReplaceRefusal): CliError {
       details: { existing_body_chars: refusal.existingBodyChars },
     },
   );
+}
+
+/** What `doc write` hands its run step: the resolved document and this door's write posture. */
+interface DocWriteInput {
+  id: ConceptId;
+  mode: "create-only" | "overwrite";
+  registry: KindRegistry;
+  strict: boolean;
+  actor?: string;
+  compareTimestamp: boolean;
+  bodyReplace: BodyReplacePosture;
+  frontmatter: Frontmatter;
+  body: string;
+  /** False when no body source was given (an empty stdin counts as none). */
+  bodySupplied: boolean;
+  allowBlankBody: boolean;
+  staleAfter?: string;
+  /** The author's raw `timestamp`, trimmed, checked against the bundle's edition. */
+  authoredTimestamp?: string;
+}
+
+interface DocWritten {
+  result: MutateResult;
+  /** Frontmatter fields the winning attempt's replaced document carried and this write did not. */
+  droppedFields: string[];
+  /** The version this write replaced, from the winning attempt: findings are those it introduced. */
+  prior?: OkfDocument;
+}
+
+/** An input the bundle's edition refuses, judged on each attempt; `doc write` words it. */
+type DocWriteInputRefusal =
+  | { reason: "stale_after"; refusal: StaleAfterEditionRefusal }
+  | { reason: "authored_timestamp" }
+  | { reason: "legacy_timestamp_invalid"; timestamp: string };
+
+class DocWriteInputRefusedError extends Error {
+  readonly refusal: DocWriteInputRefusal;
+  constructor(refusal: DocWriteInputRefusal) {
+    super(refusal.reason);
+    this.name = "DocWriteInputRefusedError";
+    this.refusal = refusal;
+  }
+}
+
+/**
+ * Create or wholly replace one document. "overwrite" mode re-reads the CURRENT doc (present or
+ * absent) immediately before EACH write attempt, so every read-dependent decision below
+ * (schema-loss refusal, F1 body-blank refusal, dropped-fields) and the seam's own body-replace
+ * guards evaluate against a version-matched snapshot on EVERY attempt, never a stale read from
+ * before a concurrent writer's change. These guards must not ride a single upfront peek, because a
+ * Convention created concurrently between that peek and the write, or a competing writer
+ * filling/racing the body, could slip past a guard that decided from stale bytes.
+ *
+ * Words nothing: Core's errors, its whole-replace refusals and this command's edition refusals
+ * reach the caller as thrown.
+ */
+async function writeDocument(bundle: Bundle, input: DocWriteInput): Promise<DocWritten> {
+  const { id, frontmatter, actor } = input;
+  // Set inside `buildCandidate` on the WINNING attempt (overwrite calls it once per CAS attempt;
+  // the last call before a successful write is the one whose `existing` snapshot was replaced).
+  let droppedFields: string[] = [];
+  let prior: OkfDocument | undefined;
+  const result = await runMutation({
+    bundle,
+    id,
+    mode: input.mode,
+    registry: input.registry,
+    strict: input.strict,
+    actor,
+    persistActor: true,
+    compareTimestamp: input.compareTimestamp,
+    bodyReplace: input.bodyReplace,
+    buildCandidate: (fresh: OkfDocument | undefined, context) => {
+      prior = fresh;
+      const staleAfter = staleAfterEditionRefusal(input.staleAfter, context.okfVersion);
+      if (staleAfter !== undefined) throw new DocWriteInputRefusedError({ reason: "stale_after", refusal: staleAfter });
+      if (authoredLegacyTimestampRefused(input.authoredTimestamp, context.okfVersion)) {
+        throw new DocWriteInputRefusedError({ reason: "authored_timestamp" });
+      }
+      // v0.1 retains its permissive input contract; v0.2 validity belongs solely to core's parser.
+      const legacyTimestamp = input.authoredTimestamp;
+      if (context.okfVersion === "0.1" && legacyTimestamp && Number.isNaN(Date.parse(legacyTimestamp))) {
+        throw new DocWriteInputRefusedError({ reason: "legacy_timestamp_invalid", timestamp: legacyTimestamp });
+      }
+      // Core's whole-replace rules, judged against this attempt's fresh read: a kind CONVENTION is
+      // refused (`doc write` has no governs/fields flags, so it would drop the schema and
+      // un-declare the kind), and so is silently blanking a non-empty body (F1, P1 data loss) when
+      // no body source was given and --blank-body was not passed. A new doc always passes.
+      assertWholeDocumentReplace(id, fresh, { bodySupplied: input.bodySupplied, allowBlankBody: input.allowBlankBody });
+
+      // Dropped-frontmatter warning (cold-start study r3): `doc write` replaces the WHOLE document, so
+      // an overwrite (e.g. re-running the "same" write, expecting idempotency) silently REGRESSES
+      // frontmatter fields the existing doc carried that this write didn't re-supply — e.g. a `status`
+      // a prior `doc update`/`new` set. Computed fresh on EVERY attempt (never a stale upfront peek),
+      // so a competing writer's concurrent field addition is honestly reported too, not misreported
+      // from a snapshot the write is about to clobber. (Conventions are REFUSED above; this only
+      // reaches ordinary docs / kind instances.)
+      droppedFields = fresh
+        ? Object.keys(fresh.frontmatter).filter(
+            (k) =>
+              k !== "timestamp"
+              && !(k in frontmatter)
+              && !(k === "actor" && actor !== undefined)
+              && !(k === SUPERBEE_UPDATED_BY_FIELD && actor !== undefined && context.okfVersion !== "0.1"),
+          )
+        : [];
+
+      return { frontmatter, body: input.body };
+    },
+  });
+  return { result, droppedFields, prior };
+}
+
+/** `doc write`'s wording for what its run step threw. */
+async function docWriteCliError(
+  error: unknown,
+  bundle: Bundle,
+  id: ConceptId,
+  mode: DocWriteInput["mode"],
+  registry: KindRegistry,
+): Promise<CliError> {
+  if (error instanceof DocWriteInputRefusedError) {
+    const refusal = error.refusal;
+    if (refusal.reason === "stale_after") return staleAfterEditionCliError(refusal.refusal);
+    if (refusal.reason === "authored_timestamp") return authoredLegacyTimestampCliError();
+    return new CliError(
+      "USAGE",
+      `--timestamp ${commandToken(refusal.timestamp)} is not a valid date/time (expected ISO-8601, e.g. 2026-07-03T12:00:00Z)`,
+      { help: `${cliInvocation()} doc write ${commandToken(id)} --timestamp <iso>` },
+    );
+  }
+  if (error instanceof DocumentReplaceRefusedError) return docWriteRefusal(error.refusal);
+  return mutationCliError(error, {
+    bundle,
+    id,
+    mode,
+    registry,
+    helpOnKindReject: `${cliInvocation()} kinds`,
+    errors: {
+      alreadyExists: () => new CliError("ALREADY_EXISTS", `'${id}' already exists`, {
+        help: `${cliInvocation()} doc update ${commandToken(id)}`,
+      }),
+      staleHead: (err) =>
+        new CliError(
+          "STALE_HEAD",
+          `'${id}' changed concurrently while re-checking outbound links (moved since ${err.expected ?? "absent"}; ` +
+            `now ${err.actual ?? "absent"}) — retries exhausted; re-run the write.`,
+          { help: `${cliInvocation()} doc read ${commandToken(id)}` },
+        ),
+    },
+  });
 }
 
 const LOCAL_WRITE_USAGE = "superbee doc write <id> --type <type> --create-only --dir <local-bundle> --body <markdown> [--title <title>] [--actor <actor>] [--json]";
@@ -176,7 +331,7 @@ export async function docWrite(argv: string[], deps: Partial<DocCliDeps>): Promi
   // `--replace-links` narrows the LINK-DROP guard's own decision ("I accept dropping MY OWN read's
   // links") — it no longer disables the CAS coupling itself (decision: `mutateDoc`'s "overwrite" mode
   // is UNCONDITIONALLY coupled now; see mutate.ts). A full unconditional write is no longer a posture
-  // this verb has access to. Both flags are handed to `mutateDoc` as this verb's body-replace
+  // this verb has access to. Both flags are handed to the write as this verb's body-replace
   // posture; the guards themselves are the seam's to enforce.
   const replaceLinks = Boolean(values["replace-links"]);
   const acceptTruncatedBody = Boolean(values["accept-truncated-body"]);
@@ -189,95 +344,38 @@ export async function docWrite(argv: string[], deps: Partial<DocCliDeps>): Promi
   // bundle (no Convention docs) loads an empty registry, so this is a no-op.
   const registry = await loadKinds(bundle);
   const createOnly = values["create-only"] || (await readBundleOkfVersion(bundle)) === "0.3";
+  const mode = createOnly ? "create-only" : "overwrite";
 
-  // `droppedFields` is set inside `buildCandidate` on the WINNING attempt (mutateDoc's "overwrite"
-  // mode calls it once per CAS attempt; the last call before a successful write is the one whose
-  // `existing` snapshot actually got replaced) — surfaced on the receipt below.
-  let droppedFields: string[] = [];
-  // The version this write replaced, from the same winning attempt: findings are those it introduced.
-  let prior: OkfDocument | undefined;
-
-  // "overwrite" mode: `mutateDoc` re-reads the CURRENT doc (present or absent) immediately before
-  // EACH write attempt and hands it to `buildCandidate` as `fresh` — so every read-dependent decision
-  // below (schema-loss refusal, F1 body-blank refusal, dropped-fields) and the seam's own body-replace
-  // guards evaluate against a version-matched snapshot on EVERY attempt, never a stale read from
-  // before a concurrent writer's change. These guards must not ride a single upfront peek taken
-  // before `mutateDoc` runs, because a Convention created concurrently between that peek and the
-  // write, or a competing writer filling/racing the body, could slip past a guard that decided from
-  // stale bytes. `--replace-links` still means "I accept dropping MY OWN read's links" — it narrows
-  // ONLY the link-drop guard, never the CAS coupling itself.
   await assertResolvedLocalRouteIdentity(route);
-  const result = await mutateDoc({
-    bundle,
-    id,
-    mode: createOnly ? "create-only" : "overwrite",
-    registry,
-    strict: Boolean(values.strict),
-    helpOnKindReject: `${cliInvocation()} kinds`,
-    actor,
-    persistActor: true,
-    compareTimestamp: values.timestamp !== undefined,
-    bodyReplace: { acceptTruncatedBody, replaceLinks },
-    // Board self-attribution (PR C): fires only after a substantive persisted write — never a
-    // refused/failed one — and only for the conventional board bundle (see board-attribution.ts).
-    onPersisted: route.kind === "scoped-local" ? undefined : boardPostPersistHook(boardAttributionForRoute(route), actor),
-    buildCandidate: (fresh: OkfDocument | undefined, context) => {
-      prior = fresh;
-      assertStaleAfterEdition(staleAfter, context.okfVersion);
-      assertAuthoredLegacyTimestamp(values.timestamp?.trim(), context.okfVersion);
-      // v0.1 retains its permissive input contract; v0.2 validity belongs solely to core's parser.
-      const legacyTimestamp = values.timestamp?.trim();
-      if (context.okfVersion === "0.1" && legacyTimestamp && Number.isNaN(Date.parse(legacyTimestamp))) {
-        throw new CliError(
-          "USAGE",
-          `--timestamp ${commandToken(legacyTimestamp)} is not a valid date/time (expected ISO-8601, e.g. 2026-07-03T12:00:00Z)`,
-          { help: `${cliInvocation()} doc write ${commandToken(id)} --timestamp <iso>` },
-        );
-      }
-      // Core's whole-replace rules, judged against this attempt's fresh read: a kind CONVENTION is
-      // refused (`doc write` has no governs/fields flags, so it would drop the schema and
-      // un-declare the kind), and so is silently blanking a non-empty body (F1, P1 data loss) when
-      // no body source was given and --blank-body was not passed. A new doc always passes.
-      try {
-        assertWholeDocumentReplace(id, fresh, { bodySupplied: bodySourceGiven, allowBlankBody: blankBody });
-      } catch (err) {
-        if (err instanceof DocumentReplaceRefusedError) throw docWriteRefusal(err.refusal);
-        throw err;
-      }
+  // Board self-attribution (PR C): fires only after a substantive persisted write — never a
+  // refused/failed one — and only for the conventional board bundle (see board-attribution.ts).
+  const onPersisted = route.kind === "scoped-local" ? undefined : boardPostPersistHook(boardAttributionForRoute(route), actor);
 
-      // Dropped-frontmatter warning (cold-start study r3): `doc write` replaces the WHOLE document, so
-      // an overwrite (e.g. re-running the "same" write, expecting idempotency) silently REGRESSES
-      // frontmatter fields the existing doc carried that this write didn't re-supply — e.g. a `status`
-      // a prior `doc update`/`new` set. Computed fresh on EVERY attempt (never a stale upfront peek),
-      // so a competing writer's concurrent field addition is honestly reported too, not misreported
-      // from a snapshot the write is about to clobber. (Conventions are REFUSED above; this only
-      // reaches ordinary docs / kind instances.)
-      droppedFields = fresh
-        ? Object.keys(fresh.frontmatter).filter(
-            (k) =>
-              k !== "timestamp"
-              && !(k in frontmatter)
-              && !(k === "actor" && actor !== undefined)
-              && !(k === SUPERBEE_UPDATED_BY_FIELD && actor !== undefined && context.okfVersion !== "0.1"),
-          )
-        : [];
+  // Run.
+  let written: DocWritten;
+  try {
+    written = await writeDocument(bundle, {
+      id,
+      mode,
+      registry,
+      strict: Boolean(values.strict),
+      actor,
+      compareTimestamp: values.timestamp !== undefined,
+      bodyReplace: { acceptTruncatedBody, replaceLinks },
+      frontmatter,
+      body,
+      bodySupplied: bodySourceGiven,
+      allowBlankBody: blankBody,
+      staleAfter,
+      authoredTimestamp: values.timestamp?.trim(),
+    });
+  } catch (error) {
+    throw await docWriteCliError(error, bundle, id, mode, registry);
+  }
+  const { result, droppedFields, prior } = written;
+  if (result.changed) await firePostPersist(onPersisted);
 
-      return { frontmatter, body };
-    },
-    errors: {
-      alreadyExists: () => new CliError("ALREADY_EXISTS", `'${id}' already exists`, {
-        help: `${cliInvocation()} doc update ${commandToken(id)}`,
-      }),
-      staleHead: (err) =>
-        new CliError(
-          "STALE_HEAD",
-          `'${id}' changed concurrently while re-checking outbound links (moved since ${err.expected ?? "absent"}; ` +
-            `now ${err.actual ?? "absent"}) — retries exhausted; re-run the write.`,
-          { help: `${cliInvocation()} doc read ${commandToken(id)}` },
-        ),
-    },
-  });
-
+  // Print.
   const saved = result.doc;
   const receipt: Record<string, unknown> = {
     doc: "written",
