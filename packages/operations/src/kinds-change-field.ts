@@ -145,8 +145,9 @@ function narrowed(before: KindConvention, after: KindConvention): ReadonlySet<st
 /**
  * Checks the documents `kind` governs against it, reading their heads only: how many it read and
  * the findings the change from `before` introduces, or `bound` when there are more than the check
- * reads. A finding counts only when the document did not already have it under `before` (the same
- * code on the same field), so a document already out of step on an unrelated field never blocks a
+ * reads. A finding counts only when the document did not already have it under `before`: the same
+ * code on the same field, counted (Core gives one per offending value, so a second bad value on a
+ * field already flagged counts), never by message, which names the allowed values. So a document already out of step on an unrelated field never blocks a
  * change, and a new optional field, which no document can fail, never does either.
  */
 async function check(
@@ -173,9 +174,16 @@ async function check(
   const failing = new Map<string, { rule: string; detail: string; field?: string; ids: string[] }>();
   for (const head of heads) {
     const doc = { id: head.id, frontmatter: head.frontmatter, body: "" };
-    const prior = new Set(validateAgainstKind(doc, priorOnly).map(key));
+    // How many of each finding the document had: Core gives one per offending value, so a second
+    // bad value on a field already flagged is a new finding.
+    const prior = new Map<string, number>();
+    for (const warning of validateAgainstKind(doc, priorOnly)) prior.set(key(warning), (prior.get(key(warning)) ?? 0) + 1);
     for (const warning of validateAgainstKind(doc, frontmatterOnly)) {
-      if (prior.has(key(warning))) continue;
+      const left = prior.get(key(warning)) ?? 0;
+      if (left > 0) {
+        prior.set(key(warning), left - 1);
+        continue;
+      }
       const rule =
         (warning.code === "KIND_FIELD_VALUE" || warning.code === "KIND_FIELD_ARITY" || warning.code === "KIND_FIELD_TYPE") &&
         warning.field !== undefined &&

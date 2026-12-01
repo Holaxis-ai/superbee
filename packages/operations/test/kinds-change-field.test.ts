@@ -152,6 +152,24 @@ test("only findings the change introduces count: a document out of step on anoth
   );
 });
 
+test("a second bad value on a field already flagged is introduced by the change; the same bad value alone is not", async () => {
+  const { store } = await bundle("0.2", { a: { stage: "open" } });
+  data(await run(store, { kind: "Task", field: "labels", action: "add", type: "string-list", values: ["x", "y", "z"] }));
+  // Out of step already: bad is not among the values.
+  await store.write("tasks/b", { id: "tasks/b", frontmatter: { type: "Task", title: "b", stage: "open", labels: ["bad", "y"] }, body: "" });
+  // Narrowing to y, z: [bad, y] gains nothing new and is accepted.
+  data(await run(store, { kind: "Task", field: "labels", action: "add", type: "string-list", values: ["y", "z"] }));
+  // [bad, x] gains x as a second bad value: refused, naming it.
+  data(await run(store, { kind: "Task", field: "labels", action: "add", type: "string-list", values: ["x", "y", "z"] }));
+  await store.write("tasks/b", { id: "tasks/b", frontmatter: { type: "Task", title: "b", stage: "open", labels: ["bad", "x"] }, body: "" });
+  const answer = (await run(store, { kind: "Task", field: "labels", action: "add", type: "string-list", values: ["y", "z"] })) as { error: any };
+  assert.equal(answer.error?.code, "definition_incompatible", JSON.stringify(answer));
+  assert.deepEqual(
+    answer.error.definitionDetails.findings.map((finding: any) => [finding.detail, finding.field, finding.instances.ids]),
+    [["KIND_FIELD_VALUE", "labels", ["tasks/b"]]],
+  );
+});
+
 test("the check after the save names only what the change introduced", async () => {
   const { store } = await bundle("0.2", { a: { stage: "open", priority: "hi" }, debt: { priority: "lo" } });
   // A document saved between the check and the save: out of step on stage (already a finding) and
