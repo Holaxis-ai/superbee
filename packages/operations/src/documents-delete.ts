@@ -5,12 +5,14 @@
  * Core's own `deleteDoc` runs), then reads the document: at another version it answers
  * `version_conflict` with the current one (a file that does not parse is left to the port's
  * compare-and-swap). Then the door's `deleteDocument` port removes it with its own compare-and-swap on
- * that version and names the removal. A document absent when the port runs answers
- * `document_not_found`, unless the port answers for it (a store that keeps what it removed may
- * answer a repeat at the same version as unchanged). Links are never checked or changed.
+ * that version and names the removal. A document the port finds absent answers ok with
+ * `changed: false` and no versions, whatever version was sent, since the document is not there (a
+ * store that keeps what it removed may answer a repeat at the same version itself, with its
+ * versions). A stale version on a document that is there is still `version_conflict`, and a read
+ * that fails is never success. Links are never checked or changed.
  *
  * Every refusal says what was saved: before the port is called, nothing; the port's own refusals
- * (its compare-and-swap, an absent document, an id it holds under another spelling) say nothing
+ * (its compare-and-swap, an id it holds under another spelling) say nothing
  * too; anything else from the port is an unknown outcome.
  */
 import { assertOkfMutationVersion } from "@superbee/core/okf-authoring";
@@ -87,8 +89,9 @@ export const documentsDelete = defineOperation<
   try {
     removal = await deleteDocument(id, { expectedVersion });
   } catch (error) {
-    // The store answers absence only when it removed nothing.
-    if (isMissing(error)) throw notApplied("document_not_found", {}, error);
+    // The store answers absence only when it removed nothing: what the caller asked for holds, and
+    // no removal is known, so there are no versions to name.
+    if (isMissing(error)) return { documentId: id, changed: false, deleted: true } satisfies DeleteData;
     throw writeRefusal(documentsDeleteContract, error, { started: true, conflict: "version_conflict" });
   }
   if (

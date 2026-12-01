@@ -2,9 +2,11 @@
  * `documents.delete.v1`'s contract: remove one stored document at the exact version a caller read.
  * There is no link, force or cascade key: links to the document are neither checked nor changed.
  *
- * The receipt's `version` names the removal, so a decoder that reads `data.version` as what was
- * committed keeps working; `deletedVersion` is the version that left. The refusals are the
- * document writes' (`document-write-schemas.ts`).
+ * `deleted` is the end state (the document is not there); `changed` says whether this call removed
+ * anything. A document already gone answers ok with `changed: false` and no versions, whatever
+ * version was sent. When a removal is known, the receipt's `version` names it, so a decoder that
+ * reads `data.version` as what was committed keeps working, and `deletedVersion` is the version
+ * that left. The refusals are the document writes' (`document-write-schemas.ts`).
  */
 import { z } from "zod";
 import { documentIdSchema, versionSchema } from "./document-schemas.js";
@@ -35,8 +37,9 @@ export const documentsDeleteContract = defineContract({
   data: z
     .object({
       documentId: z.string(),
-      version: versionSchema,
-      deletedVersion: versionSchema,
+      // Absent only when the document was already gone (`changed: false`).
+      version: versionSchema.optional(),
+      deletedVersion: versionSchema.optional(),
       changed: z.boolean(),
       deleted: z.literal(true),
     })

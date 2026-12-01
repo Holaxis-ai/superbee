@@ -266,7 +266,7 @@ test("op run updates, replaces and deletes a document on a local bundle at the v
     [
       {
         id: "documents.update.v1",
-        inputs: { required: ["documentId", "expectedVersion"], optional: ["fieldAction", "setFields", "removeFields", "bodyEdit", "body"] },
+        inputs: { required: ["documentId"], optional: ["expectedVersion", "fieldAction", "setFields", "removeFields", "bodyEdit", "body"] },
         read_only: false,
       },
       { id: "documents.replace.v1", inputs: { required: ["documentId", "expectedVersion", "frontmatter", "body"], optional: [] }, read_only: false },
@@ -314,7 +314,8 @@ test("op run updates, replaces and deletes a document on a local bundle at the v
   assert.equal(deleted.error, undefined, deleted.out);
   assert.equal(deleted.printed.data?.deletedVersion, afterReplace.version);
   assert.deepEqual(await store().list("tasks/"), ["tasks/a"]);
+  // A delete of a document already gone succeeds and removes nothing, as `doc delete` always has.
   const again = await answer("documents.delete.v1", { documentId: "tasks/b", expectedVersion: afterReplace.version });
-  assert.equal(again.printed.error?.code, "document_not_found");
-  assert.equal(again.error?.code, "NOT_FOUND");
+  assert.equal(again.error, undefined, again.out);
+  assert.deepEqual(again.printed, { ok: true, operationId: "documents.delete.v1", data: { documentId: "tasks/b", changed: false, deleted: true } });
 });

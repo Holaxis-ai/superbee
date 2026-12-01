@@ -214,7 +214,10 @@ the message of each refusal code, the same for every write but `invalid_input`.
   `removeFields` beside `setFields`) run there too, and name every rule that fails.
 - **What a version means.** Update, replace and delete take `expectedVersion`, the version from the
   caller's read, and refuse `version_conflict` with the current one when the document has moved.
-  A delete of a document that is gone is `document_not_found`.
+  An update may omit it: each attempt then saves with a compare-and-swap at the version it read,
+  up to Core's attempt bound, then `version_conflict`; a field action `edit` or `replace-all`
+  still needs it. A delete of a document that is already gone answers ok with `changed: false`
+  and no versions (`deleted` is the end state; `changed` says whether this call removed anything).
 - **What a door may hand in.** Create, update and replace take `DocumentWritePorts`: the `store`,
   and optionally `actor`, `producer`, `kinds` (the Kind registry, when the door already loaded it
   from this store for this write; otherwise the write loads it) and `clock` (the instant the write
@@ -224,7 +227,7 @@ the message of each refusal code, the same for every write but `invalid_input`.
   copies of the stored document and the candidate (the stored document with the change applied,
   before the managed frontmatter is stamped). It runs on the candidate the write would save (with
   `expectedVersion` there is one attempt, and a concurrent write answers `version_conflict`
-  rather than building another), after Core's body guard and before the write's own checks and
+  rather than building another; without it, it runs again on each attempt's candidate), after Core's body guard and before the write's own checks and
   the Kind check, so a door that refuses a caller for what it may write answers before any Kind
   finding. It refuses by throwing an `OperationRefusal`, answered with `writeState:
   "not_applied"`; for a code outside the contract, `refusalFor` keeps that state when the door's

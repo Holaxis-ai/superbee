@@ -89,3 +89,15 @@ test("an unconditional delete removes a malformed file behind a wrapped folder (
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("a delete at a version of a document already gone removes nothing and says so (false), from the operation's changed", async () => {
+  const { bundle, file, cleanup } = await contended(0);
+  try {
+    const { version } = await bundle.backend!.read("notes/a");
+    assert.equal(await runDelete({ bundle, id: "notes/a", expectedVersion: version }), true);
+    await assert.rejects(readFile(file), { code: "ENOENT" });
+    assert.equal(await runDelete({ bundle, id: "notes/a", expectedVersion: version }), false);
+  } finally {
+    await cleanup();
+  }
+});

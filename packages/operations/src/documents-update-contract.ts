@@ -99,7 +99,11 @@ export const documentsUpdateContract = defineContract({
   input: z
     .object({
       documentId: documentIdSchema,
-      expectedVersion: versionSchema,
+      expectedVersion: versionSchema
+        .optional()
+        .describe(
+          "The version from your last read or write. Absent: each attempt saves at the version it read, never over a concurrent change; after a few concurrent changes it answers version_conflict. A fieldAction edit or replace-all needs it.",
+        ),
       fieldAction: fieldActionSchema
         .optional()
         .describe("One explicit core field action. Do not mix with setFields, removeFields, body or bodyEdit."),
