@@ -32,7 +32,7 @@ every door that offers it gives the same answer.
 
 ## The operations
 
-All are reads except `recipes.apply-evolution.v1`. Each is a contract in `@superbee/operations/contracts` and an operation in
+All are reads except `documents.create.v1` and `recipes.apply-evolution.v1`. Each is a contract in `@superbee/operations/contracts` and an operation in
 `@superbee/operations`, with the id and schemas a door already serves.
 
 | Operation | What it answers | Ports |
@@ -44,6 +44,7 @@ All are reads except `recipes.apply-evolution.v1`. Each is a contract in `@super
 | `documents.edges.v1` | Link rows matching `from`, `to` and `text` selectors, at most 1000 | `readEdges` (`EdgeReader`): a link index |
 | `bundles.folder.v1` | One page of a folder's direct children | `listFolder` (`FolderLister`): a folder listing |
 | `documents.history.v1` | One page of a document's versions, newest first | `history` (`HistoryReader`): a paged history |
+| `documents.create.v1` | Creates one new document with Core's create-only mutation, never overwriting; refuses an id that is not canonical or would share a file or folder with a stored one under the export's fold; a refusal says `not_applied` or `unknown` | `store`; optional `actor` and `producer` |
 | `recipes.preview-evolution.v1` | Core's plan to upgrade what a recipe installed, with the token an apply sends back; at most 100 blockers, all counted | `store`; `recipeSources` (Core's `RecipeSource` list) |
 | `recipes.apply-evolution.v1` | Applies exactly the previewed plan, or refuses saying what was written | `store`; `recipeSources`; optional `actor` |
 
@@ -65,7 +66,8 @@ found, so a token previewed through one door applies through another that offers
 
 Not here yet: `documents.relationships.v1` (its cursor names its bundle, and changing that changes
 its schema), `bundles.graph.v1` (its read identity covers a door's bundle key, and it reads a
-door's graph index and cache), `bundles.inspect.v1`, `bundles.list.v1`, and every write but recipe evolution's.
+door's graph index and cache), `bundles.inspect.v1`, `bundles.list.v1`, and the document writes after
+create (`documents.update.v1`, `documents.replace.v1`, `documents.delete.v1`).
 
 ## The pieces
 
@@ -148,3 +150,31 @@ There is no registry here. A door lists the operations it offers.
    way). It never reaches the answer.
 7. **Who writes comes from the door.** An actor is a port the door fills from the caller it
    admitted, never an input field.
+
+### Document writes
+
+`documents.create.v1` sets the pattern update, replace and delete follow. Their answer and refusal
+shapes live once, in `document-write-schemas.ts`: the receipt (`documentId`, `version`, `changed`,
+then what the write passes on: `scope`, `warnings`, `guidance`, `links`) and the refusal details
+(`currentVersion`, `diagnostics`, `inputIssues`).
+
+- **Two write states.** A document write saves one document, so `writeStates` is `not_applied` and
+  `unknown`. `retryable` is the literal `false` in the contract's `error`, so the schema says what
+  the runner does.
+- **The store's write is the line.** The operation wraps the store; every refusal before its
+  `write` is called says `not_applied`, the request stopping included. After it, the
+  compare-and-swap's own refusal (`document_exists`) still says `not_applied`, and anything else
+  says `unknown`.
+- **Nothing quotes a value.** A Kind finding carries a fixed message per code (or Core's words where
+  they name only the Kind's declarations), the field or section, the Kind id, the allowed values and
+  the declared type. An input issue carries a path of keys and positions and a fixed message.
+- **Rules across fields run in `run`.** `frontmatter` and `body` are optional in the schema, so a
+  door with another way to supply the document (a create recovered from its own store) can spread
+  the shape; `run` refuses an input without them.
+- **The receipt fits.** An answer over `maximumOutputBytes` (16 KiB) drops `warnings`, `guidance`
+  and `links` before the receipt itself.
+- **What a door adds stays in the door.** A door that keys requests by bundle adds `bundleId`; one
+  with more refusals (grants, its own stores) passes its whole refusal list and its error keys to
+  `answerSchema`. A door's policy on what may be written where (reserved folders, definition
+  documents) runs in the store it hands in, which may throw an `OperationRefusal` with
+  `writeState: "not_applied"` before the save.

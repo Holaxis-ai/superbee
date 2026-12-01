@@ -65,6 +65,7 @@ export const workspaceAliases = {
       "@superbee/core/code-unit-order": r("../core/src/code-unit-order.ts"),
       "@superbee/core/domain-model": r("../core/src/domain-model.ts"),
       "@superbee/core/kinds-load": r("../core/src/kinds-load.ts"),
+      "@superbee/core/path-fold": r("../core/src/path-fold.ts"),
       "@superbee/core/system-documents": r("../core/src/system-documents.ts"),
       "@superbee/operations/local": r("../operations/src/local.ts"),
       "@superbee/operations": r("../operations/src/index.ts"),

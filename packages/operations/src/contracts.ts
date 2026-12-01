@@ -28,6 +28,27 @@ export {
 } from "./operation.js";
 export { documentIdSchema, frontmatterSchema, versionSchema } from "./document-schemas.js";
 export { documentsReadContract } from "./documents-read-contract.js";
+export {
+  DOCUMENT_WRITE_INPUT_BYTES,
+  DOCUMENT_WRITE_OUTPUT_BYTES,
+  documentsCreateContract,
+} from "./documents-create-contract.js";
+export {
+  BODY_DIAGNOSTIC_MESSAGES,
+  KIND_DIAGNOSTIC_CODES,
+  KIND_DIAGNOSTIC_MESSAGES,
+  MANAGED_FIELDS,
+  OKF03_LINK_REMOVAL_MESSAGE,
+  UNSAFE_KEYS,
+  diagnosticSetSchema,
+  inputIssuesSchema,
+  writeDataShape,
+  writeErrorShape,
+  writeLinksSchema,
+  type DiagnosticSet,
+  type InputIssue,
+  type KindDiagnosticCode,
+} from "./document-write-schemas.js";
 export { READ_INPUT_BYTES, STORE_READ_REFUSALS, boundedString, optionalSection } from "./read-schemas.js";
 export {
   SEARCH_MAX_OUTPUT_BYTES,
