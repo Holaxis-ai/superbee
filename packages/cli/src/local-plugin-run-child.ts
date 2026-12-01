@@ -1,5 +1,5 @@
 /** Fresh-process host. Accepted code has ambient local authority; this is supervision, not a sandbox. */
-export async function localOperationChild(readBytes:(file:string,maximum:number)=>Promise<Buffer>): Promise<void> {
+export async function localPluginRunChild(readBytes:(file:string,maximum:number)=>Promise<Buffer>): Promise<void> {
   const { spawn } = await import('node:child_process');
   const {createHash}=await import('node:crypto');
   const fs = await import('node:fs/promises');

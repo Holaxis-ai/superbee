@@ -11,8 +11,8 @@ import { assertActorAcceptedByBundle, resolveActor } from "../actor.js";
 import { findBundleRoot, openBundle } from "../bundle.js";
 import { CliError } from "../errors.js";
 import { bindingForPath } from "../hosted/binding.js";
-import { boundedLocalFileBytes } from "../local-operation-file.js";
-import { LOCAL_OPERATION_PROFILES } from "../local-operation.js";
+import { boundedLocalFileBytes } from "../bounded-local-file.js";
+import { LOCAL_PLUGIN_RUN_PROFILES } from "../local-plugin-run.js";
 import { assertPathOutsidePrivateState, relateToPrivateState } from "../private-state-bundle-boundary.js";
 import type { UserStateInput } from "../user-state.js";
 import { publicSourceReason } from "./run.js";
@@ -24,7 +24,7 @@ export interface SnapshotDeps { stateInput?:UserStateInput; lockRoot?:string; pu
 const object=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==="object"&&!Array.isArray(v);
 const SUMMARY_MAX_BYTES=16*1024;
 // Explicit original models use the existing comparison profile, not the smaller snapshot bound.
-export const SNAPSHOT_ORIGINAL_MAX_BYTES=LOCAL_OPERATION_PROFILES["comparison-v1"].inputBytes;
+export const SNAPSHOT_ORIGINAL_MAX_BYTES=LOCAL_PLUGIN_RUN_PROFILES["comparison-v1"].inputBytes;
 const SELECTION_MAX_BYTES=64*1024;
 
 /** Apply the existing inode relation to both the selected store and discovered bundle aliases. */

@@ -1239,6 +1239,12 @@ there is no CLI flag coercion or path-alias resolution. Supply a canonical id an
 create-only mutation. The template keeps `type` equal to `governs`, preserves own prototype-shaped
 fields, scaffolds sections only when body is omitted, and retains an explicit empty body.
 
+Without supplied prose, Core writes its own default description and body for a drafted Kind and
+for a declined one (`dismissKind`'s optional `reason` goes into the decline's body). The defaults
+describe the action and name no command, so callers that leave the text to Core store the same
+bytes and get the same plan token. Supplied `inferredBody`/`inferredDescription` and dismissal
+`description`/`body` still replace them.
+
 Public draft/apply/dismiss operations trim type names and refuse blank or non-string names before
 any backend access, matching convention parsing. `prepareKindDraft` selects a catalog definition
 or infers from instances. Its token binds candidate
@@ -1250,7 +1256,7 @@ expect-absent creates. A redraft keeps the existing record's id, authored title,
 the draft's declarations, including unrecognized keys inside `fields`. `plan.replacesProse` names each existing
 description or body it overwrites and `plan.replacesFields` each other existing value it changes
 (current and proposed). The token binds the merged candidate and those current values, and apply
-reports dropped links. `dismissKind` accepts presentation-owned description/body, records no schema
+reports dropped links. `dismissKind` records no schema
 obligations, refuses a real schema, and is idempotent. Definition writes retain recipe
 installation's generation-clock opt-out. `KindAuthoringError.reason` identifies domain refusals;
 normal mutation/storage errors retain their types.

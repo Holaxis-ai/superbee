@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SOURCE_PLUGIN_CORE_VERSION } from "@superbee/core/source-profiles";
 import { registerSourcePlugin, listSourcePlugins, removeSourcePlugin, selectSourceProfile } from "../src/source-plugins.js";
-import { registerOperationPlugin, listOperationPlugins, removeOperationPlugin, selectLocalOperation } from "../src/operation-plugins.js";
+import { registerLocalPlugin, listLocalPlugins, removeLocalPlugin, selectLocalPlugin } from "../src/local-plugins.js";
 import { canonicalUserStateDir } from "../src/user-state.js";
 import { sourceDigest } from "../src/source-local/state.js";
 import { withCliFilesystemMutationLock } from "../src/filesystem-runtime.js";
@@ -14,9 +14,9 @@ import { CliError } from "../src/errors.js";
 import { pluginFixture } from "./source-plugin-fixture.js";
 
 for (const kind of ["source", "operation"] as const) {
-    const register = kind === "source" ? registerSourcePlugin : registerOperationPlugin;
-    const list = kind === "source" ? listSourcePlugins : listOperationPlugins;
-    const remove = kind === "source" ? removeSourcePlugin : removeOperationPlugin;
+    const register = kind === "source" ? registerSourcePlugin : registerLocalPlugin;
+    const list = kind === "source" ? listSourcePlugins : listLocalPlugins;
+    const remove = kind === "source" ? removeSourcePlugin : removeLocalPlugin;
     const active = kind === "source" ? "source-plugin-github.json" : "operation-plugins.json";
     const area = kind === "source" ? "source-plugins" : "operation-plugins";
     async function artifact(base: string, id = "fixture", version = "1.0.0", collision = false) {
@@ -25,7 +25,7 @@ for (const kind of ["source", "operation"] as const) {
         await writeFile(join(root, "package.json"), JSON.stringify({ name: id, version, superbeeLocalOperations: { contract: 1, id, core: SOURCE_PLUGIN_CORE_VERSION, helper: 1, entry: "dist/profile.mjs", assets: [], operations: [{ id: `local.fixture.${collision ? "fixture" : id}.v1`, capability: { name: `fixture_${collision ? "fixture" : id}`, implementationId: "fixture/1", description: "Finite fixture", inputSchema: { type: "object" } } }] } }));
         await writeFile(join(root, "dist/profile.mjs"), "throw Error('inert sentinel');"); return root;
     }
-    const select = (home: string, id = "fixture") => kind === "source" ? selectSourceProfile(`${id}-records`, home) : selectLocalOperation(`local.fixture.${id}.v1`, home);
+    const select = (home: string, id = "fixture") => kind === "source" ? selectSourceProfile(`${id}-records`, home) : selectLocalPlugin(`local.fixture.${id}.v1`, home);
     async function fixture(run: (base: string, home: string, root: string) => Promise<void>) {
         const base = await mkdtemp(join(tmpdir(), `trusted-${kind}-`)), home = join(base, "home"); await mkdir(home);
         try { await run(base, home, await artifact(base)); } finally { await rm(base, { recursive: true, force: true }); }

@@ -264,7 +264,10 @@ test("kind dismiss: writes a declaration-free convention; `new` fails byte-ident
     assert.equal(doc.frontmatter.governs, "Research");
     assert.equal(doc.frontmatter.fields, undefined); // declaration-free by construction
     assert.match(doc.body, /research stays freeform/);
-    assert.ok(doc.body.includes(`kind draft ${commandQuoted("Research")}`)); // the priced reopen route (O3)
+    assert.match(doc.body, /Reopen by drafting a Kind for 'Research'/); // the priced reopen route (O3)
+    // Stored content names no door: the command is only in the receipt this door prints.
+    assert.doesNotMatch(doc.body, /kind draft|superbee /);
+    assert.equal(doc.frontmatter.description, "Declined: 'Research' is deliberately unconstrained.");
 
     // The registry sees it (the modeling gate's G1 suppression source)…
     const governing = (await loadKinds({ root: dir })).kinds.get("Research");
@@ -431,6 +434,8 @@ test("kind draft: redrafts over a dismissal and REPLACES the decline prose — n
     assert.doesNotMatch(String(doc.frontmatter.description ?? ""), /[Dd]eclined/);
     assert.doesNotMatch(doc.body, /freeform/);
     assert.match(doc.body, /Drafted from 2 existing 'Plan' instances/);
+    assert.doesNotMatch(doc.body, /kind draft|kind field|superbee /, "stored content names no door");
+    assert.equal(doc.frontmatter.description, "Drafted from 2 existing instances.");
     const governing = (await loadKinds({ root: dir })).kinds.get("Plan")!;
     assert.deepEqual(governing.fields.required, ["title"]);
   } finally {
@@ -450,7 +455,8 @@ test("catalog dismiss of Task: recipes reports applied+drift with the command-fr
     assert.equal(receipt.convention, "conventions/task"); // deliberately the canonical id
     assert.equal(receipt.catalog, "work-tracking");
     const record = await readDoc({ root: dir }, "conventions/task");
-    assert.ok(record.body.includes(`kind draft ${commandQuoted("Task")}`)); // O3: the priced reopen names kind draft
+    assert.match(record.body, /Reopen by drafting a Kind for 'Task'/); // O3: the priced reopen route
+    assert.doesNotMatch(record.body, /kind draft|superbee /);
     assert.match(record.body, /work-tracking/);
 
     // The recipes surface: applied (ids occupied) + drift (content is not the recipe's) + the
@@ -557,6 +563,30 @@ test("recipes: a pristine applied recipe reports no drift and no drift_help (omi
     assert.equal(contextNotes.applied, true);
     assert.equal(contextNotes.drift, undefined);
     assert.equal(listing.drift_help, undefined);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("kind dismiss / draft: a decline recorded with the earlier command-naming text still counts as a decline and redrafts", async () => {
+  const { dir, cleanup } = await tempBundle();
+  try {
+    await seed(dir, "plans/a", { type: "Plan", title: "a" });
+    await seed(dir, "plans/b", { type: "Plan", title: "b" });
+    // The bytes earlier CLI versions stored; existing bundles keep them as they are.
+    await seed(
+      dir,
+      "conventions/plan",
+      { type: CONVENTION_TYPE, title: "Plan", governs: "Plan", description: "Declined: 'Plan' is deliberately unconstrained (recorded by 'kind dismiss')." },
+      "The human declined a Kind for 'Plan'. This declaration-free\nconvention records that decision so no future session re-proposes it.\n\nReopen by running `superbee kind draft Plan` — read-only; it prices adding a real schema\nagainst the existing instances before anything is written.\n",
+    );
+    const again = await runKind(["dismiss", "Plan", "--dir", dir]);
+    assert.equal(again.changed, false);
+    const plan = await runKind(["draft", "Plan", "--dir", dir]);
+    assert.equal(plan.redrafts, "conventions/plan");
+    const applied = await runKind(["draft", "Plan", "--apply", plan.plan_token as string, "--dir", dir]);
+    assert.equal(applied.changed, true);
+    assert.doesNotMatch((await readDoc({ root: dir }, "conventions/plan")).body, /kind draft|superbee /);
   } finally {
     await cleanup();
   }
@@ -693,8 +723,8 @@ test("hostile type name: every emitted command renders the type through the quot
       `${cliInvocation()} kind draft ${commandQuoted('y"; rm -rf ~; "')} --dir ${commandToken(dir)}`,
     );
     const record = await readDoc({ root: dir }, "conventions/y-rm-rf");
-    assert.ok(record.body.includes(`kind draft ${commandQuoted('y"; rm -rf ~; "')}`));
-    assert.ok(!record.body.includes('kind draft "y'), "raw double-quoted type must never reach the record body");
+    assert.ok(record.body.includes(`drafting a Kind for 'y"; rm -rf ~; "'`), "the record body names the type only as quoted prose");
+    assert.doesNotMatch(record.body, /kind draft|superbee /, "the record body carries no command");
   } finally {
     await cleanup();
   }

@@ -4,8 +4,8 @@ import { homedir } from 'node:os';
 import { CliError } from '../errors.js';
 import { readExternalTextFileWithin } from '../external-file.js';
 import { render, resolveMode } from '../output.js';
-import { localBundle, bindLocalOperation, runLocalOperation, type LocalBindingConfig, type LocalRunInput } from '../local-operation.js';
-import { registerOperationPlugin, listOperationPlugins, removeOperationPlugin } from '../operation-plugins.js';
+import { localBundle, bindLocalPlugin, runLocalPlugin, type LocalBindingConfig, type LocalRunInput } from '../local-plugin-run.js';
+import { registerLocalPlugin, listLocalPlugins, removeLocalPlugin } from '../local-plugins.js';
 import { OP_USAGE, parseOpListArgs, parseOpRunArgs, type OpDeps } from './op.js';
 import { CLI_LEAVES } from '../command-spec.js';
 import { parseLeafOrUsage } from '../args.js';
@@ -39,16 +39,16 @@ export async function localOp(argv:string[],deps:Partial<OpDeps>&Pick<OpDeps,'st
     try{return JSON.parse(text);}catch{throw new CliError('USAGE',`${commandToken('--'+flag)} must contain JSON.`);}
   };
   let result:unknown;
-  if(sub==='register')result=await registerOperationPlugin(path.resolve(cwd,subject),values.accept as string|undefined,home);
-  else if(sub==='registered'||sub==='list')result=await listOperationPlugins(home);
-  else if(sub==='unregister')result=await removeOperationPlugin(subject,home);
-  else if(sub==='bind')result=await bindLocalOperation(subject,bundle,await jsonFile('resources-file') as LocalBindingConfig,values.accept as string|undefined,home);
+  if(sub==='register')result=await registerLocalPlugin(path.resolve(cwd,subject),values.accept as string|undefined,home);
+  else if(sub==='registered'||sub==='list')result=await listLocalPlugins(home);
+  else if(sub==='unregister')result=await removeLocalPlugin(subject,home);
+  else if(sub==='bind')result=await bindLocalPlugin(subject,bundle,await jsonFile('resources-file') as LocalBindingConfig,values.accept as string|undefined,home);
   else {
     if(typeof values.binding!=='string')throw new CliError('USAGE','--binding is required.');
     const output=typeof values['export-output']==='string'?values['export-output']:undefined;
     const exportOutput=output===undefined?undefined:{role:output.slice(0,output.indexOf('=')),path:path.resolve(cwd,output.slice(output.indexOf('=')+1))};
     const controller=new AbortController();const abort=()=>controller.abort();process.once('SIGINT',abort);process.once('SIGTERM',abort);
-    try{result=await runLocalOperation(subject,bundle,values.binding,await jsonFile('input-file') as LocalRunInput,{home,signal:controller.signal,...(exportOutput?{exportOutput}:{}),...(typeof values['export-html']==='string'?{exportHtml:path.resolve(cwd,values['export-html'])}:{})});}
+    try{result=await runLocalPlugin(subject,bundle,values.binding,await jsonFile('input-file') as LocalRunInput,{home,signal:controller.signal,...(exportOutput?{exportOutput}:{}),...(typeof values['export-html']==='string'?{exportHtml:path.resolve(cwd,values['export-html'])}:{})});}
     finally{process.removeListener('SIGINT',abort);process.removeListener('SIGTERM',abort);}
   }
   if(typeof result==='object'&&result!==null){

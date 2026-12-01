@@ -1,3 +1,5 @@
+// Binds a registered local plugin's operation to this machine's resources and tools (`op bind --local`),
+// then runs the plugin's code in a supervised child process (`op run --local`). Not the operations layer.
 import { spawn } from 'node:child_process';
 import type { Dirent, Stats } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -11,15 +13,15 @@ import { commandToken } from './command-text.js';
 import { CliError } from './errors.js';
 import { assertPathOutsidePrivateState, assertBundleOutsidePrivateState } from './private-state-bundle-boundary.js';
 import { ensureUserStateRoot, canonicalUserStateDir, readUserStateFile, writeUserStateFileAtomic0600, type UserStateInput } from './user-state.js';
-import { selectLocalOperation } from './operation-plugins.js';
-import { boundedLocalFileBytes } from './local-operation-file.js';
-import { localOperationChild } from './local-operation-child.js';
+import { selectLocalPlugin } from './local-plugins.js';
+import { boundedLocalFileBytes } from './bounded-local-file.js';
+import { localPluginRunChild } from './local-plugin-run-child.js';
 
-export const LOCAL_OPERATION_PROFILES = Object.freeze({
+export const LOCAL_PLUGIN_RUN_PROFILES = Object.freeze({
   'synthetic-v1': { inputBytes: 16*1024*1024, outputBytes: 32*1024*1024, files: 32, deadlineMs: 30000, graceMs: 300, logBytes: 65536 },
   'comparison-v1': { inputBytes: 128*1024*1024, outputBytes: 128*1024*1024, files: 64, deadlineMs: 120000, graceMs: 1000, logBytes: 65536 },
 });
-type ProfileName = keyof typeof LOCAL_OPERATION_PROFILES;
+type ProfileName = keyof typeof LOCAL_PLUGIN_RUN_PROFILES;
 type Resource = {path:string;logicalRef:string};
 type VersionFlag = '--version' | '-version' | '-v';
 type VersionChannel = 'stdout' | 'stderr';
@@ -98,12 +100,12 @@ async function probeToolVersion(file:string,versionFlag:VersionFlag,versionChann
   });
 }
 
-export async function bindLocalOperation(operation:string,bundle:string,config:LocalBindingConfig,accept?:string,home:UserStateInput=homedir()):Promise<unknown>{
+export async function bindLocalPlugin(operation:string,bundle:string,config:LocalBindingConfig,accept?:string,home:UserStateInput=homedir()):Promise<unknown>{
   if(await localBundle(bundle,process.cwd(),home)!==bundle)throw refuse('canonical_bundle_required');
-  const selection=await selectLocalOperation(operation,home);
+  const selection=await selectLocalPlugin(operation,home);
   if(!selection)throw refuse("unknown_local_operation");
-  if(!record(config)||!record(config.resources)||!record(config.tools)||!Object.hasOwn(LOCAL_OPERATION_PROFILES,config.profile))throw refuse('binding_config');
-  const profile=LOCAL_OPERATION_PROFILES[config.profile];
+  if(!record(config)||!record(config.resources)||!record(config.tools)||!Object.hasOwn(LOCAL_PLUGIN_RUN_PROFILES,config.profile))throw refuse('binding_config');
+  const profile=LOCAL_PLUGIN_RUN_PROFILES[config.profile];
   if(Object.keys(config.resources).length===0||Object.keys(config.resources).length>profile.files||Object.keys(config.tools).length>8)throw refuse('binding_count');
   // Validate every selection before any availability probe can execute a binary.
   const selectedTools=toolSelections(config.tools,home);
@@ -200,16 +202,16 @@ async function stopGroup(pid:number,grace:number):Promise<boolean>{
   return false;
 }
 
-export async function runLocalOperation(operation:string,bundle:string,bindingId:string,input:LocalRunInput,options:LocalRunOptions={}):Promise<any>{
+export async function runLocalPlugin(operation:string,bundle:string,bindingId:string,input:LocalRunInput,options:LocalRunOptions={}):Promise<any>{
   const home=options.home??homedir();
   if(options.exportOutput!==undefined&&(!record(options.exportOutput)||typeof options.exportOutput.role!=='string'||!key.test(options.exportOutput.role)||typeof options.exportOutput.path!=='string'||!options.exportOutput.path||options.exportOutput.path.includes('\0')))throw refuse('export_output_argument');
   if(!/^[0-9a-f-]{36}$/.test(bindingId))throw refuse('binding_id');
   const binding=JSON.parse(await readUserStateFile(home,path.join(canonicalUserStateDir(home),'local-operation-bindings',`${bindingId}.json`),65536)) as Binding;
   if(await localBundle(bundle,process.cwd(),home)!==bundle)throw refuse('canonical_bundle_required');
-  const selection=await selectLocalOperation(operation,home);
+  const selection=await selectLocalPlugin(operation,home);
   if(!selection)throw refuse("unknown_local_operation");
   if(binding.v!==1||binding.bundle!==bundle||binding.operation!==operation||binding.pluginDigest!==selection.digest||binding.generation!==selection.generation||canonicalJson(binding.capability)!==canonicalJson(selection.capability))throw refuse('binding_changed_rebind_required');
-  if(!Object.hasOwn(LOCAL_OPERATION_PROFILES,binding.profile))throw refuse('profile');const profile=LOCAL_OPERATION_PROFILES[binding.profile];
+  if(!Object.hasOwn(LOCAL_PLUGIN_RUN_PROFILES,binding.profile))throw refuse('profile');const profile=LOCAL_PLUGIN_RUN_PROFILES[binding.profile];
   if(!record(input)||!record(input.expectedInputs)||!record(input.settings)||Buffer.byteLength(canonicalJson(input))>65536||canonicalJson(Object.keys(input.expectedInputs).sort())!==canonicalJson(Object.keys(binding.resources).sort()))throw refuse('expected_inputs_required');
   await ordinaryDirectory(binding.outputRoot,home,bundle);
   const outputRootStatus=await lstat(binding.outputRoot);if(outputRootStatus.dev!==binding.outputRootIdentity.dev||outputRootStatus.ino!==binding.outputRootIdentity.ino)throw refuse("output_root_changed_rebind_required");
@@ -229,7 +231,7 @@ export async function runLocalOperation(operation:string,bundle:string,bindingId
   const manifest:any={version:1,invocationId:id,operation,implementationId:selection.capability.implementationId,plugin:{digest:selection.digest,generation:selection.generation,assets:selection.assets},inputs,settingsDigest:hash(canonicalJson(input.settings)),tools:toolEvidence(binding.tools),profile:binding.profile,platform:{os:process.platform,arch:process.arch,node:process.version},startedAt:new Date().toISOString(),status:'interrupted_unconfirmed',reason:'parent_outcome_unknown',outputs:[],publication:'not_attempted'};
   const manifestPath=path.join(workspace,'manifest.json');await writeFile(manifestPath,JSON.stringify(manifest,null,2),{mode:0o600,flag:'wx'});
   const maximumOutputBytes=Math.min(selection.capability.maximumOutputBytes??DEFAULT_MAXIMUM_OUTPUT_BYTES,DEFAULT_MAXIMUM_OUTPUT_BYTES);
-  const child=spawn(process.execPath,['--input-type=module','--eval',`(${localOperationChild.toString()})(${boundedLocalFileBytes.toString()})`],{detached:true,env:{PATH:'/usr/bin:/bin'},cwd:workspace,stdio:['ignore','pipe','pipe','ipc']});
+  const child=spawn(process.execPath,['--input-type=module','--eval',`(${localPluginRunChild.toString()})(${boundedLocalFileBytes.toString()})`],{detached:true,env:{PATH:'/usr/bin:/bin'},cwd:workspace,stdio:['ignore','pipe','pipe','ipc']});
   let reason:string|undefined,result:any,closed=false,logBytes=0;const chunks:Buffer[]=[];
   const terminate=(why:string)=>{if(reason!==undefined)return;reason=why;if(child.connected)child.send({type:'abort'},()=>{});};
   const capture=(chunk:Buffer)=>{logBytes+=chunk.length;if(logBytes>profile.logBytes){terminate('log_limit');return;}chunks.push(chunk);};child.stdout!.on('data',capture);child.stderr!.on('data',capture);

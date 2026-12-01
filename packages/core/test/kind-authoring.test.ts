@@ -66,6 +66,23 @@ test("plan token remains exact sha256 of the inspected bytes and forecast", asyn
   await assert.rejects(() => prepareKindDraft(bundle, "Unknown"), refusal("no-instances"));
 });
 
+test("default draft and decline prose is Core's, names no door, and carries the decline reason", async () => {
+  const { bundle, backend } = await fixture();
+  const plan = await prepareKindDraft(bundle, "Research");
+  assert.equal(plan.candidateDoc.body, "Drafted from 1 existing 'Research' instance. It ratifies the shape those instances already share; evolve it by adding fields to this Kind.\n");
+  assert.equal(plan.candidateDoc.frontmatter.description, "Drafted from 1 existing instance.");
+  const declined = await dismissKind(bundle, "Memo", { reason: "  memos stay freeform  " });
+  const doc = (await backend.read(declined.id)).doc;
+  assert.equal(doc.frontmatter.description, "Declined: 'Memo' is deliberately unconstrained.");
+  assert.match(doc.body, /^The human declined a Kind for 'Memo': memos stay freeform\. /);
+  assert.match(doc.body, /Reopen by drafting a Kind for 'Memo'\./);
+  const task = await dismissKind(bundle, "Task");
+  const taskBody = (await backend.read(task.id)).doc.body;
+  assert.match(taskBody, /^The human declined a Kind for 'Task'\. /);
+  assert.match(taskBody, /The builtin recipe 'work-tracking' defines a full 'Task' schema; drafting a Kind/);
+  for (const text of [plan.candidateDoc.body, doc.body, taskBody]) assert.doesNotMatch(text, /superbee|kind draft|kind dismiss|kind field/);
+});
+
 test("dismiss is declaration-free/idempotent, redraft retains target and reports replaced prose links", async () => {
   const { bundle, backend } = await fixture();
   const first = await dismissKind(bundle, "Research", { body: () => "Declined [why](notes/a.md).\n" });
@@ -91,7 +108,7 @@ test("redraft over hand-authored prose keeps the title and names every prose ove
   assert.equal(plan.candidateDoc.frontmatter.title, "Research findings");
   assert.equal(plan.candidateKind.title, "Research findings");
   assert.deepEqual(plan.replacesProse, [
-    { field: "description", current: "One finding per note.", proposed: "Drafted from 1 existing instances." },
+    { field: "description", current: "One finding per note.", proposed: "Drafted from 1 existing instance." },
     { field: "body", current: "Cite the source.\n", proposed: "Inferred.\n" },
   ]);
   // Editing the prose the reviewer saw invalidates the token even though the candidate is unchanged.

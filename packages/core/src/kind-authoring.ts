@@ -186,7 +186,7 @@ export function inferKindCandidate(
   type: string,
   instances: readonly OkfDocument[],
   stats: DraftInstanceStats = collectInstanceStats(instances),
-  description = `Drafted from ${stats.count} existing instances.`,
+  description = draftedKindDescription(stats.count),
 ): KindConvention {
   const count = stats.count;
   const required: string[] = [];
@@ -324,6 +324,38 @@ export class KindAuthoringError extends Error {
     this.reason = reason; this.type = type; this.details = details;
   }
 }
+const plural = (count: number) => (count === 1 ? "" : "s");
+/**
+ * The default prose a drafted or declined Kind stores. It describes the action and never names a
+ * door's command, so every door that leaves the text to Core stores the same bytes (and gets the
+ * same plan token). A door prints its own command beside the receipt, not into the record.
+ */
+function draftedKindDescription(count: number): string {
+  return `Drafted from ${count} existing instance${plural(count)}.`;
+}
+function draftedKindBody(type: string, count: number): string {
+  return `Drafted from ${count} existing '${type}' instance${plural(count)}. It ratifies the ` +
+    "shape those instances already share; evolve it by adding fields to this Kind.\n";
+}
+function declinedKindBody(type: string, catalog: CatalogConvention | undefined, reason?: string): string {
+  const lines = [
+    `The human declined a Kind for '${type}'${reason ? `: ${reason}` : ""}. This declaration-free`,
+    "convention records that decision so no future session re-proposes it.",
+    "",
+    // The priced reopen route is drafting a Kind: it forecasts instance conformance before any
+    // write, which recipe evolution's additive plan does not.
+    `Reopen by drafting a Kind for '${type}'. A draft is read-only until applied; it prices adding`,
+    "a real schema against the existing instances before anything is written.",
+  ];
+  if (catalog) {
+    lines.push(
+      "",
+      `The builtin recipe '${catalog.recipeId}' defines a full '${type}' schema; drafting a Kind`,
+      "adopts it with an instance-conformance forecast.",
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}
 export interface KindAuthoringText {
   /** Optional explanatory prose; supplied by the presentation and bound into the plan token. */
   inferredBody?: (type: string, count: number) => string;
@@ -453,7 +485,7 @@ export async function prepareKindDraft(bundle: Bundle, type: string, text: KindA
     candidateDoc = { id: catalog.doc.id, frontmatter, body: catalog.doc.body };
   } else {
     candidateKind = inferKindCandidate(type, instances, stats, text.inferredDescription?.(type, stats.count));
-    candidateDoc = candidateDocFor(candidateKind, text.inferredBody?.(type, stats.count) ?? `Drafted from ${stats.count} existing '${type}' instances.\n`);
+    candidateDoc = candidateDocFor(candidateKind, text.inferredBody?.(type, stats.count) ?? draftedKindBody(type, stats.count));
   }
   // A redraft upgrades the EXISTING governing record in place, wherever it lives — a
   // hand-authored governs-only convention at a non-canonical id keeps its id (never two
@@ -579,6 +611,8 @@ export interface KindDismissalOptions extends KindAuthoringWriteOptions {
   /** Presentation-owned explanatory prose; cannot supply declarations or alter the governed type. */
   body?: (type: string, catalog: CatalogConvention | undefined) => string;
   description?: string;
+  /** The human's reason for declining, written into the default body. Ignored when `body` is given. */
+  reason?: string;
 }
 export async function prepareKindDismissal(bundle: Bundle, type: string, options: KindDismissalOptions = {}): Promise<PreparedKindDismissal> {
   type = normalizeKindAuthoringType(type);
@@ -596,7 +630,7 @@ export async function prepareKindDismissal(bundle: Bundle, type: string, options
       buildCandidate: () => ({
         frontmatter: { type: CONVENTION_TYPE, title: type, governs: type,
           description: options.description ?? `Declined: '${type}' is deliberately unconstrained.` },
-        body: options.body?.(type, catalog) ?? `A Kind for '${type}' was deliberately declined.\n`,
+        body: options.body?.(type, catalog) ?? declinedKindBody(type, catalog, options.reason?.trim() || undefined),
       }),
     },
   };
