@@ -9,7 +9,7 @@ import {
   BUNDLE_NAME_DOC_ID,
   DEPENDENCIES_DOC_ID,
   DEPENDENCIES_DOC_TYPE,
-  DependencyDeclarationError,
+  DependencyDeclarationRefusedError,
   declaredBundleId,
   loadKinds,
   parseDependencies,
@@ -192,7 +192,7 @@ function declaring<T>(rule: () => T, aliasExistsHelp?: string): T {
   try {
     return rule();
   } catch (err) {
-    if (err instanceof DependencyDeclarationError) throw dependencyRefusal(err.refusal, aliasExistsHelp);
+    if (err instanceof DependencyDeclarationRefusedError) throw dependencyRefusal(err.refusal, aliasExistsHelp);
     throw err;
   }
 }

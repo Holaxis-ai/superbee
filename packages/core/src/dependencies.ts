@@ -328,12 +328,12 @@ export type DependencyDeclarationRefusal =
   | { reason: "problem_introduced"; alias: string; problemAlias: string; code: DependencyProblemCode; detail: string };
 
 /** A `docs/dependencies` write the engine refuses. `refusal` carries the reason and its facts. */
-export class DependencyDeclarationError extends InvalidInputError {
+export class DependencyDeclarationRefusedError extends InvalidInputError {
   readonly reason: DependencyDeclarationRefusal["reason"];
   readonly refusal: DependencyDeclarationRefusal;
   constructor(refusal: DependencyDeclarationRefusal) {
     super(dependencyRefusalMessage(refusal));
-    this.name = "DependencyDeclarationError";
+    this.name = "DependencyDeclarationRefusedError";
     this.reason = refusal.reason;
     this.refusal = refusal;
   }
@@ -366,11 +366,11 @@ function declaredDependencyMap(existing: OkfDocument | undefined): Record<string
   if (!existing) return {};
   const type = existing.frontmatter.type;
   if (typeof type !== "string" || type.trim() !== DEPENDENCIES_DOC_TYPE) {
-    throw new DependencyDeclarationError({ reason: "document_type", type });
+    throw new DependencyDeclarationRefusedError({ reason: "document_type", type });
   }
   const declared = existing.frontmatter.dependencies;
   if (declared === undefined || declared === null) return {};
-  if (!isRecord(declared)) throw new DependencyDeclarationError({ reason: "document_shape" });
+  if (!isRecord(declared)) throw new DependencyDeclarationRefusedError({ reason: "document_shape" });
   return declared;
 }
 
@@ -381,7 +381,7 @@ function declaredDependencyMap(existing: OkfDocument | undefined): Record<string
 export function assertDependencyEntry(alias: string, given: Record<string, unknown>): void {
   const alone = parseDependencies(declarationDoc({ type: DEPENDENCIES_DOC_TYPE, dependencies: { [alias]: given } }));
   const defect = alone.problems.find((p) => DROPPING.has(p.code));
-  if (defect) throw new DependencyDeclarationError({ reason: "entry_invalid", alias, code: defect.code, detail: defect.detail });
+  if (defect) throw new DependencyDeclarationRefusedError({ reason: "entry_invalid", alias, code: defect.code, detail: defect.detail });
 }
 
 export interface DependencyDeclarationResult {
@@ -419,7 +419,7 @@ export function addDependencyDeclaration(
     return { frontmatter: existing!.frontmatter, body: existing!.body, outcome: "unchanged", warnings: [] };
   }
   if (previous !== undefined && !options.replace) {
-    throw new DependencyDeclarationError({ reason: "alias_exists", alias, current: previous });
+    throw new DependencyDeclarationRefusedError({ reason: "alias_exists", alias, current: previous });
   }
   const frontmatter: Frontmatter = existing
     ? { ...existing.frontmatter, dependencies: { ...map, [alias]: entry } }
@@ -432,7 +432,7 @@ export function addDependencyDeclaration(
   );
   const refusal = introduced.find((p) => DROPPING.has(p.code));
   if (refusal) {
-    throw new DependencyDeclarationError({
+    throw new DependencyDeclarationRefusedError({
       reason: "problem_introduced",
       alias,
       problemAlias: refusal.alias ?? alias,

@@ -25,6 +25,8 @@
  * `connectors` is the declaration parser and mapping contract a hosted runner shares;
  * `source-engine` is the observation loop and guarded transport every runner shares, and
  * `source-harness` the fixture harness and transport conformance suite they prove it with.
+ * `link-add` and `document-replace-rules` are the write rules an operation imports by subpath,
+ * which must stay free of filesystem code like `dependencies`.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -50,6 +52,8 @@ const BROWSER_SUBPATHS: Array<{ module: string; symbol: string }> = [
   { module: "links.js", symbol: "resolveConceptId" },
   { module: "qualified-links.js", symbol: "parseQualifiedHref" },
   { module: "dependencies.js", symbol: "parseDependencies" },
+  { module: "link-add.js", symbol: "planLocalLinkAdd" },
+  { module: "document-replace-rules.js", symbol: "assertWholeDocumentReplace" },
   { module: "cross-bundle.js", symbol: "createLocalResolver" },
   { module: "meaningful-change-time.js", symbol: "meaningfulChangeTimeValue" },
   { module: "page.js", symbol: "parseRegistration" },

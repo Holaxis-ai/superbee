@@ -10,7 +10,7 @@ import {
   BundleIdRefusedError,
   DEPENDENCIES_DOC_ID,
   DEPENDENCIES_DOC_TYPE,
-  DependencyDeclarationError,
+  DependencyDeclarationRefusedError,
   addDependencyDeclaration,
   assertDependencyEntry,
   bundleIdDeclaration,
@@ -87,13 +87,13 @@ test("bundle id: created, kept fields, and the two refusals", () => {
 });
 
 test("deps: entry defects, document defects, alias conflicts and introduced problems", () => {
-  assert.deepEqual(refused(() => assertDependencyEntry("Bad", { bundle_id: "x" }), DependencyDeclarationError).refusal,
+  assert.deepEqual(refused(() => assertDependencyEntry("Bad", { bundle_id: "x" }), DependencyDeclarationRefusedError).refusal,
     { reason: "entry_invalid", alias: "Bad", code: "DEP_ALIAS", detail: "alias must match ^[a-z][a-z0-9-]{0,62}$" });
   assertDependencyEntry("beers", { bundle_id: "hm-beer" });
 
-  assert.deepEqual(refused(() => addDependencyDeclaration(doc(DEPENDENCIES_DOC_ID, { type: "Note" }), "a", { bundle_id: "x" }), DependencyDeclarationError).refusal,
+  assert.deepEqual(refused(() => addDependencyDeclaration(doc(DEPENDENCIES_DOC_ID, { type: "Note" }), "a", { bundle_id: "x" }), DependencyDeclarationRefusedError).refusal,
     { reason: "document_type", type: "Note" });
-  assert.equal(refused(() => addDependencyDeclaration(doc(DEPENDENCIES_DOC_ID, { type: DEPENDENCIES_DOC_TYPE, dependencies: [] }), "a", { bundle_id: "x" }), DependencyDeclarationError).reason,
+  assert.equal(refused(() => addDependencyDeclaration(doc(DEPENDENCIES_DOC_ID, { type: DEPENDENCIES_DOC_TYPE, dependencies: [] }), "a", { bundle_id: "x" }), DependencyDeclarationRefusedError).reason,
     "document_shape");
 
   const created = addDependencyDeclaration(undefined, "beers", { bundle_id: "hm-beer" });
@@ -102,19 +102,19 @@ test("deps: entry defects, document defects, alias conflicts and introduced prob
 
   const stored = doc(DEPENDENCIES_DOC_ID, { type: DEPENDENCIES_DOC_TYPE, dependencies: { beers: { bundle_id: "hm-beer", note: "kept" } } }, "body");
   assert.equal(addDependencyDeclaration(stored, "beers", { bundle_id: "hm-beer" }).outcome, "unchanged");
-  assert.deepEqual(refused(() => addDependencyDeclaration(stored, "beers", { bundle_id: "hm-wine" }), DependencyDeclarationError).refusal,
+  assert.deepEqual(refused(() => addDependencyDeclaration(stored, "beers", { bundle_id: "hm-wine" }), DependencyDeclarationRefusedError).refusal,
     { reason: "alias_exists", alias: "beers", current: { bundle_id: "hm-beer", note: "kept" } });
   const replaced = addDependencyDeclaration(stored, "beers", { bundle_id: "hm-wine" }, { replace: true });
   assert.equal(replaced.outcome, "replaced");
   assert.deepEqual(replaced.frontmatter.dependencies, { beers: { bundle_id: "hm-wine", note: "kept" } });
   assert.deepEqual(replaced.warnings, []);
 
-  assert.deepEqual(refused(() => addDependencyDeclaration(stored, "wine", { bundle_id: "hm-beer" }), DependencyDeclarationError).refusal,
+  assert.deepEqual(refused(() => addDependencyDeclaration(stored, "wine", { bundle_id: "hm-beer" }), DependencyDeclarationRefusedError).refusal,
     { reason: "problem_introduced", alias: "wine", problemAlias: "wine", code: "DEP_DUPLICATE_BUNDLE", detail: "bundle_id 'hm-beer' is already declared as 'beers'" });
-  assert.equal(refused(() => addDependencyDeclaration(undefined, "me", { bundle_id: "self" }, { selfBundleId: "self" }), DependencyDeclarationError).refusal.reason,
+  assert.equal(refused(() => addDependencyDeclaration(undefined, "me", { bundle_id: "self" }, { selfBundleId: "self" }), DependencyDeclarationRefusedError).refusal.reason,
     "problem_introduced");
 
   assert.deepEqual(removeDependencyDeclaration(stored, "beers"), { frontmatter: { type: DEPENDENCIES_DOC_TYPE, dependencies: {} }, body: "body", removed: true });
   assert.equal(removeDependencyDeclaration(stored, "wine").removed, false);
-  assert.throws(() => removeDependencyDeclaration(doc(DEPENDENCIES_DOC_ID, { type: "Note" }), "a"), DependencyDeclarationError);
+  assert.throws(() => removeDependencyDeclaration(doc(DEPENDENCIES_DOC_ID, { type: "Note" }), "a"), DependencyDeclarationRefusedError);
 });
