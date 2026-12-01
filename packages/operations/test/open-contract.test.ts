@@ -133,7 +133,7 @@ test("a contract refuses an input with an object-level check: such rules live in
         input: refined,
         data: z.object({}).strict(),
         refusals: [...RUN],
-            maximumInputBytes: 10,
+        maximumInputBytes: 10,
         maximumOutputBytes: 10,
       }),
     /object-level check/,
