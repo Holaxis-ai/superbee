@@ -21,6 +21,7 @@ import {
   invalidInput,
   notApplied,
   refuseReservedId,
+  reportSaved,
   stillActive,
   watchedStore,
   writeRefusal,
@@ -58,12 +59,13 @@ export const documentsCreate = defineOperation<
   const { store, actor, producer } = ports;
   const { documentId: id, frontmatter, body } = input;
   if (frontmatter === undefined || body === undefined) throw invalidInput("(input)", "Send frontmatter and body.");
-  checkFrontmatter(frontmatter);
+  checkFrontmatter(frontmatter, ports);
   refuseReservedId(id);
   if (nonCanonicalDocumentId(id) !== null) throw notApplied("document_id_not_canonical");
 
   const { backend, started } = watchedStore(store, context);
   let registry: KindRegistry | undefined;
+  let edition: string | undefined;
   try {
     stillActive(context);
     if (await collisions(store, id)) throw notApplied("document_id_collision");
@@ -80,8 +82,13 @@ export const documentsCreate = defineOperation<
       ...(producer === undefined ? {} : { producer }),
       now: writeClock(ports, context),
       buildCandidate: () => ({ frontmatter: structuredClone(frontmatter) as OkfDocument["frontmatter"], body }),
-      assertCandidate: () => stillActive(context),
+      assertCandidate: (_existing, _candidate, { okfVersion }) => {
+        edition = okfVersion;
+        stillActive(context);
+      },
     });
+    // Core asked `assertCandidate` before it saved, so the edition is known.
+    await reportSaved(ports, { ...result, edition: edition as string });
     const data: CreateData = { documentId: id, version: result.version, changed: result.changed, ...writeReport(result) };
     return fittedReceipt(documentsCreateContract, data);
   } catch (error) {

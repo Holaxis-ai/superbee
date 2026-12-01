@@ -272,7 +272,8 @@ export const localOperations: readonly LocalOperation[] = Object.freeze([
   local(documentsRead, (all) => all),
   local(documentsReplace, (all) => all),
   local(documentsSearch, (all) => all),
-  local(documentsUpdate, (all) => all),
+  // A local replace may remove links; a local update keeps them, as it always has.
+  local(documentsUpdate, ({ allowLinkRemoval: _allowLinkRemoval, ...all }) => all),
   local(recipesApplyEvolution, (all) => all),
   local(recipesPreviewEvolution, (all) => all),
 ]);

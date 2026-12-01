@@ -9,6 +9,7 @@ import {
   documentsReplace,
   documentsReplaceContract,
   jsonSchema,
+  refuseTypeChange,
   refusal,
   runOperation,
   writeDataShape,
@@ -89,12 +90,23 @@ test("a replace saves the whole authored document, keeps the managed fields, and
   assert.equal(answerSchema(documentsReplace).safeParse(answer).success, true);
 });
 
-test("a replace never creates and never changes type", async () => {
+test("a replace never creates", async () => {
   const { store, version } = await bundle();
   assert.deepEqual(await run(store, replace(version, { documentId: "notes/none" })), refused("document_not_found"));
-  assert.deepEqual(await run(store, replace(version, { frontmatter: { type: "Task", title: "x" } })), refused("invalid_input"));
   assert.deepEqual(await store.list("notes/"), ["notes/one"]);
   assert.equal((await store.read("notes/one")).version, version);
+});
+
+test("a replace may change the type; a door that keeps types puts refuseTypeChange in checkCandidate", async () => {
+  const { store, version } = await bundle();
+  const retype = replace(version, { frontmatter: { type: "Task", title: "x" } });
+  assert.deepEqual(
+    await runOperation(documentsReplace, retype, { store, checkCandidate: refuseTypeChange }, context()),
+    refused("invalid_input"),
+  );
+  assert.equal((await store.read("notes/one")).version, version);
+  assert.equal((await run(store, retype)).ok, true);
+  assert.equal((await store.read("notes/one")).doc.frontmatter.type, "Task");
 });
 
 test("a stale version is version_conflict with the current one", async () => {

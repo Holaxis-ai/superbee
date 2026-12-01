@@ -4,10 +4,11 @@
  *
  * The change is frontmatter fields to set or remove, one passage of the body or a whole new body,
  * or one field action (tags and sources) that Core applies to the stored document. Core validates
- * the result strictly against its Kind, keeps the managed frontmatter and saves with a
- * compare-and-swap on `expectedVersion`, so a document changed since the read answers
- * `version_conflict`. A body that is a truncated preview of the stored one, or that drops or
- * relabels a link, is refused: `documents.replace.v1` is the write that may remove links.
+ * the result strictly against its Kind (a new type against the new Kind; a door that keeps types
+ * as stored says so in `checkCandidate`), keeps the managed frontmatter, refreshes OKF 0.1's
+ * `timestamp` and saves with a compare-and-swap on `expectedVersion`, so a document changed since
+ * the read answers `version_conflict`. A body that is a truncated preview of the stored one, or
+ * that drops or relabels a link, is refused unless the door allows it (`BodyChangePorts`).
  *
  * Every refusal says what was saved (`document-writes.ts`).
  */
@@ -20,59 +21,64 @@ import { MANAGED_FIELDS, UNSAFE_KEYS, type InputIssue } from "./document-write-s
 import {
   MANAGED_MESSAGE,
   assertBodyPreserved,
+  bodyPosture,
   bundleEdition,
   checkCandidate,
   checkJsonData,
   fits,
   fittedReceipt,
   invalidInput,
+  managedField,
   notApplied,
+  refreshLegacyClock,
   refuseReservedId,
+  reportSaved,
   stillActive,
   watchedStore,
   writeRefusal,
   writeReport,
   writeClock,
   writeKinds,
+  type BodyChangePorts,
   type CandidateCheckPorts,
   type DocumentWritePorts,
 } from "./document-writes.js";
 import { documentsUpdateContract, fieldActionDetailsSchema, type FieldActionDetails } from "./documents-update-contract.js";
 import { OperationRefusal, defineOperation } from "./operation.js";
 
-/** An update's ports: the document-write ports and the door's candidate check. */
-export interface UpdatePorts extends DocumentWritePorts, CandidateCheckPorts {}
+/** An update's ports: the document-write ports, the door's candidate check and what it allows a
+ * body change. */
+export interface UpdatePorts extends DocumentWritePorts, CandidateCheckPorts, BodyChangePorts {}
 
 type UpdateInput = z.output<typeof documentsUpdateContract.input>;
 type UpdateData = z.output<typeof documentsUpdateContract.data>;
 
-/** An update never changes or removes the type: its message is the whole answer. */
-const immutableType = () =>
+/** An update never removes the type: its message is the whole answer. */
+const typeRemoved = () =>
   new OperationRefusal(
     "invalid_input",
-    "Document type cannot be changed or removed by an update. Omit type from the changes.",
+    "Document type cannot be removed by an update. To change it, send the new type in setFields.",
     { writeState: "not_applied" },
   );
 
-/** The input as data: JSON only, no lists in `setFields`, and no managed field, type, or tags and
- * sources outside `fieldAction`. In this order, so the first problem found is the one answered. */
-function checkData({ setFields, removeFields, fieldAction }: UpdateInput): void {
-  if (removeFields?.includes("type")) throw immutableType();
+/** The input as data: JSON only, no lists in `setFields`, and no managed field (`managedField`), no
+ * removed type, and no tags or sources outside `fieldAction`. In this order, so the first problem
+ * found is the one answered. */
+function checkData({ setFields, removeFields, fieldAction }: UpdateInput, ports: UpdatePorts): void {
+  if (removeFields?.includes("type")) throw typeRemoved();
   if (setFields !== undefined) {
     checkJsonData(setFields, "setFields", {
       listMessage:
         "setFields takes no lists. A link is a Markdown link in the body, not a frontmatter field. Change tags or sources with fieldAction; send other lists with replace_document.",
     });
     for (const key of Object.keys(setFields)) {
-      if (key === "type") throw immutableType();
-      if (MANAGED_FIELDS.has(key)) throw invalidInput(`setFields.${key}`, MANAGED_MESSAGE);
+      if (managedField(key, ports)) throw invalidInput(`setFields.${key}`, MANAGED_MESSAGE);
       if (key === "tags" || key === "sources")
         throw invalidInput(`setFields.${key}`, `Change ${key} with fieldAction (add, remove or replace-all), alone in its call.`);
     }
   }
   if (fieldAction !== undefined) {
     checkJsonData(fieldAction, "fieldAction");
-    if (fieldAction.field === "type") throw immutableType();
     if (MANAGED_FIELDS.has(fieldAction.field) || UNSAFE_KEYS.has(fieldAction.field))
       throw invalidInput("fieldAction.field", MANAGED_MESSAGE);
     if (fieldAction.action === "set" && !Object.hasOwn(fieldAction, "value"))
@@ -180,21 +186,24 @@ export const documentsUpdate = defineOperation<
 >(documentsUpdateContract, async (ports, input, context) => {
   const { store, actor, producer } = ports;
   const { documentId: id, expectedVersion, fieldAction, setFields, removeFields } = input;
-  checkData(input);
+  checkData(input, ports);
   checkChanges(input);
   refuseReservedId(id);
 
   const { backend, started } = watchedStore(store, context);
   let registry: KindRegistry | undefined;
   let edition: string | undefined;
+  let prior: OkfDocument | undefined;
   // Set once Core asks for the change: from then on its input refusals are about the fields.
   let constructing = false;
+  const authored = setFields !== undefined && Object.hasOwn(setFields, "timestamp");
   try {
     stillActive(context);
     edition = await bundleEdition(backend);
     registry = await writeKinds(ports, backend);
     stillActive(context);
     const okf03 = edition === "0.3";
+    const now = writeClock(ports, context);
     const result = await mutateDocument({
       bundle: { root: "/", backend },
       id,
@@ -203,11 +212,11 @@ export const documentsUpdate = defineOperation<
       onAbsent: "fail",
       expectedVersion,
       strict: true,
-      bodyReplace: { replaceLinks: false },
-      preserveLinkText: okf03,
+      ...bodyPosture(ports, edition),
+      ...(authored ? { compareTimestamp: true } : {}),
       ...(actor === undefined ? {} : { actor }),
       ...(producer === undefined ? {} : { producer }),
-      now: writeClock(ports, context),
+      now,
       ...(fieldAction !== undefined
         ? {
             input: () => {
@@ -216,11 +225,13 @@ export const documentsUpdate = defineOperation<
             },
           }
         : {
-            buildCandidate: (existing: OkfDocument | undefined) => {
+            buildCandidate: (existing: OkfDocument | undefined, { okfVersion }) => {
               stillActive(context);
               constructing = true;
               if (!existing) throw new DocumentNotFoundError(id);
-              return patched(existing, input);
+              const candidate = patched(existing, input);
+              // A field action refreshes it in Core.
+              return { ...candidate, frontmatter: refreshLegacyClock(candidate.frontmatter, okfVersion, now, authored) };
             },
           }),
       // Core calls this on the one candidate it could save (with `expectedVersion` there is one
@@ -229,11 +240,13 @@ export const documentsUpdate = defineOperation<
       assertCandidate: async (existing, candidate) => {
         stillActive(context);
         if (!existing) return;
+        prior = existing;
         await checkCandidate(ports, existing, { id, ...candidate }, context);
         // OKF 0.3 keeps each link's text in Core's own guard (`preserveLinkText`).
-        if (!okf03) assertBodyPreserved(existing, candidate.body);
+        if (!okf03) assertBodyPreserved(existing, candidate.body, ports);
       },
     });
+    await reportSaved(ports, { ...result, ...(prior ? { prior } : {}), edition });
     const scope = result.scope && receiptScope(result.scope);
     const data: UpdateData = {
       documentId: id,
