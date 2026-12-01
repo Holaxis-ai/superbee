@@ -112,6 +112,25 @@ function heldWritesRefused(store: StorageBackend): StorageBackend {
   });
 }
 
+/** `bundle` as a write operation sees it: its store with the checkout guard's refusals said as the
+ * operation's own (`heldWritesRefused`). */
+export function guardedForWrites(bundle: Bundle): Bundle {
+  return { ...bundle, backend: heldWritesRefused(backendFor(bundle)) };
+}
+
+/**
+ * What an operation's refusal means to a CLI command that words Core's failures: the failure behind
+ * it (Core's error, or the checkout guard's `CliError`), so the command words it as it did before
+ * it ran the operation. A refusal with nothing behind it is the operation's own rule, said with the
+ * operation's words and the exit its code takes. Anything else is returned as thrown.
+ */
+export function operationFailure(error: unknown): unknown {
+  if (!(error instanceof OperationRefusal)) return error;
+  if (error.cause !== undefined) return error.cause;
+  const issues = error.details?.inputIssues as readonly { readonly message: string }[] | undefined;
+  return new CliError(refusalCode(error.code), error.answerMessage ?? issues?.[0]?.message ?? error.code);
+}
+
 /**
  * Runs one local operation on `bundle` and answers its envelope, as `op run --dir` runs it: the
  * bundle's own files, the disk search index, writes attributed to `actor` (checked against the
@@ -135,10 +154,10 @@ export async function runLocalOperation(
   }
   const actor = operation.contract.writes ? options.actor : undefined;
   if (actor !== undefined) await assertActorAcceptedByBundle(bundle, actor);
-  const ports = localBundlePorts(
-    operation.contract.writes ? { ...bundle, backend: heldWritesRefused(backendFor(bundle)) } : bundle,
-    { ...(actor === undefined ? {} : { actor }), ...(options.search === undefined ? {} : { search: options.search }) },
-  );
+  const ports = localBundlePorts(operation.contract.writes ? guardedForWrites(bundle) : bundle, {
+    ...(actor === undefined ? {} : { actor }),
+    ...(options.search === undefined ? {} : { search: options.search }),
+  });
   try {
     return await operation.answer(input, ports, cliOperationContext(options.signal));
   } finally {
