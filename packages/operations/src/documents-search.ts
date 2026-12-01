@@ -74,8 +74,10 @@ export const documentsSearch = defineOperation(
       // Core's result is the answer as it is, `skipped` included when the source left any out.
       return result as unknown as z.output<typeof documentsSearchContract.data>;
     } catch (error) {
-      if (error instanceof SearchLimitError) throw new OperationRefusal("result_too_large", SEARCH_TOO_LARGE);
-      if (error instanceof SearchInputError) throw new OperationRefusal("invalid_input");
+      // `cause` keeps Core's error for a door in the same process; it never reaches the answer.
+      if (error instanceof SearchLimitError)
+        throw new OperationRefusal("result_too_large", SEARCH_TOO_LARGE, undefined, { cause: error });
+      if (error instanceof SearchInputError) throw new OperationRefusal("invalid_input", undefined, undefined, { cause: error });
       throw error;
     }
   },

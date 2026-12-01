@@ -16,6 +16,19 @@ import { checkActive } from "./run.js";
 /** The most frontmatter one head may carry, in UTF-8 bytes of canonical JSON. */
 export const QUERY_MAX_FRONTMATTER_BYTES = 16 * 1024;
 
+/** The `result_too_large` failure for one head over {@link QUERY_MAX_FRONTMATTER_BYTES}: the first
+ * such head in row order, and the unparsable documents the query had named by then. A door in the
+ * same process may name them; the answer never does. */
+export class QueryHeadTooLargeError extends ResultTooLargeError {
+  constructor(
+    readonly documentId: string,
+    readonly skipped: readonly { readonly id: string; readonly reason: string }[] = [],
+  ) {
+    super();
+    this.name = "QueryHeadTooLargeError";
+  }
+}
+
 export interface QueryPorts {
   readonly store: StorageBackend;
   /** The bundle's declared OKF edition, when the door has already read it (`null`: it declares
@@ -51,6 +64,11 @@ export const documentsQuery = defineOperation(
       },
     );
     checkActive(context);
+    // One malformed document is named, never a failed query for the whole bundle.
+    const named = [...skipped]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(0, QUERY_MAX_SKIPPED)
+      .map(([id, reason]) => ({ id, reason }));
     for (const head of selected) {
       try {
         assertReadableConceptId(head.id);
@@ -58,13 +76,18 @@ export const documentsQuery = defineOperation(
         // This id came from the store, so a reserved name is the store's failure, not the caller's.
         throw new Error("Stored head has an unreadable document ID", { cause: error });
       }
-      if (canonicalJsonByteLength(head.frontmatter) > QUERY_MAX_FRONTMATTER_BYTES) throw new ResultTooLargeError();
+      let bytes: number;
+      try {
+        bytes = canonicalJsonByteLength(head.frontmatter);
+      } catch (error) {
+        if (error instanceof ResultTooLargeError) throw new QueryHeadTooLargeError(head.id, named);
+        throw error;
+      }
+      if (bytes > QUERY_MAX_FRONTMATTER_BYTES) throw new QueryHeadTooLargeError(head.id, named);
     }
-    // One malformed document is named, never a failed query for the whole bundle.
-    const named = [...skipped].sort(([a], [b]) => a.localeCompare(b)).slice(0, QUERY_MAX_SKIPPED);
     return {
       documents: selected,
-      ...(named.length > 0 ? { skipped: named.map(([id, reason]) => ({ id, reason })) } : {}),
+      ...(named.length > 0 ? { skipped: named } : {}),
     };
   },
 );

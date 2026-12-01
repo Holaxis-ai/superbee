@@ -2,9 +2,11 @@ import { kindTitleCandidates } from "../kind-title-candidates.js";
 import { renderUsage } from "../output.js";
 // `superbee list` / `superbee query` — query concepts over their frontmatter.
 //
-// Thin wrapper over core `queryHeads(bundle, { type?, tags?, prefix?, fields? })` (the filter facets
-// are ANDed; reserved index.md/log.md are always excluded) — HEAD projections (id + frontmatter +
-// version), never bodies: every row here reads only frontmatter. Results default to a UNIFORM, flat row shape
+// Reads through `documents.query.v1` (the filter facets are ANDed; reserved index.md/log.md are
+// always excluded), paged in id order at the operation's own maximum — HEAD projections (id +
+// frontmatter + version), never bodies: every row here reads only frontmatter. The OR sets, the
+// logical progress_status field, --open, the newest-first order and the total count are this
+// command's own, applied over every page. Results default to a UNIFORM, flat row shape
 // ({ id, type, title, timestamp }) so TOON renders them as a compact scannable table; the full
 // frontmatter + body of any row is available via `superbee doc read <id>`.
 //
@@ -39,7 +41,6 @@ import {
   PROGRESS_STATUS_FIELD,
   TRUST_TIER_FIELD,
   trustTier,
-  queryHeads,
   loadKinds,
   isTerminal,
   matchesFilter,
@@ -47,10 +48,14 @@ import {
   readKindField,
   progressStatusCoordinate,
   projectKindForAuthoring,
+  type Bundle,
+  type HeadResult,
   type KindRegistry,
   type QueryFilter,
   isPermissionDeniedSkip,
 } from "@superbee/core";
+import { QUERY_MAX_DOCUMENTS, QUERY_MAX_SKIPPED, QueryHeadTooLargeError, documentsQuery, runParsed } from "@superbee/operations";
+import { cliOperationContext, localBundlePorts } from "../local-operations.js";
 import { openReadBundle } from "../read-bundle.js";
 import { currentExistingGitBoard } from "../runtime-context.js";
 import { parseLeafOrUsage } from "../args.js";
@@ -258,7 +263,8 @@ export async function list(argv: string[], deps: Partial<ListCliDeps> = {}): Pro
   // fail the whole scan — one bad file must not blind the agent to every other doc (AXI §5/§6).
   // Head projections, not full docs: every row below reads only id + frontmatter.
   const skipped: { id: string; reason: string }[] = [];
-  let docs = await queryHeads(bundle, filter, { onSkip: (s) => skipped.push(s) });
+  const queried = await queryEveryHead(bundle, filter, skipped);
+  let docs = queried.heads;
 
   // Registry cache: loaded AT MOST once per invocation, on demand — the OR-field post-filter below
   // never needs it (matchesFilter is registry-free), only --open and the two kind-column forks do.
@@ -453,12 +459,15 @@ export async function list(argv: string[], deps: Partial<ListCliDeps> = {}): Pro
   if (skipped.length > 0) {
     out.skipped = skipped;
     const denied = skipped.filter(isPermissionDeniedSkip).length;
-    if (skipped.length > denied) {
+    const { oversized } = queried;
+    if (skipped.length > denied + oversized) {
       help.push(
-        `${skipped.length - denied} document(s) skipped (unparseable frontmatter) — run \`${readHelp()}\` for the full error, then fix the YAML`,
+        `${skipped.length - denied - oversized} document(s) skipped (unparseable frontmatter) — run \`${readHelp()}\` for the full error, then fix the YAML`,
       );
     }
+    if (oversized > 0) help.push(`${oversized} document(s) skipped (frontmatter too large to list) — read each with \`${readHelp()}\``);
     if (denied > 0) help.push(`${denied} document(s) skipped (could not be read: permission denied); make those files readable by your user`);
+    if (queried.unnamed) help.push("More unparseable documents may have been left out unnamed; fix the named ones and list again");
   }
   // --open on a bundle with zero terminal declarations is a structural no-op (nothing to exclude) —
   // said explicitly so the flag is never silently meaningless.
@@ -496,4 +505,85 @@ export async function list(argv: string[], deps: Partial<ListCliDeps> = {}): Pro
   }
   if (help.length > 0) out.help = help;
   stdout(render(out, resolveMode(values)));
+}
+
+/** The reason a head over the query operation's frontmatter bound is skipped with. */
+const OVERSIZED_HEAD_REASON = "frontmatter too large to list (over 16 KiB as JSON)";
+
+interface QueriedHeads {
+  readonly heads: HeadResult[];
+  /** Heads too large for the operation, skipped and named. */
+  readonly oversized: number;
+  /** True when a page named as many unparsable documents as the operation names, so more may
+   * have been left out unnamed. */
+  readonly unnamed: boolean;
+}
+
+/**
+ * Every head matching `filter`, in id order, through `documents.query.v1` one page of at most its
+ * maximum at a time. Documents the operation leaves out as unparsable are added to `skipped`. A
+ * page that fails on a head too large for the operation, or that names as many unparsable documents
+ * as the operation names, is read again in smaller pages; a too-large head alone on its page is
+ * then skipped and named instead of failing the listing.
+ */
+async function queryEveryHead(
+  bundle: Bundle,
+  filter: QueryFilter,
+  skipped: { id: string; reason: string }[],
+): Promise<QueriedHeads> {
+  const ports = localBundlePorts(bundle);
+  const context = cliOperationContext();
+  const heads: HeadResult[] = [];
+  const named = new Set<string>();
+  const name = (skips: readonly { id: string; reason: string }[] = []) => {
+    for (const skip of skips) {
+      if (named.has(skip.id)) continue;
+      named.add(skip.id);
+      skipped.push({ id: skip.id, reason: skip.reason });
+    }
+  };
+  let oversized = 0;
+  let unnamed = false;
+  let after = "";
+  let limit = QUERY_MAX_DOCUMENTS;
+  try {
+    for (;;) {
+      let page;
+      try {
+        page = await runParsed(documentsQuery, ports, { ...filter, order: "id", after, limit }, context);
+      } catch (error) {
+        if (!(error instanceof QueryHeadTooLargeError)) throw error;
+        if (limit > 1) {
+          // Narrow to the rows before the too-large head; a page of one then holds only that head.
+          limit = Math.ceil(limit / 2);
+          continue;
+        }
+        if (error.skipped.length >= QUERY_MAX_SKIPPED) unnamed = true;
+        name(error.skipped);
+        name([{ id: error.documentId, reason: OVERSIZED_HEAD_REASON }]);
+        oversized++;
+        after = error.documentId;
+        limit = QUERY_MAX_DOCUMENTS;
+        continue;
+      }
+      if ((page.skipped?.length ?? 0) >= QUERY_MAX_SKIPPED) {
+        if (limit > 1) {
+          // The operation names a bounded number; a smaller page names the rest.
+          limit = Math.ceil(limit / 2);
+          continue;
+        }
+        unnamed = true;
+      }
+      name(page.skipped);
+      heads.push(...(page.documents as HeadResult[]));
+      const last = page.documents.at(-1);
+      // A short page is the last one: the operation reads until its limit is met or the ids run out.
+      if (last === undefined || page.documents.length < limit) break;
+      after = last.id;
+      limit = QUERY_MAX_DOCUMENTS;
+    }
+  } finally {
+    ports.close();
+  }
+  return { heads, oversized, unnamed };
 }

@@ -2,7 +2,8 @@ import { renderUsage } from "../../output.js";
 // `doc history <id>` — see `../doc.ts`'s header comment for the CAS-token / attribution rationale.
 import { homedir } from "node:os";
 import { parseArgs } from "node:util";
-import { docVersions, parseMarkdown, type VersionInfo } from "@superbee/core";
+import { parseMarkdown, type Bundle } from "@superbee/core";
+import { documentsHistory, runParsed, HISTORY_MAX_VERSIONS } from "@superbee/operations";
 import { openBundle } from "../../bundle.js";
 import { CliError } from "../../errors.js";
 import { parseLeafOrUsage } from "../../args.js";
@@ -17,6 +18,7 @@ import type { CheckoutBinding } from "../../hosted/binding.js";
 import { openCheckoutConnection, type CheckoutConnection } from "../../hosted/checkout-connection.js";
 import { HISTORY_PAGE_LIMIT, readHistoryListing, type HostedHistoryVersion, type HostedOperationRefusal } from "@superbee/core/hosted-transport";
 import { attachBodyPreview } from "../../body-replace-guards.js";
+import { cliOperationContext, localBundlePorts } from "../../local-operations.js";
 
 /**
  * AXI unbounded-output guard (same class as `list`/`status`/`blobs`'s row cap): a history-keeping
@@ -111,14 +113,15 @@ export async function docHistory(argv: string[], deps: Partial<DocCliDeps>): Pro
     return;
   }
 
-  let versions: VersionInfo[];
+  let listing: LocalHistory;
   try {
-    versions = await docVersions(bundle, id);
+    listing = await localHistory(bundle, id, limit);
   } catch (err) {
     throw readErrorToCliError(err, id);
   }
+  const { versions, total } = listing;
 
-  if (versions.length === 0) {
+  if (total === 0) {
     // Definitive empty state (AXI §5): no history means the concept has never been written here — NOT
     // an error (exit 0), so an agent gets a clear "nothing to CAS against" rather than re-querying.
     stdout(
@@ -135,24 +138,66 @@ export async function docHistory(argv: string[], deps: Partial<DocCliDeps>): Pro
     return;
   }
 
-  // A local bundle keeps no history: the filesystem backend returns the one current revision, so
-  // `--limit` never cuts anything here. The newest token is offered inline as a ready-to-paste
-  // `--expected-version` for an optimistic update.
+  // A plain folder keeps no history: the filesystem backend returns the one current revision, so
+  // `--limit` cuts only a store that keeps more. The newest token is offered inline as a
+  // ready-to-paste `--expected-version` for an optimistic update.
   const out: Record<string, unknown> = {
     id,
-    count: versions.length,
+    count: total,
     versions: versions.map((v) =>
       v.agent === undefined
         ? { version: v.version, actor: v.actor, timestamp: v.timestamp }
         : { version: v.version, actor: v.actor, timestamp: v.timestamp, agent: v.agent },
     ),
-    help: [
-      "Local bundle: current version only; no prior versions are retained.",
-      `${cliInvocation()} doc update ${commandToken(id)} --expected-version ${commandToken(versions[0]!.version)}`,
-    ],
   };
+  if (versions.length < total) out.shown = versions.length;
+  out.help = [
+    ...(versions.length < total ? [truncationHelp(id, versions.length, total)] : []),
+    ...(total === 1 ? ["Local bundle: current version only; no prior versions are retained."] : []),
+    `${cliInvocation()} doc update ${commandToken(id)} --expected-version ${commandToken(versions[0]!.version)}`,
+  ];
 
   stdout(render(out, mode));
+}
+
+interface LocalHistory {
+  readonly versions: readonly { version: string; actor: string; timestamp: string; agent?: string }[];
+  readonly total: number;
+}
+
+/**
+ * The newest `limit` versions (0 = every one) of `id` in a local bundle, through
+ * `documents.history.v1` a page of at most its own maximum at a time. A document with no lineage is
+ * an empty history, as this command has always answered it; every other failure is Core's own.
+ */
+async function localHistory(bundle: Bundle, id: string, limit: number): Promise<LocalHistory> {
+  const ports = localBundlePorts(bundle);
+  const context = cliOperationContext();
+  const versions: LocalHistory["versions"][number][] = [];
+  let total = 0;
+  let before: number | undefined;
+  try {
+    for (;;) {
+      const remaining = limit === 0 ? HISTORY_MAX_VERSIONS : limit - versions.length;
+      const page = await runParsed(
+        documentsHistory,
+        ports,
+        { documentId: id, limit: Math.min(remaining, HISTORY_MAX_VERSIONS), ...(before === undefined ? {} : { before }) },
+        context,
+      );
+      if (before === undefined) total = page.total ?? page.versions.length;
+      versions.push(...page.versions);
+      const last = page.versions.at(-1);
+      if (!page.more || last === undefined || (limit !== 0 && versions.length >= limit)) break;
+      before = last.seq;
+    }
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code === "ENOENT") return { versions: [], total: 0 };
+    throw error;
+  } finally {
+    ports.close();
+  }
+  return { versions, total };
 }
 
 function truncationHelp(id: string, shown: number, total: number): string {

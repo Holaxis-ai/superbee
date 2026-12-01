@@ -745,6 +745,64 @@ test("list --limit caps rows: count=total, shown=cap, and a --limit 0 truncation
   }
 });
 
+test("list reads every page of documents.query.v1: --limit 0 lists past 100, an oversized head is skipped and named", async () => {
+  const dir = await tempDir();
+  try {
+    const bundle: Bundle = { root: dir };
+    await initBundle(dir);
+    await mkdir(path.join(dir, "notes"), { recursive: true });
+    for (let i = 0; i < 230; i++) {
+      const n = String(i).padStart(3, "0");
+      await writeFile(path.join(dir, "notes", `n${n}.md`), `---\ntype: Concept\ntitle: N${n}\ntimestamp: \"${T}\"\n---\n`);
+    }
+    // Over the operation's 16 KiB head bound, in the middle of the second page.
+    await writeDoc(bundle, {
+      id: "notes/n150-big",
+      frontmatter: { type: "Concept", title: "Big", summary: "x".repeat(17 * 1024), timestamp: T },
+      body: "",
+    });
+    await writeFile(path.join(dir, "notes", "n199-bad.md"), "---\ntype: [unclosed\ntitle: bad\n---\nbody\n");
+    // Unparsable right before the oversized head, with no match between them.
+    await writeFile(path.join(dir, "notes", "n150-a-bad.md"), "---\ntype: [unclosed\ntitle: bad\n---\nbody\n");
+    // More unparsable documents in one page than the operation names at once, between matches.
+    const many: string[] = [];
+    for (let i = 10; i < 35; i++) {
+      const id = `notes/n${String(i).padStart(3, "0")}-bad`;
+      many.push(id);
+      await writeFile(path.join(dir, `${id}.md`), "---\ntype: [unclosed\ntitle: bad\n---\nbody\n");
+    }
+
+    const all = await runJson(["--prefix", "notes/", "--limit", "0", "--dir", dir]);
+    const ids = (all.docs as Array<{ id: string }>).map((d) => d.id);
+    assert.equal(all.count, 230);
+    assert.equal(ids.length, 230);
+    assert.equal(new Set(ids).size, 230, "no row repeats across pages");
+    assert.ok(!ids.includes("notes/n150-big"));
+    assert.deepEqual(
+      (all.skipped as Array<{ id: string; reason: string }>).map((skip) => skip.id).sort(),
+      [...many, "notes/n150-a-bad", "notes/n150-big", "notes/n199-bad"].sort(),
+    );
+    const help = all.help as string[];
+    assert.ok(help.some((line) => /1 document\(s\) skipped \(frontmatter too large to list\)/.test(line)));
+    assert.ok(help.some((line) => /27 document\(s\) skipped \(unparseable frontmatter\)/.test(line)));
+    assert.ok(!help.some((line) => /left out unnamed/.test(line)));
+
+    const page = await runJson(["--prefix", "notes/", "--dir", dir]);
+    assert.equal(page.count, 230, "count is every match, past one operation page");
+    assert.equal(page.shown, 100);
+
+    // More consecutive unparsable documents than the operation names, with no match to split on.
+    for (let i = 0; i < 21; i++) {
+      await writeFile(path.join(dir, "notes", `n200-bad-${String(i).padStart(2, "0")}.md`), "---\ntype: [unclosed\n---\n");
+    }
+    const crowded = await runJson(["--prefix", "notes/", "--limit", "0", "--dir", dir]);
+    assert.equal(crowded.count, 230);
+    assert.ok((crowded.help as string[]).some((line) => /left out unnamed/.test(line)));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("list --fields caps each cell at 80 chars, like kind columns (A3)", async () => {
   const dir = await tempDir();
   try {

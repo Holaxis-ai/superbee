@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { MemoryBackend } from "@superbee/core/memory-backend";
 import { MalformedDocumentError, type StorageBackend } from "@superbee/core/storage";
 import { SearchLimitError, searchDocuments, searchSourceFromBackend, type SearchSource } from "@superbee/core/search";
-import { documentsSearch, runOperation, type OperationContext } from "../dist/index.js";
+import { OperationRefusal, documentsSearch, runOperation, runParsed, type OperationContext } from "../dist/index.js";
 
 const context = (overrides: Partial<OperationContext> = {}): OperationContext => ({
   requestId: "request-1",
@@ -96,6 +96,23 @@ test("a corpus over its source's bound, or a query too broad to rank, is result_
     text: async () => new Map(),
   };
   assert.deepEqual(await runOperation(documentsSearch, { query: "bees" }, { search: broad }, context()), TOO_LARGE);
+});
+
+test("a refusal run in the same process keeps Core's error as its cause, never in the answer", async () => {
+  const limit = new SearchLimitError("maxIndexDocuments", 1, 2);
+  const over: SearchSource = { evidence: async () => Promise.reject(limit), text: async () => new Map() };
+  const input = { query: "bees", match: "auto" as const, limit: 10 };
+  await assert.rejects(runParsed(documentsSearch, { search: over }, input, context()), (error: unknown) => {
+    assert.ok(error instanceof OperationRefusal);
+    assert.equal(error.code, "result_too_large");
+    assert.equal(error.cause, limit);
+    return true;
+  });
+  await assert.rejects(
+    runParsed(documentsSearch, { search: await source(DOCS) }, { ...input, cursor: "not-a-cursor" }, context()),
+    (error: unknown) => error instanceof OperationRefusal && error.code === "invalid_input" && (error.cause as Error).name === "SearchInputError",
+  );
+  assert.deepEqual(await runOperation(documentsSearch, { query: "bees" }, { search: over }, context()), TOO_LARGE);
 });
 
 test("input outside the schema, or a request Core refuses, is invalid input", async () => {

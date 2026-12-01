@@ -1,9 +1,9 @@
 import { parseArgs } from "node:util";
-import { versionOfBytes } from "@superbee/core";
-import { backendFor } from "@superbee/core/bundle-ops";
-import { SEARCH_MAX_OUTPUT_BYTES, searchDocuments, validateSearchRequest, SearchBroadQueryError, SearchInputError, SearchLimitError } from "@superbee/core/search";
+import { SEARCH_LIMITS, validateSearchRequest, SearchBroadQueryError, SearchInputError, SearchLimitError } from "@superbee/core/search";
+import { OperationRefusal, documentsSearch, runParsed } from "@superbee/operations";
 import { openBundle } from "../bundle.js";
-import { LocalSearch, SearchCorpusTooLargeError, type LocalSearchDeps } from "../local-search.js";
+import { SearchCorpusTooLargeError, type LocalSearchDeps } from "../local-search.js";
+import { cliOperationContext, localBundlePorts } from "../local-operations.js";
 import { parseLeafOrUsage } from "../args.js";
 import { CLI_LEAVES } from "../command-spec.js";
 import { CliError } from "../errors.js";
@@ -20,7 +20,8 @@ Searches current local bytes, including unsent checkout edits. Default limit: 10
 Keeps a search index for each bundle in private Superbee state, never in the bundle; the first
 search of a large bundle builds it and says so on stderr. The search-index folder there is derived,
 grows with the number of bundles searched, and is safe to delete.
-Unreadable documents are omitted and reported under skipped; storage failures still stop the search.
+Unreadable documents are omitted; the first 20 are named under skipped and corpus.skipped counts
+them all. Storage failures still stop the search.
 Prefixes are literal canonical bundle-relative ID prefixes; a trailing / is allowed.
 Use --cursor with the same query, filters and unchanged bundle to continue.
 Read a full match with superbee doc read <id>.
@@ -50,13 +51,28 @@ export async function search(argv: string[], deps: { stdout?: (s: string) => voi
       ...(values.cursor === undefined ? {} : { cursor: values.cursor }),
       ...(values.facets === undefined ? {} : { facets: values.facets.split(",") }),
     });
+    const { facets, ...requestFields } = request;
     const bundle = await openBundle(values.dir);
-    const local = new LocalSearch(bundle, deps.local);
+    // documents.search.v1 over the local ports: the same search `op run` and a local MCP server run.
+    const ports = localBundlePorts(bundle, deps.local === undefined ? {} : { search: deps.local });
     let result;
     try {
-      result = await searchDocuments(local.source(backendFor(bundle)), request, { scope: versionOfBytes(bundle.root) }, undefined, { maxResultBytes: SEARCH_MAX_OUTPUT_BYTES });
+      result = await runParsed(
+        documentsSearch,
+        ports,
+        {
+          ...requestFields,
+          match: request.match ?? "auto",
+          limit: request.limit ?? SEARCH_LIMITS.defaultRows,
+          ...(facets === undefined ? {} : { facets: [...facets] }),
+        },
+        cliOperationContext(),
+      );
+    } catch (error) {
+      // The operation refuses with Core's error as the cause; this command words Core's errors itself.
+      throw error instanceof OperationRefusal && error.cause !== undefined ? error.cause : error;
     } finally {
-      local.close();
+      ports.close();
     }
     const cell = (s: string | undefined) => s && s.length > 80 ? `${s.slice(0, 80)}…` : s ?? "";
     stdout(render({

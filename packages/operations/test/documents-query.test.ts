@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { MemoryBackend } from "@superbee/core/memory-backend";
 import { MalformedDocumentError, type StorageBackend } from "@superbee/core/storage";
-import { documentsQuery, runOperation, type OperationContext } from "../dist/index.js";
+import { QueryHeadTooLargeError, documentsQuery, runOperation, runParsed, type OperationContext } from "../dist/index.js";
 
 const context = (overrides: Partial<OperationContext> = {}): OperationContext => ({
   requestId: "request-1",
@@ -190,6 +190,34 @@ test("a head whose frontmatter is over 16 KiB is result_too_large; one at the bo
     await runOperation(documentsQuery, {}, { store: over }, context()),
     refusal("result_too_large", "The operation result exceeds its safe size limit."),
   );
+});
+
+test("a door in the same process learns which head is too large; the answer does not name it", async () => {
+  const big = { note: "x".repeat(16 * 1024) };
+  const store = await storeWith([["notes/a", { title: "A" }], ["notes/b", big], ["notes/c", big]]);
+  await assert.rejects(
+    runParsed(documentsQuery, { store }, { limit: 100, order: "id" }, context()),
+    (error: unknown) =>
+      error instanceof QueryHeadTooLargeError && error.documentId === "notes/b" && error.skipped.length === 0,
+  );
+  const deep: Record<string, unknown> = {};
+  let level = deep;
+  for (let i = 0; i < 20; i++) level = (level.next = {}) as Record<string, unknown>;
+  await assert.rejects(
+    runParsed(documentsQuery, { store: await storeWith([["notes/deep", { nest: deep }]]) }, { limit: 1 }, context()),
+    (error: unknown) => error instanceof QueryHeadTooLargeError && error.documentId === "notes/deep",
+  );
+  const withBad = withUnparsable(await storeWith([["notes/a", { title: "A" }], ["notes/b", big]]), new Set(["notes/a"]));
+  await assert.rejects(
+    runParsed(documentsQuery, { store: withBad }, { limit: 1, order: "id" }, context()),
+    (error: unknown) =>
+      error instanceof QueryHeadTooLargeError &&
+      error.documentId === "notes/b" &&
+      error.skipped.length === 1 &&
+      error.skipped[0]!.id === "notes/a",
+  );
+  const answer = await runOperation(documentsQuery, {}, { store }, context());
+  assert.equal(JSON.stringify(answer).includes("notes/b"), false);
 });
 
 test("a cancelled or expired request answers cancelled or deadline_exceeded", async () => {
