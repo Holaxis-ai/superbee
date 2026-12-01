@@ -371,6 +371,7 @@ export {
   DependencyDeclarationRefusedError,
   assertDependencyEntry,
   addDependencyDeclaration,
+  assertDependencyDocument,
   removeDependencyDeclaration,
 } from "./dependencies.js";
 export type {

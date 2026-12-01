@@ -25,8 +25,8 @@ View bridge, a hosted service) calls the same code, so callers get the same answ
 | `documents.relationships.v1` (`documentsRelationships`) | One page of a document's direct incoming and outgoing links | the graph's ports, or `readRelationshipPage` (a relationship index) with `bundleId` |
 | `bundles.inspect.v1` (`bundlesInspect`) | The bundle's description, the tools the caller may use, its store's capabilities | `describeBundle`, `offeredTools`, `capabilities` |
 | `bundles.list.v1` (`bundlesListContract`) | The bundles a connection can reach: contract only, for a door to parse and seal with | none |
-| `documents.create.v1` (`documentsCreate`) | Creates one new document, never overwriting; a refusal says whether anything was saved | `store`, optional `actor`, `producer`, `kinds`, `clock`, `authoredTimestamp` and `onSaved` |
-| `documents.update.v1` (`documentsUpdate`) | Changes fields, one passage or the body of a document at the version read, or applies one field action; keeps every link unless the door allows otherwise | `store`, optional `actor`, `producer`, `kinds`, `clock`, `authoredTimestamp`, `onSaved`, `checkCandidate`, `links`, `allowTruncatedBody`, `allowTypeChange` and `keepLegacyTimestamp` |
+| `documents.create.v1` (`documentsCreate`) | Creates one new document, never overwriting; a refusal says whether anything was saved | `store`, optional `actor`, `producer`, `kinds`, `clock`, `authoredTimestamp`, `onSaved` and `rules` |
+| `documents.update.v1` (`documentsUpdate`) | Changes fields, one passage or the body of a document at the version read, or applies one field action; keeps every link unless the door allows otherwise | `store`, optional `actor`, `producer`, `kinds`, `clock`, `authoredTimestamp`, `onSaved`, `checkCandidate`, `links`, `allowTruncatedBody`, `allowTypeChange`, `keepLegacyTimestamp` and `rules` |
 | `documents.replace.v1` (`documentsReplace`) | Replaces a document's whole authored frontmatter and body at the version read | as update, and `managed` |
 | `documents.delete.v1` (`documentsDelete`) | Removes a document at the version read, and names the removal | `store`, `deleteDocument`, the removal |
 | `recipes.preview-evolution.v1` (`recipesPreviewEvolution`) | The plan to upgrade what a recipe installed, and its token | `store`, `recipeSources` |
@@ -53,6 +53,19 @@ The optional write ports are the door's to set, never input keys:
   authors: Core decides them as its whole overwrite does, at the version read. A stored managed
   field Core does not restamp (`verified` on OKF 0.1, `actor` on 0.2) is then gone, and a resend
   that differs only in what Core stamps or attributes changes nothing. OKF 0.3 keeps them.
+
+- `rules` names Core's rules the write runs beyond its own. None runs unless named, since a door
+  may have its own check that answers first (the hosted service proves a Convention change itself,
+  and its sync pushes `docs/bundle` and `docs/dependencies` as ordinary documents). The local
+  ports run the three bundle rules (`LOCAL_WRITE_RULES`):
+  - `convention_overwrite` (replace): a Kind's Convention is never replaced whole.
+  - `body_would_blank` (replace): an empty body never blanks a stored one, for a door whose empty
+    body means its caller gave none.
+  - `bundle_id` (update, replace): `docs/bundle` keeps its declared `bundle_id`.
+  - `dependencies` (create, update, replace): `docs/dependencies` gains no problem Core's parser
+    drops.
+
+  A rule's refusal is `validation_failed`, nothing saved, with Core's typed error as its `cause`.
 
 A refusal of a new id (reserved, not canonical, or colliding with a stored path under another
 spelling) carries Core's error for it as its `cause`, which names the spelling to use; a door in

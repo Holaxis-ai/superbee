@@ -50,10 +50,11 @@ import {
 } from "./document-writes.js";
 import { documentsUpdateContract, fieldActionDetailsSchema, type FieldActionDetails } from "./documents-update-contract.js";
 import { OperationRefusal, defineOperation } from "./operation.js";
+import { assertBundleRules, type WriteRulePorts } from "./write-rules.js";
 
 /** An update's ports: the document-write ports, the door's candidate check and what it lets a
  * caller change. */
-export interface UpdatePorts extends DocumentWritePorts, CandidateCheckPorts, ChangePorts {}
+export interface UpdatePorts extends DocumentWritePorts, CandidateCheckPorts, ChangePorts, WriteRulePorts {}
 
 type UpdateInput = z.output<typeof documentsUpdateContract.input>;
 type UpdateData = z.output<typeof documentsUpdateContract.data>;
@@ -259,6 +260,7 @@ export const documentsUpdate = defineOperation<
         if (!existing) return;
         prior = existing;
         await checkCandidate(ports, existing, { id, ...candidate }, context);
+        await assertBundleRules(ports, backend, existing, { id, ...candidate });
         // OKF 0.3 keeps each link's text in Core's own guard (`preserveLinkText`).
         if (!okf03) assertBodyPreserved(existing, candidate.body, ports);
       },

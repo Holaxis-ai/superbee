@@ -447,6 +447,37 @@ export function addDependencyDeclaration(
 }
 
 /**
+ * Refuse a whole `docs/dependencies` document a write would save (`candidate`) over the stored one
+ * (`existing`, `undefined` for a create), as a declaration write refuses one: a declaration over a
+ * stored document of another type, a `dependencies` field that is not a mapping, and a problem the
+ * parser drops that the stored document did not already have. A candidate of another type
+ * declares nothing and passes, so the document can still be retyped or emptied.
+ */
+export function assertDependencyDocument(
+  existing: OkfDocument | undefined,
+  candidate: OkfDocument,
+  options: { selfBundleId?: string } = {},
+): void {
+  const type = candidate.frontmatter.type;
+  if (typeof type !== "string" || type.trim() !== DEPENDENCIES_DOC_TYPE) return;
+  const stored = existing?.frontmatter.type;
+  if (existing && (typeof stored !== "string" || stored.trim() !== DEPENDENCIES_DOC_TYPE)) {
+    throw new DependencyDeclarationRefusedError({ reason: "document_type", type: stored });
+  }
+  const declared = candidate.frontmatter.dependencies;
+  if (declared !== undefined && declared !== null && !isRecord(declared)) {
+    throw new DependencyDeclarationRefusedError({ reason: "document_shape" });
+  }
+  const parseOptions = options.selfBundleId === undefined ? {} : { selfBundleId: options.selfBundleId };
+  const before = new Set(parseDependencies(existing ?? null, parseOptions).problems.map(problemKey));
+  const refusal = parseDependencies(candidate, parseOptions).problems.find((p) => DROPPING.has(p.code) && !before.has(problemKey(p)));
+  if (refusal) {
+    const alias = refusal.alias ?? DEPENDENCIES_DOC_ID;
+    throw new DependencyDeclarationRefusedError({ reason: "problem_introduced", alias, problemAlias: alias, code: refusal.code, detail: refusal.detail });
+  }
+}
+
+/**
  * The stored `docs/dependencies` document without `alias`; `removed` is false (and the document
  * unchanged) when the alias is not declared. Refuses the same document defects as
  * {@link addDependencyDeclaration}.

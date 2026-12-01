@@ -200,6 +200,13 @@ the message of each refusal code, the same for every write but `invalid_input`.
   spelling) still say `not_applied`, and anything else says `unknown`. Each write reuses this
   runtime with its own contract rather than copying it. A delete's save is its `deleteDocument`
   call; an absent document there says `not_applied` too.
+- **Bundle rules are the door's to ask for.** Create, update and replace run Core's rules for the
+  bundle's own documents only when the door names them (`rules`): a Convention is not replaced
+  whole, `docs/bundle` keeps its declared id, `docs/dependencies` gains no problem the parser
+  drops; and, for a door whose empty body means none was given, a replace does not blank a stored
+  body. The hosted service has its own checks that answer first and decide differently (its
+  definition writers' proof, sync pushing `docs/bundle` and `docs/dependencies` as they are), so
+  none is on by default; the local ports turn on the three bundle rules.
 - **Every write lists the id refusals.** `document_id_not_canonical` and `document_id_collision`
   are on every write's list: without them, an id a filesystem holds under another spelling would
   answer `write_outcome_unknown` when nothing was written.

@@ -44,9 +44,10 @@ import {
   type DocumentWritePorts,
 } from "./document-writes.js";
 import { defineOperation } from "./operation.js";
+import { assertBundleRules, type WriteRulePorts } from "./write-rules.js";
 
-/** A create's ports: the document-write ports. */
-export type CreatePorts = DocumentWritePorts;
+/** A create's ports: the document-write ports, and the rules the door asks for (`dependencies`). */
+export interface CreatePorts extends DocumentWritePorts, WriteRulePorts {}
 
 type CreateData = z.output<typeof documentsCreateContract.data>;
 
@@ -118,7 +119,10 @@ export const documentsCreate = defineOperation<
       ...(producer === undefined ? {} : { producer }),
       now: writeClock(ports, context),
       buildCandidate: () => ({ frontmatter: structuredClone(frontmatter) as OkfDocument["frontmatter"], body }),
-      assertCandidate: () => stillActive(context),
+      assertCandidate: async (_existing, candidate) => {
+        stillActive(context);
+        await assertBundleRules(ports, backend, undefined, { id, ...candidate });
+      },
     });
     await reportSaved(ports, { ...result, edition });
     const data: CreateData = { documentId: id, version: result.version, changed: result.changed, ...writeReport(result) };

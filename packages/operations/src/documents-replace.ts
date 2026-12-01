@@ -45,6 +45,7 @@ import {
 } from "./document-writes.js";
 import { documentsReplaceContract } from "./documents-replace-contract.js";
 import { defineOperation } from "./operation.js";
+import { assertBundleRules, assertWholeReplaceRules, type WriteRulePorts } from "./write-rules.js";
 
 /** Who decides the managed frontmatter a replace saves (`ReplacePorts.managed`): the stored
  * values, kept (`keep`); or Core, as its whole overwrite decides them (`core`). */
@@ -52,7 +53,7 @@ export type ManagedFields = "keep" | "core";
 
 /** A replace's ports: the document-write ports, the door's candidate check and what it lets a
  * caller change. */
-export interface ReplacePorts extends DocumentWritePorts, CandidateCheckPorts, ChangePorts {
+export interface ReplacePorts extends DocumentWritePorts, CandidateCheckPorts, ChangePorts, WriteRulePorts {
   /**
    * The managed frontmatter the replacement carries. `keep` (absent): every managed field the
    * stored document carries, as stored (OKF 0.1's `timestamp` refreshed). `core`, for a door whose
@@ -145,6 +146,7 @@ export const documentsReplace = defineOperation<
         stillActive(context);
         // Core answers a missing document before it builds; a replace never creates.
         if (!existing) throw new DocumentNotFoundError(id);
+        assertWholeReplaceRules(ports, id, existing, body);
         if (managedByCore) {
           const authoredOnly = { frontmatter: structuredClone(frontmatter) as OkfDocument["frontmatter"], body };
           return overwriteDecides(existing, authoredOnly, {
@@ -162,6 +164,7 @@ export const documentsReplace = defineOperation<
         if (!existing) return;
         prior = existing;
         await checkCandidate(ports, existing, { id, ...candidate }, context);
+        await assertBundleRules(ports, backend, existing, { id, ...candidate });
         if (!ports.allowTypeChange && candidate.frontmatter.type !== existing.frontmatter.type) throw notApplied("invalid_input");
         // OKF 0.3 keeps each link's text in Core's own guard (`preserveLinkText`).
         if (!okf03) assertBodyPreserved(existing, candidate.body, ports);
