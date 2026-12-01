@@ -2,15 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readDoc, writeDoc } from "@superbee/core/bundle-ops";
 import { MemoryBackend } from "@superbee/core/memory-backend";
-import { installRecipe, planRecipeEvolution } from "@superbee/core/recipe-lifecycle";
+import { installRecipe, planRecipeEvolution, type DocumentSetCommit, type DocumentSetWrite } from "@superbee/core/recipe-lifecycle";
 import type { RecipeSource } from "@superbee/core/recipe-sources";
 import { parseRecipeFiles, type LoadedRecipe } from "@superbee/core/recipes";
-import { MalformedDocumentError, type StorageBackend } from "@superbee/core/storage";
+import { InvalidInputError, MalformedDocumentError, VersionConflict, type StorageBackend } from "@superbee/core/storage";
+import { DocumentNotFoundError } from "@superbee/core/document-mutation";
 import {
+  OperationRefusal,
+  OperationStopped,
   answerSchema,
   jsonSchema,
   recipesApplyEvolution,
   refusal,
+  refusalFor,
   recipesPreviewEvolution,
   runOperation,
   type OperationContext,
@@ -330,6 +334,27 @@ test("a write that fails in an unknown way says the outcome is unknown, after wh
   assert.deepEqual(error.pending, ["conventions/widget"]);
 });
 
+test("a door's refusal at a later target says what earlier targets wrote, whatever state it names", async () => {
+  for (const writeState of ["not_applied", undefined, "unknown"]) {
+    const store = await installed();
+    const token = await tokenOf(store);
+    const refusing = withWriteHook(
+      store,
+      (id) => {
+        if (id === "conventions/widget")
+          throw new OperationRefusal("result_too_large", undefined, writeState === undefined ? undefined : { writeState });
+      },
+      true,
+    );
+    const error = errorOf(await apply(refusing, token));
+    assert.equal(error.code, "result_too_large");
+    assert.equal(error.writeState, writeState === "unknown" ? "unknown" : "partial", String(writeState));
+    assert.deepEqual((error.completed as Array<{ id: string }>).map((row) => row.id), ["conventions/gadget"]);
+    assert.deepEqual(error.pending, ["conventions/widget"]);
+    assert.deepEqual(await optionalOf(store, "conventions/gadget"), ["size", "colour"]);
+  }
+});
+
 test("a request cancelled between writes answers what it wrote, not as if nothing were saved", async () => {
   const store = await installed();
   const token = await tokenOf(store);
@@ -398,6 +423,192 @@ test("an actor the bundle cannot record is a refused write, with nothing written
   const error = errorOf(await apply(store, token, V2, context(), "not an actor"));
   assert.deepEqual([error.code, error.writeState, error.completed], ["write_rejected", "not_applied", []]);
   assert.deepEqual(await optionalOf(store, "conventions/gadget"), ["size"]);
+});
+
+/** A second store holding the same documents at the same versions: the door's bundle after a commit
+ * the first one, a pinned snapshot, never sees. */
+async function copyOf(store: MemoryBackend): Promise<MemoryBackend> {
+  const copy = new MemoryBackend();
+  const index = await store.readReserved("", "index.md");
+  await copy.writeReserved("", "index.md", index!.content);
+  for (const id of await store.list()) await copy.write(id, (await store.read(id)).doc);
+  for (const id of await store.list()) assert.equal((await copy.read(id)).version, (await store.read(id)).version);
+  return copy;
+}
+
+/** A door's set commit into `live`: every expected version is checked before anything is saved. */
+function commitInto(live: MemoryBackend, calls: DocumentSetWrite[][] = []): DocumentSetCommit {
+  return async (writes) => {
+    calls.push([...writes]);
+    for (const { doc, expectedVersion } of writes) {
+      const current = (await live.read(doc.id)).version;
+      if (current !== expectedVersion) throw new VersionConflict(doc.id, expectedVersion, current);
+    }
+    const versions = [];
+    for (const { doc, expectedVersion } of writes) versions.push(await live.write(doc.id, doc, { expectedVersion }));
+    return { versions, after: live };
+  };
+}
+
+/** The store as a door's pinned snapshot: it reads, and refuses any write of its own. */
+const readOnly = (store: MemoryBackend): StorageBackend =>
+  new Proxy(store, {
+    get(target, property) {
+      if (property === "write") return () => Promise.reject(new Error("written through the snapshot"));
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as StorageBackend;
+
+const applySet = (store: StorageBackend, planToken: string, commitSet: DocumentSetCommit, ctx = context()) =>
+  runOperation(recipesApplyEvolution, { recipe: V2.id, planToken }, { store, recipeSources: offering(V2), commitSet }, ctx);
+
+test("a door's set commit gets the whole plan in one call, and the answer reads the bundle after it", async () => {
+  const snapshot = await installed();
+  const live = await copyOf(snapshot);
+  const token = await tokenOf(snapshot);
+  const versions = await Promise.all(["conventions/gadget", "conventions/widget"].map(async (id) => (await snapshot.read(id)).version));
+  const calls: DocumentSetWrite[][] = [];
+  const answer = await applySet(readOnly(snapshot), token, commitInto(live, calls));
+  assert.equal(answer.ok, true, JSON.stringify(answer));
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0]!.map((write) => [write.doc.id, write.expectedVersion]), [
+    ["conventions/gadget", versions[0]],
+    ["conventions/widget", versions[1]],
+  ]);
+  const data = (answer as { data: Record<string, any> }).data;
+  assert.equal(data.status, "evolved");
+  assert.deepEqual(
+    data.definitions.map((row: any) => [row.id, row.version]),
+    [
+      ["conventions/gadget", (await live.read("conventions/gadget")).version],
+      ["conventions/widget", (await live.read("conventions/widget")).version],
+    ],
+  );
+  // Only the commit wrote; the snapshot, which still reads as before, was not what the check read.
+  assert.deepEqual(await optionalOf(live, "conventions/widget"), ["size", "colour"]);
+  assert.deepEqual(await optionalOf(snapshot, "conventions/widget"), ["size"]);
+});
+
+test("a door's refusal at the set commit passes through unchanged, with nothing written", async () => {
+  const store = await installed();
+  const token = await tokenOf(store);
+  const before = (await store.read("conventions/widget")).version;
+  const run = (commitSet: DocumentSetCommit) =>
+    (recipesApplyEvolution.run as (...args: unknown[]) => Promise<unknown>)(
+      { store, recipeSources: offering(V2), commitSet },
+      { recipe: V2.id, planToken: token },
+      context(),
+    ).then(
+      () => assert.fail("saved"),
+      (error: unknown) => error,
+    );
+  // The door's own code, not one the contract lists: it says nothing was saved, never unknown.
+  const refused = await run(async () => {
+    throw new OperationRefusal("insufficient_scope", "Current bundle access does not allow this.");
+  });
+  assert.ok(refused instanceof OperationRefusal);
+  assert.deepEqual([refused.code, refused.answerMessage, refused.details?.writeState], [
+    "insufficient_scope",
+    "Current bundle access does not allow this.",
+    "not_applied",
+  ]);
+  const refuse = (error: unknown) =>
+    error instanceof OperationRefusal && error.code === "insufficient_scope"
+      ? { ok: false as const, operationId: recipesApplyEvolution.id, error: { code: "insufficient_scope", message: "No.", retryable: false } }
+      : undefined;
+  assert.deepEqual(refusalFor(recipesApplyEvolution, refused, context(), { refuse }).error, {
+    code: "insufficient_scope",
+    message: "No.",
+    retryable: false,
+    writeState: "not_applied",
+  });
+  // A refusal that names its own write state is the very same refusal.
+  const own = new OperationRefusal("request_capacity", undefined, { writeState: "not_applied" });
+  assert.equal(await run(async () => Promise.reject(own)), own);
+  // A listed code answers as the operation's own refusal.
+  const tooLarge = errorOf(await applySet(store, token, async () => Promise.reject(new OperationRefusal("result_too_large"))));
+  assert.deepEqual([tooLarge.code, tooLarge.writeState, tooLarge.completed, tooLarge.pending], [
+    "result_too_large",
+    "not_applied",
+    [],
+    ["conventions/gadget", "conventions/widget"],
+  ]);
+  assert.equal((await store.read("conventions/widget")).version, before);
+});
+
+test("a set commit that loses its race, fails unknowably or is not reached says so", async () => {
+  const store = await installed();
+  const token = await tokenOf(store);
+  const before = (await store.read("conventions/widget")).version;
+  // Another writer moved a target after the preview read it.
+  const live = await copyOf(store);
+  await editElsewhere(live, "conventions/widget");
+  const raced = errorOf(await applySet(store, token, commitInto(live)));
+  assert.deepEqual([raced.code, raced.writeState, raced.completed], ["version_conflict", "not_applied", []]);
+  // The commit may have saved the set.
+  const unknown = errorOf(await applySet(store, token, async () => Promise.reject(new Error("connection reset"))));
+  assert.deepEqual([unknown.code, unknown.writeState], ["write_outcome_unknown", "unknown"]);
+  // A typed error, bare or as a cause, from a commit that saved the set does not say it was not saved.
+  for (const failure of [
+    () => new Error("wrapped", { cause: new InvalidInputError("late") }),
+    () => new DocumentNotFoundError("conventions/widget"),
+    () => new Error("stopped", { cause: new OperationStopped("cancelled") }),
+  ]) {
+    const saved = await installed();
+    const savedToken = await tokenOf(saved);
+    const saving = commitInto(saved);
+    const late = errorOf(await applySet(saved, savedToken, async (writes) => {
+      await saving(writes);
+      throw failure();
+    }));
+    assert.deepEqual([late.code, late.writeState, late.completed, late.pending], [
+      "write_outcome_unknown",
+      "unknown",
+      [],
+      ["conventions/gadget", "conventions/widget"],
+    ]);
+    assert.deepEqual(await optionalOf(saved, "conventions/widget"), ["size", "colour"]);
+  }
+  // A request cancelled before the commit never reaches it.
+  const controller = new AbortController();
+  const calls: DocumentSetWrite[][] = [];
+  const cancelling = new Proxy(store, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target);
+      if (property !== "read" || typeof value !== "function") return typeof value === "function" ? value.bind(target) : value;
+      return async (id: string) => {
+        const read = await value.call(target, id);
+        if (id === "conventions/widget") controller.abort();
+        return read;
+      };
+    },
+  }) as StorageBackend;
+  const cancelled = errorOf(await applySet(cancelling, token, commitInto(store, calls), context({ signal: controller.signal })));
+  assert.deepEqual([cancelled.code, cancelled.writeState], ["cancelled", "not_applied"]);
+  assert.equal(calls.length, 0);
+  assert.equal((await store.read("conventions/widget")).version, before);
+});
+
+test("a read past the door's bound answers result_too_large on preview and apply", async () => {
+  const store = await installed();
+  const token = await tokenOf(store);
+  class ReadLimit extends Error {}
+  const bounded = new Proxy(store, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target);
+      if (property === "readMany") return () => Promise.reject(new ReadLimit("read limit"));
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as StorageBackend;
+  const readLimitExceeded = (error: unknown) => error instanceof ReadLimit;
+  const ports = { store: bounded, recipeSources: offering(V2) };
+  const unclassified = await runOperation(recipesPreviewEvolution, { recipe: V2.id }, ports, context());
+  assert.equal(errorOf(unclassified).code, "internal_error");
+  const previewed = await runOperation(recipesPreviewEvolution, { recipe: V2.id }, { ...ports, readLimitExceeded }, context());
+  assert.deepEqual(errorOf(previewed), refusal(recipesPreviewEvolution, "result_too_large").error);
+  const applied = await runOperation(recipesApplyEvolution, { recipe: V2.id, planToken: token }, { ...ports, readLimitExceeded }, context());
+  assert.deepEqual([errorOf(applied).code, errorOf(applied).writeState], ["result_too_large", "not_applied"]);
 });
 
 test("both contracts advertise as JSON Schema, and every apply refusal carries writeState first", () => {

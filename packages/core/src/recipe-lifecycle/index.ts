@@ -9,7 +9,8 @@
  * against the Kinds the bundle will hold. `planRecipeEvolution` is a read-only, state-bound
  * preflight of an additive upgrade to installed conventions and of the replacement of Connectors and References
  * this recipe wrote and nobody changed since, and `applyRecipeEvolution` applies exactly the plan
- * whose token the caller observed, one exact-version CAS write per changed target. The caller acquires the recipe (`@superbee/core/recipes` parses files into a
+ * whose token the caller observed, one exact-version CAS write per changed target, or the whole
+ * set at once through a caller's `DocumentSetCommit`. The caller acquires the recipe (`@superbee/core/recipes` parses files into a
  * `LoadedRecipe`) and presents results and typed errors. Storage-neutral: it runs in Node,
  * Workers and browsers over any `StorageBackend`.
  *
@@ -41,6 +42,8 @@ export type {
 } from "./install.js";
 export { applyRecipeEvolution, planRecipeEvolution } from "./evolution.js";
 export type {
+  DocumentSetCommit,
+  DocumentSetWrite,
   RecipeEvolutionApplyResult,
   RecipeEvolutionBlocker,
   RecipeEvolutionDefinition,
