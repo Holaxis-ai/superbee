@@ -42,6 +42,10 @@ export const SEARCH_LIMITS = Object.freeze({
   /** portal-webmcp's V1 value: a long document is indexed whole, never truncated; one over it is
    * left out of the index and counted as skipped. */
   maxTermsPerDocument: 65_536,
+  /** Longest term, UTF-8 bytes: a longer token is dropped wherever text is tokenized (fields, body,
+   * query), so no index sees it. SQLite FTS5 keeps only a token's first 32,768 bytes; without this
+   * rule a disk index would match such a run by its prefix and the in-memory index by the whole run. */
+  maxTermBytes: 32_768,
   /** The default and ceiling of `searchDocuments`' `maxEvidenceInstances`: the most capped term
    * instances a request's terms may hold across a corpus before it is refused as too broad. */
   maxEvidenceInstances: 400_000,

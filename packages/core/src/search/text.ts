@@ -1,8 +1,11 @@
 /**
  * The search text rules, one owner: normalization, tokenization, the body scanner that keeps original
  * byte offsets, query normalization and the automatic fallback's relaxation, plus the UTF-8 helpers
- * excerpts need. Moved unchanged from portal-webmcp 0.3.1 (`search.ts`, `text.ts`).
+ * excerpts need. Moved from portal-webmcp 0.3.1 (`search.ts`, `text.ts`); the term-length bound
+ * (SEARCH_LIMITS.maxTermBytes) is this contract's.
  */
+
+import { SEARCH_LIMITS } from "./contract.js";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: false, ignoreBOM: false });
@@ -55,9 +58,21 @@ export function normalize(value: string): string {
   return value.normalize("NFKC").toLowerCase();
 }
 
-/** Tokenization into maximal Unicode letter-or-number sequences of the normalized text. */
+/** Whether a token is a term: at most SEARCH_LIMITS.maxTermBytes UTF-8 bytes. A UTF-16 unit is one
+ * to three UTF-8 bytes, so only a long token is encoded to count. */
+// SEARCH_TEXT_REVISION is not bumped for this rule: an over-limit token in an old row cannot be matched
+// by any query (queries are capped at 1,024 bytes). Accepted gap: dropped tokens no longer count toward
+// maxTermsPerDocument, so a document over that cap only because of them is indexed fresh but stays
+// skipped in an index built before this rule until the document is next edited.
+function withinTermBytes(token: string): boolean {
+  const max = SEARCH_LIMITS.maxTermBytes;
+  return token.length <= max / 3 || (token.length <= max && utf8ByteLength(token) <= max);
+}
+
+/** Tokenization into maximal Unicode letter-or-number sequences of the normalized text; a sequence
+ * over SEARCH_LIMITS.maxTermBytes is dropped. */
 export function tokenize(value: string): string[] {
-  return [...normalize(value).matchAll(TOKEN)].map((match) => match[0]!);
+  return [...normalize(value).matchAll(TOKEN)].map((match) => match[0]!).filter(withinTermBytes);
 }
 
 /** A field's normalized phrase is its tokens joined by one ASCII space. */
@@ -86,8 +101,8 @@ function inTokenRun(character: string): boolean {
 }
 
 /**
- * Visits every body token in document order with the original UTF-8 byte range of the run that
- * produced it (every token of one run shares its range). `visit` returns `true` to stop the scan.
+ * Visits every body token (as `tokenize` keeps it) in document order with the original UTF-8 byte
+ * range of the run that produced it (every token of one run shares its range). `visit` returns `true` to stop the scan.
  * The in-memory index and the excerpt both read the body through this one scanner, so a match's
  * offsets are the same wherever they are computed.
  */
@@ -99,6 +114,7 @@ export function scanBody(body: string, visit: (term: string, start: number, end:
   const flush = (): void => {
     if (run.length === 0) return;
     for (const match of normalize(run).matchAll(TOKEN)) {
+      if (!withinTermBytes(match[0]!)) continue;
       if (visit(match[0]!, runStart, byteOffset) === true) {
         stopped = true;
         break;
