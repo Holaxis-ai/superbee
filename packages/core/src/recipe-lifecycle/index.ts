@@ -6,7 +6,8 @@
  * Neither confers readiness, authority or a new persistent apply path.
  * `installRecipe` creates a recipe's conventions, Connectors, View pairs and References
  * create-only, never overwriting what a bundle already holds, after checking every Connector
- * against the Kinds the bundle will hold. `planRecipeEvolution` is a read-only, state-bound
+ * against the Kinds the bundle will hold, one write per document or the documents it creates all
+ * at once through a caller's `DocumentSetCommit`. `planRecipeEvolution` is a read-only, state-bound
  * preflight of an additive upgrade to installed conventions and of the replacement of Connectors and References
  * this recipe wrote and nobody changed since, and `applyRecipeEvolution` applies exactly the plan
  * whose token the caller observed, one exact-version CAS write per changed target, or the whole
@@ -41,9 +42,8 @@ export type {
   RecipeReferenceResult,
 } from "./install.js";
 export { applyRecipeEvolution, planRecipeEvolution } from "./evolution.js";
+export type { DocumentSetCommit, DocumentSetWrite } from "./set-commit.js";
 export type {
-  DocumentSetCommit,
-  DocumentSetWrite,
   RecipeEvolutionApplyResult,
   RecipeEvolutionBlocker,
   RecipeEvolutionDefinition,

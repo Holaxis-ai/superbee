@@ -40,3 +40,12 @@ export {
   type RecipeEvolutionApplyPorts,
   type RecipeEvolutionPorts,
 } from "./recipes-evolution.js";
+export {
+  recipesApplyInstall,
+  recipesPreviewInstall,
+  type InstallSetLimits,
+  type InstallTargets,
+  type RecipeInstallApplyPorts,
+  type RecipeInstallPorts,
+  type RecipeInstallPreviewPorts,
+} from "./recipes-install.js";

@@ -96,8 +96,16 @@ export {
   RECIPE_EVOLUTION_MAX_OUTPUT_BYTES,
   planTokenSchema,
   recipesApplyEvolutionContract,
+  recipeReferenceSchema,
   recipesPreviewEvolutionContract,
 } from "./recipes-evolution-contract.js";
+export {
+  RECIPE_INSTALL_BLOCKERS,
+  RECIPE_INSTALL_CONFIRMATION_MS,
+  RECIPE_INSTALL_MAX_OUTPUT_BYTES,
+  recipesApplyInstallContract,
+  recipesPreviewInstallContract,
+} from "./recipes-install-contract.js";
 export { advertisedAs, integer, jsonSchema, utcTimestamp } from "./json-schema.js";
 export {
   ResultTooLargeError,
