@@ -265,7 +265,7 @@ export function outboundLinks(doc: OkfDocument, okfVersion?: string, markdown?: 
 }
 
 export function droppedLinks(
-  _bundle: Bundle, existing: OkfDocument, nextBody: string, okfVersion?: string,
+  _bundle: Bundle | undefined, existing: OkfDocument, nextBody: string, okfVersion?: string,
   markdown?: MarkdownRevision, comparison?: LinkComparison,
 ): Link[] {
   return computeDroppedLinks(

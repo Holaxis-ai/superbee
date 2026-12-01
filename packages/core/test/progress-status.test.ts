@@ -33,13 +33,14 @@ test("logical progress storage coordinates are edition-owned and fail closed", (
   assert.equal(progressStatusStorageField(undefined), "status");
   assert.equal(progressStatusStorageField("0.1"), "status");
   assert.equal(progressStatusStorageField("0.2"), SUPERBEE_PROGRESS_STATUS_FIELD);
-  assert.equal(progressStatusStorageField("0.3"), undefined);
+  assert.equal(progressStatusStorageField("0.3"), SUPERBEE_PROGRESS_STATUS_FIELD);
 });
 
 for (const row of [
   { version: undefined, field: "status" },
   { version: "0.1", field: "status" },
   { version: "0.2", field: SUPERBEE_PROGRESS_STATUS_FIELD },
+  { version: "0.3", field: SUPERBEE_PROGRESS_STATUS_FIELD },
 ] as const) {
   test(`progress_status compiles to ${row.field} for OKF ${row.version ?? "default"}`, () => {
     const declared = kind(row.field);
@@ -73,8 +74,8 @@ test("v0.2 never reclassifies lifecycle status from its value", () => {
 });
 
 test("unknown OKF editions do not receive an inferred progress mapping", () => {
-  assert.equal(progressStatusCoordinate("0.3", kind("status")), undefined);
-  assert.equal(progressStatusCoordinate("0.3", kind(SUPERBEE_PROGRESS_STATUS_FIELD)), undefined);
+  assert.equal(progressStatusCoordinate("9.9", kind("status")), undefined);
+  assert.equal(progressStatusCoordinate("9.9", kind(SUPERBEE_PROGRESS_STATUS_FIELD)), undefined);
 });
 
 test("a physically declared progress_status field wins over the compatibility alias", () => {

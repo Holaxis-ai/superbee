@@ -3,7 +3,7 @@ import { renderUsage } from "../../output.js";
 // `doc write <id>` — see `../doc.ts`'s header comment for the full F1 (P1, data loss) rationale and
 // the stdin-detection rule this verb's body-source guard depends on.
 import { parseArgs } from "node:util";
-import { loadKinds, SUPERBEE_UPDATED_BY_FIELD, type Frontmatter, type OkfDocument } from "@superbee/core";
+import { loadKinds, readBundleOkfVersion, SUPERBEE_UPDATED_BY_FIELD, type Frontmatter, type OkfDocument } from "@superbee/core";
 import { assertResolvedLocalRouteIdentity, boardAttributionForRoute, resolveLocalBundleRoute } from "../../bundle.js";
 import { CliError } from "../../errors.js";
 import { parseLeafOrUsage } from "../../args.js";
@@ -153,6 +153,7 @@ export async function docWrite(argv: string[], deps: Partial<DocCliDeps>): Promi
   // `timestamp` validates against the value that will actually be persisted. A conventions-free
   // bundle (no Convention docs) loads an empty registry, so this is a no-op.
   const registry = await loadKinds(bundle);
+  const createOnly = values["create-only"] || (await readBundleOkfVersion(bundle)) === "0.3";
 
   // `droppedFields` is set inside `buildCandidate` on the WINNING attempt (mutateDoc's "overwrite"
   // mode calls it once per CAS attempt; the last call before a successful write is the one whose
@@ -174,7 +175,7 @@ export async function docWrite(argv: string[], deps: Partial<DocCliDeps>): Promi
   const result = await mutateDoc({
     bundle,
     id,
-    mode: values["create-only"] ? "create-only" : "overwrite",
+    mode: createOnly ? "create-only" : "overwrite",
     registry,
     strict: Boolean(values.strict),
     helpOnKindReject: `${cliInvocation()} kinds`,
@@ -255,6 +256,9 @@ export async function docWrite(argv: string[], deps: Partial<DocCliDeps>): Promi
       return { frontmatter, body };
     },
     errors: {
+      alreadyExists: () => new CliError("ALREADY_EXISTS", `'${id}' already exists`, {
+        help: `${cliInvocation()} doc update ${commandToken(id)}`,
+      }),
       staleHead: (err) =>
         new CliError(
           "STALE_HEAD",

@@ -11,7 +11,9 @@ import {
   loadKinds,
   okfValuesEqual,
   parseDependencies,
+  readBundleOkfVersion,
   readDoc,
+  readDocVersioned,
   type Bundle,
   type DependencyProblem,
   type Frontmatter,
@@ -234,6 +236,15 @@ export function depsAddRerun(alias: string, values: DepsAddFlags): { base: strin
   return { base, scope, retry: `${base}${givenFlags([["replace", values.replace]])}${scope}` };
 }
 
+async function dependencyHead(bundle: Bundle): Promise<string | undefined> {
+  try {
+    return (await readDocVersioned(bundle, DEPENDENCIES_DOC_ID)).version;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return undefined;
+    throw classifyBundleError(error);
+  }
+}
+
 async function depsAdd(argv: string[], stdout: (s: string) => void): Promise<void> {
   const { values, positionals } = parseLeafOrUsage(
     () =>
@@ -285,23 +296,26 @@ async function depsAdd(argv: string[], stdout: (s: string) => void): Promise<voi
   const actor = resolveActor(values.actor, { help: `${base} --actor <name>` });
   const target = await openDeclarationTarget(values.dir);
   const self = await selfBundleId(target.bundle);
+  const observeHead = expectedVersion === undefined && await readBundleOkfVersion(target.bundle) === "0.3";
+  const writeVersion = observeHead ? await dependencyHead(target.bundle) : expectedVersion;
 
   let created = false;
   let replaced = false;
   let warnings: ValidationWarning[] = [];
+  const errors = declarationErrorHooks(DEPENDENCIES_DOC_ID, { expectedVersion, retry });
   const result = await mutateDoc({
     bundle: target.bundle,
     id: DEPENDENCIES_DOC_ID,
     // A whole-document candidate: an entry's unknown keys may hold lists, which an ordinary
     // patch refuses to assign. The candidate below is the stored document with one entry changed.
-    mode: "replace-document",
+    mode: observeHead && writeVersion === undefined ? "create-only" : "replace-document",
     onAbsent: "create",
     registry: await loadKinds(target.bundle),
     strict: false,
     helpOnKindReject: `${cliInvocation()} kinds`,
     actor,
     persistActor: true,
-    ...(expectedVersion === undefined ? {} : { expectedVersion }),
+    expectedVersion: writeVersion,
     onPersisted: declarationPersistHook(target, actor),
     buildCandidate: (existing) => {
       created = existing === undefined;
@@ -351,7 +365,10 @@ async function depsAdd(argv: string[], stdout: (s: string) => void): Promise<voi
         .map((p) => ({ code: p.code, message: p.detail, field: "dependencies", severity: "warning" as const }));
       return { frontmatter, body: existing?.body ?? "" };
     },
-    errors: declarationErrorHooks(DEPENDENCIES_DOC_ID, { expectedVersion, retry }),
+    errors: {
+      ...errors,
+      alreadyExists: errors.staleHead,
+    },
   });
 
   const stored = parseDependencies(result.doc).dependencies.get(alias);
@@ -407,18 +424,13 @@ async function depsRemove(argv: string[], stdout: (s: string) => void): Promise<
   const absent = (): void => {
     stdout(render({ dependency: "absent", alias, doc: DEPENDENCIES_DOC_ID, removed: false, changed: false, help: [`${cliInvocation()} deps list`] }, mode));
   };
-  let present = true;
-  try {
-    await readDoc(target.bundle, DEPENDENCIES_DOC_ID);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw classifyBundleError(err);
-    present = false;
-  }
-  if (!present && expectedVersion === undefined) {
+  const head = await dependencyHead(target.bundle);
+  if (head === undefined && expectedVersion === undefined) {
     absent();
     return;
   }
 
+  const writeVersion = expectedVersion ?? (await readBundleOkfVersion(target.bundle) === "0.3" ? head : undefined);
   let removed = false;
   const result = await mutateDoc({
     bundle: target.bundle,
@@ -430,7 +442,7 @@ async function depsRemove(argv: string[], stdout: (s: string) => void): Promise<
     helpOnKindReject: `${cliInvocation()} kinds`,
     actor,
     persistActor: true,
-    ...(expectedVersion === undefined ? {} : { expectedVersion }),
+    expectedVersion: writeVersion,
     onPersisted: declarationPersistHook(target, actor),
     buildCandidate: (existing) => {
       const doc = existing!;

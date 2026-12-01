@@ -280,7 +280,7 @@ export function progressStatusStorageField(
 ): "status" | typeof SUPERBEE_PROGRESS_STATUS_FIELD | undefined {
   const version = okfVersion?.trim() || "0.1";
   if (version === "0.1") return "status";
-  if (version === "0.2") return SUPERBEE_PROGRESS_STATUS_FIELD;
+  if (version === "0.2" || version === "0.3") return SUPERBEE_PROGRESS_STATUS_FIELD;
   return undefined;
 }
 
@@ -768,10 +768,10 @@ export function parseConventionDoc(
     }
   }
 
-  if (options.okfVersion === "0.2" && values.status?.some(value => !isOkfLifecycleStatus(value))) {
+  if ((options.okfVersion === "0.2" || options.okfVersion === "0.3") && values.status?.some(value => !isOkfLifecycleStatus(value))) {
     warnings.push({
       code: "OKF_WORKFLOW_STATUS_COLLISION",
-      message: `kind convention '${doc.id}' declares 'fields.values.status' with values outside the OKF v0.2 lifecycle (${OKF_LIFECYCLE_STATUSES.join(", ")}); instance authoring rejects those values. Move workflow state to 'superbee_progress_status' (CLI '--progress_status') and migrate its required/optional, descriptions, values, value_descriptions, terminal declarations and instances.`,
+      message: `kind convention '${doc.id}' declares 'fields.values.status' with values outside the OKF v${options.okfVersion} lifecycle (${OKF_LIFECYCLE_STATUSES.join(", ")}); instance authoring rejects those values. Move workflow state to 'superbee_progress_status' (CLI '--progress_status') and migrate its required/optional, descriptions, values, value_descriptions, terminal declarations and instances.`,
       field: "fields.values.status",
       severity: "warning",
     });

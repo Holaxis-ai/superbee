@@ -485,7 +485,7 @@ rows above.
 
 | ID | Required behavior | Help/source evidence | Behavioral proof |
 | --- | --- | --- | --- |
-| MUTATION | Repeating an already-satisfied mutation is a successful no-op without weakening an explicit CAS premise. | `packages/cli/src/commands/doc/common.ts::Idempotent: re-writing a doc` | `packages/cli/test/doc.test.ts::doc update: idempotent` |
+| MUTATION | Repeating an already-satisfied mutation is a successful no-op without weakening an explicit CAS premise. | `packages/cli/src/commands/doc/common.ts::Idempotent: a patch that changes NOTHING` | `packages/cli/test/doc.test.ts::doc update: idempotent` |
 
 ## Related boundaries
 

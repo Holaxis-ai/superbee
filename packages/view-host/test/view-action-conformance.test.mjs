@@ -4,15 +4,16 @@ import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { readFile } from "node:fs/promises";
-import { MemoryBackend, writeDoc, loadKinds } from "@superbee/core";
+import { MemoryBackend, loadKinds } from "@superbee/core";
 import { parseActionBridgeMessage } from "../dist/action-bridge.js";
 import { prepareViewDocumentAction } from "../dist/action-preparation.js";
 import { runViewActionConformance } from "./fixtures/view-action-conformance.mjs";
 
 const fixture = JSON.parse(await readFile(new URL("./fixtures/view-action-conformance.json", import.meta.url), "utf8"));
-for (const vector of fixture.cases) for (const edition of vector.editions ?? ["0.1", "0.2"]) {
+const authoringEditions = ["0.1", "0.2", "0.3"];
+for (const vector of fixture.cases) for (const edition of vector.editions ?? authoringEditions) {
   test(`shared View action contract: ${vector.name} (${edition})`, () => runViewActionConformance(vector, edition, fixture, {
-    MemoryBackend, writeDoc, loadKinds, parseActionBridgeMessage, prepareViewDocumentAction,
+    MemoryBackend, loadKinds, parseActionBridgeMessage, prepareViewDocumentAction,
   }));
 }
 
@@ -27,9 +28,9 @@ test("portable View preparation bundles for browsers and passes the shared actio
   const sandbox = { TextEncoder, TextDecoder, structuredClone };
   for (const name of ["process", "Buffer", "require"]) assert.equal(runInNewContext(`typeof ${name}`, sandbox), "undefined");
   runInNewContext(browser.outputFiles[0].text, sandbox);
-  for (const vector of fixture.cases) for (const edition of vector.editions ?? ["0.1", "0.2"]) {
+  for (const vector of fixture.cases) for (const edition of vector.editions ?? authoringEditions) {
     await runViewActionConformance(vector, edition, fixture, {
-      MemoryBackend, writeDoc, loadKinds, parseActionBridgeMessage,
+      MemoryBackend, loadKinds, parseActionBridgeMessage,
       prepareViewDocumentAction: (doc, action, context) => {
         // Browser messages are decoded in their receiving realm, as the action parser requires.
         sandbox.input = { doc: JSON.stringify(doc), action: JSON.stringify(action), context };

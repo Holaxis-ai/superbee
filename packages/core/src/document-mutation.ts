@@ -12,7 +12,7 @@ import { assertTypedListPatch, guardBodyReplace, type BodyReplacePosture } from 
 
 import { assertOrdinaryPatch, prepareDocumentAssignments, prepareDocumentFieldAction, type FieldAction, type FieldActionScope } from "./document-field-actions.js";
 import { prepareKindFieldMutation, type KindFieldMutation } from "./kind-field-mutation.js";
-import { appendVerificationEvent, type AppendVerificationOptions } from "./verification.js";
+import { appendVerificationEvent, verificationEvents, type AppendVerificationOptions } from "./verification.js";
 import { okfValuesEqual } from "./okf-authored-values.js";
 import { isRequestIdentity } from "./uncertain-write.js";
 import { FilesystemIdentityAliasError, InvalidInputError, NonCanonicalDocumentIdError } from "./errors.js";
@@ -356,7 +356,10 @@ function withGenerationMetadata(
     producer,
     kindRequiresActor: kind?.fields.required.includes("actor") ?? false,
     compareTimestamp,
-    allowGeneratedProvenanceSeed: seedGenerationClock || (okfVersion === "0.3" && existing !== undefined),
+    // A meaningful edit must invalidate current verification even when a recipe asked to avoid
+    // creating provenance for an unverified definition.
+    allowGeneratedProvenanceSeed: seedGenerationClock
+      || (okfVersion === "0.3" && existing !== undefined && verificationEvents(existing.frontmatter).length > 0),
     // Every v0.2 create gets one standard clock unless a usable time already exists (an explicit
     // legacy `timestamp`, a declared `generated.at`) or its kind requires `timestamp` (that one
     // clock is defaulted instead when absent). Present unusable legacy values are preserved.

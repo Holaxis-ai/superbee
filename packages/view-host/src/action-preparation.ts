@@ -1,6 +1,6 @@
-import { parseLinksFromDoc } from "@superbee/core/links";
+import { resolveOkfAuthoringVersion } from "@superbee/core/okf-authoring";
 import { prepareDocumentFieldAction } from "@superbee/core/document-field-actions";
-import { prepareDocumentMutationCandidate } from "@superbee/core/document-mutation";
+import { droppedLinks, prepareDocumentMutationCandidate } from "@superbee/core/document-mutation";
 import { resolveKindFieldCoordinate, type KindRegistry } from "@superbee/core/kinds";
 import type { OkfDocument } from "@superbee/core/storage";
 import { parseDocumentAction, MAX_ACTION_BODY_BYTES, type ActionScalar } from "./action-bridge.js";
@@ -20,7 +20,8 @@ function isActionScalar(value: unknown): value is ActionScalar {
 /** Host-neutral proposal policy. Hosts retain authority, confirmation, and final CAS. */
 export function prepareViewDocumentAction(doc: OkfDocument, rawAction: unknown, options: ViewActionPreparationContext) {
   const action = parseDocumentAction(rawAction);
-  const { registry, okfVersion, timestamp } = options;
+  const { registry, timestamp } = options;
+  const okfVersion = resolveOkfAuthoringVersion(options.okfVersion ?? "0.1");
   const actor = options.actor.trim();
   if (!actor) throw new Error("set an action actor for this View host before proposing writes");
   if (doc.id !== action.docId) throw new Error("the action target does not match the loaded document");
@@ -49,10 +50,8 @@ export function prepareViewDocumentAction(doc: OkfDocument, rawAction: unknown, 
   }
   if (bodyAction && new TextEncoder().encode(doc.body).byteLength > MAX_ACTION_BODY_BYTES)
     throw new Error("the existing body exceeds the 64 KiB confirmation limit");
-  if (bodyAction) {
-    const proposed = new Set(parseLinksFromDoc({ ...doc, body: proposedBody }).map(link => JSON.stringify([link.to, link.text])));
-    if (parseLinksFromDoc(doc).some(link => !proposed.has(JSON.stringify([link.to, link.text]))))
-      throw new Error("body proposals must preserve existing cross-links; use the canonical link tools to change relationships");
+  if (bodyAction && droppedLinks(undefined, doc, proposedBody, okfVersion, undefined, "exact-edge").length > 0) {
+    throw new Error("body proposals must preserve existing cross-links; use the canonical link tools to change relationships");
   }
   const beforeRaw = update ? JSON.stringify({ fields: beforeFields, body: doc.body }, null, 2) : bodyAction ? doc.body : doc.frontmatter[fieldCoordinate.storageField];
   let before: ActionScalar | null;
@@ -63,21 +62,15 @@ export function prepareViewDocumentAction(doc: OkfDocument, rawAction: unknown, 
   } else {
     before = beforeRaw;
   }
-  let prepared: ReturnType<typeof prepareDocumentMutationCandidate>;
-  {
-    if (okfVersion !== undefined && okfVersion !== "0.1" && okfVersion !== "0.2") {
-      throw new Error(`unsupported bundle OKF edition '${okfVersion}'`);
-    }
-    const context = { registry, okfVersion: okfVersion ?? "0.1", now: () => timestamp } as const;
-    let candidate = action.kind === "document.set-field"
-      ? prepareDocumentFieldAction(doc, { action: "set", field: action.field, value: action.value }, context).candidate
-      : { frontmatter: doc.frontmatter, body: proposedBody };
-    for (const [field, value] of updates)
-      candidate = prepareDocumentFieldAction({ ...doc, ...candidate }, { action: "set", field, value }, context).candidate;
-    prepared = prepareDocumentMutationCandidate(doc, candidate, {
-      ...context, id: action.docId, strict: true, actor, producer: options.producer, persistActor: true,
-    });
-  }
+  const context = { registry, okfVersion, now: () => timestamp } as const;
+  let candidate = action.kind === "document.set-field"
+    ? prepareDocumentFieldAction(doc, { action: "set", field: action.field, value: action.value }, context).candidate
+    : { frontmatter: doc.frontmatter, body: proposedBody };
+  for (const [field, value] of updates)
+    candidate = prepareDocumentFieldAction({ ...doc, ...candidate }, { action: "set", field, value }, context).candidate;
+  const prepared = prepareDocumentMutationCandidate(doc, candidate, {
+    ...context, id: action.docId, strict: true, actor, producer: options.producer, persistActor: true,
+  });
   const storageFields = Object.fromEntries(updates.map(([field]) => [field, resolveKindFieldCoordinate(okfVersion, kind, field)!.storageField]));
   return {
     ...prepared, action, kind, storageField: fieldCoordinate.storageField, storageFields, before,

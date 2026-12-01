@@ -123,7 +123,7 @@ test("built CLI: init accepts its supported authoring version and rejects false 
 
   try {
     for (const [name, versionArgs, expectedVersion] of [
-      ["default", [], "0.2"],
+      ["default", [], "0.3"],
       ["explicit-v01", ["--okf-version", "0.1"], "0.1"],
       ["explicit-v02", ["--okf-version", "0.2"], "0.2"],
       ["explicit-v03", ["--okf-version", "0.3"], "0.3"],
@@ -138,6 +138,12 @@ test("built CLI: init accepts its supported authoring version and rejects false 
         await readFile(path.join(target, "index.md"), "utf8"),
         new RegExp(`okf_version: ['"]?${expectedVersion.replace(".", "\\.")}['"]?`),
       );
+      if (expectedVersion === "0.2") {
+        const index = await readFile(path.join(target, "index.md"), "utf8");
+        const reopened = run(["init", "--dir", target, "--recipe", "none", "--json"], { cwd: sandbox, env });
+        assert.equal(reopened.status, 0, reopened.stdout + reopened.stderr);
+        assert.equal(await readFile(path.join(target, "index.md"), "utf8"), index);
+      }
     }
 
     for (const [name, requested, extraArgs] of [
@@ -161,8 +167,8 @@ test("built CLI: init accepts its supported authoring version and rejects false 
   }
 });
 
-test("built CLI: default init materializes current workflow recipes and logical progress end to end", async () => {
-  const sandbox = await tempDir("superbee-init-v02-journey-");
+test("built CLI: default init keeps recipe-based creation and document authoring on 0.3", async () => {
+  const sandbox = await tempDir("superbee-init-v03-journey-");
   const target = path.join(sandbox, "bundle");
   const { binDir, env } = await makeBinOnPath();
 
@@ -172,11 +178,12 @@ test("built CLI: default init materializes current workflow recipes and logical 
       env,
     });
     assert.equal(initialized.status, 0, initialized.stdout + initialized.stderr);
+    assert.match(await readFile(path.join(target, "index.md"), "utf8"), /okf_version: ['"]?0\.3['"]?/);
 
     const taskConvention = await readFile(path.join(target, "conventions", "task.md"), "utf8");
     assert.match(taskConvention, /superbee_progress_status/);
     assert.doesNotMatch(taskConvention, /^\s*status:/m);
-    assert.doesNotMatch(taskConvention, /^timestamp:/m, "v0.2 recipe definitions do not invent the legacy clock");
+    assert.doesNotMatch(taskConvention, /^timestamp:/m);
 
     const created = run(
       ["new", "Task", "first", "--title", "First", "--progress_status", "todo", "--dir", target, "--json"],
@@ -193,6 +200,17 @@ test("built CLI: default init materializes current workflow recipes and logical 
       { cwd: sandbox, env },
     );
     assert.equal(updated.status, 0, updated.stdout + updated.stderr);
+
+    const write = [
+      "doc", "write", "notes/guide", "--type", "Note", "--title", "Guide", "--body", "First draft",
+      "--dir", target, "--json",
+    ];
+    const firstWrite = run(write, { cwd: sandbox, env });
+    assert.equal(firstWrite.status, 0, firstWrite.stdout + firstWrite.stderr);
+    const firstRevision = await readFile(path.join(target, "notes", "guide.md"), "utf8");
+    const duplicateWrite = run(write.map(value => value === "First draft" ? "Replacement" : value), { cwd: sandbox, env });
+    assert.match(duplicateWrite.stdout, /code: ALREADY_EXISTS/);
+    assert.equal(await readFile(path.join(target, "notes", "guide.md"), "utf8"), firstRevision);
 
     const listed = run(
       ["list", "--type", "Task", "--field", "progress_status=done", "--dir", target, "--json"],

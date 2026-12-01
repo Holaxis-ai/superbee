@@ -9,7 +9,8 @@ import { mutateDocument } from "../document-mutation.js";
 import { FrontmatterRefusedError, InvalidInputError, OkfActorError } from "../errors.js";
 import { stringifyDoc } from "../frontmatter.js";
 import { FrontmatterLimitError, MalformedDocumentError } from "../frontmatter-contract.js";
-import { isOkfActor } from "../okf-actor.js";
+import { authoredOkfActorForms, isOkfActor } from "../okf-actor.js";
+import { resolveOkfAuthoringVersion, type OkfAuthoringVersion } from "../okf-authoring.js";
 import {
   CONVENTION_TYPE,
   CONVENTIONS_PREFIX,
@@ -231,7 +232,7 @@ function cloneRecipeData<T>(value: T): T {
 /** Edition-specific candidates only: no target reads, permission decision or persistent writes.
  * Connector and Reference wrappers retain the parsed recipe's public carrier shapes. */
 export interface PreparedRecipeInstall {
-  okfVersion: "0.1" | "0.2";
+  okfVersion: OkfAuthoringVersion;
   now: string;
   identity: RecipeStampIdentity;
   docs: OkfDocument[];
@@ -245,13 +246,15 @@ export interface PreparedRecipeInstall {
  * The result shares no mutable data with the parsed source. It is proposal data, not authority. */
 export function prepareRecipeInstall(
   recipe: LoadedRecipe,
-  options: { okfVersion: "0.1" | "0.2"; now: string },
+  options: { okfVersion: OkfAuthoringVersion; now: string },
 ): PreparedRecipeInstall {
   if (typeof options.now !== "string") {
     throw new RecipeInputError("recipe installation preparation requires an explicit retained time");
   }
   const source = cloneRecipeData(recipe);
   const materialized = materializeRecipeForEdition(source, options.okfVersion);
+  assertConnectorsWritable(materialized, options.okfVersion);
+  assertReferencesWritable(materialized, options.okfVersion);
   const identity = recipeStampIdentity(source, materialized);
   const document = (doc: OkfDocument): OkfDocument => recipeDocumentForApply(doc, options.okfVersion, options.now);
   const stamped = (doc: OkfDocument): OkfDocument => withRecipeStamp(document(doc), identity);
@@ -335,16 +338,17 @@ export async function installRecipe(
   recipe: LoadedRecipe,
   options: { now?: string; actor?: string } = {},
 ): Promise<RecipeInstallResult> {
+  const { actor } = options;
   const now = options.now ?? new Date().toISOString();
-  const okfVersion = await readBundleOkfVersion(bundle) ?? "0.1";
+  const okfVersion = resolveOkfAuthoringVersion(await readBundleOkfVersion(bundle) ?? "0.1");
   // Validate before any artifact write, including recipes whose first artifact is a blob.
-  if (okfVersion === "0.2" && options.actor !== undefined && !isOkfActor(options.actor)) {
-    throw new OkfActorError(options.actor, `OKF v0.2 mutation actor '${options.actor}' must be human:<id>, process:<id>, or <producer>/<version>`);
+  const effectiveActor = actor === undefined ? "process:superbee" : actor;
+  if (okfVersion !== "0.1" && !isOkfActor(effectiveActor, okfVersion)) {
+    const refused = String(effectiveActor);
+    throw new OkfActorError(refused, `OKF v${okfVersion} mutation actor '${refused}' must be ${authoredOkfActorForms(okfVersion)}`);
   }
-  const prepared = prepareRecipeInstall(recipe, { okfVersion: okfVersion as "0.1" | "0.2", now });
+  const prepared = prepareRecipeInstall(recipe, { okfVersion, now });
   recipe = { ...recipe, docs: prepared.docs, connectors: prepared.connectors, pages: prepared.pages, references: prepared.references };
-  assertConnectorsWritable(recipe, okfVersion);
-  assertReferencesWritable(recipe, okfVersion);
   await assertConnectorTargets(bundle, recipe, okfVersion);
   await assertPortableTargetsCompatible(bundle, recipe, okfVersion);
 
@@ -368,7 +372,7 @@ export async function installRecipe(
     let changed = true;
     let sourceDiffers = false;
     try {
-      doc = await createRecipeDocument(bundle, doc, okfVersion, now, options.actor);
+      doc = await createRecipeDocument(bundle, doc, okfVersion, now, actor);
       stamps.push("current");
     } catch (err) {
       if (err instanceof VersionConflict) {
@@ -403,7 +407,7 @@ export async function installRecipe(
     let changed = true;
     let sourceDiffers = false;
     try {
-      await createRecipeDocument(bundle, doc, okfVersion, now, options.actor);
+      await createRecipeDocument(bundle, doc, okfVersion, now, actor);
       stamps.push("current");
     } catch (err) {
       if (!(err instanceof VersionConflict)) throw err;
@@ -490,7 +494,7 @@ export async function installRecipe(
     let registry = page.registry;
     let registryChanged = true;
     try {
-      registry = await createRecipeDocument(bundle, registry, okfVersion, now, options.actor);
+      registry = await createRecipeDocument(bundle, registry, okfVersion, now, actor);
     } catch (err) {
       if (!(err instanceof VersionConflict)) throw err;
       const existing = await readDoc(bundle, registry.id);
@@ -512,7 +516,7 @@ export async function installRecipe(
     let desired = reference.doc;
     let changed = true;
     try {
-      desired = await createRecipeDocument(bundle, desired, okfVersion, now, options.actor);
+      desired = await createRecipeDocument(bundle, desired, okfVersion, now, actor);
     } catch (err) {
       if (!(err instanceof VersionConflict)) throw err;
       const existing = await readDoc(bundle, desired.id);
@@ -567,11 +571,11 @@ export async function installRecipe(
  * edition. The parser tolerates unknown top-level keys, so one OKF v0.2 owns (a `tags` that is not
  * a list, say) would otherwise be refused at the Connector's create, after the conventions.
  */
-function assertConnectorsWritable(recipe: LoadedRecipe, okfVersion: string): void {
-  if (okfVersion !== "0.2") return;
+function assertConnectorsWritable(recipe: LoadedRecipe, okfVersion: OkfAuthoringVersion): void {
+  if (okfVersion === "0.1") return;
   for (const { doc } of recipe.connectors ?? []) {
     try {
-      assertAuthoredOkfStandardFields(doc.frontmatter as unknown as OkfRecord, undefined, { phase: "input" });
+      assertAuthoredOkfStandardFields(doc.frontmatter as unknown as OkfRecord, undefined, { okfVersion, phase: "input" });
     } catch (error) {
       if (!(error instanceof InvalidInputError)) throw error;
       throw new RecipeInputError(`recipe '${recipe.id}' cannot install Connector '${doc.id}': ${error.message}; nothing was written`);
@@ -581,11 +585,11 @@ function assertConnectorsWritable(recipe: LoadedRecipe, okfVersion: string): voi
 
 /** References follow Views in the write order, so authoring admission must precede even a
  * blob-only recipe's first write. Use the same edition-specific owner as document mutation. */
-function assertReferencesWritable(recipe: LoadedRecipe, okfVersion: string): void {
-  if (okfVersion !== "0.2") return;
+function assertReferencesWritable(recipe: LoadedRecipe, okfVersion: OkfAuthoringVersion): void {
+  if (okfVersion === "0.1") return;
   for (const { doc } of recipe.references) {
     try {
-      assertAuthoredOkfStandardFields(doc.frontmatter as unknown as OkfRecord, undefined, { phase: "input" });
+      assertAuthoredOkfStandardFields(doc.frontmatter as unknown as OkfRecord, undefined, { okfVersion, phase: "input" });
     } catch (error) {
       if (!(error instanceof InvalidInputError)) throw error;
       throw new RecipeInputError(`recipe '${recipe.id}' cannot install Reference '${doc.id}': ${error.message}; nothing was written`);
@@ -601,7 +605,7 @@ const WRITE_CLOCK = "1970-01-01T00:00:00.000Z";
  * Candidate frontmatter as a write stores it: preparation leaves attribution and the seeded clock to
  * the document mutation, and those bytes count toward the same limits.
  */
-function frontmatterAsWritten(doc: OkfDocument, okfVersion: "0.1" | "0.2"): Frontmatter {
+function frontmatterAsWritten(doc: OkfDocument, okfVersion: OkfAuthoringVersion): Frontmatter {
   return okfVersion === "0.1"
     ? { actor: WRITE_ATTRIBUTION, ...doc.frontmatter }
     : { generated: { by: WRITE_ATTRIBUTION, at: WRITE_CLOCK }, actor: WRITE_ATTRIBUTION, superbee_updated_by: WRITE_ATTRIBUTION, ...doc.frontmatter };
@@ -615,11 +619,8 @@ function frontmatterAsWritten(doc: OkfDocument, okfVersion: "0.1" | "0.2"): Fron
  * refusals lands between two installs. Throws `RecipeInputError` or, for frontmatter,
  * `MalformedDocumentError` naming the document.
  */
-export function assertRecipeStorable(recipe: LoadedRecipe, okfVersion: "0.1" | "0.2"): void {
+export function assertRecipeStorable(recipe: LoadedRecipe, okfVersion: OkfAuthoringVersion): void {
   const prepared = prepareRecipeInstall(recipe, { okfVersion, now: WRITE_CLOCK });
-  const candidate: LoadedRecipe = { ...recipe, docs: prepared.docs, connectors: prepared.connectors, pages: prepared.pages, references: prepared.references };
-  assertConnectorsWritable(candidate, okfVersion);
-  assertReferencesWritable(candidate, okfVersion);
   const documents = [
     ...prepared.docs,
     ...prepared.connectors.map((connector) => connector.doc),
@@ -739,13 +740,14 @@ export function sameInstalledDoc(existing: OkfDocument, desired: OkfDocument, ok
   const { timestamp: _desiredTimestamp, [RECIPE_STAMP_KEY]: _desiredStamp, ...desiredFrontmatter } = desired.frontmatter;
   // The installer is the latest mutation actor, not part of the upstream definition. Its
   // edition-specific coordinate may change without changing source-authored generated.by.
-  const actorField = okfVersion === "0.2" ? "superbee_updated_by" : "actor";
+  const currentProvenance = okfVersion === "0.2" || okfVersion === "0.3";
+  const actorField = currentProvenance ? "superbee_updated_by" : "actor";
   delete existingFrontmatter[actorField];
   delete desiredFrontmatter[actorField];
   // A reading-order placement the bundle added to an installed convention is not drift: the
   // recipe declares none, and evolution keeps it (BUNDLE_LOCAL_PLACEMENT in evolution.ts).
   if (desiredFrontmatter.order === undefined) delete existingFrontmatter.order;
-  if (okfVersion === "0.2") {
+  if (currentProvenance) {
     for (const frontmatter of [existingFrontmatter, desiredFrontmatter]) {
       const generated = plainRecord(frontmatter.generated);
       if (!generated) continue;

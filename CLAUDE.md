@@ -142,7 +142,7 @@ Apply these cross-cutting rules:
 - Keep full verification output in temporary logs; inspect bounded failures and summaries.
 
 `examples/sample-bundle` is the external OKF interop fixture. Existing bundles retain their
-declared OKF edition. New bundles default to v0.2. Other supported editions require an explicit choice.
+declared OKF edition. The CLI defaults new bundles to v0.3. Core's programmatic initializer defaults to v0.2.
 The complete edition and reserved-file rules live at the OKF compatibility link above.
 
 Source comments explain stable, non-obvious reasons. Review history, adjudication narrative,

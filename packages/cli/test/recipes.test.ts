@@ -2645,7 +2645,7 @@ test("status coupling WITH the recipe: an old Context Note is reported stale und
 test("status coupling WITHOUT the recipe: the same old Context Note is NOT reported stale — no horizon declared, no kind to feed one", async () => {
   const dir = await tempDir();
   try {
-    await init(["--dir", dir, "--recipe", "none"], { stdout: () => {} });
+    await init(["--dir", dir, "--okf-version", "0.2", "--recipe", "none"], { stdout: () => {} });
     const bundle: Bundle = { root: dir };
     const oldTs = new Date(Date.now() - 25 * 3_600_000).toISOString(); // 25h old, but no kind horizon here
     await writeDoc(bundle, {
@@ -3077,7 +3077,7 @@ test("shared convention: the second shipped recipe names the convention another 
 test("T12: recipes reports each recipe's stamp state: installed, partial, diverged, unknown, with records, missing ids and the capped unstamped list", async () => {
   const dir = await tempDir();
   try {
-    await init(["--dir", dir], { stdout: () => {} });
+    await init(["--dir", dir, "--okf-version", "0.2"], { stdout: () => {} });
     const fresh = await runJson(recipes, ["--dir", dir]);
     const contextNotes = CONTEXT_NOTES_RECIPE;
     assert.deepEqual(fresh.installed, [{

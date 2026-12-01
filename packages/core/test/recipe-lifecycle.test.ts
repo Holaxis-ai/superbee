@@ -1278,17 +1278,23 @@ test("install actor: attributed new definitions preserve upstream provenance and
   }
 });
 
-test("install actor: invalid v0.2 attribution refuses before documents or an asset-only recipe writes", async () => {
-  for (const assetsOnly of [false, true]) {
+test("install actor: invalid attribution refuses before documents or an asset-only recipe writes", async () => {
+  const cases = [
+    { edition: "0.2", assetsOnly: false, actor: "unqualified actor" },
+    { edition: "0.2", assetsOnly: true, actor: "unqualified actor" },
+    { edition: "0.3", assetsOnly: true, actor: null as unknown as string },
+  ];
+  for (const { edition, assetsOnly, actor } of cases) {
     const backend = new MemoryBackend();
-    const bundle = await v02Bundle(`invalid-install-actor-${assetsOnly}`, backend);
+    const bundle = { root: `mem://invalid-install-actor-${edition}-${assetsOnly}`, backend };
+    await backend.writeReserved("", "index.md", `---\nokf_version: '${edition}'\n---\n`);
     let writes = 0;
     const write = backend.write.bind(backend), writeBlob = backend.writeBlob.bind(backend);
     backend.write = (...args: Parameters<MemoryBackend["write"]>) => { writes++; return write(...args); };
     backend.writeBlob = (...args: Parameters<MemoryBackend["writeBlob"]>) => { writes++; return writeBlob(...args); };
     const recipe = galleryRecipe("1");
     if (assetsOnly) { recipe.docs = []; recipe.governs = []; }
-    await assert.rejects(installRecipe(bundle, recipe, { actor: "unqualified actor" }), { name: "OkfActorError" });
+    await assert.rejects(installRecipe(bundle, recipe, { actor }), { name: "OkfActorError" });
     assert.equal(writes, 0);
     assert.deepEqual(await backend.list(), []);
     assert.deepEqual(await backend.listBlobs(), []);
@@ -1603,7 +1609,7 @@ function orderedListRecipe(version: "1" | "2" | "3"): LoadedRecipe {
   }]);
 }
 
-async function orderedListBundle(edition: "0.1" | "0.2" = "0.2") {
+async function orderedListBundle(edition: "0.1" | "0.2" | "0.3" = "0.2") {
   const backend = new DescriptionProbeBackend();
   await backend.writeReserved("", "index.md", `---\nokf_version: '${edition}'\n---\n`);
   const bundle: Bundle = { root: "mem://ordered-lists", backend };
@@ -1621,9 +1627,9 @@ function changeOrderedList(doc: OkfDocument, keys: string[], change: (values: st
   return edited;
 }
 
-test("list order: direct, stepped and fresh installs reach identical declarations, stamps and section scaffolds in both editions", async (t) => {
+test("list order: direct, stepped and fresh installs agree across supported editions", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse(NOW) });
-  for (const edition of ["0.1", "0.2"] as const) {
+  for (const edition of ["0.1", "0.2", "0.3"] as const) {
     const direct = await orderedListBundle(edition), stepped = await orderedListBundle(edition);
     await evolve(direct.bundle, orderedListRecipe("3"));
     await evolve(stepped.bundle, orderedListRecipe("2"));
@@ -1639,6 +1645,7 @@ test("list order: direct, stepped and fresh installs reach identical declaration
       assert.deepEqual(installed, expected);
       assert.equal(definitionDigest(installed), definitionDigest(expected));
       assert.deepEqual(readRecipeStamp(installed), readRecipeStamp(expected));
+      assert.equal(recipeDrifts(orderedListRecipe("3"), await installedConventionDocs(bundle), edition, NOW), false);
       const parsed = parseConventionDoc(installed, { okfVersion: edition });
       assert.ok(parsed.ok);
       assert.equal(kindInstanceCandidate(parsed.kind, { title: "Order", name: "One" }).body, "# Summary\n\n# Details\n");
@@ -1752,7 +1759,7 @@ test("list order: occurrences deliberately declared by the recipe retain their m
 });
 
 
-test("read-only preparation and direct install agree on every carried artifact in both editions without mutating the source", async () => {
+test("read-only preparation and direct install agree on every carried artifact in each supported edition", async () => {
   const calendar = parseRecipeFiles(RECIPE_FILES, "test:prepared-calendar", { okfVersion: "0.2" });
   assert.ok(calendar.ok);
   const recipe = galleryRecipe("1", ["progress_status"]);
@@ -1764,7 +1771,7 @@ test("read-only preparation and direct install agree on every carried artifact i
   recipe.docs[0]!.body = "# Exhibit\n\nWorkflow field: {{superbee:progress_status}}.\n";
   const original = structuredClone(recipe);
   const identities: unknown[] = [];
-  for (const okfVersion of ["0.1", "0.2"] as const) {
+  for (const okfVersion of ["0.1", "0.2", "0.3"] as const) {
     const backend = new MemoryBackend();
     await backend.writeReserved("", "index.md", `---\nokf_version: '${okfVersion}'\n---\n`);
     const bundle = { root: `memory://prepare-${okfVersion}`, backend };
@@ -1796,6 +1803,7 @@ test("read-only preparation and direct install agree on every carried artifact i
     assert.deepEqual(recipe, original, "candidate changes do not mutate parsed source or its nested Connector");
   }
   assert.deepEqual(identities[0], identities[1], "source identity precedes edition materialization");
+  assert.deepEqual(identities[1], identities[2], "0.3 retains the same recipe source identity");
   assert.throws(() => prepareRecipeInstall(recipe, { okfVersion: "0.2", now: undefined as unknown as string }), RecipeInputError);
 });
 
