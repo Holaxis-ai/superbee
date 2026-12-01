@@ -39,12 +39,15 @@ function sources(dir: string): string[] {
   });
 }
 
-/** Every module specifier a file names, including dynamic imports and require channels. */
-function specifiers(file: string): string[] {
+/** Every module specifier a file names, including dynamic imports and require channels; with
+ * `runtimeOnly`, leaving out `import type` and `export type` declarations, which emit nothing. */
+function specifiers(file: string, runtimeOnly = false): string[] {
   const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const found: string[] = [];
   const visit = (node: ts.Node): void => {
-    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
+    const typeOnly =
+      (ts.isImportDeclaration(node) && node.importClause?.isTypeOnly === true) || (ts.isExportDeclaration(node) && node.isTypeOnly);
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && !(runtimeOnly && typeOnly)) {
       found.push(ts.isStringLiteralLike(node.moduleSpecifier) ? node.moduleSpecifier.text : "<non-literal>");
     }
     if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
@@ -93,14 +96,15 @@ test("runtime dependencies are peers only: Core and zod, one copy each, shared w
   assert.equal(manifest.peerDependencies.zod, "~4.6.7");
 });
 
-/** Every bare specifier an entry reaches through its own relative imports. */
-function reached(entry: string): Set<string> {
+/** Every bare specifier an entry reaches through its own relative imports (with `runtimeOnly`, the
+ * ones its emitted JavaScript loads). */
+function reached(entry: string, runtimeOnly = false): Set<string> {
   const bare = new Set<string>();
   const seen = new Set<string>();
   const walk = (file: string): void => {
     if (seen.has(file)) return;
     seen.add(file);
-    for (const specifier of specifiers(file)) {
+    for (const specifier of specifiers(file, runtimeOnly)) {
       if (specifier.startsWith(".")) walk(path.resolve(path.dirname(file), specifier.replace(/\.js$/, ".ts")));
       else bare.add(specifier);
     }
@@ -112,12 +116,8 @@ function reached(entry: string): Set<string> {
 test("the contract entries carry no engine code, so a browser client can validate and advertise", () => {
   assert.deepEqual([...reached("json-schema.ts")], ["zod"]);
   assert.deepEqual([...reached("canonical-json.ts")], []);
-  // Core's id rules, its search limits and vocabulary, and its section list: none reaches Core's
-  // engine, a store or a Node built-in.
-  assert.deepEqual([...reached("contracts.ts")].sort(), [
-    "@superbee/core/search",
-    "@superbee/core/storage",
-    "@superbee/core/system-documents",
-    "zod",
-  ]);
+  // No Core at all when it runs: the rules it needs are copied in `contract-rules.ts`, pinned to
+  // Core's by `contract-rules.test.ts`. Only a type names Core (`StorePorts`).
+  assert.deepEqual([...reached("contracts.ts", true)], ["zod"]);
+  assert.deepEqual([...reached("contracts.ts")].sort(), ["@superbee/core/storage", "zod"]);
 });

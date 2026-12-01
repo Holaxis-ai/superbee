@@ -20,11 +20,14 @@ import { FOLDER_PAGE_SIZE } from "./bundles-folder-contract.js";
 import { bundlesFolder, type FolderLister } from "./bundles-folder.js";
 import { bundlesModel } from "./bundles-model.js";
 import { documentsCreate } from "./documents-create.js";
+import { documentsDelete, type DocumentDeleter } from "./documents-delete.js";
 import { documentsEdges, type EdgeReader } from "./documents-edges.js";
 import { documentsHistory, type HistoryReader, type HistoryVersion } from "./documents-history.js";
 import { documentsQuery } from "./documents-query.js";
 import { documentsRead } from "./documents-read.js";
+import { documentsReplace } from "./documents-replace.js";
 import { documentsSearch } from "./documents-search.js";
+import { documentsUpdate } from "./documents-update.js";
 import type { Operation, OperationAnswer, OperationContext, OperationContract } from "./operation.js";
 import { recipesApplyEvolution, recipesPreviewEvolution } from "./recipes-evolution.js";
 import { runOperation } from "./run.js";
@@ -149,6 +152,21 @@ export function localHistoryReader(store: StorageBackend): HistoryReader {
   };
 }
 
+/**
+ * `documents.delete.v1`'s removal, with Core's `delete` and its compare-and-swap. A local bundle
+ * keeps no record of what it removed, so the receipt's version names the removal by its content:
+ * the id and the version that left. No read serves it, and a document absent here is absent
+ * (`ENOENT`), never an earlier removal answered again.
+ */
+export function localDocumentDeleter(store: StorageBackend): DocumentDeleter {
+  return async (id, { expectedVersion }) => {
+    if (!(await store.delete(id, { expectedVersion })))
+      throw Object.assign(new Error(`No document '${id}'`), { code: "ENOENT" });
+    const version = versionOfBytes(JSON.stringify({ deletedVersion: expectedVersion, id, superbee: "removed" }));
+    return { version, deletedVersion: expectedVersion, changed: true };
+  };
+}
+
 /** Builds a search source over a store. Core's in-memory source is the default; a door may hand in
  * another, such as a disk-backed index. */
 export type SearchSourceBuilder = (store: StorageBackend, stop?: SearchStopV1) => Promise<SearchSource>;
@@ -184,7 +202,9 @@ export function localSearchSource(store: StorageBackend, build: SearchSourceBuil
  * runs: `search` is a fresh source on each read of it, one per search. `searchScope` binds search
  * cursors to this bundle, and `searchSource` replaces Core's in-memory search source.
  * `recipeSources` are where recipe evolution finds a recipe (Core's built-ins unless the door offers
- * its own), and `actor` is who the door attributes writes to. */
+ * its own), and `actor` is who the door attributes writes to. A replace may remove links
+ * (`allowLinkRemoval`, true unless the door says otherwise): a local bundle is the person's own
+ * folder, and a replace names the exact version its caller read. */
 export function localPorts(
   store: StorageBackend,
   options: {
@@ -192,12 +212,15 @@ export function localPorts(
     readonly searchSource?: SearchSourceBuilder;
     readonly recipeSources?: readonly RecipeSource[];
     readonly actor?: string;
+    readonly allowLinkRemoval?: boolean;
   } = {},
 ) {
   return {
     store,
     recipeSources: options.recipeSources ?? [builtinRecipeSource()],
     ...(options.actor === undefined ? {} : { actor: options.actor }),
+    allowLinkRemoval: options.allowLinkRemoval ?? true,
+    deleteDocument: localDocumentDeleter(store),
     readEdges: localEdgeReader(store),
     listFolder: localFolderLister(store),
     history: localHistoryReader(store),
@@ -231,11 +254,14 @@ export const localOperations: readonly LocalOperation[] = Object.freeze([
   local(bundlesFolder, (all) => all),
   local(bundlesModel, (all) => all),
   local(documentsCreate, (all) => all),
+  local(documentsDelete, (all) => all),
   local(documentsEdges, (all) => all),
   local(documentsHistory, (all) => all),
   local(documentsQuery, (all) => all),
   local(documentsRead, (all) => all),
+  local(documentsReplace, (all) => all),
   local(documentsSearch, (all) => all),
+  local(documentsUpdate, (all) => all),
   local(recipesApplyEvolution, (all) => all),
   local(recipesPreviewEvolution, (all) => all),
 ]);

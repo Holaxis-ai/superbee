@@ -1,7 +1,7 @@
 /** `documents.search.v1`'s contract: ranked full-text hits with excerpts, Core's search request and
  * result as schemas. */
 import { z } from "zod";
-import { SEARCH_FACETS, SEARCH_LIMITS, SEARCH_MATCHES, SEARCH_MATCH_FIELDS } from "@superbee/core/search";
+import { SEARCH_FACETS, SEARCH_LIMITS, SEARCH_MATCHES, SEARCH_MATCH_FIELDS } from "./contract-rules.js";
 import { versionSchema } from "./document-schemas.js";
 import { integer } from "./json-schema.js";
 import { RUN_REFUSALS, defineContract } from "./operation.js";

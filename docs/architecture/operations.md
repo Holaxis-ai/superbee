@@ -32,7 +32,8 @@ every door that offers it gives the same answer.
 
 ## The operations
 
-All are reads except `documents.create.v1` and `recipes.apply-evolution.v1`. Each is a contract in `@superbee/operations/contracts` and an operation in
+All are reads except the four document writes (`documents.create.v1`, `documents.update.v1`,
+`documents.replace.v1`, `documents.delete.v1`) and `recipes.apply-evolution.v1`. Each is a contract in `@superbee/operations/contracts` and an operation in
 `@superbee/operations`, with the id and schemas a door already serves.
 
 | Operation | What it answers | Ports |
@@ -45,16 +46,25 @@ All are reads except `documents.create.v1` and `recipes.apply-evolution.v1`. Eac
 | `bundles.folder.v1` | One page of a folder's direct children | `listFolder` (`FolderLister`): a folder listing |
 | `documents.history.v1` | One page of a document's versions, newest first | `history` (`HistoryReader`): a paged history |
 | `documents.create.v1` | Creates one new document with Core's create-only mutation, never overwriting; refuses an id that is not canonical or would share a file or folder with a stored one under the export's fold; a refusal says `not_applied` or `unknown` | `store`; optional `actor` and `producer` |
+| `documents.update.v1` | Changes part of a stored document with Core's patch mutation at the version read: fields to set or remove, one passage (`bodyEdit`) or the whole body, or one field action alone (tags, sources); never the type or managed frontmatter, and never a link (a body that drops or relabels one, or is a truncated preview, is refused) | `store`; optional `actor` and `producer` |
+| `documents.replace.v1` | Replaces a stored document's whole authored frontmatter and body with Core's replace-document mutation at the version read, keeping its managed frontmatter; never creates or changes type; refuses a truncated preview always, and a body that drops a link unless the door allows it | `store`; optional `actor`, `producer` and `allowLinkRemoval` |
+| `documents.delete.v1` | Removes a stored document at the version read; links to it are neither checked nor changed; the receipt's `version` names the removal | `store`; `deleteDocument` (`DocumentDeleter`): the removal, with its own compare-and-swap |
 | `recipes.preview-evolution.v1` | Core's plan to upgrade what a recipe installed, with the token an apply sends back; at most 100 blockers, all counted | `store`; `recipeSources` (Core's `RecipeSource` list) |
 | `recipes.apply-evolution.v1` | Applies exactly the previewed plan, or refuses saying what was written | `store`; `recipeSources`; optional `actor` |
 
 Core's `StorageBackend` has no link index, folder listing or paged history with a sequence
-number, so those three reads take a port of their own. A door with a database index provides
+number, so those three reads take a port of their own. Its `delete` names no removal, so
+`documents.delete.v1` takes the removal as a port too: a store that keeps what it removed names the
+removal itself, and may answer a repeat at the same version as unchanged. A door with a database index provides
 them; a door over plain files can build them from Core (`queryEdges`, `list`, `versions`) when it
 offers the operation.
 
 `@superbee/operations/local` builds those ports, and a search source, from Core over any store:
-`localPorts(store)` hands in every port and `localOperations` lists what they answer. It is for a
+`localPorts(store)` hands in every port and `localOperations` lists what they answer. A local
+bundle keeps no record of a removal, so its `deleteDocument` names one by its content (the id and
+the version that left), and a document already gone is `document_not_found`. Its replace may remove
+links (`allowLinkRemoval`, unless the door passes `false`): the folder is the person's own, and a
+replace names the exact version its caller read. It is for a
 door over a local bundle (the CLI's `op run`, a local MCP server); it reads the documents it needs
 on each call, so it is no index, and one set of ports may serve a long-lived caller and overlapping runs. Search builds
 Core's in-memory source on each search, with Core's corpus bound, unless the door hands in its own
@@ -72,8 +82,7 @@ found, so a token previewed through one door applies through another that offers
 
 Not here yet: `documents.relationships.v1` (its cursor names its bundle, and changing that changes
 its schema), `bundles.graph.v1` (its read identity covers a door's bundle key, and it reads a
-door's graph index and cache), `bundles.inspect.v1`, `bundles.list.v1`, and the document writes after
-create (`documents.update.v1`, `documents.replace.v1`, `documents.delete.v1`).
+door's graph index and cache), `bundles.inspect.v1` and `bundles.list.v1`.
 
 ## The pieces
 
@@ -88,8 +97,12 @@ create (`documents.update.v1`, `documents.replace.v1`, `documents.delete.v1`).
   no other operation does. `defineOperation(contract, run)`.
 - `OperationRefusal(code, message?, details?)`: what `run`, or a port it calls, throws to refuse.
 - Entry points: `@superbee/operations/contracts` carries contracts, schemas, envelopes and the two
-  generators with no engine code, so a browser client can validate and advertise without Core's
-  engine. `@superbee/operations` adds the operations and the run steps. `@superbee/operations/local`
+  generators with no Core at all: its modules import only zod and each other, so a browser client
+  that may not load Core can validate and advertise every contract. The few rules and constants of
+  Core's the contracts need (the concept-id rule, the bundle sections, search's limits) are copied
+  in `contract-rules.ts`, and `test/contract-rules.test.ts` fails when a copy differs from Core's;
+  `test/contracts-without-core.test.ts` loads the entry with Core unresolvable. (Its type
+  declarations still name Core's `StorageBackend` in `StorePorts`, a type only.) `@superbee/operations` adds the operations and the run steps. `@superbee/operations/local`
   adds the ports for a local bundle (Node only).
 - The run steps, which every door uses:
   - `parseInput(op, input, context, {schema?})`: bound and parse.
@@ -159,10 +172,11 @@ There is no registry here. A door lists the operations it offers.
 
 ### Document writes
 
-`documents.create.v1` sets the pattern update, replace and delete follow. Their answer and refusal
-shapes live once, in `document-write-schemas.ts`: the receipt (`documentId`, `version`, `changed`,
-then what the write passes on: `scope`, `warnings`, `guidance`, `links`) and the refusal details
-(`currentVersion`, `diagnostics`, `inputIssues`).
+Create, update, replace and delete share their answer and refusal shapes, in
+`document-write-schemas.ts`: the receipt (`documentId`, `version`, `changed`, then what the write
+passes on: `scope`, `warnings`, `guidance`, `links`; a delete's receipt is its own), the refusal
+details (`currentVersion`, `diagnostics`, `inputIssues`; an update adds `fieldActionDetails`) and
+the message of each refusal code, the same for every write but `invalid_input`.
 
 - **Two write states.** A document write saves one document, so `writeStates` is `not_applied` and
   `unknown`. `retryable` is the literal `false` in the contract's `error`, so the schema says what
@@ -172,16 +186,32 @@ then what the write passes on: `scope`, `warnings`, `guidance`, `links`) and the
   `not_applied`, the request stopping included. After it, the store's own refusals before it writes
   a byte (the compare-and-swap's, a non-canonical id, an id the filesystem holds under another
   spelling) still say `not_applied`, and anything else says `unknown`. Each write reuses this
-  runtime with its own contract rather than copying it.
+  runtime with its own contract rather than copying it. A delete's save is its `deleteDocument`
+  call; an absent document there says `not_applied` too.
+- **Every write lists the id refusals.** `document_id_not_canonical` and `document_id_collision`
+  are on every write's list: without them, an id a filesystem holds under another spelling would
+  answer `write_outcome_unknown` when nothing was written.
 - **Schema refusals name what to fix.** A contract whose refusals carry `inputIssues` gets them from
   `parseInput` for a schema failure: the input path and a fixed message per issue code, never
   Zod's text, which can quote a value.
 - **Nothing quotes a value.** A Kind finding carries a fixed message per code (or Core's words where
   they name only the Kind's declarations), the field or section, the Kind id, the allowed values and
   the declared type. An input issue carries a path of keys and positions and a fixed message.
-- **Rules across fields run in `run`.** `frontmatter` and `body` are optional in the schema, so a
-  door with another way to supply the document (a create recovered from its own store) can spread
-  the shape; `run` refuses an input without them.
+- **Rules across fields run in `run`.** `frontmatter` and `body` are optional in the create's
+  schema, so a door with another way to supply the document (a create recovered from its own store)
+  can spread the shape; `run` refuses an input without them. An update's rules (one kind of change,
+  `removeFields` beside `setFields`) run there too, and name every rule that fails.
+- **What a version means.** Update, replace and delete take `expectedVersion`, the version from the
+  caller's read, and refuse `version_conflict` with the current one when the document has moved.
+  A delete of a document that is gone is `document_not_found`.
+- **What a door may hand in.** Create, update and replace take `DocumentWritePorts`: the `store`,
+  and optionally `actor`, `producer`, `kinds` (the Kind registry, when the door already loaded it
+  from this store for this write; otherwise the write loads it) and `clock` (the instant the write
+  stamps, such as one instant for every document a recipe installs; otherwise the request's `now`).
+  A delete reads no Kinds and stamps no time.
+- **The edition gate.** A bundle whose edition Core cannot author is not changed: update, replace
+  and create get Core's gate inside the mutation, and delete runs the same gate (`deleteDoc`'s)
+  before it reads, each answering `validation_failed`.
 - **The receipt fits.** An answer over `maximumOutputBytes` (16 KiB) drops `warnings`, `guidance`
   and `links` before the receipt itself.
 - **What a door adds stays in the door.** A door that keys requests by bundle adds `bundleId`; one

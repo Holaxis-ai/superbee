@@ -1,6 +1,6 @@
 /** `bundles.folder.v1`'s contract: one page of a folder's direct children, folders ending in `/`. */
 import { z } from "zod";
-import { assertSafeConceptId } from "@superbee/core/storage";
+import { isSafeConceptId } from "./contract-rules.js";
 import { defineContract, RUN_REFUSALS } from "./operation.js";
 import { READ_INPUT_BYTES, boundedString, optionalSection } from "./read-schemas.js";
 
@@ -8,12 +8,7 @@ import { READ_INPUT_BYTES, boundedString, optionalSection } from "./read-schemas
 export const FOLDER_PAGE_SIZE = 25;
 
 function safeConceptPath(value: string): boolean {
-  try {
-    assertSafeConceptId(value);
-    return true;
-  } catch {
-    return false;
-  }
+  return isSafeConceptId(value);
 }
 // An entry is one segment of a full id. Existing segments that would not be valid as an id on
 // their own, such as a nested drive-like name or legacy spaces, stay listable.

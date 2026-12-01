@@ -34,13 +34,24 @@ export {
   documentsCreateContract,
 } from "./documents-create-contract.js";
 export {
+  documentsUpdateContract,
+  fieldActionDetailsSchema,
+  fieldActionSchema,
+  type FieldActionDetails,
+} from "./documents-update-contract.js";
+export { documentsReplaceContract } from "./documents-replace-contract.js";
+export { DOCUMENT_DELETE_INPUT_BYTES, documentsDeleteContract } from "./documents-delete-contract.js";
+export {
   BODY_DIAGNOSTIC_MESSAGES,
+  DOCUMENT_WRITE_MESSAGES,
+  WRITE_INVALID_INPUT_MESSAGE,
   KIND_DIAGNOSTIC_CODES,
   KIND_DIAGNOSTIC_MESSAGES,
   MANAGED_FIELDS,
   OKF03_LINK_REMOVAL_MESSAGE,
   UNSAFE_KEYS,
   diagnosticSetSchema,
+  documentWriteMessages,
   inputIssuesSchema,
   writeDataShape,
   writeErrorShape,

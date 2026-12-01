@@ -1,0 +1,70 @@
+// Update, replace and delete name a stored document. On a case-insensitive or normalizing
+// filesystem, an id spelled another way than the stored one is the store's own refusal before it
+// writes: document_id_collision, nothing saved, never an unknown outcome. Run in the host-class lane
+// too (`test:host-class`), since the ids differ only by case or Unicode form.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { FilesystemBackend } from "@superbee/core/filesystem";
+import {
+  documentsDelete,
+  documentsReplace,
+  documentsUpdate,
+  runOperation,
+  type OperationContext,
+} from "../dist/index.js";
+import { localPorts } from "../dist/local.js";
+
+const context = (): OperationContext => ({
+  requestId: "request-1",
+  now: new Date("2026-11-30T12:00:00.000Z"),
+  deadline: new Date(Date.now() + 60_000),
+  signal: new AbortController().signal,
+});
+
+test("on a filesystem bundle, an id held under another spelling is never written and never an unknown outcome", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "document-writes-fs-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(path.join(dir, "index.md"), '---\nokf_version: "0.2"\n---\n');
+  await mkdir(path.join(dir, "notes"));
+  await writeFile(path.join(dir, "notes", "one.md"), "---\ntype: Note\ntitle: One\n---\nBody.\n");
+  const caseInsensitive = (await stat(path.join(dir, "NOTES")).catch(() => null)) !== null;
+  const store = new FilesystemBackend(dir);
+  const ports = localPorts(store);
+  const { version } = await store.read("notes/one");
+
+  const answers = [
+    await runOperation(documentsUpdate, { documentId: "Notes/one", expectedVersion: version, setFields: { title: "x" } }, ports, context()),
+    await runOperation(documentsReplace, { documentId: "notes/ONE", expectedVersion: version, frontmatter: { type: "Note" }, body: "" }, ports, context()),
+    await runOperation(documentsDelete, { documentId: "NOTES/one", expectedVersion: version }, ports, context()),
+  ];
+  for (const answer of answers) {
+    const { error } = answer as { ok: false; error: { code: string; writeState: string } };
+    assert.equal(error.code, caseInsensitive ? "document_id_collision" : "document_not_found");
+    assert.equal(error.writeState, "not_applied");
+  }
+  assert.equal((await store.read("notes/one")).version, version);
+});
+
+test("an id not in Unicode NFC names no stored document: document_not_found, nothing saved", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "document-writes-nfc-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(path.join(dir, "index.md"), '---\nokf_version: "0.2"\n---\n');
+  await mkdir(path.join(dir, "notes"));
+  await writeFile(path.join(dir, "notes", "one.md"), "---\ntype: Note\n---\n");
+  const store = new FilesystemBackend(dir);
+  const ports = localPorts(store);
+  const { version } = await store.read("notes/one");
+  const decomposed = "notes/cafe\u0301";
+  for (const answer of [
+    await runOperation(documentsUpdate, { documentId: decomposed, expectedVersion: version, setFields: { title: "x" } }, ports, context()),
+    await runOperation(documentsDelete, { documentId: decomposed, expectedVersion: version }, ports, context()),
+  ]) {
+    const { error } = answer as { ok: false; error: { code: string; writeState: string } };
+    assert.equal(error.code, "document_not_found");
+    assert.equal(error.writeState, "not_applied");
+  }
+  assert.deepEqual(await store.list(), ["notes/one"]);
+});
