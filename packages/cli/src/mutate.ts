@@ -277,7 +277,7 @@ const retriesConflict = (error: unknown, codes: readonly string[], callerVersion
 
 /** The stored document and its version, read as Core's mutation reads it (a safe id, never a
  * bundle's own file); absent is Core's `DocumentNotFoundError`. */
-async function readStored(bundle: Bundle, id: ConceptId): Promise<{ doc: OkfDocument; version: Version }> {
+export async function readStored(bundle: Bundle, id: ConceptId): Promise<{ doc: OkfDocument; version: Version }> {
   try {
     return await readDocVersioned(bundle, id);
   } catch (error) {

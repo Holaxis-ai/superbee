@@ -49,15 +49,16 @@ import {
   writeKinds,
   writeRefusal,
   type CandidateCheckPorts,
+  type ChangePorts,
   type DocumentWritePorts,
 } from "./document-writes.js";
 import { linksAddContract } from "./links-add-contract.js";
 import { defineOperation } from "./operation.js";
 
-/** A link add's ports: the document-write ports and the door's candidate check. Nothing else is
- * the door's to set: an append never drops or relabels a link, never changes the type, and the
- * legacy `timestamp` stays managed. */
-export interface LinkAddPorts extends DocumentWritePorts, CandidateCheckPorts {}
+/** A link add's ports: the document-write ports, the door's candidate check, and whether OKF 0.1's
+ * legacy `timestamp` is kept as stored (`keepLegacyTimestamp`, as an update takes it). An append
+ * never drops or relabels a link and never changes the type, so those are not the door's to set. */
+export interface LinkAddPorts extends DocumentWritePorts, CandidateCheckPorts, Pick<ChangePorts, "keepLegacyTimestamp"> {}
 
 type LinkAddData = z.output<typeof linksAddContract.data>;
 type Warning = NonNullable<LinkAddData["warnings"]>[number];
@@ -197,7 +198,7 @@ export const linksAdd = defineOperation<
         sourceType = typeof existing.frontmatter.type === "string" ? existing.frontmatter.type : "";
         const body = appendedLinkBody(existing, { href, text, target }, okfVersion);
         if (body === undefined) return { frontmatter: existing.frontmatter, body: existing.body };
-        return { frontmatter: refreshLegacyClock(existing.frontmatter, okfVersion, now, false), body };
+        return { frontmatter: refreshLegacyClock(existing.frontmatter, okfVersion, now, ports.keepLegacyTimestamp === true), body };
       },
       assertCandidate: async (existing, candidate) => {
         stillActive(context);

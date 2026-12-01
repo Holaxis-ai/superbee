@@ -192,6 +192,15 @@ test("on OKF 0.1 a change refreshes the legacy timestamp to the write's instant;
   assert.equal(again.version, first.version);
 });
 
+test("on OKF 0.1 a door that keeps the legacy timestamp leaves it as stored, usable or not", async () => {
+  const { store } = await bundle("0.1");
+  await store.write("tasks/c", { id: "tasks/c", frontmatter: { type: "Task", title: "C", stage: "open", timestamp: "yesterday" }, body: "" });
+  data(await run(store, { documentId: "tasks/c", to: "tasks/a" }, { keepLegacyTimestamp: true }));
+  const { doc } = await store.read("tasks/c");
+  assert.equal(doc.frontmatter.timestamp, "yesterday");
+  assert.match(doc.body, /\[tasks\/a\]\(a\.md\)/);
+});
+
 test("a cancelled request saves nothing", async () => {
   const { store, version } = await bundle();
   const aborted = new AbortController();
