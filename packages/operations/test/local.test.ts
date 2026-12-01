@@ -47,19 +47,26 @@ async function folder(t: test.TestContext, files: Record<string, string>): Promi
 
 const doc = (type: string, title: string, body = "") => `---\ntype: ${type}\ntitle: ${title}\n---\n${body}`;
 
-test("the local operations are the packaged reads, create and recipe evolution, in id order, only the writes marked as writing", () => {
-  assert.deepEqual(localOperations.map((op) => op.contract.writes), [undefined, undefined, true, ...Array(5).fill(undefined), true, undefined]);
+test("the local operations are the packaged reads, the document writes and recipe evolution, in id order, only the writes marked as writing", () => {
+  assert.deepEqual(
+    localOperations.filter((op) => op.contract.writes).map((op) => op.contract.id),
+    ["documents.create.v1", "documents.delete.v1", "documents.replace.v1", "documents.update.v1", "recipes.apply-evolution.v1"],
+  );
+  assert.deepEqual(new Set(localOperations.map((op) => op.contract.writes)), new Set([undefined, true]));
   assert.deepEqual(
     localOperations.map((op) => op.contract.id),
     [
       "bundles.folder.v1",
       "bundles.model.v1",
       "documents.create.v1",
+      "documents.delete.v1",
       "documents.edges.v1",
       "documents.history.v1",
       "documents.query.v1",
       "documents.read.v1",
+      "documents.replace.v1",
       "documents.search.v1",
+      "documents.update.v1",
       "recipes.apply-evolution.v1",
       "recipes.preview-evolution.v1",
     ],

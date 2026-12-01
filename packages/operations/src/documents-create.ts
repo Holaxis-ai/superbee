@@ -12,8 +12,8 @@
 import { mutateDocument } from "@superbee/core/document-mutation";
 import type { KindRegistry } from "@superbee/core/kinds";
 import { loadKinds } from "@superbee/core/kinds-load";
-import { FoldedPaths, foldPath } from "@superbee/core/path-fold";
-import { isReservedFile, nonCanonicalDocumentId, pathFromConceptId, type OkfDocument, type StorageBackend } from "@superbee/core/storage";
+import { FoldedPaths } from "@superbee/core/path-fold";
+import { nonCanonicalDocumentId, pathFromConceptId, type OkfDocument, type StorageBackend } from "@superbee/core/storage";
 import type { z } from "zod";
 import { documentsCreateContract } from "./documents-create-contract.js";
 import {
@@ -21,6 +21,7 @@ import {
   fittedReceipt,
   invalidInput,
   notApplied,
+  refuseReservedId,
   stillActive,
   watchedStore,
   writeRefusal,
@@ -61,9 +62,7 @@ export const documentsCreate = defineOperation<
   const { documentId: id, frontmatter, body } = input;
   if (frontmatter === undefined || body === undefined) throw invalidInput("(input)", "Send frontmatter and body.");
   checkFrontmatter(frontmatter);
-  // Folded, so `Index` or `LOG` is refused too: on a case-insensitive disk it is the bundle's own file.
-  if (isReservedFile(pathFromConceptId(foldPath(id))))
-    throw invalidInput("documentId", "This id is kept for a bundle's own files (index, log). Choose another id.");
+  refuseReservedId(id);
   if (nonCanonicalDocumentId(id) !== null) throw notApplied("document_id_not_canonical");
 
   const { backend, started } = watchedStore(store, context);

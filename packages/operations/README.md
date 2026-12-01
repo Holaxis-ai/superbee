@@ -22,6 +22,9 @@ View bridge, a hosted service) calls the same code, so callers get the same answ
 | `bundles.folder.v1` (`bundlesFolder`) | One page of a folder's children | `listFolder`, a folder listing |
 | `documents.history.v1` (`documentsHistory`) | One page of a document's versions | `history`, a paged history |
 | `documents.create.v1` (`documentsCreate`) | Creates one new document, never overwriting; a refusal says whether anything was saved | `store`, optional `actor` and `producer` |
+| `documents.update.v1` (`documentsUpdate`) | Changes fields, one passage or the body of a document at the version read, or applies one field action; keeps every link | `store`, optional `actor` and `producer` |
+| `documents.replace.v1` (`documentsReplace`) | Replaces a document's whole authored frontmatter and body at the version read | `store`, optional `actor`, `producer` and `allowLinkRemoval` |
+| `documents.delete.v1` (`documentsDelete`) | Removes a document at the version read, and names the removal | `store`, `deleteDocument`, the removal |
 | `recipes.preview-evolution.v1` (`recipesPreviewEvolution`) | The plan to upgrade what a recipe installed, and its token | `store`, `recipeSources` |
 | `recipes.apply-evolution.v1` (`recipesApplyEvolution`) | Applies exactly a previewed plan; a refusal says what was written | `store`, `recipeSources`, optional `actor` |
 

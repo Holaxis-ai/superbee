@@ -27,6 +27,47 @@ export const MANAGED_FIELDS: ReadonlySet<string> = new Set([
 /** Object keys no caller may name anywhere in a write. */
 export const UNSAFE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
+/**
+ * The message of each document-write refusal but `invalid_input`, the same for every write that
+ * gives it. `invalid_input` is worded per write, in its contract.
+ */
+export const DOCUMENT_WRITE_MESSAGES = Object.freeze({
+  field_action_refused:
+    "The field change was refused; no change was saved. Use fieldAction add/remove/edit/replace-all for tags or sources. Read the document or retained candidate, select a source by exact id (or unique id-less resource), and supply the observed version for edit/replace-all. Nested collections outside tags/sources require a supported complete-document authoring route.",
+  document_not_found: "The document was not found.",
+  document_exists: "The document already exists; read it before making changes.",
+  version_conflict: "The document changed; read it and reconcile your changes before trying again.",
+  body_edit_mismatch:
+    "The passage must match exactly once. Read the document and choose a unique passage before trying again.",
+  validation_failed: "The candidate or bundle conventions failed validation; no change was saved.",
+  result_too_large: "The candidate exceeds the supported size limit.",
+  cancelled: "The write was cancelled before publication.",
+  deadline_exceeded: "The deadline elapsed before publication.",
+  write_outcome_unknown:
+    "The save outcome is unknown. Read the same document before making another write; do not create a replacement ID.",
+  internal_error: "The write could not be prepared.",
+  document_id_not_canonical:
+    "The document id is not canonical: a path segment starts or ends with whitespace, or the id is not in Unicode NFC. Nothing was saved; create it under its canonical spelling.",
+  document_id_collision:
+    "Another document or file in this bundle differs from this id only by letter case or Unicode form, in its name or a folder, so the two would be one file or folder on a case-insensitive filesystem. Nothing was saved; use that document or choose a distinct id.",
+} as const);
+export type DocumentWriteRefusal = keyof typeof DOCUMENT_WRITE_MESSAGES | "invalid_input";
+
+/** A write contract's messages: `invalidInput` for `invalid_input`, the shared text for the rest. */
+export function documentWriteMessages<const C extends DocumentWriteRefusal>(
+  refusals: readonly C[],
+  invalidInput: string,
+): Readonly<Record<C, string>> {
+  return Object.freeze(
+    Object.fromEntries(
+      refusals.map((code) => [code, code === "invalid_input" ? invalidInput : DOCUMENT_WRITE_MESSAGES[code as keyof typeof DOCUMENT_WRITE_MESSAGES]]),
+    ) as Record<C, string>,
+  );
+}
+
+/** The `invalid_input` message of a write with no wording of its own (replace, delete). */
+export const WRITE_INVALID_INPUT_MESSAGE = "The write input is invalid; nothing was saved.";
+
 /** At most 32 frontmatter fields in one write. */
 export const writeFields = z
   .record(z.string(), z.unknown())

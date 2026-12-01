@@ -252,3 +252,64 @@ test("op run creates a document on a local bundle, attributed to SUPERBEE_ACTOR,
   assert.equal(again.error?.code, "RUNTIME");
   assert.equal((await new FilesystemBackend(where.dir).read("tasks/c")).version, version);
 });
+
+test("op run updates, replaces and deletes a document on a local bundle at the version read, attributed to SUPERBEE_ACTOR", async (t) => {
+  const where = await bundle();
+  const listed = (JSON.parse(await opIn(where, ["list", "--json"])) as { operations: Array<{ id: string }> }).operations;
+  assert.deepEqual(
+    ["documents.update.v1", "documents.replace.v1", "documents.delete.v1"].map((id) => listed.find((operation) => operation.id === id)),
+    [
+      {
+        id: "documents.update.v1",
+        inputs: { required: ["documentId", "expectedVersion"], optional: ["fieldAction", "setFields", "removeFields", "bodyEdit", "body"] },
+        read_only: false,
+      },
+      { id: "documents.replace.v1", inputs: { required: ["documentId", "expectedVersion", "frontmatter", "body"], optional: [] }, read_only: false },
+      { id: "documents.delete.v1", inputs: { required: ["documentId", "expectedVersion"], optional: [] }, read_only: false },
+    ],
+  );
+  const previous = process.env.SUPERBEE_ACTOR;
+  t.after(() => (previous === undefined ? delete process.env.SUPERBEE_ACTOR : (process.env.SUPERBEE_ACTOR = previous)));
+  process.env.SUPERBEE_ACTOR = "process:op-run-test";
+  const store = () => new FilesystemBackend(where.dir);
+  const answer = async (id: string, input: object) => {
+    const ran = await runIn(where, [id, "--input", JSON.stringify(input), "--json"]);
+    return { ...ran, printed: JSON.parse(ran.out) as { ok: boolean; data?: Record<string, unknown>; error?: Record<string, unknown> } };
+  };
+
+  const read = await store().read("tasks/b");
+  const updated = await answer("documents.update.v1", { documentId: "tasks/b", expectedVersion: read.version, setFields: { title: "Order more jars" } });
+  assert.equal(updated.error, undefined, updated.out);
+  const afterUpdate = await store().read("tasks/b");
+  assert.equal(updated.printed.data?.version, afterUpdate.version);
+  assert.equal(afterUpdate.doc.frontmatter.title, "Order more jars");
+
+  const stale = await answer("documents.update.v1", { documentId: "tasks/b", expectedVersion: read.version, setFields: { title: "x" } });
+  assert.deepEqual(stale.printed.error, {
+    code: "version_conflict",
+    message: "The document changed; read it and reconcile your changes before trying again.",
+    retryable: false,
+    writeState: "not_applied",
+    currentVersion: afterUpdate.version,
+  });
+  assert.equal(stale.error?.code, "RUNTIME");
+
+  const replaced = await answer("documents.replace.v1", {
+    documentId: "tasks/b",
+    expectedVersion: afterUpdate.version,
+    frontmatter: { type: "Task", title: "Order jars" },
+    body: "Jars for the honey.\n",
+  });
+  assert.equal(replaced.error, undefined, replaced.out);
+  const afterReplace = await store().read("tasks/b");
+  assert.equal(afterReplace.doc.body, "Jars for the honey.\n");
+  assert.equal(afterReplace.doc.frontmatter.superbee_updated_by, "process:op-run-test");
+
+  const deleted = await answer("documents.delete.v1", { documentId: "tasks/b", expectedVersion: afterReplace.version });
+  assert.equal(deleted.error, undefined, deleted.out);
+  assert.equal(deleted.printed.data?.deletedVersion, afterReplace.version);
+  assert.deepEqual(await store().list("tasks/"), ["tasks/a"]);
+  const again = await answer("documents.delete.v1", { documentId: "tasks/b", expectedVersion: afterReplace.version });
+  assert.equal(again.printed.error?.code, "document_not_found");
+  assert.equal(again.error?.code, "NOT_FOUND");
+});

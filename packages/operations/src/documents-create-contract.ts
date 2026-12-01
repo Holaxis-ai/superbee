@@ -10,6 +10,7 @@ import { z } from "zod";
 import { documentIdSchema } from "./document-schemas.js";
 import {
   FRONTMATTER_TYPE_RULE,
+  documentWriteMessages,
   hasFrontmatterType,
   writeDataShape,
   writeErrorShape,
@@ -23,6 +24,19 @@ export const DOCUMENT_WRITE_INPUT_BYTES = 983_040;
 /** The largest create answer, in canonical-JSON bytes. A receipt over it drops what it passes on
  * beside the receipt (`warnings`, `guidance`, `links`) before the receipt itself. */
 export const DOCUMENT_WRITE_OUTPUT_BYTES = 16 * 1024;
+
+const CREATE_REFUSALS = [
+  "invalid_input",
+  "document_exists",
+  "validation_failed",
+  "result_too_large",
+  "cancelled",
+  "deadline_exceeded",
+  "write_outcome_unknown",
+  "internal_error",
+  "document_id_not_canonical",
+  "document_id_collision",
+] as const;
 
 export const documentsCreateContract = defineContract({
   id: "documents.create.v1",
@@ -43,34 +57,11 @@ export const documentsCreateContract = defineContract({
     })
     .strict(),
   data: z.object(writeDataShape).strict(),
-  refusals: [
-    "invalid_input",
-    "document_exists",
-    "validation_failed",
-    "result_too_large",
-    "cancelled",
-    "deadline_exceeded",
-    "write_outcome_unknown",
-    "internal_error",
-    "document_id_not_canonical",
-    "document_id_collision",
-  ],
-  messages: {
-    invalid_input:
-      "The create input is invalid; nothing was saved. Send documentId, expectAbsent: true, frontmatter (type, title and the fields the Kind requires) and body. Do not send managed frontmatter (timestamp, actor, generated, superbee_updated_by, verified, okf_version).",
-    document_exists: "The document already exists; read it before making changes.",
-    validation_failed: "The candidate or bundle conventions failed validation; no change was saved.",
-    result_too_large: "The candidate exceeds the supported size limit.",
-    cancelled: "The write was cancelled before publication.",
-    deadline_exceeded: "The deadline elapsed before publication.",
-    write_outcome_unknown:
-      "The save outcome is unknown. Read the same document before making another write; do not create a replacement ID.",
-    internal_error: "The write could not be prepared.",
-    document_id_not_canonical:
-      "The document id is not canonical: a path segment starts or ends with whitespace, or the id is not in Unicode NFC. Nothing was saved; create it under its canonical spelling.",
-    document_id_collision:
-      "Another document or file in this bundle differs from this id only by letter case or Unicode form, in its name or a folder, so the two would be one file or folder on a case-insensitive filesystem. Nothing was saved; use that document or choose a distinct id.",
-  },
+  refusals: CREATE_REFUSALS,
+  messages: documentWriteMessages(
+    CREATE_REFUSALS,
+    "The create input is invalid; nothing was saved. Send documentId, expectAbsent: true, frontmatter (type, title and the fields the Kind requires) and body. Do not send managed frontmatter (timestamp, actor, generated, superbee_updated_by, verified, okf_version).",
+  ),
   error: writeErrorShape,
   writes: true,
   writeStates: ["not_applied", "unknown"],

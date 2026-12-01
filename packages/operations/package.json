@@ -1,6 +1,6 @@
 {
   "name": "@superbee/operations",
-  "version": "0.1.0-pre.4",
+  "version": "0.1.0-pre.5",
   "type": "module",
   "description": "Superbee operations: each operation's id, input and answer schemas, refusal codes, bounds and the code that runs it over narrow ports. Doors call operations; admission stays with the door.",
   "license": "Apache-2.0",
@@ -46,7 +46,7 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "test": "node --test ./test/*.test.ts",
-    "test:host-class": "node --test ./test/query-heads.test.ts ./test/documents-create-ids.test.ts",
+    "test:host-class": "node --test ./test/query-heads.test.ts ./test/documents-create-ids.test.ts ./test/document-writes-ids.test.ts",
     "prepublishOnly": "node -e \"console.error('@superbee/operations is released by .github/workflows/release-operations.yml; do not run npm publish here'); process.exit(1)\""
   },
   "peerDependencies": {

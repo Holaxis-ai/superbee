@@ -1,20 +1,30 @@
 /**
  * What the document writes share at run time: the frontmatter guard, the store wrapper that marks
  * where the save starts, the refusal each failure means, the Kind findings as the wire carries
- * them, and the receipt, each bounded by the calling contract. `documents.create.v1` uses them
- * first; update, replace and delete follow.
+ * them, and the receipt, each bounded by the calling contract. Create, update, replace and delete
+ * use them.
  *
  * Every refusal says what was saved. Everything before the store's first `write*` or `delete*`
  * call is `not_applied`; once one has started, any failure but the store's own refusals before a
  * byte is written is `unknown`.
  */
-import { KindConformanceError } from "@superbee/core/document-mutation";
+import { readBundleOkfVersion } from "@superbee/core/bundle-ops";
+import {
+  BodyReplaceError,
+  DocumentNotFoundError,
+  KindConformanceError,
+  bodyPreviewFinding,
+  computeDroppedLinks,
+} from "@superbee/core/document-mutation";
 import type { KindRegistry } from "@superbee/core/kinds";
 import { parseLinksFromDoc } from "@superbee/core/links";
+import { foldPath } from "@superbee/core/path-fold";
 import {
   InvalidInputError,
   MalformedDocumentError,
   VersionConflict,
+  isReservedFile,
+  pathFromConceptId,
   type OkfDocument,
   type StorageBackend,
 } from "@superbee/core/storage";
@@ -23,8 +33,10 @@ import { canonicalJsonByteLength } from "./canonical-json.js";
 import { fieldTypeSchema } from "./bundles-model-contract.js";
 import { versionSchema } from "./document-schemas.js";
 import {
+  BODY_DIAGNOSTIC_MESSAGES,
   KIND_DIAGNOSTIC_MESSAGES,
   MANAGED_FIELDS,
+  OKF03_LINK_REMOVAL_MESSAGE,
   UNSAFE_KEYS,
   kindDiagnosticCodeSchema,
   kindDiagnosticMessageAllowed,
@@ -57,31 +69,70 @@ export function issuePath(path: string): string {
   return fits(first) ? first : "(input)";
 }
 
-const MANAGED_MESSAGE =
+/** The message of a managed field a caller sent. */
+export const MANAGED_MESSAGE =
   "Managed frontmatter is set by the server; remove it (timestamp, actor, generated, superbee_updated_by, verified, okf_version).";
 
-/** The frontmatter is plain JSON data, nested at most 8 levels, with safe key names and no managed
- * field. (A `__proto__` key never reaches here: schema parsing drops it.) */
-export function checkFrontmatter(frontmatter: Record<string, unknown>, at = "frontmatter"): void {
-  const visit = (value: unknown, depth: number, path: string): void => {
-    if (value === null || typeof value === "string" || typeof value === "boolean") return;
-    if (typeof value === "number" && Number.isFinite(value)) return;
+/** `value` is plain JSON data, nested at most 8 levels, with safe key names. Given `{ listMessage }`
+ * instead of `true`, it holds no list anywhere, and the message says what to send instead. (A
+ * `__proto__` key never reaches here: schema parsing drops it.) */
+export function checkJsonData(value: unknown, at: string, lists: true | { readonly listMessage: string } = true): void {
+  const visit = (item: unknown, depth: number, path: string): void => {
+    if (item === null || typeof item === "string" || typeof item === "boolean") return;
+    if (typeof item === "number" && Number.isFinite(item)) return;
     // Containers are bounded, not their scalar leaves.
     if (depth > 8) throw invalidInput(path, "Collections may nest at most 8 levels deep.");
-    if (Array.isArray(value)) {
-      value.forEach((item, index) => visit(item, depth + 1, `${path}.${index}`));
+    if (Array.isArray(item)) {
+      if (lists !== true) throw invalidInput(path, lists.listMessage);
+      item.forEach((child, index) => visit(child, depth + 1, `${path}.${index}`));
       return;
     }
-    if (!value || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype)
+    if (!item || typeof item !== "object" || Object.getPrototypeOf(item) !== Object.prototype)
       throw invalidInput(path, "Only JSON values are accepted.");
-    for (const [key, child] of Object.entries(value)) {
+    for (const [key, child] of Object.entries(item)) {
       if (UNSAFE_KEYS.has(key) || !key || encoder.encode(key).byteLength > 256)
         throw invalidInput(path, "A field name is empty, reserved or longer than 256 bytes.");
       visit(child, depth + 1, `${path}.${key}`);
     }
   };
-  visit(frontmatter, 0, at);
+  visit(value, 0, at);
+}
+
+/** The frontmatter is plain JSON data (`checkJsonData`) with no managed field. */
+export function checkFrontmatter(frontmatter: Record<string, unknown>, at = "frontmatter"): void {
+  checkJsonData(frontmatter, at);
   for (const key of Object.keys(frontmatter)) if (MANAGED_FIELDS.has(key)) throw invalidInput(`${at}.${key}`, MANAGED_MESSAGE);
+}
+
+/** Refuses an id a bundle keeps for its own files (index, log), in any letter case: on a
+ * case-insensitive disk `Index` or `LOG` is the bundle's own file. */
+export function refuseReservedId(id: string): void {
+  if (isReservedFile(pathFromConceptId(foldPath(id))))
+    throw invalidInput("documentId", "This id is kept for a bundle's own files (index, log). Choose another id.");
+}
+
+/** The bundle's OKF edition, as Core's mutation reads it (`0.1` when the root names none). */
+export async function bundleEdition(store: StorageBackend): Promise<string> {
+  return (await readBundleOkfVersion({ root: "/", backend: store })) ?? "0.1";
+}
+
+/** A `validation_failed` refusal with one body finding. */
+const bodyFinding = (code: keyof typeof BODY_DIAGNOSTIC_MESSAGES, message: string = BODY_DIAGNOSTIC_MESSAGES[code]) =>
+  notApplied("validation_failed", { diagnostics: { version: 2, items: [{ code, severity: "error", message }], truncated: false } });
+
+/**
+ * A write that changes a stored body keeps it whole and keeps its links: a body that is a
+ * truncated preview of the stored one is refused, and so, unless `allowLinkRemoval`, is one that
+ * drops or relabels a link (each link's source and target compared exactly). Core's own body guard
+ * runs first, inside the mutation; this is the stricter check for OKF 0.1 and 0.2, where Core
+ * compares links by target only.
+ */
+export function assertBodyPreserved(existing: OkfDocument, body: string, allowLinkRemoval = false): void {
+  if (body === existing.body) return;
+  if (bodyPreviewFinding(existing, body)) throw bodyFinding("BODY_PREVIEW_TRUNCATED");
+  if (allowLinkRemoval) return;
+  const dropped = computeDroppedLinks(parseLinksFromDoc(existing), parseLinksFromDoc({ ...existing, body }), "exact-edge");
+  if (dropped.length) throw bodyFinding("BODY_LINK_REMOVAL");
 }
 
 /** Throws `cancelled` or `deadline_exceeded`, saying nothing was saved, once the request stopped. */
@@ -115,14 +166,29 @@ export function watchedStore(store: StorageBackend, context: OperationContext) {
 /**
  * What a failure while writing means, for `contract`. A port or a check may already have said, as
  * an `OperationRefusal`. The store's own refusals before it writes a byte say `not_applied`: its
- * compare-and-swap (`conflict`: `document_exists` for a create), a non-canonical id and an id the
- * filesystem holds under another spelling. Anything else after the save started is an unknown
- * outcome; before it, Core's refusals say nothing was saved.
+ * compare-and-swap (`conflict`: `document_exists` for a create, `version_conflict` for the rest), a
+ * non-canonical id and an id the filesystem holds under another spelling. Anything else after the
+ * save started is an unknown outcome. Before it, Core's refusals say nothing was saved: a missing
+ * document, a body that drops links or is a preview (its finding worded for `edition`), a Kind's
+ * findings, then `inputError`, the write's own reading of Core's other input refusals, and last
+ * `validation_failed`.
  */
 export function writeRefusal(
   contract: WriteContract,
   error: unknown,
-  { started, registry, conflict }: { readonly started: boolean; readonly registry?: KindRegistry; readonly conflict: string },
+  {
+    started,
+    registry,
+    conflict,
+    edition,
+    inputError,
+  }: {
+    readonly started: boolean;
+    readonly registry?: KindRegistry;
+    readonly conflict: string;
+    readonly edition?: string;
+    readonly inputError?: (error: InvalidInputError) => OperationRefusal | undefined;
+  },
 ): OperationRefusal {
   const listed = (code: string) => (contract.refusals as readonly string[]).includes(code);
   if (error instanceof OperationRefusal) {
@@ -138,6 +204,14 @@ export function writeRefusal(
   if (error instanceof InvalidInputError && error.name === "FilesystemIdentityAliasError" && listed("document_id_collision"))
     return notApplied("document_id_collision", {}, error);
   if (started) return new OperationRefusal("write_outcome_unknown", undefined, { writeState: "unknown" }, { cause: error });
+  if (error instanceof DocumentNotFoundError && listed("document_not_found")) return notApplied("document_not_found", {}, error);
+  if (error instanceof BodyReplaceError) {
+    const { reason } = error.finding;
+    if (reason === "preview_marker" || reason === "stored_body_preview") return withCause(bodyFinding("BODY_PREVIEW_TRUNCATED"), error);
+    if (reason === "dropped_links")
+      return withCause(bodyFinding("BODY_LINK_REMOVAL", edition === "0.3" ? OKF03_LINK_REMOVAL_MESSAGE : undefined), error);
+    return notApplied("validation_failed", {}, error);
+  }
   if (error instanceof KindConformanceError) {
     let diagnostics: DiagnosticSet | undefined;
     try {
@@ -147,10 +221,17 @@ export function writeRefusal(
     }
     return notApplied("validation_failed", diagnostics ? { diagnostics } : {}, error);
   }
+  if (error instanceof InvalidInputError) {
+    const own = inputError?.(error);
+    if (own) return own;
+  }
   if (error instanceof InvalidInputError || error instanceof MalformedDocumentError)
     return notApplied("validation_failed", {}, error);
   return notApplied("internal_error", {}, error);
 }
+
+const withCause = (refused: OperationRefusal, cause: unknown) =>
+  new OperationRefusal(refused.code, refused.answerMessage, refused.details, { cause });
 
 /** One Kind finding while it is built. */
 interface KindFinding {
