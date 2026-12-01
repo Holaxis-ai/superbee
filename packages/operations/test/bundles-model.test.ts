@@ -152,6 +152,21 @@ test("more than 256 Kind definitions is result_too_large", async () => {
   );
 });
 
+test("256 registry warnings are answered; one more is result_too_large", async () => {
+  const broken = (count: number) => {
+    const types = Object.fromEntries(Array.from({ length: count }, (_, i) => [`f${i}`, "not-a-type"]));
+    return { ...PERSON, fields: { required: [], optional: Object.keys(types), types } };
+  };
+  const answered = (await runOperation(bundlesModel, {}, { store: await bundle(ROOT, { person: broken(256) }) }, context())) as {
+    data: Record<string, any>;
+  };
+  assert.equal(answered.data.model.registryWarnings.length, 256);
+  assert.deepEqual(
+    await runOperation(bundlesModel, {}, { store: await bundle(ROOT, { person: broken(257) }) }, context()),
+    refusal("result_too_large", "The operation result exceeds its safe size limit."),
+  );
+});
+
 test("the model takes no input keys", async () => {
   for (const input of [{ bundleId: "a.b" }, { extra: true }, null, []])
     assert.deepEqual(
