@@ -105,12 +105,12 @@ function registeredProfileImports(source, external) {
   return admitted;
 }
 
-// The operation module is loaded only inside a serialized fresh child, after accepted
+// The local plugin's module is loaded only inside a serialized fresh child, after accepted
 // selection. Recognize that dispatch and its parent authorization handshake, not arbitrary imports.
 function localPluginRunImports(source, external) {
   const loaders = source.statements.filter(node => ts.isFunctionDeclaration(node) && node.name?.text === 'localPluginRunChild');
   if (!loaders.length) return [];
-  assert.equal(loaders.length, 1, 'unique local operation child');
+  assert.equal(loaders.length, 1, 'unique local plugin run child');
   const loader = loaders[0];
   assert.ok(loader.parameters.length === 0 || (loader.parameters.length === 1 && ts.isIdentifier(loader.parameters[0].name) && /^readBytes\d*$/.test(loader.parameters[0].name.text)), 'reviewed child signature');
   const names = new Map();

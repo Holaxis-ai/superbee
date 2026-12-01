@@ -12,9 +12,9 @@
 // registration is what durably silences every proactive channel, on every synced machine; the
 // record's body names drafting a Kind as the priced reopen route.
 //
-// What these commands store names no door: the prose describes the action, never a command, so
-// any door performing the same action writes the same bytes. Commands go only in the receipt this
-// door prints (`apply`, `reopen`, `help`).
+// What these commands store is Core's default prose, which names no door: any door performing the
+// same action writes the same bytes. Commands go only in the receipt this door prints (`apply`,
+// `reopen`, `help`).
 import type { MutateDocumentOptions } from "@superbee/core";
 import {
   KindAuthoringError, prepareKindDraft, prepareKindDraftMutation, prepareKindDismissal,
@@ -39,13 +39,6 @@ function targetSuffix(values: Pick<KindDraftFlags, "dir">): CommandText {
   let suffix = commandFragment``;
   if (values.dir !== undefined) suffix = commandFragment`${suffix} --dir ${commandToken(values.dir)}`;
   return suffix;
-}
-
-function inferredBody(type: string, count: number): string {
-  return (
-    `Drafted from ${count} existing '${type}' instance${count === 1 ? "" : "s"}. It ratifies the ` +
-    "shape those instances already share; evolve it by adding fields to this Kind.\n"
-  );
 }
 
 /** Presentation-only mapping of core facts to the established CLI contract. */
@@ -80,7 +73,7 @@ export async function kindDraftCommand(
   const inv = cliInvocation();
   const suffix = targetSuffix(values);
   const bundle = await openBundle(values.dir);
-  const plan = await authoringRead(() => prepareKindDraft(bundle, type, { inferredBody, inferredDescription: (_type, count) => `Drafted from ${count} existing instance${count === 1 ? "" : "s"}.` }), type, values);
+  const plan = await authoringRead(() => prepareKindDraft(bundle, type), type, values);
 
   if (values.apply === undefined) {
     const candidate: Record<string, unknown> = {
@@ -180,27 +173,7 @@ export async function kindDismissCommand(
   const bundle = await openBundle(values.dir);
   const prepared = await authoringRead(() => prepareKindDismissal(bundle, type, {
     actor: values.actor?.trim(),
-    body: (_type, catalog) => {
-      const reason = values.reason?.trim();
-      const bodyLines = [
-        `The human declined a Kind for '${type}'${reason ? `: ${reason}` : ""}. This declaration-free`,
-        "convention records that decision so no future session re-proposes it.",
-        "",
-        // O3: the priced reopen route is drafting a Kind — it forecasts instance conformance before
-        // any write, which recipe evolution's additive plan does not. The receipt's `reopen` is
-        // this door's command for it.
-        `Reopen by drafting a Kind for '${type}'. A draft is read-only until applied; it prices adding`,
-        "a real schema against the existing instances before anything is written.",
-      ];
-      if (catalog) {
-        bodyLines.push(
-          "",
-          `The builtin recipe '${catalog.recipeId}' defines a full '${type}' schema; drafting a Kind`,
-          "adopts it with an instance-conformance forecast.",
-        );
-      }
-      return `${bodyLines.join("\n")}\n`;
-    },
+    reason: values.reason,
   }), type, values);
   const { id, catalog } = prepared;
   if (!prepared.options) {

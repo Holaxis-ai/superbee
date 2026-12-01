@@ -9,8 +9,7 @@ export type { DraftInstanceStats, DraftPromotion } from "@superbee/core/kind-aut
 import { inferKindCandidate as inferCore } from "@superbee/core/kind-authoring";
 import type { DraftInstanceStats } from "@superbee/core/kind-authoring";
 import type { OkfDocument } from "@superbee/core";
-/** The description wording `kind draft` stores (it names no command); inference itself is core-owned. */
+/** Inference and its default description are core-owned; this keeps the CLI's old signature. */
 export function inferKindCandidate(type: string, instances: readonly OkfDocument[], stats?: DraftInstanceStats) {
-  const count = stats?.count ?? instances.length;
-  return inferCore(type, instances, stats, `Drafted from ${count} existing instance${count === 1 ? "" : "s"}.`);
+  return inferCore(type, instances, stats);
 }
