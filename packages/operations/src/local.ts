@@ -1,23 +1,27 @@
 /**
- * Ports for a door over a local bundle: the link index, folder listing, paged history and search
- * source that some operations need beyond the store, each built from Core over the store itself.
- * A store keeps no index, so each port reads the documents it needs on every call; that is the
- * cost of a bundle that is plain files. Node only: this entry may reach Core's filesystem code,
+ * Ports for a door over a local bundle: the link index, folder listing, document list, paged
+ * history, search source and bundle description that some operations need beyond the store, each
+ * built from Core over the store itself. A store keeps no index, so each port reads the documents
+ * it needs on every call; that is the cost of a bundle that is plain files. Node only: this entry may reach Core's filesystem code,
  * and nothing in `@superbee/operations/contracts` imports it.
  */
 import { builtinRecipeSource } from "@superbee/core/builtin-recipes";
+import { BUNDLE_NAME_DOC_ID, BUNDLE_NAME_DOC_TYPE, declaredBundleId } from "@superbee/core/dependencies";
 import { docVersions, queryEdges, queryHeads } from "@superbee/core/engine";
 import { stringifyDoc, type Frontmatter } from "@superbee/core/document-codec";
 import { FilesystemBackend } from "@superbee/core/filesystem";
 import { readRawFilesystemDocument } from "@superbee/core/publication-filesystem";
 import type { RecipeSource } from "@superbee/core/recipe-sources";
 import { searchSourceFromBackend, type SearchSource, type SearchStopV1 } from "@superbee/core/search";
-import { InvalidInputError, type StorageBackend } from "@superbee/core/storage";
+import { InvalidInputError, MalformedDocumentError, type OkfDocument, type StorageBackend } from "@superbee/core/storage";
 import type { z } from "zod";
 import { sectionOf } from "@superbee/core/system-documents";
 import { versionOfBytes } from "@superbee/core/versioning";
 import { FOLDER_PAGE_SIZE } from "./bundles-folder-contract.js";
 import { bundlesFolder, type FolderLister } from "./bundles-folder.js";
+import { bundlesGraph } from "./bundles-graph.js";
+import type { BundleCapabilities, PublicBundle } from "./bundles-inspect-contract.js";
+import { bundlesInspect, type InspectPorts } from "./bundles-inspect.js";
 import { bundlesModel } from "./bundles-model.js";
 import type { LinkChange } from "./document-writes.js";
 import { documentsCreate } from "./documents-create.js";
@@ -26,12 +30,14 @@ import { documentsEdges, type EdgeReader } from "./documents-edges.js";
 import { documentsHistory, type HistoryReader, type HistoryVersion } from "./documents-history.js";
 import { documentsQuery } from "./documents-query.js";
 import { documentsRead } from "./documents-read.js";
+import { documentsRelationships } from "./documents-relationships.js";
 import { documentsReplace } from "./documents-replace.js";
 import { documentsSearch } from "./documents-search.js";
 import { documentsUpdate } from "./documents-update.js";
 import type { Operation, OperationAnswer, OperationContext, OperationContract } from "./operation.js";
 import { recipesApplyEvolution, recipesPreviewEvolution } from "./recipes-evolution.js";
 import { runOperation } from "./run.js";
+import { operationTool } from "./tools.js";
 
 /** Code point order: UTF-8 byte order, the order an indexed store sorts ids in. */
 function compareCodePoints(a: string, b: string): number {
@@ -179,6 +185,54 @@ export function localDocumentDeleter(store: StorageBackend): DocumentDeleter {
   };
 }
 
+/** `bundles.inspect.v1`'s description of a folder: its `bundle_id` and title from `docs/bundle`
+ * (Core's `Bundle Name` document), empty when the folder declares none. A folder keeps no purpose,
+ * domains, lifecycle or sensitivity; those are empty too. */
+export async function localBundleDescription(store: StorageBackend): Promise<PublicBundle> {
+  let named: OkfDocument | undefined;
+  try {
+    named = (await store.read(BUNDLE_NAME_DOC_ID)).doc;
+  } catch (error) {
+    const absent = (error as { code?: unknown } | null)?.code === "ENOENT" || error instanceof MalformedDocumentError;
+    if (!absent) throw error;
+  }
+  const { type, title } = named?.frontmatter ?? {};
+  const marked = typeof type === "string" && type.trim() === BUNDLE_NAME_DOC_TYPE;
+  return {
+    bundleId: declaredBundleId(named) ?? "",
+    name: marked && typeof title === "string" ? title.trim() : "",
+    purpose: "",
+    domains: [],
+    lifecycle: "",
+    sensitivity: "",
+  };
+}
+
+/** `bundles.inspect.v1`'s capabilities: what the store declares (Core's `capabilities()`), and
+ * false for what it does not. */
+export function localCapabilities(store: StorageBackend): BundleCapabilities {
+  const declared = store.capabilities?.();
+  return {
+    history: declared?.history ?? false,
+    enforcedCas: declared?.enforced_cas ?? false,
+    blobs: declared?.blobs ?? false,
+    projections: declared?.projections ?? false,
+    backlinks: declared?.backlinks ?? false,
+  };
+}
+
+/** `bundles.inspect.v1`'s tools: the rows of `offered` (operation ids), only those of `selected`
+ * when given, in `offered`'s order. */
+export function localToolLister(offered: readonly string[]): InspectPorts["offeredTools"] {
+  return async (selected) =>
+    offered
+      .filter((id) => selected === undefined || selected.includes(id))
+      .flatMap((id) => {
+        const tool = operationTool(id);
+        return tool === undefined ? [] : [tool.toolName];
+      });
+}
+
 /** Builds a search source over a store. Core's in-memory source is the default; a door may hand in
  * another, such as a disk-backed index. */
 export type SearchSourceBuilder = (store: StorageBackend, stop?: SearchStopV1) => Promise<SearchSource>;
@@ -225,8 +279,14 @@ export function localPorts(
     readonly recipeSources?: readonly RecipeSource[];
     readonly actor?: string;
     readonly links?: LinkChange;
+    /** How `bundles.inspect.v1` describes the bundle; from `docs/bundle` by default. */
+    readonly bundle?: PublicBundle;
+    /** The operation ids this door offers, which `bundles.inspect.v1` lists as tools; every local
+     * operation by default. */
+    readonly operations?: readonly string[];
   } = {},
 ) {
+  const offered = options.operations ?? localOperations.map(({ contract }) => contract.id);
   return {
     store,
     recipeSources: options.recipeSources ?? [builtinRecipeSource()],
@@ -235,6 +295,10 @@ export function localPorts(
     deleteDocument: localDocumentDeleter(store),
     readEdges: localEdgeReader(store),
     listFolder: localFolderLister(store),
+    listDocumentIds: () => store.list(),
+    describeBundle: async () => options.bundle ?? localBundleDescription(store),
+    offeredTools: localToolLister(offered),
+    capabilities: async () => localCapabilities(store),
     history: localHistoryReader(store),
     get search(): SearchSource {
       return localSearchSource(store, options.searchSource);
@@ -264,6 +328,8 @@ function local<Id extends string, I extends z.ZodObject, D extends z.ZodObject, 
 /** The operations {@link localPorts} answer, in id order. */
 export const localOperations: readonly LocalOperation[] = Object.freeze([
   local(bundlesFolder, (all) => all),
+  local(bundlesGraph, (all) => all),
+  local(bundlesInspect, (all) => all),
   local(bundlesModel, (all) => all),
   local(documentsCreate, (all) => all),
   local(documentsDelete, (all) => all),
@@ -271,6 +337,7 @@ export const localOperations: readonly LocalOperation[] = Object.freeze([
   local(documentsHistory, (all) => all),
   local(documentsQuery, (all) => all),
   local(documentsRead, (all) => all),
+  local(documentsRelationships, (all) => all),
   local(documentsReplace, (all) => all),
   local(documentsSearch, (all) => all),
   // A local replace may remove links; a local update keeps them, as it always has.

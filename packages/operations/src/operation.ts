@@ -111,6 +111,9 @@ export interface OperationContract<
   /** Bounds on the canonical JSON of the input and of the whole answer, in UTF-8 bytes. */
   readonly maximumInputBytes: number;
   readonly maximumOutputBytes: number;
+  /** Set on an answer that gathers many bounded records (a whole bundle's graph): its bytes are
+   * measured with `canonicalGraphJson`, whose traversal bound is wider, not `canonicalJson`. */
+  readonly largeAnswer?: true;
 }
 
 export interface Operation<
@@ -162,6 +165,7 @@ export function defineContract<
   // A door composes by spreading `.shape`, which would drop an object-level check silently.
   if (contract.input.def.checks?.length) fail("input has an object-level check; put rules across fields in run");
   if (contract.writes !== undefined && contract.writes !== true) fail("writes is true or absent");
+  if (contract.largeAnswer !== undefined && contract.largeAnswer !== true) fail("largeAnswer is true or absent");
   if (contract.error && Object.hasOwn(contract.error, "writeState")) fail("names writeState, which the runner owns");
   if (contract.writes) {
     const absent = WRITE_REFUSALS.filter((code) => !(contract.refusals as readonly string[]).includes(code));

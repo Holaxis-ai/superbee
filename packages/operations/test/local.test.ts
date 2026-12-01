@@ -57,6 +57,8 @@ test("the local operations are the packaged reads, the document writes and recip
     localOperations.map((op) => op.contract.id),
     [
       "bundles.folder.v1",
+      "bundles.graph.v1",
+      "bundles.inspect.v1",
       "bundles.model.v1",
       "documents.create.v1",
       "documents.delete.v1",
@@ -64,6 +66,7 @@ test("the local operations are the packaged reads, the document writes and recip
       "documents.history.v1",
       "documents.query.v1",
       "documents.read.v1",
+      "documents.relationships.v1",
       "documents.replace.v1",
       "documents.search.v1",
       "documents.update.v1",
@@ -273,4 +276,49 @@ test("read, query and model answer over the same ports a door hands in", async (
   assert.equal(data(await run("documents.read.v1", { documentId: "notes/n" }, store)).document.body, "Hello.\n");
   assert.deepEqual(data(await run("documents.query.v1", {}, store)).documents.map((head: { id: string }) => head.id), ["notes/n"]);
   assert.equal(data(await run("bundles.model.v1", {}, store)).okfVersion, "0.2");
+});
+
+test("graph and relationships read a folder: every document, its links, and a page of one document's links", async (t) => {
+  const store = await folder(t, {
+    "index.md": '---\nokf_version: "0.2"\ntitle: Example\n---\n',
+    "people/bob.md": doc("Person", "Bob", "Sees [Ann](ann.md).\n"),
+    "people/ann.md": doc("Person", "Ann", "Knows [Bob](bob.md).\n"),
+  });
+  const graph = data(await run("bundles.graph.v1", {}, store));
+  assert.deepEqual(graph.documents.map((head: { id: string }) => head.id), ["people/ann", "people/bob"]);
+  assert.deepEqual(graph.relationships.map(({ from, to }: { from: string; to: string }) => `${from}>${to}`), ["people/ann>people/bob", "people/bob>people/ann"]);
+  assert.deepEqual(data(await run("documents.relationships.v1", { documentId: "people/bob" }, store)), {
+    links: [
+      { documentId: "people/ann", title: "Ann", label: "Bob", direction: "incoming" },
+      { documentId: "people/ann", title: "Ann", label: "Ann", direction: "outgoing" },
+    ],
+  });
+});
+
+test("inspect describes a folder from docs/bundle, its store's declared capabilities, and the tools the door offers", async (t) => {
+  const store = await folder(t, {
+    "index.md": '---\nokf_version: "0.2"\n---\n',
+    "docs/bundle.md": "---\ntype: Bundle Name\ntitle: ' Team notes '\nbundle_id: team-notes\n---\n",
+  });
+  const inspected = data(await run("bundles.inspect.v1", {}, store));
+  assert.deepEqual(inspected.bundle, { bundleId: "team-notes", name: "Team notes", purpose: "", domains: [], lifecycle: "", sensitivity: "" });
+  const declared = store.capabilities();
+  assert.deepEqual(inspected.capabilities, {
+    history: declared.history ?? false,
+    enforcedCas: declared.enforced_cas,
+    blobs: declared.blobs,
+    projections: declared.projections ?? false,
+    backlinks: declared.backlinks ?? false,
+  });
+  assert.equal(inspected.operations.length, localOperations.length);
+  assert.ok(inspected.operations.includes("read_bundle_graph") && !inspected.operations.includes("list_bundles"));
+  const narrowed = await localOperations
+    .find((op) => op.contract.id === "bundles.inspect.v1")!
+    .answer({ operations: ["documents.read.v1", "documents.update.v1"] }, localPorts(store, { operations: ["documents.read.v1", "bundles.inspect.v1"] }), context());
+  assert.deepEqual(data(narrowed).operations, ["read_document"]);
+  // A folder that names itself nowhere, or names itself with another type, has an empty description.
+  const bare = await folder(t, { "docs/bundle.md": "---\ntype: Note\ntitle: Mine\nbundle_id: mine\n---\n" });
+  assert.deepEqual(data(await run("bundles.inspect.v1", {}, bare)).bundle, { bundleId: "", name: "", purpose: "", domains: [], lifecycle: "", sensitivity: "" });
+  const memory = new MemoryBackend();
+  assert.deepEqual(data(await run("bundles.inspect.v1", {}, memory)).bundle.name, "");
 });

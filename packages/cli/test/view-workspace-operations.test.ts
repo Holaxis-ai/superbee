@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { initBundle } from "@superbee/core";
+import { localOperations } from "@superbee/operations/local";
 import { OPERATION_TOOLS } from "@superbee/operations/tools";
 
 import { addCatalogEntry } from "../src/catalog.js";
@@ -32,7 +33,9 @@ test("localOperationTools offers every local operation with its tool row and sch
   const tools = localOperationTools();
   assert.deepEqual(
     tools.map(({ operationId, toolName, title, description, annotations }) => ({ operationId, toolName, title, description, annotations })),
-    OPERATION_TOOLS.map(({ operationId, toolName, title, description, annotations }) => ({ operationId, toolName, title, description, annotations })),
+    OPERATION_TOOLS.filter(({ operationId }) => localOperations.some(({ contract }) => contract.id === operationId)).map(
+      ({ operationId, toolName, title, description, annotations }) => ({ operationId, toolName, title, description, annotations }),
+    ),
   );
   const read = tools.find(({ toolName }) => toolName === "read_document")!;
   assert.equal(read.writes, false);

@@ -77,11 +77,14 @@ async function runIn(where: { dir: string; home: string; cwd: string }, argv: st
 
 const INPUTS: Record<string, object> = {
   "bundles.folder.v1": { folder: "tasks" },
+  "bundles.graph.v1": { includeBodies: true },
+  "bundles.inspect.v1": { operations: ["documents.read.v1"] },
   "bundles.model.v1": {},
   "documents.edges.v1": { to: "people/bob" },
   "documents.history.v1": { documentId: "tasks/a", includeContent: true },
   "documents.query.v1": { type: "Task", order: "newest" },
   "documents.read.v1": { documentId: "tasks/a" },
+  "documents.relationships.v1": { documentId: "people/bob" },
   "documents.search.v1": { query: "bees" },
 };
 
