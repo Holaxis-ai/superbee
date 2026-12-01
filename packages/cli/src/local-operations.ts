@@ -12,7 +12,7 @@ import { operationTool, type OperationTool } from "@superbee/operations/tools";
 import { assertActorAcceptedByBundle } from "./actor.js";
 import { CliError } from "./errors.js";
 import { LocalSearch, type LocalSearchDeps } from "./local-search.js";
-import { DEFAULT_SOURCES } from "./recipe-resolver.js";
+import { operationsDoorRecipeSources } from "./recipe-resolver.js";
 
 /** A context with no deadline: a command runs until it finishes or `signal` aborts. */
 export function cliOperationContext(signal: AbortSignal = new AbortController().signal): OperationContext {
@@ -22,9 +22,9 @@ export function cliOperationContext(signal: AbortSignal = new AbortController().
 /** Every port the local operations take, over `bundle`'s store. Search goes through the same
  * local search as `superbee search` (the disk index, in memory only when it is unavailable), and a
  * search cursor is bound to the bundle's root, as `superbee search` binds it; `close()` releases the
- * index, which otherwise stays open for the ports' lifetime, one command. Recipes resolve as
- * `recipe evolve` resolves them (registered plugins, built-ins, then a folder path), and writes are
- * attributed to `actor`. `operations` are the ids the door offers, which `bundles.inspect.v1` lists
+ * index, which otherwise stays open for the ports' lifetime, one command. Recipes resolve by name
+ * only (`operationsDoorRecipeSources`: registered plugins and built-ins, never a folder path), and
+ * writes are attributed to `actor`. `operations` are the ids the door offers, which `bundles.inspect.v1` lists
  * as its tools (every local operation unless the door says otherwise). */
 export function localBundlePorts(
   bundle: Bundle,
@@ -34,7 +34,7 @@ export function localBundlePorts(
   const ports = localPorts(backendFor(bundle), {
     searchScope: versionOfBytes(bundle.root),
     searchSource: async (store) => local.source(store),
-    recipeSources: DEFAULT_SOURCES,
+    recipeSources: operationsDoorRecipeSources(),
     ...(options.actor === undefined ? {} : { actor: options.actor }),
     ...(options.operations === undefined ? {} : { operations: options.operations }),
   });
