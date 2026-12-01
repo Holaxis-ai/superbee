@@ -17,12 +17,15 @@ import {
   KIND_FIELD_TYPES,
   loadKinds,
   parseConventionDoc,
+  PROGRESS_STATUS_FIELD,
+  progressStatusStorageField,
   projectKindForAuthoring,
   readBundleOkfVersion,
   RESERVED_KIND_FIELD_NAMES,
   SUPPORTED_OKF_AUTHORING_VERSIONS,
   type Bundle,
   type ConceptId,
+  type KindConvention,
   type KindFieldMutation,
   type KindRegistry,
 } from "@superbee/core";
@@ -31,7 +34,7 @@ import { kindsChangeField, OperationRefusal, runParsed, type KindChangePorts, ty
 import { openBundle } from "../bundle.js";
 import { CliError } from "../errors.js";
 import { cliOperationContext, guardedForWrites, operationFailure } from "../local-operations.js";
-import { commandToken } from "../command-text.js";
+import { commandFragment, commandLiteral, commandQuoted, commandToken, joinCommandTokens, type CommandText } from "../command-text.js";
 import { parseSelectorOrUsage, type SelectorResolution } from "../args.js";
 import { CLI_LEAVES } from "../command-spec.js";
 import { render, resolveMode } from "../output.js";
@@ -55,10 +58,11 @@ The plural 'kinds' command LISTS what a bundle declares; this singular 'kind' co
 (mirroring 'recipes'/'recipe'). A field added without --required is OPTIONAL; --values restricts
 it to an enumerated set, and --type declares its value type in fields.types. Both change the
 declaration only; existing instances are never rewritten. A change that narrows the Kind (a
-required field, values or a type) is checked against every existing instance first: if any would
-not satisfy the changed Kind, nothing is written and the error names them (exit 2). Fix those
-instances first (any instance already out of step with the Kind counts too), or add a new field
-without --required. Idempotent: adding an already-declared field (or removing an absent one)
+required field, values or a type) is checked against every existing instance first: if the change
+would make any of them invalid, nothing is written and the error names them with a command that
+fixes each (exit 2). An instance already out of step on another field does not count. A new
+required field is added optional first, set on each instance, then added again with --required.
+Idempotent: adding an already-declared field (or removing an absent one)
 is a no-op that exits 0. Preserves everything else on the convention (governs/path/sections/body,
 and any fields.* sibling key this command does not own — e.g. a declared 'terminal' set).
 
@@ -274,7 +278,18 @@ export async function kind(argv: string[], deps: Partial<KindCliDeps> = {}): Pro
       change: { kind: kindName, field: requestedFieldName, action, required: values.required, values: enumVals, ...(fieldType !== undefined ? { type: fieldType } : {}) },
     });
   } catch (error) {
-    if (error instanceof OperationRefusal) throw kindChangeRefusal(error, kindName, requestedFieldName, values.required === true);
+    if (error instanceof OperationRefusal) {
+      const dirFlag = values.dir !== undefined ? commandFragment` --dir ${commandQuoted(values.dir)}` : commandLiteral("");
+      throw kindChangeRefusal(error, {
+        kind: projectKindForAuthoring(okfVersion, target),
+        field: requestedFieldName,
+        required: values.required === true,
+        ...(enumVals ? { values: enumVals } : {}),
+        ...(fieldType !== undefined ? { type: fieldType } : {}),
+        okfVersion,
+        target: dirFlag,
+      });
+    }
     throw await mutationCliError(error, {
       bundle,
       id: target.id,
@@ -358,35 +373,101 @@ async function changeKindField(
 /** How many instance ids a refusal names before it counts the rest. */
 const REFUSAL_IDS_SHOWN = 5;
 
+/** One finding of a refused Kind change, as the operation reports it. */
+interface ChangeFinding {
+  rule: string;
+  conventionId?: string;
+  field?: string;
+  detail?: string;
+  instances?: { count: number; ids: string[] };
+}
+
+/** What a refused Kind change was: the command as run, the Kind as it is, and the bundle. */
+interface RefusedChange {
+  kind: KindConvention;
+  field: string;
+  required: boolean;
+  values?: string[];
+  type?: string;
+  okfVersion: string | undefined;
+  /** ` --dir <path>` when the command named one, so every suggested command runs as printed. */
+  target: CommandText;
+}
+
+/** The `kind field` command a refused change suggests: this one, optionally without `--required`. */
+function kindFieldCommand(change: RefusedChange, required: boolean): CommandText {
+  const flags: CommandText[] = [];
+  if (required) flags.push(commandLiteral("--required"));
+  if (change.values) flags.push(commandFragment`--values ${commandToken(change.values.join(","))}`);
+  if (change.type) flags.push(commandFragment`--type ${commandToken(change.type)}`);
+  const tail = flags.length > 0 ? commandFragment` ${joinCommandTokens(flags)}` : commandLiteral("");
+  return commandFragment`${cliInvocation()} kind field ${commandToken(change.kind.governs)} add ${commandToken(change.field)}${tail}${change.target}`;
+}
+
 /**
- * The CLI error for a Kind change existing instances would not satisfy: each finding (the check
- * that failed, the field, the instances; a document already out of step with the Kind counts too),
- * nothing written, and the first instance to read. A new required field can instead be added
- * optional, which no instance can fail.
+ * The CLI error for a Kind change the operation refused. Documents the change would make invalid
+ * are named per finding, each with a command that fixes it, and the sequence that lands the change:
+ * a new required field is added optional first, set on each named document, then made required by
+ * the same command. A check that could not read every document, or a definition that cannot take
+ * the change, is said as what it is.
  */
-function kindChangeRefusal(refusal: OperationRefusal, kind: string, field: string, required: boolean): CliError {
-  const findings = ((refusal.details?.definitionDetails as { findings?: unknown[] } | undefined)?.findings ?? []) as {
-    rule: string;
-    field?: string;
-    detail?: string;
-    instances?: { count: number; ids: string[] };
-  }[];
+function kindChangeRefusal(refusal: OperationRefusal, change: RefusedChange): CliError {
+  const findings = ((refusal.details?.definitionDetails as { findings?: unknown[] } | undefined)?.findings ?? []) as ChangeFinding[];
+  const governs = change.kind.governs;
+  const rerun = kindFieldCommand(change, change.required);
+  if (findings.some((finding) => finding.rule === "instance_bound")) {
+    return new CliError(
+      "USAGE",
+      `Nothing was written: '${governs}' has more documents than a Kind change checks (5,000), so a change that narrows the Kind cannot be checked here.` +
+        (change.required ? " Adding the field without --required is not checked and is allowed." : ""),
+      { details: { findings }, help: change.required ? kindFieldCommand(change, false) : `${cliInvocation()} kinds` },
+    );
+  }
+  if (!findings.some((finding) => finding.instances !== undefined)) {
+    const id = findings.find((finding) => finding.conventionId)?.conventionId ?? change.kind.id;
+    return new CliError(
+      "USAGE",
+      `Nothing was written: the definition of '${governs}' (${id}) cannot take this change; it no longer reads as a Kind that governs '${governs}'.`,
+      { details: { findings }, help: `${cliInvocation()} doc read ${commandToken(id)}${change.target}` },
+    );
+  }
+  const declared = (field: string) => change.kind.fields.required.includes(field) || change.kind.fields.optional.includes(field);
+  const allowed = change.values ?? change.kind.fields.values[change.field];
+  const commands: string[] = [];
   const said = findings.map((finding) => {
     const ids = finding.instances?.ids ?? [];
     const count = finding.instances?.count ?? ids.length;
     const shown = ids.slice(0, REFUSAL_IDS_SHOWN).join(", ");
     const more = count > Math.min(ids.length, REFUSAL_IDS_SHOWN) ? ` and ${count - Math.min(ids.length, REFUSAL_IDS_SHOWN)} more` : "";
-    return `${finding.detail ?? finding.rule}${finding.field ? ` on '${finding.field}'` : ""}${shown ? `: ${shown}${more}` : ""}`;
+    // The field as the CLI names it: progress status by its logical name.
+    const named = finding.field !== undefined && finding.field === progressStatusStorageField(change.okfVersion) ? PROGRESS_STATUS_FIELD : finding.field;
+    const where = `${finding.detail ?? finding.rule}${named ? ` on '${named}'` : ""}${shown ? `: ${shown}${more}` : ""}`;
+    const first = ids[0];
+    if (named === undefined || first === undefined) return where;
+    if (finding.detail === "KIND_FIELD_MISSING" || finding.detail === "KIND_FIELD_VALUE") {
+      const placeholder = finding.field === change.field && allowed ? commandToken(`<${allowed.join("|")}>`) : commandLiteral("<value>");
+      const fix = commandFragment`${cliInvocation()} doc update ${commandToken(first)} ${commandToken(`--${named}`)} ${placeholder}${change.target}`;
+      commands.push(fix);
+      return `${where} (fix each, for example: ${fix})`;
+    }
+    // A value of the wrong type or shape: 'doc update' stores text, so the document is edited whole.
+    const key = `${first}.md`;
+    const pull = commandFragment`${cliInvocation()} pull --doc-key ${commandToken(key)} --out ${commandLiteral("<file>")}${change.target}`;
+    const promote = commandFragment`${cliInvocation()} promote ${commandLiteral("<file>")} --doc-key ${commandToken(key)} --expected-version ${commandLiteral("<version>")}${change.target}`;
+    commands.push(pull, promote);
+    return `${where} (fix each, for example: ${pull}, correct '${named}' in <file>, then ${promote} with the version pull printed)`;
   });
-  const first = findings.flatMap((finding) => finding.instances?.ids ?? [])[0];
+  // A new field cannot be set on a document until the Kind declares it: declare it optional first.
+  const declareFirst = change.required && !declared(change.field) ? kindFieldCommand(change, false) : undefined;
+  const sequence = declareFirst
+    ? ` '${change.field}' is not declared yet, so: add it as optional with ${declareFirst}, set it on each document named, then run ${rerun} again.`
+    : ` Fix each document named, then run ${rerun} again.`;
   return new CliError(
     "USAGE",
-    `Nothing was written: existing '${kind}' documents would not satisfy the Kind with this change to '${field}' ` +
-      `(${said.join("; ") || "the check could not read them all"}). Fix those documents first` +
-      (required ? `, or add '${field}' without --required.` : "."),
+    `Nothing was written: this change to '${governs}' would make existing documents invalid (${said.join("; ")}).${sequence}`,
     {
-      details: { findings },
-      help: first !== undefined ? `${cliInvocation()} doc read ${commandToken(first)}` : `${cliInvocation()} kinds --coverage --kind ${commandToken(kind)}`,
+      details: { findings, commands: [...(declareFirst ? [declareFirst] : []), ...commands, rerun] },
+      help: declareFirst ?? commands[0] ?? `${cliInvocation()} kinds`,
     },
   );
 }

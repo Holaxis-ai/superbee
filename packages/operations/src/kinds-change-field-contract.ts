@@ -6,7 +6,8 @@
  * type. Adding what is declared, or removing what is not, changes nothing.
  *
  * A change that narrows the Kind (a required field, values or a type added) is checked against the
- * documents the Kind governs; one that would make any of them invalid is refused
+ * documents the Kind governs; one that would make any of them invalid (a finding the document did
+ * not already have under the Kind as it was) is refused
  * `definition_incompatible`, naming the documents, and nothing is saved. A narrowing change that
  * saved is checked again, best effort: a document saved before that second read that fails it is
  * named in `warnings` (`instances_invalid_after_save`); one saved after that read is still missed.

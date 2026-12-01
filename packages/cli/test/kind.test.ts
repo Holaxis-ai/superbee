@@ -2,7 +2,7 @@
 // study: the recurring C3 maintenance-journey gap; `kinds` LISTS, `kind` EDITS).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -19,6 +19,10 @@ import {
 import { installRecipe } from "@superbee/core/recipe-lifecycle";
 import { CONTEXT_NOTES_RECIPE } from "../src/recipe-source.js";
 import { kind } from "../src/commands/kind.js";
+import { doc } from "../src/commands/doc.js";
+import { pull } from "../src/commands/pull.js";
+import { promote } from "../src/commands/promote.js";
+import { cliInvocation } from "../src/invocation.js";
 import { list } from "../src/commands/list.js";
 import { status } from "../src/commands/status.js";
 import { CliError } from "../src/errors.js";
@@ -42,6 +46,29 @@ async function seeded(): Promise<{ dir: string; cleanup: () => Promise<void> }> 
   await initBundle(dir);
   await installRecipe({ root: dir }, CONTEXT_NOTES_RECIPE); // declares the Context Note kind
   return { dir, cleanup: () => rm(dir, { recursive: true, force: true }) };
+}
+
+/** The words of a command the CLI printed (POSIX single quotes only, as it renders them). */
+function commandWords(command: string): string[] {
+  const words: string[] = [];
+  for (const match of command.matchAll(/'((?:[^']|'\\'')*)'|(\S+)/g)) words.push(match[1] !== undefined ? match[1].replaceAll("'\\''", "'") : match[2]!);
+  return words;
+}
+
+/** Runs a command a refusal suggested, as printed, after `fill` replaces its placeholders. */
+async function runSuggested(command: string, fill: (word: string) => string = (word) => word): Promise<string> {
+  const prefix = commandWords(String(cliInvocation()));
+  const words = commandWords(command);
+  assert.deepEqual(words.slice(0, prefix.length), prefix, command);
+  const [verb, ...argv] = words.slice(prefix.length).map(fill);
+  let out = "";
+  const stdout = (text: string) => void (out += text);
+  if (verb === "kind") await kind(argv, { stdout });
+  else if (verb === "doc") await doc(argv, { stdout });
+  else if (verb === "pull") await pull([...argv, "--json"], { stdout });
+  else if (verb === "promote") await promote(argv, { stdout });
+  else assert.fail(`unexpected suggested command: ${command}`);
+  return out;
 }
 
 async function runKind(argv: string[]): Promise<Record<string, unknown>> {
@@ -401,14 +428,14 @@ test("kind field preserves fields.* siblings it does not own: terminal (and unkn
   }
 });
 
-test("schema-evolution journey: kind field add --required is checked against EXISTING docs; status re-lints them; remove clears it", async () => {
+test("schema-evolution journey: a new required field is refused with the steps that land it; those steps, run as printed, land it", async () => {
   // The maintenance journey the `kind field` command exists for, verified across the command
-  // boundary (kind → status): a narrowing is refused while existing instances would fail it, lands
-  // once they fit, and an evolved schema is reflected when the SAME bundle's instances are re-linted.
+  // boundary (kind → doc update → status): a narrowing is refused while existing instances would
+  // fail it, the refusal's own commands fix them, and the evolved schema re-lints the instances.
   const { dir, cleanup } = await seeded();
   try {
     const note = (id: string, extra: Record<string, unknown> = {}) =>
-      writeDoc({ root: dir }, { id, frontmatter: { type: "Context Note", title: id, timestamp: "2026-07-01T00:00:00.000Z", ...extra }, body: "## Summary\n\nA." });
+      writeDoc({ root: dir }, { id, frontmatter: { type: "Context Note", title: id, timestamp: "2026-07-01T00:00:00.000Z", ...extra }, body: "# Summary\n\nA." });
     // Two pre-existing Context Note instances (governed), neither carrying a `priority` field.
     await note("notes/a");
     await note("notes/b");
@@ -419,26 +446,32 @@ test("schema-evolution journey: kind field add --required is checked against EXI
       const parsed = JSON.parse(out) as { kind_lint?: { rows: { id: string; field: string }[] } };
       return (parsed.kind_lint?.rows ?? []).filter((r) => r.field === "priority");
     };
-
-    // Baseline: `priority` does not exist yet, so no doc is flagged for it.
     assert.equal((await runStatus()).length, 0, "no priority lint before the field exists");
 
-    // Adding `priority` as REQUIRED is refused while both existing docs lack it; nothing is written.
+    // Adding `priority` as REQUIRED is refused while both docs lack it; nothing is written.
     const convention = path.join(dir, "conventions", "context-note.md");
     const beforeBytes = await readFile(convention, "utf8");
-    await assert.rejects(
-      () => runKind(["field", "Context Note", "add", "priority", "--required", "--dir", dir]),
-      (err: unknown) => err instanceof CliError && err.code === "USAGE" && /Nothing was written/.test(err.message) &&
-        /notes\/a, notes\/b/.test(err.message) && /without --required/.test(err.message),
-    );
+    const add = ["field", "Context Note", "add", "priority", "--required", "--values", "high,low", "--dir", dir];
+    let refusal: CliError | undefined;
+    await runKind(add).catch((error: unknown) => void (refusal = error as CliError));
+    assert.ok(refusal instanceof CliError && refusal.code === "USAGE", String(refusal));
+    assert.match(refusal.message, /Nothing was written/);
+    assert.match(refusal.message, /KIND_FIELD_MISSING on 'priority': notes\/a, notes\/b/);
+    assert.match(refusal.message, /add it as optional with .*kind field 'Context Note' add priority --values high,low --dir/);
     assert.equal(await readFile(convention, "utf8"), beforeBytes, "the Kind is unchanged");
+    const commands = (refusal.details as { commands: string[] }).commands;
+    assert.equal(refusal.help, commands[0], "help is the first step");
+    assert.equal(commands.length, 3, commands.join("\n"));
 
-    // Once the docs carry it, the narrowing lands.
-    await note("notes/a", { priority: "high" });
-    await note("notes/b", { priority: "low" });
-    const added = await runKind(["field", "Context Note", "add", "priority", "--required", "--dir", dir]);
-    assert.equal(added.changed, true);
-    assert.ok((added.required as string[]).includes("priority"));
+    // The steps, run as printed: declare it optional, set it on each named doc, then the same command.
+    await runSuggested(commands[0]!);
+    for (const id of ["notes/a", "notes/b"])
+      await runSuggested(commands[1]!.replace("notes/a", id), (word) => (word === "<high|low>" ? "high" : word));
+    await runSuggested(commands[2]!);
+    assert.deepEqual(commandWords(commands[2]!).slice(commandWords(String(cliInvocation())).length), ["kind", ...add]);
+    const declared = await runKind(["field", "Context Note", "add", "priority", "--required", "--values", "high,low", "--dir", dir]);
+    assert.equal(declared.changed, false, "the command landed the change");
+    assert.ok((declared.required as string[]).includes("priority"));
 
     // Re-lint: an existing doc that drops the field afterwards is flagged.
     await note("notes/b");
@@ -448,6 +481,56 @@ test("schema-evolution journey: kind field add --required is checked against EXI
     const removed = await runKind(["field", "Context Note", "remove", "priority", "--dir", dir]);
     assert.equal(removed.changed, true);
     assert.equal((await runStatus()).length, 0, "removing the field clears the lint");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a narrowing refused over values and types names a fix per finding that works as printed; debt on another field does not block", async () => {
+  const { dir, cleanup } = await seeded();
+  try {
+    const note = (id: string, extra: Record<string, unknown> = {}) =>
+      writeDoc({ root: dir }, { id, frontmatter: { type: "Context Note", title: id, timestamp: "2026-07-01T00:00:00.000Z", ...extra }, body: "# Summary\n\nA." });
+    await note("notes/a", { mood: "calm", size: "3" });
+    await note("notes/b", { mood: "angry", size: "big" });
+    await runKind(["field", "Context Note", "add", "mood", "--dir", dir]);
+    await runKind(["field", "Context Note", "add", "size", "--dir", dir]);
+    // A new optional field, even restricted, is never refused, whatever the documents hold.
+    assert.equal((await runKind(["field", "Context Note", "add", "color", "--values", "red,blue", "--type", "string-list", "--dir", dir])).changed, true);
+
+    // Values: notes/b's mood is not among them; the fix is a doc update.
+    const refusedBy = async (argv: string[]): Promise<CliError> => {
+      try {
+        await runKind(argv);
+      } catch (error) {
+        assert.ok(error instanceof CliError, String(error));
+        return error;
+      }
+      return assert.fail(`expected a refusal: ${argv.join(" ")}`);
+    };
+    let refusal = await refusedBy(["field", "Context Note", "add", "mood", "--values", "calm,happy", "--dir", dir]);
+    assert.match(refusal.message, /KIND_FIELD_VALUE on 'mood': notes\/b \(fix each, for example: .*doc update notes\/b --mood '<calm\|happy>'/);
+    let commands = (refusal.details as { commands: string[] }).commands;
+    assert.equal(refusal.help, commands[0]);
+    await runSuggested(commands[0]!, (word) => (word === "<calm|happy>" ? "happy" : word));
+    await runSuggested(commands.at(-1)!);
+    assert.equal((await runKind(["field", "Context Note", "add", "mood", "--values", "calm,happy", "--dir", dir])).changed, false);
+
+    // Type: a doc update stores text, so the fix is pull, correct, promote.
+    refusal = await refusedBy(["field", "Context Note", "add", "size", "--type", "integer", "--dir", dir]);
+    assert.match(refusal.message, /KIND_FIELD_TYPE on 'size': notes\/a, notes\/b/);
+    commands = (refusal.details as { commands: string[] }).commands;
+    assert.match(commands[0]!, /pull --doc-key notes\/a\.md --out <file>/);
+    for (const [id, value] of [["notes/a", "3"], ["notes/b", "7"]] as const) {
+      const file = path.join(dir, "..", `${path.basename(dir)}-${id.replace("/", "-")}.md`);
+      const fill = (word: string) => (word === "<file>" ? file : word === "notes/a.md" ? `${id}.md` : word);
+      const pulled = JSON.parse(await runSuggested(commands[0]!, fill)) as { version: string };
+      await writeFile(file, (await readFile(file, "utf8")).replace(/^size: .*$/m, `size: ${value}`));
+      await runSuggested(commands[1]!, (word) => (word === "<version>" ? pulled.version : fill(word)));
+      await rm(file, { force: true });
+    }
+    await runSuggested(commands.at(-1)!);
+    assert.equal((await runKind(["field", "Context Note", "add", "size", "--type", "integer", "--dir", dir])).changed, false);
   } finally {
     await cleanup();
   }
