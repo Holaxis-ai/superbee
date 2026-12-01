@@ -33,6 +33,7 @@ import { kindsChangeField } from "./kinds-change-field.js";
 import { linksAdd } from "./links-add.js";
 import type { Operation, OperationAnswer, OperationContext, OperationContract } from "./operation.js";
 import { recipesApplyEvolution, recipesPreviewEvolution } from "./recipes-evolution.js";
+import { recipesApplyInstall, recipesPreviewInstall } from "./recipes-install.js";
 import { runOperation } from "./run.js";
 
 /** Code point order: UTF-8 byte order, the order an indexed store sorts ids in. */
@@ -215,10 +216,10 @@ export function localSearchSource(store: StorageBackend, build: SearchSourceBuil
  * store when its operation runs, so one set of ports serves a long-lived caller and overlapping
  * runs: `search` is a fresh source on each read of it, one per search. `searchScope` binds search
  * cursors to this bundle, and `searchSource` replaces Core's in-memory search source.
- * `recipeSources` are where recipe evolution finds a recipe (Core's built-ins unless the door offers
- * its own), and `actor` is who the door attributes writes to. `links` is what a replace may do to
- * links (`replace` unless the door says otherwise): a local bundle is the person's own folder, and
- * a replace names the exact version its caller read. An update keeps them. */
+ * `recipeSources` are where recipe install and evolution find a recipe (Core's built-ins unless the
+ * door offers its own), and `actor` is who the door attributes writes to. `links` is what a replace
+ * may do to links (`replace` unless the door says otherwise): a local bundle is the person's own
+ * folder, and a replace names the exact version its caller read. An update keeps them. */
 export function localPorts(
   store: StorageBackend,
   options: {
@@ -280,5 +281,7 @@ export const localOperations: readonly LocalOperation[] = Object.freeze([
   local(kindsChangeField, ({ links: _links, ...all }) => all),
   local(linksAdd, ({ links: _links, ...all }) => all),
   local(recipesApplyEvolution, (all) => all),
+  local(recipesApplyInstall, (all) => all),
   local(recipesPreviewEvolution, (all) => all),
+  local(recipesPreviewInstall, (all) => all),
 ]);

@@ -30,6 +30,8 @@ import { okfValuesEqual } from "../okf-authored-values.js";
 import type { LoadedRecipe } from "../recipes.js";
 import type { Bundle, ConceptId, OkfDocument, StorageBackend, Version } from "../types.js";
 import { VersionConflict, blobVersion, contentVersion, sha256Hex } from "../versioning.js";
+import { stagingBackend, type DocumentSetCommit, type DocumentSetWrite } from "./set-commit.js";
+export { stagingBackend, type DocumentSetCommit, type DocumentSetWrite } from "./set-commit.js";
 import {
   RecipeEditionChanged,
   RecipeEvolutionBlocked,
@@ -150,25 +152,6 @@ export interface RecipeEvolutionApplyResult {
   reference_assets?: { rows: RecipeEvolutionCompletedDefinition[]; counts: { updated: number; stamped: number; unchanged: number } };
   counts: { updated: number; stamped: number; unchanged: number };
 }
-
-/** One write of a planned set: the whole document as it is to be stored, and the version it
- * replaces: a version, `null` when the document must be absent, or left out for a write that
- * holds whatever is there. */
-export interface DocumentSetWrite {
-  doc: OkfDocument;
-  expectedVersion?: Version | null;
-}
-
-/**
- * Commits a planned set of writes all at once or not at all, checking every given
- * `expectedVersion` (a `VersionConflict` when one has moved). Answers each write's new version, in
- * order, and a backend that reads the bundle after the commit. A throw that is not a
- * `VersionConflict` may have saved the set, unless the caller's own error type says otherwise.
- * The set names no writer: the commit attributes it to the caller its door admitted.
- */
-export type DocumentSetCommit = (
-  writes: readonly DocumentSetWrite[],
-) => Promise<{ versions: readonly Version[]; after: StorageBackend }>;
 
 interface PreparedRecipeEvolution {
   plan: RecipeEvolutionPlan;
@@ -1259,23 +1242,6 @@ function interruption(
 /** The rows handled without a write: everything but the staged ones, which a failed set left unsaved. */
 const unwrittenOf = (completed: RecipeEvolutionCompletedDefinition[], staged: ReadonlyMap<RecipeEvolutionCompletedDefinition, number>) =>
   completed.filter(row => !staged.has(row));
-
-/** A backend that reads through `backend` and keeps each write in `writes` instead of saving it. */
-export function stagingBackend(backend: StorageBackend, writes: DocumentSetWrite[]): StorageBackend {
-  return new Proxy(backend, {
-    get(target, property) {
-      if (property === "write") {
-        return async (_id: ConceptId, doc: OkfDocument, options?: { expectedVersion?: Version | null }) => {
-          const expected = options?.expectedVersion;
-          writes.push({ doc: structuredClone(doc), ...(expected === undefined ? {} : { expectedVersion: expected }) });
-          return "";
-        };
-      }
-      const value = Reflect.get(target, property, target);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
-}
 
 /**
  * Apply only the exact ready plan the caller previously observed.

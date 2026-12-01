@@ -247,6 +247,73 @@ test("the staging backend keeps an unconditional write apart from one that must 
   ]);
 });
 
+test("the staging backend refuses a write that must find nothing when the document is there, and stages no other write", async () => {
+  const store = new MemoryBackend();
+  const existing = await store.write("notes/a", { id: "notes/a", frontmatter: { type: "Note" }, body: "" } as OkfDocument);
+  const writes: DocumentSetWrite[] = [];
+  const staging = stagingBackend(store, writes);
+  await assert.rejects(
+    staging.write("notes/a", { id: "notes/a", frontmatter: { type: "Note" }, body: "x" } as OkfDocument, { expectedVersion: null }),
+    (error: unknown) => error instanceof VersionConflict && error.actual === existing,
+  );
+  await assert.rejects(staging.writeBlob("views/a.html", new Uint8Array([1])), TypeError);
+  await assert.rejects(staging.delete("notes/a"), TypeError);
+  assert.deepEqual(writes, []);
+  assert.equal(await store.existsBlob("views/a.html"), false);
+  assert.equal(await store.exists("notes/a"), true);
+});
+
+test("an install with a set commit creates in one call the same documents it writes one by one, and nothing when the commit fails", async () => {
+  const recipe = loadRecipe("1", INSTALLED);
+  const looped = await v02Bundle("install-loop");
+  const setStore = new MemoryBackend();
+  const committed = await v02Bundle("install-set", setStore);
+  // One target already there: install counts it as existing and the set leaves it out.
+  const reference = {
+    id: "references/widget-guide",
+    frontmatter: { type: "Reference", title: "Widget guide" },
+    body: "How widgets work.\n",
+  } as OkfDocument;
+  const withReference: LoadedRecipe = { ...recipe, references: [{ doc: reference }] };
+  for (const bundle of [looped, committed]) await installRecipe(bundle, { ...withReference, docs: [] }, { now: NOW });
+  const referenceVersion = (await setStore.read("references/widget-guide")).version;
+
+  const failure = new Error("refused by the door");
+  await assert.rejects(installRecipe(committed, withReference, { now: NOW, commit: async () => { throw failure; } }), (error) => error === failure);
+  assert.equal(await setStore.exists("conventions/widget"), false);
+
+  const calls: DocumentSetWrite[][] = [];
+  const result = await installRecipe(committed, withReference, {
+    now: NOW,
+    commit: async (writes) => {
+      calls.push([...writes]);
+      const versions = [];
+      for (const write of writes) versions.push(await setStore.write(write.doc.id, write.doc, { expectedVersion: write.expectedVersion }));
+      return { versions, after: setStore };
+    },
+  });
+  const loopedResult = await installRecipe(looped, withReference, { now: NOW });
+  assert.deepEqual(result, loopedResult);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0]!.map((write) => [write.doc.id, write.expectedVersion]), [["conventions/widget", null]]);
+  assert.deepEqual(result.references, [{ id: "references/widget-guide", changed: false }]);
+  assert.equal((await setStore.read("references/widget-guide")).version, referenceVersion);
+  // The same bytes the per-target path stores.
+  assert.deepEqual((await setStore.read("conventions/widget")).doc, await readDoc(looped, "conventions/widget"));
+
+  // Nothing left to create: the commit is not called.
+  const again = await installRecipe(committed, withReference, { now: NOW, commit: async () => { throw failure; } });
+  assert.equal(again.changed, false);
+
+  // A View's entry cannot travel in a set: refused before anything is prepared.
+  const gallery = await v02Bundle("install-set-view");
+  await assert.rejects(
+    installRecipe(gallery, galleryRecipe("1"), { now: NOW, commit: async () => { throw failure; } }),
+    RecipeInputError,
+  );
+  assert.equal(await gallery.backend!.exists("conventions/exhibit"), false);
+});
+
 test("the plan token does not depend on where the recipe was found, only on what it declares", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse(NOW) });
   const bundle = await installedWidgetBundle("token-source");

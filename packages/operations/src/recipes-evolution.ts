@@ -22,29 +22,19 @@ import {
   type RecipeEvolutionCompletedDefinition,
   type RecipeEvolutionPlan,
 } from "@superbee/core/recipe-lifecycle";
-import { resolveRecipe, type RecipeSource } from "@superbee/core/recipe-sources";
-import type { LoadResult, LoadedRecipe } from "@superbee/core/recipes";
-import { InvalidInputError, MalformedDocumentError, VersionConflict, type StorageBackend } from "@superbee/core/storage";
+import type { LoadedRecipe } from "@superbee/core/recipes";
+import { InvalidInputError } from "@superbee/core/storage";
 import type { z } from "zod";
 import {
   RECIPE_EVOLUTION_MAX_BLOCKERS,
   recipesApplyEvolutionContract,
   recipesPreviewEvolutionContract,
 } from "./recipes-evolution-contract.js";
-import { OperationRefusal, defineOperation, type OperationContext } from "./operation.js";
-import { OperationStopped, checkActive, engineRefusal } from "./run.js";
+import { OperationRefusal, defineOperation } from "./operation.js";
+import { beforeWriting, bundleOf, causeOf, guardedCommit, recipeFor, type RecipePorts } from "./recipe-ports.js";
+import { OperationStopped, checkActive } from "./run.js";
 
-export interface RecipeEvolutionPorts {
-  /** The bundle, already scoped to the caller. */
-  readonly store: StorageBackend;
-  /** Core's recipe sources, asked in order; the first that addresses the reference answers. The
-   * door decides which it offers: built-ins anywhere, a folder or a plugin only where the caller
-   * is on the same machine. */
-  readonly recipeSources: readonly RecipeSource[];
-  /** True for an error the door's store throws when a read passes the door's own bound; such a
-   * failure answers `result_too_large` instead of `internal_error`. */
-  readonly readLimitExceeded?: (error: unknown) => boolean;
-}
+export type RecipeEvolutionPorts = RecipePorts;
 
 export interface RecipeEvolutionApplyPorts extends RecipeEvolutionPorts {
   /** Who the writes are attributed to, as the door admitted the caller. Absent: Core's default. */
@@ -64,41 +54,6 @@ export interface RecipeEvolutionApplyPorts extends RecipeEvolutionPorts {
 
 type PlanData = z.output<typeof recipesPreviewEvolutionContract.data>;
 type ApplyData = z.output<typeof recipesApplyEvolutionContract.data>;
-
-async function recipeFor(sources: readonly RecipeSource[], reference: string): Promise<LoadedRecipe> {
-  let loaded: LoadResult;
-  try {
-    loaded = await resolveRecipe(reference, sources);
-  } catch (error) {
-    // A recipe file that does not parse is the recipe's failure, not the bundle's.
-    if (error instanceof MalformedDocumentError) throw new OperationRefusal("recipe_invalid", error.message, undefined, { cause: error });
-    throw error;
-  }
-  if (loaded.ok) return loaded.recipe;
-  throw new OperationRefusal(
-    loaded.error.code === "RECIPE_NOT_FOUND" ? "recipe_not_found" : "recipe_invalid",
-    loaded.error.message,
-    undefined,
-    { cause: loaded.error },
-  );
-}
-
-/** The store, stopping the request at its deadline or cancellation before every call. Evolution
- * reads every document when a Kind changes, so the request's own bound is what limits it. */
-function guarded(store: StorageBackend, context: OperationContext): StorageBackend {
-  return new Proxy(store, {
-    get(target, property) {
-      const value = Reflect.get(target, property, target);
-      if (typeof value !== "function") return value;
-      return (...args: unknown[]) => {
-        checkActive(context);
-        return value.apply(target, args);
-      };
-    },
-  });
-}
-
-const bundleOf = (store: StorageBackend, context: OperationContext) => ({ root: "/bound-bundle", backend: guarded(store, context) });
 
 function recipeLifecycleRefusal(error: unknown, readLimitExceeded?: (error: unknown) => boolean): never {
   if (error instanceof RecipeInputError) throw new OperationRefusal("recipe_invalid", error.message, undefined, { cause: error });
@@ -188,37 +143,7 @@ function applyData(result: RecipeEvolutionApplyResult): ApplyData {
 const writtenRows = (rows: readonly RecipeEvolutionCompletedDefinition[]) =>
   rows.filter((row) => row.stamped).map((row) => ({ ...writtenRow(row), ...(row.asset_kind ? { assetKind: row.asset_kind } : {}) }));
 
-function causeOf<T>(error: unknown, type: abstract new (...args: never[]) => T): T | undefined {
-  for (let current = error, depth = 0; current instanceof Error && depth < 8; current = current.cause, depth += 1) {
-    if (current instanceof type) return current;
-  }
-  return undefined;
-}
-
 const APPLY_REFUSALS: readonly string[] = recipesApplyEvolutionContract.refusals;
-
-/**
- * A failure the apply knows came before its first write: the same refusal, saying `not_applied`.
- * Core's apply writes only inside its write loop (or the set commit) and its postcondition, which it
- * wraps, so anything else it throws came from its first plan or, with a set commit, from preparing
- * the set. A read past the door's bound answers `result_too_large`.
- */
-function beforeWriting(error: unknown, readLimitExceeded?: (error: unknown) => boolean): OperationRefusal {
-  const notApplied = { writeState: "not_applied" };
-  if (error instanceof OperationRefusal) {
-    return new OperationRefusal(error.code, error.answerMessage, { ...error.details, ...notApplied }, { cause: error.cause ?? error });
-  }
-  const engine = engineRefusal(error);
-  const code =
-    error instanceof OperationStopped
-      ? error.code
-      : engine && APPLY_REFUSALS.includes(engine)
-        ? engine
-        : readLimitExceeded?.(error)
-          ? "result_too_large"
-          : "internal_error";
-  return new OperationRefusal(code, undefined, notApplied, { cause: error });
-}
 
 /**
  * The refusal for a failure of Core's apply, saying what was written. Core's own refusals before
@@ -266,8 +191,8 @@ function applyRefusal(error: unknown, readLimitExceeded?: (error: unknown) => bo
       reason: error.reason,
     });
   }
-  if (error instanceof RecipeInputError) return beforeWriting(new OperationRefusal("recipe_invalid", error.message, undefined, { cause: error }));
-  return beforeWriting(error, readLimitExceeded);
+  if (error instanceof RecipeInputError) return beforeWriting(new OperationRefusal("recipe_invalid", error.message, undefined, { cause: error }), APPLY_REFUSALS);
+  return beforeWriting(error, APPLY_REFUSALS, readLimitExceeded);
 }
 
 export const recipesPreviewEvolution = defineOperation(
@@ -290,29 +215,12 @@ export const recipesApplyEvolution = defineOperation(
       recipe = await recipeFor(recipeSources, input.recipe);
       checkActive(context);
     } catch (error) {
-      throw beforeWriting(error, readLimitExceeded);
+      throw beforeWriting(error, APPLY_REFUSALS, readLimitExceeded);
     }
-    // The door's commit, stopping the request at its deadline or cancellation before it saves, and
-    // reading the bundle afterwards under the same watch. Only a lost race or the door's own
-    // refusal says nothing was saved; any other failure, whatever its type, may have saved the set.
-    const commit: DocumentSetCommit | undefined =
+    // Any failure of the door's commit but a lost race or its own refusal may have saved the set.
+    const commit =
       commitSet &&
-      (async (writes) => {
-        try {
-          checkActive(context);
-        } catch (error) {
-          throw error instanceof OperationStopped ? new OperationRefusal(error.code, undefined, undefined, { cause: error }) : error;
-        }
-        let committed: Awaited<ReturnType<DocumentSetCommit>>;
-        try {
-          committed = await commitSet(writes);
-        } catch (error) {
-          if (error instanceof VersionConflict || error instanceof OperationRefusal) throw error;
-          const progress = { completed: [], pending: writes.map((write) => write.doc.id) };
-          throw new OperationRefusal("write_outcome_unknown", undefined, { writeState: "unknown", ...progress }, { cause: error });
-        }
-        return { versions: committed.versions, after: guarded(committed.after, context) };
-      });
+      guardedCommit(commitSet, context, (writes) => ({ completed: [], pending: writes.map((write) => write.doc.id) }));
     let result: RecipeEvolutionApplyResult;
     try {
       result = await applyRecipeEvolution(bundleOf(store, context), recipe, input.planToken, {

@@ -212,7 +212,7 @@ export function appendedLinkBody(
     ? parseLinks(doc, okfVersion).some((l) => l.to === target.to && l.text === text)
     : parseQualifiedLinks(doc, okfVersion).some((l) => l.ref?.alias === target.alias && l.ref.id === target.id && l.text === text);
   if (already) return undefined;
-  const trimmed = doc.body.replace(/\s*$/, "");
+  const trimmed = doc.body.trimEnd();
   return `${trimmed}${trimmed ? "\n\n" : ""}[${text}](${href})\n`;
 }
 

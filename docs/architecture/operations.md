@@ -33,7 +33,7 @@ every door that offers it gives the same answer.
 ## The operations
 
 All are reads except the four document writes (`documents.create.v1`, `documents.update.v1`,
-`documents.replace.v1`, `documents.delete.v1`) and `recipes.apply-evolution.v1`. Each is a contract in `@superbee/operations/contracts` and an operation in
+`documents.replace.v1`, `documents.delete.v1`), `recipes.apply-evolution.v1` and `recipes.apply-install.v1`. Each is a contract in `@superbee/operations/contracts` and an operation in
 `@superbee/operations`, with the id and schemas a door already serves.
 
 | Operation | What it answers | Ports |
@@ -51,6 +51,8 @@ All are reads except the four document writes (`documents.create.v1`, `documents
 | `documents.delete.v1` | Removes a stored document at the version read; links to it are neither checked nor changed; the receipt's `version` names the removal | `store`; `deleteDocument` (`DocumentDeleter`): the removal, with its own compare-and-swap |
 | `recipes.preview-evolution.v1` | Core's plan to upgrade what a recipe installed, with the token an apply sends back; at most 100 blockers, all counted | `store`; `recipeSources` (Core's `RecipeSource` list) |
 | `recipes.apply-evolution.v1` | Applies exactly the previewed plan, or refuses saying what was written | `store`; `recipeSources`; optional `actor` |
+| `recipes.preview-install.v1` | The documents a recipe would create at a retained time (`preparedAt`), each target's action, what blocks the plan, and the token an apply sends back | `store`; `recipeSources`; a door's limits, each optional: `editions`, `connectors`, `views`, `setLimits`, `readTargets`, `checkDefinitions`, `commitSet` (its presence), `mayApply` |
+| `recipes.apply-install.v1` | Creates exactly the previewed documents with Core's installer, all at once through `commitSet` where the door gives one, or refuses saying what was written | `store`; `recipeSources`; the preview's limits; optional `actor` and `commitSet` (Core's `DocumentSetCommit`) |
 
 Core's `StorageBackend` has no link index, folder listing or paged history with a sequence
 number, so those three reads take a port of their own. Its `delete` names no removal, so
