@@ -1,0 +1,248 @@
+/**
+ * Schemas the document writes share: what a write's answer carries when it saves (`writeDataShape`)
+ * and the details its refusals carry (`writeErrorShape`). `documents.create.v1` is the first write
+ * to use them; update, replace and delete follow with the same shapes. No engine code: a browser
+ * client imports these through the contracts.
+ *
+ * Every string a refusal or a receipt carries is bounded, and none quotes a submitted value: a
+ * finding names a code, a field or section, a Kind and the Kind's own declarations, never what the
+ * caller sent.
+ */
+import { z } from "zod";
+import { fieldTypeSchema } from "./bundles-model-contract.js";
+import { versionSchema } from "./document-schemas.js";
+import { integer } from "./json-schema.js";
+
+const encoder = new TextEncoder();
+
+/** Frontmatter Superbee sets on every write; no caller may send it. */
+export const MANAGED_FIELDS: ReadonlySet<string> = new Set([
+  "actor",
+  "superbee_updated_by",
+  "generated",
+  "verified",
+  "timestamp",
+  "okf_version",
+]);
+/** Object keys no caller may name anywhere in a write. */
+export const UNSAFE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
+
+/** At most 32 frontmatter fields in one write. */
+export const writeFields = z
+  .record(z.string(), z.unknown())
+  .refine((value) => Object.keys(value).length <= 32, { message: "At most 32 fields." });
+
+/** What JSON Schema can say of the frontmatter `type` rule (a string with a non-space character),
+ * advertised on every whole-frontmatter input. */
+export const FRONTMATTER_TYPE_RULE = Object.freeze({
+  required: ["type"],
+  properties: { type: { type: "string", pattern: "\\S" } },
+});
+export const hasFrontmatterType = (value: Record<string, unknown>): boolean =>
+  typeof value.type === "string" && value.type.trim().length > 0;
+
+const bounded = (max: number) => z.string().refine((value) => encoder.encode(value).byteLength <= max);
+/** A name, code or value a finding carries: at most 256 UTF-8 bytes. */
+const findingString = bounded(256);
+/** A finding's message: a fixed text per code, or Core's text built only from a Kind's declarations. */
+const findingMessage = bounded(512);
+/** `error` refused the write; `warning` did not by itself. */
+const severity = z.enum(["error", "warning"]);
+
+export const KIND_DIAGNOSTIC_CODES = [
+  "KIND_FIELD_MISSING",
+  "KIND_FIELD_ARITY",
+  "KIND_FIELD_VALUE",
+  "KIND_FIELD_TYPE",
+  "KIND_SECTION_MISSING",
+  "KIND_FIELD_UNDECLARED",
+] as const;
+export type KindDiagnosticCode = (typeof KIND_DIAGNOSTIC_CODES)[number];
+export const kindDiagnosticCodeSchema = z.enum(KIND_DIAGNOSTIC_CODES);
+
+/** The fixed message of each Kind finding. */
+export const KIND_DIAGNOSTIC_MESSAGES: Readonly<Record<KindDiagnosticCode, string>> = Object.freeze({
+  KIND_FIELD_MISSING: "A required field is missing.",
+  KIND_FIELD_ARITY: "This field takes exactly one value, not a list.",
+  KIND_FIELD_VALUE: "This field's value is not one of the allowed values.",
+  KIND_FIELD_TYPE: "This field's value does not have the declared type.",
+  KIND_SECTION_MISSING: "A required body section is missing. Sections are level-1 headings (# Name).",
+  KIND_FIELD_UNDECLARED: "The Kind does not declare this field.",
+});
+
+/** The fixed message of each body finding (a write that edits an existing body). */
+export const BODY_DIAGNOSTIC_MESSAGES = Object.freeze({
+  BODY_PREVIEW_TRUNCATED:
+    "The body is a truncated preview or only the start of the stored body. Read the whole document first; use bodyEdit for one passage, or omit body to change fields only.",
+  BODY_LINK_REMOVAL:
+    "The edit removes or relabels an existing link. Keep every link as it is, or read the whole document and call replace_document to remove or relabel links.",
+} as const);
+/** The link-removal message on an OKF 0.3 bundle, which keeps each link's text as well. */
+export const OKF03_LINK_REMOVAL_MESSAGE =
+  "The edit removes or relabels an existing link. Keep each link’s target and label, then try again.";
+
+/** The messages of the earlier answer shape, which stored answers and pinned clients may still
+ * carry; a finding with one of them is still a valid finding. This (and diagnostic set version 1)
+ * is answer history a door already serves, kept so that door can seal its answers through these
+ * schemas; it is not dead code, and no door's later history belongs here. */
+const EARLIER_FINDING_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
+  KIND_FIELD_MISSING: "A required field is missing.",
+  KIND_FIELD_ARITY: "A field must contain exactly one value.",
+  KIND_FIELD_VALUE: "A field value is not allowed.",
+  KIND_FIELD_TYPE: "A field value does not have the declared type.",
+  KIND_SECTION_MISSING: "A required body section is missing.",
+  BODY_PREVIEW_TRUNCATED:
+    "The body contains a truncated preview or is only the beginning of the stored body. Read the complete document before editing; use bodyEdit for a unique passage or omit body for field-only changes.",
+  BODY_LINK_REMOVAL:
+    "The edit removes or relabels an existing typed link occurrence. Preserve each link, or use replace_document for intentional restructuring when the host exposes it; otherwise request an authorized replacement workflow.",
+});
+
+/**
+ * Two codes may carry Core's own message, because Core builds it only from the Kind's declarations
+ * (the document's type, the declared field or section, the Kind id), never from a submitted value:
+ * `validateAgainstKind`'s exact wording. Accepted only in that shape, with the finding's own
+ * location and Kind id, so no other text can ride in a finding.
+ */
+function coreWordedMessage(item: { code: string; location?: { name: string }; kindId?: string }, message: string) {
+  const name = item.location?.name;
+  const kindId = item.kindId;
+  if (name === undefined || kindId === undefined) return false;
+  const prefix = /^'[^'\n]{1,256}' /.exec(message)?.[0];
+  if (prefix === undefined) return false;
+  const rest = message.slice(prefix.length);
+  return item.code === "KIND_FIELD_MISSING"
+    ? rest === `requires a non-empty '${name}' field (declared by ${kindId}).`
+    : item.code === "KIND_SECTION_MISSING" && rest === `expects a '# ${name}' body section (declared by ${kindId}).`;
+}
+
+/** Whether a Kind finding's message is its code's fixed text, the earlier fixed text, or Core's
+ * declarations-only wording. */
+export const kindDiagnosticMessageAllowed = (item: {
+  code: KindDiagnosticCode;
+  message: string;
+  location?: { name: string };
+  kindId?: string;
+}): boolean =>
+  item.message === KIND_DIAGNOSTIC_MESSAGES[item.code] ||
+  item.message === EARLIER_FINDING_MESSAGES[item.code] ||
+  coreWordedMessage(item, item.message);
+
+const location = (kind: "field" | "section") => z.object({ kind: z.literal(kind), name: findingString }).strict().optional();
+const kindItem = (code: KindDiagnosticCode, extra: z.ZodRawShape = {}) =>
+  z
+    .object({
+      code: z.literal(code),
+      severity,
+      message: findingMessage,
+      location: location(code === "KIND_SECTION_MISSING" ? "section" : "field"),
+      kindId: findingString.optional(),
+      ...extra,
+    })
+    .strict()
+    .refine((item) => kindDiagnosticMessageAllowed(item as Parameters<typeof kindDiagnosticMessageAllowed>[0]), {
+      message: "A finding's message is its code's fixed text or Core's declared-only text.",
+    });
+const kindDiagnosticItem = z.discriminatedUnion("code", [
+  kindItem("KIND_FIELD_MISSING"),
+  kindItem("KIND_FIELD_ARITY"),
+  kindItem("KIND_FIELD_VALUE", { allowedValues: z.array(findingString).max(16).optional() }),
+  kindItem("KIND_FIELD_TYPE", { expectedType: fieldTypeSchema.optional() }),
+  kindItem("KIND_SECTION_MISSING"),
+  kindItem("KIND_FIELD_UNDECLARED"),
+]);
+const bodyDiagnosticItem = z.discriminatedUnion("code", [
+  z
+    .object({
+      code: z.literal("BODY_PREVIEW_TRUNCATED"),
+      severity,
+      message: z.union([
+        z.literal(BODY_DIAGNOSTIC_MESSAGES.BODY_PREVIEW_TRUNCATED),
+        z.literal(EARLIER_FINDING_MESSAGES.BODY_PREVIEW_TRUNCATED!),
+      ]),
+    })
+    .strict(),
+  z
+    .object({
+      code: z.literal("BODY_LINK_REMOVAL"),
+      severity,
+      message: z.union([
+        z.literal(BODY_DIAGNOSTIC_MESSAGES.BODY_LINK_REMOVAL),
+        z.literal(OKF03_LINK_REMOVAL_MESSAGE),
+        z.literal(EARLIER_FINDING_MESSAGES.BODY_LINK_REMOVAL!),
+      ]),
+    })
+    .strict(),
+]);
+
+/** What a `validation_failed` refusal found: at most 16 findings. Version 2 carries Kind and body
+ * findings; version 1 (Kind findings only) is the earlier shape. */
+export const diagnosticSetSchema = z.discriminatedUnion("version", [
+  z.object({ version: z.literal(1), items: z.array(kindDiagnosticItem).max(16), truncated: z.boolean() }).strict(),
+  z
+    .object({
+      version: z.literal(2),
+      items: z.array(z.union([kindDiagnosticItem, bodyDiagnosticItem])).max(16),
+      truncated: z.boolean(),
+    })
+    .strict(),
+]);
+export type DiagnosticSet = z.infer<typeof diagnosticSetSchema>;
+
+/** What a refused input got wrong: the input path (keys and positions, never a submitted value)
+ * and a fixed message. On `invalid_input` only. */
+export const inputIssuesSchema = z
+  .array(z.object({ path: findingString, message: findingString }).strict())
+  .max(16);
+export type InputIssue = z.infer<typeof inputIssuesSchema>[number];
+
+/** What a saved write registered, from Core's parse of the stored document: every link (`count`)
+ * and the distinct documents they point to. */
+export const writeLinksSchema = z
+  .object({ count: integer().nonnegative(), targets: z.array(findingString).max(16), truncated: z.boolean() })
+  .strict();
+
+const correctiveText = z.string().max(256);
+const correctiveSelector = z.union([
+  z.object({ id: correctiveText }).strict(),
+  z.object({ resource: correctiveText }).strict(),
+]);
+
+/** A saved write's receipt: the document, its new version, whether anything changed, and what the
+ * write passes on beside it. A door may add keys before or after these. */
+export const writeDataShape = {
+  documentId: z.string(),
+  version: versionSchema,
+  changed: z.boolean(),
+  /** What a field action changed; only a write that takes one answers it. */
+  scope: z
+    .object({
+      field: z.string().max(256),
+      action: z.enum(["set", "add", "remove", "edit", "replace-all"]),
+      outcome: z.enum(["added", "removed", "edited", "unchanged", "replaced"]),
+      selector: correctiveSelector.optional(),
+      affectedSourceIds: z.array(correctiveText).max(16).optional(),
+      truncated: z.boolean(),
+    })
+    .strict()
+    .optional(),
+  /** Core's findings on a saved write that did not block it. */
+  warnings: z
+    .array(z.object({ code: findingString, severity, field: findingString.optional() }).strict())
+    .max(16)
+    .optional(),
+  /** The Kind's description of each enum value this write set. */
+  guidance: z
+    .array(z.object({ field: findingString, value: findingString, description: findingMessage }).strict())
+    .max(16)
+    .optional(),
+  links: writeLinksSchema.optional(),
+};
+
+/** The details a write's refusal may carry after `writeState`. `retryable` is always false: a
+ * write retries nothing unless its contract names the code, and these name none. */
+export const writeErrorShape = {
+  retryable: z.literal(false),
+  currentVersion: versionSchema.optional(),
+  diagnostics: diagnosticSetSchema.optional(),
+  inputIssues: inputIssuesSchema.optional(),
+};

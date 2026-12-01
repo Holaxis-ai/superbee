@@ -21,6 +21,7 @@ View bridge, a hosted service) calls the same code, so callers get the same answ
 | `documents.edges.v1` (`documentsEdges`) | Link rows matching selectors | `readEdges`, a link index |
 | `bundles.folder.v1` (`bundlesFolder`) | One page of a folder's children | `listFolder`, a folder listing |
 | `documents.history.v1` (`documentsHistory`) | One page of a document's versions | `history`, a paged history |
+| `documents.create.v1` (`documentsCreate`) | Creates one new document, never overwriting; a refusal says whether anything was saved | `store`, optional `actor` and `producer` |
 | `recipes.preview-evolution.v1` (`recipesPreviewEvolution`) | The plan to upgrade what a recipe installed, and its token | `store`, `recipeSources` |
 | `recipes.apply-evolution.v1` (`recipesApplyEvolution`) | Applies exactly a previewed plan; a refusal says what was written | `store`, `recipeSources`, optional `actor` |
 

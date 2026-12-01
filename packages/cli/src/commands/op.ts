@@ -93,10 +93,10 @@ Without --local, a local or Git bundle runs the packaged reads on its own files:
 them with their inputs, and op run prints the operation's answer as it gives it:
 {ok: true, operationId, data} or {ok: false, operationId, error: {code, message, retryable}}.
 A refusal exits non-zero: invalid_input and result_too_large 2, document_not_found 6, others 1.
-Recipe evolution runs here too (recipes.preview-evolution.v1, then recipes.apply-evolution.v1
-with the preview's planToken); the apply is the one listed read_only: false. It is attributed to
-SUPERBEE_ACTOR, checked against the bundle before it runs, and each of its refusals adds
-writeState: what it wrote.
+Two writes run here too, listed read_only: false: documents.create.v1 creates one new document
+and never overwrites, and recipes.apply-evolution.v1 applies the plan recipes.preview-evolution.v1
+previewed (send its planToken). Each is attributed to SUPERBEE_ACTOR, checked against the bundle
+before it runs, and each of its refusals adds writeState: what it wrote.
 
 Options:
   --input <json>        The operation's input: one JSON object, at most 64 KiB

@@ -218,3 +218,37 @@ test("op run previews and applies a recipe evolution on a local bundle, with SUP
   );
   assert.equal(again.error?.handled, true);
 });
+
+test("op run creates a document on a local bundle, attributed to SUPERBEE_ACTOR, and never overwrites", async (t) => {
+  const where = await bundle();
+  const listed = (JSON.parse(await opIn(where, ["list", "--json"])) as { operations: Array<{ id: string }> }).operations;
+  assert.deepEqual(
+    listed.find(({ id }) => id === "documents.create.v1"),
+    { id: "documents.create.v1", inputs: { required: ["documentId", "expectAbsent"], optional: ["frontmatter", "body"] }, read_only: false },
+  );
+  const previous = process.env.SUPERBEE_ACTOR;
+  t.after(() => (previous === undefined ? delete process.env.SUPERBEE_ACTOR : (process.env.SUPERBEE_ACTOR = previous)));
+  process.env.SUPERBEE_ACTOR = "process:op-run-test";
+  const input = JSON.stringify({ documentId: "tasks/c", expectAbsent: true, frontmatter: { type: "Task", title: "Label jars" }, body: "See [Bob](../people/bob.md).\n" });
+
+  const created = await runIn(where, ["documents.create.v1", "--input", input, "--json"]);
+  assert.equal(created.error, undefined, created.error?.message);
+  const { doc, version } = await new FilesystemBackend(where.dir).read("tasks/c");
+  assert.deepEqual(JSON.parse(created.out), {
+    ok: true,
+    operationId: "documents.create.v1",
+    data: { documentId: "tasks/c", version, changed: true, links: { count: 1, targets: ["people/bob"], truncated: false } },
+  });
+  assert.equal(doc.frontmatter.title, "Label jars");
+
+  const again = await runIn(where, ["documents.create.v1", "--input", input, "--json"]);
+  assert.deepEqual((JSON.parse(again.out) as { error: Record<string, unknown> }).error, {
+    code: "document_exists",
+    message: "The document already exists; read it before making changes.",
+    retryable: false,
+    writeState: "not_applied",
+    currentVersion: version,
+  });
+  assert.equal(again.error?.code, "RUNTIME");
+  assert.equal((await new FilesystemBackend(where.dir).read("tasks/c")).version, version);
+});

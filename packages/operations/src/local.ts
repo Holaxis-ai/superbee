@@ -19,6 +19,7 @@ import { versionOfBytes } from "@superbee/core/versioning";
 import { FOLDER_PAGE_SIZE } from "./bundles-folder-contract.js";
 import { bundlesFolder, type FolderLister } from "./bundles-folder.js";
 import { bundlesModel } from "./bundles-model.js";
+import { documentsCreate } from "./documents-create.js";
 import { documentsEdges, type EdgeReader } from "./documents-edges.js";
 import { documentsHistory, type HistoryReader, type HistoryVersion } from "./documents-history.js";
 import { documentsQuery } from "./documents-query.js";
@@ -229,6 +230,7 @@ function local<Id extends string, I extends z.ZodObject, D extends z.ZodObject, 
 export const localOperations: readonly LocalOperation[] = Object.freeze([
   local(bundlesFolder, (all) => all),
   local(bundlesModel, (all) => all),
+  local(documentsCreate, (all) => all),
   local(documentsEdges, (all) => all),
   local(documentsHistory, (all) => all),
   local(documentsQuery, (all) => all),
