@@ -1,19 +1,15 @@
 /** Schemas several document operations share: a document id, a version and frontmatter. */
 import { z } from "zod";
-import { assertSafeConceptId } from "@superbee/core/storage";
+import { isSafeConceptId } from "./contract-rules.js";
 
 const encoder = new TextEncoder();
 
-/** A document id: Core's `assertSafeConceptId` decides, within 512 UTF-8 bytes. */
+/** A document id: Core's `assertSafeConceptId` rule (`isSafeConceptId`), within 512 UTF-8 bytes. */
 export const documentIdSchema = z
   .string()
   .refine((value) => value.length > 0 && encoder.encode(value).byteLength <= 512)
   .superRefine((value, ctx) => {
-    try {
-      assertSafeConceptId(value);
-    } catch {
-      ctx.addIssue({ code: "custom", message: "must be a canonical document id" });
-    }
+    if (!isSafeConceptId(value)) ctx.addIssue({ code: "custom", message: "must be a canonical document id" });
   });
 
 /** An opaque document version, as Core's `contentVersion` writes it. */

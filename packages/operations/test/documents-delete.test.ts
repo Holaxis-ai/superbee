@@ -194,3 +194,17 @@ test("the local ports run the delete", async () => {
   assert.equal(answer.ok, true);
   assert.deepEqual(await store.list("notes/"), ["notes/two"]);
 });
+
+test("a bundle whose edition Core cannot author is not changed: validation_failed, as an update answers", async () => {
+  const store = new MemoryBackend();
+  await store.writeReserved("", "index.md", '---\nokf_version: "9.9"\n---\n');
+  const version = await store.write("notes/one", { id: "notes/one", frontmatter: { type: "Note" }, body: "" });
+  let called = false;
+  const watching: DocumentDeleter = async (...args) => {
+    called = true;
+    return localDocumentDeleter(store)(...args);
+  };
+  assert.deepEqual(await run(store, { documentId: "notes/one", expectedVersion: version }, watching), refused("validation_failed"));
+  assert.equal(called, false);
+  assert.deepEqual(await store.list(), ["notes/one"]);
+});

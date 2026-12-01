@@ -14,8 +14,7 @@
 import { mutateDocument, DocumentNotFoundError } from "@superbee/core/document-mutation";
 import { FieldActionError, type FieldAction, type FieldActionScope } from "@superbee/core/document-field-actions";
 import type { KindRegistry } from "@superbee/core/kinds";
-import { loadKinds } from "@superbee/core/kinds-load";
-import type { OkfDocument, StorageBackend } from "@superbee/core/storage";
+import type { OkfDocument } from "@superbee/core/storage";
 import type { z } from "zod";
 import { MANAGED_FIELDS, UNSAFE_KEYS, type InputIssue } from "./document-write-schemas.js";
 import {
@@ -23,6 +22,7 @@ import {
   assertBodyPreserved,
   bundleEdition,
   checkJsonData,
+  fits,
   fittedReceipt,
   invalidInput,
   notApplied,
@@ -31,24 +31,18 @@ import {
   watchedStore,
   writeRefusal,
   writeReport,
+  writeClock,
+  writeKinds,
+  type DocumentWritePorts,
 } from "./document-writes.js";
 import { documentsUpdateContract, fieldActionDetailsSchema, type FieldActionDetails } from "./documents-update-contract.js";
 import { OperationRefusal, defineOperation } from "./operation.js";
 
-export interface UpdatePorts {
-  /** The bundle, already scoped to the caller. */
-  readonly store: StorageBackend;
-  /** Who the write is attributed to, as the door admitted the caller. Absent: no attribution. */
-  readonly actor?: string;
-  /** The OKF 0.2 content producer (`generated.by`), when it is not the actor. */
-  readonly producer?: string;
-}
+/** An update's ports: the document-write ports. */
+export type UpdatePorts = DocumentWritePorts;
 
 type UpdateInput = z.output<typeof documentsUpdateContract.input>;
 type UpdateData = z.output<typeof documentsUpdateContract.data>;
-
-const encoder = new TextEncoder();
-const fits = (value: string) => encoder.encode(value).byteLength <= 256;
 
 /** An update never changes or removes the type: its message is the whole answer. */
 const immutableType = () =>
@@ -164,7 +158,7 @@ function receiptScope(scope: FieldActionScope): UpdateData["scope"] {
   // The input admits neither `upsert` nor `unset`, so Core never reports either here.
   if (scope.action === "upsert" || scope.action === "unset" || !fits(scope.field)) return undefined;
   const selector = scope.selector && Object.values(scope.selector).every((value) => typeof value === "string" && fits(value)) ? scope.selector : undefined;
-  const ids = scope.affectedSourceIds?.slice(0, 16).filter(fits);
+  const ids = scope.affectedSourceIds?.slice(0, 16).filter((id) => fits(id));
   return {
     field: scope.field,
     action: scope.action,
@@ -181,7 +175,8 @@ export const documentsUpdate = defineOperation<
   typeof documentsUpdateContract.data,
   (typeof documentsUpdateContract.refusals)[number],
   UpdatePorts
->(documentsUpdateContract, async ({ store, actor, producer }, input, context) => {
+>(documentsUpdateContract, async (ports, input, context) => {
+  const { store, actor, producer } = ports;
   const { documentId: id, expectedVersion, fieldAction, setFields, removeFields } = input;
   checkData(input);
   checkChanges(input);
@@ -195,7 +190,7 @@ export const documentsUpdate = defineOperation<
   try {
     stillActive(context);
     edition = await bundleEdition(backend);
-    registry = await loadKinds({ root: "/", backend });
+    registry = await writeKinds(ports, backend);
     stillActive(context);
     const okf03 = edition === "0.3";
     const result = await mutateDocument({
@@ -210,7 +205,7 @@ export const documentsUpdate = defineOperation<
       preserveLinkText: okf03,
       ...(actor === undefined ? {} : { actor }),
       ...(producer === undefined ? {} : { producer }),
-      now: () => context.now.toISOString(),
+      now: writeClock(ports, context),
       ...(fieldAction !== undefined
         ? {
             input: () => {

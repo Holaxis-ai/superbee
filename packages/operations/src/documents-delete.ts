@@ -1,8 +1,9 @@
 /**
  * `documents.delete.v1`: remove one stored document at the exact version the caller read.
  *
- * The operation reads the document: at another version it answers `version_conflict` with the
- * current one. Then the door's `deleteDocument` port removes it with its own compare-and-swap on
+ * The operation refuses a bundle whose edition Core cannot author (`validation_failed`, the gate
+ * Core's own `deleteDoc` runs), then reads the document: at another version it answers
+ * `version_conflict` with the current one. Then the door's `deleteDocument` port removes it with its own compare-and-swap on
  * that version and names the removal. A document absent when the port runs answers
  * `document_not_found`, unless the port answers for it (a store that keeps what it removed may
  * answer a repeat at the same version as unchanged). Links are never checked or changed.
@@ -11,10 +12,11 @@
  * (its compare-and-swap, an absent document, an id it holds under another spelling) say nothing
  * too; anything else from the port is an unknown outcome.
  */
+import { assertOkfMutationVersion } from "@superbee/core/okf-authoring";
 import type { StorageBackend } from "@superbee/core/storage";
 import type { z } from "zod";
 import { versionSchema } from "./document-schemas.js";
-import { notApplied, refuseReservedId, stillActive, writeRefusal } from "./document-writes.js";
+import { bundleEdition, notApplied, refuseReservedId, stillActive, writeRefusal } from "./document-writes.js";
 import { documentsDeleteContract } from "./documents-delete-contract.js";
 import { OperationRefusal, defineOperation } from "./operation.js";
 
@@ -56,6 +58,12 @@ export const documentsDelete = defineOperation<
   const { documentId: id, expectedVersion } = input;
   refuseReservedId(id);
   stillActive(context);
+  try {
+    // The edition gate Core's own `deleteDoc` runs: a bundle Core cannot author is not changed.
+    assertOkfMutationVersion(await bundleEdition(store), "delete", expectedVersion);
+  } catch (error) {
+    throw writeRefusal(documentsDeleteContract, error, { started: false, conflict: "version_conflict" });
+  }
   try {
     const { version } = await store.read(id);
     if (version !== expectedVersion) {

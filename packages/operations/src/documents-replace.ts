@@ -13,8 +13,7 @@
  */
 import { mutateDocument, DocumentNotFoundError } from "@superbee/core/document-mutation";
 import type { KindRegistry } from "@superbee/core/kinds";
-import { loadKinds } from "@superbee/core/kinds-load";
-import type { OkfDocument, StorageBackend } from "@superbee/core/storage";
+import type { OkfDocument } from "@superbee/core/storage";
 import type { z } from "zod";
 import { MANAGED_FIELDS } from "./document-write-schemas.js";
 import {
@@ -28,17 +27,14 @@ import {
   watchedStore,
   writeRefusal,
   writeReport,
+  writeClock,
+  writeKinds,
+  type DocumentWritePorts,
 } from "./document-writes.js";
 import { documentsReplaceContract } from "./documents-replace-contract.js";
 import { defineOperation } from "./operation.js";
 
-export interface ReplacePorts {
-  /** The bundle, already scoped to the caller. */
-  readonly store: StorageBackend;
-  /** Who the write is attributed to, as the door admitted the caller. Absent: no attribution. */
-  readonly actor?: string;
-  /** The OKF 0.2 content producer (`generated.by`), when it is not the actor. */
-  readonly producer?: string;
+export interface ReplacePorts extends DocumentWritePorts {
   /** Whether this caller's replace may drop or relabel a link: the door's to decide, for example
    * when the caller holds the whole document it read or a person approved a diff showing the
    * removal. Absent: links are kept. */
@@ -60,7 +56,8 @@ export const documentsReplace = defineOperation<
   typeof documentsReplaceContract.data,
   (typeof documentsReplaceContract.refusals)[number],
   ReplacePorts
->(documentsReplaceContract, async ({ store, actor, producer, allowLinkRemoval = false }, input, context) => {
+>(documentsReplaceContract, async (ports, input, context) => {
+  const { store, actor, producer, allowLinkRemoval = false } = ports;
   const { documentId: id, expectedVersion, frontmatter, body } = input;
   checkFrontmatter(frontmatter);
   refuseReservedId(id);
@@ -71,7 +68,7 @@ export const documentsReplace = defineOperation<
   try {
     stillActive(context);
     edition = await bundleEdition(backend);
-    registry = await loadKinds({ root: "/", backend });
+    registry = await writeKinds(ports, backend);
     stillActive(context);
     const okf03 = edition === "0.3";
     const result = await mutateDocument({
@@ -86,7 +83,7 @@ export const documentsReplace = defineOperation<
       preserveLinkText: okf03,
       ...(actor === undefined ? {} : { actor }),
       ...(producer === undefined ? {} : { producer }),
-      now: () => context.now.toISOString(),
+      now: writeClock(ports, context),
       buildCandidate: (existing) => {
         stillActive(context);
         // Core answers a missing document before it builds; a replace never creates.

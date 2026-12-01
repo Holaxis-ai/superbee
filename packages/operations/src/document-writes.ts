@@ -17,6 +17,7 @@ import {
   computeDroppedLinks,
 } from "@superbee/core/document-mutation";
 import type { KindRegistry } from "@superbee/core/kinds";
+import { loadKinds } from "@superbee/core/kinds-load";
 import { parseLinksFromDoc } from "@superbee/core/links";
 import { foldPath } from "@superbee/core/path-fold";
 import {
@@ -50,7 +51,9 @@ import { OperationRefusal, refusal, type OperationContext, type OperationContrac
 type WriteContract = OperationContract<string, z.ZodObject, z.ZodObject, string>;
 
 const encoder = new TextEncoder();
-const fits = (value: unknown, maximum = 256): value is string =>
+/** Whether `value` is a string of at most `maximum` UTF-8 bytes: the bound every string a write
+ * passes on keeps. */
+export const fits = (value: unknown, maximum = 256): value is string =>
   typeof value === "string" && encoder.encode(value).byteLength <= maximum;
 
 /** A refusal that says nothing was saved. */
@@ -134,6 +137,31 @@ export function assertBodyPreserved(existing: OkfDocument, body: string, allowLi
   const dropped = computeDroppedLinks(parseLinksFromDoc(existing), parseLinksFromDoc({ ...existing, body }), "exact-edge");
   if (dropped.length) throw bodyFinding("BODY_LINK_REMOVAL");
 }
+
+/** The ports of a write that saves a document (create, update, replace). */
+export interface DocumentWritePorts {
+  /** The bundle, already scoped to the caller. */
+  readonly store: StorageBackend;
+  /** Who the write is attributed to, as the door admitted the caller. Absent: no attribution. */
+  readonly actor?: string;
+  /** The OKF 0.2 content producer (`generated.by`), when it is not the actor. */
+  readonly producer?: string;
+  /** The bundle's Kind registry, when the door has already loaded it from this store for this
+   * write. Absent: the write loads it. */
+  readonly kinds?: KindRegistry;
+  /** The instant the write stamps (Core's clocks, such as `generated.at`), when the door fixes it,
+   * for example one instant for every document a recipe installs. Absent: the request's `now`. */
+  readonly clock?: () => Date;
+}
+
+/** The Kind registry a write validates against: the door's, else loaded from `backend`. */
+export async function writeKinds(ports: DocumentWritePorts, backend: StorageBackend): Promise<KindRegistry> {
+  return ports.kinds ?? (await loadKinds({ root: "/", backend }));
+}
+
+/** The write's clock, as Core's mutation takes it: the door's, else the request's `now`. */
+export const writeClock = (ports: DocumentWritePorts, context: OperationContext) => () =>
+  (ports.clock?.() ?? context.now).toISOString();
 
 /** Throws `cancelled` or `deadline_exceeded`, saying nothing was saved, once the request stopped. */
 export function stillActive(context: OperationContext): void {

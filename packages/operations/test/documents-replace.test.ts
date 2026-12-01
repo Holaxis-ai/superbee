@@ -238,3 +238,28 @@ test("the local ports run the replace, and allow it to remove links", async () =
   assert.equal(answer.ok, true);
   assert.equal((await store.read("notes/one")).doc.body, "No links now.\n");
 });
+
+test("on an OKF 0.3 bundle, a replace drops a link only where the door allows it, with the 0.3 wording otherwise", async () => {
+  const store = new MemoryBackend();
+  await store.writeReserved("", "index.md", '---\nokf_version: "0.3"\n---\n');
+  const version = await store.write("notes/one", { id: "notes/one", frontmatter: { type: "Note", title: "One" }, body: "See [Two](/notes/two.md).\n" });
+  const input = { documentId: "notes/one", expectedVersion: version, frontmatter: { type: "Note", title: "One" }, body: "No link.\n" };
+  assert.deepEqual(
+    await run(store, input),
+    refused("validation_failed", {
+      diagnostics: {
+        version: 2,
+        items: [
+          {
+            code: "BODY_LINK_REMOVAL",
+            severity: "error",
+            message: "The edit removes or relabels an existing link. Keep each link’s target and label, then try again.",
+          },
+        ],
+        truncated: false,
+      },
+    }),
+  );
+  assert.equal((await run(store, input, { allowLinkRemoval: true })).ok, true);
+  assert.equal((await store.read("notes/one")).doc.body, "No link.\n");
+});

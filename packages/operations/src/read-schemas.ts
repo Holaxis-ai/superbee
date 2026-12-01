@@ -1,7 +1,7 @@
 /** Schemas several read operations share: bounded strings, the bundle section filter, and the
  * refusal lists reads give. No engine code: a browser client imports these through the contracts. */
 import { z } from "zod";
-import { BUNDLE_SECTIONS, type BundleSection } from "@superbee/core/system-documents";
+import { BUNDLE_SECTIONS } from "./contract-rules.js";
 
 const encoder = new TextEncoder();
 
@@ -12,7 +12,7 @@ export const boundedString = (max: number, empty = false) =>
 /** A section of the bundle (Core's `BUNDLE_SECTIONS`, decided by Core's `sectionOf`). It only
  * narrows what a listing returns; every record stays readable by id. */
 export const optionalSection = z
-  .enum(BUNDLE_SECTIONS as [BundleSection, ...BundleSection[]])
+  .enum(BUNDLE_SECTIONS)
   .describe(
     "Only records in this section of the bundle: documents (people's content), conventions (Kind definitions and references), views, or superbee (Superbee's own records). Omit for every record.",
   )

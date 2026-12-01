@@ -1,6 +1,6 @@
 /** `documents.edges.v1`'s contract: the link facts matching selectors, one row per authored link. */
 import { z } from "zod";
-import { assertSafeConceptId } from "@superbee/core/storage";
+import { isSafeConceptId } from "./contract-rules.js";
 import { defineContract } from "./operation.js";
 import { READ_INPUT_BYTES } from "./read-schemas.js";
 
@@ -21,11 +21,8 @@ const bounded = z
   );
 /** One canonical document id (exact) or a canonical id followed by `/` (every id under it). */
 const selector = bounded.superRefine((value, ctx) => {
-  try {
-    assertSafeConceptId(value.endsWith("/") ? value.slice(0, -1) : value);
-  } catch {
+  if (!isSafeConceptId(value.endsWith("/") ? value.slice(0, -1) : value))
     ctx.addIssue({ code: "custom", message: "must be a canonical document id or id/ prefix" });
-  }
 });
 /** One selector, or 1 to 32 of them: a row matches any (union within a facet). */
 const selectors = z.union([selector, z.array(selector).min(1).max(MAX_SELECTOR_VALUES)]);

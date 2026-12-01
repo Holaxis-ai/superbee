@@ -331,3 +331,21 @@ test("the local ports run the update, attributed to their actor", async () => {
   assert.equal(answer.ok, true);
   assert.equal((await store.read("tasks/b")).doc.frontmatter.superbee_updated_by, "process:local-door");
 });
+
+test("on an OKF 0.3 bundle, Core keeps each link's text and the finding says so", async () => {
+  const store = new MemoryBackend();
+  await store.writeReserved("", "index.md", '---\nokf_version: "0.3"\n---\n');
+  const version = await store.write("notes/one", { id: "notes/one", frontmatter: { type: "Note", title: "One" }, body: "See [Two](/notes/two.md).\n" });
+  const finding = {
+    code: "BODY_LINK_REMOVAL",
+    severity: "error",
+    message: "The edit removes or relabels an existing link. Keep each link’s target and label, then try again.",
+  };
+  for (const body of ["No link.\n", "See [Another label](/notes/two.md).\n"])
+    assert.deepEqual(
+      await run(store, { documentId: "notes/one", expectedVersion: version, body }),
+      refused("validation_failed", { diagnostics: { version: 2, items: [finding], truncated: false } }),
+    );
+  const kept = await run(store, { documentId: "notes/one", expectedVersion: version, body: "See [Two](/notes/two.md). More.\n" });
+  assert.equal(kept.ok, true);
+});

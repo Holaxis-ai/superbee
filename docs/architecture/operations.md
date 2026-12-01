@@ -97,8 +97,12 @@ door's graph index and cache), `bundles.inspect.v1` and `bundles.list.v1`.
   no other operation does. `defineOperation(contract, run)`.
 - `OperationRefusal(code, message?, details?)`: what `run`, or a port it calls, throws to refuse.
 - Entry points: `@superbee/operations/contracts` carries contracts, schemas, envelopes and the two
-  generators with no engine code, so a browser client can validate and advertise without Core's
-  engine. `@superbee/operations` adds the operations and the run steps. `@superbee/operations/local`
+  generators with no Core at all: its modules import only zod and each other, so a browser client
+  that may not load Core can validate and advertise every contract. The few rules and constants of
+  Core's the contracts need (the concept-id rule, the bundle sections, search's limits) are copied
+  in `contract-rules.ts`, and `test/contract-rules.test.ts` fails when a copy differs from Core's;
+  `test/contracts-without-core.test.ts` loads the entry with Core unresolvable. (Its type
+  declarations still name Core's `StorageBackend` in `StorePorts`, a type only.) `@superbee/operations` adds the operations and the run steps. `@superbee/operations/local`
   adds the ports for a local bundle (Node only).
 - The run steps, which every door uses:
   - `parseInput(op, input, context, {schema?})`: bound and parse.
@@ -200,6 +204,14 @@ the message of each refusal code, the same for every write but `invalid_input`.
 - **What a version means.** Update, replace and delete take `expectedVersion`, the version from the
   caller's read, and refuse `version_conflict` with the current one when the document has moved.
   A delete of a document that is gone is `document_not_found`.
+- **What a door may hand in.** Create, update and replace take `DocumentWritePorts`: the `store`,
+  and optionally `actor`, `producer`, `kinds` (the Kind registry, when the door already loaded it
+  from this store for this write; otherwise the write loads it) and `clock` (the instant the write
+  stamps, such as one instant for every document a recipe installs; otherwise the request's `now`).
+  A delete reads no Kinds and stamps no time.
+- **The edition gate.** A bundle whose edition Core cannot author is not changed: update, replace
+  and create get Core's gate inside the mutation, and delete runs the same gate (`deleteDoc`'s)
+  before it reads, each answering `validation_failed`.
 - **The receipt fits.** An answer over `maximumOutputBytes` (16 KiB) drops `warnings`, `guidance`
   and `links` before the receipt itself.
 - **What a door adds stays in the door.** A door that keys requests by bundle adds `bundleId`; one

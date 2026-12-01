@@ -11,7 +11,6 @@
  */
 import { mutateDocument } from "@superbee/core/document-mutation";
 import type { KindRegistry } from "@superbee/core/kinds";
-import { loadKinds } from "@superbee/core/kinds-load";
 import { FoldedPaths } from "@superbee/core/path-fold";
 import { nonCanonicalDocumentId, pathFromConceptId, type OkfDocument, type StorageBackend } from "@superbee/core/storage";
 import type { z } from "zod";
@@ -26,17 +25,14 @@ import {
   watchedStore,
   writeRefusal,
   writeReport,
+  writeClock,
+  writeKinds,
+  type DocumentWritePorts,
 } from "./document-writes.js";
 import { defineOperation } from "./operation.js";
 
-export interface CreatePorts {
-  /** The bundle, already scoped to the caller. */
-  readonly store: StorageBackend;
-  /** Who the write is attributed to, as the door admitted the caller. Absent: no attribution. */
-  readonly actor?: string;
-  /** The OKF 0.2 content producer (`generated.by`), when it is not the actor. */
-  readonly producer?: string;
-}
+/** A create's ports: the document-write ports. */
+export type CreatePorts = DocumentWritePorts;
 
 type CreateData = z.output<typeof documentsCreateContract.data>;
 
@@ -58,7 +54,8 @@ export const documentsCreate = defineOperation<
   typeof documentsCreateContract.data,
   (typeof documentsCreateContract.refusals)[number],
   CreatePorts
->(documentsCreateContract, async ({ store, actor, producer }, input, context) => {
+>(documentsCreateContract, async (ports, input, context) => {
+  const { store, actor, producer } = ports;
   const { documentId: id, frontmatter, body } = input;
   if (frontmatter === undefined || body === undefined) throw invalidInput("(input)", "Send frontmatter and body.");
   checkFrontmatter(frontmatter);
@@ -71,7 +68,7 @@ export const documentsCreate = defineOperation<
     stillActive(context);
     if (await collisions(store, id)) throw notApplied("document_id_collision");
     stillActive(context);
-    registry = await loadKinds({ root: "/", backend });
+    registry = await writeKinds(ports, backend);
     stillActive(context);
     const result = await mutateDocument({
       bundle: { root: "/", backend },
@@ -81,7 +78,7 @@ export const documentsCreate = defineOperation<
       strict: true,
       ...(actor === undefined ? {} : { actor }),
       ...(producer === undefined ? {} : { producer }),
-      now: () => context.now.toISOString(),
+      now: writeClock(ports, context),
       buildCandidate: () => ({ frontmatter: structuredClone(frontmatter) as OkfDocument["frontmatter"], body }),
       assertCandidate: () => stillActive(context),
     });

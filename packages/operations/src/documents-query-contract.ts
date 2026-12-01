@@ -1,7 +1,7 @@
 /** `documents.query.v1`'s contract: document heads matching exact filters, in id order or newest
  * first, up to 100 at a time, with keyset paging in id order. */
 import { z } from "zod";
-import { assertSafeConceptId } from "@superbee/core/storage";
+import { isSafeConceptId } from "./contract-rules.js";
 import { documentIdSchema, frontmatterSchema, versionSchema } from "./document-schemas.js";
 import { integer } from "./json-schema.js";
 import { defineContract } from "./operation.js";
@@ -19,11 +19,8 @@ export type QueryOrder = (typeof QUERY_ORDERS)[number];
 const queryText = boundedString(256);
 const queryPrefix = boundedString(512, true).superRefine((value, ctx) => {
   if (!value) return;
-  try {
-    assertSafeConceptId(value.endsWith("/") ? value.slice(0, -1) : value);
-  } catch {
+  if (!isSafeConceptId(value.endsWith("/") ? value.slice(0, -1) : value))
     ctx.addIssue({ code: "custom", message: "must be a canonical prefix" });
-  }
 });
 
 /** The exact filters a query applies, as Core's `QueryFilter` plus the section. */
