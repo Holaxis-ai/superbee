@@ -1,6 +1,6 @@
 import { renderUsage } from "../../output.js";
 import { parseArgs } from "node:util";
-import { assertTypedListPatch, FrontmatterLimitError, isStandardDocumentSetField, kindFieldInputValue, loadBoundedYaml, loadKinds, readBundleOkfVersion, resolveKindFieldCoordinate, TypedListPatchError, type Bundle, type ConceptId, type FieldActionErrorDetails, type FieldAction, type KindRegistry, type OkfAuthoringVersion, type OkfDocument, type SourceSelector } from "@superbee/core";
+import { assertTypedListPatch, FrontmatterLimitError, kindFieldInputValue, loadBoundedYaml, loadKinds, readBundleOkfVersion, resolveKindFieldCoordinate, TypedListPatchError, type Bundle, type ConceptId, type FieldActionErrorDetails, type FieldAction, type KindRegistry, type OkfAuthoringVersion, type SourceSelector, type Version } from "@superbee/core";
 import { parseLeafOrUsage } from "../../args.js";
 import { CLI_LEAVES } from "../../command-spec.js";
 import { commandFragment, commandToken, commandWords } from "../../command-text.js";
@@ -12,7 +12,7 @@ import { assertResolvedLocalRouteIdentity, boardAttributionForRoute, resolveLoca
 import { conceptIdFromCliArgument, resolveConceptIdCliArgument } from "../../concept-id.js";
 import { resolveActor } from "../../actor.js";
 import { boardPostPersistHook } from "../../board-attribution.js";
-import { firePostPersist, mutationCliError, runMutation, type MutateResult } from "../../mutate.js";
+import { firePostPersist, mutationCliError, runUpdate, type OperationWritten } from "../../mutate.js";
 import { typedListPatchCliError } from "../../kind-write.js";
 import { render, resolveMode } from "../../output.js";
 import type { DocCliDeps } from "./common.js";
@@ -49,7 +49,7 @@ replacement: pull --doc-key <id>.md --out <file>, edit, then promote.
 Use 'superbee doc field <action> --help' for focused input and version rules.
 `;
 function help(action: Action): string {
-  return `superbee doc field ${action} - ${descriptions[action]}\n\nUsage:\n  superbee doc field ${action} <id> <field> ${action === "edit" || action === "replace-all" ? "" : "[value] "}[options]\n\nOptions:\n  --from-file <path>   One complete JSON/YAML value; never combined with a literal\n  --id <source-id>     Exact source ID (including an empty existing ID)\n  --resource <value>   Exact resource fallback for one ID-less source\n  --expected-version <v>  Observed document version; required for edit/replace-all\n  --actor <actor>      Revision attribution\n  --strict             Reject Kind warnings (declared Kind fields are always strict)\n  --dir <path>         Bundle directory\n  --json               Emit compact JSON instead of TOON\n  -h, --help           Show this help without reading a bundle\n\nA changed type is checked as 'doc write' checks it: a near miss of a declared Kind's type\nis named in the receipt's warnings (KIND_TYPE_UNDECLARED). It never refuses the write.\n\nLiteral strings are never split on commas or parsed as key/value pairs. Put flags\nbefore -- when passing a dash-leading literal. Field actions never read stdin.\nResource selection refuses an ID-bearing entry and directs you to its ID.\nAmbiguous sources require a unique ID or deliberate versioned whole-list repair.\nA mapping assignment replaces that complete mapping; it cannot hide a nested list.\nUse sources replace-all for source properties containing lists, or complete-document\nreplacement for other nested collections: pull --doc-key <id>.md --out <file>,\nedit that file, then promote <file> --doc-key <id>.md\n--expected-version <version-from-pull>. Field actions preserve the document body.\n`;
+  return `superbee doc field ${action} - ${descriptions[action]}\n\nUsage:\n  superbee doc field ${action} <id> <field> ${action === "edit" || action === "replace-all" ? "" : "[value] "}[options]\n\nOptions:\n  --from-file <path>   One complete JSON/YAML value; never combined with a literal\n  --id <source-id>     Exact source ID (including an empty existing ID)\n  --resource <value>   Exact resource fallback for one ID-less source\n  --expected-version <v>  Observed document version; required for edit/replace-all\n  --actor <actor>      Revision attribution\n  --strict             Accepted for compatibility: every write refuses Kind warnings\n  --dir <path>         Bundle directory\n  --json               Emit compact JSON instead of TOON\n  -h, --help           Show this help without reading a bundle\n\nA changed type is checked as 'doc write' checks it: a near miss of a declared Kind's type\nis named in the receipt's warnings (KIND_TYPE_UNDECLARED). It never refuses the write.\n\nLiteral strings are never split on commas or parsed as key/value pairs. Put flags\nbefore -- when passing a dash-leading literal. Field actions never read stdin.\nResource selection refuses an ID-bearing entry and directs you to its ID.\nAmbiguous sources require a unique ID or deliberate versioned whole-list repair.\nA mapping assignment replaces that complete mapping; it cannot hide a nested list.\nUse sources replace-all for source properties containing lists, or complete-document\nreplacement for other nested collections: pull --doc-key <id>.md --out <file>,\nedit that file, then promote <file> --doc-key <id>.md\n--expected-version <version-from-pull>. Field actions preserve the document body.\n`;
 }
 
 export async function docField(argv: string[], deps: Partial<DocCliDeps>): Promise<void> {
@@ -117,17 +117,14 @@ export async function docField(argv: string[], deps: Partial<DocCliDeps>): Promi
   const registry = await loadKinds(bundle);
   const declared = await readBundleOkfVersion(bundle);
   const edition = declared === "0.2" || declared === "0.3" ? declared : "0.1";
-  // Standard edits retain warn-by-default; dynamic Kind fields retain strict authoring.
-
   if (route) await assertResolvedLocalRouteIdentity(route);
   const onPersisted = boardPostPersistHook(route ? boardAttributionForRoute(route) : { kind: "none" }, actor);
   try {
     // Run.
-    let applied: FieldActionApplied;
+    let applied: OperationWritten;
     try {
       applied = await applyFieldAction(bundle, {
         id, registry, edition, actor, literal, fromFile, operation,
-        strict: Boolean(values.strict) || (action === "set" && !isStandardDocumentSetField(field, edition)) || kindList,
         expectedVersion: expectedVersion?.trim(),
       });
     } catch (error) {
@@ -137,7 +134,7 @@ export async function docField(argv: string[], deps: Partial<DocCliDeps>): Promi
         fail("The bundle edition changed; retry against its current declaration.");
       }
       throw await mutationCliError(error, {
-        bundle, id, mode: "patch", registry, helpOnKindReject: `${cliInvocation()} kinds`,
+        bundle, id, mode: "patch", registry, helpOnKindReject: `${cliInvocation()} kinds`, strictWrite: true,
         errors: {
           notFound: () => new CliError("NOT_FOUND", `no concept document at id '${id}'`, { help: `${cliInvocation()} list` }),
           staleHead: error => new CliError("STALE_HEAD", "The document has moved; re-read its current version before retrying.", { help: `${cliInvocation()} doc read ${commandToken(id)}${routeFlag}`, details: { expected: error.expected, actual: error.actual } }),
@@ -188,16 +185,8 @@ interface FieldActionInput {
   /** The literal value as typed, converted per attempt when it sets a typed Kind field. */
   literal?: string;
   fromFile?: string;
-  strict: boolean;
   actor?: string;
   expectedVersion?: string;
-}
-
-interface FieldActionApplied {
-  result: MutateResult;
-  /** The version this field action replaced: findings are those it introduced (none, unless a
-   * later field action can change the body or type). */
-  prior?: OkfDocument;
 }
 
 /** A field action the current document or edition refuses; `doc field` words it. */
@@ -215,23 +204,23 @@ class FieldActionRefusedError extends Error {
 }
 
 /**
- * Apply one field action to an existing document through Core's mutation. Standard edits retain
- * warn-by-default; dynamic Kind fields retain strict authoring. Words nothing: Core's errors and
- * this command's refusals reach the caller as thrown.
+ * Apply one field action to an existing document with `documents.update.v1`, checked strictly
+ * against its Kind. A type change is allowed; the result must conform to the new Kind. Words
+ * nothing: Core's errors and this command's refusals reach the caller as thrown. The prior
+ * document is the version this field action replaced: findings are those it introduced (none,
+ * unless a later field action can change the body or type).
  */
-async function applyFieldAction(bundle: Bundle, input: FieldActionInput): Promise<FieldActionApplied> {
+async function applyFieldAction(bundle: Bundle, input: FieldActionInput): Promise<OperationWritten> {
   const { operation, literal, fromFile } = input;
-  let prior: OkfDocument | undefined;
-  const result = await runMutation({
-    bundle, id: input.id, mode: "patch", onAbsent: "fail", registry: input.registry,
-    strict: input.strict, actor: input.actor, persistActor: true,
-    expectedVersion: input.expectedVersion,
-    input: (existing, context) => {
-      prior = existing;
-      if (context.okfVersion !== input.edition) throw new FieldActionRefusedError({ reason: "edition_changed" });
+  return runUpdate({
+    bundle, id: input.id, registry: input.registry, actor: input.actor,
+    ...(input.expectedVersion === undefined ? {} : { expectedVersion: input.expectedVersion as Version }),
+    settings: { allowTypeChange: true },
+    change: (existing, edition) => {
+      if (edition !== input.edition) throw new FieldActionRefusedError({ reason: "edition_changed" });
       if (operation.action === "set") {
         const kind = input.registry.kinds.get(String(existing.frontmatter.type));
-        const coordinate = kind && resolveKindFieldCoordinate(context.okfVersion, kind, operation.field);
+        const coordinate = kind && resolveKindFieldCoordinate(edition, kind, operation.field);
         if (kind && coordinate) {
           try { assertTypedListPatch(kind, coordinate.storageField); }
           catch (error) {
@@ -240,10 +229,9 @@ async function applyFieldAction(bundle: Bundle, input: FieldActionInput): Promis
           }
         }
         // A literal for a typed Kind field converts as flag text does; --from-file is already typed.
-        if (kind && coordinate && literal !== undefined && fromFile === undefined) return { kind: "field-action", action: { action: "set", field: operation.field, value: kindFieldInputValue(kind, coordinate.storageField, [literal]) } };
+        if (kind && coordinate && literal !== undefined && fromFile === undefined) return { fieldAction: { action: "set", field: operation.field, value: kindFieldInputValue(kind, coordinate.storageField, [literal]) } };
       }
-      return { kind: "field-action", action: operation };
+      return { fieldAction: operation };
     },
   });
-  return { result, prior };
 }

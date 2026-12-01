@@ -75,6 +75,8 @@ export function kindConformanceCliError(
   fallbackHelp: string,
   docExists: boolean,
   scopedHelp?: string,
+  /** Say that nothing was written and how to fix it: the command refuses every Kind finding. */
+  strictWrite = false,
 ): CliError {
   const kind = registry.kinds.get(error.governs);
   const authoringKind = kind ? projectKindForAuthoring(error.okfVersion, kind) : undefined;
@@ -95,8 +97,16 @@ export function kindConformanceCliError(
       ? `, or set it with ${cliInvocation()} doc update ${commandToken(error.id)} --progress_status <value>.`
       : ".")
     : `Rename the key to a declared field, or declare it: ${cliInvocation()} kind field ${commandToken(error.governs)} add ${commandToken(undeclared.field!)}`;
-  return new CliError("USAGE", message, {
-    help: scopedHelp ?? completing ?? declareHelp ?? fallbackHelp,
+  const help = scopedHelp ?? completing ?? declareHelp ?? fallbackHelp;
+  // A strict write says what failed (each finding) and how to fix it (the completing command, else
+  // where the Kind's declarations are listed).
+  const said = strictWrite
+    ? `${message.replace(/\.?$/, ".")} Nothing was written: every write must satisfy its Kind. Fix ` +
+      `${authoringViolations.length === 1 ? "this" : "these"} and retry` +
+      (help === completing ? `, for example with: ${help}` : `; '${cliInvocation()} kinds' lists what the Kind declares.`)
+    : message;
+  return new CliError("USAGE", said, {
+    help,
     details: { violations: authoringViolations },
   });
 }
