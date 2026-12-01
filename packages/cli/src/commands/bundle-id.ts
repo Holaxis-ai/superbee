@@ -4,8 +4,11 @@ import { parseArgs } from "node:util";
 import {
   BUNDLE_NAME_DOC_ID,
   BUNDLE_NAME_DOC_TYPE,
+  bundleIdDeclaration,
+  BundleIdRefusedError,
   isHostedBundleId,
   loadKinds,
+  type BundleIdRefusal,
 } from "@superbee/core";
 
 import { resolveActor } from "../actor.js";
@@ -51,6 +54,24 @@ ${DECLARATION_COMMON_OPTIONS}
 `;
 
 const USAGE_HELP = `${cliInvocation()} bundle id set --help`;
+
+/** `bundle id set`'s wording for Core's bundle-id refusals: both are CONFLICT. */
+function bundleIdRefusal(refusal: BundleIdRefusal, retry: string): CliError {
+  if (refusal.reason === "not_bundle_name_doc") {
+    const type = refusal.type;
+    return new CliError(
+      "CONFLICT",
+      `${BUNDLE_NAME_DOC_ID} exists with type ${JSON.stringify(type ?? null)}, so it does not name this bundle; ` +
+        `give it type '${BUNDLE_NAME_DOC_TYPE}' (${cliInvocation()} doc update ${BUNDLE_NAME_DOC_ID} --type ${commandToken(BUNDLE_NAME_DOC_TYPE)}) or move it, then retry`,
+      { help: `${cliInvocation()} doc read ${BUNDLE_NAME_DOC_ID}`, details: { reason: "BUNDLE_DOC_TYPE", type: type ?? null } },
+    );
+  }
+  return new CliError(
+    "CONFLICT",
+    `this bundle already declares bundle_id ${JSON.stringify(refusal.current)}; links other bundles resolve against it stop resolving if it changes. Pass --force to replace it`,
+    { help: `${retry} --force`, details: { reason: "BUNDLE_ID_DIFFERS", current: refusal.current, requested: refusal.requested } },
+  );
+}
 
 export async function bundleId(argv: string[], stdout: (s: string) => void): Promise<void> {
   if (argv[0] !== "set") {
@@ -112,24 +133,12 @@ export async function bundleId(argv: string[], stdout: (s: string) => void): Pro
     buildCandidate: (existing) => {
       created = existing === undefined;
       previous = existing?.frontmatter.bundle_id ?? null;
-      if (!existing) return { frontmatter: { type: BUNDLE_NAME_DOC_TYPE, bundle_id: id }, body: "" };
-      const type = existing.frontmatter.type;
-      if (typeof type !== "string" || type.trim() !== BUNDLE_NAME_DOC_TYPE) {
-        throw new CliError(
-          "CONFLICT",
-          `${BUNDLE_NAME_DOC_ID} exists with type ${JSON.stringify(type ?? null)}, so it does not name this bundle; ` +
-            `give it type '${BUNDLE_NAME_DOC_TYPE}' (${cliInvocation()} doc update ${BUNDLE_NAME_DOC_ID} --type ${commandToken(BUNDLE_NAME_DOC_TYPE)}) or move it, then retry`,
-          { help: `${cliInvocation()} doc read ${BUNDLE_NAME_DOC_ID}`, details: { reason: "BUNDLE_DOC_TYPE", type: type ?? null } },
-        );
+      try {
+        return bundleIdDeclaration(existing, id, { replace: Boolean(values.force) });
+      } catch (err) {
+        if (err instanceof BundleIdRefusedError) throw bundleIdRefusal(err.refusal, retry);
+        throw err;
       }
-      if (previous !== null && previous !== id && !values.force) {
-        throw new CliError(
-          "CONFLICT",
-          `this bundle already declares bundle_id ${JSON.stringify(previous)}; links other bundles resolve against it stop resolving if it changes. Pass --force to replace it`,
-          { help: `${retry} --force`, details: { reason: "BUNDLE_ID_DIFFERS", current: previous, requested: id } },
-        );
-      }
-      return { frontmatter: { ...existing.frontmatter, bundle_id: id }, body: existing.body };
     },
     errors: declarationErrorHooks(BUNDLE_NAME_DOC_ID, { expectedVersion, retry: rerun }),
   });

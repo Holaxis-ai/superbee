@@ -267,6 +267,12 @@ export {
 export type { RawLink, MarkdownLinkSpan } from "./links.js";
 export { emitLinkHref } from "./link-emit.js";
 export type { LinkHrefTarget } from "./link-emit.js";
+// Link-add rules: the targets and texts a link writer refuses, as typed refusals.
+export { LinkAddRefusedError, assertLinkTextWritable, planLocalLinkAdd, planQualifiedLinkAdd } from "./link-add.js";
+export type { LinkAddRefusal, LinkAddRefusalReason, LocalLinkAddPlan, QualifiedLinkAddPlan } from "./link-add.js";
+// Whole-document replace rules, as typed refusals.
+export { DocumentReplaceRefusedError, assertWholeDocumentReplace } from "./document-replace-rules.js";
+export type { DocumentReplaceRefusal, WholeDocumentReplaceIntent } from "./document-replace-rules.js";
 
 // Document transfer: plan, apply and resume an import of chosen documents from a bound bundle.
 export {
@@ -359,8 +365,17 @@ export {
   isBundleAlias,
   isNonPortableDependencyPath,
   parseDependencies,
+  BundleIdRefusedError,
+  bundleIdDeclaration,
+  DependencyDeclarationError,
+  assertDependencyEntry,
+  addDependencyDeclaration,
+  removeDependencyDeclaration,
 } from "./dependencies.js";
 export type {
+  BundleIdRefusal,
+  DependencyDeclarationRefusal,
+  DependencyDeclarationResult,
   DependencyPin,
   DependencyEntry,
   DependencyMap,

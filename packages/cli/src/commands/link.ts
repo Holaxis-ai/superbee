@@ -33,21 +33,18 @@ import {
   parseLinks,
   backlinks,
   queryEdges,
-  relativeHref,
-  resolveConceptId,
-  extractMarkdownLinks,
-  isReservedFile,
-  pathFromConceptId,
   loadKinds,
   FilesystemIdentityAliasError,
   DEPENDENCIES_DOC_ID,
-  InvalidInputError,
   createLocalResolver,
   isQualifiedHref,
   parseDependencies,
-  parseQualifiedHref,
   parseQualifiedLinks,
-  emitLinkHref,
+  planLocalLinkAdd,
+  planQualifiedLinkAdd,
+  assertLinkTextWritable,
+  LinkAddRefusedError,
+  type LinkAddRefusal,
   resolveQualifiedLinks,
   linkTargetAbsentFinding,
   linkTypeFinding,
@@ -339,6 +336,44 @@ function nearMissTextHint(textFilter: string, textsPresent: string[], scope: str
   return `no links matched --text ${commandQuoted(textFilter)}${scope} (exact match) — link texts present here: ${shown}${more}`;
 }
 
+/**
+ * `link add`'s wording for Core's link-add refusals: all are USAGE. `local` is the resolved pair a
+ * same-bundle link names, for the help line; a cross-bundle link has none.
+ */
+function linkAddRefusal(refusal: LinkAddRefusal, local?: { from: string; to: string }): CliError {
+  const qualifiedHelp = `${cliInvocation()} link add <from> <id> --bundle <alias>`;
+  switch (refusal.reason) {
+    case "reserved_target":
+      return new CliError(
+        "USAGE",
+        `'${refusal.to}' names a reserved OKF file (index.md/log.md), which is never a concept document and cannot be a link target`,
+        { help: `${cliInvocation()} list` },
+      );
+    case "text_not_writable":
+      return new CliError(
+        "USAGE",
+        `link text ${commandQuoted(refusal.text)} must not contain '[', ']', '\\' or a line break`,
+        local ? { help: `${cliInvocation()} link add ${commandToken(local.from)} ${commandToken(local.to)} --text <text>` } : undefined,
+      );
+    case "href_not_readable":
+      return new CliError(
+        "USAGE",
+        `'${refusal.to}' cannot be written as a markdown link from '${refusal.from}' that resolves back to it (href '${refusal.href}')`,
+        { help: `${cliInvocation()} list` },
+      );
+    case "qualified_href_invalid":
+      return new CliError("USAGE", `'${refusal.target}' is not a valid cross-bundle target: ${refusal.detail}`, { help: qualifiedHelp });
+    case "alias_mismatch":
+      return new CliError("USAGE", `the --bundle alias '${refusal.alias}' disagrees with the alias '${refusal.hrefAlias}' in '${refusal.target}'`);
+    case "alias_missing":
+      return new CliError("USAGE", "--bundle requires a non-empty alias", { help: qualifiedHelp });
+    case "qualified_target_invalid":
+      return new CliError("USAGE", `'${refusal.target}' in bundle '${refusal.alias}' is not a valid cross-bundle target: ${refusal.detail}`, {
+        help: qualifiedHelp,
+      });
+  }
+}
+
 /** Options for {@link addLink} — a subset of `link add`'s own flags, since callers other than
  * the CLI subcommand (e.g. `new --link`) never expose `--dir`/`--json`/etc. themselves. */
 export interface AddLinkOptions {
@@ -382,48 +417,18 @@ export async function addLink(
   from = await resolveConceptIdCliArgument(bundle, from);
   to = await resolveConceptIdCliArgument(bundle, to);
   const text = opts.text?.trim() || requestedText;
-  const href = relativeHref(from, to);
-  // Resolve the exact canonical href we emit through core's one link resolver so idempotency and
-  // graph parsing compare the same edge. CLI aliases were normalized at the boundary above.
-  const normalizedTo = resolveConceptId(from, href) ?? to;
-
-  // Reserved files (index.md/log.md, any directory level) are never concept documents, so they
-  // can never be a link target — core's `resolveConceptId` now drops such a link from the parsed
-  // edge set entirely (it never becomes a concept edge), which would otherwise silently break the
-  // idempotency check below (the parsed edge could never match the target + text identity and
-  // observe a link it can no longer see, so a re-run would append a duplicate link on every
-  // invocation instead of converging to `changed:false`). Reject up front with a structured error
-  // instead — a pure, no-I/O check via the SAME reserved-name predicate core uses.
-  if (isReservedFile(pathFromConceptId(normalizedTo))) {
-    throw new CliError(
-      "USAGE",
-      `'${to}' names a reserved OKF file (index.md/log.md), which is never a concept document and cannot be a link target`,
-      { help: `${cliInvocation()} list` },
-    );
+  // Core's link-add rules (one link resolver, no I/O): a reserved file (index.md/log.md) is never a
+  // concept and cannot be a target; link text is written verbatim and refused when it holds
+  // brackets, backslashes or line breaks; and a target whose emitted href would not read back as
+  // this exact edge is refused, since the idempotency check below could never see it.
+  let plan: { href: string; normalizedTo: string };
+  try {
+    plan = planLocalLinkAdd(from, to, text);
+  } catch (err) {
+    if (err instanceof LinkAddRefusedError) throw linkAddRefusal(err.refusal, { from, to });
+    throw err;
   }
-
-  // Link text is written verbatim. Core's link extractor does not honor backslash escapes (an
-  // escaped `\]` still closes the text and `\[` would be stored literally), so escaping cannot
-  // round-trip through the graph; brackets, backslashes and line breaks are refused instead.
-  if (/[[\]\\\r\n]/.test(text)) {
-    throw new CliError(
-      "USAGE",
-      `link text ${commandQuoted(text)} must not contain '[', ']', '\\' or a line break`,
-      { help: `${cliInvocation()} link add ${commandToken(from)} ${commandToken(to)} --text <text>` },
-    );
-  }
-
-  // The same idempotency hazard applies to any target whose emitted link the parser cannot read
-  // back as this exact edge: ids containing `#`, `?`, `)` or whitespace, or ones that read as
-  // external/in-page hrefs (`mailto:`, `#`). Refuse instead of writing a link the graph can't see.
-  const readBack = extractMarkdownLinks(`[${text}](${href})`);
-  if (readBack.length !== 1 || readBack[0]!.href !== href || resolveConceptId(from, href) !== to) {
-    throw new CliError(
-      "USAGE",
-      `'${to}' cannot be written as a markdown link from '${from}' that resolves back to it (href '${href}')`,
-      { help: `${cliInvocation()} list` },
-    );
-  }
+  const { href, normalizedTo } = plan;
 
   await assertTargetNotAlias(bundle, normalizedTo);
 
@@ -555,41 +560,21 @@ export async function addQualifiedLink(
   to: string,
   opts: AddQualifiedLinkOptions = {},
 ): Promise<AddQualifiedLinkResult> {
-  let alias = opts.bundle?.trim();
-  let id = to.replace(/\.md$/, "");
-  let fragment: string | undefined;
-  if (isQualifiedHref(to)) {
-    const parsed = parseQualifiedHref(to);
-    if (!parsed.ok) {
-      throw new CliError("USAGE", `'${to}' is not a valid cross-bundle target: ${parsed.detail}`, {
-        help: `${cliInvocation()} link add <from> <id> --bundle <alias>`,
-      });
-    }
-    if (alias !== undefined && alias !== parsed.ref.alias) {
-      throw new CliError("USAGE", `the --bundle alias '${alias}' disagrees with the alias '${parsed.ref.alias}' in '${to}'`);
-    }
-    alias = parsed.ref.alias;
-    id = parsed.ref.id;
-    fragment = parsed.fragment;
-  }
-  if (!alias) {
-    throw new CliError("USAGE", "--bundle requires a non-empty alias", {
-      help: `${cliInvocation()} link add <from> <id> --bundle <alias>`,
-    });
-  }
-  let href: string;
+  let target: { alias: string; id: string; href: string };
   try {
-    href = emitLinkHref({ kind: "qualified", alias, id, ...(fragment === undefined ? {} : { fragment }) });
+    target = planQualifiedLinkAdd(to, opts.bundle?.trim());
   } catch (err) {
-    if (!(err instanceof InvalidInputError)) throw err;
-    throw new CliError("USAGE", `'${to}' in bundle '${alias}' is not a valid cross-bundle target: ${err.message}`, {
-      help: `${cliInvocation()} link add <from> <id> --bundle <alias>`,
-    });
+    if (err instanceof LinkAddRefusedError) throw linkAddRefusal(err.refusal);
+    throw err;
   }
+  const { alias, id, href } = target;
   from = await resolveConceptIdCliArgument(bundle, from);
   const text = opts.text?.trim() || id;
-  if (/[[\]\\\r\n]/.test(text)) {
-    throw new CliError("USAGE", `link text ${commandQuoted(text)} must not contain '[', ']', '\\' or a line break`);
+  try {
+    assertLinkTextWritable(text);
+  } catch (err) {
+    if (err instanceof LinkAddRefusedError) throw linkAddRefusal(err.refusal);
+    throw err;
   }
   const finalAlias = alias;
 
