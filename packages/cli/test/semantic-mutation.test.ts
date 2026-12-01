@@ -25,12 +25,15 @@ for (const semantic of [true, false]) test(`${semantic ? "semantic assignment" :
   assert.equal(current.doc.frontmatter.title, "Other");
 });
 
+// A delete runs `documents.delete.v1`. Core's edition gate runs first with the caller's version;
+// the operation reads the edition again and the target, and removes only at a version: the
+// caller's, or for an unconditional delete the one the command read just before. A stale version
+// is refused at the operation's read, before the store is asked to remove anything.
 for (const row of ["unconditional", "matching", "stale", "absent-with-token", "backend-failure", "throwing-hook", "unsupported-edition"] as const) {
-  test(`document deletion seam: ${row} checks the edition once and calls hooks for persisted deletes`, async () => {
+  test(`document deletion seam: ${row} removes only at a read version and calls hooks for persisted deletes`, async () => {
     class DeleteBackend extends MemoryBackend {
       calls: Array<DeleteOptions | undefined> = [];
       editionReads = 0;
-      override async read(): Promise<never> { assert.fail("deletion must not read a target"); }
       override async readReserved(...args: Parameters<MemoryBackend["readReserved"]>) {
         assert.deepEqual(args, ["", "index.md"]);
         this.editionReads++;
@@ -62,8 +65,11 @@ for (const row of ["unconditional", "matching", "stale", "absent-with-token", "b
     else if (row === "backend-failure") await assert.rejects(run, (error: unknown) => error instanceof CliError && error.code === "RUNTIME" && /backend unavailable/.test(error.message));
     else if (unsupported) await assert.rejects(run, { code: "USAGE", message: /Unsupported OKF mutation version '9.9'/ });
     else assert.equal(await run(), row !== "absent-with-token");
-    assert.equal(backend.editionReads, 1);
-    assert.deepEqual(backend.calls, unsupported ? [] : [expectedVersion === undefined ? undefined : { expectedVersion }]);
+    // Core's gate, the operation's gate, and each read of a present document (a memory store reads
+    // the edition to parse one): the operation's, and the command's own when the caller gave none.
+    const documentReads = row === "absent-with-token" ? 0 : expectedVersion === undefined ? 2 : 1;
+    assert.equal(backend.editionReads, unsupported ? 1 : 2 + documentReads);
+    assert.deepEqual(backend.calls, unsupported || row === "stale" ? [] : [{ expectedVersion: expectedVersion ?? newest }]);
     const persisted = row === "unconditional" || row === "matching" || row === "throwing-hook";
     assert.equal(hooks, persisted ? 1 : 0);
     assert.equal((await backend.versions(id)).length, row === "stale" || row === "backend-failure" || unsupported ? 2 : 0);

@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { FilesystemBackend } from "@superbee/core/filesystem";
 import { MemoryBackend } from "@superbee/core/memory-backend";
 import { VersionConflict, type StorageBackend } from "@superbee/core/storage";
 import { versionOfBytes } from "@superbee/core/versioning";
@@ -13,6 +17,7 @@ import {
   jsonSchema,
   refusal,
   runOperation,
+  runParsed,
   type DocumentDeleter,
   type OperationContext,
 } from "../dist/index.js";
@@ -78,6 +83,36 @@ test("a stale version is version_conflict with the current one, and nothing is r
   const current = await store.write("notes/one", { id: "notes/one", frontmatter: { type: "Note", title: "Changed" }, body: "" });
   assert.deepEqual(await run(store, { documentId: "notes/one", expectedVersion: version }), refused("version_conflict", { currentVersion: current }));
   assert.deepEqual(await store.list("notes/"), ["notes/one", "notes/two"]);
+});
+
+test("a stale version carries Core's conflict behind it, for a door in the same process", async () => {
+  const { store, version } = await bundle();
+  const current = await store.write("notes/one", { id: "notes/one", frontmatter: { type: "Note", title: "Changed" }, body: "" });
+  const thrown = await runParsed(documentsDelete, { store, deleteDocument: localDocumentDeleter(store) }, { documentId: "notes/one", expectedVersion: version }, context()).then(
+    () => assert.fail("expected a refusal"),
+    (error: unknown) => error,
+  );
+  assert.ok(thrown instanceof OperationRefusal && thrown.code === "version_conflict");
+  assert.ok(thrown.cause instanceof VersionConflict);
+  assert.deepEqual([thrown.cause.expected, thrown.cause.actual], [version, current]);
+});
+
+test("a file whose frontmatter does not parse is removed at its version, and kept at another", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "operations-delete-malformed-"));
+  try {
+    const store = new FilesystemBackend(root);
+    const broken = "---\ntype: [unclosed\n---\nBody.\n";
+    await mkdir(path.join(root, "notes"));
+    await writeFile(path.join(root, "notes/one.md"), broken);
+    const stale = await run(store, { documentId: "notes/one", expectedVersion: `sha256:${"c".repeat(64)}` });
+    assert.equal(stale.ok === false && stale.error.code, "version_conflict");
+    assert.equal(await readFile(path.join(root, "notes/one.md"), "utf8"), broken);
+    const removed = await run(store, { documentId: "notes/one", expectedVersion: versionOfBytes(broken) });
+    assert.equal(removed.ok, true);
+    assert.deepEqual(await store.list(), []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("a document that is not there is document_not_found, as is a second delete at the same version", async () => {

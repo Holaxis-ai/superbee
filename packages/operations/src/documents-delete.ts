@@ -3,7 +3,8 @@
  *
  * The operation refuses a bundle whose edition Core cannot author (`validation_failed`, the gate
  * Core's own `deleteDoc` runs), then reads the document: at another version it answers
- * `version_conflict` with the current one. Then the door's `deleteDocument` port removes it with its own compare-and-swap on
+ * `version_conflict` with the current one (a file that does not parse is left to the port's
+ * compare-and-swap). Then the door's `deleteDocument` port removes it with its own compare-and-swap on
  * that version and names the removal. A document absent when the port runs answers
  * `document_not_found`, unless the port answers for it (a store that keeps what it removed may
  * answer a repeat at the same version as unchanged). Links are never checked or changed.
@@ -13,7 +14,7 @@
  * too; anything else from the port is an unknown outcome.
  */
 import { assertOkfMutationVersion } from "@superbee/core/okf-authoring";
-import type { StorageBackend } from "@superbee/core/storage";
+import { MalformedDocumentError, VersionConflict, type StorageBackend } from "@superbee/core/storage";
 import type { z } from "zod";
 import { versionSchema } from "./document-schemas.js";
 import { bundleEdition, notApplied, refuseReservedId, stillActive, writeRefusal } from "./document-writes.js";
@@ -68,11 +69,18 @@ export const documentsDelete = defineOperation<
     const { version } = await store.read(id);
     if (version !== expectedVersion) {
       const current = versionSchema.safeParse(version);
-      throw notApplied("version_conflict", current.success ? { currentVersion: current.data } : {});
+      throw notApplied(
+        "version_conflict",
+        current.success ? { currentVersion: current.data } : {},
+        new VersionConflict(id, expectedVersion, version),
+      );
     }
   } catch (error) {
-    // Absent: the port answers, as it may for a removal it already made.
-    if (!isMissing(error)) throw writeRefusal(documentsDeleteContract, error, { started: false, conflict: "version_conflict" });
+    // Absent: the port answers, as it may for a removal it already made. A stored file whose
+    // frontmatter does not parse has no version this read can give; the port's own
+    // compare-and-swap decides whether it is at `expectedVersion`, so a broken file can be removed.
+    if (!isMissing(error) && !(error instanceof MalformedDocumentError))
+      throw writeRefusal(documentsDeleteContract, error, { started: false, conflict: "version_conflict" });
   }
   stillActive(context);
   let removal: DocumentRemoval;

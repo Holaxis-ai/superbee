@@ -4,7 +4,8 @@
  * Core owns the read/decide/CAS/retry policy and typed domain failures. This
  * module owns CLI presentation — verb-specific error wording, remote error hints,
  * help text, and the best-effort board attribution hook. Core enforces body-replace
- * guards on every fresh candidate. A command's run step calls `runMutation` or
+ * guards on every fresh candidate. A delete runs `documents.delete.v1`, the operation hosted and
+ * the local app run too. A command's run step calls `runMutation` or
  * `runDelete`, which word nothing; its print step words their failures with
  * `mutationCliError` or `deleteCliError`. `mutateDoc` and `deleteMutatedDoc` do both
  * at once. The
@@ -13,9 +14,16 @@
  * exemption.
  */
 import {
+  assertSafeConceptId,
   BodyReplaceError,
-  deleteDoc,
   DocumentNotFoundError,
+  FilesystemBackend,
+  FilesystemIdentityAliasError,
+  InvalidInputError,
+  isReservedFile,
+  pathFromConceptId,
+  readBundleOkfVersion,
+  type StorageBackend,
   KindConformanceError,
   KindFieldMutationConflict,
   mutateDocument,
@@ -36,7 +44,12 @@ import {
   type ValidationWarning,
   type Version,
 } from "@superbee/core";
+import { backendFor } from "@superbee/core/bundle-ops";
+import { assertOkfMutationVersion } from "@superbee/core/okf-authoring";
+import { readRawFilesystemDocument } from "@superbee/core/publication-filesystem";
+import { documentsDelete, OperationRefusal, runParsed } from "@superbee/operations";
 import { CliError, classifyBundleError } from "./errors.js";
+import { cliOperationContext, guardedForWrites, localBundlePorts, operationFailure } from "./local-operations.js";
 import { kindConformanceCliError } from "./kind-write.js";
 import { bodyReplaceCliError, type BodyReplacePosture } from "./body-replace-guards.js";
 
@@ -114,11 +127,59 @@ export async function firePostPersist(hook: (() => void | Promise<void>) | undef
   }
 }
 
-/** Core admits the bundle edition and makes one delete attempt without reading a target candidate.
- * Returns whether a document was deleted; Core's errors reach the caller unchanged. */
+/** A delete without a caller's version reads it, then removes at it; this many reads at most. */
+const DELETE_ATTEMPTS = 5;
+
+/** The stored version of `id`, from its bytes when the store is a plain folder (so a file whose
+ * frontmatter does not parse has one too), or `undefined` when it is absent. */
+async function storedVersion(store: StorageBackend, id: ConceptId): Promise<Version | undefined> {
+  try {
+    if (store instanceof FilesystemBackend) {
+      try {
+        return (await readRawFilesystemDocument(store, id)).version;
+      } catch (error) {
+        // A wrapped folder (a hosted checkout's guard) is not readable raw; read it as any store.
+        if (!(error instanceof InvalidInputError) || error instanceof FilesystemIdentityAliasError) throw error;
+      }
+    }
+    return (await store.read(id)).version;
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/**
+ * Removes `id` with `documents.delete.v1` and says whether a document was removed. Core's own checks
+ * run first, as Core's delete runs them: a safe id, never a bundle's own file, and an edition Core
+ * can author, judged with the CALLER's version (OKF 0.3 deletes only at a version the caller read).
+ * Without one, the current version is read and the delete retried on a concurrent change, so an
+ * unconditional delete removes whatever is there, as before. An absent document is not removed
+ * (`false`). Words nothing: the failure behind a refusal (Core's error, or the checkout guard's)
+ * reaches the caller as thrown.
+ */
 export async function runDelete(opts: { bundle: Bundle; id: ConceptId; expectedVersion?: Version }): Promise<boolean> {
-  return deleteDoc(opts.bundle, opts.id,
-    opts.expectedVersion === undefined ? undefined : { expectedVersion: opts.expectedVersion });
+  const { bundle, id, expectedVersion } = opts;
+  assertSafeConceptId(id);
+  const rel = pathFromConceptId(id);
+  if (isReservedFile(rel)) throw new InvalidInputError(`'${id}' is a reserved file (${rel}); reserved files cannot be deleted.`);
+  assertOkfMutationVersion((await readBundleOkfVersion(bundle)) ?? "0.1", "delete", expectedVersion);
+
+  const ports = localBundlePorts(guardedForWrites(bundle));
+  for (let attempt = 1; ; attempt += 1) {
+    const version = expectedVersion ?? (await storedVersion(backendFor(bundle), id));
+    if (version === undefined) return false;
+    try {
+      await runParsed(documentsDelete, ports, { documentId: id, expectedVersion: version }, cliOperationContext());
+      return true;
+    } catch (error) {
+      if (error instanceof OperationRefusal) {
+        if (error.code === "document_not_found") return false;
+        if (error.code === "version_conflict" && expectedVersion === undefined && attempt < DELETE_ATTEMPTS) continue;
+      }
+      throw operationFailure(error);
+    }
+  }
 }
 
 /** The CLI error for a failed delete: a version conflict in the verb's words, anything else classified. */
