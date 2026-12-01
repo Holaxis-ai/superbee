@@ -16,6 +16,8 @@ import { nonCanonicalDocumentId, pathFromConceptId, type OkfDocument, type Stora
 import type { z } from "zod";
 import { documentsCreateContract } from "./documents-create-contract.js";
 import {
+  bundleEdition,
+  checkAuthoredTimestamp,
   checkFrontmatter,
   fittedReceipt,
   invalidInput,
@@ -65,11 +67,12 @@ export const documentsCreate = defineOperation<
 
   const { backend, started } = watchedStore(store, context);
   let registry: KindRegistry | undefined;
-  let edition: string | undefined;
   try {
     stillActive(context);
     if (await collisions(store, id)) throw notApplied("document_id_collision");
     stillActive(context);
+    const edition = await bundleEdition(backend);
+    checkAuthoredTimestamp(frontmatter, edition, "frontmatter");
     registry = await writeKinds(ports, backend);
     stillActive(context);
     const result = await mutateDocument({
@@ -82,13 +85,9 @@ export const documentsCreate = defineOperation<
       ...(producer === undefined ? {} : { producer }),
       now: writeClock(ports, context),
       buildCandidate: () => ({ frontmatter: structuredClone(frontmatter) as OkfDocument["frontmatter"], body }),
-      assertCandidate: (_existing, _candidate, { okfVersion }) => {
-        edition = okfVersion;
-        stillActive(context);
-      },
+      assertCandidate: () => stillActive(context),
     });
-    // Core asked `assertCandidate` before it saved, so the edition is known.
-    await reportSaved(ports, { ...result, edition: edition as string });
+    await reportSaved(ports, { ...result, edition });
     const data: CreateData = { documentId: id, version: result.version, changed: result.changed, ...writeReport(result) };
     return fittedReceipt(documentsCreateContract, data);
   } catch (error) {

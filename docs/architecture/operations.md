@@ -47,7 +47,7 @@ All are reads except the four document writes (`documents.create.v1`, `documents
 | `documents.history.v1` | One page of a document's versions, newest first | `history` (`HistoryReader`): a paged history |
 | `documents.create.v1` | Creates one new document with Core's create-only mutation, never overwriting; refuses an id that is not canonical or would share a file or folder with a stored one under the export's fold; a refusal says `not_applied` or `unknown` | `store`; optional `actor` and `producer` |
 | `documents.update.v1` | Changes part of a stored document with Core's patch mutation at the version read: fields to set or remove, one passage (`bodyEdit`) or the whole body, or one field action alone (tags, sources); never the type or managed frontmatter, and never a link (a body that drops or relabels one, or is a truncated preview, is refused) | `store`; optional `actor`, `producer` and `checkCandidate` |
-| `documents.replace.v1` | Replaces a stored document's whole authored frontmatter and body with Core's replace-document mutation at the version read, keeping its managed frontmatter; never creates or changes type; refuses a truncated preview always, and a body that drops a link unless the door allows it | `store`; optional `actor`, `producer`, `allowLinkRemoval` and `checkCandidate` |
+| `documents.replace.v1` | Replaces a stored document's whole authored frontmatter and body with Core's replace-document mutation at the version read, keeping its managed frontmatter; never creates or changes type; refuses a truncated preview always, and a body that drops a link unless the door allows it | `store`; optional `actor`, `producer`, `links` and `checkCandidate` |
 | `documents.delete.v1` | Removes a stored document at the version read; links to it are neither checked nor changed; the receipt's `version` names the removal | `store`; `deleteDocument` (`DocumentDeleter`): the removal, with its own compare-and-swap |
 | `recipes.preview-evolution.v1` | Core's plan to upgrade what a recipe installed, with the token an apply sends back; at most 100 blockers, all counted | `store`; `recipeSources` (Core's `RecipeSource` list) |
 | `recipes.apply-evolution.v1` | Applies exactly the previewed plan, or refuses saying what was written | `store`; `recipeSources`; optional `actor` |
@@ -63,7 +63,7 @@ offers the operation.
 `localPorts(store)` hands in every port and `localOperations` lists what they answer. A local
 bundle keeps no record of a removal, so its `deleteDocument` names one by its content (the id and
 the version that left), and a document already gone is `document_not_found`. Its replace may remove
-links (`allowLinkRemoval`, unless the door passes `false`): the folder is the person's own, and a
+links (`links: "replace"`, unless the door passes another): the folder is the person's own, and a
 replace names the exact version its caller read. It is for a
 door over a local bundle (the CLI's `op run`, a local MCP server); it reads the documents it needs
 on each call, so it is no index, and one set of ports may serve a long-lived caller and overlapping runs. Search builds

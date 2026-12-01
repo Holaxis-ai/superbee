@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { MemoryBackend } from "@superbee/core/memory-backend";
 import {
+  OperationRefusal,
   documentsCreate,
   documentsReplace,
   documentsUpdate,
@@ -173,7 +174,7 @@ test("an update drops a link only where the door allows removal; the local ports
   const local = localOperations.find(({ contract }) => contract.id === "documents.update.v1")!;
   assert.equal(code(await local.answer(input, localPorts(store), context()))?.diagnostics?.items[0]?.code, "BODY_LINK_REMOVAL");
   assert.equal((await store.read("notes/one")).version, version);
-  assert.equal((await runOperation(documentsUpdate, input, { store, allowLinkRemoval: true }, context())).ok, true);
+  assert.equal((await runOperation(documentsUpdate, input, { store, links: "replace" }, context())).ok, true);
   assert.equal((await store.read("notes/one")).doc.body, "No link.\n");
 });
 
@@ -183,7 +184,7 @@ for (const edition of ["0.2", "0.3"] as const)
     const relabel = { documentId: "notes/one", expectedVersion: version, body: "See [Another](/notes/a.md).\n\nMore.\n" };
     const drop = { documentId: "notes/one", expectedVersion: version, body: "More.\n" };
     assert.equal(code(await runOperation(documentsUpdate, relabel, { store }, context()))?.diagnostics?.items[0]?.code, "BODY_LINK_REMOVAL");
-    const ports = { store, allowLinkRelabel: true };
+    const ports = { store, links: "relabel" as const };
     assert.equal(code(await runOperation(documentsUpdate, drop, ports, context()))?.code, "validation_failed");
     assert.equal(code(await runOperation(documentsReplace, { ...drop, frontmatter: { type: "Note", title: "One" } }, ports, context()))?.code, "validation_failed");
     assert.equal((await store.read("notes/one")).version, version);
@@ -195,7 +196,7 @@ test("a truncated preview is saved only where the door allows it", async () => {
   const { store, version } = await bundle();
   const preview = `${BODY}\n[superbee:body-preview-truncated] 40 more characters are NOT shown\n`;
   const input = { documentId: "notes/one", expectedVersion: version, body: preview };
-  for (const ports of [{ store }, { store, allowLinkRemoval: true }])
+  for (const ports of [{ store }, { store, links: "replace" as const }])
     assert.equal(code(await runOperation(documentsUpdate, input, ports, context()))?.diagnostics?.items[0]?.code, "BODY_PREVIEW_TRUNCATED");
   assert.equal(
     code(await runOperation(documentsReplace, { ...input, frontmatter: { type: "Note", title: "One" } }, { store }, context()))?.diagnostics?.items[0]?.code,
@@ -204,4 +205,125 @@ test("a truncated preview is saved only where the door allows it", async () => {
   assert.equal((await store.read("notes/one")).version, version);
   assert.equal((await runOperation(documentsUpdate, input, { store, allowTruncatedBody: true }, context())).ok, true);
   assert.equal((await store.read("notes/one")).doc.body, preview);
+});
+
+for (const edition of ["0.1", "0.2", "0.3"] as const)
+  test(`on OKF ${edition}, an authored timestamp the edition cannot read is invalid_input, nothing saved`, async () => {
+    const { store, version } = await bundle(edition);
+    const ports = { store, authoredTimestamp: true };
+    const invalid = (at: string) => ({
+      ok: false,
+      code: "invalid_input",
+      writeState: "not_applied",
+      inputIssues: [{ path: `${at}.timestamp`, message: "Send timestamp as a date and time this bundle's OKF edition reads, such as 2026-09-08T12:30:00Z." }],
+    });
+    const shape = (answer: unknown) => {
+      const { ok, error } = answer as { ok: boolean; error: { code: string; writeState: string; inputIssues: unknown } };
+      return { ok, code: error?.code, writeState: error?.writeState, inputIssues: error?.inputIssues };
+    };
+    const garbage = "garbage";
+    assert.deepEqual(
+      shape(await runOperation(documentsUpdate, { documentId: "notes/one", expectedVersion: version, setFields: { timestamp: garbage } }, ports, context())),
+      invalid("setFields"),
+    );
+    assert.deepEqual(
+      shape(
+        await runOperation(
+          documentsReplace,
+          { documentId: "notes/one", expectedVersion: version, frontmatter: { type: "Note", title: "One", timestamp: garbage }, body: BODY },
+          ports,
+          context(),
+        ),
+      ),
+      invalid("frontmatter"),
+    );
+    assert.deepEqual(
+      shape(
+        await runOperation(
+          documentsCreate,
+          { documentId: "notes/two", expectAbsent: true, frontmatter: { type: "Note", title: "Two", timestamp: garbage }, body: "" },
+          ports,
+          context(),
+        ),
+      ),
+      invalid("frontmatter"),
+    );
+    assert.equal((await store.read("notes/one")).version, version);
+    assert.deepEqual(await store.list("notes/"), ["notes/one"]);
+    // OKF 0.2 and 0.3 need an explicit offset; 0.1 reads what a date parser reads.
+    const local = await runOperation(documentsUpdate, { documentId: "notes/one", expectedVersion: version, setFields: { timestamp: "2025-05-05T05:05:05" } }, ports, context());
+    if (edition === "0.1") assert.equal(local.ok, true);
+    else assert.deepEqual(shape(local), invalid("setFields"));
+  });
+
+test("what onSaved throws after a save never changes the answer: the write answers as saved", async () => {
+  for (const thrown of [new Error("report failed"), new OperationRefusal("internal_error", undefined, { writeState: "not_applied" })]) {
+    const { store, version } = await bundle();
+    const onSaved = () => {
+      throw thrown;
+    };
+    const updated = await runOperation(documentsUpdate, { documentId: "notes/one", expectedVersion: version, setFields: { owner: "ada" } }, { store, onSaved }, context());
+    const stored = await store.read("notes/one");
+    assert.deepEqual(updated, {
+      ok: true,
+      operationId: "documents.update.v1",
+      data: { documentId: "notes/one", version: stored.version, changed: true, links: { count: 1, targets: ["notes/a"], truncated: false } },
+    });
+    const created = await runOperation(
+      documentsCreate,
+      { documentId: "notes/two", expectAbsent: true, frontmatter: { type: "Note", title: "Two" }, body: "" },
+      { store, onSaved },
+      context(),
+    );
+    assert.equal(created.ok, true);
+    const replaced = await runOperation(
+      documentsReplace,
+      { documentId: "notes/one", expectedVersion: stored.version, frontmatter: { type: "Note", title: "One again" }, body: BODY },
+      { store, onSaved },
+      context(),
+    );
+    assert.equal(replaced.ok, true);
+  }
+});
+
+test("with allowTypeChange off, a type change answers main's bytes, before the store is read, whatever else the door sets", async () => {
+  const { store, version } = await bundle();
+  const ports = { store, authoredTimestamp: true, links: "replace" as const, allowTruncatedBody: true, onSaved: () => {}, checkCandidate: () => {} };
+  const immutable = JSON.stringify({
+    ok: false,
+    operationId: "documents.update.v1",
+    error: {
+      code: "invalid_input",
+      message: "Document type cannot be changed or removed by an update. Omit type from the changes.",
+      retryable: false,
+      writeState: "not_applied",
+    },
+  });
+  const stale = "sha256:" + "0".repeat(64);
+  for (const target of [
+    { documentId: "notes/one", expectedVersion: version },
+    { documentId: "notes/none", expectedVersion: version },
+    { documentId: "notes/one", expectedVersion: stale },
+  ])
+    for (const change of [
+      { setFields: { type: "Memo" } },
+      { setFields: { owner: "ada", type: "Memo" } },
+      { removeFields: ["type"] },
+      { fieldAction: { action: "set", field: "type", value: "Memo" } },
+    ])
+      for (const door of [{ store }, ports])
+        assert.equal(JSON.stringify(await runOperation(documentsUpdate, { ...target, ...change }, door, context())), immutable);
+  const replaceRefused = JSON.stringify({
+    ok: false,
+    operationId: "documents.replace.v1",
+    error: { code: "invalid_input", message: "The write input is invalid; nothing was saved.", retryable: false, writeState: "not_applied" },
+  });
+  for (const door of [{ store }, ports])
+    assert.equal(
+      JSON.stringify(
+        await runOperation(documentsReplace, { documentId: "notes/one", expectedVersion: version, frontmatter: { type: "Memo", title: "One" }, body: BODY }, door, context()),
+      ),
+      replaceRefused,
+    );
+  assert.equal((await store.read("notes/one")).version, version);
 });

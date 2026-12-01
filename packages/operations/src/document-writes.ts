@@ -15,6 +15,7 @@ import {
   KindConformanceError,
   bodyPreviewFinding,
   computeDroppedLinks,
+  parseTimestamp,
   type DocumentMutationResult,
 } from "@superbee/core/document-mutation";
 import type { KindRegistry } from "@superbee/core/kinds";
@@ -133,57 +134,62 @@ export async function bundleEdition(store: StorageBackend): Promise<string> {
 const bodyFinding = (code: keyof typeof BODY_DIAGNOSTIC_MESSAGES, message: string = BODY_DIAGNOSTIC_MESSAGES[code]) =>
   notApplied("validation_failed", { diagnostics: { version: 2, items: [{ code, severity: "error", message }], truncated: false } });
 
+/** What a changed body may do to the stored one's links: keep each one, text included (`keep`);
+ * change a link's text but keep its target (`relabel`, links compared by target, as Core compares
+ * them); or drop and relabel links (`replace`). */
+export type LinkChange = "keep" | "relabel" | "replace";
+
 /**
- * What a door lets its caller do to a stored body (update, replace). Each is the door's to decide,
- * never an input key. Absent, a changed body keeps the stored one whole and keeps every link, its
- * text included.
+ * What a door lets its caller change on a stored document (update, replace). Each is the door's to
+ * decide, never an input key. Absent, the type stays as stored, and a changed body keeps the stored
+ * one whole and keeps every link.
  */
-export interface BodyChangePorts {
-  /** The caller may drop or relabel a link: for example when it holds the whole document it read,
-   * or a person approved a diff showing the removal. */
-  readonly allowLinkRemoval?: boolean;
-  /** The caller may change a link's text while keeping its target; dropping a target still needs
-   * `allowLinkRemoval`. Links are then compared by target, as Core compares them. */
-  readonly allowLinkRelabel?: boolean;
+export interface ChangePorts {
+  /** What a changed body may do to links (`LinkChange`): for example `replace` when the caller
+   * holds the whole document it read, or a person approved a diff showing the removal. Absent:
+   * `keep`. */
+  readonly links?: LinkChange;
   /** The caller may save a body that looks like a truncated preview of the stored one, having
    * said so deliberately. */
   readonly allowTruncatedBody?: boolean;
+  /** The caller may change the type; the result is checked strictly under the new Kind. The type
+   * is never removed. */
+  readonly allowTypeChange?: boolean;
 }
 
 /** The body posture Core's mutation takes for `ports`, on `edition`. */
-export function bodyPosture(ports: BodyChangePorts, edition: string) {
+export function bodyPosture(ports: ChangePorts, edition: string) {
+  const links = ports.links ?? "keep";
   return {
-    bodyReplace: { replaceLinks: ports.allowLinkRemoval === true, acceptTruncatedBody: ports.allowTruncatedBody === true },
+    bodyReplace: { replaceLinks: links === "replace", acceptTruncatedBody: ports.allowTruncatedBody === true },
     // OKF 0.3 keeps each link's text in Core's own guard.
-    preserveLinkText: edition === "0.3" && ports.allowLinkRelabel !== true,
+    preserveLinkText: edition === "0.3" && links === "keep",
   };
 }
 
 /**
  * A write that changes a stored body keeps it whole and keeps its links, as `ports` allow: a body
  * that is a truncated preview of the stored one is refused unless `allowTruncatedBody`, and one
- * that drops or relabels a link (each link's source and target compared exactly) unless
- * `allowLinkRemoval` or, for a relabel, `allowLinkRelabel`. Core's own body guard runs first,
- * inside the mutation; this is the stricter check for OKF 0.1 and 0.2, where Core compares links by
- * target only.
+ * that drops or relabels a link (each link's source and target compared exactly) unless `links`
+ * allows it. Core's own body guard runs first, inside the mutation; this is the stricter check for
+ * OKF 0.1 and 0.2, where Core compares links by target only.
  */
-export function assertBodyPreserved(existing: OkfDocument, body: string, ports: BodyChangePorts = {}): void {
+export function assertBodyPreserved(existing: OkfDocument, body: string, ports: ChangePorts = {}): void {
   if (body === existing.body) return;
   if (!ports.allowTruncatedBody && bodyPreviewFinding(existing, body)) throw bodyFinding("BODY_PREVIEW_TRUNCATED");
   // A dropped target is Core's finding; with relabels allowed there is nothing stricter to check.
-  if (ports.allowLinkRemoval || ports.allowLinkRelabel) return;
+  if ((ports.links ?? "keep") !== "keep") return;
   const dropped = computeDroppedLinks(parseLinksFromDoc(existing), parseLinksFromDoc({ ...existing, body }), "exact-edge");
   if (dropped.length) throw bodyFinding("BODY_LINK_REMOVAL");
 }
 
-/**
- * A door's check that refuses a change of type: compose it into `checkCandidate` to keep a
- * document's type as stored. Update and replace allow a new type that is valid under its Kind;
- * this refuses one with `invalid_input` and the contract's message, nothing saved.
- */
-export const refuseTypeChange: CandidateCheck = (stored, candidate) => {
-  if (candidate.frontmatter.type !== stored.frontmatter.type) throw notApplied("invalid_input");
-};
+/** An authored `timestamp` in `fields` (at `at`) that the bundle's edition cannot read, by Core's
+ * reading of it, is `invalid_input`, nothing saved. */
+export function checkAuthoredTimestamp(fields: Record<string, unknown> | undefined, edition: string, at: string): void {
+  if (fields === undefined || !Object.hasOwn(fields, "timestamp")) return;
+  if (parseTimestamp(fields.timestamp, edition) === null)
+    throw invalidInput(`${at}.timestamp`, "Send timestamp as a date and time this bundle's OKF edition reads, such as 2026-09-08T12:30:00Z.");
+}
 
 /**
  * On OKF 0.1, where the legacy `timestamp` is the document's change clock, the frontmatter with it
@@ -217,9 +223,8 @@ export interface DocumentWritePorts {
    * changes only it is a change), for a door whose caller authors it. Absent: it is managed. */
   readonly authoredTimestamp?: boolean;
   /** Receives what the write saved, in full, once it is saved (`SavedWrite`), for a door that shows
-   * more than the receipt carries. It never changes the answer. It runs after the save, so it
-   * should not throw: a throw is read as a failure of the write (`writeState: "unknown"` once
-   * something was saved). */
+   * more than the receipt carries. It never changes the answer: it runs after the save, and what
+   * it throws is ignored. */
   readonly onSaved?: (saved: SavedWrite) => void | Promise<void>;
 }
 
@@ -234,9 +239,14 @@ export interface SavedWrite extends DocumentMutationResult {
   readonly edition: string;
 }
 
-/** Hands `saved` to the door's `onSaved`, if any. */
+/** Hands `saved` to the door's `onSaved`, if any. The write is saved whatever it throws, so the
+ * answer says so. */
 export async function reportSaved(ports: DocumentWritePorts, saved: SavedWrite): Promise<void> {
-  await ports.onSaved?.(saved);
+  try {
+    await ports.onSaved?.(saved);
+  } catch {
+    // The door's report failed, not the write.
+  }
 }
 
 /**
@@ -253,8 +263,7 @@ export type CandidateCheck = (stored: OkfDocument, candidate: OkfDocument) => vo
 
 /** The port of a write that changes a stored document (update, replace). */
 export interface CandidateCheckPorts {
-  /** The door's check of the candidate. Absent: no check beyond the operation's own. A door that
-   * keeps a document's type as stored composes `refuseTypeChange` into it. */
+  /** The door's check of the candidate. Absent: no check beyond the operation's own. */
   readonly checkCandidate?: CandidateCheck;
 }
 

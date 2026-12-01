@@ -9,10 +9,10 @@ import {
   documentsReplace,
   documentsReplaceContract,
   jsonSchema,
-  refuseTypeChange,
   refusal,
   runOperation,
   writeDataShape,
+  type LinkChange,
   type OperationContext,
 } from "../dist/index.js";
 import { localOperations, localPorts } from "../dist/local.js";
@@ -53,7 +53,7 @@ async function bundle(): Promise<{ store: MemoryBackend; version: string }> {
   return { store, version };
 }
 
-const run = (store: StorageBackend, input: unknown, ports: { allowLinkRemoval?: boolean } = {}, extra: Partial<OperationContext> = {}) =>
+const run = (store: StorageBackend, input: unknown, ports: { links?: LinkChange } = {}, extra: Partial<OperationContext> = {}) =>
   runOperation(documentsReplace, input, { store, actor: "human:ada", ...ports }, context(extra));
 const replace = (version: string, change: Record<string, unknown> = {}) => ({
   documentId: "notes/one",
@@ -90,22 +90,18 @@ test("a replace saves the whole authored document, keeps the managed fields, and
   assert.equal(answerSchema(documentsReplace).safeParse(answer).success, true);
 });
 
-test("a replace never creates", async () => {
+test("a replace never creates and never changes type", async () => {
   const { store, version } = await bundle();
   assert.deepEqual(await run(store, replace(version, { documentId: "notes/none" })), refused("document_not_found"));
+  assert.deepEqual(await run(store, replace(version, { frontmatter: { type: "Task", title: "x" } })), refused("invalid_input"));
   assert.deepEqual(await store.list("notes/"), ["notes/one"]);
   assert.equal((await store.read("notes/one")).version, version);
 });
 
-test("a replace may change the type; a door that keeps types puts refuseTypeChange in checkCandidate", async () => {
+test("where the door allows it, a replace changes the type", async () => {
   const { store, version } = await bundle();
   const retype = replace(version, { frontmatter: { type: "Task", title: "x" } });
-  assert.deepEqual(
-    await runOperation(documentsReplace, retype, { store, checkCandidate: refuseTypeChange }, context()),
-    refused("invalid_input"),
-  );
-  assert.equal((await store.read("notes/one")).version, version);
-  assert.equal((await run(store, retype)).ok, true);
+  assert.equal((await runOperation(documentsReplace, retype, { store, allowTypeChange: true }, context())).ok, true);
   assert.equal((await store.read("notes/one")).doc.frontmatter.type, "Task");
 });
 
@@ -133,12 +129,12 @@ test("link removal is the door's to allow; a truncated preview is always refused
     },
   });
   assert.deepEqual(await run(store, replace(version, { body: "More.\n" })), linkRemoval);
-  assert.deepEqual(await run(store, replace(version, { body: "More.\n" }), { allowLinkRemoval: false }), linkRemoval);
+  assert.deepEqual(await run(store, replace(version, { body: "More.\n" }), { links: "keep" }), linkRemoval);
   const preview = `${BODY}\n[superbee:body-preview-truncated] 40 more characters are NOT shown\n`;
-  const previewAnswer = await run(store, replace(version, { body: preview }), { allowLinkRemoval: true });
+  const previewAnswer = await run(store, replace(version, { body: preview }), { links: "replace" });
   assert.equal((previewAnswer as { error: { diagnostics: { items: { code: string }[] } } }).error.diagnostics.items[0]!.code, "BODY_PREVIEW_TRUNCATED");
   assert.equal((await store.read("notes/one")).version, version);
-  assert.equal((await run(store, replace(version, { body: "More.\n" }), { allowLinkRemoval: true })).ok, true);
+  assert.equal((await run(store, replace(version, { body: "More.\n" }), { links: "replace" })).ok, true);
   assert.equal((await store.read("notes/one")).doc.body, "More.\n");
 });
 
@@ -185,7 +181,7 @@ test("a Kind refusal answers the shared fixture's refusal bytes", async () => {
   const answer = await run(
     store,
     { documentId: sent.documentId, expectedVersion: version, frontmatter: sent.frontmatter, body: sent.body },
-    { allowLinkRemoval: true },
+    { links: "replace" },
   );
   assert.equal(JSON.stringify((answer as { error: unknown }).error), JSON.stringify(JSON.parse(recorded.response.body).error));
 });
@@ -272,6 +268,6 @@ test("on an OKF 0.3 bundle, a replace drops a link only where the door allows it
       },
     }),
   );
-  assert.equal((await run(store, input, { allowLinkRemoval: true })).ok, true);
+  assert.equal((await run(store, input, { links: "replace" })).ok, true);
   assert.equal((await store.read("notes/one")).doc.body, "No link.\n");
 });

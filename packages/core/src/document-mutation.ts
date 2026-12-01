@@ -74,6 +74,8 @@ export interface DocumentMutationContext {
 }
 
 export { KindConformanceError };
+/** The edition's reading of a legacy `timestamp`, for a writer that checks an authored one. */
+export { parseTimestamp };
 
 /** Typed missing-document result for patch callers that require an existing target. */
 export class DocumentNotFoundError extends Error {

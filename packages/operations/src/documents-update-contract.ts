@@ -2,7 +2,8 @@
  * `documents.update.v1`'s contract: change part of one stored document at the version a caller
  * read. Send only the change: `setFields` and `removeFields` for frontmatter, `bodyEdit` for one
  * passage or `body` for a whole new body; or `fieldAction` alone, for tags and sources. It never
- * creates, and never changes a document's type or its managed frontmatter.
+ * creates, never changes managed frontmatter, and changes a document's type only where the door
+ * allows it.
  *
  * The answer and refusal shapes are the document writes' (`document-write-schemas.ts`), with the
  * field-action scope on the receipt and, on `field_action_refused`, what to correct.

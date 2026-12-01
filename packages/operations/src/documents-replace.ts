@@ -4,10 +4,10 @@
  *
  * The managed frontmatter the stored document carries is kept as stored (OKF 0.1's `timestamp` is
  * refreshed); a field the caller left out is removed. Core validates the result strictly against
- * its Kind (a new type against the new Kind; a door that keeps types as stored says so in
- * `checkCandidate`) and saves with a compare-and-swap on `expectedVersion`. A replace never creates
- * (a missing document is `document_not_found`). A body that is a truncated preview of the stored
- * one, or that drops or relabels a link, is refused unless the door allows it (`BodyChangePorts`).
+ * its Kind and saves with a compare-and-swap on `expectedVersion`. A replace never creates (a
+ * missing document is `document_not_found`), and keeps the type unless the door allows a change
+ * (checked against the new Kind). A body that is a truncated preview of the stored one, or that
+ * drops or relabels a link, is refused unless the door allows it (`ChangePorts`).
  *
  * Every refusal says what was saved (`document-writes.ts`).
  */
@@ -21,8 +21,10 @@ import {
   bodyPosture,
   bundleEdition,
   checkCandidate,
+  checkAuthoredTimestamp,
   checkFrontmatter,
   fittedReceipt,
+  notApplied,
   refreshLegacyClock,
   refuseReservedId,
   reportSaved,
@@ -32,16 +34,16 @@ import {
   writeReport,
   writeClock,
   writeKinds,
-  type BodyChangePorts,
   type CandidateCheckPorts,
+  type ChangePorts,
   type DocumentWritePorts,
 } from "./document-writes.js";
 import { documentsReplaceContract } from "./documents-replace-contract.js";
 import { defineOperation } from "./operation.js";
 
-/** A replace's ports: the document-write ports, the door's candidate check and what it allows a
- * body change. */
-export interface ReplacePorts extends DocumentWritePorts, CandidateCheckPorts, BodyChangePorts {}
+/** A replace's ports: the document-write ports, the door's candidate check and what it lets a
+ * caller change. */
+export interface ReplacePorts extends DocumentWritePorts, CandidateCheckPorts, ChangePorts {}
 
 type ReplaceData = z.output<typeof documentsReplaceContract.data>;
 
@@ -74,6 +76,7 @@ export const documentsReplace = defineOperation<
   try {
     stillActive(context);
     edition = await bundleEdition(backend);
+    checkAuthoredTimestamp(frontmatter, edition, "frontmatter");
     registry = await writeKinds(ports, backend);
     stillActive(context);
     const okf03 = edition === "0.3";
@@ -106,6 +109,7 @@ export const documentsReplace = defineOperation<
         if (!existing) return;
         prior = existing;
         await checkCandidate(ports, existing, { id, ...candidate }, context);
+        if (!ports.allowTypeChange && candidate.frontmatter.type !== existing.frontmatter.type) throw notApplied("invalid_input");
         // OKF 0.3 keeps each link's text in Core's own guard (`preserveLinkText`).
         if (!okf03) assertBodyPreserved(existing, candidate.body, ports);
       },

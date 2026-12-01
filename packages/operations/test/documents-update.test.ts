@@ -7,7 +7,6 @@ import {
   documentsUpdate,
   documentsUpdateContract,
   jsonSchema,
-  refuseTypeChange,
   runOperation,
   type OperationContext,
 } from "../dist/index.js";
@@ -196,10 +195,33 @@ test("a field change Core refuses is field_action_refused with what to correct",
   assert.equal((await store.read("tasks/b")).version, version);
 });
 
-test("an update may change the type when the result is valid under the new Kind, and never removes it", async () => {
+test("type is never changed or removed by an update: the answer says so, and nothing is saved", async () => {
   const { store, version } = await bundle();
+  const immutable = {
+    ok: false,
+    operationId: "documents.update.v1",
+    error: {
+      code: "invalid_input",
+      message: "Document type cannot be changed or removed by an update. Omit type from the changes.",
+      retryable: false,
+      writeState: "not_applied",
+    },
+  };
+  for (const change of [
+    { setFields: { type: "Note" } },
+    { removeFields: ["type"] },
+    { fieldAction: { action: "set", field: "type", value: "Note" } },
+  ])
+    assert.deepEqual(await run(store, { documentId: "tasks/b", expectedVersion: version, ...change }), immutable);
+  assert.equal((await store.read("tasks/b")).version, version);
+});
+
+test("where the door allows it, an update changes the type when the result is valid under the new Kind, and never removes it", async () => {
+  const { store, version } = await bundle();
+  const retype = (input: Record<string, unknown>) =>
+    runOperation(documentsUpdate, { documentId: "tasks/b", ...input }, { store, allowTypeChange: true }, context());
   await store.write("conventions/note", { id: "conventions/note", frontmatter: { type: "Convention", title: "Note", governs: "Note", fields: { required: [], optional: [] } }, body: "" });
-  assert.deepEqual(await run(store, { documentId: "tasks/b", expectedVersion: version, removeFields: ["type"] }), {
+  const removed = {
     ok: false,
     operationId: "documents.update.v1",
     error: {
@@ -208,33 +230,23 @@ test("an update may change the type when the result is valid under the new Kind,
       retryable: false,
       writeState: "not_applied",
     },
-  });
+  };
+  assert.deepEqual(await retype({ expectedVersion: version, removeFields: ["type"] }), removed);
+  assert.deepEqual(await retype({ expectedVersion: version, setFields: { type: null } }), removed);
   // Checked strictly against the new Kind, as every write: Strict requires an owner.
   await store.write("conventions/strict", { id: "conventions/strict", frontmatter: { type: "Convention", title: "Strict", governs: "Strict", fields: { required: ["owner"], optional: [] } }, body: "" });
-  const invalid = await run(store, { documentId: "tasks/b", expectedVersion: version, setFields: { type: "Strict" } });
+  const invalid = await retype({ expectedVersion: version, setFields: { type: "Strict" } });
   assert.equal((invalid as { error?: { code: string } }).error?.code, "validation_failed");
   assert.equal((await store.read("tasks/b")).version, version);
-  assert.equal((await run(store, { documentId: "tasks/b", expectedVersion: version, setFields: { type: "Note" }, removeFields: ["stage"] })).ok, true);
+  assert.equal((await retype({ expectedVersion: version, setFields: { type: "Note" }, removeFields: ["stage"] })).ok, true);
   const note = await store.read("tasks/b");
   assert.equal(note.doc.frontmatter.type, "Note");
-  const back = await run(store, { documentId: "tasks/b", expectedVersion: note.version, fieldAction: { action: "set", field: "type", value: "Strict" } });
+  const back = await retype({ expectedVersion: note.version, fieldAction: { action: "set", field: "type", value: "Strict" } });
   assert.equal((back as { error?: { code: string } }).error?.code, "validation_failed");
-  await run(store, { documentId: "tasks/b", expectedVersion: note.version, setFields: { owner: "ada" } });
+  await retype({ expectedVersion: note.version, setFields: { owner: "ada" } });
   const owned = await store.read("tasks/b");
-  assert.equal((await run(store, { documentId: "tasks/b", expectedVersion: owned.version, fieldAction: { action: "set", field: "type", value: "Strict" } })).ok, true);
+  assert.equal((await retype({ expectedVersion: owned.version, fieldAction: { action: "set", field: "type", value: "Strict" } })).ok, true);
   assert.equal((await store.read("tasks/b")).doc.frontmatter.type, "Strict");
-});
-
-test("a door that keeps types as stored puts refuseTypeChange in checkCandidate", async () => {
-  const { store, version } = await bundle();
-  for (const change of [{ setFields: { type: "Note" } }, { fieldAction: { action: "set", field: "type", value: "Note" } }])
-    assert.deepEqual(
-      await runOperation(documentsUpdate, { documentId: "tasks/b", expectedVersion: version, ...change }, { store, checkCandidate: refuseTypeChange }, context()),
-      refused("invalid_input"),
-    );
-  assert.equal((await store.read("tasks/b")).version, version);
-  const kept = await runOperation(documentsUpdate, { documentId: "tasks/b", expectedVersion: version, setFields: { owner: "ada" } }, { store, checkCandidate: refuseTypeChange }, context());
-  assert.equal(kept.ok, true);
 });
 
 test("an input refusal says nothing was saved and names what to fix", async () => {
