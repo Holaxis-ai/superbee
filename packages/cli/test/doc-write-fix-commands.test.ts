@@ -11,6 +11,7 @@ import { initBundle, readDocVersioned, writeDoc } from "@superbee/core";
 import { doc } from "../src/commands/doc.js";
 import { kind } from "../src/commands/kind.js";
 import { kinds } from "../src/commands/kinds.js";
+import { newCommand } from "../src/commands/new.js";
 import { CliError } from "../src/errors.js";
 import { parseCommandLine } from "./support/rendered-command.js";
 
@@ -71,6 +72,7 @@ async function run(dir: string, command: string, fill: Record<string, string> = 
   if (group === "doc") await doc([...rest, "--dir", dir, "--json"], deps);
   else if (group === "kind") await kind([...rest, "--dir", dir, "--json"], deps);
   else if (group === "kinds") await kinds([...rest, "--dir", dir, "--json"], deps);
+  else if (group === "new") await newCommand([...rest, "--dir", dir, "--json"], deps);
   else assert.fail(`unexpected command ${command}`);
   return JSON.parse(out) as Record<string, unknown>;
 }
@@ -108,17 +110,58 @@ test("a body is not blanked without a body source; doc update keeps it, --blank-
   assert.equal((await readDocVersioned(bundle, "notes/n1")).doc.body.trim(), "");
 });
 
-test("a Kind refusal says nothing was written and points to what the Kind declares, which names what is missing", async (t) => {
+test("a Kind refusal on an existing document points to doc update, which sets the field and keeps the rest", async (t) => {
   const { dir, bundle, files } = await fixture(t);
-  await writeDoc(bundle, { id: "tasks/t1", frontmatter: { type: "Task", title: "T1", owner: "ada" }, body: "First.\n" });
-  // A whole write drops `owner`: 'doc update' of the stored document could never complete it.
-  for (const id of ["tasks/t1", "tasks/new"]) {
-    const error = await refused(dir, files, [id, "--type", "Task", "--title", "T", "--body", "x"]);
-    assert.equal(error.code, "USAGE");
-    assert.match(error.message, /Nothing was written: every write must satisfy its Kind\. Fix this and retry; '.*kinds' lists what the Kind declares\./);
-    const listed = await run(dir, error.help!);
-    assert.match(JSON.stringify(listed), /"owner"/);
-  }
+  await writeDoc(bundle, { id: "tasks/t1", frontmatter: { type: "Task", title: "T1" }, body: "First.\n" });
+  const error = await refused(dir, files, ["tasks/t1", "--type", "Task", "--title", "T", "--body", "x"]);
+  assert.equal(error.code, "USAGE");
+  assert.match(error.message, /Nothing was written: every write must satisfy its Kind\. 'doc write' replaces the whole document and cannot set 'owner'; to change some fields and keep the rest, use 'doc update' instead, for example: /);
+  assert.match(error.help!, / doc update tasks\/t1 --owner <value>$/);
+  await run(dir, error.help!, { "<value>": "ada" });
+  const saved = (await readDocVersioned(bundle, "tasks/t1")).doc;
+  assert.equal(saved.frontmatter.owner, "ada");
+  assert.equal(saved.body.trim(), "First.");
+});
+
+test("a Kind refusal on a new document points to new, which creates it with the write's values and the field", async (t) => {
+  const { dir, bundle, files } = await fixture(t);
+  const error = await refused(dir, files, ["tasks/new", "--type", "Task", "--title", "New task", "--body", "Body.\n"]);
+  assert.match(error.message, /'doc write' cannot set 'owner'; create it with 'new' instead, for example: /);
+  await run(dir, error.help!, { "<value>": "ada" });
+  const saved = (await readDocVersioned(bundle, "tasks/new")).doc;
+  assert.equal(saved.frontmatter.owner, "ada");
+  assert.equal(saved.frontmatter.title, "New task");
+  assert.equal(saved.body.trim(), "Body.");
+});
+
+test("a Kind refusal for a field doc write has a flag for repeats the write with that flag, which writes", async (t) => {
+  const { dir, bundle, files } = await fixture(t);
+  await writeDoc(bundle, {
+    id: "conventions/memo",
+    frontmatter: { type: "Convention", title: "Memo", governs: "Memo", fields: { required: ["title", "actor"], optional: [] } },
+    body: "",
+  });
+  const error = await refused(dir, files, ["memos/m1", "--type", "Memo", "--title", "M", "--body", "Memo."]);
+  assert.match(error.message, /Retry with --actor, for example: /);
+  assert.match(error.help!, / doc write memos\/m1 --type Memo --title M --body Memo\. --actor <value>$/);
+  await run(dir, error.help!, { "<value>": "human:ada" });
+  const saved = (await readDocVersioned(bundle, "memos/m1")).doc;
+  assert.equal(saved.frontmatter.actor, "human:ada");
+  assert.equal(saved.body.trim(), "Memo.");
+});
+
+test("a Kind refusal of a write whose body came on stdin points to what the Kind declares", async (t) => {
+  const { dir, files } = await fixture(t);
+  const before = await files();
+  const error = await doc(["write", "tasks/piped", "--type", "Task", "--title", "P", "--dir", dir, "--json"], {
+    ...quiet,
+    readStdin: async () => "Piped.\n",
+  }).then(() => undefined, (e: unknown) => e);
+  assert.ok(error instanceof CliError);
+  assert.deepEqual(await files(), before);
+  assert.match(error.message, /'.*kinds' lists what the Kind declares\./);
+  const listed = await run(dir, error.help!);
+  assert.match(JSON.stringify(listed), /"owner"/);
 });
 
 test("an id spelled another way names the stored spelling, on every edition; writing to it works", async (t) => {

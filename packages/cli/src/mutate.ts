@@ -426,9 +426,6 @@ async function storedForMode(bundle: Bundle, id: ConceptId, mode: MutateMode): P
 export type MutationWording = Pick<MutateDocOptions, "bundle" | "id" | "mode" | "registry" | "helpOnKindReject" | "scopedRecovery" | "errors"> & {
   /** The command refuses every Kind finding: a Kind refusal says nothing was written and how to fix it. */
   strictWrite?: boolean;
-  /** False for a command that replaces a document whole (`doc write`): a `doc update` of the stored
-   * document cannot complete a write a Kind refused, so the refusal names no such command. */
-  completesStored?: false;
 };
 
 /**
@@ -440,7 +437,7 @@ export async function mutationCliError(error: unknown, opts: MutationWording): P
   if (error instanceof BodyReplaceError) return bodyReplaceCliError(error, opts.scopedRecovery);
   if (error instanceof KindFieldMutationConflict) return new CliError("STALE_HEAD", error.message, { help: opts.scopedRecovery?.updateHelp ?? opts.helpOnKindReject });
   if (error instanceof KindConformanceError) {
-    const stored = opts.completesStored === false ? { exists: false } : await storedForMode(opts.bundle, opts.id, opts.mode);
+    const stored = await storedForMode(opts.bundle, opts.id, opts.mode);
     return kindConformanceCliError(
       error, opts.registry, opts.helpOnKindReject, stored.exists, opts.scopedRecovery?.updateHelp, opts.strictWrite, stored.type,
     );

@@ -63,13 +63,14 @@ A hall by the river.
 
 ## doc write venues/new-hall --type Venue --title New Hall --body # New Hall
 
-refused USAGE: 'venues/new-hall' does not satisfy the 'Venue' kind: 'Venue' requires a non-empty 'latitude' field (declared by conventions/venue). Nothing was written: every write must satisfy its Kind. Fix this and retry; 'npx --no-install superbee kinds' lists what the Kind declares.
+refused USAGE: 'venues/new-hall' does not satisfy the 'Venue' kind: 'Venue' requires a non-empty 'latitude' field (declared by conventions/venue). Nothing was written: every write must satisfy its Kind. 'doc write' cannot set 'latitude'; create it with 'new' instead, for example: npx --no-install superbee new Venue venues/new-hall --title 'New Hall' --actor human:golden --body '# New Hall
+' --latitude <value>
 --- venues/new-hall.md
 (absent)
 
 ## doc write venues/old-mill --type Venue --title Old Mill --body Rewritten.
 
-refused USAGE: 'venues/old-mill' does not satisfy the 'Venue' kind: 'Venue' requires a non-empty 'latitude' field (declared by conventions/venue). Nothing was written: every write must satisfy its Kind. Fix this and retry; 'npx --no-install superbee kinds' lists what the Kind declares.
+refused USAGE: 'venues/old-mill' does not satisfy the 'Venue' kind: 'Venue' requires a non-empty 'latitude' field (declared by conventions/venue). Nothing was written: every write must satisfy its Kind. 'doc write' replaces the whole document and cannot set 'latitude'; to change some fields and keep the rest, use 'doc update' instead, for example: npx --no-install superbee doc update venues/old-mill --latitude <value>
 --- venues/old-mill.md
 ---
 type: Venue

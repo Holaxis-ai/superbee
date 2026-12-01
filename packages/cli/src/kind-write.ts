@@ -45,23 +45,9 @@ function buildCompletingCommand(
   okfVersion?: KindConformanceError["okfVersion"],
   retype?: string,
 ): string | undefined {
-  if (!kind) return undefined;
-  const declaredFields = new Set([...kind.fields.required, ...kind.fields.optional]);
-  const seen = new Set<string>();
-  const flags: CommandText[] = [];
-  const lists: string[] = [];
-  for (const violation of violations) {
-    const field = violation.field;
-    if (!isKindFieldValidationWarning(violation) || !field || seen.has(field) || !declaredFields.has(field)) continue;
-    seen.add(field);
-    if (isListField(kind, field)) { lists.push(field); continue; }
-    const allowed = kind.fields.values[field];
-    const placeholder = allowed && allowed.length > 0
-      ? commandToken(`<${allowed.join("|")}>`)
-      : commandLiteral("<value>");
-    const authoringField = field === progressStatusStorageField(okfVersion) ? "progress_status" : field;
-    flags.push(joinCommandTokens([commandToken(`--${authoringField}`), placeholder]));
-  }
+  const found = completingFields(violations, kind, okfVersion);
+  if (!found) return undefined;
+  const { flags, lists } = found;
   if (lists.length > 0) {
     if (lists.length > 1 || flags.length > 0 || retype !== undefined) return undefined;
     const field = lists[0]!;
@@ -73,6 +59,40 @@ function buildCompletingCommand(
   if (flags.length === 0) return undefined;
   const type = retype === undefined ? [] : [joinCommandTokens([commandLiteral("--type"), commandToken(retype)])];
   return `${cliInvocation()} doc update ${commandToken(id)} ${joinCommandTokens([...type, ...flags])}`;
+}
+
+/** The declared fields `violations` name, each once in first-seen order (authoring names), split
+ * into scalar fields with their `--<field> <placeholder>` flag and list fields. */
+function completingFields(violations: ValidationWarning[], kind: KindConvention | undefined, okfVersion?: KindConformanceError["okfVersion"]) {
+  if (!kind) return undefined;
+  const declaredFields = new Set([...kind.fields.required, ...kind.fields.optional]);
+  const seen = new Set<string>();
+  const flags: CommandText[] = [];
+  const fields: { field: string; placeholder: CommandText }[] = [];
+  const lists: string[] = [];
+  for (const violation of violations) {
+    const field = violation.field;
+    if (!isKindFieldValidationWarning(violation) || !field || seen.has(field) || !declaredFields.has(field)) continue;
+    seen.add(field);
+    if (isListField(kind, field)) { lists.push(field); continue; }
+    const allowed = kind.fields.values[field];
+    const placeholder = allowed && allowed.length > 0
+      ? commandToken(`<${allowed.join("|")}>`)
+      : commandLiteral("<value>");
+    const authoringField = field === progressStatusStorageField(okfVersion) ? "progress_status" : field;
+    fields.push({ field: authoringField, placeholder });
+    flags.push(joinCommandTokens([commandToken(`--${authoringField}`), placeholder]));
+  }
+  return { flags, fields, lists };
+}
+
+/** The fields a Kind refusal names that a write could supply: each scalar field with its value
+ * placeholder, and the list fields. Undefined when the Kind is not in the registry. */
+export function kindRefusalFields(error: KindConformanceError, registry: KindRegistry) {
+  const kind = registry.kinds.get(error.governs);
+  if (!kind) return undefined;
+  const violations = projectKindValidationWarnings(error.okfVersion, kind, error.violations);
+  return completingFields(violations, projectKindForAuthoring(error.okfVersion, kind), error.okfVersion);
 }
 
 /** Whether a declared field is a list, which `doc update` does not set: `tags`, `sources`, or a list-typed Kind field. */

@@ -5,7 +5,9 @@ import { renderUsage } from "../../output.js";
 import { parseArgs } from "node:util";
 import {
   DocumentReplaceRefusedError,
+  KindConformanceError,
   loadKinds,
+  readDoc,
   readBundleOkfVersion,
   SUPERBEE_UPDATED_BY_FIELD,
   type Bundle,
@@ -40,7 +42,8 @@ import { currentExistingGitBoard } from "../../runtime-context.js";
 import { resolveOnboardingRoute } from "../../local-onboarding.js";
 import { docReadCommand } from "../../doc-read-command.js";
 import { authoredLegacyTimestampCliError, authoredLegacyTimestampRefused } from "../../legacy-timestamp.js";
-import { commandToken } from "../../command-text.js";
+import { commandLiteral, commandToken, joinCommandTokens, type CommandText } from "../../command-text.js";
+import { kindConformanceCliError, kindRefusalFields } from "../../kind-write.js";
 import { parseStaleAfter, staleAfterEditionCliError, staleAfterEditionRefusal, type StaleAfterEditionRefusal } from "../../stale-after.js";
 
 /** `doc write`'s wording for Core's whole-replace refusals: both are USAGE. */
@@ -177,6 +180,75 @@ async function writeDocument(bundle: Bundle, input: DocWriteInput): Promise<DocW
   return { result, droppedFields, prior };
 }
 
+/** What a Kind refusal's fix repeats of the refused write: its arguments (without where it ran and
+ * how it prints), whether its body can be given again (not one piped on stdin), and its values
+ * that `new` also takes. */
+interface DocWriteRetry {
+  argv: readonly string[];
+  repeatable: boolean;
+  fields: Record<string, string | undefined>;
+  tags: readonly string[];
+  options: Record<string, string | undefined>;
+}
+
+/** The Kind fields `doc write` itself sets, and its flag for each. */
+const DOC_WRITE_FIELD_FLAGS: Readonly<Record<string, string>> = {
+  title: "--title",
+  description: "--description",
+  resource: "--resource",
+  actor: "--actor",
+  stale_after: "--stale-after",
+  timestamp: "--timestamp",
+};
+
+/**
+ * `doc write`'s wording for a Kind refusal: what failed, that nothing was written, and a command
+ * that completes the write. When `doc write` has a flag for every field to fix, the same write with
+ * those flags added (not for a body piped on stdin, which a command cannot repeat). Otherwise
+ * `doc write` cannot set them: for an existing document, `doc update`, which changes those fields
+ * and keeps the rest; for a new one, `new`, which creates it with them. Else `kinds`.
+ */
+async function kindRefusalCliError(
+  error: KindConformanceError,
+  bundle: Bundle,
+  registry: KindRegistry,
+  retry: DocWriteRetry,
+): Promise<CliError> {
+  const id = error.id;
+  const stored = await readDoc(bundle, id).then((doc) => doc, () => undefined);
+  const generic = kindConformanceCliError(error, registry, `${cliInvocation()} kinds`, stored !== undefined, undefined, false, stored?.frontmatter.type ?? null);
+  const found = kindRefusalFields(error, registry);
+  const said = (fix: string, help: string) =>
+    new CliError("USAGE", `${generic.message.replace(/\.?$/, ".")} Nothing was written: every write must satisfy its Kind. ${fix}, for example: ${help}`, {
+      help,
+      details: generic.details,
+    });
+  if (found && found.lists.length === 0 && found.fields.length > 0) {
+    const names = found.fields.map(({ field }) => `'${field}'`).join(", ");
+    if (retry.repeatable && found.fields.every(({ field }) => Object.hasOwn(DOC_WRITE_FIELD_FLAGS, field))) {
+      const flags = found.fields.map(({ field, placeholder }) => joinCommandTokens([commandToken(DOC_WRITE_FIELD_FLAGS[field]!), placeholder]));
+      const command = `${cliInvocation()} doc write ${joinCommandTokens([...retry.argv.map((arg) => commandToken(arg)), ...flags])}`;
+      return said(`Retry with ${found.fields.map(({ field }) => DOC_WRITE_FIELD_FLAGS[field]).join(", ")}`, command);
+    }
+    if (stored !== undefined && generic.help?.startsWith(`${cliInvocation()} doc update `)) {
+      return said(`'doc write' replaces the whole document and cannot set ${names}; to change some fields and keep the rest, use 'doc update' instead`, generic.help);
+    }
+    if (stored === undefined && retry.repeatable) {
+      // The write's own values that 'new' takes: the Kind's declared fields and its standard options.
+      const kind = registry.kinds.get(error.governs);
+      const declared = new Set([...(kind?.fields.required ?? []), ...(kind?.fields.optional ?? [])]);
+      const carried: CommandText[] = [];
+      for (const [field, value] of Object.entries(retry.fields))
+        if (value !== undefined && declared.has(field)) carried.push(commandToken(`--${field}`), commandToken(value));
+      if (declared.has("tags")) for (const tag of retry.tags) carried.push(commandLiteral("--tags"), commandToken(tag));
+      for (const [flag, value] of Object.entries(retry.options)) if (value !== undefined) carried.push(commandToken(flag), commandToken(value));
+      const command = `${cliInvocation()} new ${joinCommandTokens([commandToken(error.governs), commandToken(id), ...carried, ...found.flags])}`;
+      return said(`'doc write' cannot set ${names}; create it with 'new' instead`, command);
+    }
+  }
+  return kindConformanceCliError(error, registry, `${cliInvocation()} kinds`, false, undefined, true);
+}
+
 /** `doc write`'s wording for what its run step threw. */
 async function docWriteCliError(
   error: unknown,
@@ -184,7 +256,9 @@ async function docWriteCliError(
   id: ConceptId,
   mode: DocWriteInput["mode"],
   registry: KindRegistry,
+  retry: DocWriteRetry,
 ): Promise<CliError> {
+  if (error instanceof KindConformanceError) return kindRefusalCliError(error, bundle, registry, retry);
   if (error instanceof DocWriteInputRefusedError) {
     const refusal = error.refusal;
     if (refusal.reason === "stale_after") return staleAfterEditionCliError(refusal.refusal);
@@ -202,10 +276,6 @@ async function docWriteCliError(
     mode,
     registry,
     helpOnKindReject: `${cliInvocation()} kinds`,
-    strictWrite: true,
-    // A whole write that a Kind refused cannot be completed with 'doc update': nothing was written,
-    // and 'doc write' would drop again whatever field 'doc update' set first.
-    completesStored: false,
     errors: {
       alreadyExists: () => new CliError("ALREADY_EXISTS", `'${id}' already exists`, {
         help: `${cliInvocation()} doc update ${commandToken(id)}`,
@@ -367,7 +437,16 @@ export async function docWrite(argv: string[], deps: Partial<DocCliDeps>): Promi
       authoredTimestamp: values.timestamp?.trim(),
     });
   } catch (error) {
-    throw await docWriteCliError(error, bundle, id, mode, registry);
+    // The same write again, as typed, without where it ran and how it prints (as every hint here).
+    const retryArgv = argv.filter((arg, at) => arg !== "--json" && arg !== "--dir" && argv[at - 1] !== "--dir" && !arg.startsWith("--dir="));
+    const repeatable = values.body !== undefined || values["body-file"] !== undefined || !bodySourceGiven;
+    throw await docWriteCliError(error, bundle, id, mode, registry, {
+      argv: retryArgv,
+      repeatable,
+      fields: { title: values.title, description: values.description, resource: values.resource },
+      tags: values.tag ?? [],
+      options: { "--stale-after": values["stale-after"], "--actor": values.actor, "--body": values.body, "--body-file": values.body !== undefined ? undefined : values["body-file"] },
+    });
   }
   const { result, droppedFields, prior } = written;
   if (result.changed) await firePostPersist(onPersisted);
