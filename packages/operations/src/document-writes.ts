@@ -155,6 +155,10 @@ export interface ChangePorts {
   /** The caller may change the type; the result is checked strictly under the new Kind. The type
    * is never removed. */
   readonly allowTypeChange?: boolean;
+  /** Renamed to `links`. Kept as `never` so a caller still passing the old key fails to compile
+   * instead of having link removal silently refused. */
+  readonly allowLinkRemoval?: never;
+  readonly allowLinkRelabel?: never;
 }
 
 /** The body posture Core's mutation takes for `ports`, on `edition`. */
