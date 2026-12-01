@@ -8,9 +8,9 @@
  * A change that narrows the Kind (a required field, values or a type added) is checked against the
  * documents the Kind governs; one that would make any of them invalid is refused
  * `definition_incompatible`, naming the documents, and nothing is saved. A narrowing change that
- * saved is checked again: a document written meanwhile that fails it is named in `warnings`
- * (`instances_invalid_after_save`), and a check that could not run again says so
- * (`instances_not_rechecked`). Both still answer saved.
+ * saved is checked again, best effort: a document saved before that second read that fails it is
+ * named in `warnings` (`instances_invalid_after_save`); one saved after that read is still missed.
+ * A check that could not run again says so (`instances_not_rechecked`). Both still answer saved.
  */
 import { z } from "zod";
 import { fieldTypeSchema } from "./bundles-model-contract.js";
@@ -102,8 +102,8 @@ export const kindsChangeFieldContract = defineContract({
       field: z.string(),
       /** How many documents the change was checked against; 0 when it narrows nothing. */
       instancesChecked: integer().nonnegative(),
-      /** The check after the save, when it found documents that fail the saved Kind (written
-       * while the change was checked) or could not complete. The change is saved either way. */
+      /** The check after the save (best effort), when it found documents saved before its read
+       * that fail the saved Kind, or could not complete. The change is saved either way. */
       warnings: z
         .array(
           z

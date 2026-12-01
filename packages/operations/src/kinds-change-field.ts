@@ -15,11 +15,13 @@
  * more documents than the check reads is `instance_bound`. A Kind that governs Convention,
  * Connector, Site or View is not changed here. The check runs on each attempt Core makes, so it
  * judges the definition it saves; it does not hold the documents still while the definition
- * saves. So a narrowing change that saved is checked again: a document written meanwhile that
- * fails the saved Kind is named in a warning, and the answer stays saved. A door closes the gap
- * through its `store` alone, when the store reads one snapshot per request and saves the
- * definition only while that snapshot is current, refusing the save as its compare-and-swap does
- * otherwise (Core then tries again, or answers `version_conflict` with `expectedVersion`).
+ * saves. So a narrowing change that saved is checked again, best effort: a document saved before
+ * that second read that fails the saved Kind is named in a warning, and the answer stays saved; a
+ * document saved after the second read is still missed. A door closes the gap through its `store`
+ * alone only when every write through that store, documents included, saves only while the
+ * request's snapshot is current, refusing otherwise as its compare-and-swap does (Core then tries
+ * again, or answers `version_conflict` with `expectedVersion`). Guarding the definition save
+ * alone is not enough: a document checked against the old Kind could still save after it.
  *
  * Every refusal says what was saved (`document-writes.ts`).
  */
@@ -175,10 +177,11 @@ async function check(
 }
 
 /**
- * The check after the save, for a change that narrowed: a document written while the change was
- * checked is not held still by it, so the saved Kind is checked again. Every document failed
- * nothing before the save, so any finding now is a document written meanwhile. It never fails the
- * saved write: what it cannot do, it says.
+ * The check after the save, for a change that narrowed: the first check does not hold the
+ * documents still, so the saved Kind is checked again. Every document failed nothing before the
+ * save, so any finding now is a document saved after the first read and before this one. Best
+ * effort: a document saved after this read is still missed. It never fails the saved write: what
+ * it cannot do, it says.
  */
 async function recheck(
   store: StorageBackend,
