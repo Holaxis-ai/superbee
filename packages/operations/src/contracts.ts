@@ -60,7 +60,7 @@ export {
   type InputIssue,
   type KindDiagnosticCode,
 } from "./document-write-schemas.js";
-export { READ_INPUT_BYTES, STORE_READ_REFUSALS, boundedString, optionalSection } from "./read-schemas.js";
+export { READ_INPUT_BYTES, STORE_READ_REFUSALS, boundedString, bundleIdSchema, optionalSection } from "./read-schemas.js";
 export {
   SEARCH_MAX_OUTPUT_BYTES,
   SEARCH_MAX_SKIPPED,
@@ -90,6 +90,29 @@ export {
   modelEditionSchema,
 } from "./bundles-model-contract.js";
 export { FOLDER_PAGE_SIZE, bundlesFolderContract, folderEntrySchema } from "./bundles-folder-contract.js";
+export {
+  GRAPH_MAX_DOCUMENTS,
+  GRAPH_MAX_OUTPUT_BYTES,
+  GRAPH_MAX_RELATIONSHIPS,
+  GRAPH_MAX_SOURCE_BYTES,
+  bundlesGraphContract,
+} from "./bundles-graph-contract.js";
+export {
+  RELATIONSHIPS_MAX_OUTPUT_BYTES,
+  RELATIONSHIPS_PAGE_SIZE,
+  documentsRelationshipsContract,
+  relationshipsCursorSchema,
+} from "./documents-relationships-contract.js";
+export {
+  INSPECT_MAX_OUTPUT_BYTES,
+  INSPECT_OPERATION_IDS,
+  bundleCapabilitiesSchema,
+  bundlesInspectContract,
+  publicBundleSchema,
+  type BundleCapabilities,
+  type PublicBundle,
+} from "./bundles-inspect-contract.js";
+export { LIST_MAX_BUNDLES, LIST_MAX_OUTPUT_BYTES, bundlesListContract } from "./bundles-list-contract.js";
 export { HISTORY_MAX_VERSIONS, documentsHistoryContract } from "./documents-history-contract.js";
 export {
   RECIPE_EVOLUTION_MAX_BLOCKERS,
