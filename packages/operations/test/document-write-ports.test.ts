@@ -1,15 +1,17 @@
 // The ports every write that saves a document shares: a Kind registry the door already loaded,
-// and a clock the door fixes.
+// and a clock the door fixes; and the door's check of an update's or replace's candidate.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MemoryBackend } from "@superbee/core/memory-backend";
 import { loadKinds } from "@superbee/core/kinds-load";
-import type { StorageBackend } from "@superbee/core/storage";
+import type { OkfDocument, StorageBackend } from "@superbee/core/storage";
 import {
+  OperationRefusal,
   documentsCreate,
   documentsReplace,
   documentsUpdate,
   runOperation,
+  type CandidateCheck,
   type OperationContext,
 } from "../dist/index.js";
 
@@ -99,4 +101,93 @@ test("a door's clock stamps the write; without one the request's now does", asyn
   );
   assert.equal(replace.ok, true);
   assert.equal(((await store.read("tasks/a")).doc.frontmatter.generated as { at: string }).at, "2026-11-30T12:00:00.000Z");
+});
+
+/** A bundle whose stored Task now fails its Kind (an owner became required), so every change to
+ * it answers a Kind finding unless something refuses first. */
+async function failingKind(): Promise<{ store: MemoryBackend; version: string }> {
+  const { store, version } = await bundle();
+  await store.write("conventions/task", convention(["owner"]));
+  return { store, version };
+}
+
+const changes = (version: string) =>
+  [
+    [documentsUpdate, { documentId: "tasks/a", expectedVersion: version, setFields: { stage: "x" } }, { stage: "x", title: "A" }],
+    [documentsUpdate, { documentId: "tasks/a", expectedVersion: version, fieldAction: { action: "add", field: "tags", value: "t" } }, { tags: ["t"], title: "A" }],
+    [documentsReplace, { documentId: "tasks/a", expectedVersion: version, frontmatter: { type: "Task", title: "B" }, body: "new" }, { title: "B" }],
+  ] as const;
+
+test("a door's candidate check sees the stored document and the candidate, and refuses before the Kind check", async () => {
+  const { store, version } = await failingKind();
+  for (const [operation, input, fields] of changes(version)) {
+    const seen: [OkfDocument, OkfDocument][] = [];
+    const checkCandidate: CandidateCheck = (stored, candidate) => {
+      seen.push([stored, candidate]);
+      throw new OperationRefusal("outside_limit", "Not yours to change.");
+    };
+    // The door's own code, not one the contract lists: the door reads the run's refusal itself.
+    const refused = await (operation.run as (...args: unknown[]) => Promise<unknown>)({ store, checkCandidate }, input, context()).then(
+      () => assert.fail("saved"),
+      (error: unknown) => error,
+    );
+    assert.ok(refused instanceof OperationRefusal);
+    assert.equal(refused.code, "outside_limit");
+    assert.equal(refused.answerMessage, "Not yours to change.");
+    assert.equal(refused.details?.writeState, "not_applied");
+    assert.equal(seen.length, 1);
+    const [stored, candidate] = seen[0]!;
+    assert.deepEqual(stored, (await store.read("tasks/a")).doc);
+    assert.equal(candidate.id, "tasks/a");
+    assert.equal(candidate.frontmatter.type, "Task");
+    for (const [field, value] of Object.entries(fields)) assert.deepEqual(candidate.frontmatter[field], value);
+    // A listed code answers as the operation's own refusal, saying nothing was saved.
+    const answer = await runOperation(operation as typeof documentsUpdate, input, {
+      store,
+      checkCandidate: () => {
+        throw new OperationRefusal("invalid_input", undefined, { writeState: "unknown" });
+      },
+    }, context());
+    assert.deepEqual(
+      [answer.ok, (answer as { error: { code: string; writeState: string } }).error.code, (answer as { error: { writeState: string } }).error.writeState],
+      [false, "invalid_input", "not_applied"],
+    );
+    assert.equal((await store.read("tasks/a")).version, version);
+    // A check that passes leaves the Kind to answer.
+    const kind = await runOperation(operation as typeof documentsUpdate, input, { store, checkCandidate: () => {} }, context());
+    assert.equal((kind as { error: { code: string } }).error.code, "validation_failed");
+  }
+});
+
+test("a door's candidate check gets copies, and a passing check changes nothing about the save", async () => {
+  for (const [operation, input] of changes((await bundle()).version)) {
+    const plain = await bundle();
+    const checked = await bundle();
+    const vandal: CandidateCheck = async (stored, candidate) => {
+      stored.frontmatter.title = "changed";
+      candidate.frontmatter.title = "changed";
+      candidate.body = "changed";
+    };
+    const run = (store: MemoryBackend, ports: object) =>
+      runOperation(operation as typeof documentsUpdate, { ...input, expectedVersion: plain.version }, { store, ...ports }, context());
+    const [one, two] = [await run(plain.store, {}), await run(checked.store, { checkCandidate: vandal })];
+    assert.deepEqual(two, one);
+    assert.deepEqual((await checked.store.read("tasks/a")).doc, (await plain.store.read("tasks/a")).doc);
+  }
+});
+
+test("a write that lands while the door checks is a version conflict: no unchecked candidate is saved", async () => {
+  for (const [operation, input] of changes((await bundle()).version)) {
+    const { store, version } = await bundle();
+    let checks = 0;
+    const checkCandidate: CandidateCheck = async () => {
+      checks++;
+      await store.write("tasks/a", { id: "tasks/a", frontmatter: { type: "Task", title: "Moved" }, body: "" });
+    };
+    const answer = await runOperation(operation as typeof documentsUpdate, { ...input, expectedVersion: version }, { store, checkCandidate }, context());
+    const { error } = answer as { error: { code: string; writeState: string } };
+    assert.deepEqual([error.code, error.writeState], ["version_conflict", "not_applied"]);
+    assert.equal(checks, 1);
+    assert.equal((await store.read("tasks/a")).doc.frontmatter.title, "Moved");
+  }
 });
