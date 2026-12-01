@@ -1138,9 +1138,12 @@ async function prepareRecipeEvolution(bundle: Bundle, sourceRecipe: LoadedRecipe
   proofs.sort((a, b) => `${a.kind}:${a.id}`.localeCompare(`${b.kind}:${b.id}`));
   blockers.sort((a, b) => `${a.code}:${a.id}:${a.field ?? ""}`.localeCompare(`${b.code}:${b.id}:${b.field ?? ""}`));
   // Each definition's stamp state and the stamp the apply writes (the recipe's source digest)
-  // are bound into the token, so a stamp that changes after the plan invalidates it.
+  // are bound into the token, so a stamp that changes after the plan invalidates it. The source
+  // label is not: it says where the caller found the recipe (for a folder, a path on that
+  // machine), and the digest already binds what the recipe declares, so the same recipe plans to
+  // the same token whichever source a caller resolved it from.
   const token = evolutionPlanToken({
-    recipe: { id: recipe.id, version: recipe.version, source: recipe.source, source_digest: identity.source_digest },
+    recipe: { id: recipe.id, version: recipe.version, source_digest: identity.source_digest },
     okfVersion,
     definitions,
     ...(references.length > 0 ? { references } : {}),

@@ -8,11 +8,15 @@ export {
   REFUSAL_MESSAGES,
   RETRYABLE_BY_DEFAULT,
   RUN_REFUSALS,
+  WRITE_REFUSALS,
+  WRITE_STATES,
   answerSchema,
   defineContract,
   defineOperation,
   envelopeSchema,
   refusal,
+  retryableFor,
+  writeStateSchema,
   type Operation,
   type OperationAnswer,
   type OperationContext,
@@ -20,6 +24,7 @@ export {
   type RefusalAnswer,
   type RefusalCode,
   type StorePorts,
+  type WriteState,
 } from "./operation.js";
 export { documentIdSchema, frontmatterSchema, versionSchema } from "./document-schemas.js";
 export { documentsReadContract } from "./documents-read-contract.js";
@@ -54,6 +59,13 @@ export {
 } from "./bundles-model-contract.js";
 export { FOLDER_PAGE_SIZE, bundlesFolderContract, folderEntrySchema } from "./bundles-folder-contract.js";
 export { HISTORY_MAX_VERSIONS, documentsHistoryContract } from "./documents-history-contract.js";
+export {
+  RECIPE_EVOLUTION_MAX_BLOCKERS,
+  RECIPE_EVOLUTION_MAX_OUTPUT_BYTES,
+  planTokenSchema,
+  recipesApplyEvolutionContract,
+  recipesPreviewEvolutionContract,
+} from "./recipes-evolution-contract.js";
 export { advertisedAs, integer, jsonSchema, utcTimestamp } from "./json-schema.js";
 export {
   ResultTooLargeError,

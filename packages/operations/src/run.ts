@@ -14,6 +14,7 @@ import {
   OperationRefusal,
   answerSchema,
   refusal,
+  retryableFor,
   type Operation,
   type OperationAnswer,
   type OperationContext,
@@ -52,6 +53,10 @@ export function engineRefusal(error: unknown): "document_not_found" | "invalid_i
 const requestState = (context: OperationContext) =>
   context.signal.aborted ? "cancelled" : Date.now() >= context.deadline.getTime() ? "deadline_exceeded" : undefined;
 
+/** A refusal given before the operation ran: for a write, nothing was written. */
+const unrun = (operation: AnyContract, code: string) =>
+  refusal(operation, code, operation.writes ? { details: { writeState: "not_applied" } } : {});
+
 /**
  * Step 1. Bounds and parses the input. A door that accepts keys of its own passes its whole
  * input `schema` (and its bound); the parsed value then carries the door's keys too.
@@ -64,12 +69,12 @@ export function parseInput<C extends AnyContract, S extends z.ZodType = C["input
 ): { readonly ok: true; readonly input: z.output<S> } | { readonly ok: false; readonly answer: RefusalAnswer } {
   try {
     if (byteLength(input) > (door.maximumInputBytes ?? operation.maximumInputBytes))
-      return { ok: false, answer: refusal(operation, "invalid_input") };
+      return { ok: false, answer: unrun(operation, "invalid_input") };
     const parsed = (door.schema ?? operation.input).parse(input) as z.output<S>;
     checkActive(context);
     return { ok: true, input: parsed };
   } catch {
-    return { ok: false, answer: refusal(operation, requestState(context) ?? "invalid_input") };
+    return { ok: false, answer: unrun(operation, requestState(context) ?? "invalid_input") };
   }
 }
 
@@ -81,16 +86,17 @@ export async function runParsed<Input extends z.ZodObject, Data extends z.ZodObj
   context: OperationContext,
 ): Promise<z.output<Data>> {
   const data = await operation.run(ports, input, context);
-  checkActive(context);
+  // An operation that writes has saved by now; stopping here would answer as if it had not.
+  if (!operation.writes) checkActive(context);
   return data;
 }
 
 /**
  * Step 3. Checks the answer against its schema and the byte bound, then builds the envelope. A
- * door that added keys passes its own answer `schema` and bound. After a write has saved, pass
- * `saved`: a failing check then answers `saved.code` (an outcome the operation cannot vouch for)
- * instead of a refusal that says nothing was saved, after trying `saved.receipt` once to fit the
- * bound.
+ * door that added keys passes its own answer `schema` and bound. The data of a write has been
+ * saved: a failing check then answers `write_outcome_unknown` (or `saved.code`, an outcome the
+ * operation cannot vouch for) instead of a refusal that says nothing was saved, after trying
+ * `saved.receipt` once to fit the bound. A door after its own write passes `saved` likewise.
  */
 export function seal<Data>(
   operation: AnyContract,
@@ -102,6 +108,7 @@ export function seal<Data>(
   } = {},
 ): OperationAnswer<Data> {
   const answer = { ok: true as const, operationId: operation.id, data };
+  const saved = door.saved ?? (operation.writes ? { code: "write_outcome_unknown" } : undefined);
   const schema = door.schema ?? answerSchema(operation);
   const limit = door.maximumOutputBytes ?? operation.maximumOutputBytes;
   const fits = (value: unknown) => {
@@ -112,13 +119,13 @@ export function seal<Data>(
       throw error;
     }
   };
-  if (!schema.safeParse(answer).success) return refusal(operation, door.saved?.code ?? "internal_error");
+  if (!schema.safeParse(answer).success) return refusal(operation, saved?.code ?? "internal_error");
   if (fits(answer)) return answer;
-  if (door.saved) {
-    const receipt = door.saved.receipt && { ok: true as const, operationId: operation.id, data: door.saved.receipt(data) };
+  if (saved) {
+    const receipt = saved.receipt && { ok: true as const, operationId: operation.id, data: saved.receipt(data) };
     return receipt && schema.safeParse(receipt).success && fits(receipt)
       ? (receipt as OperationAnswer<Data>)
-      : refusal(operation, door.saved.code);
+      : refusal(operation, saved.code);
   }
   return refusal(operation, "result_too_large");
 }
@@ -128,7 +135,9 @@ export function seal<Data>(
  * `OperationRefusal` with one of the operation's codes; Core's errors the operation lists; then
  * the door's own mapping (`refuse`, for its admission, its ports and its stores); otherwise
  * `internal_error`. After a write has saved, a door passes `saved` instead of letting the failure
- * read as nothing saved.
+ * read as nothing saved. For a write: its own refusal comes before the request's state, because
+ * it says what was saved; every other refusal, the door's included, says `writeState: "unknown"`
+ * unless it says otherwise, and is not retryable unless the contract names its code.
  */
 export function refusalFor(
   operation: AnyContract,
@@ -138,18 +147,29 @@ export function refusalFor(
 ): RefusalAnswer {
   const listed = (code: string | undefined) => code !== undefined && operation.refusals.includes(code);
   const state = requestState(context) ?? (error instanceof OperationStopped ? error.code : undefined);
+  const own = error instanceof OperationRefusal && listed(error.code) ? error : undefined;
+  const ownRefusal = (refused: OperationRefusal) =>
+    refusal(operation, refused.code, {
+      ...(refused.answerMessage === undefined ? {} : { message: refused.answerMessage }),
+      ...(refused.details === undefined ? {} : { details: refused.details }),
+    });
   if (door.saved) return refusal(operation, door.saved);
+  // A write's own refusal says what it saved, which a stopped request must not hide.
+  if (own && operation.writes) return ownRefusal(own);
   if (state) return refusal(operation, state);
   if (error instanceof ResultTooLargeError) return refusal(operation, "result_too_large");
-  if (error instanceof OperationRefusal && listed(error.code)) {
-    return refusal(operation, error.code, {
-      ...(error.answerMessage === undefined ? {} : { message: error.answerMessage }),
-      ...(error.details === undefined ? {} : { details: error.details }),
-    });
-  }
+  if (own) return ownRefusal(own);
   const engine = engineRefusal(error);
   if (listed(engine)) return refusal(operation, engine!);
-  return door.refuse?.(error) ?? refusal(operation, "internal_error");
+  const mapped = door.refuse?.(error);
+  if (!mapped) return refusal(operation, "internal_error");
+  if (!operation.writes) return mapped;
+  // The door's own code for a failure the operation did not classify: it may have followed a save.
+  const { code, message, retryable: _retryable, writeState, ...rest } = mapped.error;
+  return {
+    ...mapped,
+    error: { code, message, retryable: retryableFor(operation, code), writeState: writeState ?? "unknown", ...rest },
+  };
 }
 
 /**
@@ -165,7 +185,8 @@ export async function runOperation<Input extends z.ZodObject, Data extends z.Zod
   const parsed = parseInput(operation, input, context);
   if (!parsed.ok) return parsed.answer;
   try {
-    return seal(operation, await runParsed(operation, ports, parsed.input, context));
+    const data = await runParsed(operation, ports, parsed.input, context);
+    return seal(operation, data);
   } catch (error) {
     return refusalFor(operation, error, context);
   }

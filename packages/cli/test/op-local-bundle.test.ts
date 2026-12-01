@@ -15,6 +15,7 @@ import { decode } from "@toon-format/toon";
 import { CliError } from "../src/errors.js";
 import { init } from "../src/commands/init.js";
 import { op } from "../src/commands/op.js";
+import { recipe } from "../src/commands/recipe.js";
 import { cliOperationContext } from "../src/local-operations.js";
 import { defaultHostedAuthDeps } from "../src/hosted-auth/session.js";
 
@@ -92,7 +93,13 @@ test("op list on a local bundle names every packaged read with its inputs, and a
   };
   assert.equal(record.home, "local");
   assert.deepEqual(record.operations.map(({ id }) => id), localOperations.map(({ contract }) => contract.id));
-  assert.deepEqual(Object.keys(INPUTS), localOperations.map(({ contract }) => contract.id), "every local operation has a run below");
+  const reads = localOperations.filter(({ contract }) => contract.writes !== true && !contract.id.startsWith("recipes."));
+  assert.deepEqual(Object.keys(INPUTS), reads.map(({ contract }) => contract.id), "every local document read has a run below");
+  const evolution = record.operations.filter(({ id }) => id.startsWith("recipes."));
+  assert.deepEqual(evolution, [
+    { id: "recipes.apply-evolution.v1", inputs: { required: ["recipe", "planToken"], optional: [] }, read_only: false },
+    { id: "recipes.preview-evolution.v1", inputs: { required: ["recipe"], optional: [] }, read_only: true },
+  ]);
   const read = record.operations.find(({ id }) => id === "documents.read.v1")!;
   assert.deepEqual(read, { id: "documents.read.v1", inputs: { required: ["documentId"], optional: [] }, read_only: true });
 });
@@ -100,7 +107,7 @@ test("op list on a local bundle names every packaged read with its inputs, and a
 test("op run answers every packaged read on a local bundle with the envelope the operation gives over the same ports", async () => {
   const where = await bundle();
   const ports = localPorts(new FilesystemBackend(where.dir), { searchScope: versionOfBytes(where.dir) });
-  for (const operation of localOperations) {
+  for (const operation of localOperations.filter(({ contract }) => Object.hasOwn(INPUTS, contract.id))) {
     const input = INPUTS[operation.contract.id]!;
     const { out, error } = await runIn(where, [operation.contract.id, "--input", JSON.stringify(input), "--json"]);
     assert.equal(error, undefined, `${operation.contract.id}: ${error?.message}`);
@@ -165,4 +172,49 @@ test("the default output is TOON of the same envelope, and --input-file reads th
   const json = JSON.parse((await runIn(where, ["bundles.folder.v1", "--input-file", file, "--json"])).out);
   assert.deepEqual(toon, json);
   assert.deepEqual(json.data, { entries: ["tasks/"] });
+});
+
+test("op run previews and applies a recipe evolution on a local bundle, with SUPERBEE_ACTOR checked first", async (t) => {
+  const where = await bundle();
+  const recipeDir = path.join(where.cwd, "widget-recipe");
+  const writeRecipe = async (version: string, optional: string) => {
+    await mkdir(path.join(recipeDir, "conventions"), { recursive: true });
+    await writeFile(path.join(recipeDir, "recipe.md"), `---\ntype: Recipe\nid: widgets\ntitle: Widgets\nversion: "${version}"\nsummary: Widgets.\n---\n`);
+    await writeFile(
+      path.join(recipeDir, "conventions/widget.md"),
+      `---\ntype: Convention\ntitle: Widget\ngoverns: Widget\nfields:\n  required: [title]\n  optional: [${optional}]\n---\n# Widget\n`,
+    );
+  };
+  await writeRecipe("1", "size");
+  await recipe(["add", recipeDir, "--dir", where.dir, "--json"], { stdout: () => {} });
+  await writeRecipe("2", "size, colour");
+
+  const preview = await runIn(where, ["recipes.preview-evolution.v1", "--input", JSON.stringify({ recipe: recipeDir }), "--json"]);
+  assert.equal(preview.error, undefined, preview.error?.message);
+  const plan = (JSON.parse(preview.out) as { data: { ready: boolean; writes: number; planToken: string } }).data;
+  assert.deepEqual([plan.ready, plan.writes], [true, 1]);
+
+  const previous = process.env.SUPERBEE_ACTOR;
+  t.after(() => (previous === undefined ? delete process.env.SUPERBEE_ACTOR : (process.env.SUPERBEE_ACTOR = previous)));
+  // An actor the bundle's edition cannot record is refused before anything runs.
+  process.env.SUPERBEE_ACTOR = "not an actor";
+  const refused = await runIn(where, ["recipes.apply-evolution.v1", "--input", JSON.stringify({ recipe: recipeDir, planToken: plan.planToken }), "--json"]);
+  assert.equal(refused.error?.code, "USAGE");
+  assert.equal(refused.out, "");
+
+  process.env.SUPERBEE_ACTOR = "process:op-run-test";
+  const applied = await runIn(where, ["recipes.apply-evolution.v1", "--input", JSON.stringify({ recipe: recipeDir, planToken: plan.planToken }), "--json"]);
+  assert.equal(applied.error, undefined, applied.error?.message);
+  assert.equal((JSON.parse(applied.out) as { data: { status: string } }).data.status, "evolved");
+  // A plain folder records no writer; the actor reaching the write is the operations package's test.
+  const { doc } = await new FilesystemBackend(where.dir).read("conventions/widget");
+  assert.deepEqual((doc.frontmatter.fields as { optional: string[] }).optional, ["size", "colour"]);
+
+  // The same token again is a stale preview: a refusal that says nothing was written.
+  const again = await runIn(where, ["recipes.apply-evolution.v1", "--input", JSON.stringify({ recipe: recipeDir, planToken: plan.planToken }), "--json"]);
+  assert.deepEqual(
+    (JSON.parse(again.out) as { error: Record<string, unknown> }).error,
+    { code: "version_conflict", message: "The preview no longer matches this bundle. Preview the recipe again.", retryable: false, writeState: "not_applied" },
+  );
+  assert.equal(again.error?.handled, true);
 });

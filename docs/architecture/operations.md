@@ -32,7 +32,7 @@ every door that offers it gives the same answer.
 
 ## The operations
 
-All are reads. Each is a contract in `@superbee/operations/contracts` and an operation in
+All are reads except `recipes.apply-evolution.v1`. Each is a contract in `@superbee/operations/contracts` and an operation in
 `@superbee/operations`, with the id and schemas a door already serves.
 
 | Operation | What it answers | Ports |
@@ -44,6 +44,8 @@ All are reads. Each is a contract in `@superbee/operations/contracts` and an ope
 | `documents.edges.v1` | Link rows matching `from`, `to` and `text` selectors, at most 1000 | `readEdges` (`EdgeReader`): a link index |
 | `bundles.folder.v1` | One page of a folder's direct children | `listFolder` (`FolderLister`): a folder listing |
 | `documents.history.v1` | One page of a document's versions, newest first | `history` (`HistoryReader`): a paged history |
+| `recipes.preview-evolution.v1` | Core's plan to upgrade what a recipe installed, with the token an apply sends back; at most 100 blockers, all counted | `store`; `recipeSources` (Core's `RecipeSource` list) |
+| `recipes.apply-evolution.v1` | Applies exactly the previewed plan, or refuses saying what was written | `store`; `recipeSources`; optional `actor` |
 
 Core's `StorageBackend` has no link index, folder listing or paged history with a sequence
 number, so those three reads take a port of their own. A door with a database index provides
@@ -57,9 +59,13 @@ on each call, so it is no index, and one set of ports may serve a long-lived cal
 Core's in-memory source on each search, with Core's corpus bound, unless the door hands in its own
 source builder (`searchSource`).
 
+A door chooses the recipe sources it offers: built-ins anywhere, a folder or a plugin only where the
+caller is on the same machine. The plan token binds the recipe's content digest, not where it was
+found, so a token previewed through one door applies through another that offers the same recipe.
+
 Not here yet: `documents.relationships.v1` (its cursor names its bundle, and changing that changes
 its schema), `bundles.graph.v1` (its read identity covers a door's bundle key, and it reads a
-door's graph index and cache), `bundles.inspect.v1`, `bundles.list.v1`, and every write.
+door's graph index and cache), `bundles.inspect.v1`, `bundles.list.v1`, and every write but recipe evolution's.
 
 ## The pieces
 
@@ -68,7 +74,7 @@ door's graph index and cache), `bundles.inspect.v1`, `bundles.list.v1`, and ever
   (the operation's own wording and retry table); optional `error` (keys a refusal carries after
   `code`, `message` and `retryable`, such as a write's state); `maximumInputBytes` and
   `maximumOutputBytes`; `writes: true` on an operation that changes the bundle (absent: it only
-  reads). `defineContract()` checks one when its module loads.
+  reads; a write's `writeStates`, see "Writes" below). `defineContract()` checks one when its module loads.
 - `Operation`: a contract plus `run(ports, input, context)`. `Ports` is a type parameter
   (`StorePorts`, `{store}`, by default), so an operation that needs a search port asks for it and
   no other operation does. `defineOperation(contract, run)`.
@@ -112,38 +118,33 @@ door's graph index and cache), `bundles.inspect.v1`, `bundles.list.v1`, and ever
 
 There is no registry here. A door lists the operations it offers.
 
-## How a door adds its own keys
+## Writes
 
-The definition stays as it is; a door composes around it with plain zod. Spreading `.shape` is
-safe because a contract's `input` carries no object-level checks.
+`recipes.apply-evolution.v1` is the first operation that writes; later writes follow it.
 
-```ts
-import { z } from "zod";
-import { answerSchema, documentsReadContract as documentsRead, jsonSchema } from "@superbee/operations/contracts";
-
-// A key the door needs first, then the bare input.
-const input = z.object({ bundleId, ...documentsRead.input.shape }).strict();
-// The bare data first, then the door's own answer keys.
-const data = z.object({ ...documentsRead.data.shape, readSnapshot: snapshot.optional() }).strict();
-// The door's whole refusal list, in its wire order. It must keep the operation's own.
-const answer = answerSchema(documentsRead, { data, refusals: DOOR_REFUSALS });
-
-advertise({ input: jsonSchema(input), answer: jsonSchema(answer) });
-```
-
-At run time the door uses the same steps, with its own work between them:
-
-```ts
-const parsed = parseInput(documentsRead, raw, context, { schema: input });
-if (!parsed.ok) return parsed.answer;
-// ...the door admits the caller and scopes the store here...
-try {
-  const bare = await runParsed(documentsRead, { store }, { documentId: parsed.input.documentId }, context);
-  return seal(documentsRead, { ...bare, readSnapshot }, { schema: answer });
-} catch (error) {
-  return refusalFor(documentsRead, error, context, { refuse: doorRefusal });
-}
-```
-
-`seal` checks and measures the door's whole answer, so the bound holds for what the door sends.
-`doorRefusal` maps the door's own failures (admission, resolution, its stores) to its own codes.
+1. **A contract that writes says so, in one place: `writes: true`.** Absent, the operation only
+   reads, and a door may list it as read-only. A write lists
+   `WRITE_REFUSALS` (the runner's refusals and `write_outcome_unknown`), and may narrow
+   `WRITE_STATES` with `writeStates`.
+2. **Every refusal of a write says what was written, as `writeState`, first after `retryable`.**
+   `not_applied`: nothing. `partial`: some of its writes were made and the rest were not.
+   `applied`: every write was made, but the operation could not finish. `unknown`: a write may or
+   may not have saved. The runner owns the key: the answer schema adds it, and a contract may not
+   declare it.
+3. **Unknown unless known.** A refusal of a write's input says `not_applied`. Otherwise the
+   operation says what it knows by throwing its own refusal with a `writeState`; anything it does
+   not classify (`internal_error`, the request stopping, a door's own code for a failure) says
+   `unknown`. A write's own refusal comes before a stopped request; the runner does not check the
+   request again after `run`; and `seal` treats a write's data as saved, so an answer that fails
+   its check reads `write_outcome_unknown`.
+4. **A write retries nothing by default.** A refusal carrying `writeState` says `retryable: false`
+   unless the contract names the code in `retryable`.
+5. **A preview and an apply, two ids.** The preview's token binds what it read; the apply recomputes
+   and refuses `version_conflict` (with `not_applied`) when the preview no longer matches, the same
+   code a lost compare-and-swap during the writes gives (with what was written). There is no
+   request-id lookup; a re-preview shows the bundle as it is.
+6. **A refusal keeps its cause.** `OperationRefusal`'s `cause` is the failure behind it, for a door
+   in the same process that presents failures its own way (the CLI keeps its error codes this
+   way). It never reaches the answer.
+7. **Who writes comes from the door.** An actor is a port the door fills from the caller it
+   admitted, never an input field.

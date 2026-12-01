@@ -5,6 +5,7 @@ import { MemoryBackend } from "@superbee/core/memory-backend";
 import type { StorageBackend } from "@superbee/core/storage";
 import {
   OperationRefusal,
+  OperationStopped,
   answerSchema,
   defineContract,
   defineOperation,
@@ -79,7 +80,9 @@ test("a refusal carries the contract's extra error keys after code, message and 
     data: z.object({ version: z.string() }).strict(),
     refusals: ["version_conflict", "write_outcome_unknown", ...RUN],
     messages: { version_conflict: "The document changed.", write_outcome_unknown: "The write may have saved." },
-    error: { writeState: z.enum(["not_applied", "unknown"]), currentVersion: z.string().optional() },
+    error: { currentVersion: z.string().optional() },
+    writes: true,
+    writeStates: ["not_applied", "unknown"],
     maximumInputBytes: 1024,
     maximumOutputBytes: 1024,
   });
@@ -205,6 +208,7 @@ test("after a write saved, a failing seal or a late failure says the outcome is 
     data: z.object({ version: z.string(), warnings: z.array(z.string()).optional() }).strict(),
     refusals: ["write_outcome_unknown", ...RUN],
     messages: { write_outcome_unknown: "The write may have saved." },
+    // A read in itself: its door writes, and passes `saved` to the seal.
     maximumInputBytes: 64,
     maximumOutputBytes: 120,
   });
@@ -224,4 +228,131 @@ test("after a write saved, a failing seal or a late failure says the outcome is 
     refusalFor(write, new Error("late"), context({ signal: aborted.signal }), { saved: "write_outcome_unknown" }).error.code,
     "write_outcome_unknown",
   );
+});
+
+// An operation that saves inside its own run: the shape every write in this package follows.
+const writing = defineOperation(
+  {
+    id: "example.writing.v1",
+    input: z.object({ text: z.string() }).strict(),
+    data: z.object({ version: z.string() }).strict(),
+    refusals: ["version_conflict", "write_outcome_unknown", ...RUN],
+    messages: { version_conflict: "The document changed.", write_outcome_unknown: "The write may have saved." },
+    error: { written: z.number().optional() },
+    writes: true,
+    writeStates: ["not_applied", "partial", "unknown"],
+    maximumInputBytes: 64,
+    maximumOutputBytes: 128,
+  },
+  async (ports: { save: (text: string) => Promise<unknown> }, { text }) => {
+    const version = await ports.save(text);
+    if (text === "conflict") throw new OperationRefusal("version_conflict", undefined, { writeState: "partial", written: 1 });
+    return { version } as { version: string };
+  },
+);
+
+test("a write says so with writes: true, lists the unknown outcome and owns no writeState", () => {
+  const base = {
+    id: "example.badwrite.v1",
+    input: z.object({}).strict(),
+    data: z.object({}).strict(),
+    refusals: [...RUN, "write_outcome_unknown"],
+    maximumInputBytes: 10,
+    maximumOutputBytes: 10,
+  };
+  assert.throws(() => defineContract({ ...base, writes: false as never }), /true or absent/);
+  assert.throws(() => defineContract({ ...base, writes: true, refusals: [...RUN] }), /must list write_outcome_unknown/);
+  assert.throws(() => defineContract({ ...base, writes: true, error: { writeState: z.string() } }), /runner owns/);
+  assert.throws(() => defineContract({ ...base, writes: true, writeStates: ["unknown", "not_applied"] }), /in its order/);
+  assert.throws(() => defineContract({ ...base, writes: true, writeStates: ["maybe" as never] }), /subset/);
+  assert.throws(() => defineContract({ ...base, writeStates: ["unknown"] }), /only a write/);
+  assert.doesNotThrow(() => defineContract({ ...base, writes: true }));
+  assert.equal(writing.writes, true);
+  assert.equal(documentsRead.writes, undefined);
+});
+
+test("a write's refusals say what was saved: not_applied only when known, else unknown, and retry nothing", async () => {
+  const save = async () => "v1";
+  // Refused input: the operation never ran.
+  assert.deepEqual(await runOperation(writing, {}, { save }, context()), {
+    ok: false,
+    operationId: "example.writing.v1",
+    error: { code: "invalid_input", message: "The operation input is invalid.", retryable: false, writeState: "not_applied" },
+  });
+  assert.deepEqual((await runOperation(writing, { text: "a" }, { save }, context({ deadline: new Date(0) })) as any).error, {
+    code: "deadline_exceeded",
+    message: "The operation deadline was exceeded.",
+    retryable: false,
+    writeState: "not_applied",
+  });
+  assert.deepEqual(refusal(writing, "write_outcome_unknown").error, {
+    code: "write_outcome_unknown",
+    message: "The write may have saved.",
+    retryable: false,
+    writeState: "unknown",
+  });
+  // An error the operation did not classify may have followed a save.
+  const broken = async () => Promise.reject(new Error("offline"));
+  assert.deepEqual((await runOperation(writing, { text: "a" }, { save: broken }, context()) as any).error, {
+    code: "internal_error",
+    message: "The operation could not be completed.",
+    retryable: false,
+    writeState: "unknown",
+  });
+  // A request that runs out while writing: unknown, and a write's deadline is not retryable.
+  const late = { save: async () => Promise.reject(new OperationStopped("deadline_exceeded")) };
+  assert.deepEqual((await runOperation(writing, { text: "a" }, late, context()) as any).error, {
+    code: "deadline_exceeded",
+    message: "The operation deadline was exceeded.",
+    retryable: false,
+    writeState: "unknown",
+  });
+  // A door's own code for an unclassified failure says unknown, and is not retryable.
+  const offline = (error: unknown) =>
+    error instanceof Error && error.message === "offline"
+      ? { ok: false as const, operationId: writing.id, error: { code: "backend_unavailable", message: "Offline.", retryable: true } }
+      : undefined;
+  assert.deepEqual(refusalFor(writing, new Error("offline"), context(), { refuse: offline }).error, {
+    code: "backend_unavailable",
+    message: "Offline.",
+    retryable: false,
+    writeState: "unknown",
+  });
+  // A write contract may still name an explicit retry exception.
+  const retrying = defineContract({ ...writing, id: "example.retrying.v1", retryable: ["deadline_exceeded"] });
+  assert.equal(refusal(retrying, "deadline_exceeded").error.retryable, true);
+});
+
+test("a write that saved is never answered as stopped, nor as nothing saved when its answer fails", async () => {
+  const controller = new AbortController();
+  // The request is cancelled while the write saves: the answer is still the saved write.
+  const saveThenCancel = async () => {
+    controller.abort();
+    return "v1";
+  };
+  assert.deepEqual(await runOperation(writing, { text: "a" }, { save: saveThenCancel }, context({ signal: controller.signal })), {
+    ok: true,
+    operationId: "example.writing.v1",
+    data: { version: "v1" },
+  });
+  // Its own refusal, which says what was saved, wins over the stopped request.
+  const late = new AbortController();
+  const conflict = await runOperation(writing, { text: "conflict" }, { save: async () => (late.abort(), "v1") }, context({ signal: late.signal }));
+  assert.deepEqual((conflict as any).error, {
+    code: "version_conflict",
+    message: "The document changed.",
+    retryable: false,
+    writeState: "partial",
+    written: 1,
+  });
+  // An answer that fails its own check after saving says the outcome is unknown.
+  for (const version of [1, "v".repeat(100)]) {
+    const answer = await runOperation(writing, { text: "a" }, { save: async () => version }, context());
+    assert.deepEqual((answer as any).error, {
+      code: "write_outcome_unknown",
+      message: "The write may have saved.",
+      retryable: false,
+      writeState: "unknown",
+    });
+  }
 });

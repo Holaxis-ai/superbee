@@ -142,11 +142,13 @@ test("op run documents.search.v1 searches through the same disk index", async ()
     const operation = localOperations.find((entry) => entry.contract.id === "documents.search.v1")!;
     let opened = 0;
     const ports = localBundlePorts(bundle, {
-      home,
-      openIndex: async (options) => {
-        opened += 1;
-        const { openLocalSearchIndex } = await import("@superbee/core/search-index");
-        return openLocalSearchIndex(options);
+      search: {
+        home,
+        openIndex: async (options) => {
+          opened += 1;
+          const { openLocalSearchIndex } = await import("@superbee/core/search-index");
+          return openLocalSearchIndex(options);
+        },
       },
     });
     const answer = (await operation.answer({ query: "honey", type: "Task" }, ports, cliOperationContext())) as {

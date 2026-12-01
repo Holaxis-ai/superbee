@@ -149,6 +149,25 @@ test("install, plan and apply run through core alone, and the plan token is byte
   assert.equal(settled.changed, false);
 });
 
+test("the plan token does not depend on where the recipe was found, only on what it declares", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(NOW) });
+  const bundle = await installedWidgetBundle("token-source");
+  const fromFolder = { ...loadRecipe("2", NEW_OPTIONAL_FIELD), source: "/home/someone/recipes/widget-workflow" };
+  const fromCatalog = { ...loadRecipe("2", NEW_OPTIONAL_FIELD), source: "catalog:widget-workflow" };
+
+  const planned = await planRecipeEvolution(bundle, fromFolder);
+  const other = await planRecipeEvolution(bundle, fromCatalog);
+  assert.equal(planned.source, "/home/someone/recipes/widget-workflow");
+  assert.equal(other.plan_token, planned.plan_token);
+  // A token one caller previewed applies for another that resolved the same recipe elsewhere.
+  const applied = await applyRecipeEvolution(bundle, fromCatalog, planned.plan_token);
+  assert.equal(applied.recipe, "evolved");
+
+  // What the recipe declares still binds the token.
+  const changed = await planRecipeEvolution(bundle, loadRecipe("3", NEW_OPTIONAL_FIELD));
+  assert.notEqual(changed.plan_token, (await planRecipeEvolution(bundle, fromCatalog)).plan_token);
+});
+
 test("install is create-only and idempotent; the drift and applied checks read installed conventions", async () => {
   const bundle = await v02Bundle("install");
   const recipe = galleryRecipe("1");
