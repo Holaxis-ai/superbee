@@ -155,12 +155,19 @@ export function refuseTypedListPatch(
   let type: string;
   try { assertTypedListPatch(kind, storageField); return; }
   catch (error) { if (!(error instanceof TypedListPatchError)) throw error; type = error.fieldType; }
+  throw typedListPatchCliError(kind.governs, type, authoringField, command, scopedHelp);
+}
+
+/** The wording for a list-typed Kind field a scalar patch verb (`command`) refuses to replace. */
+export function typedListPatchCliError(
+  governs: string, type: string, authoringField: string, command: string, scopedHelp?: string,
+): CliError {
   const message = `'${authoringField}' is a ${type} field, and '${command}' does not replace lists.`;
   const ordinaryRecovery =
     ` Replace the whole list with 'doc field replace-all <id> ${authoringField} --from-file <list> --expected-version <v>', set it when ` +
     `creating the document with 'new' (repeat the flag once per item), or replace the complete document: pull ` +
     `--doc-key <id>.md --out <file>, edit that file, then promote it ('doc write' cannot carry Kind fields).`;
-  throw new CliError("USAGE", scopedHelp ? message : message + ordinaryRecovery, {
-    help: scopedHelp ?? `${cliInvocation()} new ${commandToken(kind.governs)} --help`,
+  return new CliError("USAGE", scopedHelp ? message : message + ordinaryRecovery, {
+    help: scopedHelp ?? `${cliInvocation()} new ${commandToken(governs)} --help`,
   });
 }

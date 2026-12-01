@@ -23,6 +23,10 @@ import {
   readBundleOkfVersion,
   resolveKindFieldCoordinate,
   RESERVED_KIND_FIELD_NAMES,
+  type Bundle,
+  type ConceptId,
+  type KindFieldMutation,
+  type KindRegistry,
 } from "@superbee/core";
 import { openBundle } from "../bundle.js";
 import { CliError } from "../errors.js";
@@ -30,7 +34,7 @@ import { parseSelectorOrUsage, type SelectorResolution } from "../args.js";
 import { CLI_LEAVES } from "../command-spec.js";
 import { render, resolveMode } from "../output.js";
 import { cliInvocation } from "../invocation.js";
-import { mutateDoc } from "../mutate.js";
+import { mutationCliError, runMutation, type MutateResult } from "../mutate.js";
 import { kindDismissCommand, kindDraftCommand } from "./kind-draft.js";
 
 /** The core parser owns the one authoritative set of field names reserved by mutation surfaces. */
@@ -263,26 +267,34 @@ export async function kind(argv: string[], deps: Partial<KindCliDeps> = {}): Pro
       : requestedFieldName
   );
 
-  // Core reapplies the schema operation to each fresh CAS head and asserts its governs/edition.
-  const result = await mutateDoc({
-    bundle,
-    id: target.id,
-    mode: "patch",
-    registry,
-    strict: false, // this command EDITS the schema itself — it never validates against one
-    helpOnKindReject: `${cliInvocation()} kinds`,
-    actor: values.actor?.trim(),
-    input: { kind: "kind-field", mutation: { governs: kindName, field: fieldName, action, required: values.required, values: enumVals, ...(fieldType !== undefined ? { type: fieldType } : {}), okfVersion: preparedEdition as "0.1" | "0.2" } },
-    errors: {
-      notFound: () =>
-        new CliError(
-          "NOT_FOUND",
-          `the '${kindName}' kind's governing convention doc ('${target.id}') is declared by the registry but missing`,
-          { help: `${cliInvocation()} kinds` },
-        ),
-    },
-  });
+  // Run.
+  let result: MutateResult;
+  try {
+    result = await editKindField(bundle, {
+      conventionId: target.id,
+      registry,
+      actor: values.actor?.trim(),
+      mutation: { governs: kindName, field: fieldName, action, required: values.required, values: enumVals, ...(fieldType !== undefined ? { type: fieldType } : {}), okfVersion: preparedEdition as "0.1" | "0.2" },
+    });
+  } catch (error) {
+    throw await mutationCliError(error, {
+      bundle,
+      id: target.id,
+      mode: "patch",
+      registry,
+      helpOnKindReject: `${cliInvocation()} kinds`,
+      errors: {
+        notFound: () =>
+          new CliError(
+            "NOT_FOUND",
+            `the '${kindName}' kind's governing convention doc ('${target.id}') is declared by the registry but missing`,
+            { help: `${cliInvocation()} kinds` },
+          ),
+      },
+    });
+  }
 
+  // Print.
   const changed = result.changed ?? false;
   // Report the winning attempt, without a later registry read racing the receipt.
   const parsedAfter = parseConventionDoc(result.doc);
@@ -300,4 +312,24 @@ export async function kind(argv: string[], deps: Partial<KindCliDeps> = {}): Pro
   if (Object.keys(resultValues).length > 0) receipt.values = resultValues;
   receipt.help = [`${cliInvocation()} kinds`];
   stdout(render(receipt, resolveMode(values)));
+}
+
+/**
+ * Apply one field change to a Kind's governing convention. Core reapplies the schema operation to
+ * each fresh CAS head and asserts its governs/edition. The command EDITS the schema itself, so it
+ * never validates against one. Words nothing: Core's errors reach the caller as thrown.
+ */
+async function editKindField(
+  bundle: Bundle,
+  input: { conventionId: ConceptId; registry: KindRegistry; mutation: KindFieldMutation; actor?: string },
+): Promise<MutateResult> {
+  return runMutation({
+    bundle,
+    id: input.conventionId,
+    mode: "patch",
+    registry: input.registry,
+    strict: false,
+    actor: input.actor,
+    input: { kind: "kind-field", mutation: input.mutation },
+  });
 }

@@ -9,13 +9,26 @@ export function parseStaleAfter(raw: string | undefined): string | undefined {
   return raw;
 }
 
+/** Why the mutation's current edition refuses a `stale_after` value: it needs OKF v0.2, or it is not an instant. */
+export type StaleAfterEditionRefusal = "needs_v0_2" | "invalid";
+
+/** Check the mutation's current edition, including every CAS retry, without wording a refusal. */
+export function staleAfterEditionRefusal(value: string | undefined, edition: string | undefined): StaleAfterEditionRefusal | undefined {
+  if (value === undefined || edition === "0.3") return undefined;
+  if (edition !== "0.2") return "needs_v0_2";
+  if (staleAfterInstant(value) === null) return "invalid";
+  return undefined;
+}
+
+/** The `--stale-after` wording for an edition refusal. */
+export function staleAfterEditionCliError(refusal: StaleAfterEditionRefusal): CliError {
+  return refusal === "needs_v0_2"
+    ? new CliError("USAGE", "--stale-after requires an OKF v0.2 bundle; this bundle retains v0.1. Omit the flag or explicitly migrate the bundle to v0.2 first.")
+    : new CliError("USAGE", "--stale-after requires a valid ISO-8601 date and time with a zone (e.g. 2026-09-07T12:00:00Z)");
+}
+
 /** Check the mutation's current edition, including every CAS retry. */
 export function assertStaleAfterEdition(value: string | undefined, edition: string | undefined): void {
-  if (value === undefined || edition === "0.3") return;
-  if (edition !== "0.2") {
-    throw new CliError("USAGE", "--stale-after requires an OKF v0.2 bundle; this bundle retains v0.1. Omit the flag or explicitly migrate the bundle to v0.2 first.");
-  }
-  if (staleAfterInstant(value) === null) {
-    throw new CliError("USAGE", "--stale-after requires a valid ISO-8601 date and time with a zone (e.g. 2026-09-07T12:00:00Z)");
-  }
+  const refusal = staleAfterEditionRefusal(value, edition);
+  if (refusal !== undefined) throw staleAfterEditionCliError(refusal);
 }

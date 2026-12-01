@@ -1,6 +1,6 @@
 import { renderUsage } from "../../output.js";
 import { parseArgs } from "node:util";
-import { FrontmatterLimitError, isStandardDocumentSetField, kindFieldInputValue, loadBoundedYaml, loadKinds, readBundleOkfVersion, resolveKindFieldCoordinate, type FieldActionErrorDetails, type FieldAction, type OkfDocument, type SourceSelector } from "@superbee/core";
+import { assertTypedListPatch, FrontmatterLimitError, isStandardDocumentSetField, kindFieldInputValue, loadBoundedYaml, loadKinds, readBundleOkfVersion, resolveKindFieldCoordinate, TypedListPatchError, type Bundle, type ConceptId, type FieldActionErrorDetails, type FieldAction, type KindRegistry, type OkfAuthoringVersion, type OkfDocument, type SourceSelector } from "@superbee/core";
 import { parseLeafOrUsage } from "../../args.js";
 import { CLI_LEAVES } from "../../command-spec.js";
 import { commandFragment, commandToken, commandWords } from "../../command-text.js";
@@ -12,8 +12,8 @@ import { assertResolvedLocalRouteIdentity, boardAttributionForRoute, resolveLoca
 import { conceptIdFromCliArgument, resolveConceptIdCliArgument } from "../../concept-id.js";
 import { resolveActor } from "../../actor.js";
 import { boardPostPersistHook } from "../../board-attribution.js";
-import { mutateDoc } from "../../mutate.js";
-import { refuseTypedListPatch } from "../../kind-write.js";
+import { firePostPersist, mutationCliError, runMutation, type MutateResult } from "../../mutate.js";
+import { typedListPatchCliError } from "../../kind-write.js";
 import { render, resolveMode } from "../../output.js";
 import type { DocCliDeps } from "./common.js";
 
@@ -119,34 +119,35 @@ export async function docField(argv: string[], deps: Partial<DocCliDeps>): Promi
   const edition = declared === "0.2" || declared === "0.3" ? declared : "0.1";
   // Standard edits retain warn-by-default; dynamic Kind fields retain strict authoring.
 
-  // The version this field action replaced: findings are those it introduced (none, unless a
-  // later field action can change the body or type).
-  let prior: OkfDocument | undefined;
   if (route) await assertResolvedLocalRouteIdentity(route);
+  const onPersisted = boardPostPersistHook(route ? boardAttributionForRoute(route) : { kind: "none" }, actor);
   try {
-    const result = await mutateDoc({
-      bundle, id, mode: "patch", onAbsent: "fail", registry,
-      strict: Boolean(values.strict) || (action === "set" && !isStandardDocumentSetField(field, edition)) || kindList,
-      helpOnKindReject: `${cliInvocation()} kinds`, actor, persistActor: true,
-      expectedVersion: expectedVersion?.trim(),
-      input: (existing, context) => {
-        prior = existing;
-        if (context.okfVersion !== edition) fail("The bundle edition changed; retry against its current declaration.");
-        if (action === "set") {
-          const kind = registry.kinds.get(String(existing.frontmatter.type));
-          const coordinate = kind && resolveKindFieldCoordinate(context.okfVersion, kind, field);
-          if (kind && coordinate) refuseTypedListPatch(kind, coordinate.storageField, field, "doc field set");
-          // A literal for a typed Kind field converts as flag text does; --from-file is already typed.
-          if (kind && coordinate && literal !== undefined && fromFile === undefined) return { kind: "field-action", action: { action, field, value: kindFieldInputValue(kind, coordinate.storageField, [literal]) } };
-        }
-        return { kind: "field-action", action: operation };
-      },
-      onPersisted: boardPostPersistHook(route ? boardAttributionForRoute(route) : { kind: "none" }, actor),
-      errors: {
-        notFound: () => new CliError("NOT_FOUND", `no concept document at id '${id}'`, { help: `${cliInvocation()} list` }),
-        staleHead: error => new CliError("STALE_HEAD", "The document has moved; re-read its current version before retrying.", { help: `${cliInvocation()} doc read ${commandToken(id)}${routeFlag}`, details: { expected: error.expected, actual: error.actual } }),
-      },
-    });
+    // Run.
+    let applied: FieldActionApplied;
+    try {
+      applied = await applyFieldAction(bundle, {
+        id, registry, edition, actor, literal, fromFile, operation,
+        strict: Boolean(values.strict) || (action === "set" && !isStandardDocumentSetField(field, edition)) || kindList,
+        expectedVersion: expectedVersion?.trim(),
+      });
+    } catch (error) {
+      if (error instanceof FieldActionRefusedError) {
+        const refusal = error.refusal;
+        if (refusal.reason === "typed_list") throw typedListPatchCliError(refusal.governs, refusal.fieldType, field, "doc field set");
+        fail("The bundle edition changed; retry against its current declaration.");
+      }
+      throw await mutationCliError(error, {
+        bundle, id, mode: "patch", registry, helpOnKindReject: `${cliInvocation()} kinds`,
+        errors: {
+          notFound: () => new CliError("NOT_FOUND", `no concept document at id '${id}'`, { help: `${cliInvocation()} list` }),
+          staleHead: error => new CliError("STALE_HEAD", "The document has moved; re-read its current version before retrying.", { help: `${cliInvocation()} doc read ${commandToken(id)}${routeFlag}`, details: { expected: error.expected, actual: error.actual } }),
+        },
+      });
+    }
+    const { result, prior } = applied;
+    if (result.changed) await firePostPersist(onPersisted);
+
+    // Print.
     const scope = result.scope!;
     const { affectedSourceIds, ...boundedScope } = scope;
     // Post-write findings on a changed write only (see `write-findings.ts`); never fail the write.
@@ -175,4 +176,74 @@ export async function docField(argv: string[], deps: Partial<DocCliDeps>): Promi
     }
     throw error;
   }
+}
+
+/** What `doc field` hands its run step: one resolved field action and this door's write posture. */
+interface FieldActionInput {
+  id: ConceptId;
+  registry: KindRegistry;
+  /** The edition the action was resolved against; a change before the write refuses it. */
+  edition: OkfAuthoringVersion;
+  operation: FieldAction;
+  /** The literal value as typed, converted per attempt when it sets a typed Kind field. */
+  literal?: string;
+  fromFile?: string;
+  strict: boolean;
+  actor?: string;
+  expectedVersion?: string;
+}
+
+interface FieldActionApplied {
+  result: MutateResult;
+  /** The version this field action replaced: findings are those it introduced (none, unless a
+   * later field action can change the body or type). */
+  prior?: OkfDocument;
+}
+
+/** A field action the current document or edition refuses; `doc field` words it. */
+type FieldActionRefusal =
+  | { reason: "edition_changed" }
+  | { reason: "typed_list"; governs: string; fieldType: string };
+
+class FieldActionRefusedError extends Error {
+  readonly refusal: FieldActionRefusal;
+  constructor(refusal: FieldActionRefusal) {
+    super(refusal.reason);
+    this.name = "FieldActionRefusedError";
+    this.refusal = refusal;
+  }
+}
+
+/**
+ * Apply one field action to an existing document through Core's mutation. Standard edits retain
+ * warn-by-default; dynamic Kind fields retain strict authoring. Words nothing: Core's errors and
+ * this command's refusals reach the caller as thrown.
+ */
+async function applyFieldAction(bundle: Bundle, input: FieldActionInput): Promise<FieldActionApplied> {
+  const { operation, literal, fromFile } = input;
+  let prior: OkfDocument | undefined;
+  const result = await runMutation({
+    bundle, id: input.id, mode: "patch", onAbsent: "fail", registry: input.registry,
+    strict: input.strict, actor: input.actor, persistActor: true,
+    expectedVersion: input.expectedVersion,
+    input: (existing, context) => {
+      prior = existing;
+      if (context.okfVersion !== input.edition) throw new FieldActionRefusedError({ reason: "edition_changed" });
+      if (operation.action === "set") {
+        const kind = input.registry.kinds.get(String(existing.frontmatter.type));
+        const coordinate = kind && resolveKindFieldCoordinate(context.okfVersion, kind, operation.field);
+        if (kind && coordinate) {
+          try { assertTypedListPatch(kind, coordinate.storageField); }
+          catch (error) {
+            if (!(error instanceof TypedListPatchError)) throw error;
+            throw new FieldActionRefusedError({ reason: "typed_list", governs: kind.governs, fieldType: error.fieldType });
+          }
+        }
+        // A literal for a typed Kind field converts as flag text does; --from-file is already typed.
+        if (kind && coordinate && literal !== undefined && fromFile === undefined) return { kind: "field-action", action: { action: "set", field: operation.field, value: kindFieldInputValue(kind, coordinate.storageField, [literal]) } };
+      }
+      return { kind: "field-action", action: operation };
+    },
+  });
+  return { result, prior };
 }

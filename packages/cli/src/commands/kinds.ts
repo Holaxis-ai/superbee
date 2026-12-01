@@ -18,7 +18,9 @@ import {
   loadKinds,
   projectKindForAuthoring,
   readBundleOkfVersion,
+  type Bundle,
   type KindConvention,
+  type ValidationWarning,
 } from "@superbee/core";
 import { openBundle } from "../bundle.js";
 import { parseLeafOrUsage } from "../args.js";
@@ -216,6 +218,56 @@ export async function kinds(argv: string[], deps: Partial<KindsCliDeps> = {}): P
   if (nowMs === null) throw new CliError("USAGE", "--now requires a valid ISO date or explicit-zone instant");
 
   const bundle = await openBundle(values.dir);
+  // Run.
+  let listed: KindsListed;
+  try {
+    listed = await listKinds(bundle, values.coverage ? { coverage: { now: new Date(nowMs), kind: values.kind } } : {});
+  } catch (error) {
+    if (error instanceof KindsRefusedError) throw new CliError("USAGE", "--kind must name an exact declared Kind");
+    throw error;
+  }
+
+  // Print.
+  const rows = listed.kinds.map((kind) => toRow(kind, listed.okfVersion));
+  const out: Record<string, unknown> = { count: rows.length, kinds: rows };
+  if (listed.coverage) {
+    const { measurements, skipped } = listed.coverage;
+    const byKind = new Map(measurements.kinds.map((row) => [row.governs, row]));
+    const selected = rows.filter((row) => byKind.has(String(row.governs))).map((row) => ({ ...row, ...byKind.get(String(row.governs))! }));
+    out.count = selected.length;
+    out.kinds = selected;
+    out.coverage = { now: measurements.now, documents: measurements.documents, complete: skipped.length === 0, skipped_documents: skipped.length, skipped_examples: skipped.sort().slice(0, 3), undeclared_kinds: measurements.undeclared_kinds };
+  }
+  if (listed.warnings.length > 0) out.warnings = listed.warnings;
+  if (rows.length === 0) {
+    out.help = [`${cliInvocation()} new "<Kind>" <id> --<field> <value>  (once a kind is declared)`];
+  }
+  stdout(render(out, resolveMode(values)));
+}
+
+interface KindsListed {
+  /** The declared Kinds in the bundle's reading order. */
+  kinds: KindConvention[];
+  okfVersion: string | undefined;
+  warnings: ValidationWarning[];
+  coverage?: { measurements: ReturnType<typeof kindCoverage>; skipped: string[] };
+}
+
+/** `--kind` names no declared Kind; `kinds` words it. */
+class KindsRefusedError extends Error {
+  readonly reason = "unknown_kind";
+  constructor() {
+    super("unknown_kind");
+    this.name = "KindsRefusedError";
+  }
+}
+
+/**
+ * The Kinds this bundle declares and, when asked, their coverage over every document at `now`,
+ * for one Kind or all. Words nothing: a `kind` the registry does not declare is a
+ * KindsRefusedError, and Core's errors reach the caller as thrown.
+ */
+async function listKinds(bundle: Bundle, input: { coverage?: { now: Date; kind?: string } }): Promise<KindsListed> {
   const [registry, okfVersion] = await Promise.all([
     loadKinds(bundle),
     readBundleOkfVersion(bundle),
@@ -224,28 +276,16 @@ export async function kinds(argv: string[], deps: Partial<KindsCliDeps> = {}): P
   // With none declared the registry iterates by id, and this listing keeps its historical sort by
   // `governs` so an order-free bundle renders exactly as before.
   const declared = [...registry.kinds.values()];
-  const ordered = declared.some((kind) => kind.order !== undefined)
+  const kinds = declared.some((kind) => kind.order !== undefined)
     ? declared
     : declared.sort((a, b) => a.governs.localeCompare(b.governs));
-  const rows = ordered.map((kind) => toRow(kind, okfVersion));
-
-  if (values.coverage && values.kind !== undefined && !registry.kinds.has(values.kind)) {
-    throw new CliError("USAGE", "--kind must name an exact declared Kind");
-  }
-  const out: Record<string, unknown> = { count: rows.length, kinds: rows };
-  if (values.coverage) {
+  const listed: KindsListed = { kinds, okfVersion, warnings: registry.warnings };
+  if (input.coverage) {
+    const { now, kind } = input.coverage;
+    if (kind !== undefined && !registry.kinds.has(kind)) throw new KindsRefusedError();
     const skipped: string[] = [];
     const documents = await query(bundle, {}, { onSkip: ({ id }) => skipped.push(id) });
-    const measurements = kindCoverage(registry, documents, { now: new Date(nowMs), okfVersion, kind: values.kind });
-    const byKind = new Map(measurements.kinds.map((row) => [row.governs, row]));
-    const selected = rows.filter((row) => byKind.has(String(row.governs))).map((row) => ({ ...row, ...byKind.get(String(row.governs))! }));
-    out.count = selected.length;
-    out.kinds = selected;
-    out.coverage = { now: measurements.now, documents: measurements.documents, complete: skipped.length === 0, skipped_documents: skipped.length, skipped_examples: skipped.sort().slice(0, 3), undeclared_kinds: measurements.undeclared_kinds };
+    listed.coverage = { measurements: kindCoverage(registry, documents, { now, okfVersion, kind }), skipped };
   }
-  if (registry.warnings.length > 0) out.warnings = registry.warnings;
-  if (rows.length === 0) {
-    out.help = [`${cliInvocation()} new "<Kind>" <id> --<field> <value>  (once a kind is declared)`];
-  }
-  stdout(render(out, resolveMode(values)));
+  return listed;
 }

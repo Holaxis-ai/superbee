@@ -3,14 +3,19 @@ import { renderUsage } from "../../output.js";
 // rationale (Fork 1/Fork 2 of `plans/kind-aware-doc-surface.md`). Dynamic fields also accept the
 // version-aware logical aliases declared by core's Kind field-coordinate policy.
 import { parseArgs } from "node:util";
-import { refuseTypedListPatch } from "../../kind-write.js";
+import { typedListPatchCliError } from "../../kind-write.js";
 import {
+  assertTypedListPatch,
   kindFieldInputValue,
   kindFieldsUndeclaredFinding,
   loadKinds,
   progressStatusCoordinate,
   resolveKindFieldCoordinate,
+  TypedListPatchError,
   unknownKindFieldNames,
+  type Bundle,
+  type ConceptId,
+  type KindRegistry,
   type OkfDocument,
 } from "@superbee/core";
 import {
@@ -27,7 +32,8 @@ import { CliError } from "../../errors.js";
 import { render, resolveMode } from "../../output.js";
 import { cliInvocation } from "../../invocation.js";
 import { writeFindings, writeFindingsHelp } from "../../write-findings.js";
-import { mutateDoc, type MutateDocOptions } from "../../mutate.js";
+import { firePostPersist, mutationCliError, runMutation, type MutateResult } from "../../mutate.js";
+import type { BodyReplacePosture } from "../../body-replace-guards.js";
 import { isLegacyPageDoc, LEGACY_PAGE_TYPE_HINT } from "../../legacy-page.js";
 import { boardPostPersistHook } from "../../board-attribution.js";
 import { resolveActor } from "../../actor.js";
@@ -44,7 +50,7 @@ import { docReadCommand } from "../../doc-read-command.js";
 import { commandLiteral, commandToken } from "../../command-text.js";
 import { currentExistingGitBoard } from "../../runtime-context.js";
 import { scopedHostedCheckoutRoute, withScopedHostedCheckoutMutation } from "../../local-onboarding.js";
-import { assertStaleAfterEdition, parseStaleAfter } from "../../stale-after.js";
+import { parseStaleAfter, staleAfterEditionCliError, staleAfterEditionRefusal, type StaleAfterEditionRefusal } from "../../stale-after.js";
 
 const UPDATE_HELP = commandLiteral("doc update --help");
 
@@ -370,97 +376,84 @@ export async function docUpdate(argv: string[], deps: Partial<DocCliDeps>): Prom
   // still opts in). See the plan's Fork 2 for the full rationale.
   const strict = p.strict || p.kindFields.size > 0;
 
-  // "patch" mode, onAbsent: "fail": `mutateDoc` does the versioned-read -> build -> idempotency ->
-  // validate -> CAS-write-with-bounded-retry itself (the exact shape `link add` proved for this
-  // seam) and throws our NOT_FOUND/STALE_HEAD before/after semantic input preparation ever runs on an absent
-  // doc, so `existing` below is guaranteed defined.
-  // The version this patch replaced (the winning attempt's): findings are those it introduced.
-  let prior: OkfDocument | undefined;
+  // The body this patch writes, in `doc update`'s precedence: --body, then a hosted checkout's
+  // --body-file (read once, here), then --body-file (read on each attempt, re-checking a scoped
+  // route), then piped stdin. Absent keeps the stored body.
   const hostedBody = hosted && p.body === undefined && p.bodyFile ? await readExternalTextFile(p.bodyFile) : undefined;
-  const options: MutateDocOptions = {
-    bundle,
-    id,
-    mode: "patch",
-    onAbsent: "fail",
-    registry,
-    strict,
-    helpOnKindReject: `${cliInvocation()} kinds`,
-    ...(boardOnly && { scopedRecovery: { updateHelp: recovery.updateHelp, readHelp } }),
-    actor,
-    persistActor: true,
-    expectedVersion: p.expectedVersion?.trim(),
-    // The body-replace guards (truncated preview, link drop) are `mutateDoc`'s to enforce; this
-    // verb only declares its opt-outs. A field-only patch leaves the body unchanged and never
-    // trips either.
-    bodyReplace: { acceptTruncatedBody: p.acceptTruncatedBody, replaceLinks: p.replaceLinks },
-    // Board self-attribution (PR C): a `changed: false` no-op never records (mutate.ts's
-    // post-persist contract), so ambient attribution cannot manufacture a "self" actor.
-    onPersisted: boardPostPersistHook(boardAttributionForRoute(route), actor),
-    input: async (existingDoc, context) => {
-      assertStaleAfterEdition(staleAfter, context.okfVersion);
-      const existing = existingDoc!;
-      prior = existing;
-      const nextFrontmatter: Record<string, unknown> = {};
-      if (staleAfter !== undefined) nextFrontmatter.stale_after = staleAfter;
-      if (p.title !== undefined) nextFrontmatter.title = p.title;
-      if (p.description !== undefined) nextFrontmatter.description = p.description;
-      if (p.type !== undefined) nextFrontmatter.type = p.type.trim();
-      // Actor attribution is applied by `mutateDoc` only after this candidate has proven
-      // substantive. The spread preserves the previous actor on a no-op; ambient attribution can
-      // never turn an identical patch into a write.
-      // v0.1's legacy meaningful-change clock is refreshed here; v0.2's `generated.at` clock is
-      // owned centrally by `mutateDocument` so every trusted write surface advances it identically.
-      // `--keep-timestamp` remains the v0.1 compatibility escape hatch.
-
-
-      let nextBody = existing.body;
-      if (p.body !== undefined) nextBody = p.body;
-      else if (hostedBody !== undefined) nextBody = hostedBody;
-      else if (p.bodyFile) {
-        nextBody = await readExternalTextFile(p.bodyFile);
+  const bodyFile = p.bodyFile;
+  const body: DocUpdateInput["body"] =
+    p.body !== undefined ? { text: p.body }
+    : hostedBody !== undefined ? { text: hostedBody }
+    : bodyFile ? {
+      read: async () => {
+        const text = await readExternalTextFile(bodyFile);
         if (scopedRoute) await assertResolvedLocalRouteIdentity(scopedRoute);
-      }
-      else if (stdinBody !== undefined) nextBody = stdinBody;
-
-      // Dynamic kind-field patch (Facet 2): only accepted when a kind governs the RESULT type and
-      // declares the field — the ONLY dynamic-field mechanism on this surface (matches `new`'s
-      // strictness; no command lets a flag write an arbitrary, undeclared frontmatter key).
-      if (p.kindFields.size > 0) {
-        const resultType = p.type !== undefined ? p.type.trim() : String(existing.frontmatter.type);
-        const kind = registry.kinds.get(resultType);
-        if (!kind) {
+        return text;
+      },
+    }
+    : stdinBody !== undefined ? { text: stdinBody }
+    : undefined;
+  // Board self-attribution (PR C): a `changed: false` no-op never records (mutate.ts's
+  // post-persist contract), so ambient attribution cannot manufacture a "self" actor.
+  const onPersisted = boardPostPersistHook(boardAttributionForRoute(route), actor);
+  const persist = async (): Promise<DocUpdated> => {
+    await assertResolvedLocalRouteIdentity(route);
+    // Run.
+    let updated: DocUpdated;
+    try {
+      updated = await updateDocument(bundle, {
+        id,
+        registry,
+        strict,
+        actor,
+        expectedVersion: p.expectedVersion?.trim(),
+        // The body-replace guards (truncated preview, link drop) are the seam's to enforce; this
+        // verb only declares its opt-outs. A field-only patch leaves the body unchanged and never
+        // trips either.
+        bodyReplace: { acceptTruncatedBody: p.acceptTruncatedBody, replaceLinks: p.replaceLinks },
+        title: p.title,
+        description: p.description,
+        type: p.type,
+        staleAfter,
+        body,
+        kindFields: p.kindFields,
+        refreshTimestamp: !p.keepTimestamp,
+      });
+    } catch (error) {
+      throw await docUpdateCliError(error);
+    }
+    if (updated.result.changed) await firePostPersist(onPersisted);
+    return updated;
+  };
+  /** `doc update`'s wording for what its run step threw. */
+  const docUpdateCliError = async (error: unknown): Promise<CliError> => {
+    if (error instanceof DocUpdateRefusedError) {
+      const refusal = error.refusal;
+      switch (refusal.reason) {
+        case "stale_after":
+          return staleAfterEditionCliError(refusal.refusal);
+        case "ungoverned": {
           // A `Convention` doc IS the schema, so its `fields`/`governs`/enum keys are not patchable as
           // "kind fields" — signpost the sanctioned schema-edit path here too (cold-start study r3: the
           // pull→edit→promote route only surfaced on the `doc write` refusal, so an agent that reached
           // for `doc update` first hit this dead-end with no way forward).
-          const governedKind =
-            typeof existing.frontmatter.governs === "string" && existing.frontmatter.governs.trim()
-              ? existing.frontmatter.governs
-              : "<Kind>";
           const schemaHint =
-            resultType === "Convention" && !boardOnly
+            refusal.resultType === "Convention" && !boardOnly
               ? ` To change a kind's SCHEMA (add/remove a declared field or enum value), use ` +
-                `\`${cliInvocation()} kind field ${commandToken(governedKind)} add/remove <name>\` (or edit the convention frontmatter directly).`
+                `\`${cliInvocation()} kind field ${commandToken(refusal.governedKind)} add/remove <name>\` (or edit the convention frontmatter directly).`
               : "";
-          throw new CliError(
+          return new CliError(
             "USAGE",
-            `no kind governs type '${resultType}', so kind field(s) ${[...p.kindFields.keys()].map((f) => `--${commandToken(f)}`).join(", ")} ` +
+            `no kind governs type '${refusal.resultType}', so kind field(s) ${[...p.kindFields.keys()].map((f) => `--${commandToken(f)}`).join(", ")} ` +
               `cannot be patched here — only the standard fields (--title/--description/--type/--body/--body-file) ` +
               `are patchable on an ungoverned doc.` +
               schemaHint,
             { help: recovery.use(`${cliInvocation()} kinds`) },
           );
         }
-        const progressCoordinate = progressStatusCoordinate(context.okfVersion, kind);
-        // Core owns which named fields the Kind does not declare; this command words the remedy.
-        const undeclared = kindFieldsUndeclaredFinding(
-          context.okfVersion,
-          kind,
-          unknownKindFieldNames(context.okfVersion, kind, p.kindFields.keys()),
-        );
-        if (undeclared) {
-          const { kind: governs, fields: unknown, declared } = undeclared.details;
-          throw new CliError(
+        case "undeclared": {
+          const { governs, unknown, declared } = refusal;
+          return new CliError(
             "USAGE",
             `unknown field(s) for kind '${governs}': ${unknown.join(", ")} ` +
               `(declared: ${declared.length > 0 ? declared.join(", ") : "none"}; standard patch flags: ` +
@@ -470,51 +463,39 @@ export async function docUpdate(argv: string[], deps: Partial<DocCliDeps>): Prom
             { help: recovery.use(`${cliInvocation()} kinds`) },
           );
         }
-        const resolvedFields = new Map<string, NonNullable<ReturnType<typeof resolveKindFieldCoordinate>>>();
-        for (const field of p.kindFields.keys()) {
-          resolvedFields.set(field, resolveKindFieldCoordinate(context.okfVersion, kind, field)!);
-        }
-        const suppliedByStorageField = new Map<string, string>();
-        if (staleAfter !== undefined) suppliedByStorageField.set("stale_after", "stale-after");
-        for (const [field, value] of p.kindFields) {
-          const coordinate = resolvedFields.get(field)!;
-          const previous = suppliedByStorageField.get(coordinate.storageField);
-          if (previous) {
-            const logicalField = coordinate.storageField === progressCoordinate?.storageField
-              ? progressCoordinate.logicalField
-              : coordinate.logicalField;
-            throw new CliError(
-              "USAGE",
-              `'${logicalField}' was supplied more than once; pass it once`,
-              { help: recovery.use(`${cliInvocation()} doc update ${commandToken(id)} --${commandToken(logicalField)} <value>`) },
-            );
-          }
-          suppliedByStorageField.set(coordinate.storageField, field);
-          refuseTypedListPatch(kind, coordinate.storageField, field, "doc update", boardOnly ? recovery.updateHelp : undefined);
-          nextFrontmatter[coordinate.storageField] = kindFieldInputValue(kind, coordinate.storageField, [value]);
-        }
+        case "supplied_twice":
+          return new CliError(
+            "USAGE",
+            `'${refusal.logicalField}' was supplied more than once; pass it once`,
+            { help: recovery.use(`${cliInvocation()} doc update ${commandToken(id)} --${commandToken(refusal.logicalField)} <value>`) },
+          );
+        case "typed_list":
+          return typedListPatchCliError(refusal.governs, refusal.fieldType, refusal.field, "doc update", boardOnly ? recovery.updateHelp : undefined);
       }
-
-      return { kind: "assign", assignments: nextFrontmatter, body: nextBody, refreshTimestamp: !p.keepTimestamp };
-    },
-    errors: {
-      notFound: () =>
-        new CliError("NOT_FOUND", `no concept document at id '${id}'`, { help: recovery.list(bundle.root) }),
-      staleHead: (err) =>
-        new CliError(
-          "STALE_HEAD",
-          `'${id}' has moved since --expected-version ${commandToken(String(err.expected))} was read (current: ` +
-            `${err.actual ?? "absent"}) — re-read and retry with the current version.`,
-          { help: readHelp(id), details: { expected: err.expected, actual: err.actual } },
-        ),
-    },
+    }
+    return mutationCliError(error, {
+      bundle,
+      id,
+      mode: "patch",
+      registry,
+      helpOnKindReject: `${cliInvocation()} kinds`,
+      ...(boardOnly && { scopedRecovery: { updateHelp: recovery.updateHelp, readHelp } }),
+      errors: {
+        notFound: () =>
+          new CliError("NOT_FOUND", `no concept document at id '${id}'`, { help: recovery.list(bundle.root) }),
+        staleHead: (err) =>
+          new CliError(
+            "STALE_HEAD",
+            `'${id}' has moved since --expected-version ${commandToken(String(err.expected))} was read (current: ` +
+              `${err.actual ?? "absent"}) — re-read and retry with the current version.`,
+            { help: readHelp(id), details: { expected: err.expected, actual: err.actual } },
+          ),
+      },
+    });
   };
-  const persist = async () => {
-    await assertResolvedLocalRouteIdentity(route);
-    return mutateDoc(options);
-  };
-  const result = hosted ? await withScopedHostedCheckoutMutation(hosted.binding, persist) : await persist();
+  const { result, prior } = hosted ? await withScopedHostedCheckoutMutation(hosted.binding, persist) : await persist();
 
+  // Print.
   const receipt: Record<string, unknown> = {
     doc: "updated",
     id: result.doc.id,
@@ -535,4 +516,146 @@ export async function docUpdate(argv: string[], deps: Partial<DocCliDeps>): Prom
   if (isLegacyPageDoc(result.doc.frontmatter)) receipt.hint = LEGACY_PAGE_TYPE_HINT;
   receipt.help = [readHelp(result.doc.id), ...writeFindingsHelp(findings, boardOnly ? recovery.updateHelp : undefined)];
   stdout(render(receipt, mode));
+}
+
+/** What `doc update` hands its run step: the resolved patch and this door's write posture. */
+interface DocUpdateInput {
+  id: ConceptId;
+  registry: KindRegistry;
+  strict: boolean;
+  actor?: string;
+  expectedVersion?: string;
+  bodyReplace: BodyReplacePosture;
+  title?: string;
+  description?: string;
+  /** The result type, as given (trimmed when applied). */
+  type?: string;
+  staleAfter?: string;
+  /** The body to write, or how to read it on each attempt; absent keeps the stored body. */
+  body?: { text: string } | { read: () => Promise<string> };
+  /** Kind-declared fields by the name given, each with its one value as text. */
+  kindFields: ReadonlyMap<string, string>;
+  /** Refresh v0.1's legacy meaningful-change clock (false for --keep-timestamp). */
+  refreshTimestamp: boolean;
+}
+
+interface DocUpdated {
+  result: MutateResult;
+  /** The version this patch replaced (the winning attempt's): findings are those it introduced. */
+  prior?: OkfDocument;
+}
+
+/** A patch the current document, its Kind or the bundle's edition refuses; `doc update` words it. */
+type DocUpdateRefusal =
+  | { reason: "stale_after"; refusal: StaleAfterEditionRefusal }
+  /** No Kind governs the result type, so no kind field can be patched; `governedKind` names the
+   * Kind a Convention governs, or a placeholder. */
+  | { reason: "ungoverned"; resultType: string; governedKind: string }
+  | { reason: "undeclared"; governs: string; unknown: string[]; declared: string[] }
+  | { reason: "supplied_twice"; logicalField: string }
+  | { reason: "typed_list"; governs: string; fieldType: string; field: string };
+
+class DocUpdateRefusedError extends Error {
+  readonly refusal: DocUpdateRefusal;
+  constructor(refusal: DocUpdateRefusal) {
+    super(refusal.reason);
+    this.name = "DocUpdateRefusedError";
+    this.refusal = refusal;
+  }
+}
+
+/**
+ * Patch the named fields of an existing document. "patch" mode, onAbsent: "fail": Core does the
+ * versioned-read -> build -> idempotency -> validate -> CAS-write-with-bounded-retry itself and
+ * throws before the patch is prepared on an absent doc, so `existing` below is defined. Words
+ * nothing: Core's errors and this command's refusals reach the caller as thrown.
+ */
+async function updateDocument(bundle: Bundle, input: DocUpdateInput): Promise<DocUpdated> {
+  const { kindFields, staleAfter } = input;
+  let prior: OkfDocument | undefined;
+  const result = await runMutation({
+    bundle,
+    id: input.id,
+    mode: "patch",
+    onAbsent: "fail",
+    registry: input.registry,
+    strict: input.strict,
+    actor: input.actor,
+    persistActor: true,
+    expectedVersion: input.expectedVersion,
+    bodyReplace: input.bodyReplace,
+    input: async (existingDoc, context) => {
+      const staleAfterRefusal = staleAfterEditionRefusal(staleAfter, context.okfVersion);
+      if (staleAfterRefusal !== undefined) throw new DocUpdateRefusedError({ reason: "stale_after", refusal: staleAfterRefusal });
+      const existing = existingDoc!;
+      prior = existing;
+      const nextFrontmatter: Record<string, unknown> = {};
+      if (staleAfter !== undefined) nextFrontmatter.stale_after = staleAfter;
+      if (input.title !== undefined) nextFrontmatter.title = input.title;
+      if (input.description !== undefined) nextFrontmatter.description = input.description;
+      if (input.type !== undefined) nextFrontmatter.type = input.type.trim();
+      // Actor attribution is applied by the mutation only after this candidate has proven
+      // substantive. The spread preserves the previous actor on a no-op; ambient attribution can
+      // never turn an identical patch into a write.
+      // v0.1's legacy meaningful-change clock is refreshed here; v0.2's `generated.at` clock is
+      // owned centrally by `mutateDocument` so every trusted write surface advances it identically.
+      // `--keep-timestamp` remains the v0.1 compatibility escape hatch.
+
+      let nextBody = existing.body;
+      if (input.body !== undefined) nextBody = "text" in input.body ? input.body.text : await input.body.read();
+
+      // Dynamic kind-field patch (Facet 2): only accepted when a kind governs the RESULT type and
+      // declares the field — the ONLY dynamic-field mechanism on this surface (matches `new`'s
+      // strictness; no command lets a flag write an arbitrary, undeclared frontmatter key).
+      if (kindFields.size > 0) {
+        const resultType = input.type !== undefined ? input.type.trim() : String(existing.frontmatter.type);
+        const kind = input.registry.kinds.get(resultType);
+        if (!kind) {
+          const governedKind =
+            typeof existing.frontmatter.governs === "string" && existing.frontmatter.governs.trim()
+              ? existing.frontmatter.governs
+              : "<Kind>";
+          throw new DocUpdateRefusedError({ reason: "ungoverned", resultType, governedKind });
+        }
+        const progressCoordinate = progressStatusCoordinate(context.okfVersion, kind);
+        // Core owns which named fields the Kind does not declare; the command words the remedy.
+        const undeclared = kindFieldsUndeclaredFinding(
+          context.okfVersion,
+          kind,
+          unknownKindFieldNames(context.okfVersion, kind, kindFields.keys()),
+        );
+        if (undeclared) {
+          const { kind: governs, fields: unknown, declared } = undeclared.details;
+          throw new DocUpdateRefusedError({ reason: "undeclared", governs, unknown: [...unknown], declared: [...declared] });
+        }
+        const resolvedFields = new Map<string, NonNullable<ReturnType<typeof resolveKindFieldCoordinate>>>();
+        for (const field of kindFields.keys()) {
+          resolvedFields.set(field, resolveKindFieldCoordinate(context.okfVersion, kind, field)!);
+        }
+        const suppliedByStorageField = new Map<string, string>();
+        if (staleAfter !== undefined) suppliedByStorageField.set("stale_after", "stale-after");
+        for (const [field, value] of kindFields) {
+          const coordinate = resolvedFields.get(field)!;
+          const previous = suppliedByStorageField.get(coordinate.storageField);
+          if (previous) {
+            const logicalField = coordinate.storageField === progressCoordinate?.storageField
+              ? progressCoordinate.logicalField
+              : coordinate.logicalField;
+            throw new DocUpdateRefusedError({ reason: "supplied_twice", logicalField });
+          }
+          suppliedByStorageField.set(coordinate.storageField, field);
+          try {
+            assertTypedListPatch(kind, coordinate.storageField);
+          } catch (error) {
+            if (!(error instanceof TypedListPatchError)) throw error;
+            throw new DocUpdateRefusedError({ reason: "typed_list", governs: kind.governs, fieldType: error.fieldType, field });
+          }
+          nextFrontmatter[coordinate.storageField] = kindFieldInputValue(kind, coordinate.storageField, [value]);
+        }
+      }
+
+      return { kind: "assign", assignments: nextFrontmatter, body: nextBody, refreshTimestamp: input.refreshTimestamp };
+    },
+  });
+  return { result, prior };
 }

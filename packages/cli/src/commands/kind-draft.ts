@@ -15,7 +15,6 @@
 // What these commands store is Core's default prose, which names no door: any door performing the
 // same action writes the same bytes. Commands go only in the receipt this door prints (`apply`,
 // `reopen`, `help`).
-import type { MutateDocumentOptions } from "@superbee/core";
 import {
   KindAuthoringError, prepareKindDraft, prepareKindDraftMutation, prepareKindDismissal,
   appliedKindDraftWarnings, draftPromotions,
@@ -24,7 +23,7 @@ import { openBundle } from "../bundle.js";
 import { CliError } from "../errors.js";
 import { cliInvocation } from "../invocation.js";
 import { commandFragment, commandQuoted, commandToken, type CommandText } from "../command-text.js";
-import { mutateDoc } from "../mutate.js";
+import { mutationCliError, runMutation, type MutateResult, type MutationWording } from "../mutate.js";
 import { render, resolveMode, type OutputFlags } from "../output.js";
 
 export interface KindDraftFlags extends OutputFlags {
@@ -57,12 +56,15 @@ function authoringCliError(error: unknown, type: string, values: KindDraftFlags)
 async function authoringRead<T>(read: () => Promise<T> | T, type: string, values: KindDraftFlags): Promise<T> {
   try { return await read(); } catch (error) { return authoringCliError(error, type, values); }
 }
-/** Preserve mutateDoc error adaptation without forking the core candidate/CAS checks. */
-function authoringMutation(options: MutateDocumentOptions, type: string, values: KindDraftFlags): MutateDocumentOptions {
-  return { ...options, buildCandidate: async (existing, context) => {
-    try { return await options.buildCandidate!(existing, context); }
-    catch (error) { return authoringCliError(error, type, values); }
-  } };
+/** The wording for a failed draft or dismissal write: Core's authoring refusals, then the mutation's. */
+async function authoringWriteCliError(
+  error: unknown,
+  type: string,
+  values: KindDraftFlags,
+  wording: MutationWording,
+): Promise<CliError> {
+  if (error instanceof KindAuthoringError) return authoringCliError(error, type, values);
+  return mutationCliError(error, wording);
 }
 
 export async function kindDraftCommand(
@@ -73,8 +75,10 @@ export async function kindDraftCommand(
   const inv = cliInvocation();
   const suffix = targetSuffix(values);
   const bundle = await openBundle(values.dir);
+  // Run: Core's read-only plan, its refusals worded next to the call.
   const plan = await authoringRead(() => prepareKindDraft(bundle, type), type, values);
 
+  // Print the plan when nothing is to be applied.
   if (values.apply === undefined) {
     const candidate: Record<string, unknown> = {
       convention: plan.candidateDoc.id,
@@ -122,28 +126,35 @@ export async function kindDraftCommand(
     return;
   }
 
+  // Run: Core's guarded apply specification, written through the seam without wording.
   const prepared = await authoringRead(() => prepareKindDraftMutation(bundle, plan, values.apply!, { actor: values.actor?.trim() }), type, values);
-  const result = await mutateDoc({
-    ...authoringMutation(prepared.options, type, values),
-    helpOnKindReject: `${inv} kinds`,
-    errors: {
-      staleHead: () => new CliError("STALE_HEAD", `'${plan.candidateDoc.id}' changed during redraft. Inspect a fresh plan before applying.`, {
-        help: `${inv} kind draft ${commandQuoted(plan.type)}${suffix}`,
-      }),
-      // No governance claim without evidence (review F2): create-only sees only the conflict,
-      // and the occupying doc may be a convention governing a DIFFERENT type (slug collision)
-      // rather than a concurrently created Kind for this one.
-      alreadyExists: () =>
-        new CliError(
-          "ALREADY_EXISTS",
-          `'${plan.candidateDoc.id}' already exists — created concurrently, or the id is occupied by a ` +
-            `convention governing a different type; nothing was written. Inspect '${inv} kinds', then ` +
-            `re-run '${inv} kind draft ${commandQuoted(plan.type)}'`,
-          { help: `${inv} kinds` },
-        ),
-    },
-  });
+  let result: MutateResult;
+  try {
+    result = await runMutation(prepared.options);
+  } catch (error) {
+    throw await authoringWriteCliError(error, type, values, {
+      ...prepared.options,
+      helpOnKindReject: `${inv} kinds`,
+      errors: {
+        staleHead: () => new CliError("STALE_HEAD", `'${plan.candidateDoc.id}' changed during redraft. Inspect a fresh plan before applying.`, {
+          help: `${inv} kind draft ${commandQuoted(plan.type)}${suffix}`,
+        }),
+        // No governance claim without evidence (review F2): create-only sees only the conflict,
+        // and the occupying doc may be a convention governing a DIFFERENT type (slug collision)
+        // rather than a concurrently created Kind for this one.
+        alreadyExists: () =>
+          new CliError(
+            "ALREADY_EXISTS",
+            `'${plan.candidateDoc.id}' already exists — created concurrently, or the id is occupied by a ` +
+              `convention governing a different type; nothing was written. Inspect '${inv} kinds', then ` +
+              `re-run '${inv} kind draft ${commandQuoted(plan.type)}'`,
+            { help: `${inv} kinds` },
+          ),
+      },
+    });
+  }
 
+  // Print: the warnings the applied Kind leaves, measured after the write.
   const measured = await appliedKindDraftWarnings(bundle, plan);
   const droppedOnRedraft = prepared.droppedLinks;
   const receipt: Record<string, unknown> = {
@@ -171,6 +182,7 @@ export async function kindDismissCommand(
   const inv = cliInvocation();
   const suffix = targetSuffix(values);
   const bundle = await openBundle(values.dir);
+  // Run: Core's dismissal specification, its refusals worded next to the call.
   const prepared = await authoringRead(() => prepareKindDismissal(bundle, type, {
     actor: values.actor?.trim(),
     reason: values.reason,
@@ -180,19 +192,26 @@ export async function kindDismissCommand(
     stdout(render({ dismissed: type, convention: id, changed: false, help: [`${inv} kinds`] }, resolveMode(values)));
     return;
   }
-  const result = await mutateDoc({
-    ...authoringMutation(prepared.options, type, values),
-    helpOnKindReject: `${inv} kinds`,
-    errors: {
-      alreadyExists: () =>
-        new CliError(
-          "ALREADY_EXISTS",
-          `'${id}' already exists (it governs a different type) — pick the decline record's own id by hand via 'doc write', or inspect '${inv} kinds'`,
-          { help: `${inv} kinds` },
-        ),
-    },
-  });
+  // Run: Core's declaration-free convention, written through the seam without wording.
+  let result: MutateResult;
+  try {
+    result = await runMutation(prepared.options);
+  } catch (error) {
+    throw await authoringWriteCliError(error, type, values, {
+      ...prepared.options,
+      helpOnKindReject: `${inv} kinds`,
+      errors: {
+        alreadyExists: () =>
+          new CliError(
+            "ALREADY_EXISTS",
+            `'${id}' already exists (it governs a different type) — pick the decline record's own id by hand via 'doc write', or inspect '${inv} kinds'`,
+            { help: `${inv} kinds` },
+          ),
+      },
+    });
+  }
 
+  // Print.
   stdout(
     render(
       {

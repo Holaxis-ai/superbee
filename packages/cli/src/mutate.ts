@@ -4,7 +4,10 @@
  * Core owns the read/decide/CAS/retry policy and typed domain failures. This
  * module owns CLI presentation — verb-specific error wording, remote error hints,
  * help text, and the best-effort board attribution hook. Core enforces body-replace
- * guards on every fresh candidate. The
+ * guards on every fresh candidate. A command's run step calls `runMutation` or
+ * `runDelete`, which word nothing; its print step words their failures with
+ * `mutationCliError` or `deleteCliError`. `mutateDoc` and `deleteMutatedDoc` do both
+ * at once. The
  * mutation-seam boundary test pins that every other CLI writer reaches core's
  * `mutateDocument` only through this module or as a recorded, body-preserving
  * exemption.
@@ -101,7 +104,8 @@ export interface MutateResult {
   guidance: KindValueGuidance[];
 }
 
-async function firePostPersist(hook: (() => void | Promise<void>) | undefined): Promise<void> {
+/** Run a verb's best-effort post-persist hook; its failure never fails the write. */
+export async function firePostPersist(hook: (() => void | Promise<void>) | undefined): Promise<void> {
   if (!hook) return;
   try {
     await hook();
@@ -110,7 +114,20 @@ async function firePostPersist(hook: (() => void | Promise<void>) | undefined): 
   }
 }
 
-/** Core admits the bundle edition and makes one delete attempt without reading a target candidate. */
+/** Core admits the bundle edition and makes one delete attempt without reading a target candidate.
+ * Returns whether a document was deleted; Core's errors reach the caller unchanged. */
+export async function runDelete(opts: { bundle: Bundle; id: ConceptId; expectedVersion?: Version }): Promise<boolean> {
+  return deleteDoc(opts.bundle, opts.id,
+    opts.expectedVersion === undefined ? undefined : { expectedVersion: opts.expectedVersion });
+}
+
+/** The CLI error for a failed delete: a version conflict in the verb's words, anything else classified. */
+export function deleteCliError(error: unknown, staleHead: (error: VersionConflict) => CliError): CliError {
+  if (error instanceof VersionConflict) return staleHead(error);
+  return classifyBundleError(error);
+}
+
+/** {@link runDelete} worded for the CLI, firing the verb's post-persist hook after a deletion. */
 export async function deleteMutatedDoc(opts: {
   bundle: Bundle;
   id: ConceptId;
@@ -118,15 +135,14 @@ export async function deleteMutatedDoc(opts: {
   staleHead: (error: VersionConflict) => CliError;
   onPersisted?: () => void | Promise<void>;
 }): Promise<boolean> {
+  let deleted: boolean;
   try {
-    const deleted = await deleteDoc(opts.bundle, opts.id,
-      opts.expectedVersion === undefined ? undefined : { expectedVersion: opts.expectedVersion });
-    if (deleted) await firePostPersist(opts.onPersisted);
-    return deleted;
+    deleted = await runDelete(opts);
   } catch (error) {
-    if (error instanceof VersionConflict) throw opts.staleHead(error);
-    throw classifyBundleError(error);
+    throw deleteCliError(error, opts.staleHead);
   }
+  if (deleted) await firePostPersist(opts.onPersisted);
+  return deleted;
 }
 
 /**
@@ -150,57 +166,79 @@ async function docExistsForMode(bundle: Bundle, id: ConceptId, mode: MutateMode)
   }
 }
 
-async function translateMutationError(error: unknown, opts: MutateDocOptions): Promise<never> {
-  if (error instanceof BodyReplaceError) throw bodyReplaceCliError(error, opts.scopedRecovery);
-  if (error instanceof KindFieldMutationConflict) throw new CliError("STALE_HEAD", error.message, { help: opts.scopedRecovery?.updateHelp ?? opts.helpOnKindReject });
+/** The CLI wording a verb gives a failed mutation, and the run it words. */
+export type MutationWording = Pick<MutateDocOptions, "bundle" | "id" | "mode" | "registry" | "helpOnKindReject" | "scopedRecovery" | "errors">;
+
+/**
+ * The CLI error for a mutation Core refused or failed: body-replace guards, Kind conformance,
+ * absence and version conflicts in the verb's own words, anything else classified as a bundle
+ * error. A command's print step calls this on what its run step threw.
+ */
+export async function mutationCliError(error: unknown, opts: MutationWording): Promise<CliError> {
+  if (error instanceof BodyReplaceError) return bodyReplaceCliError(error, opts.scopedRecovery);
+  if (error instanceof KindFieldMutationConflict) return new CliError("STALE_HEAD", error.message, { help: opts.scopedRecovery?.updateHelp ?? opts.helpOnKindReject });
   if (error instanceof KindConformanceError) {
     const docExists = await docExistsForMode(opts.bundle, opts.id, opts.mode);
-    throw kindConformanceCliError(error, opts.registry, opts.helpOnKindReject, docExists, opts.scopedRecovery?.updateHelp);
+    return kindConformanceCliError(error, opts.registry, opts.helpOnKindReject, docExists, opts.scopedRecovery?.updateHelp);
   }
   if (error instanceof DocumentNotFoundError) {
-    throw opts.errors.notFound?.() ?? new CliError("NOT_FOUND", error.message);
+    return opts.errors.notFound?.() ?? new CliError("NOT_FOUND", error.message);
   }
   if (error instanceof VersionConflict) {
     if (opts.mode === "create-only") {
-      throw opts.errors.alreadyExists?.(error) ?? new CliError("ALREADY_EXISTS", `'${opts.id}' already exists`);
+      return opts.errors.alreadyExists?.(error) ?? new CliError("ALREADY_EXISTS", `'${opts.id}' already exists`);
     }
-    throw opts.errors.staleHead?.(error) ?? new CliError("STALE_HEAD", error.message);
+    return opts.errors.staleHead?.(error) ?? new CliError("STALE_HEAD", error.message);
   }
-  throw classifyBundleError(error);
+  return classifyBundleError(error);
 }
 
+/** What a run step hands Core's document mutation: everything but the CLI's wording and hooks. */
+export type MutationRun = Omit<MutateDocOptions, "helpOnKindReject" | "scopedRecovery" | "onPersisted" | "errors">;
+
+/**
+ * Core's document mutation with the result's Kind warnings projected for the bundle's edition. It
+ * prints nothing and words nothing: Core's errors, and whatever `buildCandidate` or `input` throws,
+ * reach the caller unchanged.
+ */
+export async function runMutation(opts: MutationRun): Promise<MutateResult> {
+  let okfVersion: DocumentMutationContext["okfVersion"] | undefined;
+  const result = await mutateDocument({
+    ...(opts.seedGenerationClock === undefined ? {} : { seedGenerationClock: opts.seedGenerationClock }),
+    bundle: opts.bundle,
+    id: opts.id,
+    mode: opts.mode,
+    registry: opts.registry,
+    strict: opts.strict,
+    buildCandidate: opts.buildCandidate,
+    input: opts.input,
+    assertCandidate: (existing, candidate, context) => {
+      okfVersion = context.okfVersion;
+
+    },
+    bodyReplace: opts.bodyReplace,
+    onAbsent: opts.onAbsent,
+    maxAttempts: opts.maxAttempts,
+    compareTimestamp: opts.compareTimestamp,
+    actor: opts.actor,
+    persistActor: opts.persistActor,
+    expectedVersion: opts.expectedVersion,
+  });
+
+  const kind = opts.registry.kinds.get(String(result.doc.frontmatter.type));
+  return kind && result.warnings.length > 0
+    ? { ...result, warnings: projectKindValidationWarnings(okfVersion, kind, result.warnings) }
+    : result;
+}
+
+/** {@link runMutation} worded for the CLI, firing the verb's post-persist hook after a change. */
 export async function mutateDoc(opts: MutateDocOptions): Promise<MutateResult> {
+  let result: MutateResult;
   try {
-    let okfVersion: DocumentMutationContext["okfVersion"] | undefined;
-    const result = await mutateDocument({
-      ...(opts.seedGenerationClock === undefined ? {} : { seedGenerationClock: opts.seedGenerationClock }),
-      bundle: opts.bundle,
-      id: opts.id,
-      mode: opts.mode,
-      registry: opts.registry,
-      strict: opts.strict,
-      buildCandidate: opts.buildCandidate,
-      input: opts.input,
-      assertCandidate: (existing, candidate, context) => {
-        okfVersion = context.okfVersion;
-
-      },
-      bodyReplace: opts.bodyReplace,
-      onAbsent: opts.onAbsent,
-      maxAttempts: opts.maxAttempts,
-      compareTimestamp: opts.compareTimestamp,
-      actor: opts.actor,
-      persistActor: opts.persistActor,
-      expectedVersion: opts.expectedVersion,
-    });
-
-    if (result.changed) await firePostPersist(opts.onPersisted);
-
-    const kind = opts.registry.kinds.get(String(result.doc.frontmatter.type));
-    return kind && result.warnings.length > 0
-      ? { ...result, warnings: projectKindValidationWarnings(okfVersion, kind, result.warnings) }
-      : result;
+    result = await runMutation(opts);
   } catch (error) {
-    return await translateMutationError(error, opts);
+    throw await mutationCliError(error, opts);
   }
+  if (result.changed) await firePostPersist(opts.onPersisted);
+  return result;
 }

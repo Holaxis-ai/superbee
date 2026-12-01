@@ -54,6 +54,7 @@ import {
   type Bundle,
   type EdgeFilter,
   type KindRegistry,
+  type ConceptId,
   type Link,
   type OkfDocument,
   type Version,
@@ -71,7 +72,7 @@ import { collectLinkDeclarations, qualifiedEdgeViolation } from "@superbee/core"
 import { resolveBundleBindings } from "../bundle-bindings.js";
 import { resolveActor } from "../actor.js";
 import { conceptIdFromCliArgument, resolveConceptIdCliArgument } from "../concept-id.js";
-import { mutateDoc } from "../mutate.js";
+import { mutationCliError, runMutation, type MutateResult } from "../mutate.js";
 import { commandQuoted, commandToken } from "../command-text.js";
 
 /** The common flags every `link` subcommand accepts — appended to each verb's focused help. */
@@ -406,6 +407,9 @@ export interface AddLinkResult {
  * subcommand, which composes this into its own receipt shape unchanged) so `new --link`
  * (`commands/new.ts` — one-step create+link) rides the EXACT SAME machinery instead of a second
  * hand-rolled link-writer (one link resolver, no parallel implementation).
+ *
+ * Resolve (the two ids, the text, Core's plan for the href, the registry) → run
+ * ({@link appendLink}) → word its failures and lint the written link.
  */
 export async function addLink(
   bundle: Bundle,
@@ -420,7 +424,7 @@ export async function addLink(
   // Core's link-add rules (one link resolver, no I/O): a reserved file (index.md/log.md) is never a
   // concept and cannot be a target; link text is written verbatim and refused when it holds
   // brackets, backslashes or line breaks; and a target whose emitted href would not read back as
-  // this exact edge is refused, since the idempotency check below could never see it.
+  // this exact edge is refused, since the idempotency check could never see it.
   let plan: { href: string; normalizedTo: string };
   try {
     plan = planLocalLinkAdd(from, to, text);
@@ -432,49 +436,28 @@ export async function addLink(
 
   await assertTargetNotAlias(bundle, normalizedTo);
 
-  // Link addition is an ordinary body patch through the shared document mutation service. That
-  // service owns CAS/retry, edition-aware clocks, actor persistence, no-op receipts, and Kind
-  // validation; this command owns only the markdown-link candidate and graph guidance.
   const registry = await loadKinds(bundle);
-  let sourceTypeAtWrite = "";
-  const mutation = await mutateDoc({
-    bundle,
-    id: from,
-    mode: "patch",
-    onAbsent: "fail",
-    registry,
-    strict: false,
-    helpOnKindReject: `${cliInvocation()} kinds`,
-    actor: opts.actor,
-    persistActor: true,
-    maxAttempts: LINK_ADD_MAX_ATTEMPTS,
-    buildCandidate: (source, context) => {
-      const existing = source!;
-      sourceTypeAtWrite = docType(existing);
-      // Link text is the relationship-type signal, so identity is target + exact text. Re-adding
-      // that edge is a no-op; different text to the same target is a distinct semantic edge.
-      const already = parseLinks(bundle, existing, context.okfVersion).some((l) => l.to === normalizedTo && l.text === text);
-      if (already) return { frontmatter: { ...existing.frontmatter }, body: existing.body };
-
-      const trimmed = existing.body.replace(/\s*$/, "");
-      const nextBody = `${trimmed}${trimmed ? "\n\n" : ""}[${text}](${href})\n`;
-      const nextFrontmatter = { ...existing.frontmatter };
-      // v0.1 retains link add's historical explicit clock refresh. v0.2's `generated.at` is
-      // advanced centrally by mutateDocument, and top-level timestamp/actor stay untouched.
-      if (context.okfVersion === "0.1" && !opts.keepTimestamp) {
-        nextFrontmatter.timestamp = new Date().toISOString();
-      }
-      return { frontmatter: nextFrontmatter, body: nextBody };
-    },
-    errors: {
-      notFound: () => new CliError("NOT_FOUND", `no source concept at id '${from}'`, {
-        help: `${cliInvocation()} list`,
-      }),
-      staleHead: (error) => new CliError("STALE_HEAD", error.message, {
-        help: `${cliInvocation()} link add ${commandToken(from)} ${commandToken(to)}`,
-      }),
-    },
-  });
+  // Run.
+  let appended: LinkAppended;
+  try {
+    appended = await appendLink(bundle, {
+      from, href, text, registry, target: { kind: "local", to: normalizedTo },
+      keepTimestamp: Boolean(opts.keepTimestamp), actor: opts.actor, now: () => new Date().toISOString(),
+    });
+  } catch (error) {
+    throw await mutationCliError(error, {
+      bundle, id: from, mode: "patch", registry, helpOnKindReject: `${cliInvocation()} kinds`,
+      errors: {
+        notFound: () => new CliError("NOT_FOUND", `no source concept at id '${from}'`, {
+          help: `${cliInvocation()} list`,
+        }),
+        staleHead: (error) => new CliError("STALE_HEAD", error.message, {
+          help: `${cliInvocation()} link add ${commandToken(from)} ${commandToken(to)}`,
+        }),
+      },
+    });
+  }
+  const { result: mutation, sourceType: sourceTypeAtWrite } = appended;
 
   if (!mutation.changed) {
     return { from: mutation.doc.id, normalizedTo, href, text, changed: false, version: mutation.version };
@@ -519,6 +502,72 @@ export async function addLink(
     };
 }
 
+/** What a link append needs: the resolved source, the planned href and text, and its target. */
+interface LinkAppendInput {
+  from: ConceptId;
+  href: string;
+  text: string;
+  /** What the link points at, for the idempotency check: a local id, or an alias and id. */
+  target: { kind: "local"; to: string } | { kind: "qualified"; alias: string; id: string };
+  registry: KindRegistry;
+  /** Keep the source's v0.1 timestamp instead of refreshing it from `now`. */
+  keepTimestamp: boolean;
+  actor?: string;
+  now: () => string;
+}
+
+interface LinkAppended {
+  result: MutateResult;
+  /** The source document's type on the winning attempt. */
+  sourceType: string;
+}
+
+/**
+ * Append `[text](href)` to the source's body through Core's mutation, idempotent on target plus
+ * exact text. Link addition is an ordinary body patch through the shared document mutation
+ * service: that service owns CAS/retry, edition-aware clocks, actor persistence, no-op receipts
+ * and Kind validation; this step owns only the markdown-link candidate. Words nothing: Core's
+ * errors reach the caller as thrown.
+ */
+async function appendLink(bundle: Bundle, input: LinkAppendInput): Promise<LinkAppended> {
+  const { text, href, target } = input;
+  let sourceType = "";
+  const result = await runMutation({
+    bundle,
+    id: input.from,
+    mode: "patch",
+    onAbsent: "fail",
+    registry: input.registry,
+    strict: false,
+    actor: input.actor,
+    persistActor: true,
+    maxAttempts: LINK_ADD_MAX_ATTEMPTS,
+    buildCandidate: (source, context) => {
+      const existing = source!;
+      sourceType = docType(existing);
+      // Link text is the relationship-type signal, so identity is target + exact text. Re-adding
+      // that edge is a no-op; different text to the same target is a distinct semantic edge.
+      const already = target.kind === "local"
+        ? parseLinks(bundle, existing, context.okfVersion).some((l) => l.to === target.to && l.text === text)
+        : parseQualifiedLinks(existing, context.okfVersion).some(
+          (l) => l.ref?.alias === target.alias && l.ref.id === target.id && l.text === text,
+        );
+      if (already) return { frontmatter: { ...existing.frontmatter }, body: existing.body };
+
+      const trimmed = existing.body.replace(/\s*$/, "");
+      const nextBody = `${trimmed}${trimmed ? "\n\n" : ""}[${text}](${href})\n`;
+      const nextFrontmatter = { ...existing.frontmatter };
+      // v0.1 retains link add's historical explicit clock refresh. v0.2's `generated.at` is
+      // advanced centrally by mutateDocument, and top-level timestamp/actor stay untouched.
+      if (context.okfVersion === "0.1" && !input.keepTimestamp) {
+        nextFrontmatter.timestamp = input.now();
+      }
+      return { frontmatter: nextFrontmatter, body: nextBody };
+    },
+  });
+  return { result, sourceType };
+}
+
 /** The bundle's `docs/dependencies` declaration, or an empty one when the doc is absent. */
 async function readDeclaredDependencies(bundle: Bundle) {
   try {
@@ -553,6 +602,9 @@ export interface AddQualifiedLinkResult {
  * `link add --bundle <alias>`: append `[text](okf://<alias>/<to>.md)` to `from`. Idempotent on
  * alias + id + exact text, like a local link. The other bundle is never read; the alias is checked
  * against this bundle's own `docs/dependencies` (warn-only, after the write).
+ *
+ * Resolve (Core's plan for the target, the source id, the text, the registry) → run
+ * ({@link appendLink}) → word its failures and lint the written link.
  */
 export async function addQualifiedLink(
   bundle: Bundle,
@@ -579,42 +631,27 @@ export async function addQualifiedLink(
   const finalAlias = alias;
 
   const registry = await loadKinds(bundle);
-  let sourceTypeAtWrite = "";
-  const mutation = await mutateDoc({
-    bundle,
-    id: from,
-    mode: "patch",
-    onAbsent: "fail",
-    registry,
-    strict: false,
-    helpOnKindReject: `${cliInvocation()} kinds`,
-    actor: opts.actor,
-    persistActor: true,
-    maxAttempts: LINK_ADD_MAX_ATTEMPTS,
-    buildCandidate: (source, context) => {
-      const existing = source!;
-      sourceTypeAtWrite = docType(existing);
-      const already = parseQualifiedLinks(existing, context.okfVersion).some(
-        (l) => l.ref?.alias === finalAlias && l.ref.id === id && l.text === text,
-      );
-      if (already) return { frontmatter: { ...existing.frontmatter }, body: existing.body };
-      const trimmed = existing.body.replace(/\s*$/, "");
-      const nextBody = `${trimmed}${trimmed ? "\n\n" : ""}[${text}](${href})\n`;
-      const nextFrontmatter = { ...existing.frontmatter };
-      if (context.okfVersion === "0.1" && !opts.keepTimestamp) {
-        nextFrontmatter.timestamp = new Date().toISOString();
-      }
-      return { frontmatter: nextFrontmatter, body: nextBody };
-    },
-    errors: {
-      notFound: () => new CliError("NOT_FOUND", `no source concept at id '${from}'`, {
-        help: `${cliInvocation()} list`,
-      }),
-      staleHead: (error) => new CliError("STALE_HEAD", error.message, {
-        help: `${cliInvocation()} link add ${commandToken(from)} ${commandToken(id)} --bundle ${commandToken(finalAlias)}`,
-      }),
-    },
-  });
+  // Run.
+  let appended: LinkAppended;
+  try {
+    appended = await appendLink(bundle, {
+      from, href, text, registry, target: { kind: "qualified", alias: finalAlias, id },
+      keepTimestamp: Boolean(opts.keepTimestamp), actor: opts.actor, now: () => new Date().toISOString(),
+    });
+  } catch (error) {
+    throw await mutationCliError(error, {
+      bundle, id: from, mode: "patch", registry, helpOnKindReject: `${cliInvocation()} kinds`,
+      errors: {
+        notFound: () => new CliError("NOT_FOUND", `no source concept at id '${from}'`, {
+          help: `${cliInvocation()} list`,
+        }),
+        staleHead: (error) => new CliError("STALE_HEAD", error.message, {
+          help: `${cliInvocation()} link add ${commandToken(from)} ${commandToken(id)} --bundle ${commandToken(finalAlias)}`,
+        }),
+      },
+    });
+  }
+  const { result: mutation, sourceType: sourceTypeAtWrite } = appended;
 
   const base = { from: mutation.doc.id, to: id, alias: finalAlias, href, text, version: mutation.version };
   if (!mutation.changed) return { ...base, changed: false };
@@ -1041,15 +1078,16 @@ async function linkList(argv: string[], stdout: (s: string) => void): Promise<vo
   if (fromSelectors.length > 0) scopeFilter.from = fromSelectors;
   if (toSelectors.length > 0) scopeFilter.to = toSelectors;
 
-  const skipped: SkippedDoc[] = [];
+  // Run.
   let scopedEdges: Link[];
+  let skipped: SkippedDoc[];
   try {
-    // A malformed `okf:` href without `//` also parses as a local relative edge; it is a
-    // cross-bundle link (invalid_ref in status), never a local one.
-    scopedEdges = (await queryEdges(bundle, scopeFilter, { onSkip: row => skipped.push(row) })).filter((e) => !isQualifiedHref(e.href));
+    ({ edges: scopedEdges, skipped } = await localEdges(bundle, scopeFilter));
   } catch (err) {
     throw classifyBundleError(err);
   }
+
+  // Print.
 
   const edges = textFilter !== undefined ? scopedEdges.filter((e) => e.text === textFilter) : scopedEdges;
   const rows = edges.map((e) => ({ from: e.from, to: e.to, text: e.text }));
@@ -1074,4 +1112,15 @@ async function linkList(argv: string[], stdout: (s: string) => void): Promise<vo
   }
   if (help.length > 0) out.help = help;
   stdout(render(out, resolveMode(values)));
+}
+
+/**
+ * The bundle's local edges matching `filter`, and the documents skipped as unreadable. A malformed
+ * `okf:` href without `//` also parses as a local relative edge; it is a cross-bundle link
+ * (invalid_ref in status), never a local one. Core's errors reach the caller as thrown.
+ */
+async function localEdges(bundle: Bundle, filter: EdgeFilter): Promise<{ edges: Link[]; skipped: SkippedDoc[] }> {
+  const skipped: SkippedDoc[] = [];
+  const edges = (await queryEdges(bundle, filter, { onSkip: row => skipped.push(row) })).filter((e) => !isQualifiedHref(e.href));
+  return { edges, skipped };
 }
