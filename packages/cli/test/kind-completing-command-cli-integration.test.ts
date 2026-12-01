@@ -161,7 +161,7 @@ test("built CLI: a `doc write --strict` kind refusal OVERWRITING an EXISTING doc
   const dir = await tempDir("aslite-kind-complete-bundle-");
   const { env } = await makeBinOnPath();
   try {
-    run(["init", "--recipe", "none", "--json"], { cwd: dir, env });
+    run(["init", "--okf-version", "0.2", "--recipe", "none", "--json"], { cwd: dir, env });
     const recipeResult = run(["recipe", "add", "work-tracking", "--json"], { cwd: dir, env });
     assert.equal(recipeResult.status, 0, `recipe add failed: ${recipeResult.stdout}${recipeResult.stderr}`);
 

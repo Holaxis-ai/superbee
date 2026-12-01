@@ -99,8 +99,8 @@ Options:
   --tag <t>            A tag (repeatable)
   --timestamp <iso>    Explicit legacy last-change time. OKF v0.2 requires a real ISO-8601 date
                        and time with an explicit UTC offset (Z or numeric). v0.1 stays compatible.
-  --stale-after <iso>  Expiration in OKF 0.2 or 0.3, e.g. 2026-09-07T12:00:00Z.
-                       OKF 0.3 also accepts a date alone. Preserves the supplied spelling.
+  --stale-after <iso>  Expiration in OKF 0.2 or 0.3. Use a date and time with a zone,
+                       e.g. 2026-09-07T12:00:00Z. OKF 0.3 also accepts a date alone.
   --body <s>           Markdown body inline
   --body-file <path>   Read the markdown body from a file (else: piped stdin)
   --blank-body         Required to deliberately overwrite an EXISTING doc's non-empty body with an
@@ -130,7 +130,7 @@ Options:
                        the kind sets undeclared_fields: error
   --actor <name>       Attribute this write using the bundle's compatible advisory field, used by
                        per-doc sync receipts and version history for a persisting backend.
-                       OKF v0.2 bundles accept only an OKF actor: human:<id> for a person,
+                       OKF v0.2 and v0.3 bundles accept only an OKF actor: human:<id> for a person,
                        process:<id> for a job or role-specific agent session, or <producer>/<version>
                        for an agent or tool (e.g. openai/codex). Anything else is refused with the
                        corrected spelling.
@@ -149,8 +149,9 @@ Examples:
 const UPDATE_FIELD_OPTIONS = `  --title <t>            Replace the title
   --description <d>      Replace the description
   --type <t>             Replace the type
-  --stale-after <iso>    Set the expiration instant (OKF v0.2 only); requires a valid date, time,
-                         and zone, e.g. 2026-09-07T12:00:00Z. Omit to preserve the existing value.
+  --stale-after <iso>    Set expiration in OKF 0.2 or 0.3. Use a date and time with a zone,
+                         e.g. 2026-09-07T12:00:00Z. OKF 0.3 also accepts a date alone.
+                         Omit to preserve the existing value.
   --body <s>             Replace the body inline`;
 
 const UPDATE_VALIDATION_OPTIONS = `  --keep-timestamp       Preserve an existing legacy compatibility timestamp. Current bundles use
@@ -437,15 +438,15 @@ export const DOC_DELETE_USAGE = `superbee doc delete — hard-delete a concept d
 Usage:
   superbee doc delete <id> [--expected-version <v>] [options]
 
-Hard-delete (no tombstone) and idempotent: deleting an ABSENT id is SUCCESS (deleted:false, exit 0),
-never an error. Reserved ids (index.md/log.md) are rejected (USAGE, exit 2). Non-cascading: it does
+Hard-delete (no tombstone). OKF 0.3 requires a version observed by a prior read or write.
+In older editions without a version premise, deleting an absent id succeeds (deleted:false). Reserved ids (index.md/log.md) are rejected (USAGE, exit 2). Non-cascading: it does
 NOT touch other docs' links to/from the id (backlinks are derived — a dangling reference simply
 stops resolving on the next graph walk) and does NOT append a log.md entry.
 
 Options:
   --expected-version <v>  Compare-and-swap token from a prior read/write receipt (a stale token is a
-                          CONFLICT, exit 5; omit for an unconditional delete)
-  --actor <name>          Advisory board attribution (flag > actor environment). v0.2 requires an
+                          conflict; may be omitted in OKF 0.1 or 0.2)
+  --actor <name>          Advisory board attribution (flag > actor environment). v0.2 and v0.3 require an
                           OKF actor; invalid configured attribution refuses before deletion.
 ${COMMON_OPTIONS}
 

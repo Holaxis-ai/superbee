@@ -34,7 +34,7 @@ interface Fixture {
   cleanup: () => Promise<void>;
 }
 
-async function fixture(okfVersion: "0.1" | "0.2" = "0.1"): Promise<Fixture> {
+async function fixture(okfVersion: "0.1" | "0.2" | "0.3" = "0.1"): Promise<Fixture> {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "superbee-decl-")));
   const bundle = await initBundle(path.join(root, "town", ".superbee"), { okfVersion });
   return { root, bundle, cleanup: () => rm(root, { recursive: true, force: true }) };
@@ -297,6 +297,21 @@ test("deps add refuses what the bundle's own state forbids (CONFLICT): self, dup
     await rejectsWith(() => depsAdd(foreign, "beers", "--bundle-id", "hm-beer"), "CONFLICT", "DEP_SHAPE");
   } finally {
     await foreign.cleanup();
+  }
+});
+
+test("OKF 0.3 dependency declarations create and edit with guarded writes", async () => {
+  const fx = await fixture("0.3");
+  try {
+    const first = await depsAdd(fx, "beers", "--bundle-id", "hm-beer");
+    assert.equal(first.created, true);
+    const second = await depsAdd(fx, "parks", "--bundle-id", "hm-parks");
+    assert.equal(second.created, false);
+    await rejectsWith(() => depsRemove(fx, "beers", "--expected-version", String(first.version)), "STALE_HEAD");
+    assert.equal((await depsRemove(fx, "beers")).removed, true);
+    assert.deepEqual([...parseDependencies(await depsDoc(fx)).dependencies.keys()], ["parks"]);
+  } finally {
+    await fx.cleanup();
   }
 });
 

@@ -143,6 +143,8 @@ export async function buildPublicationBundle(outfile, surface = "full", options)
     alias: {
       "@superbee/core/site-manifest": r("../core/src/site-manifest.ts"),
       "@superbee/core/document-field-actions": r("../core/src/document-field-actions.ts"),
+      "@superbee/core/engine": r("../core/src/engine.ts"),
+      "@superbee/core/okf-authoring": r("../core/src/okf-authoring.ts"),
       "@superbee/core/document-mutation": r("../core/src/document-mutation.ts"),
       "@superbee/core/kinds": r("../core/src/kinds.ts"),
       "@superbee/core/page": r("../core/src/page.ts"),

@@ -105,7 +105,7 @@ export async function boundaryFixture(): Promise<BoundaryFixture> {
   const ordinaryHtml = path.join(project, "ordinary.html");
   writeFileSync(ordinaryHtml, "<!doctype html><title>Probe</title><p>ordinary project content</p>\n");
 
-  const initialized = runCli(["init", "--create-only", "--dir", ".superbee", "--json"], { cwd: project, home });
+  const initialized = runCli(["init", "--create-only", "--okf-version", "0.2", "--dir", ".superbee", "--json"], { cwd: project, home });
   assert.equal(initialized.status, 0, initialized.stderr || initialized.stdout);
   for (const id of ["notes/a", "notes/b"]) {
     const wrote = runCli(

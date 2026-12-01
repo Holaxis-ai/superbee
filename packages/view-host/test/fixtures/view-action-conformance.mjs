@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 
 /** Identical vectors run against each host's parser, preparation policy, and installed core. */
 export async function runViewActionConformance(vector, edition, fixture, api) {
-  const { MemoryBackend, writeDoc, loadKinds, parseActionBridgeMessage, prepareViewDocumentAction } = api;
+  const { MemoryBackend, loadKinds, parseActionBridgeMessage, prepareViewDocumentAction } = api;
   const backend = new MemoryBackend();
   const bundle = { root: "mem://view-action-conformance", backend };
-  await backend.writeReserved("", "index.md", `---\nokf_version: '${edition === "0.3" ? "0.2" : edition}'\n---\n`);
+  await backend.writeReserved("", "index.md", `---\nokf_version: '${edition}'\n---\n`);
   const kind = structuredClone(fixture.kind);
   kind.frontmatter.fields.optional = kind.frontmatter.fields.optional.map(field => field === "progress_status" ? (edition === "0.1" ? "status" : "superbee_progress_status") : field);
-  if (!vector.omitKind) await writeDoc(bundle, kind);
+  if (!vector.omitKind) await backend.write(kind.id, kind);
   const document = structuredClone(fixture.document);
   Object.assign(document.frontmatter, vector.existingFields ?? {});
   const action = structuredClone(vector.action);
@@ -33,7 +33,7 @@ export async function runViewActionConformance(vector, edition, fixture, api) {
   assert.equal(prepared.changed, true);
   assert.equal(prepared.action.docId, document.id);
   for (const [field, value] of Object.entries(vector.expectedFields ?? {})) {
-    const stored = field === "progress_status" ? (edition === "0.2" ? "superbee_progress_status" : "status") : field;
+    const stored = field === "progress_status" ? (edition === "0.1" ? "status" : "superbee_progress_status") : field;
     assert.equal(prepared.candidate.frontmatter[stored], value);
   }
   const body = action.kind === "document.set-body" ? action.value : action.kind === "document.update" ? action.value.body : document.body;

@@ -14,6 +14,7 @@ export const workspaceAliases = {
       "@superbee/core/bundle-ops": r("../core/src/bundle-ops.ts"),
       "@superbee/core/filesystem": r("../core/src/filesystem.ts"),
       "@superbee/core/engine": r("../core/src/engine.ts"),
+      "@superbee/core/okf-authoring": r("../core/src/okf-authoring.ts"),
       "@superbee/core/document-codec": r("../core/src/document-codec.ts"),
       "@superbee/core/builtin-recipes": r("../core/src/builtin-recipes.ts"),
       "@superbee/core/kind-authoring": r("../core/src/kind-authoring.ts"),

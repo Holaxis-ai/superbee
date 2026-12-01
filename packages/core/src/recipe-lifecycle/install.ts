@@ -341,8 +341,9 @@ export async function installRecipe(
   const now = options.now ?? new Date().toISOString();
   const okfVersion = resolveOkfAuthoringVersion(await readBundleOkfVersion(bundle) ?? "0.1");
   // Validate before any artifact write, including recipes whose first artifact is a blob.
-  if (okfVersion !== "0.1" && options.actor !== undefined && !isOkfActor(options.actor, okfVersion)) {
-    throw new OkfActorError(options.actor, `OKF v${okfVersion} mutation actor '${options.actor}' must be ${authoredOkfActorForms(okfVersion)}`);
+  const actor = options.actor ?? "process:superbee";
+  if (okfVersion !== "0.1" && !isOkfActor(actor, okfVersion)) {
+    throw new OkfActorError(actor, `OKF v${okfVersion} mutation actor '${actor}' must be ${authoredOkfActorForms(okfVersion)}`);
   }
   const prepared = prepareRecipeInstall(recipe, { okfVersion, now });
   recipe = { ...recipe, docs: prepared.docs, connectors: prepared.connectors, pages: prepared.pages, references: prepared.references };
