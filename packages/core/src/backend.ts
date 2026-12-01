@@ -29,7 +29,7 @@ import { assertInventoryGuardBound, bindInventoryGuard, captureInventoryGuardReq
 
 import { parseMarkdown, stringifyDoc } from "./frontmatter.js";
 import { isOkfRecord } from "./okf-authored-values.js";
-import { readBundleOkfVersion, relationshipSource } from "./engine.js";
+import { deriveRelationshipSource, readBundleOkfVersion } from "./engine.js";
 import { resolveContentType } from "./content-type.js";
 import {
   assertSafeBlobKey,
@@ -49,7 +49,7 @@ import {
 import type { WalkPathClass } from "./paths.js";
 import { assertStorableReservedWrite } from "./reserved-write.js";
 import { readManyExisting, type QueryOptions, type SkippedDoc } from "./document-scan.js";
-import { RELATIONSHIP_PARSER_VERSION, resolveRelationshipSources, type RelationshipSource } from "./relationships.js";
+import { relationshipProjectionForEdition, resolveRelationshipSources, type RelationshipProjection, type RelationshipSource } from "./relationships.js";
 import { ConcurrentReplacementError, InvalidInputError } from "./errors.js";
 import {
   mutateExact,
@@ -86,12 +86,12 @@ import type { FilesystemBackendOptions, FilesystemHostPolicy } from "./filesyste
 
 type CachedRelationshipSource = RelationshipSource & { stamp: string | null };
 
-function relationshipCacheFormat(edition: string | undefined): number {
+function relationshipCacheFormat(projection: RelationshipProjection): number {
   // Old readers must rebuild instead of reusing facts derived under the 0.3 rules.
-  return edition === "0.3" ? 3 : 1;
+  return projection.conceptsOnly ? 3 : 1;
 }
 
-function cachedRelationshipSource(value: unknown, edition: string | undefined): CachedRelationshipSource | undefined {
+function cachedRelationshipSource(value: unknown, projection: RelationshipProjection): CachedRelationshipSource | undefined {
   if (!isOkfRecord(value)) return;
   const { id, title, stamp, links, concept } = value;
   if (typeof id !== "string" || (typeof title !== "string" && title !== null) ||
@@ -104,11 +104,11 @@ function cachedRelationshipSource(value: unknown, edition: string | undefined): 
         typeof text !== "string" || typeof href !== "string") return;
     occurrences.push({ from, to, text, href });
   }
-  if (edition === "0.3" && typeof concept !== "boolean") return;
+  if (projection.conceptsOnly && typeof concept !== "boolean") return;
   return { id, title, stamp, links: occurrences, ...(typeof concept === "boolean" ? { concept } : {}) };
 }
 
-function cachedRelationshipSources(raw: string | undefined, edition: string | undefined): Map<string, CachedRelationshipSource> | undefined {
+function cachedRelationshipSources(raw: string | undefined, projection: RelationshipProjection): Map<string, CachedRelationshipSource> | undefined {
   if (raw === undefined) return;
   let cache: unknown;
   try {
@@ -116,11 +116,14 @@ function cachedRelationshipSources(raw: string | undefined, edition: string | un
   } catch {
     return;
   }
-  if (!isOkfRecord(cache) || cache.format !== relationshipCacheFormat(edition) || cache.parser !== RELATIONSHIP_PARSER_VERSION ||
-      cache.edition !== (edition ?? null) || !Array.isArray(cache.sources)) return;
+  if (!isOkfRecord(cache) || cache.format !== relationshipCacheFormat(projection) || !Array.isArray(cache.sources)) return;
+  // Older local caches qualified their parser with the root edition separately.
+  const parser = cache.format === 3 && cache.parser === "links/v3" && cache.edition === "0.3"
+    ? "links/v3/okf-0.3" : cache.parser;
+  if (parser !== projection.parserVersion) return;
   const records = new Map<string, CachedRelationshipSource>();
   for (const value of cache.sources) {
-    const record = cachedRelationshipSource(value, edition);
+    const record = cachedRelationshipSource(value, projection);
     if (record === undefined) return;
     records.set(record.id, record);
   }
@@ -356,13 +359,14 @@ export class FilesystemBackend implements StorageBackend {
     const ids = await this.list();
     if (ids.length === 0) return [];
     const edition = await this.#readEdition();
+    const projection = relationshipProjectionForEdition(edition);
+    if (!projection) return undefined;
     const key = await filesystemRootMutationKey(this.#root);
     const cache = this.#port.relationshipCache?.(this.#root, key);
     if (!cache) return undefined;
-    const cached = cachedRelationshipSources(await cache.read(), edition) ?? new Map();
-    const deriveSource = (doc: OkfDocument) => relationshipSource(doc, edition);
+    const cached = cachedRelationshipSources(await cache.read(), projection) ?? new Map();
     const read = (id: ConceptId, pass?: ObservationPass) =>
-      this.#observeRelationshipSource(id, edition, deriveSource, cached.get(id), pass);
+      this.#observeRelationshipSource(id, edition, projection, cached.get(id), pass);
     const backend = { read, readMany: (batch: ConceptId[]) => this.#readBatch(batch, read) };
 
     // The exact path observation pass is sequential. A bounded cohort of independent passes
@@ -384,8 +388,8 @@ export class FilesystemBackend implements StorageBackend {
     for (const { skipped } of batches) for (const row of skipped) options.onSkip?.(row);
     if (records.length !== cached.size || records.some(record => cached.get(record.id) !== record)) {
       await cache.write(JSON.stringify({
-        format: relationshipCacheFormat(edition),
-        parser: RELATIONSHIP_PARSER_VERSION,
+        format: relationshipCacheFormat(projection),
+        parser: projection.parserVersion,
         edition: edition ?? null,
         sources: records.filter(record => record.stamp !== null),
       }));
@@ -396,7 +400,7 @@ export class FilesystemBackend implements StorageBackend {
   async #observeRelationshipSource(
     id: ConceptId,
     edition: string | undefined,
-    deriveSource: (doc: OkfDocument) => RelationshipSource,
+    projection: RelationshipProjection,
     cached: CachedRelationshipSource | undefined,
     pass?: ObservationPass,
   ): Promise<CachedRelationshipSource> {
@@ -414,7 +418,7 @@ export class FilesystemBackend implements StorageBackend {
     if (observed.state === "absent") throw notFound(this.#root, rel);
     if (observed.value.cached) return observed.value.cached;
     const { frontmatter, body } = parseMarkdown(observed.value.bytes.toString("utf8"), rel, { okfVersion: edition });
-    return { ...deriveSource({ id, frontmatter, body }), stamp: observed.value.stamp };
+    return { ...deriveRelationshipSource({ id, frontmatter, body }, projection), stamp: observed.value.stamp };
   }
 
   async write(id: ConceptId, doc: OkfDocument, options: WriteOptions = {}): Promise<Version> {

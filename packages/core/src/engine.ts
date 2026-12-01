@@ -17,7 +17,7 @@ import { readCommonMarkLinks } from "./markdown-syntax.js";
 import { assertOkfMutationVersion } from "./okf-authoring.js";
 import { assertSafeConceptId, isReservedFile, pathFromConceptId } from "./paths.js";
 import { okfVersionOfRootIndex } from "./portable-frontmatter.js";
-import { MAX_RELATIONSHIP_PAGE_ROWS, pageRelationshipSources, resolveRelationshipSources, type IndexedRelationshipPage, type RelationshipPosition, type RelationshipSource } from "./relationships.js";
+import { MAX_RELATIONSHIP_PAGE_ROWS, pageRelationshipSources, relationshipProjectionForEdition, resolveRelationshipSources, type IndexedRelationshipPage, type RelationshipPosition, type RelationshipProjection, type RelationshipSource } from "./relationships.js";
 import { matchesFilter } from "./query-filter.js";
 import type {
   BlobKey,
@@ -187,10 +187,14 @@ export async function queryHeads(
 }
 
 export function parseLinks(doc: OkfDocument, okfVersion?: string): Link[] {
-  if (okfVersion !== "0.3") return parseLinksFromDoc(doc);
+  return parseRelationshipBodyLinks(doc, relationshipProjectionForEdition(okfVersion));
+}
+
+function parseRelationshipBodyLinks(doc: OkfDocument, projection: RelationshipProjection | null): Link[] {
+  if (!projection?.conceptsOnly) return parseLinksFromDoc(doc);
   const bodyLinks = readCommonMarkLinks(doc.body);
   if (bodyLinks === null) throw new InvalidInputError(`Cannot derive links for '${doc.id}': Markdown exceeds parser limits.`);
-  return resolveDocumentLinks(doc.id, bodyLinks, okfVersion);
+  return resolveDocumentLinks(doc.id, bodyLinks, "0.3");
 }
 
 function normalizeEdgeSelector(raw: string): string {
@@ -271,11 +275,16 @@ function relationshipTitle(doc: OkfDocument): string | null {
 
 /** Derive unfiltered relationships from a document using its admitted root edition. */
 export function relationshipSource(doc: OkfDocument, okfVersion?: string): RelationshipSource {
+  return deriveRelationshipSource(doc, relationshipProjectionForEdition(okfVersion));
+}
+
+/** Derive occurrences using the same semantics identified by the persisted projection key. */
+export function deriveRelationshipSource(doc: OkfDocument, projection: RelationshipProjection | null): RelationshipSource {
   const source = { id: doc.id, title: relationshipTitle(doc) };
-  if (okfVersion !== "0.3") return { ...source, links: parseLinks(doc, okfVersion) };
+  if (!projection?.conceptsOnly) return { ...source, links: parseRelationshipBodyLinks(doc, projection) };
   const type = doc.frontmatter.type;
   if (typeof type !== "string" || type.trim() === "") return { ...source, concept: false, links: [] };
-  return { ...source, concept: true, links: [...parseLinks(doc, okfVersion), ...parsePathFieldLinks(doc)] };
+  return { ...source, concept: true, links: [...parseRelationshipBodyLinks(doc, projection), ...parsePathFieldLinks(doc)] };
 }
 
 export async function backlinks(backend: StorageBackend, target: ConceptId, options: QueryOptions = {}): Promise<Link[]> {
