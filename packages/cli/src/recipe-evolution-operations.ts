@@ -6,7 +6,6 @@
 // a hosted checkout refuses some recipes before the bundle is read), then offers the operation that
 // one recipe. A refusal keeps Core's failure as its cause, so every CLI code, message and detail
 // stays the one `classifyBundleError` has always given.
-import { randomUUID } from "node:crypto";
 import type { RecipeEvolutionApplyResult, RecipeEvolutionPlan } from "@superbee/core/recipe-lifecycle";
 import type { LoadedRecipe } from "@superbee/core/recipes";
 import type { StorageBackend } from "@superbee/core/storage";
@@ -18,20 +17,15 @@ import {
   runParsed,
   seal,
   type Operation,
-  type OperationContext,
   type RecipeEvolutionPorts,
   type RefusalAnswer,
 } from "@superbee/operations";
 import type { z } from "zod";
 import { CliError, classifyBundleError } from "./errors.js";
+import { cliOperationContext } from "./local-operations.js";
 
 type PlanData = z.output<typeof recipesPreviewEvolution.data>;
 type ApplyData = z.output<typeof recipesApplyEvolution.data>;
-
-/** A local command has no deadline and no other caller to cancel it. */
-function localContext(): OperationContext {
-  return { requestId: randomUUID(), now: new Date(), deadline: new Date(8.64e15), signal: new AbortController().signal };
-}
 
 /** Only an answer the command cannot present reaches here: one that fails its schema, or one past
  * the canonical JSON's 10,000-value bound. The local door has no byte bound of its own. */
@@ -50,7 +44,7 @@ async function run<I extends z.ZodObject, D extends z.ZodObject, P extends objec
   usage: string,
   help: string,
 ): Promise<z.output<D>> {
-  const context = localContext();
+  const context = cliOperationContext();
   const parsed = parseInput(operation, input, context);
   if (!parsed.ok) throw refusedError(parsed.answer, usage, help);
   let data: z.output<D>;

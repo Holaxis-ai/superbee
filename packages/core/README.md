@@ -664,6 +664,38 @@ A document over 65,536 body terms is left out and counted: the result's `corpus`
 contributes to any index, and `textVersion()` names the algorithm, `SEARCH_TEXT_REVISION` and the
 runtime's normalizer fingerprint, so a stored index can tell when its rows need re-deriving.
 
+### Local index kept on disk (Node only)
+
+`@superbee/core/search-index` is a second `SearchSource` for a filesystem bundle, with no corpus-size
+limit. `openLocalSearchIndex({ backend, root, indexPath })` keeps the index in one SQLite file
+through Node's built-in `node:sqlite` (FTS5), at a path outside the bundle folder that the host
+chooses; nothing is written inside the bundle. Each `evidence()` call first compares every file's
+content stamp with the one recorded and reads again only the files that changed (or whose stamp
+cannot vouch for them), so outside edits are seen without a watcher. On the same corpus it answers
+byte for byte as `searchSourceFromBackend`, cursors included.
+
+```ts
+import { openLocalSearchIndex, LocalSearchIndexUnavailableError } from "@superbee/core/search-index";
+
+const source = await openLocalSearchIndex({ backend, root: bundleRoot, indexPath });
+try {
+  const result = await searchDocuments(source, request, { scope: bundleId });
+} finally {
+  source.close();
+}
+```
+
+`localSearchIndexFileKey()` names what an index file was built by (its schema and `textVersion()`,
+which includes the runtime's normalizer fingerprint): put it in the file name, so two tool or Node
+versions sharing a state folder keep separate files instead of rebuilding each other's. Core owns
+that identity; the host owns the location. The file is derived state and may be deleted at any time; a corrupt, foreign, older-schema or
+other-`textVersion()` file is rebuilt. Several processes may search one index at once. When this
+Node has no `node:sqlite` or FTS5, or the index cannot be written, opening throws
+`LocalSearchIndexUnavailableError` with a `reason`; so does a search when the index cannot be
+written (another process held it past the busy timeout, a full or read-only disk). Fall back to
+`searchSourceFromBackend`. The
+loader drops only `node:sqlite`'s own ExperimentalWarning.
+
 ## Hosted document backend
 
 `createHostedDocumentBackend` from `@superbee/core/hosted-transport` composes the existing

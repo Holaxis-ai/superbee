@@ -138,6 +138,7 @@ export interface WriteCall {
   via: string | null;
   /** The `X-Superbee-Accept-Deletes` header, when sent. */
   acceptDeletes: string | null;
+  expectedOkfVersion: string | null;
   body: Record<string, unknown>;
 }
 
@@ -831,7 +832,8 @@ export class FakeHost {
     const recreate = headers.get("x-superbee-recreate");
     const via = headers.get("x-superbee-via");
     const acceptDeletes = headers.get("x-superbee-accept-deletes");
-    const call: WriteCall = { route, requestId, binding, recreate, via, acceptDeletes, body };
+    const expectedOkfVersion = headers.get("x-superbee-expected-okf-version");
+    const call: WriteCall = { route, requestId, binding, recreate, via, acceptDeletes, expectedOkfVersion, body };
     this.writes.push(call);
     if (!requestId || !WRITE_REQUEST.test(requestId) || !binding || !BINDING.test(binding) || !onlyKeys(body, WRITE_BODY_KEYS[route === "outcome" ? outcomeOf(body) : route])) {
       return Response.json({ error: { code: "invalid_input" } }, { status: 400 });

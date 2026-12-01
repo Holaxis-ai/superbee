@@ -401,6 +401,8 @@ export function createWholeDocumentTransport(options: WholeDocumentTransportOpti
       binding,
       ...(request.kind === "create" && request.recreates !== undefined ? { recreate: request.recreates } : {}),
       ...(via !== undefined ? { via } : {}),
+      // Admission only. A lookup must still find a receipt from a client that omitted it.
+      ...(write && request.kind !== "create" && options.okfVersion === "0.3" ? { expectedOkfVersion: "0.3" as const } : {}),
       // Admission only, never identity: a delete write carries it, its lookup never needs it.
       ...(write && request.kind === "delete" && options.acceptDeletes !== undefined ? { acceptDeletes: options.acceptDeletes } : {}),
     };

@@ -233,6 +233,23 @@ test("--yes creates the bundle and converts the folder in place, rewriting nothi
   assert.equal(again.details?.reason, "already_hosted");
 });
 
+test("publish sends an explicit OKF 0.3 bundle to the host for admission", async () => {
+  const h = await harness();
+  const folder = path.join(h.cwd, "notes-bundle");
+  await writeBundle(folder);
+  const root = '---\nokf_version: "0.3"\n---\n# Team notes\n';
+  await writeFile(path.join(folder, "index.md"), root);
+  const fake = new FakeCreateHost();
+  const args = ["--to", "hosted", "--dir", folder, "--host", HOST];
+  const preview = await run(h, args, fake);
+  assert.equal(preview.ready, true);
+  assert.equal(fake.requests.length, 0);
+  const receipt = await run(h, [...args, "--yes"], fake);
+  assert.equal(receipt.published, "created");
+  const { reserved } = fake.creates[0]!.body as { reserved: { dir: string; name: string; content: string }[] };
+  assert.equal(reserved.find((file) => file.dir === "" && file.name === "index.md")?.content, root);
+});
+
 test("publish carries each document's provenance as authored, attribution and verification included, and counts each field", async () => {
   const h = await harness();
   const folder = path.join(h.cwd, "notes-bundle");
@@ -578,7 +595,7 @@ test("a document that does not satisfy its Kind, or a Kind convention with a pro
     ["tasks/numeric.md", "tasks/unowned.md"],
   );
   // An edition no hosted write can use blocks on the root index.
-  await writeFile(path.join(folder, "index.md"), '---\nokf_version: "0.3"\n---\n# Team notes\n');
+  await writeFile(path.join(folder, "index.md"), '---\nokf_version: "9.9"\n---\n# Team notes\n');
   const edition = await run(h, ["--to", "hosted", "--dir", folder, "--host", HOST], fake);
   assert.deepEqual(
     (edition.blockers as { rows: { path: string; reason: string }[] }).rows.filter((row) => row.path === "index.md").map((row) => row.reason),

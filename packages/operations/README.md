@@ -63,6 +63,10 @@ as an `ok: false` answer.
 `@superbee/operations/contracts` exports the contracts and schemas without engine code, for
 clients that only validate or advertise operations.
 
+`@superbee/operations/local` builds every port above from Core over one store (`localPorts(store)`)
+for a door over a local folder of Markdown, and lists the operations they answer
+(`localOperations`). It is Node only and reads the documents it needs on each call.
+
 ## More
 
 The layers, boundary rules and run steps are described in

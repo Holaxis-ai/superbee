@@ -26,7 +26,8 @@ import path from "node:path";
 import { commitLocal, deleteLocal, UNSETTLED_STATES, type LocalBundle } from "@superbee/browser-local";
 import { DOCUMENT_DELETE_KIND, equalJournalValue } from "@superbee/core/journaled-backend";
 import type { MalformedDocumentCode } from "@superbee/core";
-import { assertSafeConceptId, BodyReplaceError, conceptIdFromPath, foldPath, guardDroppedLinks, CONVENTION_TYPE, InvalidInputError, isConventionId, isReservedFile, MalformedDocumentError, parseLinksFromDoc, parseMarkdown, VersionConflict, type Frontmatter, type JournaledBackend, type OkfDocument } from "@superbee/core";
+import { assertSafeConceptId, BodyReplaceError, conceptIdFromPath, foldPath, guardDroppedLinks, CONVENTION_TYPE, InvalidInputError, isConventionId, isReservedFile, MalformedDocumentError, parseMarkdown, VersionConflict, type Frontmatter, type JournaledBackend, type OkfDocument, type OkfAuthoringVersion } from "@superbee/core";
+import { parseLinks } from "@superbee/core/engine";
 import { DELETIONS_HELD_REFUSAL_CODE, MAXIMUM_ACCEPTED_DELETIONS, type HostedDefinitionWrites, type HostedRootWrites, FRONTMATTER_KEY_LIMIT, HOSTED_MANAGED_FIELDS, WHOLE_DOCUMENT_BOUNDS, wholeDocumentRequest, WholeDocumentInputError } from "@superbee/core/hosted-transport";
 import { mintRequestId } from "@superbee/core/uncertain-write";
 import type { IntentRecord, NewIntentRecord } from "@superbee/core/journaled-backend";
@@ -611,7 +612,7 @@ export function utf8(bytes: Uint8Array): string | null {
 }
 
 /** True when the file says exactly what the store's document says (managed fields aside). */
-export function sameAsStored(bytes: Uint8Array, id: string, doc: { frontmatter: Frontmatter; body?: string } | undefined, okfVersion?: "0.1" | "0.2"): boolean {
+export function sameAsStored(bytes: Uint8Array, id: string, doc: { frontmatter: Frontmatter; body?: string } | undefined, okfVersion?: OkfAuthoringVersion): boolean {
   if (!doc) return false;
   const text = utf8(bytes);
   if (text === null) return false;
@@ -627,7 +628,7 @@ export interface ScanContext {
   readonly blobs?: BlobCaptureContext;
   readonly folder: string;
   readonly bundleId: string;
-  readonly okfVersion: "0.1" | "0.2" | undefined;
+  readonly okfVersion: OkfAuthoringVersion | undefined;
   readonly local: LocalBundle;
   readonly projection: ProjectionRecord;
   /** Scan only these document ids (the resolve path); every file otherwise. */
@@ -702,7 +703,7 @@ function droppedLinksRow(id: string, rel: string, links: readonly { to: string; 
 }
 
 /** In a preview: the hold a sync without `--replace-links` would record for this edit, or null. */
-function droppedLinksHeld(id: string, rel: string, stored: OkfDocument, bytes: Buffer, okfVersion: "0.1" | "0.2" | undefined): HeldFile | null {
+function droppedLinksHeld(id: string, rel: string, stored: OkfDocument, bytes: Buffer, okfVersion: OkfAuthoringVersion | undefined): HeldFile | null {
   let body: string;
   try {
     body = parseMarkdown(utf8(bytes)!, id, { okfVersion }).body;
@@ -711,9 +712,10 @@ function droppedLinksHeld(id: string, rel: string, stored: OkfDocument, bytes: B
   }
   try {
     // The guard reads only the two documents; the bundle argument is unused by it.
-    guardDroppedLinks({ root: "", backend: undefined as never }, stored, body, false);
+    guardDroppedLinks({ root: "", backend: undefined as never }, stored, body, false, okfVersion, undefined, okfVersion === "0.3" ? "exact-edge" : undefined);
   } catch (error) {
     if (error instanceof BodyReplaceError && error.finding.reason === "dropped_links") return droppedLinksRow(id, rel, error.finding.dropped_links);
+    if (error instanceof InvalidInputError) return held(id, rel, "not_sendable", `'${id}' is not a valid document: ${error.message}`);
     throw error;
   }
   return null;
@@ -729,7 +731,7 @@ export function unsendable(
   rel: string,
   bytes: Uint8Array,
   stored: { frontmatter: Frontmatter } | null,
-  context: Pick<ScanContext, "bundleId" | "okfVersion" | "documentInputBytes">,
+  context: Pick<ScanContext, "bundleId" | "documentInputBytes"> & { readonly okfVersion: string | undefined },
   /**
    * The host kernel's fence, both halves ({@link heldPathReason}, {@link heldTypeReason}), for a
    * document sent to an existing bundle: the scan and a conflict's resolution pass what the host said about
@@ -866,13 +868,17 @@ export async function scanCheckout(context: ScanContext): Promise<ScanReport> {
     const parsed = parseMarkdown(utf8(bytes)!, id, { okfVersion: context.okfVersion });
     // The host admits a checkout's link removals outright (it holds the whole base), so this local
     // guard is the only one. An acceptance is pinned to the stored version it was judged against.
-    const accepting = context.replaceLinks === id && stored.document !== undefined && stored.document !== null;
+    const observedVersion = stored.document?.version;
+    const okf03 = context.okfVersion === "0.3";
+    const accepting = context.replaceLinks === id && observedVersion !== undefined;
     let committed;
     try {
       committed = await commitLocal(local, id, {
-        mode: "replace-document",
+        mode: okf03 && observedVersion === undefined ? "create-only" : "replace-document",
         onAbsent: "create",
-        ...(accepting ? { bodyReplace: { replaceLinks: true }, expectedVersion: stored.document!.version } : {}),
+        preserveLinkText: okf03,
+        ...((accepting || okf03) && observedVersion !== undefined ? { expectedVersion: observedVersion } : {}),
+        ...(accepting ? { bodyReplace: { replaceLinks: true } } : {}),
         buildCandidate: () => ({ frontmatter: parsed.frontmatter, body: parsed.body }),
       });
     } catch (error) {
@@ -1035,7 +1041,7 @@ export async function scanCheckout(context: ScanContext): Promise<ScanReport> {
  * links, so a person deleting a linked document is warned, never refused (design binding
  * decision 2).
  */
-export async function inboundLinks(store: JournaledBackend, ids: Iterable<string>, okfVersion?: "0.1" | "0.2"): Promise<Map<string, string[]>> {
+export async function inboundLinks(store: JournaledBackend, ids: Iterable<string>, okfVersion?: OkfAuthoringVersion): Promise<Map<string, string[]>> {
   const byId = new Map<string, string[]>([...ids].map((id) => [id, []]));
   if (byId.size === 0) return byId;
   const rows = await store.readHeads({ project: (head) => ({ id: head.id, raw: head.raw }) });
@@ -1043,7 +1049,7 @@ export async function inboundLinks(store: JournaledBackend, ids: Iterable<string
     let links;
     try {
       const parsed = parseMarkdown(raw, id, { okfVersion });
-      links = parseLinksFromDoc({ id, frontmatter: parsed.frontmatter, body: parsed.body });
+      links = parseLinks({ id, frontmatter: parsed.frontmatter, body: parsed.body }, okfVersion);
     } catch {
       continue;
     }
@@ -1215,7 +1221,7 @@ export async function folderConflictFor(
   bytes: Uint8Array | null,
   entry: ProjectionEntry | undefined,
   store: JournaledBackend,
-  okfVersion?: "0.1" | "0.2",
+  okfVersion?: OkfAuthoringVersion,
 ): Promise<FolderConflictReason | null> {
   if (bytes === null) return null;
   if (entry && !entry.deleted && digestOf(bytes) === entry.digest) return null;
@@ -1234,7 +1240,7 @@ export interface FolderConflict {
 }
 
 /** Every folder conflict in the checkout now: the closing pass of a run, after export and push. */
-export async function folderConflicts(folder: string, store: JournaledBackend, projection: ProjectionRecord, okfVersion?: "0.1" | "0.2"): Promise<FolderConflict[]> {
+export async function folderConflicts(folder: string, store: JournaledBackend, projection: ProjectionRecord, okfVersion?: OkfAuthoringVersion): Promise<FolderConflict[]> {
   const out: FolderConflict[] = [];
   for (const { rel, symlink } of await walk(folder)) {
     if (symlink || !rel.endsWith(".md") || isReservedFile(rel)) continue;

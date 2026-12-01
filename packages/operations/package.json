@@ -21,6 +21,10 @@
       "types": "./dist/contracts.d.ts",
       "default": "./dist/contracts.js"
     },
+    "./local": {
+      "types": "./dist/local.d.ts",
+      "default": "./dist/local.js"
+    },
     "./json-schema": {
       "types": "./dist/json-schema.d.ts",
       "default": "./dist/json-schema.js"
@@ -42,6 +46,7 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "test": "node --test ./test/*.test.ts",
+    "test:host-class": "node --test ./test/query-heads.test.ts",
     "prepublishOnly": "node -e \"console.error('@superbee/operations is released by .github/workflows/release-operations.yml; do not run npm publish here'); process.exit(1)\""
   },
   "peerDependencies": {

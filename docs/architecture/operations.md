@@ -52,6 +52,13 @@ number, so those three reads take a port of their own. A door with a database in
 them; a door over plain files can build them from Core (`queryEdges`, `list`, `versions`) when it
 offers the operation.
 
+`@superbee/operations/local` builds those ports, and a search source, from Core over any store:
+`localPorts(store)` hands in every port and `localOperations` lists what they answer. It is for a
+door over a local bundle (the CLI's `op run`, a local MCP server); it reads the documents it needs
+on each call, so it is no index, and one set of ports may serve a long-lived caller and overlapping runs. Search builds
+Core's in-memory source on each search, with Core's corpus bound, unless the door hands in its own
+source builder (`searchSource`).
+
 A door chooses the recipe sources it offers: built-ins anywhere, a folder or a plugin only where the
 caller is on the same machine. The plan token binds the recipe's content digest, not where it was
 found, so a token previewed through one door applies through another that offers the same recipe.
@@ -66,16 +73,16 @@ door's graph index and cache), `bundles.inspect.v1`, `bundles.list.v1`, and ever
   can give, the runner's included, in its own wire order); optional `messages` and `retryable`
   (the operation's own wording and retry table); optional `error` (keys a refusal carries after
   `code`, `message` and `retryable`, such as a write's state); `maximumInputBytes` and
-  `maximumOutputBytes`. `defineContract()` checks one when its module loads.
-- `writes: true` on a contract that changes the bundle (absent: it only reads), and `writeStates`
-  on a write. See "Writes" below.
+  `maximumOutputBytes`; `writes: true` on an operation that changes the bundle (absent: it only
+  reads; a write's `writeStates`, see "Writes" below). `defineContract()` checks one when its module loads.
 - `Operation`: a contract plus `run(ports, input, context)`. `Ports` is a type parameter
   (`StorePorts`, `{store}`, by default), so an operation that needs a search port asks for it and
   no other operation does. `defineOperation(contract, run)`.
 - `OperationRefusal(code, message?, details?)`: what `run`, or a port it calls, throws to refuse.
 - Entry points: `@superbee/operations/contracts` carries contracts, schemas, envelopes and the two
   generators with no engine code, so a browser client can validate and advertise without Core's
-  engine. `@superbee/operations` adds the operations and the run steps.
+  engine. `@superbee/operations` adds the operations and the run steps. `@superbee/operations/local`
+  adds the ports for a local bundle (Node only).
 - The run steps, which every door uses:
   - `parseInput(op, input, context, {schema?})`: bound and parse.
   - `runParsed(op, ports, input, context)`: run on the bare input.

@@ -46,6 +46,8 @@ export interface HostedRequestOptions {
    * identity.
    */
   acceptDeletes?: number;
+  /** The observed root edition required to replace or delete an OKF 0.3 document. */
+  expectedOkfVersion?: "0.3";
   /**
    * The workspace (tenant id, such as `tenant:holaxis`) a workspace-scoped route acts in
    * (`Superbee-Workspace`), for the attention routes, whose admission spans every workspace the
@@ -67,6 +69,7 @@ export function isWorkspaceTenantId(value: unknown): value is string {
 
 /** The header that carries {@link HostedRequestOptions.acceptDeletes}. */
 export const ACCEPT_DELETES_HEADER = "X-Superbee-Accept-Deletes";
+export const EXPECTED_OKF_VERSION_HEADER = "X-Superbee-Expected-OKF-Version";
 
 /** The largest acknowledgment the host admits. */
 export const MAXIMUM_ACCEPTED_DELETIONS = 100000;
@@ -276,19 +279,20 @@ export function createFetchCarrier(options: FetchCarrierOptions): HostedCarrier 
 
   const jsonBody = (input: unknown) => ({ type: "application/json", content: JSON.stringify(input) });
   // Headers the carrier sets itself, which a route's own fields never name.
-  const owned = new Set(["x-superbee-write-request", bindingHeader.toLowerCase(), RECREATE_HEADER.toLowerCase(), VIA_HEADER.toLowerCase(), ACCEPT_DELETES_HEADER.toLowerCase(), WORKSPACE_HEADER.toLowerCase()]);
+  const owned = new Set(["x-superbee-write-request", bindingHeader.toLowerCase(), RECREATE_HEADER.toLowerCase(), VIA_HEADER.toLowerCase(), ACCEPT_DELETES_HEADER.toLowerCase(), EXPECTED_OKF_VERSION_HEADER.toLowerCase(), WORKSPACE_HEADER.toLowerCase()]);
 
   /**
    * The headers the carrier owns for one request, each refused before sending when malformed. The
    * one place a JSON and a raw request derive their identity, binding, `recreate`, `via` and
    * deletion acknowledgment headers.
    */
-  function carrierHeaders(request: Pick<HostedRequestOptions, "writeRequest" | "binding" | "recreate" | "via" | "acceptDeletes" | "workspace">): Record<string, string> {
+  function carrierHeaders(request: Pick<HostedRequestOptions, "writeRequest" | "binding" | "recreate" | "via" | "acceptDeletes" | "expectedOkfVersion" | "workspace">): Record<string, string> {
     if (request.writeRequest !== undefined && !isWriteRequestId(request.writeRequest)) throw new HostedCarrierError("denied");
     if (request.binding !== undefined && !isWriteBinding(request.binding)) throw new HostedCarrierError("denied");
     if (request.recreate !== undefined && !isWriteBinding(request.recreate)) throw new HostedCarrierError("denied");
     if (request.via !== undefined && !isAgentLabelVia(request.via)) throw new HostedCarrierError("denied");
     if (request.acceptDeletes !== undefined && !isAcceptedDeletionCount(request.acceptDeletes)) throw new HostedCarrierError("denied");
+    if (request.expectedOkfVersion !== undefined && request.expectedOkfVersion !== "0.3") throw new HostedCarrierError("denied");
     if (request.workspace !== undefined && !isWorkspaceTenantId(request.workspace)) throw new HostedCarrierError("denied");
     const headers: Record<string, string> = {};
     if (request.writeRequest !== undefined) headers["X-Superbee-Write-Request"] = request.writeRequest;
@@ -296,6 +300,7 @@ export function createFetchCarrier(options: FetchCarrierOptions): HostedCarrier 
     if (request.recreate !== undefined) headers[RECREATE_HEADER] = request.recreate;
     if (request.via !== undefined) headers[VIA_HEADER] = request.via;
     if (request.acceptDeletes !== undefined) headers[ACCEPT_DELETES_HEADER] = String(request.acceptDeletes);
+    if (request.expectedOkfVersion !== undefined) headers[EXPECTED_OKF_VERSION_HEADER] = request.expectedOkfVersion;
     if (request.workspace !== undefined) headers[WORKSPACE_HEADER] = request.workspace;
     return headers;
   }
