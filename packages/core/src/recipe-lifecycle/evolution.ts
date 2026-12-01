@@ -7,7 +7,7 @@
 // has no cross-document transaction, a postcondition reports concurrent non-target changes honestly.
 // A Connector the recipe carries is a declaration without instances: its content change replaces
 // the whole document, and only one this recipe wrote that nobody changed since.
-import { query, readBlob, readBundleOkfVersion, readDocVersioned } from "../bundle-ops.js";
+import { backendFor, query, readBlob, readBundleOkfVersion, readDocVersioned } from "../bundle-ops.js";
 import { checkConnectorAgainstKinds, CONNECTOR_TYPE, CONNECTORS_PREFIX } from "../connectors.js";
 import { classifyKindChanges } from "../kind-changes.js";
 import { resolveContentType } from "../content-type.js";
@@ -28,7 +28,7 @@ import { collectLinkDeclarations, localEdgeViolation } from "../link-types.js";
 import { parseLinksFromDoc } from "../links.js";
 import { okfValuesEqual } from "../okf-authored-values.js";
 import type { LoadedRecipe } from "../recipes.js";
-import type { Bundle, ConceptId, OkfDocument, Version } from "../types.js";
+import type { Bundle, ConceptId, OkfDocument, StorageBackend, Version } from "../types.js";
 import { VersionConflict, blobVersion, contentVersion, sha256Hex } from "../versioning.js";
 import {
   RecipeEditionChanged,
@@ -150,6 +150,25 @@ export interface RecipeEvolutionApplyResult {
   reference_assets?: { rows: RecipeEvolutionCompletedDefinition[]; counts: { updated: number; stamped: number; unchanged: number } };
   counts: { updated: number; stamped: number; unchanged: number };
 }
+
+/** One write of a planned set: the whole document as it is to be stored, and the version it
+ * replaces: a version, `null` when the document must be absent, or left out for a write that
+ * holds whatever is there. */
+export interface DocumentSetWrite {
+  doc: OkfDocument;
+  expectedVersion?: Version | null;
+}
+
+/**
+ * Commits a planned set of writes all at once or not at all, checking every given
+ * `expectedVersion` (a `VersionConflict` when one has moved). Answers each write's new version, in
+ * order, and a backend that reads the bundle after the commit. A throw that is not a
+ * `VersionConflict` may have saved the set, unless the caller's own error type says otherwise.
+ * The set names no writer: the commit attributes it to the caller its door admitted.
+ */
+export type DocumentSetCommit = (
+  writes: readonly DocumentSetWrite[],
+) => Promise<{ versions: readonly Version[]; after: StorageBackend }>;
 
 interface PreparedRecipeEvolution {
   plan: RecipeEvolutionPlan;
@@ -1204,14 +1223,76 @@ export async function planRecipeEvolution(
   return (await prepareRecipeEvolution(bundle, recipe)).plan;
 }
 
-/** Apply only the exact ready plan the caller previously observed. */
+/** Why a target's write failed, as the interruption a presenting boundary classifies. */
+function interruption(
+  error: unknown,
+  id: ConceptId,
+  completed: RecipeEvolutionCompletedDefinition[],
+  pending: ConceptId[],
+): RecipeEvolutionInterrupted {
+  if (error instanceof RecipeEditionChanged) {
+    return new RecipeEvolutionInterrupted("edition_changed", error.message, completed, pending, error);
+  }
+  if (error instanceof VersionConflict || error instanceof DocumentNotFoundError) {
+    return new RecipeEvolutionInterrupted(
+      "race",
+      `recipe evolution lost its exact-version race at '${id}'; inspect a fresh plan and resume`,
+      completed,
+      pending,
+      error,
+    );
+  }
+  // An actor rejection keeps its own typed error for the presenting boundary (a corrected
+  // spelling), not a post-preflight policy refusal; every other typed input rejection is one.
+  if (error instanceof InvalidInputError && !(error instanceof OkfActorError)) {
+    return new RecipeEvolutionInterrupted(
+      "write_policy",
+      `recipe evolution write policy rejected '${id}' after preflight: ${error.message}`,
+      completed,
+      pending,
+      error,
+    );
+  }
+  return new RecipeEvolutionInterrupted("other", error instanceof Error ? error.message : String(error), completed, pending, error);
+}
+
+/** The rows handled without a write: everything but the staged ones, which a failed set left unsaved. */
+const unwrittenOf = (completed: RecipeEvolutionCompletedDefinition[], staged: ReadonlyMap<RecipeEvolutionCompletedDefinition, number>) =>
+  completed.filter(row => !staged.has(row));
+
+/** A backend that reads through `backend` and keeps each write in `writes` instead of saving it. */
+export function stagingBackend(backend: StorageBackend, writes: DocumentSetWrite[]): StorageBackend {
+  return new Proxy(backend, {
+    get(target, property) {
+      if (property === "write") {
+        return async (_id: ConceptId, doc: OkfDocument, options?: { expectedVersion?: Version | null }) => {
+          const expected = options?.expectedVersion;
+          writes.push({ doc: structuredClone(doc), ...(expected === undefined ? {} : { expectedVersion: expected }) });
+          return "";
+        };
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+/**
+ * Apply only the exact ready plan the caller previously observed.
+ *
+ * Without `commit`, each target is written with its own exact-version compare-and-swap, in plan
+ * order, and a failure part way leaves the earlier targets written. With `commit`, every target's
+ * document is prepared first, exactly as it would be written, and `commit` saves the whole set
+ * once; the postcondition then reads through the backend `commit` answers. A failure while
+ * preparing writes nothing: one this module does not classify is rethrown as it is.
+ */
 export async function applyRecipeEvolution(
   bundle: Bundle,
   recipe: LoadedRecipe,
   expectedPlanToken: string,
-  options: { actor?: string } = {},
+  options: { actor?: string; commit?: DocumentSetCommit } = {},
 ): Promise<RecipeEvolutionApplyResult> {
-  const { actor } = options;
+  const { actor, commit } = options;
   const prepared = await prepareRecipeEvolution(bundle, recipe);
   const { plan } = prepared;
   if (plan.plan_token !== expectedPlanToken) {
@@ -1222,6 +1303,10 @@ export async function applyRecipeEvolution(
   }
 
   const completed: RecipeEvolutionCompletedDefinition[] = [];
+  // With `commit`: the planned writes, and for each the row it completes once the set is saved.
+  const staged: DocumentSetWrite[] = [];
+  const stagedRows = new Map<RecipeEvolutionCompletedDefinition, number>();
+  const writeBundle = commit ? { ...bundle, backend: stagingBackend(backendFor(bundle), staged) } : bundle;
   const targets = [...plan.definitions, ...(plan.reference_assets?.rows ?? []).map(row => ({ ...row, asset_kind: "reference" as const }))];
   const pending = targets.filter((definition) => prepared.writes.has(definition.id)).map((definition) => definition.id);
   for (const definition of targets) {
@@ -1234,9 +1319,10 @@ export async function applyRecipeEvolution(
     const now = new Date().toISOString();
     const desired = recipeDocumentForApply(planned, plan.okf_version, now);
     const sourceProducer = "asset_kind" in definition ? plainRecord(desired.frontmatter.generated)?.by : undefined;
+    const before = staged.length;
     try {
       const result = await mutateDocument({
-        bundle,
+        bundle: writeBundle,
         id: definition.id,
         mode: "replace-document",
         onAbsent: "fail",
@@ -1260,46 +1346,52 @@ export async function applyRecipeEvolution(
           return { frontmatter: { ...desired.frontmatter }, body: desired.body };
         },
       });
-      completed.push({
+      const row = {
         id: definition.id,
         ...asset,
         changed: definition.action === "update" && result.changed,
         stamped: true,
         version: result.version,
-      });
-      pending.shift();
+      };
+      completed.push(row);
+      if (!commit) pending.shift();
+      // Staged: written when the set commits. Otherwise the target needed no write after all.
+      else if (staged.length > before) stagedRows.set(row, before);
+      else pending.splice(pending.indexOf(definition.id), 1);
     } catch (error) {
-      if (error instanceof RecipeEditionChanged) {
-        throw new RecipeEvolutionInterrupted("edition_changed", error.message, completed, pending, error);
-      }
-      if (error instanceof VersionConflict || error instanceof DocumentNotFoundError) {
-        throw new RecipeEvolutionInterrupted(
-          "race",
-          `recipe evolution lost its exact-version race at '${definition.id}'; inspect a fresh plan and resume`,
-          completed,
-          pending,
-          error,
-        );
-      }
-      // An actor rejection keeps its own typed error for the presenting boundary (a corrected
-      // spelling), not a post-preflight policy refusal; every other typed input rejection is one.
-      if (error instanceof InvalidInputError && !(error instanceof OkfActorError)) {
-        throw new RecipeEvolutionInterrupted(
-          "write_policy",
-          `recipe evolution write policy rejected '${definition.id}' after preflight: ${error.message}`,
-          completed,
-          pending,
-          error,
-        );
-      }
+      const failed = interruption(error, definition.id, unwrittenOf(completed, stagedRows), pending);
+      // Nothing is saved before the set commits, so a failure no reason above names is the
+      // caller's to classify as it is, like a failure of the first plan.
+      if (commit && failed.reason === "other" && !(error instanceof InvalidInputError)) throw error;
+      throw failed;
+    }
+  }
+
+  let readBundle = bundle;
+  if (commit && staged.length > 0) {
+    const unwritten = unwrittenOf(completed, stagedRows);
+    let committed: Awaited<ReturnType<DocumentSetCommit>>;
+    try {
+      committed = await commit(staged.map(write => structuredClone(write)));
+    } catch (error) {
+      // Only a lost race is known to have saved nothing; any other failure, typed or not, may
+      // have saved the set.
+      if (error instanceof VersionConflict) throw interruption(error, error.id, unwritten, pending);
+      const message = `the set commit failed: ${error instanceof Error ? error.message : String(error)}`;
+      throw new RecipeEvolutionInterrupted("other", message, unwritten, pending, error);
+    }
+    if (committed.versions.length !== staged.length) {
       throw new RecipeEvolutionInterrupted(
         "other",
-        error instanceof Error ? error.message : String(error),
-        completed,
+        `the set commit answered ${committed.versions.length} version(s) for ${staged.length} write(s)`,
+        unwritten,
         pending,
-        error,
+        undefined,
       );
     }
+    for (const [row, index] of stagedRows) row.version = committed.versions[index]!;
+    pending.length = 0;
+    readBundle = { ...bundle, backend: committed.after };
   }
 
   const updated = completed.filter((definition) => definition.changed).length;
@@ -1307,7 +1399,7 @@ export async function applyRecipeEvolution(
   const written = updated + stamped;
   let postcondition: PreparedRecipeEvolution;
   try {
-    postcondition = await prepareRecipeEvolution(bundle, recipe);
+    postcondition = await prepareRecipeEvolution(readBundle, recipe);
   } catch (error) {
     throw new RecipeEvolutionPostcondition(
       "unverifiable",

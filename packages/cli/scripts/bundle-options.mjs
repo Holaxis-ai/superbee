@@ -69,6 +69,7 @@ export const workspaceAliases = {
       "@superbee/core/path-fold": r("../core/src/path-fold.ts"),
       "@superbee/core/system-documents": r("../core/src/system-documents.ts"),
       "@superbee/operations/local": r("../operations/src/local.ts"),
+      "@superbee/operations/tools": r("../operations/src/tools.ts"),
       "@superbee/operations": r("../operations/src/index.ts"),
       "@superbee/core": r("../core/src/index.ts"),
       "@superbee/workspace-access": r("../workspace-access/src/index.ts"),

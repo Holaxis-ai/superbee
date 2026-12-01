@@ -71,6 +71,11 @@ as an `ok: false` answer.
 `@superbee/operations/contracts` exports the contracts and schemas without engine code, for
 clients that only validate or advertise operations.
 
+`@superbee/operations/tools` says how each operation is offered as an agent tool: one row per
+operation (`OPERATION_TOOLS`, `operationTool(id)`) with its tool name, title, description and MCP
+annotations. It is contracts only too, so a hosted service and a local MCP server take the same
+words from one place. Each door still chooses which rows it offers.
+
 `@superbee/operations/local` builds every port above from Core over one store (`localPorts(store)`)
 for a door over a local folder of Markdown, and lists the operations they answer
 (`localOperations`). It is Node only and reads the documents it needs on each call.

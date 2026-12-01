@@ -1,6 +1,7 @@
 // `@superbee/operations/contracts` is contracts only: a client that may not load Core (a browser
-// bundle) imports every contract from it. This runs the built entry in a process where resolving
-// any `@superbee/core` module throws, then validates a write and advertises its schema there.
+// bundle, a hosted service) imports every contract from it, and `@superbee/operations/tools` too.
+// This runs the built entry in a process where resolving any `@superbee/core` module throws, then
+// validates a write and advertises its schema there.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -30,9 +31,11 @@ function graph(file: string, seen = new Set<string>()): string[] {
   return found;
 }
 
-test("the contracts entry's modules name only zod and each other", () => {
-  const outside = graph(path.join(DIST, "contracts.js")).filter((specifier) => !specifier.startsWith("."));
-  assert.deepEqual([...new Set(outside)], ["zod"]);
+test("the contracts and tools entries' modules name only zod and each other", () => {
+  for (const entry of ["contracts.js", "tools.js"]) {
+    const outside = graph(path.join(DIST, entry)).filter((specifier) => !specifier.startsWith("."));
+    assert.deepEqual([...new Set(outside)], ["zod"], entry);
+  }
 });
 
 test("the contracts entry loads, validates and advertises with Core unresolvable", () => {

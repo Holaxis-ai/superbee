@@ -17,6 +17,10 @@ import { MemoryBackend } from "../src/memory-backend.js";
 import { RECIPE_FILES } from "./fixtures/connectors/example-calendar.js";
 import { parseRecipeFiles, type LoadedRecipe } from "../src/recipes.js";
 import type { Bundle, ConceptId, OkfDocument, ReservedFilename, ReservedReadResult, Version, WriteOptions } from "../src/types.js";
+import type { DocumentSetWrite } from "../src/recipe-lifecycle/index.js";
+import { VersionConflict } from "../src/storage.js";
+import { DocumentNotFoundError } from "../src/document-mutation.js";
+import { stagingBackend } from "../src/recipe-lifecycle/evolution.js";
 import {
   applyRecipeEvolution,
   DEFINITION_DIGEST_RULES,
@@ -147,6 +151,100 @@ test("install, plan and apply run through core alone, and the plan token is byte
   const settled = await planRecipeEvolution(bundle, desired);
   assert.equal(settled.ready, true);
   assert.equal(settled.changed, false);
+});
+
+test("a set commit gets every planned write in one call, stores the same bytes, and a failed commit writes nothing", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(NOW) });
+  const looped = await installedWidgetBundle("set-loop", new MemoryBackend());
+  const setStore = new MemoryBackend();
+  const committed = await installedWidgetBundle("set-commit", setStore);
+  const desired = loadRecipe("2", NEW_OPTIONAL_FIELD);
+  const token = (await planRecipeEvolution(looped, desired)).plan_token;
+  assert.equal((await planRecipeEvolution(committed, desired)).plan_token, token);
+  const before = await setStore.read("conventions/widget");
+
+  // A commit that refuses leaves the bundle as it was, and Core says nothing was written.
+  const refusal = new Error("refused by the door");
+  await assert.rejects(
+    applyRecipeEvolution(committed, desired, token, { commit: async () => { throw refusal; } }),
+    (error: unknown) => error instanceof RecipeEvolutionInterrupted && error.reason === "other" && error.cause === refusal
+      && error.completed.every((row) => !row.stamped) && error.pending.join() === "conventions/widget",
+  );
+  await assert.rejects(
+    applyRecipeEvolution(committed, desired, token, {
+      commit: async () => { throw new VersionConflict("conventions/widget", before.version, null); },
+    }),
+    (error: unknown) => error instanceof RecipeEvolutionInterrupted && error.reason === "race",
+  );
+  assert.equal((await setStore.read("conventions/widget")).version, before.version);
+
+  // The set: each target's whole document and the version it replaces, in plan order; the
+  // postcondition reads through the backend the commit answers.
+  const calls: DocumentSetWrite[][] = [];
+  let readAfter = 0;
+  const after = new Proxy(setStore, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target);
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]) => { readAfter += 1; return value.apply(target, args); };
+    },
+  });
+  const applied = await applyRecipeEvolution(committed, desired, token, {
+    commit: async (writes) => {
+      calls.push([...writes]);
+      const versions = [];
+      for (const write of writes) versions.push(await setStore.write(write.doc.id, write.doc, { expectedVersion: write.expectedVersion }));
+      return { versions, after };
+    },
+  });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0]!.map((write) => [write.doc.id, write.expectedVersion]), [["conventions/widget", before.version]]);
+  assert.ok(readAfter > 0);
+  const loopedResult = await applyRecipeEvolution(looped, desired, token);
+  assert.deepEqual(applied, { ...loopedResult, definitions: applied.definitions });
+  assert.equal(applied.definitions[0]!.version, (await setStore.read("conventions/widget")).version);
+  // The same document Core writes target by target, byte for byte.
+  assert.deepEqual((await setStore.read("conventions/widget")).doc, (await readDoc(looped, "conventions/widget")));
+});
+
+test("a set commit that fails after saving is an unknown failure, whatever error type it carries", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(NOW) });
+  const desired = loadRecipe("2", NEW_OPTIONAL_FIELD);
+  // A typed error a target-by-target write throws before saving means nothing here: the set saved.
+  const failures: Array<[string, () => Error]> = [
+    ["wrapped", () => new Error("wrapped", { cause: new InvalidInputError("late") })],
+    ["input", () => new InvalidInputError("late")],
+    ["missing", () => new DocumentNotFoundError("conventions/widget")],
+  ];
+  for (const [name, failure] of failures) {
+    const store = new MemoryBackend();
+    const bundle = await installedWidgetBundle(`set-late-${name}`, store);
+    const token = (await planRecipeEvolution(bundle, desired)).plan_token;
+    const commit = async (writes: readonly DocumentSetWrite[]) => {
+      for (const write of writes) await store.write(write.doc.id, write.doc, { expectedVersion: write.expectedVersion });
+      throw failure();
+    };
+    await assert.rejects(
+      applyRecipeEvolution(bundle, desired, token, { commit }),
+      (error: unknown) => error instanceof RecipeEvolutionInterrupted && error.reason === "other"
+        && error.completed.every((row) => !row.stamped) && error.pending.join() === "conventions/widget",
+      name,
+    );
+  }
+});
+
+test("the staging backend keeps an unconditional write apart from one that must find nothing", async () => {
+  const writes: DocumentSetWrite[] = [];
+  const staging = stagingBackend(new MemoryBackend(), writes);
+  const doc: OkfDocument = { id: "notes/a", frontmatter: { type: "Note" }, body: "" } as OkfDocument;
+  await staging.write("notes/a", doc);
+  await staging.write("notes/a", doc, { expectedVersion: null });
+  await staging.write("notes/a", doc, { expectedVersion: "v1" as Version });
+  assert.deepEqual(writes.map((write) => ("expectedVersion" in write ? write.expectedVersion : "unconditional")), [
+    "unconditional",
+    null,
+    "v1",
+  ]);
 });
 
 test("the plan token does not depend on where the recipe was found, only on what it declares", async (t) => {

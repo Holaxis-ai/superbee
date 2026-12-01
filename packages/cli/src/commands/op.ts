@@ -32,8 +32,8 @@ import type { CheckoutBinding } from "../hosted/binding.js";
 import type { HostedAccountDeps } from "../hosted/account.js";
 import { openCheckoutConnection, type CheckoutConnection } from "../hosted/checkout-connection.js";
 import { FOLDER_ANSWERED_OPERATIONS } from "../hosted/folder-answered.js";
-import { cliOperationContext, localBundlePorts } from "../local-operations.js";
-import { assertActorAcceptedByBundle, resolveActor } from "../actor.js";
+import { refusalCode, runLocalOperation } from "../local-operations.js";
+import { resolveActor } from "../actor.js";
 import { openReadBundle } from "../read-bundle.js";
 
 export const OP_USAGE = `superbee op — list and run operations by id: a hosted checkout's host reads, or the packaged reads on a local or Git bundle
@@ -157,12 +157,6 @@ function localInputsOf(operation: LocalOperation): { required: string[]; optiona
   const names = Object.keys(schema.properties ?? {});
   const required = new Set(schema.required ?? []);
   return { required: names.filter((name) => required.has(name)), optional: names.filter((name) => !required.has(name)) };
-}
-
-/** The exit a refusal takes: the caller's input, a missing document, or anything else. */
-function refusalCode(code: string): "USAGE" | "NOT_FOUND" | "RUNTIME" {
-  if (code === "invalid_input" || code === "result_too_large") return "USAGE";
-  return code === "document_not_found" ? "NOT_FOUND" : "RUNTIME";
 }
 
 /** Added to the host's "does not offer operations by id yet". */
@@ -430,8 +424,7 @@ async function runLocal(
   // bundle's edition before anything runs. No signal handler: Ctrl-C ends the process at once; a
   // write's own answer says what it saved, and a fresh preview shows the rest.
   const actor = operation.contract.writes ? resolveActor(undefined) : undefined;
-  if (actor !== undefined) await assertActorAcceptedByBundle(bundle, actor);
-  const answer = await operation.answer(input, localBundlePorts(bundle, actor === undefined ? {} : { actor }), cliOperationContext());
+  const answer = await runLocalOperation(bundle, operationId, input, actor === undefined ? {} : { actor });
   deps.stdout(render(answer, mode));
   if (!answer.ok) {
     throw new CliError(refusalCode(answer.error.code), answer.error.message, { details: { ...answer }, handled: true });

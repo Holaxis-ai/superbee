@@ -266,7 +266,7 @@ async function proveWorkspaceProvider({ scratch, npm, env, prefix, install, boar
     assert.ok(entries.find(item => item.label === "window-board" && item.home === "git"));
     assert.ok(entries.find(item => item.label === "window-hosted" && item.home === "hosted"));
     assert.ok(entries.find(item => item.label === "window-copy" && item.home === "local"));
-    assert.equal((await catalog.listOperations("window-copy")).stop, "no_host_operations");
+    assert.equal((await catalog.listOperations("window-copy")).ok, true);
     const requests = [];
     const fixture = "fixture-hosted-token";
     let principal = "fixture-person";

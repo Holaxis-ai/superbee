@@ -74,7 +74,10 @@ The CLI runs its local reads through these: `doc read` (`documents.read.v1`), `l
 (`documents.query.v1`, every page in id order; the comma sets, logical `progress_status`, `--open`,
 newest-first order and the total count are the command's own, over those pages, with the folder
 listed once per command; a head the operation cannot answer is skipped and named), `search` (`documents.search.v1` over the local search index) and `doc
-history` (`documents.history.v1`, paged). A local MCP server reads through the same entries.
+history` (`documents.history.v1`, paged). The local MCP app reaches every local operation through
+the CLI's `view-workspace/v1`: a workspace's `runOperation` runs it on the folder (a hosted
+checkout's folder too, with its writes held to what sync can send), and the catalog runs a local
+or Git workspace's operations by id.
 
 A door chooses the recipe sources it offers: built-ins anywhere, a folder or a plugin only where the
 caller is on the same machine. The plan token binds the recipe's content digest, not where it was
@@ -103,7 +106,9 @@ door's graph index and cache), `bundles.inspect.v1` and `bundles.list.v1`.
   in `contract-rules.ts`, and `test/contract-rules.test.ts` fails when a copy differs from Core's;
   `test/contracts-without-core.test.ts` loads the entry with Core unresolvable. (Its type
   declarations still name Core's `StorageBackend` in `StorePorts`, a type only.) `@superbee/operations` adds the operations and the run steps. `@superbee/operations/local`
-  adds the ports for a local bundle (Node only).
+  adds the ports for a local bundle (Node only). `@superbee/operations/tools` is contracts only
+  too: one row per operation with its agent tool name, title, description and MCP annotations, so a
+  local MCP server and a hosted one offer the same words. Each door chooses which rows it offers.
 - The run steps, which every door uses:
   - `parseInput(op, input, context, {schema?})`: bound and parse.
   - `runParsed(op, ports, input, context)`: run on the bare input.

@@ -28,6 +28,7 @@ import { bindingForPath } from "../src/hosted/binding.js";
 import { IN_PLACE_JOURNAL, IN_PLACE_STAGING } from "../src/hosted/export-archive.js";
 import { recordPulled } from "../src/hosted/freshness.js";
 import { servedBundle } from "../src/hosted/served-bundle.js";
+import { runLocalOperation } from "../src/local-operations.js";
 import { createCatalogWorkspaceResolver, serveWorkspace } from "../src/workspace-resolver.js";
 import { openWorkspaceReader } from "../src/workspace-reader.js";
 import { withIsolatedUserEnv } from "./support/user-env.js";
@@ -374,6 +375,45 @@ test("the fixed-folder provider serves the same guarded checkout as the catalog"
   const alpha = await readDoc(bundle, "notes/alpha");
   await writeDoc(bundle, { id: "notes/alpha", frontmatter: { ...alpha.frontmatter, title: "Alpha from the fixed folder" }, body: alpha.body });
   assert.equal((await syncState(c)).unsent, 1);
+});
+
+test("an operation run on a checkout's folder is held to what sync can send: a held write answers invalid_input, not applied", async () => {
+  const c = await hostedCheckout();
+  const { bundle } = await createCatalogWorkspaceResolver({ home: c.home }).open(BUNDLE);
+  const held = await runLocalOperation(bundle, "documents.create.v1", {
+    documentId: "conventions/probe",
+    expectAbsent: true,
+    frontmatter: { type: "Convention", title: "Probe", governs: "Probe" },
+    body: "",
+  });
+  assert.equal(held.ok, false);
+  const error = (held as { error: Record<string, unknown> }).error;
+  assert.deepEqual([error.code, error.writeState, error.retryable], ["invalid_input", "not_applied", false]);
+  assert.match(String(error.message), /cannot sync from a hosted checkout .*conventions\//);
+  assert.equal(await exists(path.join(c.folder, "conventions", "probe.md")), false);
+
+  const alpha = await runLocalOperation(bundle, "documents.read.v1", { documentId: "notes/alpha" });
+  assert.equal(alpha.ok, true);
+  const { version } = (alpha as { data: { version: string } }).data;
+  const updated = await runLocalOperation(bundle, "documents.update.v1", { documentId: "notes/alpha", expectedVersion: version, setFields: { title: "Alpha through an operation" } }, { actor: "process:test" });
+  assert.equal(updated.ok, true, JSON.stringify(updated));
+  assert.equal((await syncState(c)).unsent, 1, "the folder write is left for sync to send");
+  assert.equal(c.host.requests.length, 0, "nothing reaches the host");
+});
+
+test("history with content answers on a checkout's folder and on an unbound copy, through the guard", async () => {
+  const c = await hostedCheckout();
+  await cp(c.folder, path.join(c.cwd, "copy"), { recursive: true });
+  const copy = await realpath(path.join(c.cwd, "copy"));
+  await addCatalogEntry("copy", copy, { home: c.home });
+  for (const selector of [BUNDLE, "copy"]) {
+    const { bundle } = await createCatalogWorkspaceResolver({ home: c.home }).open(selector);
+    const history = await runLocalOperation(bundle, "documents.history.v1", { documentId: "notes/alpha", includeContent: true });
+    assert.equal(history.ok, true, `${selector}: ${JSON.stringify(history)}`);
+    const [latest] = (history as { data: { versions: { content?: string }[] } }).data.versions;
+    assert.match(String(latest?.content), /^---\n/);
+  }
+  assert.equal(c.host.requests.length, 0, "nothing reaches the host");
 });
 
 test("a provider read of a stale checkout pulls first, once per stale window in the process", async () => {

@@ -167,8 +167,15 @@ For a host that lets people choose a workspace, call `createViewWorkspaceCatalog
 `list()` returns catalog IDs, labels and availability. `reachable()` includes checkout
 commands for workspaces without a folder here. `open(idOrLabel)` returns the same pinned
 View workspace. `listOperations(idOrLabel)` and `runOperation(idOrLabel, operationId, input)`
-use the CLI's checkout binding and session. Handle the resolver's `no_host_operations`,
-`folder_answers` and `sign_in_required` stops alongside the host's success or refusal.
+run a local or Git workspace's operations on its files, and a hosted checkout's on its host with
+the CLI's checkout binding and session. Handle the resolver's `folder_answers` and
+`sign_in_required` stops alongside the success or refusal.
+
+`localOperationTools()` lists the operations every workspace runs on its own folder, each with its
+tool name, title, description and annotations from `@superbee/operations/tools` and the JSON
+Schemas of its input and answer. `workspace.runOperation(operationId, input)` runs one and answers
+its envelope, `{ ok, operationId, data }` or the refusal. A hosted checkout is its folder there:
+reads see unsent edits, and a write is held to what sync can send.
 
 Use `createBundlelessViewHost()` to present temporary HTML before choosing a workspace.
 Open it with `{ title, html, access: "none" }`. Each host owns its launches and supports

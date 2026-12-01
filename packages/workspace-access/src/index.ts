@@ -39,12 +39,11 @@ export interface ReachableListing {
 }
 
 /**
- * Why a workspace's host was not asked: the resolver's own answer, never the host's. A local or Git
- * folder has no host operations; a hosted checkout answers some reads from its folder (they would
- * skip its unsent edits run on the host); and a missing session is the one sign-in link to relay.
+ * Why a workspace's host was not asked: the resolver's own answer, never the host's. A hosted
+ * checkout answers some reads from its folder (they would skip its unsent edits run on the host);
+ * and a missing session is the one sign-in link to relay.
  */
 export type OperationsStop =
-  | { readonly stop: "no_host_operations"; readonly home: Exclude<WorkspaceHome, "hosted"> }
   | { readonly stop: "folder_answers"; readonly operationId: string }
   | { readonly stop: "sign_in_required"; readonly signInUrl: string; readonly userCode: string };
 
@@ -55,13 +54,18 @@ export interface WorkspaceResolver<Context> {
   reachable?(): Promise<ReachableListing>;
   open(selector: string): Promise<Context>;
   /**
-   * The reads a workspace's host runs by id, as the host lists them (the hosted client's
-   * `listOperations` for the workspace's bundle), or why the host was not asked.
+   * The operations a workspace runs by id: a hosted checkout's as its host lists them (the hosted
+   * client's `listOperations` for the workspace's bundle), or why the host was not asked; a local
+   * or Git folder's are the reads that run on its files. Writes are never listed here.
    */
   listOperations?(selector: string): Promise<HostedOperationListingAnswer | OperationsStop>;
   /**
-   * One read run by id on the workspace's host, the hosted client's `runOperation` answer passed
-   * through unchanged (`input.bundleId` is the workspace's), or why the host was not asked.
+   * One operation run by id: on a hosted checkout's host, the hosted client's `runOperation` answer
+   * passed through unchanged (`input.bundleId` is the workspace's), or why the host was not asked;
+   * on a local or Git folder's files, its answer in the same shape. A local or Git folder runs reads
+   * only here: a write id answers `unknown_operation`, and writes go through the workspace's own
+   * operation tools. A hosted checkout differs from the workspace's own `runOperation`: here it runs
+   * on the host (no unsent edits, a write lands at once), there on its folder.
    */
   runOperation?(selector: string, operationId: string, input: JsonObject): Promise<HostedOperationRun | OperationsStop>;
 }
