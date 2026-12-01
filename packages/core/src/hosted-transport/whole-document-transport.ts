@@ -455,9 +455,12 @@ export function createWholeDocumentTransport(options: WholeDocumentTransportOpti
       case "committed": {
         const { result, content } = outcome;
         if (request.kind === "delete") {
+          if (content !== null) throw new HostedOutcomeError("contradiction");
+          // Already gone, no removal named: the delete converged, as a read-back finding it absent does.
+          if (result.data.version === undefined) return { kind: "committed", version: intent.local };
           // The recorded delete must be of exactly this base; `changed` is the host's
           // classification (false: it had already left at this base) and either is a commit.
-          if (content !== null || result.data.deletedVersion !== intent.base) throw new HostedOutcomeError("contradiction");
+          if (result.data.deletedVersion !== intent.base) throw new HostedOutcomeError("contradiction");
           return { kind: "committed", version: result.data.version };
         }
         if (content === null) throw new HostedOutcomeError("contradiction");
@@ -488,11 +491,16 @@ export function createWholeDocumentTransport(options: WholeDocumentTransportOpti
     }
     const { row, result } = classifyWriteAnswer(answer, { operationIds: [request.operationId], documentId: intent.target, bundleId });
     // A delete's success, `changed` or not, is the document gone at exactly this base, and its
-    // version is the tombstone. One naming another base is not evidence about this request.
-    if (result?.ok && request.kind === "delete" && result.data.deletedVersion !== intent.base) return UNKNOWN;
+    // version is the tombstone. One naming another base is not evidence about this request. One
+    // naming no removal (already gone) converged, as a read-back finding it absent does.
+    if (result?.ok && request.kind === "delete") {
+      if (result.data.version === undefined) return { kind: "committed", version: intent.local };
+      if (result.data.deletedVersion !== intent.base) return UNKNOWN;
+    }
     if (result?.ok) {
       report(intent, result);
-      return { kind: "committed", version: result.data.version };
+      // Every success but a delete of a document already gone (handled above) names its version.
+      return { kind: "committed", version: result.data.version! };
     }
     if (result && !result.ok && result.error.code === "request_capacity") return capacity(result.error, false);
     if (result && !result.ok && result.error.code === "deletions_held") {

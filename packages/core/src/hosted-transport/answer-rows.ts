@@ -239,7 +239,9 @@ export type WriteSuccess = {
    * `version` is what committed: the document's new version, or for a delete the tombstone
    * version. A delete's data alone also carries `deletedVersion` (the version that left, which
    * is the request's `expectedVersion`) and `deleted: true`; `changed: false` there says the
-   * document had already left at exactly that base, and `version` names that deletion.
+   * document had already left at exactly that base, and `version` names that deletion. A delete
+   * success with `changed: false` may instead carry neither `version` nor `deletedVersion`: the
+   * document was already gone and the host names no removal.
    *
    * `links`, `warnings` and `guidance` are the host's report on a saved write, when it sends one
    * (hosted's write report). They are informational: present only when well formed, and never
@@ -248,7 +250,8 @@ export type WriteSuccess = {
   data: {
     bundleId: string;
     documentId: string;
-    version: Version;
+    /** Absent only on a delete of a document already gone that names no removal. */
+    version?: Version;
     changed: boolean;
     scope?: unknown;
     deletedVersion?: Version;
@@ -508,10 +511,12 @@ export function parseWriteResult(raw: unknown, expected: { operationIds: readonl
     const data = raw.data;
     // A delete's success, and only a delete's, names the version that left and says it left.
     const deletion = operationId === DELETE_OPERATION_ID;
+    // Or a delete of a document already gone, which names no removal: no versions at all.
+    const gone = deletion && isRecord(data) && data.changed === false && data.version === undefined && data.deletedVersion === undefined;
     if (raw.error !== undefined || !isRecord(data) || typeof data.bundleId !== "string" || data.bundleId.length === 0 ||
         data.documentId !== expected.documentId || (expected.bundleId !== undefined && data.bundleId !== expected.bundleId) ||
-        !isContentVersion(data.version) || typeof data.changed !== "boolean" ||
-        (deletion ? !isContentVersion(data.deletedVersion) || data.deleted !== true : data.deletedVersion !== undefined || data.deleted !== undefined)) throw refuse();
+        (!gone && !isContentVersion(data.version)) || typeof data.changed !== "boolean" ||
+        (deletion ? (!gone && !isContentVersion(data.deletedVersion)) || data.deleted !== true : data.deletedVersion !== undefined || data.deleted !== undefined)) throw refuse();
     const accepted = pick(data, deletion ? DELETE_DATA_KEYS : DATA_KEYS) as WriteSuccess["data"];
     return { ok: true, operationId, data: { ...accepted, ...writeReport(data) } };
   }
