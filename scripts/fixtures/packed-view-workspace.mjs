@@ -87,13 +87,14 @@ assert.equal(
   (await workspace.document(docId)).version,
 );
 await assert.rejects(catalog.open("missing-workspace"));
-// A local workspace's operations run on its files, by id or through its workspace.
+// A local workspace's reads run on its files by id; its writes only through its workspace.
 const listed = await catalog.listOperations(local.label);
 assert.equal(listed.ok, true);
 assert.deepEqual(
   listed.listing.operations.map(({ operationId }) => operationId),
-  localOperationTools().map(({ operationId }) => operationId),
+  localOperationTools().filter(({ writes }) => !writes).map(({ operationId }) => operationId),
 );
+assert.equal((await catalog.runOperation(local.id, "documents.delete.v1", { documentId: docId })).refusal.code, "unknown_operation");
 assert.ok(localOperationTools().some(({ toolName }) => toolName === "read_document"));
 const ranRead = await catalog.runOperation(local.id, "documents.read.v1", { documentId: docId, bundleId: local.label });
 assert.equal(ranRead.ok, true);

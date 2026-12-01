@@ -401,6 +401,21 @@ test("an operation run on a checkout's folder is held to what sync can send: a h
   assert.equal(c.host.requests.length, 0, "nothing reaches the host");
 });
 
+test("history with content answers on a checkout's folder and on an unbound copy, through the guard", async () => {
+  const c = await hostedCheckout();
+  await cp(c.folder, path.join(c.cwd, "copy"), { recursive: true });
+  const copy = await realpath(path.join(c.cwd, "copy"));
+  await addCatalogEntry("copy", copy, { home: c.home });
+  for (const selector of [BUNDLE, "copy"]) {
+    const { bundle } = await createCatalogWorkspaceResolver({ home: c.home }).open(selector);
+    const history = await runLocalOperation(bundle, "documents.history.v1", { documentId: "notes/alpha", includeContent: true });
+    assert.equal(history.ok, true, `${selector}: ${JSON.stringify(history)}`);
+    const [latest] = (history as { data: { versions: { content?: string }[] } }).data.versions;
+    assert.match(String(latest?.content), /^---\n/);
+  }
+  assert.equal(c.host.requests.length, 0, "nothing reaches the host");
+});
+
 test("a provider read of a stale checkout pulls first, once per stale window in the process", async () => {
   const c = await hostedCheckout();
   const binding = (await bindingForPath(c.home, c.folder))!;

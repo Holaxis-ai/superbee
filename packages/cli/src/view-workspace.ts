@@ -104,7 +104,8 @@ export interface ViewWorkspace {
    * Runs one of {@link localOperationTools} on this workspace's folder and answers its envelope;
    * never throws for a refusal. A hosted checkout is its folder here: reads see unsent edits, and
    * a write is held to what sync can send, then reaches the host at the next sync. Writes are
-   * attributed to the workspace's actor.
+   * attributed to the workspace's actor. The catalog's by-id `runOperation` differs for a hosted
+   * checkout: it runs on the host, so its reads miss unsent edits.
    */
   runOperation(operationId: string, input: unknown): Promise<OperationEnvelope>;
   document(id: string): Promise<{

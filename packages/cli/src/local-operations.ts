@@ -83,6 +83,11 @@ export function localOperationTools(): readonly LocalOperationTool[] {
   return tools;
 }
 
+/** True when `operationId` names a local operation that writes. */
+export function writesLocally(operationId: string): boolean {
+  return localOperations.some(({ contract }) => contract.id === operationId && contract.writes === true);
+}
+
 /**
  * The store with the hosted checkout guard's refusals (`hosted/served-bundle.ts`) said as the
  * operation's own: the guard refuses a write sync could not send before the file is touched, so

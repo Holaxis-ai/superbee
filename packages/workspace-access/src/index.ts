@@ -56,13 +56,16 @@ export interface WorkspaceResolver<Context> {
   /**
    * The operations a workspace runs by id: a hosted checkout's as its host lists them (the hosted
    * client's `listOperations` for the workspace's bundle), or why the host was not asked; a local
-   * or Git folder's are the ones that run on its files.
+   * or Git folder's are the reads that run on its files. Writes are never listed here.
    */
   listOperations?(selector: string): Promise<HostedOperationListingAnswer | OperationsStop>;
   /**
    * One operation run by id: on a hosted checkout's host, the hosted client's `runOperation` answer
    * passed through unchanged (`input.bundleId` is the workspace's), or why the host was not asked;
-   * on a local or Git folder's files, its answer in the same shape.
+   * on a local or Git folder's files, its answer in the same shape. A local or Git folder runs reads
+   * only here: a write id answers `unknown_operation`, and writes go through the workspace's own
+   * operation tools. A hosted checkout differs from the workspace's own `runOperation`: here it runs
+   * on the host (no unsent edits, a write lands at once), there on its folder.
    */
   runOperation?(selector: string, operationId: string, input: JsonObject): Promise<HostedOperationRun | OperationsStop>;
 }

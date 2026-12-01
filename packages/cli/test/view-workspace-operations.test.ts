@@ -1,6 +1,6 @@
 // The local MCP app's seam to operations (`view-workspace/v1`): a workspace runs the local
-// operations on its own folder, and the catalog runs a local or Git workspace's operations by id
-// instead of stopping. The document read and search behind the app's tools go through
+// operations on its own folder, and the catalog runs a local or Git workspace's reads by id
+// instead of stopping; its writes go only through their own tools. The document read and search behind the app's tools go through
 // `documents.read.v1` and `documents.search.v1`.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -78,7 +78,7 @@ test("a fixed-folder workspace runs operations on its files: read, search and a 
   });
 });
 
-test("the catalog runs a local workspace's operations by id, and bundleId may name it", async (t) => {
+test("the catalog runs a local workspace's reads by id, and bundleId may name it", async (t) => {
   const { home, dir } = await folder(t);
   await addCatalogEntry("planning", dir, { home });
   await withIsolatedUserEnv(home, async () => {
@@ -87,8 +87,9 @@ test("the catalog runs a local workspace's operations by id, and bundleId may na
     assert.ok("ok" in listed && listed.ok);
     assert.deepEqual(
       listed.listing.operations.map(({ operationId }) => operationId),
-      localOperationTools().map(({ operationId }) => operationId),
+      localOperationTools().filter(({ writes }) => !writes).map(({ operationId }) => operationId),
     );
+    assert.ok(listed.listing.operations.every(({ annotations }) => annotations?.readOnlyHint === true));
     const read = listed.listing.operations.find(({ operationId }) => operationId === "documents.read.v1")!;
     assert.equal(read.title, "Read a Superbee document");
     assert.ok(read.dataJsonSchema);
@@ -104,4 +105,28 @@ test("the catalog runs a local workspace's operations by id, and bundleId may na
     const missing = await resolver.runOperation!(entry!.id, "documents.history.v1", { documentId: "notes/absent" });
     assert.deepEqual("ok" in missing && !missing.ok ? missing.refusal.code : undefined, "document_not_found");
   });
+});
+
+test("the catalog's by-id door refuses every write in the tools table on a local workspace, and the folder is unchanged", async (t) => {
+  const { home, dir } = await folder(t);
+  await addCatalogEntry("planning", dir, { home });
+  const writes = OPERATION_TOOLS.filter(({ annotations }) => !annotations.readOnlyHint).map(({ operationId }) => operationId);
+  assert.deepEqual(writes, localOperationTools().filter(({ writes }) => writes).map(({ operationId }) => operationId));
+  assert.ok(writes.includes("documents.delete.v1") && writes.includes("recipes.apply-evolution.v1"));
+  const before = await readFile(path.join(dir, "notes", "offsite.md"), "utf8");
+  await withIsolatedUserEnv(home, async () => {
+    const resolver = createCatalogWorkspaceResolver({ home, actor: "process:agent-test" });
+    const read = await resolver.runOperation!("planning", "documents.read.v1", { documentId: "notes/offsite" });
+    const { version } = (read as { data: { version: string } }).data;
+    for (const operationId of writes) {
+      const ran = await resolver.runOperation!("planning", operationId, { documentId: "notes/offsite", expectedVersion: version, setFields: { title: "Changed" } });
+      assert.ok("ok" in ran && !ran.ok, `${operationId} is refused`);
+      assert.equal(ran.refusal.code, "unknown_operation");
+      assert.match(ran.refusal.message, /writes, and this door runs reads only/);
+    }
+    // An input that is not an object reaches the operation's parse, not a TypeError.
+    const odd = await resolver.runOperation!("planning", "documents.read.v1", "notes/offsite" as never);
+    assert.deepEqual("ok" in odd && !odd.ok ? odd.refusal.code : undefined, "invalid_input");
+  });
+  assert.equal(await readFile(path.join(dir, "notes", "offsite.md"), "utf8"), before);
 });

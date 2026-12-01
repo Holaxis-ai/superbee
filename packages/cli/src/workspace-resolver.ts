@@ -30,7 +30,7 @@ import type { CheckoutBinding } from "./hosted/binding.js";
 import { openCheckoutConnection, type CheckoutConnection } from "./hosted/checkout-connection.js";
 import { isFolderAnswered } from "./hosted/folder-answered.js";
 import { bindingHostArgument } from "./hosted/marker.js";
-import { localOperationTools, runLocalOperation } from "./local-operations.js";
+import { localOperationTools, runLocalOperation, writesLocally } from "./local-operations.js";
 
 /** Hosted discovery time budget and lifetime of a cached answer. */
 export const WORKSPACE_HOSTED_BUDGET_MS = 1_500;
@@ -99,16 +99,23 @@ export function createCatalogWorkspaceResolver(
   };
 
   /**
-   * A local or Git workspace's operation, run on its files as `op run --dir` runs it. `bundleId`
-   * may name this entry (its id or label) and is then left out; naming another is refused.
+   * A local or Git workspace's read, run on its files as `op run --dir` runs it. A write is refused
+   * before the folder is opened: this door runs reads by id, as a host's does, and writes are
+   * reached only through their own tools (`localOperationTools()`, `ViewWorkspace.runOperation`).
+   * `bundleId` may name this entry (its id or label) and is then left out; naming another is refused.
    */
   const runLocal = async (selector: string, operationId: string, input: JsonObject): Promise<HostedOperationRun> => {
+    if (writesLocally(operationId)) {
+      return { ok: false, refusal: { code: "unknown_operation", message: `${operationId} writes, and this door runs reads only: use its own tool`, retryable: false } };
+    }
     const { entry, workspace } = await openSelected(selector);
-    const { bundleId, ...rest } = input;
+    // An input that is not an object goes to the operation as it is, for its parse to refuse.
+    const isObject = typeof input === "object" && input !== null && !Array.isArray(input);
+    const { bundleId, ...rest } = isObject ? input : ({} as JsonObject);
     if (bundleId !== undefined && bundleId !== selector && bundleId !== entry.id && bundleId !== entry.label) {
       return { ok: false, refusal: { code: "invalid_input", message: "the input names another bundle than this workspace's: leave bundleId out", retryable: false } };
     }
-    const answer = await runLocalOperation(workspace.bundle, operationId, rest, options.actor === undefined ? {} : { actor: options.actor });
+    const answer = await runLocalOperation(workspace.bundle, operationId, isObject ? rest : input, options.actor === undefined ? {} : { actor: options.actor });
     return answer.ok ? { ok: true, data: answer.data } : { ok: false, refusal: answer.error };
   };
 
@@ -192,7 +199,7 @@ export function createCatalogWorkspaceResolver(
     listOperations: captureRuntimeCallback(async (selector: string): Promise<HostedOperationListingAnswer | OperationsStop> => {
       const binding = await checkoutOf(selector);
       if ("local" in binding) {
-        const operations = localOperationTools().map(({ operationId, title, description, maximumOutputBytes, inputJsonSchema, resultJsonSchema, dataJsonSchema, annotations }) => ({
+        const operations = localOperationTools().filter(({ writes }) => !writes).map(({ operationId, title, description, maximumOutputBytes, inputJsonSchema, resultJsonSchema, dataJsonSchema, annotations }) => ({
           operationId, title, description, maximumOutputBytes, inputJsonSchema, resultJsonSchema, dataJsonSchema, annotations: { ...annotations },
         }));
         return { ok: true, listing: { operations, notes: [] } };
@@ -217,7 +224,8 @@ export function createCatalogWorkspaceResolver(
     runOperation: captureRuntimeCallback(async (selector: string, operationId: string, input: JsonObject): Promise<HostedOperationRun | OperationsStop> => {
       const binding = await checkoutOf(selector);
       if ("local" in binding) return runLocal(selector, operationId, input);
-      // Decided here before any request, as `op run` decides them.
+      // A hosted checkout runs on its host here, unlike `ViewWorkspace.runOperation`, which runs it
+      // on the folder (unsent edits seen, writes sent at the next sync). Decided here before any request, as `op run` decides them.
       if (isFolderAnswered(operationId)) return { stop: "folder_answers", operationId };
       if (namesOtherBundle(input, binding.bundle_id)) {
         return { ok: false, refusal: { code: "invalid_input", message: "the input names another bundle than this workspace's: leave bundleId out", retryable: false } };
