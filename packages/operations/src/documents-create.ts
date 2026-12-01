@@ -121,7 +121,7 @@ export const documentsCreate = defineOperation<
       buildCandidate: () => ({ frontmatter: structuredClone(frontmatter) as OkfDocument["frontmatter"], body }),
       assertCandidate: async (_existing, candidate) => {
         stillActive(context);
-        await assertBundleRules(ports, backend, undefined, { id, ...candidate });
+        await assertBundleRules(ports, backend, undefined, { id, ...candidate }, "frontmatter");
       },
     });
     await reportSaved(ports, { ...result, edition });

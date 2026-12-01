@@ -260,7 +260,7 @@ export const documentsUpdate = defineOperation<
         if (!existing) return;
         prior = existing;
         await checkCandidate(ports, existing, { id, ...candidate }, context);
-        await assertBundleRules(ports, backend, existing, { id, ...candidate });
+        await assertBundleRules(ports, backend, existing, { id, ...candidate }, "setFields");
         // OKF 0.3 keeps each link's text in Core's own guard (`preserveLinkText`).
         if (!okf03) assertBodyPreserved(existing, candidate.body, ports);
       },

@@ -11,6 +11,7 @@ import type { MemoryBackend } from "@superbee/core/memory-backend";
 import {
   LOCAL_WRITE_RULES,
   OperationRefusal,
+  WRITE_RULE_MESSAGES,
   documentsCreate,
   documentsReplace,
   documentsUpdate,
@@ -36,8 +37,8 @@ const update = (documentId: string, setFields: Record<string, unknown>): Write =
 const create = (documentId: string, frontmatter: Record<string, unknown>): Write => (backend, _versions, rules) =>
   runParsed(documentsCreate, { store: backend, rules }, { documentId, expectAbsent: true, frontmatter, body: "" }, context());
 
-/** `write` with `rule` on refuses `validation_failed`, nothing saved, with Core's `reason` behind
- * it; with no rules it saves. */
+/** `write` with `rule` on refuses `invalid_input` with the rule's own message and an input issue,
+ * nothing saved, with Core's `reason` behind it; with no rules it saves. */
 async function refusedOnlyUnder(
   rule: WriteRule,
   write: Write,
@@ -56,8 +57,12 @@ async function refusedOnlyUnder(
     } catch (error) {
       assert.equal(rules.length, 1, `refused without ${rule}: ${String(error)}`);
       assert.ok(error instanceof OperationRefusal);
-      assert.equal(error.code, "validation_failed");
+      assert.equal(error.code, "invalid_input");
       assert.equal(error.details?.writeState, "not_applied");
+      assert.match(String(error.answerMessage), /nothing was saved/);
+      const issues = error.details?.inputIssues as { path: string; message: string }[];
+      assert.equal(issues.length, 1);
+      assert.equal(issues[0]!.message, error.answerMessage);
       assert.ok(error.cause instanceof cause, String(error.cause));
       assert.equal((error.cause as { reason?: string }).reason, reason);
       assert.equal(await backend.read(id).then(({ version }) => version, () => null), before);
@@ -145,21 +150,71 @@ test("dependencies: a problem the stored declaration already has does not block 
   assert.equal((await backend.read("docs/dependencies")).doc.frontmatter.title, "D 2");
 });
 
-test("the local ports run the bundle rules, and not the whole-replace guards' blank-body rule", async () => {
-  assert.deepEqual([...LOCAL_WRITE_RULES], ["convention_overwrite", "bundle_id", "dependencies"]);
+test("the local ports run the bundle rules and keep a Convention's schema, and not the whole-replace guards", async () => {
+  assert.deepEqual([...LOCAL_WRITE_RULES], ["convention_schema", "bundle_id", "dependencies"]);
   const { backend, versions } = await store("0.2");
   const ports = localPorts(backend);
+  type Answer = { ok: boolean; data?: { version: string }; error?: { code: string; message: string; inputIssues?: { path: string }[] } };
   const answer = (id: string, input: Record<string, unknown>) =>
-    localOperations.find(({ contract }) => contract.id === id)!.answer(input, ports, context()) as Promise<{ ok: boolean; error?: { code: string } }>;
-  const convention = await answer("documents.replace.v1", {
-    documentId: "conventions/note",
-    expectedVersion: versions["conventions/note"],
-    frontmatter: { type: "Convention", title: "Note", governs: "Note" },
-    body: "# Note\n",
-  });
-  assert.equal(convention.error?.code, "validation_failed");
+    localOperations.find(({ contract }) => contract.id === id)!.answer(input, ports, context()) as Promise<Answer>;
   const bundleId = await answer("documents.update.v1", { documentId: "docs/bundle", expectedVersion: versions["docs/bundle"], setFields: { bundle_id: "elsewhere" } });
-  assert.equal(bundleId.error?.code, "validation_failed");
+  assert.equal(bundleId.error?.code, "invalid_input");
+  assert.equal(bundleId.error?.message, WRITE_RULE_MESSAGES.bundle_id);
+  assert.equal(bundleId.error?.inputIssues?.[0]?.path, "setFields.bundle_id");
   const blank = await answer("documents.replace.v1", { documentId: "notes/verified", expectedVersion: versions["notes/verified"], frontmatter: { type: "Note", title: "V" }, body: "" });
   assert.equal(blank.ok, true);
+
+  // A Convention through the local tools door: everything but its type, governs and fields may change.
+  const authored = async () => {
+    const { doc, version } = await backend.read("conventions/note");
+    const { generated: _generated, ...frontmatter } = doc.frontmatter;
+    return { frontmatter, body: doc.body, version };
+  };
+  const replace = async (change: (frontmatter: Record<string, unknown>) => Record<string, unknown>, body?: (body: string) => string) => {
+    const read = await authored();
+    return answer("documents.replace.v1", { documentId: "conventions/note", expectedVersion: read.version, frontmatter: change(read.frontmatter), body: body ? body(read.body) : read.body });
+  };
+  assert.equal((await replace((f) => f, (b) => `${b}\nA longer description.\n`)).ok, true, "a body edit");
+  const linked = await authored();
+  assert.equal((await answer("documents.update.v1", { documentId: "conventions/note", expectedVersion: linked.version, body: `${linked.body}\nSee [one](../notes/one.md).\n` })).ok, true);
+  assert.equal((await replace((f) => f, (b) => b.replace(/\nSee \[one\]\(\.\.\/notes\/one\.md\)\.\n/, ""))).ok, true, "a link removed by replace");
+  assert.doesNotMatch((await backend.read("conventions/note")).doc.body, /notes\/one/);
+  assert.equal((await replace((f) => ({ ...f, title: "Notes", links: { cites: "Note" }, claim: { field: "owner" } }))).ok, true, "links and claim");
+  const fields = { required: [], optional: ["owner"] };
+  for (const [label, change, path] of [
+    ["governs", (f: Record<string, unknown>) => ({ ...f, governs: "Memo" }), "frontmatter.governs"],
+    ["a required field", (f: Record<string, unknown>) => ({ ...f, fields: { ...fields, required: ["owner"], optional: [] } }), "frontmatter.fields"],
+    ["a field's values", (f: Record<string, unknown>) => ({ ...f, fields: { ...fields, values: { owner: ["ada"] } } }), "frontmatter.fields"],
+    ["a field's type", (f: Record<string, unknown>) => ({ ...f, fields: { ...fields, types: { owner: "slug" } } }), "frontmatter.fields"],
+    ["a retype away from Convention", (f: Record<string, unknown>) => ({ ...f, type: "Note" }), "frontmatter.type"],
+  ] as const) {
+    const before = (await backend.read("conventions/note")).version;
+    const refused = await replace(change);
+    assert.equal(refused.error?.code, "invalid_input", label);
+    assert.equal(refused.error?.message, WRITE_RULE_MESSAGES.convention_schema, label);
+    assert.equal(refused.error?.inputIssues?.[0]?.path, path, label);
+    assert.equal((await backend.read("conventions/note")).version, before, `${label}: nothing saved`);
+  }
+});
+
+test("a dependency refusal on create says what the declaration needs, at the entry, in error.inputIssues", async () => {
+  const { backend, versions } = await store("0.2");
+  await backend.delete("docs/dependencies", { expectedVersion: versions["docs/dependencies"]! });
+  const ports = localPorts(backend);
+  const create = localOperations.find(({ contract }) => contract.id === "documents.create.v1")!;
+  for (const [entries, need, path] of [
+    [{ "BAD!": { bundle_id: "x" } }, /each alias is a lowercase letter/, "frontmatter.dependencies.BAD!"],
+    [{ me: { bundle_id: "here-bundle" } }, /no entry names this bundle's own bundle_id/, "frontmatter.dependencies.me"],
+  ] as const) {
+    const answer = (await create.answer(
+      { documentId: "docs/dependencies", expectAbsent: true, frontmatter: { type: "Bundle Dependencies", dependencies: entries }, body: "" },
+      ports,
+      context(),
+    )) as { ok: boolean; error?: { code: string; message: string; inputIssues?: { path: string; message: string }[] } };
+    assert.equal(answer.error?.code, "invalid_input");
+    assert.match(answer.error!.message, need);
+    assert.doesNotMatch(answer.error!.message, /here-bundle|BAD!/, "the message quotes no value");
+    assert.deepEqual(answer.error?.inputIssues, [{ path, message: answer.error!.message }]);
+    await assert.rejects(backend.read("docs/dependencies"));
+  }
 });

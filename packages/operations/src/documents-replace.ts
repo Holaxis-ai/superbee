@@ -164,7 +164,7 @@ export const documentsReplace = defineOperation<
         if (!existing) return;
         prior = existing;
         await checkCandidate(ports, existing, { id, ...candidate }, context);
-        await assertBundleRules(ports, backend, existing, { id, ...candidate });
+        await assertBundleRules(ports, backend, existing, { id, ...candidate }, "frontmatter");
         if (!ports.allowTypeChange && candidate.frontmatter.type !== existing.frontmatter.type) throw notApplied("invalid_input");
         // OKF 0.3 keeps each link's text in Core's own guard (`preserveLinkText`).
         if (!okf03) assertBodyPreserved(existing, candidate.body, ports);

@@ -57,15 +57,21 @@ The optional write ports are the door's to set, never input keys:
 - `rules` names Core's rules the write runs beyond its own. None runs unless named, since a door
   may have its own check that answers first (the hosted service proves a Convention change itself,
   and its sync pushes `docs/bundle` and `docs/dependencies` as ordinary documents). The local
-  ports run the three bundle rules (`LOCAL_WRITE_RULES`):
-  - `convention_overwrite` (replace): a Kind's Convention is never replaced whole.
+  ports run `LOCAL_WRITE_RULES`: `convention_schema`, `bundle_id` and `dependencies`.
+  - `convention_overwrite` (replace): a Kind's Convention is never replaced whole, for a door whose
+    caller cannot send its schema (`doc write`).
+  - `convention_schema` (update, replace): a Convention keeps its type, `governs` and `fields`,
+    which change through `kinds.change-field.v1`; its title, body, links and other settings may
+    change.
   - `body_would_blank` (replace): an empty body never blanks a stored one, for a door whose empty
     body means its caller gave none.
   - `bundle_id` (update, replace): `docs/bundle` keeps its declared `bundle_id`.
   - `dependencies` (create, update, replace): `docs/dependencies` gains no problem Core's parser
     drops.
 
-  A rule's refusal is `validation_failed`, nothing saved, with Core's typed error as its `cause`.
+  A rule's refusal is `invalid_input`, nothing saved, with its own fixed message
+  (`WRITE_RULE_MESSAGES`, or what a dependency entry needs) saying what to do instead, the same
+  text as an input issue at the field, and Core's typed error as its `cause`.
 
 A refusal of a new id (reserved, not canonical, or colliding with a stored path under another
 spelling) carries Core's error for it as its `cause`, which names the spelling to use; a door in
