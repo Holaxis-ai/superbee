@@ -40,7 +40,15 @@ test("on a filesystem bundle, an id held under another spelling is never written
     await runOperation(documentsReplace, { documentId: "notes/ONE", expectedVersion: version, frontmatter: { type: "Note" }, body: "" }, ports, context()),
     await runOperation(documentsDelete, { documentId: "NOTES/one", expectedVersion: version }, ports, context()),
   ];
-  for (const answer of answers) {
+  for (const [index, answer] of answers.entries()) {
+    // Where spellings are distinct ids, the delete names a document that is not there: already gone
+    // is a success that removed nothing.
+    if (index === 2 && !caseInsensitive) {
+      const { ok, data } = answer as { ok: boolean; data: { changed: boolean; deleted: boolean } };
+      assert.equal(ok, true);
+      assert.deepEqual({ changed: data.changed, deleted: data.deleted }, { changed: false, deleted: true });
+      continue;
+    }
     const { error } = answer as { ok: false; error: { code: string; writeState: string } };
     assert.equal(error.code, caseInsensitive ? "document_id_collision" : "document_not_found");
     assert.equal(error.writeState, "not_applied");
