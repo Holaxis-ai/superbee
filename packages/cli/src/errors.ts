@@ -114,7 +114,18 @@ export type CliErrorCode =
    */
   | "TRANSFER_INTERRUPTED"
   /** `doc import --resume` met a changed source or a document it did not write. Exit 5. */
-  | "TRANSFER_RESUME_CONFLICT";
+  | "TRANSFER_RESUME_CONFLICT"
+  /**
+   * `search` terms occur too often in the bundle to rank. Retry with fewer or more specific terms.
+   * Exit 2: a different query fixes it, but it is not a malformed request.
+   */
+  | "SEARCH_TOO_BROAD"
+  /**
+   * `search` could not use its on-disk index here and the bundle is over the in-memory search
+   * bounds (`details.limit`; `details.index` names why the index was not used). No query change
+   * fixes it. Exit 1.
+   */
+  | "SEARCH_TOO_LARGE";
 
 /** The capped exit-code taxonomy (§6). More codes become brittle; refine via `code` instead. */
 export const EXIT = {
@@ -157,6 +168,8 @@ const CODE_EXIT: Record<CliErrorCode, number> = {
   TRANSFER_PLAN_CHANGED: EXIT.CONFLICT,
   TRANSFER_INTERRUPTED: EXIT.CONFLICT,
   TRANSFER_RESUME_CONFLICT: EXIT.CONFLICT,
+  SEARCH_TOO_BROAD: EXIT.USAGE,
+  SEARCH_TOO_LARGE: EXIT.RUNTIME,
 };
 
 export interface CliErrorOptions {

@@ -1,0 +1,209 @@
+// Local search for every CLI door over a bundle folder: `superbee search`, the View workspace's
+// search and `op run documents.search.v1`. One source serves all three: Core's search index kept
+// on disk in the person's private state, falling back to Core's in-memory source only when that
+// index cannot be used here. No corpus size chooses between the two.
+//
+// The index is derived state: one SQLite file per bundle folder (and per index build, through
+// `localSearchIndexFileKey()`), under `<state root>/search-index/`. Private state and bundle content
+// stay physically disjoint: the file is never written inside the bundle, and Core refuses a path
+// that would be.
+import { createHash } from "node:crypto";
+import { lstat, mkdir, realpath } from "node:fs/promises";
+import { homedir } from "node:os";
+import path from "node:path";
+
+import { foldPath, type Bundle } from "@superbee/core";
+import { backendFor } from "@superbee/core/bundle-ops";
+import {
+  SearchBroadQueryError,
+  SearchLimitError,
+  searchSourceFromBackend,
+  type SearchSource,
+  type SearchStopV1,
+} from "@superbee/core/search";
+import {
+  LocalSearchIndexUnavailableError,
+  localSearchIndexFileKey,
+  openLocalSearchIndex,
+  type LocalSearchIndexV1,
+} from "@superbee/core/search-index";
+import type { StorageBackend } from "@superbee/core/storage";
+
+import { ensureUserStateRoot, privateStateEntryIsSafe, type UserStateInput } from "./user-state.js";
+
+/** The folder under the private state root that holds one index file per bundle folder. */
+export const SEARCH_INDEX_DIR_NAME = "search-index";
+
+/** A first build over at least this many documents is announced, so it does not look hung. The
+ * board's 7,750 documents take about 7.5 s; a thousand take about one second. */
+export const SEARCH_INDEX_BUILD_NOTICE_DOCUMENTS = 1_000;
+
+/**
+ * The in-memory fallback's corpus is over Core's in-memory bounds. Still a `SearchLimitError`, so
+ * an operation answers `result_too_large`; its message says the bundle is too large for in-memory
+ * search and why the disk index was not used. No change to the query can fix it.
+ */
+export class SearchCorpusTooLargeError extends SearchLimitError {
+  readonly indexReason: string;
+
+  constructor(limit: SearchLimitError, unavailable: LocalSearchIndexUnavailableError) {
+    super(
+      limit.limit,
+      limit.max,
+      limit.actual,
+      `This bundle is too large for in-memory search (over its ${limit.limit} limit of ${limit.max}). ` +
+        `The on-disk search index was not used: ${unavailable.message}`,
+    );
+    this.name = "SearchCorpusTooLargeError";
+    this.indexReason = unavailable.reason;
+  }
+}
+
+export interface LocalSearchDeps {
+  /** Whose private state root holds the index; the person's home by default. */
+  readonly home?: UserStateInput;
+  /** Where the one-line notes go; stderr by default. Never stdout. */
+  readonly stderr?: (text: string) => void;
+  /** Opens the index; Core's by default. A seam for tests. */
+  readonly openIndex?: typeof openLocalSearchIndex;
+  /** A first build over at least this many documents is announced; a seam for tests. */
+  readonly buildNoticeDocuments?: number;
+}
+
+/** The index file for `bundleRoot`: its real folder path (case-folded where the filesystem folds
+ * case) hashed, plus the key of the index build, so two bundles, two tool versions or two Node
+ * versions never share a file. */
+export async function searchIndexPath(stateRoot: string, bundleRoot: string): Promise<string> {
+  const real = await realpath(bundleRoot);
+  const identity = process.platform === "darwin" || process.platform === "win32" ? foldPath(real) : real;
+  const folder = createHash("sha256").update(identity, "utf8").digest("hex").slice(0, 32);
+  return path.join(stateRoot, SEARCH_INDEX_DIR_NAME, `${folder}-${localSearchIndexFileKey()}.sqlite`);
+}
+
+type Opened = { readonly index: LocalSearchIndexV1 } | { readonly unavailable: LocalSearchIndexUnavailableError };
+
+/**
+ * The local search of one bundle folder. `source()` answers one search: the disk index when it can,
+ * else the in-memory source with one note on stderr per `LocalSearch`. The index opens on the first
+ * search and stays open until `close()`; each search still sees the folder as it is now.
+ */
+export class LocalSearch {
+  readonly #bundle: Bundle;
+  readonly #deps: LocalSearchDeps;
+  #opening: Promise<Opened> | undefined;
+  readonly #noted = new Set<"build" | "fallback">();
+
+  constructor(bundle: Bundle, deps: LocalSearchDeps = {}) {
+    this.#bundle = bundle;
+    this.#deps = deps;
+  }
+
+  /** A source for one search over `store` (the bundle's own backend by default). */
+  source(store: StorageBackend = backendFor(this.#bundle)): SearchSource {
+    let answered: SearchSource | undefined;
+    return {
+      evidence: async (terms, filters, bounds, stop) => {
+        answered = undefined;
+        const opened = await this.#open(store);
+        let unavailable: LocalSearchIndexUnavailableError;
+        if ("index" in opened) {
+          try {
+            const batch = await opened.index.evidence(terms, filters, bounds, stop);
+            answered = opened.index;
+            return batch;
+          } catch (error) {
+            if (!(error instanceof LocalSearchIndexUnavailableError)) throw error;
+            unavailable = error;
+          }
+        } else {
+          unavailable = opened.unavailable;
+        }
+        this.#note("fallback", `note: the local search index is unavailable (${unavailable.reason}); searching in memory instead.\n`);
+        const memory = await inMemory(store, stop, unavailable);
+        const batch = await memory.evidence(terms, filters, bounds, stop);
+        answered = memory;
+        return batch;
+      },
+      text: async (hits) => {
+        if (answered === undefined) throw new Error("Search text was asked for before any evidence");
+        return answered.text(hits);
+      },
+    };
+  }
+
+  /** Releases the index file. Later searches open it again. */
+  close(): void {
+    const opening = this.#opening;
+    this.#opening = undefined;
+    void opening?.then((opened) => ("index" in opened ? opened.index.close() : undefined), () => undefined);
+  }
+
+  #note(kind: "build" | "fallback", line: string): void {
+    if (this.#noted.has(kind)) return;
+    this.#noted.add(kind);
+    (this.#deps.stderr ?? ((text: string) => void process.stderr.write(text)))(line);
+  }
+
+  #open(store: StorageBackend): Promise<Opened> {
+    this.#opening ??= this.#openIndex(store).then(
+      (index) => ({ index }),
+      (error: unknown) => {
+        if (error instanceof LocalSearchIndexUnavailableError) return { unavailable: error };
+        throw error;
+      },
+    );
+    return this.#opening;
+  }
+
+  async #openIndex(store: StorageBackend): Promise<LocalSearchIndexV1> {
+    let indexPath: string;
+    try {
+      const stateRoot = await ensureUserStateRoot(this.#deps.home ?? homedir());
+      indexPath = await searchIndexPath(stateRoot, this.#bundle.root);
+      const folder = path.dirname(indexPath);
+      await mkdir(folder, { recursive: true, mode: 0o700 });
+      if (!privateStateEntryIsSafe(await lstat(folder), "directory", this.#deps.home))
+        throw new Error("the search index folder is not a private directory");
+    } catch (error) {
+      throw new LocalSearchIndexUnavailableError("index-unusable", { cause: error });
+    }
+    const fresh = await isEmptyOrAbsent(indexPath);
+    const index = await (this.#deps.openIndex ?? openLocalSearchIndex)({ backend: store, root: this.#bundle.root, indexPath });
+    if (fresh) await this.#announceFirstBuild(store);
+    return index;
+  }
+
+  /** A first build of a large bundle takes seconds: say so once, before it starts. */
+  async #announceFirstBuild(store: StorageBackend): Promise<void> {
+    const documents = (await store.list()).length;
+    if (documents < (this.#deps.buildNoticeDocuments ?? SEARCH_INDEX_BUILD_NOTICE_DOCUMENTS)) return;
+    this.#note(
+      "build",
+      `note: building this bundle's search index (${documents.toLocaleString("en-US")} documents); ` +
+        "this first search takes a few seconds, later ones are fast.\n",
+    );
+  }
+}
+
+async function isEmptyOrAbsent(file: string): Promise<boolean> {
+  try {
+    return (await lstat(file)).size === 0;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
+
+/** Core's in-memory source, with a corpus-limit refusal that says why the disk index was not used. */
+async function inMemory(
+  store: StorageBackend,
+  stop: SearchStopV1 | undefined,
+  unavailable: LocalSearchIndexUnavailableError,
+): Promise<SearchSource> {
+  try {
+    return await searchSourceFromBackend(store, stop === undefined ? {} : { stop });
+  } catch (error) {
+    if (error instanceof SearchLimitError && !(error instanceof SearchBroadQueryError))
+      throw new SearchCorpusTooLargeError(error, unavailable);
+    throw error;
+  }
+}

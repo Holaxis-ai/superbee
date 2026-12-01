@@ -487,6 +487,18 @@ remain visible. Empty results succeed with count zero. Invalid input or an unava
 search is USAGE (exit 2), before local reads for malformed requests. `list` and `query` retain
 their frontmatter-only behavior.
 
+`search`, `op run documents.search.v1` on a local bundle and the View workspace's search share one
+local source: core's search index kept on disk, one file per bundle folder under
+`<state root>/search-index/`, never inside the bundle, with no corpus-size limit. The first search
+of a bundle of 1,000 or more documents builds it and says so in one stderr line; later searches
+print nothing. When the index cannot be used here (no `node:sqlite` or FTS5, an unusable state
+root, a lock held too long), search falls back to the in-memory source with one stderr line naming
+the reason. stdout stays the answer. A query whose terms occur too often to rank is
+`SEARCH_TOO_BROAD` (exit 2; retry with fewer or more specific terms). A bundle over the in-memory
+bounds, reachable only on that fallback, is `SEARCH_TOO_LARGE` (exit 1, `details.limit` and
+`details.index`), never USAGE: no change to the query fixes it. Evidence:
+`packages/cli/test/local-search.test.ts`.
+
 ## Integration authoring: inert validation and recorded tests
 
 `recipe validate <path> [--readme] [--json]` uses core's recipe/Kind/Connector and shipped-profile

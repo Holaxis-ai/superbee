@@ -7,14 +7,21 @@ import { versionOfBytes, type Bundle } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
 import type { OperationContext } from "@superbee/operations";
 import { localPorts, type LocalPorts } from "@superbee/operations/local";
+import { LocalSearch, type LocalSearchDeps } from "./local-search.js";
 
 /** A context with no deadline: a command runs until it finishes or `signal` aborts. */
 export function cliOperationContext(signal: AbortSignal = new AbortController().signal): OperationContext {
   return { requestId: crypto.randomUUID(), now: new Date(), deadline: new Date(8.64e15), signal };
 }
 
-/** Every port the local operations take, over `bundle`'s store. A search cursor is bound to the
- * bundle's root, as `superbee search` binds it. */
-export function localBundlePorts(bundle: Bundle): LocalPorts {
-  return localPorts(backendFor(bundle), { searchScope: versionOfBytes(bundle.root) });
+/** Every port the local operations take, over `bundle`'s store. Search goes through the same
+ * local search as `superbee search` (the disk index, in memory only when it is unavailable), and a
+ * search cursor is bound to the bundle's root, as `superbee search` binds it. The index stays open
+ * for the ports' lifetime, one command. */
+export function localBundlePorts(bundle: Bundle, search: LocalSearchDeps = {}): LocalPorts {
+  const local = new LocalSearch(bundle, search);
+  return localPorts(backendFor(bundle), {
+    searchScope: versionOfBytes(bundle.root),
+    searchSource: async (store) => local.source(store),
+  });
 }

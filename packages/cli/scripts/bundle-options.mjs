@@ -59,6 +59,7 @@ export const workspaceAliases = {
       "@superbee/core/site-capabilities": r("../core/src/site-capabilities.ts"),
       "@superbee/core/source-profiles": r("../core/src/source-profiles/index.ts"),
       "@superbee/core/search": r("../core/src/search/index.ts"),
+      "@superbee/core/search-index": r("../core/src/search-index.ts"),
       // The operations package and the Core subpaths only it reaches, source-aliased like the rest
       // so the artifact carries one copy of Core.
       "@superbee/core/code-unit-order": r("../core/src/code-unit-order.ts"),
