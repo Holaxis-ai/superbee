@@ -24,7 +24,7 @@ import {
 } from "@superbee/core/recipe-lifecycle";
 import { resolveRecipe, type RecipeSource } from "@superbee/core/recipe-sources";
 import type { LoadResult, LoadedRecipe } from "@superbee/core/recipes";
-import { InvalidInputError, MalformedDocumentError, type StorageBackend } from "@superbee/core/storage";
+import { InvalidInputError, MalformedDocumentError, VersionConflict, type StorageBackend } from "@superbee/core/storage";
 import type { z } from "zod";
 import {
   RECIPE_EVOLUTION_MAX_BLOCKERS,
@@ -55,8 +55,9 @@ export interface RecipeEvolutionApplyPorts extends RecipeEvolutionPorts {
    * reads the bundle after the commit, through which the apply checks the bundle again. A
    * `VersionConflict` says a target moved; an `OperationRefusal` (a scope, capacity or
    * compatibility refusal, say) passes to the caller as it is, `not_applied` unless it names its
-   * own `writeState`; any other failure is an unknown outcome. Absent: each target is written
-   * through `store` in turn.
+   * own `writeState`; any other failure, whatever its type, is an unknown outcome. The writes name
+   * no writer: the door attributes the set to the caller it admitted, as `actor` says. Absent:
+   * each target is written through `store` in turn.
    */
   readonly commitSet?: DocumentSetCommit;
 }
@@ -239,10 +240,16 @@ function applyRefusal(error: unknown, readLimitExceeded?: (error: unknown) => bo
     if (error.reason === "race" || error.reason === "edition_changed")
       return refuse("version_conflict", known, "The bundle changed while the plan was being applied. Preview the recipe again.");
     if (error.reason === "write_policy") return refuse("write_rejected", known);
+    // The door's refusal describes its one write (or its set commit). With nothing written before
+    // it, it passes as it is; after earlier targets were written, their state and lists win.
     const door = error.cause instanceof OperationRefusal ? error.cause : undefined;
     if (door) {
-      if (door.details?.writeState !== undefined) return door;
-      return new OperationRefusal(door.code, door.answerMessage, { ...known, ...door.details }, { cause: door.cause });
+      if (completed.length === 0 && door.details?.writeState !== undefined) return door;
+      const details =
+        completed.length === 0
+          ? { ...known, ...door.details }
+          : { ...door.details, ...known, ...(door.details?.writeState === "unknown" ? { writeState: "unknown" } : {}) };
+      return new OperationRefusal(door.code, door.answerMessage, details, { cause: door.cause });
     }
     // The guarded store stopped the request before the call, so that target was not written.
     const stopped = causeOf(error.cause, OperationStopped);
@@ -286,12 +293,24 @@ export const recipesApplyEvolution = defineOperation(
       throw beforeWriting(error, readLimitExceeded);
     }
     // The door's commit, stopping the request at its deadline or cancellation before it saves, and
-    // reading the bundle afterwards under the same watch.
+    // reading the bundle afterwards under the same watch. Only a lost race or the door's own
+    // refusal says nothing was saved; any other failure, whatever its type, may have saved the set.
     const commit: DocumentSetCommit | undefined =
       commitSet &&
       (async (writes) => {
-        checkActive(context);
-        const committed = await commitSet(writes);
+        try {
+          checkActive(context);
+        } catch (error) {
+          throw error instanceof OperationStopped ? new OperationRefusal(error.code, undefined, undefined, { cause: error }) : error;
+        }
+        let committed: Awaited<ReturnType<DocumentSetCommit>>;
+        try {
+          committed = await commitSet(writes);
+        } catch (error) {
+          if (error instanceof VersionConflict || error instanceof OperationRefusal) throw error;
+          const progress = { completed: [], pending: writes.map((write) => write.doc.id) };
+          throw new OperationRefusal("write_outcome_unknown", undefined, { writeState: "unknown", ...progress }, { cause: error });
+        }
         return { versions: committed.versions, after: guarded(committed.after, context) };
       });
     let result: RecipeEvolutionApplyResult;

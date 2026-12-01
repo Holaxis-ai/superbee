@@ -5,9 +5,11 @@ import { MemoryBackend } from "@superbee/core/memory-backend";
 import { installRecipe, planRecipeEvolution, type DocumentSetCommit, type DocumentSetWrite } from "@superbee/core/recipe-lifecycle";
 import type { RecipeSource } from "@superbee/core/recipe-sources";
 import { parseRecipeFiles, type LoadedRecipe } from "@superbee/core/recipes";
-import { MalformedDocumentError, VersionConflict, type StorageBackend } from "@superbee/core/storage";
+import { InvalidInputError, MalformedDocumentError, VersionConflict, type StorageBackend } from "@superbee/core/storage";
+import { DocumentNotFoundError } from "@superbee/core/document-mutation";
 import {
   OperationRefusal,
+  OperationStopped,
   answerSchema,
   jsonSchema,
   recipesApplyEvolution,
@@ -332,6 +334,27 @@ test("a write that fails in an unknown way says the outcome is unknown, after wh
   assert.deepEqual(error.pending, ["conventions/widget"]);
 });
 
+test("a door's refusal at a later target says what earlier targets wrote, whatever state it names", async () => {
+  for (const writeState of ["not_applied", undefined, "unknown"]) {
+    const store = await installed();
+    const token = await tokenOf(store);
+    const refusing = withWriteHook(
+      store,
+      (id) => {
+        if (id === "conventions/widget")
+          throw new OperationRefusal("result_too_large", undefined, writeState === undefined ? undefined : { writeState });
+      },
+      true,
+    );
+    const error = errorOf(await apply(refusing, token));
+    assert.equal(error.code, "result_too_large");
+    assert.equal(error.writeState, writeState === "unknown" ? "unknown" : "partial", String(writeState));
+    assert.deepEqual((error.completed as Array<{ id: string }>).map((row) => row.id), ["conventions/gadget"]);
+    assert.deepEqual(error.pending, ["conventions/widget"]);
+    assert.deepEqual(await optionalOf(store, "conventions/gadget"), ["size", "colour"]);
+  }
+});
+
 test("a request cancelled between writes answers what it wrote, not as if nothing were saved", async () => {
   const store = await installed();
   const token = await tokenOf(store);
@@ -526,6 +549,27 @@ test("a set commit that loses its race, fails unknowably or is not reached says 
   // The commit may have saved the set.
   const unknown = errorOf(await applySet(store, token, async () => Promise.reject(new Error("connection reset"))));
   assert.deepEqual([unknown.code, unknown.writeState], ["write_outcome_unknown", "unknown"]);
+  // A typed error, bare or as a cause, from a commit that saved the set does not say it was not saved.
+  for (const failure of [
+    () => new Error("wrapped", { cause: new InvalidInputError("late") }),
+    () => new DocumentNotFoundError("conventions/widget"),
+    () => new Error("stopped", { cause: new OperationStopped("cancelled") }),
+  ]) {
+    const saved = await installed();
+    const savedToken = await tokenOf(saved);
+    const saving = commitInto(saved);
+    const late = errorOf(await applySet(saved, savedToken, async (writes) => {
+      await saving(writes);
+      throw failure();
+    }));
+    assert.deepEqual([late.code, late.writeState, late.completed, late.pending], [
+      "write_outcome_unknown",
+      "unknown",
+      [],
+      ["conventions/gadget", "conventions/widget"],
+    ]);
+    assert.deepEqual(await optionalOf(saved, "conventions/widget"), ["size", "colour"]);
+  }
   // A request cancelled before the commit never reaches it.
   const controller = new AbortController();
   const calls: DocumentSetWrite[][] = [];

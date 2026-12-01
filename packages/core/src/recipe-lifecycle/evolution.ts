@@ -152,17 +152,19 @@ export interface RecipeEvolutionApplyResult {
 }
 
 /** One write of a planned set: the whole document as it is to be stored, and the version it
- * replaces (`null`: the document must be absent). */
+ * replaces: a version, `null` when the document must be absent, or left out for a write that
+ * holds whatever is there. */
 export interface DocumentSetWrite {
   doc: OkfDocument;
-  expectedVersion: Version | null;
+  expectedVersion?: Version | null;
 }
 
 /**
- * Commits a planned set of writes all at once or not at all, checking every `expectedVersion`
- * (a `VersionConflict` when one has moved). Answers each write's new version, in order, and a
- * backend that reads the bundle after the commit. A throw that is not a `VersionConflict` may
- * have saved the set, unless the caller's own error type says otherwise.
+ * Commits a planned set of writes all at once or not at all, checking every given
+ * `expectedVersion` (a `VersionConflict` when one has moved). Answers each write's new version, in
+ * order, and a backend that reads the bundle after the commit. A throw that is not a
+ * `VersionConflict` may have saved the set, unless the caller's own error type says otherwise.
+ * The set names no writer: the commit attributes it to the caller its door admitted.
  */
 export type DocumentSetCommit = (
   writes: readonly DocumentSetWrite[],
@@ -1259,12 +1261,13 @@ const unwrittenOf = (completed: RecipeEvolutionCompletedDefinition[], staged: Re
   completed.filter(row => !staged.has(row));
 
 /** A backend that reads through `backend` and keeps each write in `writes` instead of saving it. */
-function stagingBackend(backend: StorageBackend, writes: DocumentSetWrite[]): StorageBackend {
+export function stagingBackend(backend: StorageBackend, writes: DocumentSetWrite[]): StorageBackend {
   return new Proxy(backend, {
     get(target, property) {
       if (property === "write") {
         return async (_id: ConceptId, doc: OkfDocument, options?: { expectedVersion?: Version | null }) => {
-          writes.push({ doc: structuredClone(doc), expectedVersion: options?.expectedVersion ?? null });
+          const expected = options?.expectedVersion;
+          writes.push({ doc: structuredClone(doc), ...(expected === undefined ? {} : { expectedVersion: expected }) });
           return "";
         };
       }
@@ -1371,7 +1374,11 @@ export async function applyRecipeEvolution(
     try {
       committed = await commit(staged.map(write => structuredClone(write)));
     } catch (error) {
-      throw interruption(error, error instanceof VersionConflict ? error.id : pending.join("', '"), unwritten, pending);
+      // Only a lost race is known to have saved nothing; any other failure, typed or not, may
+      // have saved the set.
+      if (error instanceof VersionConflict) throw interruption(error, error.id, unwritten, pending);
+      const message = `the set commit failed: ${error instanceof Error ? error.message : String(error)}`;
+      throw new RecipeEvolutionInterrupted("other", message, unwritten, pending, error);
     }
     if (committed.versions.length !== staged.length) {
       throw new RecipeEvolutionInterrupted(
