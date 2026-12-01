@@ -23,9 +23,15 @@ async function importBuiltCore(leaf) {
   }
 }
 const { meaningfulChangeTimeValue } = await importBuiltCore("meaningful-change-time");
-const { DEFAULT_OKF_AUTHORING_VERSION, SUPPORTED_OKF_AUTHORING_VERSIONS } = await importBuiltCore("okf-authoring");
+const { SUPPORTED_OKF_AUTHORING_VERSIONS } = await importBuiltCore("okf-authoring");
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const cliInitHelp = spawnSync(process.execPath, [path.join(root, "packages/superbee/dist/superbee.mjs"), "init", "--help"], {
+  encoding: "utf8",
+});
+assert.equal(cliInitHelp.status, 0, cliInitHelp.stderr);
+const defaultCliEdition = /New bundle edition \(default: (\d+\.\d+)\)/.exec(cliInitHelp.stdout)?.[1];
+assert.ok(defaultCliEdition, "init help must identify the CLI default edition");
 const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
 const cliPkg = JSON.parse(readFileSync(path.join(root, "packages", "superbee", "package.json"), "utf8"));
 const manifest = JSON.parse(readFileSync(path.join(root, "scripts", "ci-lanes.json"), "utf8"));
@@ -463,7 +469,7 @@ function validateContributorAuthority(
   packageJson = pkg,
   sources = {
     authoringVersions: SUPPORTED_OKF_AUTHORING_VERSIONS,
-    defaultAuthoringVersion: DEFAULT_OKF_AUTHORING_VERSION,
+    defaultAuthoringVersion: defaultCliEdition,
     sampleOkfReference,
   },
 ) {
@@ -598,7 +604,7 @@ test("contributor projections fail red on lane, edition, pointer, and assurance 
   ]) {
     assert.throws(() => validateContributorAuthority(contributing, manifest, pkg, {
       authoringVersions: SUPPORTED_OKF_AUTHORING_VERSIONS,
-      defaultAuthoringVersion: DEFAULT_OKF_AUTHORING_VERSION,
+      defaultAuthoringVersion: defaultCliEdition,
       sampleOkfReference,
       ...mismatch,
     }));

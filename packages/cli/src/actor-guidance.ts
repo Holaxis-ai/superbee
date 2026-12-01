@@ -12,7 +12,7 @@ export const ACTOR_FORMS_HELP = `On an OKF v0.2 bundle the value must be an OKF 
 /** A refusal that says what to type instead of what was rejected, plus the once-only env fix. */
 export function actorRefusal(
   actor: string,
-  options: { preferHuman?: boolean } = {},
+  options: { preferHuman?: boolean; edition?: "0.2" | "0.3" } = {},
 ): { message: string; help: string } {
   const suggestion = suggestOkfActor(actor);
   let options_ = [suggestion.primary, ...suggestion.alternatives];
@@ -25,8 +25,8 @@ export function actorRefusal(
     ? `${options_.slice(0, -1).join(", ")} or ${options_[options_.length - 1]}`
     : options_[0]!;
   const message =
-    `actor '${actor}' is not an OKF actor, so this v0.2 bundle refuses to record it as provenance. `
-    + `Use ${spelled} — ${OKF_ACTOR_FORMS}.`;
+    `actor '${actor}' is not an OKF actor, so this v${options.edition ?? "0.2"} bundle refuses to record it as provenance. `
+    + (options.edition === "0.3" ? `Use ${spelled}.` : `Use ${spelled} — ${OKF_ACTOR_FORMS}.`);
   if (suggestion.placeholder) {
     // Nothing usable could be derived: show the forms, never a pasteable placeholder identity.
     return {

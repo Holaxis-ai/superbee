@@ -718,11 +718,11 @@ test("the storable check counts what a write adds: a candidate that only overflo
   await assert.rejects(installRecipe({ root: "memory://probe", backend }, parsed.recipe, { actor: `process:${"a".repeat(80)}` }), FrontmatterRefusedError);
 });
 
-test("assertRecipeStorable passes every built-in on both editions", () => {
+test("assertRecipeStorable passes every built-in on each supported edition", () => {
   for (const name of ["context-notes", "work-tracking", "roadmap", "site"]) {
     const loaded = loadBuiltinRecipe(name);
     assert.ok(loaded?.ok);
-    for (const okfVersion of ["0.1", "0.2"] as const) assertRecipeStorable(loaded.recipe, okfVersion);
+    for (const okfVersion of ["0.1", "0.2", "0.3"] as const) assertRecipeStorable(loaded.recipe, okfVersion);
   }
 });
 

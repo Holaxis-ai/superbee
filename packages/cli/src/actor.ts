@@ -44,7 +44,7 @@ export function resolveActor(explicit: string | undefined, opts: ResolveActorOpt
 export async function assertActorAcceptedByBundle(bundle: Bundle, actor: string | undefined): Promise<void> {
   if (actor === undefined) return;
   const edition = (await readBundleOkfVersion(bundle)) ?? "0.1";
-  if (edition !== "0.2" || isOkfActor(actor)) return;
-  const refusal = actorRefusal(actor);
+  if ((edition !== "0.2" && edition !== "0.3") || isOkfActor(actor, edition)) return;
+  const refusal = actorRefusal(actor, { edition });
   throw new CliError("USAGE", refusal.message, { help: refusal.help, details: { actor } });
 }

@@ -1603,7 +1603,7 @@ function orderedListRecipe(version: "1" | "2" | "3"): LoadedRecipe {
   }]);
 }
 
-async function orderedListBundle(edition: "0.1" | "0.2" = "0.2") {
+async function orderedListBundle(edition: "0.1" | "0.2" | "0.3" = "0.2") {
   const backend = new DescriptionProbeBackend();
   await backend.writeReserved("", "index.md", `---\nokf_version: '${edition}'\n---\n`);
   const bundle: Bundle = { root: "mem://ordered-lists", backend };
@@ -1621,9 +1621,9 @@ function changeOrderedList(doc: OkfDocument, keys: string[], change: (values: st
   return edited;
 }
 
-test("list order: direct, stepped and fresh installs reach identical declarations, stamps and section scaffolds in both editions", async (t) => {
+test("list order: direct, stepped and fresh installs agree across supported editions", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse(NOW) });
-  for (const edition of ["0.1", "0.2"] as const) {
+  for (const edition of ["0.1", "0.2", "0.3"] as const) {
     const direct = await orderedListBundle(edition), stepped = await orderedListBundle(edition);
     await evolve(direct.bundle, orderedListRecipe("3"));
     await evolve(stepped.bundle, orderedListRecipe("2"));
@@ -1639,6 +1639,7 @@ test("list order: direct, stepped and fresh installs reach identical declaration
       assert.deepEqual(installed, expected);
       assert.equal(definitionDigest(installed), definitionDigest(expected));
       assert.deepEqual(readRecipeStamp(installed), readRecipeStamp(expected));
+      assert.equal(recipeDrifts(orderedListRecipe("3"), await installedConventionDocs(bundle), edition, NOW), false);
       const parsed = parseConventionDoc(installed, { okfVersion: edition });
       assert.ok(parsed.ok);
       assert.equal(kindInstanceCandidate(parsed.kind, { title: "Order", name: "One" }).body, "# Summary\n\n# Details\n");

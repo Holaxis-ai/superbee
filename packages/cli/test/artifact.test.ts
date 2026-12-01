@@ -16,7 +16,7 @@ import { artifact, slugifyTitle, firstFreeId } from "../src/commands/artifact.js
 import { openBundle } from "../src/bundle.js";
 
 async function makeBundle(
-  okfVersion?: "0.1" | "0.2",
+  okfVersion?: "0.1" | "0.2" | "0.3",
 ): Promise<{ dir: string; html: string; cleanup: () => Promise<void> }> {
   const top = await mkdtemp(path.join(tmpdir(), "aslite-artifact-"));
   const dir = path.join(top, "b");
@@ -195,6 +195,18 @@ test("create: a record-create failure NAMES the orphaned blob (strict-convention
     // The blob really is orphaned on disk (no record beside it).
     assert.ok(existsSync(path.join(dir, "artifacts", "report.html")), "blob written before the record failed");
     assert.ok(!existsSync(path.join(dir, "artifacts", "report.md")), "no record");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("create in OKF 0.3 validates the actor before promoting the blob", async () => {
+  const { dir, html, cleanup } = await makeBundle("0.3");
+  try {
+    const command = ["create", html, "--title", "Report", "--dir", dir, "--actor"];
+    await assert.rejects(runJson([...command, "invalid"]), { code: "USAGE", message: /v0\.3 bundle/ });
+    assert.equal(existsSync(path.join(dir, "artifacts")), false);
+    assert.equal((await runJson([...command, "team:editors"])).id, "artifacts/report");
   } finally {
     await cleanup();
   }

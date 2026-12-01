@@ -489,11 +489,11 @@ declaration. Core's programmatic `initBundle` keeps its v0.2 default for callers
 document write API.
 
 <!-- contributing-okf-matrix:start -->
-| Edition | New bundle | Existing writes | Meaningful-change clock | Offline authority |
+| Edition | New CLI bundle | Existing writes | Meaningful-change clock | Offline authority |
 | --- | --- | --- | --- | --- |
 | 0.1 | `--okf-version 0.1` | retain 0.1 | top-level `timestamp` | this section plus core edition tests |
 | 0.2 | `--okf-version 0.2` | retain 0.2 | `generated.at` when present, with legacy `timestamp` fallback for reads | this section plus core edition tests |
-| 0.3 | CLI default | retain 0.3 | `generated.at` for meaningful edits, preserved for formatting and verification | local Core mutation and CLI tests |
+| 0.3 | default | retain 0.3 | `generated.at` for meaningful edits, preserved for formatting and verification | local Core mutation and CLI tests |
 <!-- contributing-okf-matrix:end -->
 
 Across supported editions:

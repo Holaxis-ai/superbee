@@ -253,6 +253,8 @@ export function prepareRecipeInstall(
   }
   const source = cloneRecipeData(recipe);
   const materialized = materializeRecipeForEdition(source, options.okfVersion);
+  assertConnectorsWritable(materialized, options.okfVersion);
+  assertReferencesWritable(materialized, options.okfVersion);
   const identity = recipeStampIdentity(source, materialized);
   const document = (doc: OkfDocument): OkfDocument => recipeDocumentForApply(doc, options.okfVersion, options.now);
   const stamped = (doc: OkfDocument): OkfDocument => withRecipeStamp(document(doc), identity);
@@ -344,8 +346,6 @@ export async function installRecipe(
   }
   const prepared = prepareRecipeInstall(recipe, { okfVersion, now });
   recipe = { ...recipe, docs: prepared.docs, connectors: prepared.connectors, pages: prepared.pages, references: prepared.references };
-  assertConnectorsWritable(recipe, okfVersion);
-  assertReferencesWritable(recipe, okfVersion);
   await assertConnectorTargets(bundle, recipe, okfVersion);
   await assertPortableTargetsCompatible(bundle, recipe, okfVersion);
 
@@ -618,9 +618,6 @@ function frontmatterAsWritten(doc: OkfDocument, okfVersion: OkfAuthoringVersion)
  */
 export function assertRecipeStorable(recipe: LoadedRecipe, okfVersion: OkfAuthoringVersion): void {
   const prepared = prepareRecipeInstall(recipe, { okfVersion, now: WRITE_CLOCK });
-  const candidate: LoadedRecipe = { ...recipe, docs: prepared.docs, connectors: prepared.connectors, pages: prepared.pages, references: prepared.references };
-  assertConnectorsWritable(candidate, okfVersion);
-  assertReferencesWritable(candidate, okfVersion);
   const documents = [
     ...prepared.docs,
     ...prepared.connectors.map((connector) => connector.doc),
