@@ -37,6 +37,8 @@ export { bundlesGraph, type GraphCache, type GraphPorts, type IndexedGraph } fro
 export { documentsRelationships, type RelationshipsPorts } from "./documents-relationships.js";
 export { bundlesInspect, type InspectPorts } from "./bundles-inspect.js";
 export { documentsHistory, type HistoryPorts, type HistoryReader, type HistoryVersion } from "./documents-history.js";
+export { kindsChangeField, type KindChangePorts } from "./kinds-change-field.js";
+export { linksAdd, type LinkAddPorts } from "./links-add.js";
 export {
   recipesApplyEvolution,
   recipesPreviewEvolution,

@@ -42,6 +42,7 @@ import {
   parseQualifiedLinks,
   planLocalLinkAdd,
   planQualifiedLinkAdd,
+  appendedLinkBody,
   assertLinkTextWritable,
   LinkAddRefusedError,
   type LinkAddRefusal,
@@ -545,17 +546,9 @@ async function appendLink(bundle: Bundle, input: LinkAppendInput): Promise<LinkA
     buildCandidate: (source, context) => {
       const existing = source!;
       sourceType = docType(existing);
-      // Link text is the relationship-type signal, so identity is target + exact text. Re-adding
-      // that edge is a no-op; different text to the same target is a distinct semantic edge.
-      const already = target.kind === "local"
-        ? parseLinks(bundle, existing, context.okfVersion).some((l) => l.to === target.to && l.text === text)
-        : parseQualifiedLinks(existing, context.okfVersion).some(
-          (l) => l.ref?.alias === target.alias && l.ref.id === target.id && l.text === text,
-        );
-      if (already) return { frontmatter: { ...existing.frontmatter }, body: existing.body };
-
-      const trimmed = existing.body.replace(/\s*$/, "");
-      const nextBody = `${trimmed}${trimmed ? "\n\n" : ""}[${text}](${href})\n`;
+      // Core's append: identity is target + exact text, so re-adding that edge is a no-op.
+      const nextBody = appendedLinkBody(existing, { href, text, target }, context.okfVersion);
+      if (nextBody === undefined) return { frontmatter: { ...existing.frontmatter }, body: existing.body };
       const nextFrontmatter = { ...existing.frontmatter };
       // v0.1 retains link add's historical explicit clock refresh. v0.2's `generated.at` is
       // advanced centrally by mutateDocument, and top-level timestamp/actor stay untouched.

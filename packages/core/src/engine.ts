@@ -15,6 +15,7 @@ import { MalformedDocumentError } from "./frontmatter-contract.js";
 import { parseLinksFromDoc, parsePathFieldLinks, resolveDocumentLinks } from "./links.js";
 import { readCommonMarkLinks } from "./markdown-syntax.js";
 import { assertOkfMutationVersion } from "./okf-authoring.js";
+import { parseQualifiedLinks } from "./qualified-links.js";
 import { assertSafeConceptId, isReservedFile, pathFromConceptId } from "./paths.js";
 import { okfVersionOfRootIndex } from "./portable-frontmatter.js";
 import { MAX_RELATIONSHIP_PAGE_ROWS, pageRelationshipSources, relationshipProjectionForEdition, resolveRelationshipSources, type IndexedRelationshipPage, type RelationshipPosition, type RelationshipProjection, type RelationshipSource } from "./relationships.js";
@@ -188,6 +189,31 @@ export async function queryHeads(
 
 export function parseLinks(doc: OkfDocument, okfVersion?: string): Link[] {
   return parseRelationshipBodyLinks(doc, relationshipProjectionForEdition(okfVersion));
+}
+
+/** What an appended link points at: a document in this bundle, or one in the bundle declared as
+ * `alias`. */
+export type AppendedLinkTarget = { kind: "local"; to: ConceptId } | { kind: "qualified"; alias: string; id: ConceptId };
+
+/**
+ * The body of `doc` with `[text](href)` appended, after the stored body's trailing whitespace and a
+ * blank line, or `undefined` when `doc` already carries a link to `target` with exactly `text`. Link
+ * text is the relationship-type signal, so a link's identity is its target plus its exact text: the
+ * same text again is no change, and other text to the same target is another link. `href` and
+ * `text` come from the link-add plan (`planLocalLinkAdd`, `planQualifiedLinkAdd`).
+ */
+export function appendedLinkBody(
+  doc: OkfDocument,
+  link: { href: string; text: string; target: AppendedLinkTarget },
+  okfVersion?: string,
+): string | undefined {
+  const { href, text, target } = link;
+  const already = target.kind === "local"
+    ? parseLinks(doc, okfVersion).some((l) => l.to === target.to && l.text === text)
+    : parseQualifiedLinks(doc, okfVersion).some((l) => l.ref?.alias === target.alias && l.ref.id === target.id && l.text === text);
+  if (already) return undefined;
+  const trimmed = doc.body.trimEnd();
+  return `${trimmed}${trimmed ? "\n\n" : ""}[${text}](${href})\n`;
 }
 
 function parseRelationshipBodyLinks(doc: OkfDocument, projection: RelationshipProjection | null): Link[] {

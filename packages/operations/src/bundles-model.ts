@@ -8,6 +8,7 @@ import type { ReadResult, ReservedReadResult, StorageBackend } from "@superbee/c
 import { versionOfBytes } from "@superbee/core/versioning";
 import {
   MODEL_MAX_CANDIDATES,
+  MODEL_MAX_REGISTRY_WARNINGS,
   bundlesModelContract,
   domainModelSchema,
   modelEditionSchema,
@@ -84,10 +85,18 @@ export const bundlesModel = defineOperation(bundlesModelContract, async ({ store
   const edition = modelEditionSchema.safeParse(okfVersion);
   if (!edition.success || !root || !validVersion(root.version)) throw new OperationRefusal("validation_failed");
   const registry = await loadKinds(bundle);
-  if (registry.warnings.length) throw new OperationRefusal("validation_failed");
+  // A broken declaration is answered as a warning beside the Kinds that read, never a refusal.
+  if (registry.warnings.length > MODEL_MAX_REGISTRY_WARNINGS) throw new OperationRefusal("result_too_large");
   const projected = projectDomainModelV0(registry);
   const model = {
     ...projected,
+    // The keys the wire carries; Core may add metadata to a warning that the model does not.
+    registryWarnings: projected.registryWarnings.map(({ code, message, field, severity }) => ({
+      code,
+      message,
+      ...(field === undefined ? {} : { field }),
+      ...(severity === undefined ? {} : { severity }),
+    })),
     kinds: projected.kinds.map((kind) => {
       const convention = registry.kinds.get(kind.governs);
       const horizon = convention ? freshnessHorizonMs(convention) : undefined;

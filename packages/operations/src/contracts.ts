@@ -82,6 +82,7 @@ export { EDGES_MAX_OUTPUT_BYTES, EDGES_MAX_ROWS, documentsEdgesContract } from "
 export {
   KIND_FIELD_TYPES,
   MODEL_MAX_CANDIDATES,
+  MODEL_MAX_REGISTRY_WARNINGS,
   MODEL_MAX_OUTPUT_BYTES,
   bundleModelFields,
   bundlesModelContract,
@@ -90,6 +91,14 @@ export {
   modelEditionSchema,
 } from "./bundles-model-contract.js";
 export { FOLDER_PAGE_SIZE, bundlesFolderContract, folderEntrySchema } from "./bundles-folder-contract.js";
+export {
+  KIND_CHANGE_MAX_INSTANCES,
+  KIND_CHANGE_MAX_VALUES,
+  definitionDetailsSchema,
+  kindsChangeFieldContract,
+  type DefinitionDetails,
+} from "./kinds-change-field-contract.js";
+export { LINK_ADD_INPUT_BYTES, LINK_ADD_WARNING_CODES, linksAddContract } from "./links-add-contract.js";
 export {
   GRAPH_MAX_DOCUMENTS,
   GRAPH_MAX_OUTPUT_BYTES,

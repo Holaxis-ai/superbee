@@ -9,6 +9,8 @@ import { READ_INPUT_BYTES } from "./read-schemas.js";
 /** The most Kind definitions a model reads. */
 export const MODEL_MAX_CANDIDATES = 256;
 export const MODEL_MAX_OUTPUT_BYTES = 256 * 1024;
+/** The most registry warnings a model answers; more is `result_too_large`, never a cut list. */
+export const MODEL_MAX_REGISTRY_WARNINGS = 256;
 /** The OKF editions a model reads. */
 export const modelEditionSchema = z.enum(["0.1", "0.2", "0.3"]);
 
@@ -90,6 +92,8 @@ export const domainModelSchema = z
         })
         .strict(),
     ),
+    // Each Kind declaration that could not be read whole, as Core's registry reports it. The model
+    // still answers the rest, so a broken declaration never hides the model needed to fix it.
     registryWarnings: z
       .array(
         z
@@ -101,7 +105,7 @@ export const domainModelSchema = z
           })
           .strict(),
       )
-      .max(0),
+      .max(MODEL_MAX_REGISTRY_WARNINGS),
     diagnostics: z.array(
       z
         .object({

@@ -24,6 +24,9 @@ import type { KindRegistry } from "./kinds.js";
 import type { ValidationWarning } from "./validation.js";
 import type { ConceptId, Link, OkfDocument } from "./types.js";
 
+/** The link-type declarations and the cross-bundle check, for a writer that lints a link it added. */
+export { collectLinkDeclarations, qualifiedEdgeViolation } from "./link-types.js";
+
 export const LINK_NOT_RECOGNIZED = "LINK_NOT_RECOGNIZED";
 export const LINK_TARGET_ABSENT = "LINK_TARGET_ABSENT";
 export const LINK_TYPE_VIOLATION = "LINK_TYPE_VIOLATION";

@@ -87,17 +87,32 @@ test("the same bundle answers the same version; a changed Kind answers another",
   assert.notEqual((changed as { data: { modelVersion: string } }).data.modelVersion, (first as any).data.modelVersion);
 });
 
-test("no root, an edition the model does not read, or a Kind with warnings is validation_failed", async () => {
+test("no root, or an edition the model does not read, is validation_failed", async () => {
   assert.deepEqual(await runOperation(bundlesModel, {}, { store: await bundle(null) }, context()), INVALID_DATA);
   assert.deepEqual(
     await runOperation(bundlesModel, {}, { store: await bundle('---\nokf_version: "9.9"\n---\n') }, context()),
     INVALID_DATA,
   );
+});
+
+test("a broken Kind declaration is answered as a registry warning beside the Kinds that read", async () => {
   const warned = { ...TASK, fields: { ...TASK.fields, required: "stage" } };
-  assert.deepEqual(
-    await runOperation(bundlesModel, {}, { store: await bundle(ROOT, { task: warned }) }, context()),
-    INVALID_DATA,
-  );
+  const answer = await runOperation(bundlesModel, {}, { store: await bundle(ROOT, { task: warned, person: PERSON }) }, context());
+  assert.equal(answer.ok, true, JSON.stringify(answer));
+  const data = (answer as { data: Record<string, any> }).data;
+  assert.ok(data.model.kinds.some((kind: { governs: string }) => kind.governs === "Person"));
+  assert.ok(data.model.registryWarnings.length > 0);
+  for (const warning of data.model.registryWarnings) {
+    assert.equal(typeof warning.code, "string");
+    assert.equal(typeof warning.message, "string");
+    assert.deepEqual(
+      Object.keys(warning).filter((key) => !["code", "message", "field", "severity"].includes(key)),
+      [],
+    );
+  }
+  // An unbroken bundle answers none, so its model and version are what they were.
+  const clean = (await runOperation(bundlesModel, {}, { store: await bundle() }, context())) as { data: Record<string, any> };
+  assert.deepEqual(clean.data.model.registryWarnings, []);
 });
 
 /** The store with one method replaced. */

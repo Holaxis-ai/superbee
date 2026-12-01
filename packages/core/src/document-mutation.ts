@@ -74,6 +74,8 @@ export interface DocumentMutationContext {
 }
 
 export { KindConformanceError };
+/** A Kind field change whose Kind changed under it (another `governs`, another edition): reload it. */
+export { KindFieldMutationConflict } from "./kind-field-mutation.js";
 /** The edition's reading of a legacy `timestamp`, for a writer that checks an authored one. */
 export { parseTimestamp };
 
