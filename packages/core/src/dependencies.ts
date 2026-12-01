@@ -10,7 +10,10 @@
  * own backend and hand them here.
  */
 
-import type { OkfDocument } from "./types.js";
+import { InvalidInputError } from "./errors.js";
+import { okfValuesEqual } from "./okf-authored-values.js";
+import type { Frontmatter, OkfDocument } from "./types.js";
+import type { ValidationWarning } from "./validation.js";
 
 // ── Bundle identity ─────────────────────────────────────────────────────────
 
@@ -52,6 +55,49 @@ export function declaredBundleId(doc: OkfDocument | null | undefined): string | 
   if (typeof type !== "string" || type.trim() !== BUNDLE_NAME_DOC_TYPE) return undefined;
   const id = doc.frontmatter.bundle_id;
   return typeof id === "string" && isHostedBundleId(id) ? id : undefined;
+}
+
+export type BundleIdRefusal =
+  /** `docs/bundle` exists with another type, so it does not name this bundle. */
+  | { reason: "not_bundle_name_doc"; type: unknown }
+  /** The bundle already declares a different `bundle_id`, and replacing it was not asked for. */
+  | { reason: "bundle_id_differs"; current: unknown; requested: string };
+
+/** A `bundle_id` declaration the engine refuses. `refusal` carries the reason and its facts. */
+export class BundleIdRefusedError extends InvalidInputError {
+  readonly reason: BundleIdRefusal["reason"];
+  readonly refusal: BundleIdRefusal;
+  constructor(refusal: BundleIdRefusal) {
+    super(refusal.reason === "not_bundle_name_doc"
+      ? `${BUNDLE_NAME_DOC_ID} exists with type ${JSON.stringify(refusal.type ?? null)}, so it does not name this bundle.`
+      : `This bundle already declares bundle_id ${JSON.stringify(refusal.current)}; links other bundles resolve against it stop resolving if it changes.`);
+    this.name = "BundleIdRefusedError";
+    this.reason = refusal.reason;
+    this.refusal = refusal;
+  }
+}
+
+/**
+ * The `docs/bundle` document that declares `bundleId`, from the stored one (`undefined` when it is
+ * absent). Every other field and the body are kept. Refuses a `docs/bundle` of another type, and a
+ * different declared id unless `replace` is set. The caller checks `bundleId` with
+ * {@link isHostedBundleId} first.
+ */
+export function bundleIdDeclaration(
+  existing: OkfDocument | undefined,
+  bundleId: string,
+  options: { replace?: boolean } = {},
+): { frontmatter: Frontmatter; body: string } {
+  if (!existing) return { frontmatter: { type: BUNDLE_NAME_DOC_TYPE, bundle_id: bundleId }, body: "" };
+  const type = existing.frontmatter.type;
+  if (typeof type !== "string" || type.trim() !== BUNDLE_NAME_DOC_TYPE) {
+    throw new BundleIdRefusedError({ reason: "not_bundle_name_doc", type });
+  }
+  const current = existing.frontmatter.bundle_id ?? null;
+  if (current !== null && current !== bundleId && !options.replace) {
+    throw new BundleIdRefusedError({ reason: "bundle_id_differs", current, requested: bundleId });
+  }
+  return { frontmatter: { ...existing.frontmatter, bundle_id: bundleId }, body: existing.body };
 }
 
 // ── docs/dependencies ───────────────────────────────────────────────────────
@@ -247,4 +293,170 @@ export function parseDependencies(
     dependencies.set(alias, entry);
   }
   return result();
+}
+
+// ── Declaring a dependency ──────────────────────────────────────────────────
+
+/** Problems a declaration write refuses rather than stores: each one drops the entry or a field. */
+const DROPPING = new Set<DependencyProblemCode>([
+  "DEP_ALIAS",
+  "DEP_SHAPE",
+  "DEP_BUNDLE_ID",
+  "DEP_PIN",
+  "DEP_PATH_ABSOLUTE",
+  "DEP_SELF",
+  "DEP_DUPLICATE_BUNDLE",
+  "DEP_RESERVED_KEY",
+]);
+
+/** The keys a declaration sets; every other key in a stored entry is carried as it is. */
+const ENTRY_FIELDS: readonly string[] = ["bundle_id", "source", "pin", "path"];
+
+export type DependencyDeclarationRefusal =
+  /** The entry as given is unusable on its own; `code` and `detail` are the parser's. */
+  | { reason: "entry_invalid"; alias: string; code: DependencyProblemCode; detail: string }
+  /** `docs/dependencies` exists with another type. */
+  | { reason: "document_type"; type: unknown }
+  /** `docs/dependencies`'s `dependencies` field is not a mapping. */
+  | { reason: "document_shape" }
+  /** The alias is declared with a different entry, and replacing it was not asked for. */
+  | { reason: "alias_exists"; alias: string; current: unknown }
+  /**
+   * The write would introduce a problem the parser drops. `alias` is the one being declared;
+   * `problemAlias` is the entry the problem names, which may be another one (a duplicate bundle).
+   */
+  | { reason: "problem_introduced"; alias: string; problemAlias: string; code: DependencyProblemCode; detail: string };
+
+/** A `docs/dependencies` write the engine refuses. `refusal` carries the reason and its facts. */
+export class DependencyDeclarationRefusedError extends InvalidInputError {
+  readonly reason: DependencyDeclarationRefusal["reason"];
+  readonly refusal: DependencyDeclarationRefusal;
+  constructor(refusal: DependencyDeclarationRefusal) {
+    super(dependencyRefusalMessage(refusal));
+    this.name = "DependencyDeclarationRefusedError";
+    this.reason = refusal.reason;
+    this.refusal = refusal;
+  }
+}
+
+function dependencyRefusalMessage(refusal: DependencyDeclarationRefusal): string {
+  switch (refusal.reason) {
+    case "entry_invalid":
+    case "problem_introduced":
+      return `Cannot declare '${refusal.alias}': ${refusal.detail}`;
+    case "document_type":
+      return `${DEPENDENCIES_DOC_ID} exists with type ${JSON.stringify(refusal.type ?? null)}; it must be '${DEPENDENCIES_DOC_TYPE}'.`;
+    case "document_shape":
+      return `${DEPENDENCIES_DOC_ID}'s dependencies field is not a mapping of alias to entry.`;
+    case "alias_exists":
+      return `'${refusal.alias}' is already declared with a different entry.`;
+  }
+}
+
+function declarationDoc(frontmatter: Frontmatter): OkfDocument {
+  return { id: DEPENDENCIES_DOC_ID, frontmatter, body: "" };
+}
+
+function problemKey(p: DependencyProblem): string {
+  return `${p.code}\u0000${p.alias ?? ""}\u0000${p.detail}`;
+}
+
+/** The stored alias map, refusing a document a declaration write must not appropriate or flatten. */
+function declaredDependencyMap(existing: OkfDocument | undefined): Record<string, unknown> {
+  if (!existing) return {};
+  const type = existing.frontmatter.type;
+  if (typeof type !== "string" || type.trim() !== DEPENDENCIES_DOC_TYPE) {
+    throw new DependencyDeclarationRefusedError({ reason: "document_type", type });
+  }
+  const declared = existing.frontmatter.dependencies;
+  if (declared === undefined || declared === null) return {};
+  if (!isRecord(declared)) throw new DependencyDeclarationRefusedError({ reason: "document_shape" });
+  return declared;
+}
+
+/**
+ * Check one entry on its own, before any bundle is read: the entry `given` under `alias` must parse
+ * without being dropped. Refuses with reason `entry_invalid`.
+ */
+export function assertDependencyEntry(alias: string, given: Record<string, unknown>): void {
+  const alone = parseDependencies(declarationDoc({ type: DEPENDENCIES_DOC_TYPE, dependencies: { [alias]: given } }));
+  const defect = alone.problems.find((p) => DROPPING.has(p.code));
+  if (defect) throw new DependencyDeclarationRefusedError({ reason: "entry_invalid", alias, code: defect.code, detail: defect.detail });
+}
+
+export interface DependencyDeclarationResult {
+  frontmatter: Frontmatter;
+  body: string;
+  /** `unchanged` when the stored entry already equals the one given. */
+  outcome: "unchanged" | "added" | "replaced";
+  /** Problems this write introduces for `alias` that do not drop anything. */
+  warnings: ValidationWarning[];
+}
+
+/**
+ * The `docs/dependencies` document with `alias` declared as `given` (its `bundle_id`, `source`,
+ * `pin` and `path`), from the stored one (`undefined` when absent). Every other entry, field and
+ * key is kept. Judged by {@link parseDependencies} against what the stored document already
+ * reported, so only a problem this write introduces is refused and a defect elsewhere never blocks
+ * an unrelated declaration. Refuses a declared alias with a different entry unless `replace`.
+ */
+export function addDependencyDeclaration(
+  existing: OkfDocument | undefined,
+  alias: string,
+  given: Record<string, unknown>,
+  options: { replace?: boolean; selfBundleId?: string } = {},
+): DependencyDeclarationResult {
+  const map = declaredDependencyMap(existing);
+  const previous = Object.hasOwn(map, alias) ? map[alias] : undefined;
+  const kept: Record<string, unknown> = {};
+  if (isRecord(previous)) {
+    for (const [key, value] of Object.entries(previous)) {
+      if (!ENTRY_FIELDS.includes(key)) kept[key] = value;
+    }
+  }
+  const entry = { ...given, ...kept };
+  if (previous !== undefined && okfValuesEqual(previous, entry)) {
+    return { frontmatter: existing!.frontmatter, body: existing!.body, outcome: "unchanged", warnings: [] };
+  }
+  if (previous !== undefined && !options.replace) {
+    throw new DependencyDeclarationRefusedError({ reason: "alias_exists", alias, current: previous });
+  }
+  const frontmatter: Frontmatter = existing
+    ? { ...existing.frontmatter, dependencies: { ...map, [alias]: entry } }
+    : { type: DEPENDENCIES_DOC_TYPE, title: "Dependencies", dependencies: { [alias]: entry } };
+
+  const parseOptions = options.selfBundleId === undefined ? {} : { selfBundleId: options.selfBundleId };
+  const before = new Set(parseDependencies(existing ?? null, parseOptions).problems.map(problemKey));
+  const introduced = parseDependencies(declarationDoc(frontmatter), parseOptions).problems.filter(
+    (p) => !before.has(problemKey(p)) || p.alias === alias,
+  );
+  const refusal = introduced.find((p) => DROPPING.has(p.code));
+  if (refusal) {
+    throw new DependencyDeclarationRefusedError({
+      reason: "problem_introduced",
+      alias,
+      problemAlias: refusal.alias ?? alias,
+      code: refusal.code,
+      detail: refusal.detail,
+    });
+  }
+  const warnings = introduced
+    .filter((p) => p.alias === alias && !before.has(problemKey(p)))
+    .map((p) => ({ code: p.code, message: p.detail, field: "dependencies", severity: "warning" as const }));
+  return { frontmatter, body: existing?.body ?? "", outcome: previous === undefined ? "added" : "replaced", warnings };
+}
+
+/**
+ * The stored `docs/dependencies` document without `alias`; `removed` is false (and the document
+ * unchanged) when the alias is not declared. Refuses the same document defects as
+ * {@link addDependencyDeclaration}.
+ */
+export function removeDependencyDeclaration(
+  existing: OkfDocument,
+  alias: string,
+): { frontmatter: Frontmatter; body: string; removed: boolean } {
+  const map = declaredDependencyMap(existing);
+  if (!Object.hasOwn(map, alias)) return { frontmatter: existing.frontmatter, body: existing.body, removed: false };
+  const { [alias]: _gone, ...remaining } = map;
+  return { frontmatter: { ...existing.frontmatter, dependencies: remaining }, body: existing.body, removed: true };
 }

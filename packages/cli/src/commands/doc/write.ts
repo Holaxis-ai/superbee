@@ -3,7 +3,16 @@ import { renderUsage } from "../../output.js";
 // `doc write <id>` — see `../doc.ts`'s header comment for the full F1 (P1, data loss) rationale and
 // the stdin-detection rule this verb's body-source guard depends on.
 import { parseArgs } from "node:util";
-import { loadKinds, readBundleOkfVersion, SUPERBEE_UPDATED_BY_FIELD, type Frontmatter, type OkfDocument } from "@superbee/core";
+import {
+  assertWholeDocumentReplace,
+  DocumentReplaceRefusedError,
+  loadKinds,
+  readBundleOkfVersion,
+  SUPERBEE_UPDATED_BY_FIELD,
+  type DocumentReplaceRefusal,
+  type Frontmatter,
+  type OkfDocument,
+} from "@superbee/core";
 import { assertResolvedLocalRouteIdentity, boardAttributionForRoute, resolveLocalBundleRoute } from "../../bundle.js";
 import { CliError } from "../../errors.js";
 import { parseLeafOrUsage } from "../../args.js";
@@ -30,6 +39,33 @@ import { docReadCommand } from "../../doc-read-command.js";
 import { assertAuthoredLegacyTimestamp } from "../../legacy-timestamp.js";
 import { commandToken } from "../../command-text.js";
 import { assertStaleAfterEdition, parseStaleAfter } from "../../stale-after.js";
+
+/** `doc write`'s wording for Core's whole-replace refusals: both are USAGE. */
+function docWriteRefusal(refusal: DocumentReplaceRefusal): CliError {
+  const id = refusal.id;
+  if (refusal.reason === "convention_overwrite") {
+    const governs = refusal.governs ?? "(unknown)";
+    return new CliError(
+      "USAGE",
+      `refusing to overwrite kind convention '${id}' with 'doc write' — it replaces the whole document and ` +
+        `would drop the convention's schema (governs/fields/path), un-declaring the '${governs}' kind. To change ` +
+        `its title/body, use 'doc update' (it preserves the schema). To change the schema fields, use ` +
+        `'${cliInvocation()} kind field ${commandToken(governs)} add/remove <name>' (or edit the convention's markdown frontmatter directly).`,
+      { help: `${cliInvocation()} doc update ${commandToken(id)} --title <t>` },
+    );
+  }
+  return new CliError(
+    "USAGE",
+    `'${id}' already has a non-empty body and no body source was given (--body, --body-file, or ` +
+      `piped stdin) — refusing to silently blank it. Pass a body source, run ` +
+      `'${cliInvocation()} doc update ${commandToken(id)}' to patch other fields while preserving the body, or ` +
+      `pass --blank-body to blank it deliberately.`,
+    {
+      help: `${cliInvocation()} doc update ${commandToken(id)}`,
+      details: { existing_body_chars: refusal.existingBodyChars },
+    },
+  );
+}
 
 const LOCAL_WRITE_USAGE = "superbee doc write <id> --type <type> --create-only --dir <local-bundle> --body <markdown> [--title <title>] [--actor <actor>] [--json]";
 
@@ -136,7 +172,6 @@ export async function docWrite(argv: string[], deps: Partial<DocCliDeps>): Promi
   const bundle = route.bundle;
   await assertResolvedLocalRouteIdentity(route);
   id = await resolveConceptIdCliArgument(bundle, rawId);
-  const isConventionPath = id.startsWith("conventions/");
 
   // `--replace-links` narrows the LINK-DROP guard's own decision ("I accept dropping MY OWN read's
   // links") — it no longer disables the CAS coupling itself (decision: `mutateDoc`'s "overwrite" mode
@@ -199,41 +234,15 @@ export async function docWrite(argv: string[], deps: Partial<DocCliDeps>): Promi
           { help: `${cliInvocation()} doc write ${commandToken(id)} --timestamp <iso>` },
         );
       }
-      // SCHEMA-LOSS guard (cold-start study #3): `doc write` replaces the WHOLE document and carries
-      // only a fixed flag set (type/title/description/resource/tags/timestamp) — it has NO
-      // governs/fields flags. Overwriting an existing kind CONVENTION with it silently drops the
-      // convention's schema (governs/fields/path), un-declaring its kind with exit 0 and no warning.
-      // Refuse.
-      if (isConventionPath && fresh && fresh.frontmatter.type === "Convention") {
-        const governs =
-          typeof fresh.frontmatter.governs === "string" && fresh.frontmatter.governs.trim()
-            ? fresh.frontmatter.governs
-            : "(unknown)";
-        throw new CliError(
-          "USAGE",
-          `refusing to overwrite kind convention '${id}' with 'doc write' — it replaces the whole document and ` +
-            `would drop the convention's schema (governs/fields/path), un-declaring the '${governs}' kind. To change ` +
-            `its title/body, use 'doc update' (it preserves the schema). To change the schema fields, use ` +
-            `'${cliInvocation()} kind field ${commandToken(governs)} add/remove <name>' (or edit the convention's markdown frontmatter directly).`,
-          { help: `${cliInvocation()} doc update ${commandToken(id)} --title <t>` },
-        );
-      }
-
-      // F1 (P1, data loss) guard: an existing, non-empty body must not be silently blanked when no
-      // body source was given and the caller hasn't opted into blanking (--blank-body). A brand-new
-      // doc is always allowed through (an empty body is a valid creation).
-      if (!bodySourceGiven && !blankBody && fresh && fresh.body.trim() !== "") {
-        throw new CliError(
-          "USAGE",
-          `'${id}' already has a non-empty body and no body source was given (--body, --body-file, or ` +
-            `piped stdin) — refusing to silently blank it. Pass a body source, run ` +
-            `'${cliInvocation()} doc update ${commandToken(id)}' to patch other fields while preserving the body, or ` +
-            `pass --blank-body to blank it deliberately.`,
-          {
-            help: `${cliInvocation()} doc update ${commandToken(id)}`,
-            details: { existing_body_chars: fresh.body.length },
-          },
-        );
+      // Core's whole-replace rules, judged against this attempt's fresh read: a kind CONVENTION is
+      // refused (`doc write` has no governs/fields flags, so it would drop the schema and
+      // un-declare the kind), and so is silently blanking a non-empty body (F1, P1 data loss) when
+      // no body source was given and --blank-body was not passed. A new doc always passes.
+      try {
+        assertWholeDocumentReplace(id, fresh, { bodySupplied: bodySourceGiven, allowBlankBody: blankBody });
+      } catch (err) {
+        if (err instanceof DocumentReplaceRefusedError) throw docWriteRefusal(err.refusal);
+        throw err;
       }
 
       // Dropped-frontmatter warning (cold-start study r3): `doc write` replaces the WHOLE document, so

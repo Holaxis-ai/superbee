@@ -123,6 +123,14 @@
       "types": "./dist/dependencies.d.ts",
       "default": "./dist/dependencies.js"
     },
+    "./link-add": {
+      "types": "./dist/link-add.d.ts",
+      "default": "./dist/link-add.js"
+    },
+    "./document-replace-rules": {
+      "types": "./dist/document-replace-rules.d.ts",
+      "default": "./dist/document-replace-rules.js"
+    },
     "./cross-bundle": {
       "types": "./dist/cross-bundle.d.ts",
       "default": "./dist/cross-bundle.js"
