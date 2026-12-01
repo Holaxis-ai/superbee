@@ -13,6 +13,8 @@
  * `mutateDocument` only through this module or as a recorded, body-preserving
  * exemption.
  */
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import {
   assertSafeConceptId,
   BodyReplaceError,
@@ -26,10 +28,12 @@ import {
   type StorageBackend,
   KindConformanceError,
   KindFieldMutationConflict,
+  MalformedDocumentError,
   mutateDocument,
   projectKindValidationWarnings,
   readDoc,
   VersionConflict,
+  versionOfBytes,
   type Bundle,
   type ConceptId,
   type DocumentMutationCandidate,
@@ -127,12 +131,14 @@ export async function firePostPersist(hook: (() => void | Promise<void>) | undef
   }
 }
 
-/** A delete without a caller's version reads it, then removes at it; this many reads at most. */
+/** A delete without a caller's version reads it, then removes at it; this many attempts at most. */
 const DELETE_ATTEMPTS = 5;
 
 /** The stored version of `id`, from its bytes when the store is a plain folder (so a file whose
- * frontmatter does not parse has one too), or `undefined` when it is absent. */
-async function storedVersion(store: StorageBackend, id: ConceptId): Promise<Version | undefined> {
+ * frontmatter does not parse has one too), or `undefined` when it is absent. A wrapped folder (a
+ * hosted checkout's guard) whose file does not parse gets its version from the bytes on disk; the
+ * store's own compare-and-swap still judges that version under its lock. */
+async function storedVersion(store: StorageBackend, root: string, id: ConceptId): Promise<Version | undefined> {
   try {
     if (store instanceof FilesystemBackend) {
       try {
@@ -145,6 +151,10 @@ async function storedVersion(store: StorageBackend, id: ConceptId): Promise<Vers
     return (await store.read(id)).version;
   } catch (error) {
     if ((error as { code?: unknown } | null)?.code === "ENOENT") return undefined;
+    if (error instanceof MalformedDocumentError) {
+      const bytes = await readFile(path.join(root, pathFromConceptId(id)), "utf8").catch(() => undefined);
+      if (bytes !== undefined) return versionOfBytes(bytes);
+    }
     throw error;
   }
 }
@@ -154,8 +164,9 @@ async function storedVersion(store: StorageBackend, id: ConceptId): Promise<Vers
  * run first, as Core's delete runs them: a safe id, never a bundle's own file, and an edition Core
  * can author, judged with the CALLER's version (OKF 0.3 deletes only at a version the caller read).
  * Without one, the current version is read and the delete retried on a concurrent change, so an
- * unconditional delete removes whatever is there, as before. An absent document is not removed
- * (`false`). Words nothing: the failure behind a refusal (Core's error, or the checkout guard's)
+ * unconditional delete removes whatever is there, as before; if it keeps changing past the attempts,
+ * a STALE_HEAD error says nothing was deleted. An absent document is not removed (`false`).
+ * Otherwise words nothing: the failure behind a refusal (Core's error, or the checkout guard's)
  * reaches the caller as thrown.
  */
 export async function runDelete(opts: { bundle: Bundle; id: ConceptId; expectedVersion?: Version }): Promise<boolean> {
@@ -167,7 +178,7 @@ export async function runDelete(opts: { bundle: Bundle; id: ConceptId; expectedV
 
   const ports = localBundlePorts(guardedForWrites(bundle));
   for (let attempt = 1; ; attempt += 1) {
-    const version = expectedVersion ?? (await storedVersion(backendFor(bundle), id));
+    const version = expectedVersion ?? (await storedVersion(backendFor(bundle), bundle.root, id));
     if (version === undefined) return false;
     try {
       await runParsed(documentsDelete, ports, { documentId: id, expectedVersion: version }, cliOperationContext());
@@ -175,7 +186,14 @@ export async function runDelete(opts: { bundle: Bundle; id: ConceptId; expectedV
     } catch (error) {
       if (error instanceof OperationRefusal) {
         if (error.code === "document_not_found") return false;
-        if (error.code === "version_conflict" && expectedVersion === undefined && attempt < DELETE_ATTEMPTS) continue;
+        if (error.code === "version_conflict" && expectedVersion === undefined) {
+          if (attempt < DELETE_ATTEMPTS) continue;
+          throw new CliError(
+            "STALE_HEAD",
+            `'${id}' kept changing while it was being deleted (${DELETE_ATTEMPTS} attempts); nothing was deleted. Retry the delete.`,
+            { details: { attempts: DELETE_ATTEMPTS } },
+          );
+        }
       }
       throw operationFailure(error);
     }

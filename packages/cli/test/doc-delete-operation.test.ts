@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { FilesystemBackend, initBundle, VersionConflict, type Bundle, type StorageBackend } from "@superbee/core";
+import { FilesystemBackend, initBundle, type Bundle, type StorageBackend } from "@superbee/core";
+import { CliError } from "../src/errors.js";
 import { runDelete } from "../src/mutate.js";
 
 /** A folder whose document `notes/a` another writer changes on the operation's read, `changes` times. */
@@ -50,12 +51,41 @@ test("an unconditional delete retries across a concurrent change and removes the
   }
 });
 
-test("an unconditional delete under constant change stops after its attempts with the conflict", async () => {
+test("an unconditional delete under constant change stops after its attempts and says nothing was deleted", async () => {
   const { bundle, file, cleanup } = await contended(Number.POSITIVE_INFINITY);
   try {
-    await assert.rejects(runDelete({ bundle, id: "notes/a" }), VersionConflict);
+    await assert.rejects(runDelete({ bundle, id: "notes/a" }), (error: unknown) => {
+      assert.ok(error instanceof CliError);
+      assert.equal(error.code, "STALE_HEAD");
+      assert.match(error.message, /kept changing while it was being deleted/);
+      assert.match(error.message, /nothing was deleted/);
+      assert.doesNotMatch(error.message, /--expected-version/);
+      assert.deepEqual(error.details, { attempts: 5 });
+      return true;
+    });
     assert.match(await readFile(file, "utf8"), /Changed/);
   } finally {
     await cleanup();
+  }
+});
+
+test("an unconditional delete removes a malformed file behind a wrapped folder (a hosted checkout's guard)", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "superbee-delete-malformed-"));
+  try {
+    await initBundle(root, { okfVersion: "0.2" });
+    const file = path.join(root, "notes/a.md");
+    await mkdir(path.dirname(file));
+    await writeFile(file, "---\ntype: [unclosed\n---\nBroken.\n");
+    const store = new FilesystemBackend(root);
+    const backend = new Proxy(store, {
+      get(target, property) {
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+      },
+    }) as StorageBackend;
+    assert.equal(await runDelete({ bundle: { root, backend }, id: "notes/a" }), true);
+    await assert.rejects(readFile(file), { code: "ENOENT" });
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
