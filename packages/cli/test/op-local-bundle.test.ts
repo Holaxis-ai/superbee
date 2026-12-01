@@ -3,7 +3,7 @@
 import test, { after } from "node:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -181,20 +181,13 @@ test("the default output is TOON of the same envelope, and --input-file reads th
 
 test("op run previews and applies a recipe evolution on a local bundle, with SUPERBEE_ACTOR checked first", async (t) => {
   const where = await bundle();
-  const recipeDir = path.join(where.cwd, "widget-recipe");
-  const writeRecipe = async (version: string, optional: string) => {
-    await mkdir(path.join(recipeDir, "conventions"), { recursive: true });
-    await writeFile(path.join(recipeDir, "recipe.md"), `---\ntype: Recipe\nid: widgets\ntitle: Widgets\nversion: "${version}"\nsummary: Widgets.\n---\n`);
-    await writeFile(
-      path.join(recipeDir, "conventions/widget.md"),
-      `---\ntype: Convention\ntitle: Widget\ngoverns: Widget\nfields:\n  required: [title]\n  optional: [${optional}]\n---\n# Widget\n`,
-    );
-  };
-  await writeRecipe("1", "size");
-  await recipe(["add", recipeDir, "--dir", where.dir, "--json"], { stdout: () => {} });
-  await writeRecipe("2", "size, colour");
+  // `op run` names recipes: a built-in, whose installed Convention has drifted from it.
+  await recipe(["add", "roadmap", "--dir", where.dir, "--json"], { stdout: () => {} });
+  const convention = path.join(where.dir, "conventions/roadmap-item.md");
+  await writeFile(convention, (await readFile(convention, "utf8")).replace("    - description\n", ""));
+  const recipeName = "roadmap";
 
-  const preview = await runIn(where, ["recipes.preview-evolution.v1", "--input", JSON.stringify({ recipe: recipeDir }), "--json"]);
+  const preview = await runIn(where, ["recipes.preview-evolution.v1", "--input", JSON.stringify({ recipe: recipeName }), "--json"]);
   assert.equal(preview.error, undefined, preview.error?.message);
   const plan = (JSON.parse(preview.out) as { data: { ready: boolean; writes: number; planToken: string } }).data;
   assert.deepEqual([plan.ready, plan.writes], [true, 1]);
@@ -203,20 +196,20 @@ test("op run previews and applies a recipe evolution on a local bundle, with SUP
   t.after(() => (previous === undefined ? delete process.env.SUPERBEE_ACTOR : (process.env.SUPERBEE_ACTOR = previous)));
   // An actor the bundle's edition cannot record is refused before anything runs.
   process.env.SUPERBEE_ACTOR = "not an actor";
-  const refused = await runIn(where, ["recipes.apply-evolution.v1", "--input", JSON.stringify({ recipe: recipeDir, planToken: plan.planToken }), "--json"]);
+  const refused = await runIn(where, ["recipes.apply-evolution.v1", "--input", JSON.stringify({ recipe: recipeName, planToken: plan.planToken }), "--json"]);
   assert.equal(refused.error?.code, "USAGE");
   assert.equal(refused.out, "");
 
   process.env.SUPERBEE_ACTOR = "process:op-run-test";
-  const applied = await runIn(where, ["recipes.apply-evolution.v1", "--input", JSON.stringify({ recipe: recipeDir, planToken: plan.planToken }), "--json"]);
+  const applied = await runIn(where, ["recipes.apply-evolution.v1", "--input", JSON.stringify({ recipe: recipeName, planToken: plan.planToken }), "--json"]);
   assert.equal(applied.error, undefined, applied.error?.message);
   assert.equal((JSON.parse(applied.out) as { data: { status: string } }).data.status, "evolved");
   // A plain folder records no writer; the actor reaching the write is the operations package's test.
-  const { doc } = await new FilesystemBackend(where.dir).read("conventions/widget");
-  assert.deepEqual((doc.frontmatter.fields as { optional: string[] }).optional, ["size", "colour"]);
+  const { doc } = await new FilesystemBackend(where.dir).read("conventions/roadmap-item");
+  assert.ok((doc.frontmatter.fields as { optional: string[] }).optional.includes("description"));
 
   // The same token again is a stale preview: a refusal that says nothing was written.
-  const again = await runIn(where, ["recipes.apply-evolution.v1", "--input", JSON.stringify({ recipe: recipeDir, planToken: plan.planToken }), "--json"]);
+  const again = await runIn(where, ["recipes.apply-evolution.v1", "--input", JSON.stringify({ recipe: recipeName, planToken: plan.planToken }), "--json"]);
   assert.deepEqual(
     (JSON.parse(again.out) as { error: Record<string, unknown> }).error,
     { code: "version_conflict", message: "The preview no longer matches this bundle. Preview the recipe again.", retryable: false, writeState: "not_applied" },
