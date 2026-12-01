@@ -167,6 +167,26 @@ test("on OKF 0.1, an update or replace that changes the document refreshes its t
   assert.equal((await store.read("notes/one")).doc.frontmatter.timestamp, NOW);
 });
 
+test("on OKF 0.1, a door that keeps the legacy timestamp saves it as stored, usable or not", async () => {
+  const { store } = await bundle("0.1");
+  const stored = await store.read("notes/one");
+  await store.write("notes/one", { ...stored.doc, frontmatter: { ...stored.doc.frontmatter, timestamp: "yesterday" } });
+  const before = await store.read("notes/one");
+  const ports = { store, keepLegacyTimestamp: true };
+  const updated = await runOperation(documentsUpdate, { documentId: "notes/one", expectedVersion: before.version, setFields: { owner: "ada" } }, ports, context());
+  assert.equal(updated.ok, true);
+  const after = await store.read("notes/one");
+  assert.equal(after.doc.frontmatter.timestamp, "yesterday");
+  const replaced = await runOperation(
+    documentsReplace,
+    { documentId: "notes/one", expectedVersion: after.version, frontmatter: { type: "Note", title: "Kept" }, body: BODY },
+    ports,
+    context(),
+  );
+  assert.equal(replaced.ok, true);
+  assert.equal((await store.read("notes/one")).doc.frontmatter.timestamp, "yesterday");
+});
+
 test("an update drops a link only where the door allows removal; the local ports never allow it on an update", async () => {
   const { store, version } = await bundle();
   const input = { documentId: "notes/one", expectedVersion: version, body: "No link.\n" };

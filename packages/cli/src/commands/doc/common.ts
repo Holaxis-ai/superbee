@@ -156,8 +156,7 @@ const UPDATE_FIELD_OPTIONS = `  --title <t>            Replace the title
 
 const UPDATE_VALIDATION_OPTIONS = `  --keep-timestamp       Preserve an existing legacy compatibility timestamp. Current bundles use
                          their standard generated.at clock automatically.
-  --strict               If a kind convention governs the resulting type, reject (exit 2) instead of
-                         writing with warnings (default: warn-and-write, exit 0)
+  --strict               Accepted for compatibility: a Kind finding always rejects the write (exit 2)
                          A new or changed key the kind does not declare is only a warning unless
                          the kind sets undeclared_fields: error`;
 
@@ -170,9 +169,9 @@ Only the fields you pass change; everything else — including the body when no 
 is preserved verbatim. Idempotent: a patch that changes NOTHING (ignoring the auto-refreshed
 timestamp) converges to changed:false (no write, no timestamp refresh).
 
-Standard-field patches use advisory Kind validation by default, returning warnings even on no-ops;
---strict rejects violations without writing. Dynamic declared fields are always strict: passing a
---<field> flag requires the whole resulting document to satisfy its Kind, even for a same-value patch.
+Every patch is validated strictly: the whole resulting document must satisfy its Kind, even for a
+same-value patch, or nothing is written (exit 2). --type may change the type; the result must
+satisfy the new Kind.
 A changed body or type also gets the post-write link and type warnings 'doc write' describes.
 
 Options:

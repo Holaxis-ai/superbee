@@ -66,8 +66,10 @@ const immutableType = (ports: ChangePorts) =>
   );
 
 /** The input as data: JSON only, no lists in `setFields`, and no managed field (`managedField`), no
- * type unless the door allows a change (never a removed one), and no tags or sources outside
- * `fieldAction`. In this order, so the first problem found is the one answered. */
+ * type unless the door allows a change, and no tags or sources outside `fieldAction`. In this
+ * order, so the first problem found is the one answered. `removeFields` never names the type; a
+ * new type the door allows is Core's to judge, which refuses one that is missing or not a string,
+ * in its own words, so the type is never removed. */
 function checkData({ setFields, removeFields, fieldAction }: UpdateInput, ports: UpdatePorts): void {
   if (removeFields?.includes("type")) throw immutableType(ports);
   if (setFields !== undefined) {
@@ -76,7 +78,7 @@ function checkData({ setFields, removeFields, fieldAction }: UpdateInput, ports:
         "setFields takes no lists. A link is a Markdown link in the body, not a frontmatter field. Change tags or sources with fieldAction; send other lists with replace_document.",
     });
     for (const key of Object.keys(setFields)) {
-      if (key === "type" && !(ports.allowTypeChange && typeof setFields.type === "string")) throw immutableType(ports);
+      if (key === "type" && !ports.allowTypeChange) throw immutableType(ports);
       if (managedField(key, ports)) throw invalidInput(`setFields.${key}`, MANAGED_MESSAGE);
       if (key === "tags" || key === "sources")
         throw invalidInput(`setFields.${key}`, `Change ${key} with fieldAction (add, remove or replace-all), alone in its call.`);
@@ -84,7 +86,7 @@ function checkData({ setFields, removeFields, fieldAction }: UpdateInput, ports:
   }
   if (fieldAction !== undefined) {
     checkJsonData(fieldAction, "fieldAction");
-    if (fieldAction.field === "type" && !(ports.allowTypeChange && "value" in fieldAction && typeof fieldAction.value === "string")) throw immutableType(ports);
+    if (fieldAction.field === "type" && !ports.allowTypeChange) throw immutableType(ports);
     if (MANAGED_FIELDS.has(fieldAction.field) || UNSAFE_KEYS.has(fieldAction.field))
       throw invalidInput("fieldAction.field", MANAGED_MESSAGE);
     if (fieldAction.action === "set" && !Object.hasOwn(fieldAction, "value"))
@@ -238,7 +240,7 @@ export const documentsUpdate = defineOperation<
               if (!existing) throw new DocumentNotFoundError(id);
               const candidate = patched(existing, input);
               // A field action refreshes it in Core.
-              return { ...candidate, frontmatter: refreshLegacyClock(candidate.frontmatter, okfVersion, now, authored) };
+              return { ...candidate, frontmatter: refreshLegacyClock(candidate.frontmatter, okfVersion, now, authored || ports.keepLegacyTimestamp === true) };
             },
           }),
       // Core calls this on the one candidate it could save (with `expectedVersion` there is one

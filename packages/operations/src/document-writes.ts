@@ -155,6 +155,9 @@ export interface ChangePorts {
   /** The caller may change the type; the result is checked strictly under the new Kind. The type
    * is never removed. */
   readonly allowTypeChange?: boolean;
+  /** On OKF 0.1, the stored `timestamp` stays as stored instead of moving to the write's instant,
+   * for a door whose caller asked to keep it. Core still stamps one that is missing. */
+  readonly keepLegacyTimestamp?: boolean;
   /** Renamed to `links`. Kept as `never` so a caller still passing the old key fails to compile
    * instead of having link removal silently refused. */
   readonly allowLinkRemoval?: never;
@@ -197,16 +200,17 @@ export function checkAuthoredTimestamp(fields: Record<string, unknown> | undefin
 
 /**
  * On OKF 0.1, where the legacy `timestamp` is the document's change clock, the frontmatter with it
- * set to the write's instant, unless the caller authored one. Core stamps it only when it is
- * missing or unusable. A write that changes nothing else ignores it, so a no-op stays one.
+ * set to the write's instant, unless the caller authored one or the door keeps it (`kept`). Core
+ * stamps it only when it is missing. A write that changes nothing else ignores it, so a no-op
+ * stays one.
  */
 export function refreshLegacyClock(
   frontmatter: OkfDocument["frontmatter"],
   edition: string,
   now: () => string,
-  authored: boolean,
+  kept: boolean,
 ): OkfDocument["frontmatter"] {
-  return edition === "0.1" && !authored ? { ...frontmatter, timestamp: now() } : frontmatter;
+  return edition === "0.1" && !kept ? { ...frontmatter, timestamp: now() } : frontmatter;
 }
 
 /** The ports of a write that saves a document (create, update, replace). */

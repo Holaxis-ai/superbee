@@ -16,7 +16,7 @@ import {
   type Bundle,
   type ConceptId,
   type KindRegistry,
-  type OkfDocument,
+  type Version,
 } from "@superbee/core";
 import {
   assertResolvedLocalRouteIdentity,
@@ -32,7 +32,7 @@ import { CliError } from "../../errors.js";
 import { render, resolveMode } from "../../output.js";
 import { cliInvocation } from "../../invocation.js";
 import { writeFindings, writeFindingsHelp } from "../../write-findings.js";
-import { firePostPersist, mutationCliError, runMutation, type MutateResult } from "../../mutate.js";
+import { firePostPersist, mutationCliError, runUpdate, type OperationWritten } from "../../mutate.js";
 import type { BodyReplacePosture } from "../../body-replace-guards.js";
 import { isLegacyPageDoc, LEGACY_PAGE_TYPE_HINT } from "../../legacy-page.js";
 import { boardPostPersistHook } from "../../board-attribution.js";
@@ -370,12 +370,6 @@ export async function docUpdate(argv: string[], deps: Partial<DocCliDeps>): Prom
   // authorize any dynamic kind-field flags.
   const registry = await loadKinds(bundle);
 
-  // Fork 2: a patch touching ANY kind-declared field is validated STRICTLY (a non-empty warning set —
-  // incl. an out-of-enum value — rejects with USAGE/exit 2 and does NOT write), even without --strict.
-  // A patch touching ONLY standard fields keeps the pre-existing warn-by-default behavior (--strict
-  // still opts in). See the plan's Fork 2 for the full rationale.
-  const strict = p.strict || p.kindFields.size > 0;
-
   // The body this patch writes, in `doc update`'s precedence: --body, then a hosted checkout's
   // --body-file (read once, here), then --body-file (read on each attempt, re-checking a scoped
   // route), then piped stdin. Absent keeps the stored body.
@@ -396,15 +390,14 @@ export async function docUpdate(argv: string[], deps: Partial<DocCliDeps>): Prom
   // Board self-attribution (PR C): a `changed: false` no-op never records (mutate.ts's
   // post-persist contract), so ambient attribution cannot manufacture a "self" actor.
   const onPersisted = boardPostPersistHook(boardAttributionForRoute(route), actor);
-  const persist = async (): Promise<DocUpdated> => {
+  const persist = async (): Promise<OperationWritten> => {
     await assertResolvedLocalRouteIdentity(route);
     // Run.
-    let updated: DocUpdated;
+    let updated: OperationWritten;
     try {
       updated = await updateDocument(bundle, {
         id,
         registry,
-        strict,
         actor,
         expectedVersion: p.expectedVersion?.trim(),
         // The body-replace guards (truncated preview, link drop) are the seam's to enforce; this
@@ -479,6 +472,7 @@ export async function docUpdate(argv: string[], deps: Partial<DocCliDeps>): Prom
       mode: "patch",
       registry,
       helpOnKindReject: `${cliInvocation()} kinds`,
+      strictWrite: true,
       ...(boardOnly && { scopedRecovery: { updateHelp: recovery.updateHelp, readHelp } }),
       errors: {
         notFound: () =>
@@ -486,8 +480,10 @@ export async function docUpdate(argv: string[], deps: Partial<DocCliDeps>): Prom
         staleHead: (err) =>
           new CliError(
             "STALE_HEAD",
-            `'${id}' has moved since --expected-version ${commandToken(String(err.expected))} was read (current: ` +
-              `${err.actual ?? "absent"}) — re-read and retry with the current version.`,
+            p.expectedVersion === undefined
+              ? `'${id}' kept changing while this update retried; re-read it and retry.`
+              : `'${id}' has moved since --expected-version ${commandToken(String(err.expected))} was read (current: ` +
+                `${err.actual ?? "absent"}) — re-read and retry with the current version.`,
             { help: readHelp(id), details: { expected: err.expected, actual: err.actual } },
           ),
       },
@@ -522,7 +518,6 @@ export async function docUpdate(argv: string[], deps: Partial<DocCliDeps>): Prom
 interface DocUpdateInput {
   id: ConceptId;
   registry: KindRegistry;
-  strict: boolean;
   actor?: string;
   expectedVersion?: string;
   bodyReplace: BodyReplacePosture;
@@ -537,12 +532,6 @@ interface DocUpdateInput {
   kindFields: ReadonlyMap<string, string>;
   /** Refresh v0.1's legacy meaningful-change clock (false for --keep-timestamp). */
   refreshTimestamp: boolean;
-}
-
-interface DocUpdated {
-  result: MutateResult;
-  /** The version this patch replaced (the winning attempt's): findings are those it introduced. */
-  prior?: OkfDocument;
 }
 
 /** A patch the current document, its Kind or the bundle's edition refuses; `doc update` words it. */
@@ -565,30 +554,31 @@ class DocUpdateRefusedError extends Error {
 }
 
 /**
- * Patch the named fields of an existing document. "patch" mode, onAbsent: "fail": Core does the
- * versioned-read -> build -> idempotency -> validate -> CAS-write-with-bounded-retry itself and
- * throws before the patch is prepared on an absent doc, so `existing` below is defined. Words
- * nothing: Core's errors and this command's refusals reach the caller as thrown.
+ * Patch the named fields of an existing document with `documents.update.v1`, decided over the
+ * version read (the caller's, or retried on a concurrent change), checked strictly against the
+ * resulting Kind. A type change is allowed; links may be relabeled, and dropped or replaced by a
+ * truncated preview only with the verb's opt-outs. The prior document is the version this patch
+ * replaced: findings are those it introduced. Words nothing: Core's errors and this command's
+ * refusals reach the caller as thrown.
  */
-async function updateDocument(bundle: Bundle, input: DocUpdateInput): Promise<DocUpdated> {
+async function updateDocument(bundle: Bundle, input: DocUpdateInput): Promise<OperationWritten> {
   const { kindFields, staleAfter } = input;
-  let prior: OkfDocument | undefined;
-  const result = await runMutation({
+  return runUpdate({
     bundle,
     id: input.id,
-    mode: "patch",
-    onAbsent: "fail",
     registry: input.registry,
-    strict: input.strict,
-    actor: input.actor,
-    persistActor: true,
-    expectedVersion: input.expectedVersion,
-    bodyReplace: input.bodyReplace,
-    input: async (existingDoc, context) => {
-      const staleAfterRefusal = staleAfterEditionRefusal(staleAfter, context.okfVersion);
+    ...(input.actor === undefined ? {} : { actor: input.actor }),
+    ...(input.expectedVersion === undefined ? {} : { expectedVersion: input.expectedVersion as Version }),
+    settings: {
+      allowTypeChange: true,
+      links: input.bodyReplace.replaceLinks ? "replace" : "relabel",
+      allowTruncatedBody: input.bodyReplace.acceptTruncatedBody === true,
+      // --keep-timestamp, OKF 0.1's compatibility escape hatch: the stored clock stays as stored.
+      keepLegacyTimestamp: !input.refreshTimestamp,
+    },
+    change: async (existing, okfVersion) => {
+      const staleAfterRefusal = staleAfterEditionRefusal(staleAfter, okfVersion);
       if (staleAfterRefusal !== undefined) throw new DocUpdateRefusedError({ reason: "stale_after", refusal: staleAfterRefusal });
-      const existing = existingDoc!;
-      prior = existing;
       const nextFrontmatter: Record<string, unknown> = {};
       if (staleAfter !== undefined) nextFrontmatter.stale_after = staleAfter;
       if (input.title !== undefined) nextFrontmatter.title = input.title;
@@ -597,9 +587,9 @@ async function updateDocument(bundle: Bundle, input: DocUpdateInput): Promise<Do
       // Actor attribution is applied by the mutation only after this candidate has proven
       // substantive. The spread preserves the previous actor on a no-op; ambient attribution can
       // never turn an identical patch into a write.
-      // v0.1's legacy meaningful-change clock is refreshed here; v0.2's `generated.at` clock is
-      // owned centrally by `mutateDocument` so every trusted write surface advances it identically.
-      // `--keep-timestamp` remains the v0.1 compatibility escape hatch.
+      // v0.1's legacy meaningful-change clock is refreshed by the operation unless --keep-timestamp
+      // (`keepLegacyTimestamp`); v0.2's `generated.at` clock is owned centrally by Core so every
+      // trusted write surface advances it identically.
 
       let nextBody = existing.body;
       if (input.body !== undefined) nextBody = "text" in input.body ? input.body.text : await input.body.read();
@@ -617,12 +607,12 @@ async function updateDocument(bundle: Bundle, input: DocUpdateInput): Promise<Do
               : "<Kind>";
           throw new DocUpdateRefusedError({ reason: "ungoverned", resultType, governedKind });
         }
-        const progressCoordinate = progressStatusCoordinate(context.okfVersion, kind);
+        const progressCoordinate = progressStatusCoordinate(okfVersion, kind);
         // Core owns which named fields the Kind does not declare; the command words the remedy.
         const undeclared = kindFieldsUndeclaredFinding(
-          context.okfVersion,
+          okfVersion,
           kind,
-          unknownKindFieldNames(context.okfVersion, kind, kindFields.keys()),
+          unknownKindFieldNames(okfVersion, kind, kindFields.keys()),
         );
         if (undeclared) {
           const { kind: governs, fields: unknown, declared } = undeclared.details;
@@ -630,7 +620,7 @@ async function updateDocument(bundle: Bundle, input: DocUpdateInput): Promise<Do
         }
         const resolvedFields = new Map<string, NonNullable<ReturnType<typeof resolveKindFieldCoordinate>>>();
         for (const field of kindFields.keys()) {
-          resolvedFields.set(field, resolveKindFieldCoordinate(context.okfVersion, kind, field)!);
+          resolvedFields.set(field, resolveKindFieldCoordinate(okfVersion, kind, field)!);
         }
         const suppliedByStorageField = new Map<string, string>();
         if (staleAfter !== undefined) suppliedByStorageField.set("stale_after", "stale-after");
@@ -654,8 +644,7 @@ async function updateDocument(bundle: Bundle, input: DocUpdateInput): Promise<Do
         }
       }
 
-      return { kind: "assign", assignments: nextFrontmatter, body: nextBody, refreshTimestamp: input.refreshTimestamp };
+      return { setFields: nextFrontmatter, ...(input.body === undefined ? {} : { body: nextBody }) };
     },
   });
-  return { result, prior };
 }

@@ -68,13 +68,14 @@ for (const edition of ["0.1", "0.2"] as const) {
       const write = await json(doc, ["write", "tasks/write", "--type", governs, "--title", "A", "--body", "hi", ...suffix]);
       if (row.value !== undefined) await writeDoc(bundle, { id: "tasks/write", frontmatter: { type: governs, title: "A", [stored]: row.value }, body: "hi" });
       const before = await readFile(path.join(dir, "tasks/write.md")); const head = await readDocVersioned(bundle, "tasks/write");
-      const advisory = await json(doc, ["update", "tasks/write", "--title", "A", ...suffix]);
+      // Every update is strict (decided 2026-12-01): the same finding refuses with or without --strict.
+      const update = await rejected(doc, ["update", "tasks/write", "--title", "A", ...suffix]);
       const strict = await rejected(doc, ["update", "tasks/write", "--title", "A", "--strict", ...suffix]);
       const registry = await loadKinds(bundle); let hooks = 0;
       const seam = await mutateDoc({ bundle, id: "tasks/write", registry, strict: false, mode: "overwrite", helpOnKindReject: "fix", errors: {}, onPersisted: () => { hooks++; }, buildCandidate: () => ({ frontmatter: structuredClone(head.doc.frontmatter), body: head.doc.body }) });
       const patchSeam = await mutateDoc({ bundle, id: "tasks/write", registry, strict: false, mode: "patch", helpOnKindReject: "fix", errors: {}, onPersisted: () => { hooks++; }, buildCandidate: () => ({ frontmatter: structuredClone(head.doc.frontmatter), body: head.doc.body }) });
       const blockers = await blockedEvolution(dir);
-      const groups: ValidationWarning[][] = [patchSeam.warnings, newWarnings, advisory.warnings, strict, seam.warnings, ...(row.value === undefined ? [write.warnings] : [])];
+      const groups: ValidationWarning[][] = [patchSeam.warnings, newWarnings, update, strict, seam.warnings, ...(row.value === undefined ? [write.warnings] : [])];
       for (const warnings of groups) {
         const warning = warnings.find(w => w.code === row.code); assert.ok(warning, JSON.stringify(warnings));
         assert.equal(warning.field, "progress_status");
@@ -94,8 +95,8 @@ for (const edition of ["0.1", "0.2"] as const) {
       assert.equal(blockers.length, 1);
       assert.equal(blockers[0]?.code, "RECIPE_EVOLUTION_INSTANCE_INVALID");
       assert.equal(blockers[0]?.field, "progress_status");
-      assert.equal(blockers[0]?.message, advisory.warnings.find((w: ValidationWarning) => w.code === row.code)?.message);
-      assert.equal(advisory.changed, false); assert.equal(seam.changed, false); assert.equal(hooks, 0);
+      assert.equal(blockers[0]?.message, update.find((w: ValidationWarning) => w.code === row.code)?.message);
+      assert.equal(seam.changed, false); assert.equal(hooks, 0);
       assert.deepEqual(await readFile(path.join(dir, "tasks/write.md")), before);
       assert.equal((await readDocVersioned(bundle, "tasks/write")).version, head.version);
     } finally { await rm(dir, { recursive: true, force: true }); }
@@ -113,24 +114,23 @@ test("same-value dynamic update rejects other missing requirements; help gives s
     assert.ok(warnings.some(w => w.field === "owner")); assert.deepEqual(await readFile(path.join(dir, "listings/a.md")), before);
     let help = ""; await newCommand(["Listing", "--help", "--dir", dir], { stdout: s => { help += s; } });
     assert.match(help, /kind field Listing add <name>/); assert.doesNotMatch(help, /edit fields.optional/);
-    assert.match(DOC_WRITE_USAGE, /advisory/i); assert.match(DOC_UPDATE_USAGE, /dynamic.*strict/i);
+    assert.match(DOC_WRITE_USAGE, /advisory/i); assert.match(DOC_UPDATE_USAGE, /every patch is validated strictly/i);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test("advisory retyping projects the resulting Kind while core keeps storage coordinates", async () => {
+test("retyping projects the resulting Kind in its refusal while core keeps storage coordinates", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sb-kind-retype-"));
   try {
     const bundle = { root: dir };
     await initBundle(dir);
     await writeDoc(bundle, { id: "conventions/task", frontmatter: { type: "Convention", governs: "Task", fields: { required: ["title", "superbee_progress_status"], values: { superbee_progress_status: ["todo", "done"] } } }, body: "" });
     await writeDoc(bundle, { id: "notes/a", frontmatter: { type: "Note", title: "A" }, body: "hi" });
-    const result = await json(doc, ["update", "notes/a", "--type", "Task", "--dir", dir]);
-    assert.equal(result.changed, true);
-    assert.equal(result.warnings[0].field, "progress_status");
+    const refused = await rejected(doc, ["update", "notes/a", "--type", "Task", "--dir", dir]);
+    assert.equal(refused[0]?.field, "progress_status");
     const { mutateDocument } = await import("@superbee/core");
     const registry = await loadKinds(bundle);
     const core = await mutateDocument({ bundle, id: "notes/a", mode: "patch", registry, strict: false,
-      buildCandidate: existing => ({ frontmatter: existing!.frontmatter, body: existing!.body }) });
+      buildCandidate: existing => ({ frontmatter: { ...existing!.frontmatter, type: "Task" }, body: existing!.body }) });
     assert.equal(core.warnings[0]?.field, "superbee_progress_status");
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
@@ -161,13 +161,9 @@ for (const edition of ["0.1", "0.2"] as const) {
       groups.push(await rejected(doc, ["write", "listings/write", "--type", "Listing", "--title", "Started", "--body", "hi", "--strict", ...suffix]));
       assert.deepEqual(await readFile(path.join(dir, "listings/write.md")), writeBytes);
       await json(doc, ["write", "listings/update", "--type", "Listing", "--title", "Ready", "--body", "hi", ...suffix]);
-      const changed = await json(doc, ["update", "listings/update", "--title", "Started", ...suffix]);
-      assert.equal(changed.changed, true);
-      groups.push(changed.warnings);
       const updateBytes = await readFile(path.join(dir, "listings/update.md"));
-      const noop = await json(doc, ["update", "listings/update", "--title", "Started", ...suffix]);
-      assert.equal(noop.changed, false);
-      groups.push(noop.warnings);
+      // Every update is strict (decided 2026-12-01): the finding refuses with or without --strict.
+      groups.push(await rejected(doc, ["update", "listings/update", "--title", "Started", ...suffix]));
       groups.push(await rejected(doc, ["update", "listings/update", "--title", "Started", "--strict", ...suffix]));
       assert.deepEqual(await readFile(path.join(dir, "listings/update.md")), updateBytes);
       for (const warnings of groups) {
@@ -197,16 +193,16 @@ for (const edition of ["0.1", "0.2"] as const) {
       await writeDoc(bundle, { id: "tasks/a", frontmatter: { type: "Task", title: "A", [stored]: "todo" }, body: "no headings" });
       const suffix = ["--dir", dir];
       const before = await readFile(path.join(dir, "tasks/a.md"));
-      const advisory = await json(doc, ["update", "tasks/a", "--title", "A", ...suffix]);
-      assert.equal(advisory.changed, false);
-      assert.deepEqual(advisory.warnings.map((w: ValidationWarning) => w.field), [stored, "progress_status"]);
-      for (const warning of advisory.warnings) {
+      // Every update is strict (decided 2026-12-01): even a same-value patch refuses on the findings.
+      const findings = await rejected(doc, ["update", "tasks/a", "--title", "A", ...suffix]);
+      assert.deepEqual(findings.map((w: ValidationWarning) => w.field), [stored, "progress_status"]);
+      for (const warning of findings) {
         assert.equal(warning.code, "KIND_SECTION_MISSING");
         assert.ok(warning.message.includes(`# ${warning.field}`));
       }
       await assert.rejects(() => json(doc, ["update", "tasks/a", "--title", "A", "--strict", ...suffix]), (error: unknown) => {
         assert.ok(error instanceof CliError);
-        assert.deepEqual(error.details?.violations, advisory.warnings);
+        assert.deepEqual(error.details?.violations, findings);
         assert.doesNotMatch(error.help ?? "", /--progress_status/);
         return true;
       });
@@ -216,7 +212,7 @@ for (const edition of ["0.1", "0.2"] as const) {
       assert.deepEqual(health.kind_lint.rows.map((w: { field: string }) => w.field), [stored, "progress_status"]);
       const blockers = await blockedEvolution(dir);
       assert.equal(blockers.length, 2);
-      for (const warning of advisory.warnings) {
+      for (const warning of findings) {
         const blocker = blockers.find(b => b.field === warning.field);
         assert.ok(blocker);
         assert.equal(blocker.code, "RECIPE_EVOLUTION_INSTANCE_INVALID");

@@ -232,7 +232,11 @@ test("where the door allows it, an update changes the type when the result is va
     },
   };
   assert.deepEqual(await retype({ expectedVersion: version, removeFields: ["type"] }), removed);
-  assert.deepEqual(await retype({ expectedVersion: version, setFields: { type: null } }), removed);
+  // A type that is not a string is Core's to refuse, in its own words: the type is still never removed.
+  for (const change of [{ setFields: { type: null } }, { fieldAction: { action: "set", field: "type", value: 7 } }]) {
+    const refused = (await retype({ expectedVersion: version, ...change })) as { ok: boolean; error?: { code: string; writeState: string } };
+    assert.deepEqual([refused.ok, refused.error?.code, refused.error?.writeState], [false, "field_action_refused", "not_applied"]);
+  }
   // Checked strictly against the new Kind, as every write: Strict requires an owner.
   await store.write("conventions/strict", { id: "conventions/strict", frontmatter: { type: "Convention", title: "Strict", governs: "Strict", fields: { required: ["owner"], optional: [] } }, body: "" });
   const invalid = await retype({ expectedVersion: version, setFields: { type: "Strict" } });

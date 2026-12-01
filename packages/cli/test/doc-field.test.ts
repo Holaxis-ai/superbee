@@ -176,12 +176,20 @@ test("doc field redirects use exact quoted ID and ambiguity carries bounded cand
   });
 });
 
-test("doc field set preserves standard warning posture and strictly validates Kind fields", async t => {
+test("doc field set validates every write strictly against its Kind, standard fields included", async t => {
   const f = await fixture(t);
   await writeDoc(f.bundle, { id: "conventions/note", frontmatter: { type: "Convention", governs: "Note", fields: { required: ["summary"], optional: ["priority"], values: { priority: ["low", "high"] } } }, body: "" });
-  assert.equal((await f.run("set", "notes/a", "title", "changed")).changed, true);
+  // Decided 2026-12-01: a Kind finding refuses the write (it used to warn and write a standard field).
+  const before = (await readDocVersioned(f.bundle, "notes/a")).version;
+  await assert.rejects(f.run("set", "notes/a", "title", "changed"), (err: unknown) => {
+    assert.ok(err instanceof CliError && err.code === "USAGE");
+    assert.match(err.message, /requires a non-empty 'summary'.*Nothing was written: every write must satisfy its Kind\. Fix this and retry/);
+    return true;
+  });
+  assert.equal((await readDocVersioned(f.bundle, "notes/a")).version, before);
   await assert.rejects(f.run("set", "notes/a", "priority", "wrong"), usage);
   await f.run("set", "notes/a", "summary", "complete");
+  assert.equal((await f.run("set", "notes/a", "title", "changed")).changed, true);
   await f.run("set", "notes/a", "priority", "high");
 });
 

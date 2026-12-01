@@ -4,14 +4,13 @@
  * Core owns the read/decide/CAS/retry policy and typed domain failures. This
  * module owns CLI presentation — verb-specific error wording, remote error hints,
  * help text, and the best-effort board attribution hook. Core enforces body-replace
- * guards on every fresh candidate. A delete runs `documents.delete.v1`, the operation hosted and
- * the local app run too. A command's run step calls `runMutation` or
- * `runDelete`, which word nothing; its print step words their failures with
- * `mutationCliError` or `deleteCliError`. `mutateDoc` and `deleteMutatedDoc` do both
- * at once. The
- * mutation-seam boundary test pins that every other CLI writer reaches core's
- * `mutateDocument` only through this module or as a recorded, body-preserving
- * exemption.
+ * guards on every fresh candidate. `doc field` and `doc update` run `documents.update.v1`
+ * (`runUpdate`) and a delete runs `documents.delete.v1` (`runDelete`): the operations hosted and the
+ * local app run too. A command's run step calls `runMutation`, `runUpdate` or `runDelete`, which
+ * word nothing; its print step words their failures with `mutationCliError` or `deleteCliError`.
+ * `mutateDoc` and `deleteMutatedDoc` do both at once. The mutation-seam boundary test pins that
+ * every other CLI writer reaches core's `mutateDocument` only through this module or as a
+ * recorded, body-preserving exemption.
  */
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -48,10 +47,20 @@ import {
   type ValidationWarning,
   type Version,
 } from "@superbee/core";
-import { backendFor } from "@superbee/core/bundle-ops";
-import { assertOkfMutationVersion } from "@superbee/core/okf-authoring";
+import { backendFor, readDocVersioned } from "@superbee/core/bundle-ops";
+import { prepareDocumentAssignments, prepareDocumentFieldAction, type FieldAction } from "@superbee/core/document-field-actions";
+import { assertTypedListPatch } from "@superbee/core/document-mutation";
+import { assertOkfMutationVersion, type OkfAuthoringVersion } from "@superbee/core/okf-authoring";
 import { readRawFilesystemDocument } from "@superbee/core/publication-filesystem";
-import { documentsDelete, OperationRefusal, runParsed } from "@superbee/operations";
+import {
+  documentsDelete,
+  documentsUpdate,
+  OperationRefusal,
+  runParsed,
+  type ChangePorts,
+  type DocumentWritePorts,
+  type SavedWrite,
+} from "@superbee/operations";
 import { CliError, classifyBundleError } from "./errors.js";
 import { cliOperationContext, guardedForWrites, localBundlePorts, operationFailure } from "./local-operations.js";
 import { kindConformanceCliError } from "./kind-write.js";
@@ -224,29 +233,134 @@ export async function deleteMutatedDoc(opts: {
   return deleted;
 }
 
-/**
- * Whether `id` can safely be assumed to already exist in `bundle`, for the purpose of deciding if a
- * kind refusal's `help` may be a completing `doc update <id>` command (see
- * `kindConformanceCliError`'s doc comment). `patch` mode requires an existing target
- * (`mutateDocument`'s own precondition), so it's always `true` with no I/O. `create-only` is an
- * expect-absent create, so it's always `false` with no I/O. `overwrite` can go either way — a real
- * best-effort read is the only honest answer there; any read failure (including a genuine absence)
- * is treated as "does not exist," the conservative choice that only ever suppresses a completing
- * command, never emits a broken one.
- */
-async function docExistsForMode(bundle: Bundle, id: ConceptId, mode: MutateMode): Promise<boolean> {
-  if (mode === "patch") return true;
-  if (mode === "create-only") return false;
+/** What a document write run through an operation saved: Core's result with its Kind warnings
+ * projected for the bundle's edition, and the stored document it replaced (none for a create). */
+export interface OperationWritten {
+  result: MutateResult;
+  prior?: OkfDocument;
+}
+
+/** What a CLI command lets its caller change on a stored document, as the write operations' door
+ * settings (`ChangePorts`), and whether its caller authors the legacy `timestamp`. */
+export type DocumentWriteSettings = ChangePorts & Pick<DocumentWritePorts, "authoredTimestamp">;
+
+/** The ports a CLI write hands an operation: `bundle`'s store with the checkout guard's refusals
+ * said as the operation's own, the Kind registry the command loaded, its actor and settings; and
+ * what the write saved, once it has. */
+function writePorts(bundle: Bundle, registry: KindRegistry, actor: string | undefined, settings: DocumentWriteSettings) {
+  let saved: SavedWrite | undefined;
+  const ports = {
+    store: backendFor(guardedForWrites(bundle)),
+    kinds: registry,
+    ...(actor === undefined ? {} : { actor }),
+    ...settings,
+    onSaved: (write: SavedWrite) => void (saved = write),
+  };
+  const written = (): OperationWritten => {
+    if (saved === undefined) throw new Error("The write answered without reporting what it saved.");
+    const { doc, changed, version, warnings, guidance, scope, prior, edition } = saved;
+    const kind = registry.kinds.get(String(doc.frontmatter.type));
+    const projected = kind && warnings.length > 0 ? projectKindValidationWarnings(edition, kind, warnings) : warnings;
+    return { result: { doc, changed, version, warnings: projected, guidance, ...(scope ? { scope } : {}) }, ...(prior ? { prior } : {}) };
+  };
+  return { ports, written };
+}
+
+/** A write without the caller's version is decided over a version it read; this many attempts at
+ * most when another writer changes the document in between (Core's mutation default). */
+const WRITE_ATTEMPTS = 5;
+
+/** Whether `error` is a conflict a write decided over its own read retries: never one at the
+ * caller's version, never past the attempts. */
+const retriesConflict = (error: unknown, codes: readonly string[], callerVersion: Version | undefined, attempt: number) =>
+  error instanceof OperationRefusal && codes.includes(error.code) && callerVersion === undefined && attempt < WRITE_ATTEMPTS;
+
+/** The stored document and its version, read as Core's mutation reads it (a safe id, never a
+ * bundle's own file); absent is Core's `DocumentNotFoundError`. */
+async function readStored(bundle: Bundle, id: ConceptId): Promise<{ doc: OkfDocument; version: Version }> {
   try {
-    await readDoc(bundle, id);
-    return true;
+    return await readDocVersioned(bundle, id);
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code === "ENOENT") throw new DocumentNotFoundError(id);
+    throw error;
+  }
+}
+
+/** One change `documents.update.v1` makes: frontmatter fields and maybe a whole body, or one field action. */
+export type UpdateChange = { setFields: Record<string, unknown>; body?: string } | { fieldAction: FieldAction };
+
+export interface UpdateRun {
+  bundle: Bundle;
+  id: ConceptId;
+  registry: KindRegistry;
+  actor?: string;
+  /** The caller's version. Absent: the write is decided over the version read, retried on a conflict. */
+  expectedVersion?: Version;
+  settings: DocumentWriteSettings;
+  /** The change, decided over the stored document this attempt read, on the bundle's edition. */
+  change: (existing: OkfDocument, edition: OkfAuthoringVersion) => UpdateChange | Promise<UpdateChange>;
+}
+
+/**
+ * Changes part of a stored document with `documents.update.v1`. Core's own checks run first, in its
+ * order and words, as its patch ran them: the edition gate with the caller's version, the read (a
+ * safe id, never a bundle's own file, absent is not found), the caller's version, then the change
+ * the command decides over that read, checked as Core builds it. The operation then saves at the
+ * version read. Words nothing: the failure behind a refusal (Core's error, or the checkout guard's)
+ * reaches the caller as thrown, as do the command's own refusals from `change`.
+ */
+export async function runUpdate(run: UpdateRun): Promise<OperationWritten> {
+  const { bundle, id, registry, expectedVersion } = run;
+  for (let attempt = 1; ; attempt += 1) {
+    const edition = (await readBundleOkfVersion(bundle)) ?? "0.1";
+    assertOkfMutationVersion(edition, "patch", expectedVersion);
+    const { doc: existing, version } = await readStored(bundle, id);
+    if (expectedVersion !== undefined && version !== expectedVersion) throw new VersionConflict(id, expectedVersion, version);
+    const change = await run.change(structuredClone(existing), edition);
+    let authoredTimestamp = false;
+    if ("fieldAction" in change) prepareDocumentFieldAction(existing, change.fieldAction, { registry, okfVersion: edition });
+    else {
+      const kind = registry.kinds.get(String(existing.frontmatter.type));
+      if (kind) for (const field of Object.keys(change.setFields)) assertTypedListPatch(kind, field);
+      prepareDocumentAssignments(existing, change.setFields);
+      authoredTimestamp = Object.hasOwn(change.setFields, "timestamp");
+    }
+    const { ports, written } = writePorts(bundle, registry, run.actor, { ...run.settings, ...(authoredTimestamp ? { authoredTimestamp } : {}) });
+    try {
+      // A field action is Core's: the CLI also replaces a Kind's declared list field whole, which the
+      // contract's schema (tags and sources) does not name. `runParsed` takes the input as given.
+      const input = { documentId: id, expectedVersion: expectedVersion ?? version, ...change } as Parameters<typeof documentsUpdate.run>[1];
+      await runParsed(documentsUpdate, ports, input, cliOperationContext());
+      return written();
+    } catch (error) {
+      if (retriesConflict(error, ["version_conflict"], expectedVersion, attempt)) continue;
+      throw operationFailure(error);
+    }
+  }
+}
+
+/**
+ * Whether `id` can safely be assumed to already exist in `bundle`, and its stored type, for a kind
+ * refusal's `help` (see `kindConformanceCliError`): a completing `doc update <id>` command needs an
+ * existing target, and names `--type` when the write was changing the type. `create-only` is an
+ * expect-absent create, so it is `false` with no I/O. `patch` requires an existing target, so it
+ * stays `true` even when the best-effort read fails. `overwrite` can go either way: a read failure
+ * (including a genuine absence) is "does not exist", which only ever suppresses a completing command.
+ */
+async function storedForMode(bundle: Bundle, id: ConceptId, mode: MutateMode): Promise<{ exists: boolean; type?: unknown }> {
+  if (mode === "create-only") return { exists: false };
+  try {
+    return { exists: true, type: (await readDoc(bundle, id)).frontmatter.type ?? null };
   } catch {
-    return false;
+    return { exists: mode === "patch" };
   }
 }
 
 /** The CLI wording a verb gives a failed mutation, and the run it words. */
-export type MutationWording = Pick<MutateDocOptions, "bundle" | "id" | "mode" | "registry" | "helpOnKindReject" | "scopedRecovery" | "errors">;
+export type MutationWording = Pick<MutateDocOptions, "bundle" | "id" | "mode" | "registry" | "helpOnKindReject" | "scopedRecovery" | "errors"> & {
+  /** The command refuses every Kind finding: a Kind refusal says nothing was written and how to fix it. */
+  strictWrite?: boolean;
+};
 
 /**
  * The CLI error for a mutation Core refused or failed: body-replace guards, Kind conformance,
@@ -257,8 +371,10 @@ export async function mutationCliError(error: unknown, opts: MutationWording): P
   if (error instanceof BodyReplaceError) return bodyReplaceCliError(error, opts.scopedRecovery);
   if (error instanceof KindFieldMutationConflict) return new CliError("STALE_HEAD", error.message, { help: opts.scopedRecovery?.updateHelp ?? opts.helpOnKindReject });
   if (error instanceof KindConformanceError) {
-    const docExists = await docExistsForMode(opts.bundle, opts.id, opts.mode);
-    return kindConformanceCliError(error, opts.registry, opts.helpOnKindReject, docExists, opts.scopedRecovery?.updateHelp);
+    const stored = await storedForMode(opts.bundle, opts.id, opts.mode);
+    return kindConformanceCliError(
+      error, opts.registry, opts.helpOnKindReject, stored.exists, opts.scopedRecovery?.updateHelp, opts.strictWrite, stored.type,
+    );
   }
   if (error instanceof DocumentNotFoundError) {
     return opts.errors.notFound?.() ?? new CliError("NOT_FOUND", error.message);
