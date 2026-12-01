@@ -270,6 +270,7 @@ export type { LinkHrefTarget } from "./link-emit.js";
 // Link-add rules: the targets and texts a link writer refuses, as typed refusals.
 export { LinkAddRefusedError, assertLinkTextWritable, planLocalLinkAdd, planQualifiedLinkAdd } from "./link-add.js";
 export type { LinkAddRefusal, LinkAddRefusalReason, LocalLinkAddPlan, QualifiedLinkAddPlan } from "./link-add.js";
+export { appendedLinkBody, type AppendedLinkTarget } from "./engine.js";
 // Whole-document replace rules, as typed refusals.
 export { DocumentReplaceRefusedError, assertWholeDocumentReplace } from "./document-replace-rules.js";
 export type { DocumentReplaceRefusal, WholeDocumentReplaceIntent } from "./document-replace-rules.js";
