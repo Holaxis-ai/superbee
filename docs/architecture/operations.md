@@ -51,7 +51,7 @@ All are reads except the four document writes (`documents.create.v1`, `documents
 | `bundles.list.v1` | The bundles a connection can reach, at most 100. Contract only: the listing is the door's directory and admission, and a single folder has none | none |
 | `documents.create.v1` | Creates one new document with Core's create-only mutation, never overwriting; refuses an id that is not canonical or would share a file or folder with a stored one under the export's fold; a refusal says `not_applied` or `unknown` | `store`; optional `actor` and `producer` |
 | `documents.update.v1` | Changes part of a stored document with Core's patch mutation at the version read: fields to set or remove, one passage (`bodyEdit`) or the whole body, or one field action alone (tags, sources); never managed frontmatter. Unless the door allows it, never the type, and never a link (a body that drops or relabels one, or is a truncated preview, is refused) | `store`; optional `actor`, `producer`, `links`, `allowTruncatedBody`, `allowTypeChange`, `keepLegacyTimestamp` and `checkCandidate` |
-| `documents.replace.v1` | Replaces a stored document's whole authored frontmatter and body with Core's replace-document mutation at the version read, keeping its managed frontmatter; never creates; changes type, saves a truncated preview or drops a link only when the door allows it | `store`; optional `actor`, `producer`, `links`, `allowTruncatedBody`, `allowTypeChange`, `keepLegacyTimestamp` and `checkCandidate` |
+| `documents.replace.v1` | Replaces a stored document's whole authored frontmatter and body with Core's replace-document mutation at the version read, keeping its managed frontmatter; never creates; changes type, saves a truncated preview or drops a link only when the door allows it; with `managed: "core"`, Core decides the managed frontmatter as its whole overwrite does | `store`; optional `actor`, `producer`, `links`, `allowTruncatedBody`, `allowTypeChange`, `keepLegacyTimestamp`, `managed` and `checkCandidate` |
 | `documents.delete.v1` | Removes a stored document at the version read; links to it are neither checked nor changed; the receipt's `version` names the removal | `store`; `deleteDocument` (`DocumentDeleter`): the removal, with its own compare-and-swap |
 | `recipes.preview-evolution.v1` | Core's plan to upgrade what a recipe installed, with the token an apply sends back; at most 100 blockers, all counted | `store`; `recipeSources` (Core's `RecipeSource` list) |
 | `recipes.apply-evolution.v1` | Applies exactly the previewed plan, or refuses saying what was written | `store`; `recipeSources`; optional `actor` |
@@ -177,7 +177,8 @@ There is no registry here. A door lists the operations it offers.
    request-id lookup; a re-preview shows the bundle as it is.
 6. **A refusal keeps its cause.** `OperationRefusal`'s `cause` is the failure behind it, for a door
    in the same process that presents failures its own way (the CLI keeps its error codes this
-   way). It never reaches the answer.
+   way). It never reaches the answer. A create's refusal of a reserved, non-canonical or colliding
+   id carries Core's own error for that id, which names the spelling to use.
 7. **Who writes comes from the door.** An actor is a port the door fills from the caller it
    admitted, never an input field.
 

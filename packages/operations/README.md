@@ -27,7 +27,7 @@ View bridge, a hosted service) calls the same code, so callers get the same answ
 | `bundles.list.v1` (`bundlesListContract`) | The bundles a connection can reach: contract only, for a door to parse and seal with | none |
 | `documents.create.v1` (`documentsCreate`) | Creates one new document, never overwriting; a refusal says whether anything was saved | `store`, optional `actor`, `producer`, `kinds`, `clock`, `authoredTimestamp` and `onSaved` |
 | `documents.update.v1` (`documentsUpdate`) | Changes fields, one passage or the body of a document at the version read, or applies one field action; keeps every link unless the door allows otherwise | `store`, optional `actor`, `producer`, `kinds`, `clock`, `authoredTimestamp`, `onSaved`, `checkCandidate`, `links`, `allowTruncatedBody`, `allowTypeChange` and `keepLegacyTimestamp` |
-| `documents.replace.v1` (`documentsReplace`) | Replaces a document's whole authored frontmatter and body at the version read | as update |
+| `documents.replace.v1` (`documentsReplace`) | Replaces a document's whole authored frontmatter and body at the version read | as update, and `managed` |
 | `documents.delete.v1` (`documentsDelete`) | Removes a document at the version read, and names the removal | `store`, `deleteDocument`, the removal |
 | `recipes.preview-evolution.v1` (`recipesPreviewEvolution`) | The plan to upgrade what a recipe installed, and its token | `store`, `recipeSources` |
 | `recipes.apply-evolution.v1` (`recipesApplyEvolution`) | Applies exactly a previewed plan; a refusal says what was written | `store`, `recipeSources`, optional `actor` |
@@ -40,7 +40,7 @@ The optional write ports are the door's to set, never input keys:
   Core's warnings with their messages, a field action's whole scope, the edition). The answer never
   carries more for it.
 - `authoredTimestamp` lets the caller send the legacy `timestamp` field, in a form the bundle's
-  OKF edition reads.
+  OKF edition reads (OKF 0.3, which keeps no legacy clock, keeps it as sent).
 - `links` is what an update or replace may do to a link: `keep` it (the default), `relabel` it
   (change its text, keep its target) or `replace` it (drop or relabel it).
 - `allowTruncatedBody` lets it save a body that looks like a truncated preview.
@@ -48,6 +48,15 @@ The optional write ports are the door's to set, never input keys:
   removed. Off, a type change is refused.
 - `keepLegacyTimestamp` keeps an OKF 0.1 document's stored `timestamp` as stored, usable or not,
   instead of moving it to the write's instant.
+- `managed` (replace) says who decides the managed frontmatter: `keep` the stored values (the
+  default), or `core`, for a door whose caller replaces a document whole with only what it
+  authors: Core decides them as its whole overwrite does, at the version read. A stored managed
+  field Core does not restamp (`verified` on OKF 0.1, `actor` on 0.2) is then gone, and a resend
+  that differs only in what Core stamps or attributes changes nothing. OKF 0.3 keeps them.
+
+A refusal of a new id (reserved, not canonical, or colliding with a stored path under another
+spelling) carries Core's error for it as its `cause`, which names the spelling to use; a door in
+the same process may say it. It never reaches the answer.
 
 `checkCandidate(stored, candidate)` is a door's own check of an update or replace: it sees the
 candidate the write would save, before the Kind check, and refuses by throwing an

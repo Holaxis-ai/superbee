@@ -50,7 +50,7 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "test": "node --test ./test/*.test.ts",
-    "test:host-class": "node --test ./test/query-heads.test.ts ./test/documents-create-ids.test.ts ./test/document-writes-ids.test.ts ./test/contract-rules.test.ts ./test/recipes-install.test.ts",
+    "test:host-class": "node --test ./test/query-heads.test.ts ./test/documents-create-ids.test.ts ./test/document-writes-ids.test.ts ./test/contract-rules.test.ts ./test/recipes-install.test.ts ./test/document-write-whole.test.ts ./test/door-defaults.test.ts ./test/write-rules.test.ts",
     "prepublishOnly": "node -e \"console.error('@superbee/operations is released by .github/workflows/release-operations.yml; do not run npm publish here'); process.exit(1)\""
   },
   "peerDependencies": {
