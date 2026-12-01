@@ -17,18 +17,23 @@ export function cliOperationContext(signal: AbortSignal = new AbortController().
 
 /** Every port the local operations take, over `bundle`'s store. Search goes through the same
  * local search as `superbee search` (the disk index, in memory only when it is unavailable), and a
- * search cursor is bound to the bundle's root, as `superbee search` binds it; the index stays open
- * for the ports' lifetime, one command. Recipes resolve as `recipe evolve` resolves them
- * (registered plugins, built-ins, then a folder path), and writes are attributed to `actor`. */
+ * search cursor is bound to the bundle's root, as `superbee search` binds it; `close()` releases the
+ * index, which otherwise stays open for the ports' lifetime, one command. Recipes resolve as
+ * `recipe evolve` resolves them (registered plugins, built-ins, then a folder path), and writes are
+ * attributed to `actor`. */
 export function localBundlePorts(
   bundle: Bundle,
   options: { readonly actor?: string; readonly search?: LocalSearchDeps } = {},
-): LocalPorts {
+): LocalPorts & { readonly close: () => void } {
   const local = new LocalSearch(bundle, options.search);
-  return localPorts(backendFor(bundle), {
+  const ports = localPorts(backendFor(bundle), {
     searchScope: versionOfBytes(bundle.root),
     searchSource: async (store) => local.source(store),
     recipeSources: DEFAULT_SOURCES,
     ...(options.actor === undefined ? {} : { actor: options.actor }),
   });
+  // Defined, not spread: `search` is a getter that hands each run its own source.
+  return Object.defineProperty(ports, "close", { value: () => local.close(), enumerable: false }) as LocalPorts & {
+    readonly close: () => void;
+  };
 }

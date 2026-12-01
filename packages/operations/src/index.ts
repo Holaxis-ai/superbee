@@ -11,7 +11,7 @@ export {
 } from "./run.js";
 export { documentsRead } from "./documents-read.js";
 export { documentsSearch, type SearchPorts } from "./documents-search.js";
-export { QUERY_MAX_FRONTMATTER_BYTES, documentsQuery, type QueryPorts } from "./documents-query.js";
+export { QUERY_MAX_FRONTMATTER_BYTES, QueryHeadTooLargeError, documentsQuery, type QueryPorts } from "./documents-query.js";
 export {
   documentsEdges,
   type EdgeRead,

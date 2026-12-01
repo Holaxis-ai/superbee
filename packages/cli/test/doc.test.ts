@@ -2323,6 +2323,21 @@ test("doc update: ambient actor attributes a substantive patch but never manufac
 
 // ── doc history: renders agent alongside actor when a backend recorded one ─────────────────────
 
+test("doc history of a document never written to a local bundle is the empty history, exit 0", async () => {
+  const { dir, cleanup } = await makeBundle();
+  try {
+    const result = await runDoc(["history", "concepts/never", "--dir", dir]);
+    assert.deepEqual(result, {
+      id: "concepts/never",
+      count: 0,
+      versions: [],
+      help: "no version history for 'concepts/never' — it has not been written to this bundle",
+    });
+  } finally {
+    await cleanup();
+  }
+});
+
 test("doc history over --dir reports unattributed and current-version-only for a document without mutation attribution", async () => {
   const { dir, cleanup } = await makeBundle();
   try {
