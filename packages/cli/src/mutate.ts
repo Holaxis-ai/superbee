@@ -340,23 +340,19 @@ export async function runUpdate(run: UpdateRun): Promise<OperationWritten> {
 }
 
 /**
- * Whether `id` can safely be assumed to already exist in `bundle`, for the purpose of deciding if a
- * kind refusal's `help` may be a completing `doc update <id>` command (see
- * `kindConformanceCliError`'s doc comment). `patch` mode requires an existing target
- * (`mutateDocument`'s own precondition), so it's always `true` with no I/O. `create-only` is an
- * expect-absent create, so it's always `false` with no I/O. `overwrite` can go either way — a real
- * best-effort read is the only honest answer there; any read failure (including a genuine absence)
- * is treated as "does not exist," the conservative choice that only ever suppresses a completing
- * command, never emits a broken one.
+ * Whether `id` can safely be assumed to already exist in `bundle`, and its stored type, for a kind
+ * refusal's `help` (see `kindConformanceCliError`): a completing `doc update <id>` command needs an
+ * existing target, and names `--type` when the write was changing the type. `create-only` is an
+ * expect-absent create, so it is `false` with no I/O. `patch` requires an existing target, so it
+ * stays `true` even when the best-effort read fails. `overwrite` can go either way: a read failure
+ * (including a genuine absence) is "does not exist", which only ever suppresses a completing command.
  */
-async function docExistsForMode(bundle: Bundle, id: ConceptId, mode: MutateMode): Promise<boolean> {
-  if (mode === "patch") return true;
-  if (mode === "create-only") return false;
+async function storedForMode(bundle: Bundle, id: ConceptId, mode: MutateMode): Promise<{ exists: boolean; type?: unknown }> {
+  if (mode === "create-only") return { exists: false };
   try {
-    await readDoc(bundle, id);
-    return true;
+    return { exists: true, type: (await readDoc(bundle, id)).frontmatter.type ?? null };
   } catch {
-    return false;
+    return { exists: mode === "patch" };
   }
 }
 
@@ -375,8 +371,10 @@ export async function mutationCliError(error: unknown, opts: MutationWording): P
   if (error instanceof BodyReplaceError) return bodyReplaceCliError(error, opts.scopedRecovery);
   if (error instanceof KindFieldMutationConflict) return new CliError("STALE_HEAD", error.message, { help: opts.scopedRecovery?.updateHelp ?? opts.helpOnKindReject });
   if (error instanceof KindConformanceError) {
-    const docExists = await docExistsForMode(opts.bundle, opts.id, opts.mode);
-    return kindConformanceCliError(error, opts.registry, opts.helpOnKindReject, docExists, opts.scopedRecovery?.updateHelp, opts.strictWrite);
+    const stored = await storedForMode(opts.bundle, opts.id, opts.mode);
+    return kindConformanceCliError(
+      error, opts.registry, opts.helpOnKindReject, stored.exists, opts.scopedRecovery?.updateHelp, opts.strictWrite, stored.type,
+    );
   }
   if (error instanceof DocumentNotFoundError) {
     return opts.errors.notFound?.() ?? new CliError("NOT_FOUND", error.message);

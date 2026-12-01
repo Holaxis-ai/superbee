@@ -22,31 +22,39 @@ import { cliInvocation } from "./invocation.js";
 import { commandLiteral, commandToken, joinCommandTokens, type CommandText } from "./command-text.js";
 
 /**
- * Build a literal, ready-to-run `doc update <id>` argv that addresses every FIELD-level violation
+ * Build a literal, ready-to-run command that addresses every FIELD-level violation
  * (missing/out-of-enum/wrong-arity) in `violations` — one `--<field> <placeholder>` per distinct
  * DECLARED field (a member of `kind.fields.required`/`optional`), deduplicated in first-seen order.
  * An enum-restricted field's placeholder lists its allowed values (`<a|b|c>`) instead of the generic
  * `<value>` token, so the agent picks a real one rather than guessing. A violation naming
  * a body heading is excluded by the field-warning code classifier, even when its name equals a
  * declared field. Field warnings must also pass declared-field membership before a patch flag is
- * suggested; the caller falls back to generic help when NOTHING is left. Returns `undefined`
- * when `kind` is absent or no violation names a completable
- * field, so the caller can fall back cleanly.
+ * suggested; the caller falls back to generic help when NOTHING is left.
+ *
+ * `retype` is the Kind the refused write was changing the type to: the command then sets `--type`
+ * first, since it is checked against the stored type otherwise. A list (`tags`, `sources`, or a
+ * Kind field typed as a list) is not a `doc update` flag: it is changed by `doc field`, one field per
+ * command under the stored type, so only a lone list on an unchanged type gets a command. Returns
+ * `undefined` when `kind` is absent or no single command completes the document, so the caller can
+ * fall back cleanly.
  */
-function buildCompletingUpdateCommand(
+function buildCompletingCommand(
   id: ConceptId,
   violations: ValidationWarning[],
   kind: KindConvention | undefined,
   okfVersion?: KindConformanceError["okfVersion"],
+  retype?: string,
 ): string | undefined {
   if (!kind) return undefined;
   const declaredFields = new Set([...kind.fields.required, ...kind.fields.optional]);
   const seen = new Set<string>();
   const flags: CommandText[] = [];
+  const lists: string[] = [];
   for (const violation of violations) {
     const field = violation.field;
     if (!isKindFieldValidationWarning(violation) || !field || seen.has(field) || !declaredFields.has(field)) continue;
     seen.add(field);
+    if (isListField(kind, field)) { lists.push(field); continue; }
     const allowed = kind.fields.values[field];
     const placeholder = allowed && allowed.length > 0
       ? commandToken(`<${allowed.join("|")}>`)
@@ -54,15 +62,31 @@ function buildCompletingUpdateCommand(
     const authoringField = field === progressStatusStorageField(okfVersion) ? "progress_status" : field;
     flags.push(joinCommandTokens([commandToken(`--${authoringField}`), placeholder]));
   }
+  if (lists.length > 0) {
+    if (lists.length > 1 || flags.length > 0 || retype !== undefined) return undefined;
+    const field = lists[0]!;
+    if (field === "tags") return `${cliInvocation()} doc field add ${commandToken(id)} tags ${commandLiteral("<value>")}`;
+    if (field === "sources") return `${cliInvocation()} doc field add ${commandToken(id)} sources --from-file ${commandLiteral("<source-file>")}`;
+    return `${cliInvocation()} doc field replace-all ${commandToken(id)} ${commandToken(field)} --from-file ${commandLiteral("<list-file>")} ` +
+      `--expected-version ${commandLiteral("<version>")}`;
+  }
   if (flags.length === 0) return undefined;
-  return `${cliInvocation()} doc update ${commandToken(id)} ${joinCommandTokens(flags)}`;
+  const type = retype === undefined ? [] : [joinCommandTokens([commandLiteral("--type"), commandToken(retype)])];
+  return `${cliInvocation()} doc update ${commandToken(id)} ${joinCommandTokens([...type, ...flags])}`;
+}
+
+/** Whether a declared field is a list, which `doc update` does not set: `tags`, `sources`, or a list-typed Kind field. */
+function isListField(kind: KindConvention, field: string): boolean {
+  if (field === "tags" || field === "sources") return true;
+  try { assertTypedListPatch(kind, field); return false; }
+  catch (error) { if (error instanceof TypedListPatchError) return true; throw error; }
 }
 
 /**
  * Translate a typed core rejection into the established strict-mode CLI contract: `help` becomes a
- * literal completing `doc update` command (placeholder values filled in by the caller) naming every
- * violated field, falling back to `fallbackHelp` (the generic `kinds` pointer) when no violation
- * names a completable field (e.g. only a body-section violation) OR when `docExists` is false — a
+ * literal completing `doc update` (or, for a lone list field, `doc field`) command, placeholder
+ * values filled in by the caller, naming every violated field, falling back to `fallbackHelp` (the
+ * generic `kinds` pointer) when no violation names a completable field (e.g. only a body-section violation) OR when `docExists` is false — a
  * `doc update <id>` command is only ever runnable against an EXISTING doc (`doc update`'s `onAbsent:
  * "fail"`); a kind refusal on a doc that was never persisted (a rejected CREATE) has no id for
  * `doc update` to patch, so emitting one there would be a completing command that 404s. Callers on a
@@ -77,14 +101,17 @@ export function kindConformanceCliError(
   scopedHelp?: string,
   /** Say that nothing was written and how to fix it: the command refuses every Kind finding. */
   strictWrite = false,
+  /** The refused document's stored type, when known: a write changing it gets `--type` in its fix. */
+  storedType?: unknown,
 ): CliError {
   const kind = registry.kinds.get(error.governs);
   const authoringKind = kind ? projectKindForAuthoring(error.okfVersion, kind) : undefined;
   const authoringViolations = kind
     ? projectKindValidationWarnings(error.okfVersion, kind, error.violations)
     : error.violations;
+  const retype = storedType !== undefined && storedType !== error.governs ? error.governs : undefined;
   const completing = docExists
-    ? buildCompletingUpdateCommand(error.id, authoringViolations, authoringKind, error.okfVersion)
+    ? buildCompletingCommand(error.id, authoringViolations, authoringKind, error.okfVersion, retype)
     : undefined;
   const message = `'${error.id}' does not satisfy the '${error.governs}' kind: ` +
     authoringViolations.map((warning) => warning.message).join("; ");

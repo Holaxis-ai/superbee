@@ -480,8 +480,10 @@ export async function docUpdate(argv: string[], deps: Partial<DocCliDeps>): Prom
         staleHead: (err) =>
           new CliError(
             "STALE_HEAD",
-            `'${id}' has moved since --expected-version ${commandToken(String(err.expected))} was read (current: ` +
-              `${err.actual ?? "absent"}) — re-read and retry with the current version.`,
+            p.expectedVersion === undefined
+              ? `'${id}' kept changing while this update retried; re-read it and retry.`
+              : `'${id}' has moved since --expected-version ${commandToken(String(err.expected))} was read (current: ` +
+                `${err.actual ?? "absent"}) — re-read and retry with the current version.`,
             { help: readHelp(id), details: { expected: err.expected, actual: err.actual } },
           ),
       },

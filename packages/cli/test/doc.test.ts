@@ -2124,6 +2124,7 @@ test("doc update --expected-version: a STALE token is STALE_HEAD (exit 5) with {
         assert.equal(err.code, "STALE_HEAD");
         assert.equal(err.exitCode, 5);
         assert.deepEqual(err.details, { expected: v1, actual: v2 });
+        assert.match(err.message, /has moved since --expected-version .* was read/);
         return true;
       },
     );
@@ -2131,6 +2132,37 @@ test("doc update --expected-version: a STALE token is STALE_HEAD (exit 5) with {
     const after = await readDoc({ root: dir }, "tasks/x");
     assert.equal(after.frontmatter.status, "in_progress");
   } finally {
+    await cleanup();
+  }
+});
+
+test("doc update without --expected-version: when every retry loses to another writer, it says the document kept changing", async () => {
+  const { dir, cleanup } = await makeTaskBundle();
+  const original = FilesystemBackend.prototype.write;
+  try {
+    await writeDoc({ root: dir }, { id: "tasks/x", frontmatter: { type: "Task", title: "X", status: "todo", timestamp: T }, body: "" });
+    let competing = 0;
+    FilesystemBackend.prototype.write = async function (this: FilesystemBackend, id, d, options) {
+      if (id === "tasks/x" && typeof options?.expectedVersion === "string") {
+        // Another writer retitles the stored document between this update's read and its write.
+        competing += 1;
+        const { doc: stored } = await this.read(id);
+        await original.call(this, id, { ...stored, frontmatter: { ...stored.frontmatter, title: `Other ${competing}` } });
+      }
+      return original.call(this, id, d, options);
+    };
+    await assert.rejects(
+      () => doc(["update", "tasks/x", "--status", "done", "--dir", dir, "--json"], { readStdin: async () => undefined }),
+      (err: unknown) => {
+        assert.ok(err instanceof CliError);
+        assert.equal(err.code, "STALE_HEAD");
+        assert.equal(err.message, "'tasks/x' kept changing while this update retried; re-read it and retry.");
+        return true;
+      },
+    );
+    assert.ok(competing > 1, "the update retried");
+  } finally {
+    FilesystemBackend.prototype.write = original;
     await cleanup();
   }
 });
