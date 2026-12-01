@@ -60,8 +60,10 @@ export function normalize(value: string): string {
 
 /** Whether a token is a term: at most SEARCH_LIMITS.maxTermBytes UTF-8 bytes. A UTF-16 unit is one
  * to three UTF-8 bytes, so only a long token is encoded to count. */
-// SEARCH_TEXT_REVISION is not bumped for this rule: a row indexed before it can differ only for a
-// document holding a token over the limit, and no query (at most maxQueryBytes) can reach that.
+// SEARCH_TEXT_REVISION is not bumped for this rule: an over-limit token in an old row cannot be matched
+// by any query (queries are capped at 1,024 bytes). Accepted gap: dropped tokens no longer count toward
+// maxTermsPerDocument, so a document over that cap only because of them is indexed fresh but stays
+// skipped in an index built before this rule until the document is next edited.
 function withinTermBytes(token: string): boolean {
   const max = SEARCH_LIMITS.maxTermBytes;
   return token.length <= max / 3 || (token.length <= max && utf8ByteLength(token) <= max);
