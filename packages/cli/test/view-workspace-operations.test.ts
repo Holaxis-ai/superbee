@@ -67,7 +67,7 @@ test("a fixed-folder workspace runs operations on its files: read, search and a 
     assert.deepEqual(missing.ok ? undefined : missing.error.code, "document_not_found");
     await assert.rejects(workspace.document("notes/absent"), (error: unknown) => error instanceof CliError && error.code === "NOT_FOUND");
     await assert.rejects(workspace.search({ query: "" }), (error: unknown) => error instanceof CliError && error.code === "USAGE");
-    const unknown = await workspace.runOperation("bundles.graph.v1", {});
+    const unknown = await workspace.runOperation("bundles.list.v1", {});
     assert.deepEqual(unknown.ok ? undefined : unknown.error.code, "unknown_operation");
 
     const created = await workspace.runOperation("documents.create.v1", {

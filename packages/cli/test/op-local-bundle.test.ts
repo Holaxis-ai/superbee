@@ -161,7 +161,7 @@ test("a refusal prints the operation's refusal envelope and exits by its code", 
 
 test("an id no packaged operation has is NOT_IMPLEMENTED naming op list, before any read", async () => {
   const where = await bundle();
-  const { out, error } = await runIn(where, ["documents.relationships.v1", "--input", '{"documentId":"tasks/a"}']);
+  const { out, error } = await runIn(where, ["bundles.list.v1", "--input", "{}"]);
   assert.equal(out, "");
   assert.equal(error?.code, "NOT_IMPLEMENTED");
   assert.match(error?.help ?? "", /op list --dir/);
