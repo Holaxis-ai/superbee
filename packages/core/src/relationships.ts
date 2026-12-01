@@ -5,7 +5,7 @@ import { versionOfBytes } from "./versioning.js";
 
 /** Derived index generation. Advance when parsing or grouping changes the stored occurrences. */
 export const RELATIONSHIP_PARSER_VERSION = "links/v3";
-export const CONCEPT_RELATIONSHIP_PARSER_VERSION = "links/v3/okf-0.3";
+export const CONCEPT_RELATIONSHIP_PARSER_VERSION = `${RELATIONSHIP_PARSER_VERSION}/okf-0.3` as const;
 const legacyProjection = { parserVersion: RELATIONSHIP_PARSER_VERSION, conceptsOnly: false } as const;
 const conceptProjection = { parserVersion: CONCEPT_RELATIONSHIP_PARSER_VERSION, conceptsOnly: true } as const;
 

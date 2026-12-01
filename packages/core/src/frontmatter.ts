@@ -65,6 +65,10 @@ export interface ParseDocumentOptions {
   preserveTimestamp?: boolean;
 }
 
+export function preservesStoredTimestamp(edition?: string): boolean {
+  return edition === "0.2" || edition === "0.3";
+}
+
 /**
  * Normalize the legacy top-level `timestamp` field to an ISO-8601 string.
  *
@@ -78,7 +82,7 @@ export interface ParseDocumentOptions {
  */
 function normalizeFrontmatter(data: Record<string, unknown>, options: ParseDocumentOptions): Frontmatter {
   const out: Record<string, unknown> = { ...data };
-  if (options.preserveTimestamp || options.okfVersion === "0.2" || options.okfVersion === "0.3") {
+  if (options.preserveTimestamp || preservesStoredTimestamp(options.okfVersion)) {
     return out as Frontmatter;
   }
   const value = out.timestamp;

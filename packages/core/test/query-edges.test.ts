@@ -433,11 +433,10 @@ test("the filesystem relationship cache reopens files and refreshes from direct 
   assert.equal(documentBodyReads, 0, "a fresh backend uses the persisted facts without reading document bodies");
 
   const rootIndex = path.join(root, "index.md");
-  for (const edition of ["0.1", "0.2"]) {
-    await fs.writeFile(rootIndex, `---\nokf_version: "${edition}"\n---\n`);
-    assert.deepEqual(await readEdges(), expected);
-    assert.equal(documentBodyReads, 0, "an equivalent edition reuses existing link facts");
-  }
+  const writeEdition = (edition: string) => fs.writeFile(rootIndex, `---\nokf_version: "${edition}"\n---\n`);
+  await writeEdition("0.1");
+  assert.deepEqual(await readEdges(), expected);
+  assert.equal(documentBodyReads, 0, "an equivalent edition and reader reuse existing link facts");
 
   restrictContentWitnesses = true;
   documentBodyReads = 0;
@@ -516,7 +515,7 @@ test("the filesystem relationship cache reopens files and refreshes from direct 
   assert.equal(await withoutPrivateCache.relationshipSources(), undefined);
   assert.deepEqual(await backlinks({ root, backend: withoutPrivateCache }, "target"), expected);
 
-  await fs.writeFile(rootIndex, '---\nokf_version: "0.3"\n---\n');
+  await writeEdition("0.3");
   documentBodyReads = 0;
   const concepts = await readEdges();
   assert.equal(documentBodyReads, 2, "different link semantics cannot reuse the legacy projection");
@@ -525,4 +524,9 @@ test("the filesystem relationship cache reopens files and refreshes from direct 
   documentBodyReads = 0;
   assert.deepEqual(await readEdges(), concepts);
   assert.equal(documentBodyReads, 0, "a pre-upgrade 0.3 cache already carries the same link facts");
+  await writeEdition("0.2");
+  await fs.writeFile(source, original.replace("type: Note", "type: Note\ntimestamp: 1e30"));
+  assert.deepEqual(await readEdges(), expected);
+  await writeEdition("0.1");
+  await assert.rejects(readEdges, RangeError, "an equivalent link profile cannot skip different document decoding");
 });

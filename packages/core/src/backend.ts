@@ -27,7 +27,7 @@
 import path from "node:path";
 import { assertInventoryGuardBound, bindInventoryGuard, captureInventoryGuardRequest, compareInventoryPremises, guardEdition, inventoryDigest, INVENTORY_GUARD_DOMAIN, InventoryGuardUnsupported, InventoryGuardConflict, type InventoryGuard, type InventoryGuardTarget } from "./inventory-guard.js";
 
-import { parseMarkdown, stringifyDoc } from "./frontmatter.js";
+import { parseMarkdown, preservesStoredTimestamp, stringifyDoc } from "./frontmatter.js";
 import { isOkfRecord } from "./okf-authored-values.js";
 import { deriveRelationshipSource, readBundleOkfVersion } from "./engine.js";
 import { resolveContentType } from "./content-type.js";
@@ -108,7 +108,11 @@ function cachedRelationshipSource(value: unknown, projection: RelationshipProjec
   return { id, title, stamp, links: occurrences, ...(typeof concept === "boolean" ? { concept } : {}) };
 }
 
-function cachedRelationshipSources(raw: string | undefined, projection: RelationshipProjection): Map<string, CachedRelationshipSource> | undefined {
+function cachedRelationshipSources(
+  raw: string | undefined,
+  projection: RelationshipProjection,
+  edition: string | undefined,
+): Map<string, CachedRelationshipSource> | undefined {
   if (raw === undefined) return;
   let cache: unknown;
   try {
@@ -117,6 +121,9 @@ function cachedRelationshipSources(raw: string | undefined, projection: Relation
     return;
   }
   if (!isOkfRecord(cache) || cache.format !== relationshipCacheFormat(projection) || !Array.isArray(cache.sources)) return;
+  // A cache hit must also reflect the reader's frontmatter decoding, which a hit skips.
+  if ((cache.edition !== null && typeof cache.edition !== "string") ||
+      preservesStoredTimestamp(cache.edition ?? undefined) !== preservesStoredTimestamp(edition)) return;
   // Older local caches qualified their parser with the root edition separately.
   const parser = cache.format === 3 && cache.parser === "links/v3" && cache.edition === "0.3"
     ? "links/v3/okf-0.3" : cache.parser;
@@ -364,7 +371,7 @@ export class FilesystemBackend implements StorageBackend {
     const key = await filesystemRootMutationKey(this.#root);
     const cache = this.#port.relationshipCache?.(this.#root, key);
     if (!cache) return undefined;
-    const cached = cachedRelationshipSources(await cache.read(), projection) ?? new Map();
+    const cached = cachedRelationshipSources(await cache.read(), projection, edition) ?? new Map();
     const read = (id: ConceptId, pass?: ObservationPass) =>
       this.#observeRelationshipSource(id, edition, projection, cached.get(id), pass);
     const backend = { read, readMany: (batch: ConceptId[]) => this.#readBatch(batch, read) };
