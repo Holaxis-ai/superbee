@@ -290,11 +290,11 @@ test("the door's definition check refuses the plan, and what it read binds the t
 
 test("a door's set commit gets every planned document in one call, expected absent, and nothing goes through the store", async () => {
   const store = await bundle();
-  const plan = await ready(store, { views: false });
+  const plan = await ready(store, { commitSet: commitOver(store, []) });
   const calls: DocumentSetWrite[][] = [];
   const writesThroughStore: string[] = [];
   const watched = withWriteHook(store, (id) => void writesThroughStore.push(id), true);
-  const answer = await apply(watched, plan, { views: false, commitSet: commitOver(store, calls) });
+  const answer = await apply(watched, plan, { commitSet: commitOver(store, calls) });
   assert.equal(answer.ok, true, JSON.stringify(answer));
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0]!.map((write) => [write.doc.id, write.expectedVersion]), [
@@ -311,6 +311,18 @@ test("a door's set commit gets every planned document in one call, expected abse
   const looped = await bundle();
   assert.equal((await apply(looped, plan)).ok, true);
   for (const id of ["conventions/gadget", "conventions/widget"]) assert.deepEqual(await store.read(id), await looped.read(id));
+});
+
+test("where a door gives a set commit, a recipe with Views is blocked on preview and apply alike", async () => {
+  const store = await bundle();
+  const commitSet = commitOver(store, []);
+  const blocked = await preview(store, { commitSet }, GALLERY);
+  assert.deepEqual([blocked.data!.status, blocked.data!.blockers, blocked.data!.applyAllowed], ["blocked", ["unsupported_views"], false]);
+  // A token from a door without a set commit does not apply through one: nothing is prepared.
+  const plan = await ready(store, {}, GALLERY);
+  const answer = await apply(store, plan, { commitSet }, GALLERY);
+  assert.deepEqual([answer.error!.code, answer.error!.writeState], ["version_conflict", "not_applied"]);
+  assert.deepEqual(await store.list(), []);
 });
 
 test("a set commit that loses its race, is refused, fails unknowably or is not reached says so", async () => {
@@ -397,6 +409,34 @@ test("written document by document, a failure part way says what was written and
     assert.deepEqual([answer.error!.code, answer.error!.writeState], ["version_conflict", "partial"]);
     assert.deepEqual(answer.error!.completed.map((row: { id: string }) => row.id), ["conventions/gadget"]);
     assert.deepEqual(answer.error!.pending, ["conventions/widget"]);
+  }
+  // Another writer creates the first target first, and Core's read of it then fails: the refused
+  // write saved nothing, so nothing is unknown.
+  {
+    const store = await bundle();
+    const plan = await ready(store);
+    const other = { id: "conventions/gadget", frontmatter: { type: "Note", title: "Mine" }, body: "" };
+    const racing = new Proxy(store, {
+      get(target, property) {
+        const value = Reflect.get(target, property, target);
+        if (typeof value !== "function") return value;
+        if (property === "write")
+          return async (id: string, ...rest: unknown[]) => {
+            if (id === "conventions/gadget") await target.write(id, other);
+            return value.call(target, id, ...rest);
+          };
+        if (property === "read")
+          return async (id: string) => {
+            if (id === "conventions/gadget") throw new Error("read timed out");
+            return value.call(target, id);
+          };
+        return value.bind(target);
+      },
+    }) as StorageBackend;
+    const answer = await apply(racing, plan);
+    assert.notEqual(answer.error!.code, "write_outcome_unknown", JSON.stringify(answer));
+    assert.equal(answer.error!.writeState, "not_applied", JSON.stringify(answer));
+    assert.deepEqual(await store.list(), ["conventions/gadget"]);
   }
   // Cancelled during the first write: that one saved, and the request stops before the next.
   {

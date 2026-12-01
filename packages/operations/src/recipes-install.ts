@@ -18,6 +18,7 @@ import { readBundleOkfVersion } from "@superbee/core/bundle-ops";
 import { stringifyDoc } from "@superbee/core/document-codec";
 import { relationshipSource } from "@superbee/core/engine";
 import { buildKindRegistry } from "@superbee/core/kinds";
+import { SUPPORTED_OKF_AUTHORING_VERSIONS } from "@superbee/core/okf-authoring";
 import { FoldedPaths } from "@superbee/core/path-fold";
 import {
   ConnectorTargetUnsatisfied,
@@ -69,8 +70,8 @@ export interface RecipeInstallPorts extends RecipePorts {
   readonly editions?: readonly string[];
   /** False where the door does not install Connectors (`unsupported_connectors`). Absent: true. */
   readonly connectors?: boolean;
-  /** False where the door does not install Views (`unsupported_views`). A door with `commitSet`
-   * sets it false: a View's entry is a blob, which a set does not carry. Absent: true. */
+  /** False where the door does not install Views (`unsupported_views`). Absent: true, unless the
+   * door gives `commitSet`. */
   readonly views?: boolean;
   /** The largest set the door commits. Absent: no bound beyond the request's own. */
   readonly setLimits?: InstallSetLimits;
@@ -79,11 +80,24 @@ export interface RecipeInstallPorts extends RecipePorts {
   readonly readTargets?: (ids: readonly string[]) => Promise<InstallTargets>;
   /**
    * The door's own check of the Kind definitions the install would create, against the bundle as
-   * it is: an `OperationRefusal` (`definition_incompatible`, say) refuses the plan. What it
-   * answers (canonical JSON) is bound into the plan token, so an apply after what it read moved
-   * answers `version_conflict`.
+   * it is: an `OperationRefusal` (`definition_incompatible`, say) refuses the plan. Whatever it
+   * answers (canonical JSON) is bound into the plan token, and the apply asks again, so an apply
+   * after what it read moved answers `version_conflict`. This is where a door binds the token to
+   * what it admitted: answering its caller and bundle beside its check makes a token from another
+   * caller or bundle answer `version_conflict`, and a value derived from the door's own secret
+   * makes the token one only the door can produce.
    */
   readonly checkDefinitions?: (conventions: readonly OkfDocument[]) => Promise<unknown>;
+  /**
+   * Saves the documents the install creates at once, or nothing, each expected absent
+   * (`expectedVersion: null`). It answers each new version, in order. A `VersionConflict` says a
+   * target is no longer absent; an `OperationRefusal` passes to the caller as it is, `not_applied`
+   * unless it names its own `writeState`; any other failure, whatever its type, is an unknown
+   * outcome. The writes name no writer. Absent: each document is written through `store` in turn.
+   * Only the apply calls it; where it is given, a View's entry is a blob a set does not carry, so
+   * both operations block a recipe with Views as `unsupported_views`.
+   */
+  readonly commitSet?: DocumentSetCommit;
 }
 
 export interface RecipeInstallPreviewPorts extends RecipeInstallPorts {
@@ -96,14 +110,6 @@ export interface RecipeInstallApplyPorts extends RecipeInstallPorts {
   /** Who the writes are attributed to, as the door admitted the caller; Core records it on each
    * document. Absent: nothing is recorded in the documents, and the door attributes the writes. */
   readonly actor?: string;
-  /**
-   * Saves the documents the install creates at once, or nothing, each expected absent
-   * (`expectedVersion: null`). It answers each new version, in order. A `VersionConflict` says a
-   * target is no longer absent; an `OperationRefusal` passes to the caller as it is, `not_applied`
-   * unless it names its own `writeState`; any other failure, whatever its type, is an unknown
-   * outcome. The writes name no writer. Absent: each document is written through `store` in turn.
-   */
-  readonly commitSet?: DocumentSetCommit;
 }
 
 type PreviewData = z.output<typeof recipesPreviewInstallContract.data>;
@@ -111,7 +117,7 @@ type Target = PreviewData["targets"][number];
 type Blocker = PreviewData["blockers"][number];
 
 /** The editions Core's installer writes. */
-const CORE_EDITIONS: readonly string[] = ["0.1", "0.2", "0.3"];
+const CORE_EDITIONS: readonly string[] = SUPPORTED_OKF_AUTHORING_VERSIONS;
 const PREFIX: Partial<Record<Target["type"], string>> = {
   Convention: "conventions/",
   Connector: "connectors/",
@@ -184,7 +190,7 @@ async function planInstall(
 
   const blockers: Blocker[] = [];
   if (prepared.connectors.length > 0 && ports.connectors === false) blockers.push("unsupported_connectors");
-  if (prepared.pages.length > 0 && ports.views === false) blockers.push("unsupported_views");
+  if (prepared.pages.length > 0 && (ports.views === false || ports.commitSet !== undefined)) blockers.push("unsupported_views");
   if (candidates.some(({ doc }) => exceedsRelationshipBounds(doc, edition))) blockers.push("result_too_large");
   const limits = ports.setLimits;
   if (limits) {
@@ -283,7 +289,9 @@ async function planInstall(
   return { data: { ...base, status: "ready", planToken, targets, blockers }, creates: creates.map(({ doc }) => doc.id) };
 }
 
-/** The store, recording each write it saves (a View's entry by its path) and whether one is under way. */
+/** The store, recording each write it saves (a View's entry by its path) and whether one is under
+ * way. A write the store refused (a version conflict or invalid input) saved nothing, so it is no
+ * longer under way: Core catches a conflict and goes on. */
 function recording(store: StorageBackend, written: { id: string; version: string }[], underWay: { writes: number }): StorageBackend {
   return new Proxy(store, {
     get(target, property) {
@@ -292,7 +300,13 @@ function recording(store: StorageBackend, written: { id: string; version: string
       if (property !== "write" && property !== "writeBlob") return value.bind(target);
       return async (id: string, ...rest: unknown[]) => {
         underWay.writes += 1;
-        const version = (await value.call(target, id, ...rest)) as string;
+        let version: string;
+        try {
+          version = (await value.call(target, id, ...rest)) as string;
+        } catch (error) {
+          if (error instanceof VersionConflict || causeOf(error, InvalidInputError)) underWay.writes -= 1;
+          throw error;
+        }
         underWay.writes -= 1;
         written.push({ id, version });
         return version;
