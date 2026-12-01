@@ -335,7 +335,7 @@ test("status: null on a typed field is a type violation counted as conformance d
 test("kind field add --type declares the type only; remove drops it; a bad type is a usage error", async () => {
   const { dir, bundle, cleanup } = await placeBundle();
   try {
-    await writeDoc(bundle, { id: "places/raw", frontmatter: { type: "Place", title: "Raw", capacity: "lots", timestamp: T }, body: "" });
+    await writeDoc(bundle, { id: "places/raw", frontmatter: { type: "Place", title: "Raw", capacity: 40, timestamp: T }, body: "" });
     const before = await readDoc(bundle, "places/raw");
     await kind(["field", "Place", "add", "capacity", "--type", "integer", "--dir", dir, "--json"], { stdout: () => {} });
     const types = (await readDoc(bundle, "conventions/place")).frontmatter.fields as Record<string, unknown>;
@@ -346,6 +346,14 @@ test("kind field add --type declares the type only; remove drops it; a bad type 
     await kind(["field", "Place", "remove", "capacity", "--dir", dir, "--json"], { stdout: () => {} });
     const after = (await readDoc(bundle, "conventions/place")).frontmatter.fields as Record<string, unknown>;
     assert.ok(!("capacity" in (after.types as Record<string, string>)));
+    // A type an existing instance does not satisfy is refused, naming it; nothing is written.
+    await writeDoc(bundle, { id: "places/odd", frontmatter: { type: "Place", title: "Odd", capacity: "lots", timestamp: T }, body: "" });
+    const declared = await readDoc(bundle, "conventions/place");
+    await assert.rejects(
+      () => kind(["field", "Place", "add", "capacity", "--type", "integer", "--dir", dir, "--json"], { stdout: () => {} }),
+      (err: unknown) => err instanceof CliError && err.code === "USAGE" && /KIND_FIELD_TYPE on 'capacity': places\/odd/.test(err.message),
+    );
+    assert.deepEqual((await readDoc(bundle, "conventions/place")).frontmatter, declared.frontmatter, "the Kind is unchanged");
     await assert.rejects(
       () => kind(["field", "Place", "add", "hours", "--type", "opening-hours", "--dir", dir, "--json"], { stdout: () => {} }),
       (err: unknown) => err instanceof CliError && err.code === "USAGE" && /not a field type/.test(err.message),

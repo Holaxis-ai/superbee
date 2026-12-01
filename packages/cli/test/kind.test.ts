@@ -2,7 +2,7 @@
 // study: the recurring C3 maintenance-journey gap; `kinds` LISTS, `kind` EDITS).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -401,15 +401,17 @@ test("kind field preserves fields.* siblings it does not own: terminal (and unkn
   }
 });
 
-test("schema-evolution journey: kind field add --required makes status re-lint EXISTING docs; remove clears it", async () => {
+test("schema-evolution journey: kind field add --required is checked against EXISTING docs; status re-lints them; remove clears it", async () => {
   // The maintenance journey the `kind field` command exists for, verified across the command
-  // boundary (kind → status): editing a kind's schema must be reflected when the SAME bundle's
-  // pre-existing instances are re-linted — otherwise an evolved schema could silently report clean.
+  // boundary (kind → status): a narrowing is refused while existing instances would fail it, lands
+  // once they fit, and an evolved schema is reflected when the SAME bundle's instances are re-linted.
   const { dir, cleanup } = await seeded();
   try {
+    const note = (id: string, extra: Record<string, unknown> = {}) =>
+      writeDoc({ root: dir }, { id, frontmatter: { type: "Context Note", title: id, timestamp: "2026-07-01T00:00:00.000Z", ...extra }, body: "## Summary\n\nA." });
     // Two pre-existing Context Note instances (governed), neither carrying a `priority` field.
-    await writeDoc({ root: dir }, { id: "notes/a", frontmatter: { type: "Context Note", title: "A", timestamp: "2026-07-01T00:00:00.000Z" }, body: "## Summary\n\nA." });
-    await writeDoc({ root: dir }, { id: "notes/b", frontmatter: { type: "Context Note", title: "B", timestamp: "2026-07-01T00:00:00.000Z" }, body: "## Summary\n\nB." });
+    await note("notes/a");
+    await note("notes/b");
 
     const runStatus = async (): Promise<{ id: string; field: string }[]> => {
       let out = "";
@@ -421,17 +423,28 @@ test("schema-evolution journey: kind field add --required makes status re-lint E
     // Baseline: `priority` does not exist yet, so no doc is flagged for it.
     assert.equal((await runStatus()).length, 0, "no priority lint before the field exists");
 
-    // Evolve the schema: add `priority` as REQUIRED.
+    // Adding `priority` as REQUIRED is refused while both existing docs lack it; nothing is written.
+    const convention = path.join(dir, "conventions", "context-note.md");
+    const beforeBytes = await readFile(convention, "utf8");
+    await assert.rejects(
+      () => runKind(["field", "Context Note", "add", "priority", "--required", "--dir", dir]),
+      (err: unknown) => err instanceof CliError && err.code === "USAGE" && /Nothing was written/.test(err.message) &&
+        /notes\/a, notes\/b/.test(err.message) && /without --required/.test(err.message),
+    );
+    assert.equal(await readFile(convention, "utf8"), beforeBytes, "the Kind is unchanged");
+
+    // Once the docs carry it, the narrowing lands.
+    await note("notes/a", { priority: "high" });
+    await note("notes/b", { priority: "low" });
     const added = await runKind(["field", "Context Note", "add", "priority", "--required", "--dir", dir]);
     assert.equal(added.changed, true);
     assert.ok((added.required as string[]).includes("priority"));
 
-    // Re-lint: BOTH pre-existing docs are now flagged missing the newly-required field.
-    const flagged = await runStatus();
-    const flaggedIds = new Set(flagged.map((r) => r.id));
-    assert.ok(flaggedIds.has("notes/a") && flaggedIds.has("notes/b"), "both existing docs now flagged for priority");
+    // Re-lint: an existing doc that drops the field afterwards is flagged.
+    await note("notes/b");
+    assert.deepEqual((await runStatus()).map((r) => r.id), ["notes/b"], "the existing doc is flagged for priority");
 
-    // Roll it back: removing `priority` clears the warnings for those same docs.
+    // Roll it back: removing `priority` clears the warning.
     const removed = await runKind(["field", "Context Note", "remove", "priority", "--dir", dir]);
     assert.equal(removed.changed, true);
     assert.equal((await runStatus()).length, 0, "removing the field clears the lint");

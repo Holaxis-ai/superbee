@@ -17,24 +17,26 @@ import {
   KIND_FIELD_TYPES,
   loadKinds,
   parseConventionDoc,
-  PROGRESS_STATUS_FIELD,
-  progressStatusStorageField,
   projectKindForAuthoring,
   readBundleOkfVersion,
-  resolveKindFieldCoordinate,
   RESERVED_KIND_FIELD_NAMES,
+  SUPPORTED_OKF_AUTHORING_VERSIONS,
   type Bundle,
   type ConceptId,
   type KindFieldMutation,
   type KindRegistry,
 } from "@superbee/core";
+import { backendFor } from "@superbee/core/bundle-ops";
+import { kindsChangeField, OperationRefusal, runParsed, type KindChangePorts, type SavedWrite } from "@superbee/operations";
 import { openBundle } from "../bundle.js";
 import { CliError } from "../errors.js";
+import { cliOperationContext, guardedForWrites, operationFailure } from "../local-operations.js";
+import { commandToken } from "../command-text.js";
 import { parseSelectorOrUsage, type SelectorResolution } from "../args.js";
 import { CLI_LEAVES } from "../command-spec.js";
 import { render, resolveMode } from "../output.js";
 import { cliInvocation } from "../invocation.js";
-import { mutationCliError, runMutation, type MutateResult } from "../mutate.js";
+import { mutationCliError } from "../mutate.js";
 import { kindDismissCommand, kindDraftCommand } from "./kind-draft.js";
 
 /** The core parser owns the one authoritative set of field names reserved by mutation surfaces. */
@@ -52,7 +54,11 @@ Usage:
 The plural 'kinds' command LISTS what a bundle declares; this singular 'kind' command MUTATES one
 (mirroring 'recipes'/'recipe'). A field added without --required is OPTIONAL; --values restricts
 it to an enumerated set, and --type declares its value type in fields.types. Both change the
-declaration only; existing instances are not rewritten or checked. Idempotent: adding an already-declared field (or removing an absent one)
+declaration only; existing instances are never rewritten. A change that narrows the Kind (a
+required field, values or a type) is checked against every existing instance first: if any would
+not satisfy the changed Kind, nothing is written and the error names them (exit 2). Fix those
+instances first (any instance already out of step with the Kind counts too), or add a new field
+without --required. Idempotent: adding an already-declared field (or removing an absent one)
 is a no-op that exits 0. Preserves everything else on the convention (governs/path/sections/body,
 and any fields.* sibling key this command does not own — e.g. a declared 'terminal' set).
 
@@ -259,24 +265,16 @@ export async function kind(argv: string[], deps: Partial<KindCliDeps> = {}): Pro
       { help: `${cliInvocation()} kinds` },
     );
   }
-  const existingCoordinate = resolveKindFieldCoordinate(okfVersion, target, requestedFieldName);
-  const preparedEdition = okfVersion?.trim() || "0.1";
-  const fieldName = existingCoordinate?.storageField ?? (
-    requestedFieldName === PROGRESS_STATUS_FIELD
-      ? (progressStatusStorageField(okfVersion) ?? requestedFieldName)
-      : requestedFieldName
-  );
-
   // Run.
-  let result: MutateResult;
+  let saved: SavedWrite;
   try {
-    result = await editKindField(bundle, {
-      conventionId: target.id,
+    saved = await changeKindField(bundle, {
       registry,
       actor: values.actor?.trim(),
-      mutation: { governs: kindName, field: fieldName, action, required: values.required, values: enumVals, ...(fieldType !== undefined ? { type: fieldType } : {}), okfVersion: preparedEdition as "0.1" | "0.2" },
+      change: { kind: kindName, field: requestedFieldName, action, required: values.required, values: enumVals, ...(fieldType !== undefined ? { type: fieldType } : {}) },
     });
   } catch (error) {
+    if (error instanceof OperationRefusal) throw kindChangeRefusal(error, kindName, requestedFieldName, values.required === true);
     throw await mutationCliError(error, {
       bundle,
       id: target.id,
@@ -295,9 +293,9 @@ export async function kind(argv: string[], deps: Partial<KindCliDeps> = {}): Pro
   }
 
   // Print.
-  const changed = result.changed ?? false;
+  const changed = saved.changed;
   // Report the winning attempt, without a later registry read racing the receipt.
-  const parsedAfter = parseConventionDoc(result.doc);
+  const parsedAfter = parseConventionDoc(saved.doc);
   const authoringAfter = projectKindForAuthoring(okfVersion, parsedAfter.ok ? parsedAfter.kind : target);
   const receipt: Record<string, unknown> = {
     kind: kindName,
@@ -314,22 +312,81 @@ export async function kind(argv: string[], deps: Partial<KindCliDeps> = {}): Pro
   stdout(render(receipt, resolveMode(values)));
 }
 
+interface KindChange {
+  kind: string;
+  field: string;
+  action: KindFieldMutation["action"];
+  required?: boolean;
+  values?: string[];
+  type?: KindFieldMutation["type"];
+}
+
 /**
- * Apply one field change to a Kind's governing convention. Core reapplies the schema operation to
- * each fresh CAS head and asserts its governs/edition. The command EDITS the schema itself, so it
- * never validates against one. Words nothing: Core's errors reach the caller as thrown.
+ * Apply one field change to a Kind's governing convention with `kinds.change-field.v1`: Core
+ * reapplies the schema change to each fresh compare-and-swap head and asserts its governs and
+ * edition, and a change that narrows the Kind is first checked against every instance. The command
+ * edits the schema itself, on its own folder: every edition and every Kind it can declare. Words
+ * nothing: the failure behind a refusal (Core's error, or the checkout guard's) reaches the caller
+ * as thrown; a refusal over existing instances is the operation's `definition_incompatible`.
  */
-async function editKindField(
+async function changeKindField(
   bundle: Bundle,
-  input: { conventionId: ConceptId; registry: KindRegistry; mutation: KindFieldMutation; actor?: string },
-): Promise<MutateResult> {
-  return runMutation({
-    bundle,
-    id: input.conventionId,
-    mode: "patch",
-    registry: input.registry,
-    strict: false,
-    actor: input.actor,
-    input: { kind: "kind-field", mutation: input.mutation },
+  input: { registry: KindRegistry; change: KindChange; actor?: string },
+): Promise<SavedWrite> {
+  let saved: SavedWrite | undefined;
+  const ports: KindChangePorts = {
+    store: backendFor(guardedForWrites(bundle)),
+    kinds: input.registry,
+    ...(input.actor ? { actor: input.actor } : {}),
+    editions: SUPPORTED_OKF_AUTHORING_VERSIONS,
+    allowReservedKinds: true,
+    onSaved: (write) => void (saved = write),
+  };
+  const { required, values, type, ...change } = input.change;
+  const optional = { ...(required === undefined ? {} : { required }), ...(values === undefined ? {} : { values }), ...(type === undefined ? {} : { type }) };
+  try {
+    await runParsed(kindsChangeField, ports, { ...change, ...optional }, cliOperationContext());
+  } catch (error) {
+    // Existing instances would not satisfy the change: the operation's own finding, said by the command.
+    if (error instanceof OperationRefusal && error.code === "definition_incompatible" && error.cause === undefined) throw error;
+    throw operationFailure(error);
+  }
+  if (saved === undefined) throw new Error("The Kind was changed without reporting what it saved.");
+  return saved;
+}
+
+/** How many instance ids a refusal names before it counts the rest. */
+const REFUSAL_IDS_SHOWN = 5;
+
+/**
+ * The CLI error for a Kind change existing instances would not satisfy: each finding (the check
+ * that failed, the field, the instances; a document already out of step with the Kind counts too),
+ * nothing written, and the first instance to read. A new required field can instead be added
+ * optional, which no instance can fail.
+ */
+function kindChangeRefusal(refusal: OperationRefusal, kind: string, field: string, required: boolean): CliError {
+  const findings = ((refusal.details?.definitionDetails as { findings?: unknown[] } | undefined)?.findings ?? []) as {
+    rule: string;
+    field?: string;
+    detail?: string;
+    instances?: { count: number; ids: string[] };
+  }[];
+  const said = findings.map((finding) => {
+    const ids = finding.instances?.ids ?? [];
+    const count = finding.instances?.count ?? ids.length;
+    const shown = ids.slice(0, REFUSAL_IDS_SHOWN).join(", ");
+    const more = count > Math.min(ids.length, REFUSAL_IDS_SHOWN) ? ` and ${count - Math.min(ids.length, REFUSAL_IDS_SHOWN)} more` : "";
+    return `${finding.detail ?? finding.rule}${finding.field ? ` on '${finding.field}'` : ""}${shown ? `: ${shown}${more}` : ""}`;
   });
+  const first = findings.flatMap((finding) => finding.instances?.ids ?? [])[0];
+  return new CliError(
+    "USAGE",
+    `Nothing was written: existing '${kind}' documents would not satisfy the Kind with this change to '${field}' ` +
+      `(${said.join("; ") || "the check could not read them all"}). Fix those documents first` +
+      (required ? `, or add '${field}' without --required.` : "."),
+    {
+      details: { findings },
+      help: first !== undefined ? `${cliInvocation()} doc read ${commandToken(first)}` : `${cliInvocation()} kinds --coverage --kind ${commandToken(kind)}`,
+    },
+  );
 }

@@ -197,6 +197,16 @@ test("a stale version is version_conflict; the model's own Kinds and OKF 0.3 are
   assert.equal((await okf03.store.read("conventions/task")).version, okf03.version);
 });
 
+test("a door may change Kinds on other editions and the model's own Kinds", async () => {
+  const okf03 = await bundle("0.3", { a: { stage: "open" } });
+  const changed = data(await run(okf03.store, { kind: "Task", field: "note", action: "add" }, { editions: ["0.1", "0.2", "0.3"] }));
+  assert.equal(changed.changed, true);
+  assert.deepEqual(((await okf03.store.read("conventions/task")).doc.frontmatter.fields as { optional: string[] }).optional, ["owner", "note"]);
+  const { store } = await bundle();
+  data(await run(store, { kind: "View", field: "x", action: "add" }, { allowReservedKinds: true }));
+  assert.deepEqual(((await store.read("conventions/view")).doc.frontmatter.fields as { optional: string[] }).optional, ["x"]);
+});
+
 test("more documents than the check reads is instance_bound; a door's read bound says the same", async () => {
   const { store } = await bundle("0.2", { a: { stage: "open" } });
   class ReadLimit extends Error {}
