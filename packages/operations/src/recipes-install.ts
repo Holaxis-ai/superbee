@@ -13,6 +13,9 @@
  * What a door limits is a port, never wire input: the editions it installs into, whether it takes
  * Connectors or Views, the size of a set it commits, how it reads what holds the targets (deleted
  * documents included), its own check of new Kind definitions, and whether it would admit the apply.
+ * A door that installs as Core's installer does on its own (a local `recipe add`) sets
+ * `existing: "keep"` and `missingKinds: "allow"`, and takes Core's whole result through
+ * `onInstalled`.
  */
 import { readBundleOkfVersion } from "@superbee/core/bundle-ops";
 import { stringifyDoc } from "@superbee/core/document-codec";
@@ -28,8 +31,12 @@ import {
   inspectRecipeInstallTarget,
   installRecipe,
   installedConventionDocs,
+  legacyEntryAlias,
+  legacyRegistryAlias,
   prepareRecipeInstall,
+  RecipeLifecycleError,
   type DocumentSetCommit,
+  type RecipeInstallResult,
 } from "@superbee/core/recipe-lifecycle";
 import type { LoadedRecipe } from "@superbee/core/recipes";
 import { InvalidInputError, VersionConflict, type OkfDocument, type StorageBackend } from "@superbee/core/storage";
@@ -98,6 +105,29 @@ export interface RecipeInstallPorts extends RecipePorts {
    * both operations block a recipe with Views as `unsupported_views`.
    */
   readonly commitSet?: DocumentSetCommit;
+  /**
+   * What the plan does with a target the bundle already holds that is not this recipe's own
+   * document, or whose path something else holds. `block`: it is a `conflict`, and the plan is
+   * blocked as `target_conflict`. `keep`: it is left to Core's installer, as a local `recipe add`
+   * leaves it: Core keeps a Convention or Connector that differs and reports it, skips a View whose
+   * legacy pair the bundle holds, and refuses a View or Reference that differs before it writes
+   * (the refusal carries Core's error as its `cause`). A target left to Core is listed as
+   * `already_installed`, and the version it holds is bound into the token. Absent: `block`.
+   */
+  readonly existing?: "block" | "keep";
+  /** `block` a plan whose new Kinds link to a Kind the bundle would not hold (`missing_kinds`), or
+   * `allow` it, as Core's installer does. Absent: `block`. */
+  readonly missingKinds?: "block" | "allow";
+  /**
+   * Receives Core's whole install result (`RecipeInstallResult`), for a door that shows more than
+   * the answer carries. The apply hands it what Core installed, after the install. The preview
+   * hands it, for a plan with nothing to create (`already_installed`), what Core's installer
+   * answers over the bundle as it is, run without writing: Core's refusal of the recipe against
+   * this bundle then answers `recipe_invalid` with Core's error as its `cause`, and when the bundle
+   * changed so that Core would write, the preview answers its plan without calling it. It never
+   * changes an answer otherwise: what it throws is ignored. Absent: Core's result stays inside.
+   */
+  readonly onInstalled?: (result: RecipeInstallResult) => void | Promise<void>;
 }
 
 export interface RecipeInstallPreviewPorts extends RecipeInstallPorts {
@@ -228,6 +258,13 @@ async function planInstall(
   for (const id of new Set([...held.documents, ...ids])) paths.add(`${id}.md`, `${id}.md`);
   for (const file of held.files) paths.add(file, file);
   const collides = (path: string) => paths.meets(path).some((other) => other !== path);
+  const keep = ports.existing === "keep";
+  /** A View whose complete legacy pair the bundle holds: Core's installer skips it. */
+  const legacyPair = (id: string, entry: string) => {
+    const registry = legacyRegistryAlias(id);
+    const page = legacyEntryAlias(entry);
+    return registry !== null && page !== null && present.has(registry) && files.has(page);
+  };
 
   const targets: Target[] = [];
   const creates: Candidate[] = [];
@@ -245,11 +282,12 @@ async function planInstall(
         const blob = await store.readBlob(entry.path);
         installed = blob !== null && sameBytes(blob.bytes, encoder.encode(entry.html));
       }
-      action = installed ? "already_installed" : "conflict";
-      if (installed) matching.push({ id: doc.id, version: stored.version });
-    } else if (collides(`${doc.id}.md`) || files.has(`${doc.id}.md`)) action = "conflict";
+      action = installed || keep ? "already_installed" : "conflict";
+      if (installed || keep) matching.push({ id: doc.id, version: stored.version });
+    } else if (collides(`${doc.id}.md`) || files.has(`${doc.id}.md`)) action = keep ? "already_installed" : "conflict";
     else if (deleted.has(doc.id)) action = "tombstoned";
-    else if (entry && (files.has(entry.path) || collides(entry.path))) action = "conflict";
+    else if (keep && entry && legacyPair(doc.id, entry.path)) action = "already_installed";
+    else if (!keep && entry && (files.has(entry.path) || collides(entry.path))) action = "conflict";
     if (action === "create") creates.push(candidate);
     targets.push({ id: doc.id, type, title: String(doc.frontmatter.title ?? doc.id), action });
   }
@@ -270,7 +308,7 @@ async function planInstall(
     if (!prepared.docs.some(({ id }) => id === kind.id)) continue;
     for (const dependency of Object.values(kind.links ?? {})) if (!registry.kinds.has(dependency)) missing.add(dependency);
   }
-  if (missing.size > 0) return blocked(["missing_kinds"], targets, [...missing].sort());
+  if (missing.size > 0 && ports.missingKinds !== "allow") return blocked(["missing_kinds"], targets, [...missing].sort());
 
   const planToken = versionOfBytes(
     canonicalJson([
@@ -343,6 +381,7 @@ export const recipesPreviewInstall = defineOperation(
       if (ports.readLimitExceeded?.(error)) throw new OperationRefusal("result_too_large", undefined, undefined, { cause: error });
       throw error;
     }
+    if (plan.data.status === "already_installed" && ports.onInstalled) await reportInstalled(ports, recipe, plan.data.preparedAt, context);
     const applyAllowed = plan.data.status === "ready" && (ports.mayApply ? await ports.mayApply() : true);
     return { ...plan.data, applyAllowed };
   },
@@ -369,6 +408,7 @@ export const recipesApplyInstall = defineOperation(
     // With a set commit: exactly the planned documents, once. Core stages them through the store
     // without writing; only the commit saves.
     let committed: { id: string; version: string }[] | undefined;
+    let result: RecipeInstallResult;
     const guardedSet = commitSet && guardedCommit(commitSet, context);
     const commit: DocumentSetCommit | undefined =
       guardedSet &&
@@ -389,7 +429,7 @@ export const recipesApplyInstall = defineOperation(
       return { completed: [...written], pending: plan.creates.filter((id) => !done.has(id)) };
     };
     try {
-      await installRecipe({ root: "/bound-bundle", backend }, recipe, {
+      result = await installRecipe({ root: "/bound-bundle", backend }, recipe, {
         now: input.preparedAt,
         ...(actor === undefined ? {} : { actor }),
         ...(commit === undefined ? {} : { commit }),
@@ -404,6 +444,7 @@ export const recipesApplyInstall = defineOperation(
       const state = committed ? { writeState: "unknown" } : { writeState: written.length > 0 ? "partial" : "not_applied", ...progress() };
       throw new OperationRefusal("version_conflict", RACE, state);
     }
+    await handOver(ports, result);
     return {
       status: "committed" as const,
       requestId: context.requestId,
@@ -411,6 +452,59 @@ export const recipesApplyInstall = defineOperation(
     };
   },
 );
+
+/** Hands Core's result to the door's `onInstalled`, if any; what it throws changes nothing. */
+async function handOver(ports: RecipeInstallPorts, result: RecipeInstallResult): Promise<void> {
+  try {
+    await ports.onInstalled?.(result);
+  } catch {
+    // The door's report failed, not the install.
+  }
+}
+
+/** A write Core's installer tried while the preview ran it without writing: the bundle moved. */
+class WouldWrite extends Error {}
+
+/**
+ * For a plan with nothing to create: Core's installer over the bundle as it is, without writing,
+ * handed to the door. A create-only write finds its document there and is refused as the store
+ * would refuse it, so Core counts it as installed; a write that would save means the bundle moved
+ * since the plan, and nothing is handed over.
+ */
+async function reportInstalled(ports: RecipeInstallPorts, recipe: LoadedRecipe, preparedAt: string, context: OperationContext): Promise<void> {
+  const store = guarded(ports.store, context);
+  const backend: StorageBackend = new Proxy(store, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target);
+      if (typeof value !== "function") return value;
+      if (property === "write")
+        return async (id: string, _doc: OkfDocument, options?: { expectedVersion?: string | null }) => {
+          if (options?.expectedVersion === null && (await target.exists(id))) throw new VersionConflict(id, null, (await target.read(id)).version);
+          throw new WouldWrite();
+        };
+      if (property === "writeBlob")
+        return async (key: string, _bytes: Uint8Array, _type?: string, options?: { expectedVersion?: string | null }) => {
+          const stored = options?.expectedVersion === null ? await target.readBlob(key) : null;
+          if (stored !== null) throw new VersionConflict(key, null, stored.version);
+          throw new WouldWrite();
+        };
+      if (typeof property === "string" && (property.startsWith("write") || property.startsWith("delete")))
+        return async () => {
+          throw new WouldWrite();
+        };
+      return value.bind(target);
+    },
+  });
+  let result: RecipeInstallResult;
+  try {
+    result = await installRecipe({ root: "/bound-bundle", backend }, recipe, { now: preparedAt });
+  } catch (error) {
+    if (causeOf(error, WouldWrite)) return;
+    if (error instanceof RecipeLifecycleError) throw new OperationRefusal("recipe_invalid", error.message, undefined, { cause: error });
+    throw error;
+  }
+  await handOver(ports, result);
+}
 
 /**
  * The refusal for a failure of the install, saying what was written. With a set commit nothing is

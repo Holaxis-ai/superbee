@@ -31,8 +31,8 @@ View bridge, a hosted service) calls the same code, so callers get the same answ
 | `documents.delete.v1` (`documentsDelete`) | Removes a document at the version read, and names the removal | `store`, `deleteDocument`, the removal |
 | `recipes.preview-evolution.v1` (`recipesPreviewEvolution`) | The plan to upgrade what a recipe installed, and its token | `store`, `recipeSources` |
 | `recipes.apply-evolution.v1` (`recipesApplyEvolution`) | Applies exactly a previewed plan; a refusal says what was written | `store`, `recipeSources`, optional `actor` |
-| `recipes.preview-install.v1` (`recipesPreviewInstall`) | The documents a recipe would create, what blocks them, and the plan's token | `store`, `recipeSources`, optional `editions`, `connectors`, `views`, `setLimits`, `readTargets`, `checkDefinitions`, `commitSet` (its presence) and `mayApply` |
-| `recipes.apply-install.v1` (`recipesApplyInstall`) | Creates exactly a previewed plan's documents with Core's installer; a refusal says what was written | `store`, `recipeSources`, the preview's optional ports (`commitSet` among them) and optional `actor` |
+| `recipes.preview-install.v1` (`recipesPreviewInstall`) | The documents a recipe would create, what blocks them, and the plan's token | `store`, `recipeSources`, optional `editions`, `connectors`, `views`, `setLimits`, `readTargets`, `checkDefinitions`, `commitSet` (its presence) and `mayApply`; for a door that installs as Core does on its own, `existing: "keep"`, `missingKinds: "allow"` and `onInstalled` (Core's result when nothing is to be created) |
+| `recipes.apply-install.v1` (`recipesApplyInstall`) | Creates exactly a previewed plan's documents with Core's installer; a refusal says what was written | `store`, `recipeSources`, the preview's optional ports (`commitSet` among them; `onInstalled` gets Core's whole install result) and optional `actor` |
 
 The optional write ports are the door's to set, never input keys:
 
