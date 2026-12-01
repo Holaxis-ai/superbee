@@ -229,6 +229,21 @@
       ]
     },
     {
+      "name": "body-rejects-qualified-link-relabel",
+      "existingBody": "[part of][ref]\n\n[ref]: okf://example/things/two.md\n",
+      "action": {
+        "kind": "document.set-body",
+        "docId": "notes/one",
+        "field": "body",
+        "expectedVersion": "sha256:sample",
+        "value": "[mentions][ref]\n\n[ref]: okf://example/things/two.md\n"
+      },
+      "accept": false,
+      "editions": [
+        "0.3"
+      ]
+    },
+    {
       "name": "body-size-limit",
       "action": {
         "kind": "document.update",

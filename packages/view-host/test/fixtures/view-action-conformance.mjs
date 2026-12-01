@@ -11,6 +11,7 @@ export async function runViewActionConformance(vector, edition, fixture, api) {
   if (!vector.omitKind) await backend.write(kind.id, kind);
   const document = structuredClone(fixture.document);
   Object.assign(document.frontmatter, vector.existingFields ?? {});
+  if (vector.existingBody !== undefined) document.body = vector.existingBody;
   const action = structuredClone(vector.action);
   if (vector.expand) {
     const { target, text, count } = vector.expand;

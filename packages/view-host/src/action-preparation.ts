@@ -1,7 +1,6 @@
-import { parseLinks } from "@superbee/core/engine";
 import { resolveOkfAuthoringVersion } from "@superbee/core/okf-authoring";
 import { prepareDocumentFieldAction } from "@superbee/core/document-field-actions";
-import { prepareDocumentMutationCandidate } from "@superbee/core/document-mutation";
+import { droppedLinks, prepareDocumentMutationCandidate } from "@superbee/core/document-mutation";
 import { resolveKindFieldCoordinate, type KindRegistry } from "@superbee/core/kinds";
 import type { OkfDocument } from "@superbee/core/storage";
 import { parseDocumentAction, MAX_ACTION_BODY_BYTES, type ActionScalar } from "./action-bridge.js";
@@ -51,10 +50,8 @@ export function prepareViewDocumentAction(doc: OkfDocument, rawAction: unknown, 
   }
   if (bodyAction && new TextEncoder().encode(doc.body).byteLength > MAX_ACTION_BODY_BYTES)
     throw new Error("the existing body exceeds the 64 KiB confirmation limit");
-  if (bodyAction) {
-    const proposed = new Set(parseLinks({ ...doc, body: proposedBody }, okfVersion).map(link => JSON.stringify([link.to, link.text])));
-    if (parseLinks(doc, okfVersion).some(link => !proposed.has(JSON.stringify([link.to, link.text]))))
-      throw new Error("body proposals must preserve existing cross-links; use the canonical link tools to change relationships");
+  if (bodyAction && droppedLinks(undefined, doc, proposedBody, okfVersion, undefined, "exact-edge").length > 0) {
+    throw new Error("body proposals must preserve existing cross-links; use the canonical link tools to change relationships");
   }
   const beforeRaw = update ? JSON.stringify({ fields: beforeFields, body: doc.body }, null, 2) : bodyAction ? doc.body : doc.frontmatter[fieldCoordinate.storageField];
   let before: ActionScalar | null;

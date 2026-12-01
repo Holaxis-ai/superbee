@@ -1278,17 +1278,23 @@ test("install actor: attributed new definitions preserve upstream provenance and
   }
 });
 
-test("install actor: invalid v0.2 attribution refuses before documents or an asset-only recipe writes", async () => {
-  for (const assetsOnly of [false, true]) {
+test("install actor: invalid attribution refuses before documents or an asset-only recipe writes", async () => {
+  const cases = [
+    { edition: "0.2", assetsOnly: false, actor: "unqualified actor" },
+    { edition: "0.2", assetsOnly: true, actor: "unqualified actor" },
+    { edition: "0.3", assetsOnly: true, actor: null as unknown as string },
+  ];
+  for (const { edition, assetsOnly, actor } of cases) {
     const backend = new MemoryBackend();
-    const bundle = await v02Bundle(`invalid-install-actor-${assetsOnly}`, backend);
+    const bundle = { root: `mem://invalid-install-actor-${edition}-${assetsOnly}`, backend };
+    await backend.writeReserved("", "index.md", `---\nokf_version: '${edition}'\n---\n`);
     let writes = 0;
     const write = backend.write.bind(backend), writeBlob = backend.writeBlob.bind(backend);
     backend.write = (...args: Parameters<MemoryBackend["write"]>) => { writes++; return write(...args); };
     backend.writeBlob = (...args: Parameters<MemoryBackend["writeBlob"]>) => { writes++; return writeBlob(...args); };
     const recipe = galleryRecipe("1");
     if (assetsOnly) { recipe.docs = []; recipe.governs = []; }
-    await assert.rejects(installRecipe(bundle, recipe, { actor: "unqualified actor" }), { name: "OkfActorError" });
+    await assert.rejects(installRecipe(bundle, recipe, { actor }), { name: "OkfActorError" });
     assert.equal(writes, 0);
     assert.deepEqual(await backend.list(), []);
     assert.deepEqual(await backend.listBlobs(), []);

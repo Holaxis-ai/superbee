@@ -338,12 +338,14 @@ export async function installRecipe(
   recipe: LoadedRecipe,
   options: { now?: string; actor?: string } = {},
 ): Promise<RecipeInstallResult> {
+  const { actor } = options;
   const now = options.now ?? new Date().toISOString();
   const okfVersion = resolveOkfAuthoringVersion(await readBundleOkfVersion(bundle) ?? "0.1");
   // Validate before any artifact write, including recipes whose first artifact is a blob.
-  const actor = options.actor ?? "process:superbee";
-  if (okfVersion !== "0.1" && !isOkfActor(actor, okfVersion)) {
-    throw new OkfActorError(actor, `OKF v${okfVersion} mutation actor '${actor}' must be ${authoredOkfActorForms(okfVersion)}`);
+  const effectiveActor = actor === undefined ? "process:superbee" : actor;
+  if (okfVersion !== "0.1" && !isOkfActor(effectiveActor, okfVersion)) {
+    const refused = String(effectiveActor);
+    throw new OkfActorError(refused, `OKF v${okfVersion} mutation actor '${refused}' must be ${authoredOkfActorForms(okfVersion)}`);
   }
   const prepared = prepareRecipeInstall(recipe, { okfVersion, now });
   recipe = { ...recipe, docs: prepared.docs, connectors: prepared.connectors, pages: prepared.pages, references: prepared.references };
@@ -370,7 +372,7 @@ export async function installRecipe(
     let changed = true;
     let sourceDiffers = false;
     try {
-      doc = await createRecipeDocument(bundle, doc, okfVersion, now, options.actor);
+      doc = await createRecipeDocument(bundle, doc, okfVersion, now, actor);
       stamps.push("current");
     } catch (err) {
       if (err instanceof VersionConflict) {
@@ -405,7 +407,7 @@ export async function installRecipe(
     let changed = true;
     let sourceDiffers = false;
     try {
-      await createRecipeDocument(bundle, doc, okfVersion, now, options.actor);
+      await createRecipeDocument(bundle, doc, okfVersion, now, actor);
       stamps.push("current");
     } catch (err) {
       if (!(err instanceof VersionConflict)) throw err;
@@ -492,7 +494,7 @@ export async function installRecipe(
     let registry = page.registry;
     let registryChanged = true;
     try {
-      registry = await createRecipeDocument(bundle, registry, okfVersion, now, options.actor);
+      registry = await createRecipeDocument(bundle, registry, okfVersion, now, actor);
     } catch (err) {
       if (!(err instanceof VersionConflict)) throw err;
       const existing = await readDoc(bundle, registry.id);
@@ -514,7 +516,7 @@ export async function installRecipe(
     let desired = reference.doc;
     let changed = true;
     try {
-      desired = await createRecipeDocument(bundle, desired, okfVersion, now, options.actor);
+      desired = await createRecipeDocument(bundle, desired, okfVersion, now, actor);
     } catch (err) {
       if (!(err instanceof VersionConflict)) throw err;
       const existing = await readDoc(bundle, desired.id);
