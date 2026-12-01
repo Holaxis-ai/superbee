@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   createBundlelessViewHost,
   createViewWorkspaceCatalog,
+  localOperationTools,
   openViewWorkspace,
 } from "@superbee/cli/view-workspace/v1";
 
@@ -86,14 +87,24 @@ assert.equal(
   (await workspace.document(docId)).version,
 );
 await assert.rejects(catalog.open("missing-workspace"));
-assert.deepEqual(await catalog.listOperations(local.label), {
-  stop: "no_host_operations",
-  home: "local",
-});
+// A local workspace's operations run on its files, by id or through its workspace.
+const listed = await catalog.listOperations(local.label);
+assert.equal(listed.ok, true);
 assert.deepEqual(
-  await catalog.runOperation(local.id, "documents.history.v1", {}),
-  { stop: "no_host_operations", home: "local" },
+  listed.listing.operations.map(({ operationId }) => operationId),
+  localOperationTools().map(({ operationId }) => operationId),
 );
+assert.ok(localOperationTools().some(({ toolName }) => toolName === "read_document"));
+const ranRead = await catalog.runOperation(local.id, "documents.read.v1", { documentId: docId, bundleId: local.label });
+assert.equal(ranRead.ok, true);
+assert.equal(ranRead.data.version, (await workspace.document(docId)).version);
+assert.equal(
+  (await catalog.runOperation(local.id, "documents.read.v1", { documentId: docId, bundleId: "another" })).refusal.code,
+  "invalid_input",
+);
+const envelope = await workspace.runOperation("documents.read.v1", { documentId: docId });
+assert.deepEqual(envelope, { ok: true, operationId: "documents.read.v1", data: ranRead.data });
+assert.equal((await workspace.runOperation("documents.read.v1", { documentId: "tickets/absent" })).error.code, "document_not_found");
 
 // Different working copies can contain identical registrations, HTML and document bytes.
 const viewId = "views-registry/editor";

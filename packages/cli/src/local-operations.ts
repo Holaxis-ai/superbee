@@ -5,8 +5,12 @@
 // Unrelated to `local-plugin-run.ts`, which runs trusted plugin code bound by `op bind --local`.
 import { versionOfBytes, type Bundle } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
-import type { OperationContext } from "@superbee/operations";
-import { localPorts, type LocalPorts } from "@superbee/operations/local";
+import type { StorageBackend } from "@superbee/core/storage";
+import { OperationRefusal, answerSchema, jsonSchema, type OperationAnswer, type OperationContext } from "@superbee/operations";
+import { localOperations, localPorts, type LocalPorts } from "@superbee/operations/local";
+import { operationTool, type OperationTool } from "@superbee/operations/tools";
+import { assertActorAcceptedByBundle } from "./actor.js";
+import { CliError } from "./errors.js";
 import { LocalSearch, type LocalSearchDeps } from "./local-search.js";
 import { DEFAULT_SOURCES } from "./recipe-resolver.js";
 
@@ -36,4 +40,103 @@ export function localBundlePorts(
   return Object.defineProperty(ports, "close", { value: () => local.close(), enumerable: false }) as LocalPorts & {
     readonly close: () => void;
   };
+}
+
+/** The exit a refusal takes: the caller's input, a missing document, or anything else. */
+export function refusalCode(code: string): "USAGE" | "NOT_FOUND" | "RUNTIME" {
+  if (code === "invalid_input" || code === "result_too_large") return "USAGE";
+  return code === "document_not_found" ? "NOT_FOUND" : "RUNTIME";
+}
+
+/** A local operation offered as a tool: its row in `@superbee/operations/tools` and the JSON
+ * Schemas a door advertises (the bare contract's: a door adds its own keys, such as `bundleId`). */
+export interface LocalOperationTool extends OperationTool {
+  readonly writes: boolean;
+  readonly maximumOutputBytes: number;
+  readonly inputJsonSchema: Readonly<Record<string, unknown>>;
+  /** The whole answer envelope, `{ok, operationId, data}` or the refusal. */
+  readonly resultJsonSchema: Readonly<Record<string, unknown>>;
+  /** `data` in an ok answer. */
+  readonly dataJsonSchema: Readonly<Record<string, unknown>>;
+}
+
+let tools: readonly LocalOperationTool[] | undefined;
+
+/** Every local operation that has a tool row, in operation id order. */
+export function localOperationTools(): readonly LocalOperationTool[] {
+  tools ??= Object.freeze(
+    localOperations.flatMap(({ contract }) => {
+      const tool = operationTool(contract.id);
+      if (tool === undefined) return [];
+      return [
+        Object.freeze({
+          ...tool,
+          writes: contract.writes === true,
+          maximumOutputBytes: contract.maximumOutputBytes,
+          inputJsonSchema: jsonSchema(contract.input),
+          resultJsonSchema: jsonSchema(answerSchema(contract)),
+          dataJsonSchema: jsonSchema(contract.data),
+        }),
+      ];
+    }),
+  );
+  return tools;
+}
+
+/**
+ * The store with the hosted checkout guard's refusals (`hosted/served-bundle.ts`) said as the
+ * operation's own: the guard refuses a write sync could not send before the file is touched, so
+ * that call wrote nothing. Any other store is unchanged by this.
+ */
+function heldWritesRefused(store: StorageBackend): StorageBackend {
+  return new Proxy(store, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target) as unknown;
+      if (typeof value !== "function") return value;
+      if (typeof property !== "string" || !(property.startsWith("write") || property.startsWith("delete")))
+        return (value as (...args: unknown[]) => unknown).bind(target);
+      return async (...args: unknown[]) => {
+        try {
+          return await (value as (...args: unknown[]) => unknown).apply(target, args);
+        } catch (error) {
+          if (!(error instanceof CliError && error.code === "FORBIDDEN")) throw error;
+          throw new OperationRefusal("invalid_input", error.message, { writeState: "not_applied" }, { cause: error });
+        }
+      };
+    },
+  });
+}
+
+/**
+ * Runs one local operation on `bundle` and answers its envelope, as `op run --dir` runs it: the
+ * bundle's own files, the disk search index, writes attributed to `actor` (checked against the
+ * bundle's edition first). `bundle` may be a hosted checkout served with its guard: a write sync
+ * could not send answers `invalid_input` with the guard's reason. An id with no local operation
+ * answers `unknown_operation`.
+ */
+export async function runLocalOperation(
+  bundle: Bundle,
+  operationId: string,
+  input: unknown,
+  options: { readonly actor?: string; readonly search?: LocalSearchDeps; readonly signal?: AbortSignal } = {},
+): Promise<OperationAnswer> {
+  const operation = localOperations.find((candidate) => candidate.contract.id === operationId);
+  if (operation === undefined) {
+    return {
+      ok: false,
+      operationId,
+      error: { code: "unknown_operation", message: `${operationId} is not an operation this bundle runs`, retryable: false },
+    };
+  }
+  const actor = operation.contract.writes ? options.actor : undefined;
+  if (actor !== undefined) await assertActorAcceptedByBundle(bundle, actor);
+  const ports = localBundlePorts(
+    operation.contract.writes ? { ...bundle, backend: heldWritesRefused(backendFor(bundle)) } : bundle,
+    { ...(actor === undefined ? {} : { actor }), ...(options.search === undefined ? {} : { search: options.search }) },
+  );
+  try {
+    return await operation.answer(input, ports, cliOperationContext(options.signal));
+  } finally {
+    ports.close();
+  }
 }
