@@ -3,7 +3,6 @@ import { readDocVersioned, versionOfBytes, type Bundle } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
 import {
   searchDocuments,
-  searchSourceFromBackend,
   validateSearchRequest,
   SEARCH_MAX_OUTPUT_BYTES,
   SearchInputError,
@@ -26,6 +25,7 @@ import {
 } from "@superbee/view-runtime";
 import { assertActorAcceptedByBundle, resolveActor } from "./actor.js";
 import { folderIdentity } from "./folder-identity.js";
+import { LocalSearch } from "./local-search.js";
 import {
   MAX_WORKSPACE_CATALOG_PAGE as catalogLimit,
   WORKSPACE_HOMES as workspaceHomes,
@@ -212,6 +212,14 @@ function createViewWorkspace(
   // A workspace that has accepted a handoff stays on that working copy for subsequent View
   // navigation and resume. Its existing, path-backed provider owns all access and confirmation.
   let handoffWorkingCopy: string | undefined;
+  // Each search opens and releases its own index handle, so overlapping searches never share
+  // one; a note about the index reaches stderr once for the workspace.
+  const searchNotes = new Set<string>();
+  const searchNote = (line: string) => {
+    if (searchNotes.has(line)) return;
+    searchNotes.add(line);
+    process.stderr.write(line);
+  };
   const pinWorkingCopy = (identity: string) => ({
     identity,
     isCurrent: async () => await currentWorkingCopy(bundle.root) === identity,
@@ -331,14 +339,20 @@ function createViewWorkspace(
     async search(input) {
       try {
         const request = validateSearchRequest(input);
-        const documents = await searchSourceFromBackend(backendFor(bundle));
-        const result = await searchDocuments(
-          documents,
-          request,
-          { scope: versionOfBytes(bundle.root) },
-          undefined,
-          { maxResultBytes: SEARCH_MAX_OUTPUT_BYTES },
-        );
+        // The disk index (in-memory only when it is unavailable); released after each search.
+        const localSearch = new LocalSearch(bundle, { stderr: searchNote });
+        let result;
+        try {
+          result = await searchDocuments(
+            localSearch.source(backendFor(bundle)),
+            request,
+            { scope: versionOfBytes(bundle.root) },
+            undefined,
+            { maxResultBytes: SEARCH_MAX_OUTPUT_BYTES },
+          );
+        } finally {
+          localSearch.close();
+        }
         const bytes = Buffer.byteLength(JSON.stringify(result));
         if (bytes > SEARCH_MAX_OUTPUT_BYTES)
           throw new SearchLimitError(

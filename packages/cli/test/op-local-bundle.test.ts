@@ -1,6 +1,7 @@
 // `superbee op list` and `superbee op run <id>` on a local bundle: the packaged reads run on the
 // folder's own files over ports built from Core, each answer printed as the operation gives it.
-import test from "node:test";
+import test, { after } from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -19,6 +20,17 @@ import { cliOperationContext } from "../src/local-operations.js";
 import { defaultHostedAuthDeps } from "../src/hosted-auth/session.js";
 
 const noNetwork = (async () => assert.fail("a local bundle makes no request")) as typeof fetch;
+
+// `op run documents.search.v1` keeps its search index in private state under the home folder;
+// keep it out of the real home.
+const searchHome = mkdtempSync(path.join(tmpdir(), "sb-op-local-search-home-"));
+const realHome = process.env.HOME;
+process.env.HOME = searchHome;
+after(() => {
+  if (realHome === undefined) delete process.env.HOME;
+  else process.env.HOME = realHome;
+  rmSync(searchHome, { recursive: true, force: true });
+});
 
 async function bundle(): Promise<{ dir: string; home: string; cwd: string }> {
   const cwd = await realpath(await mkdtemp(path.join(tmpdir(), "sb-op-local-bundle-")));

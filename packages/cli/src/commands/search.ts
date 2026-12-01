@@ -1,8 +1,9 @@
 import { parseArgs } from "node:util";
 import { versionOfBytes } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
-import { SEARCH_MAX_OUTPUT_BYTES, searchSourceFromBackend, searchDocuments, validateSearchRequest, SearchInputError, SearchLimitError } from "@superbee/core/search";
+import { SEARCH_MAX_OUTPUT_BYTES, searchDocuments, validateSearchRequest, SearchBroadQueryError, SearchInputError, SearchLimitError } from "@superbee/core/search";
 import { openBundle } from "../bundle.js";
+import { LocalSearch, SearchCorpusTooLargeError, type LocalSearchDeps } from "../local-search.js";
 import { parseLeafOrUsage } from "../args.js";
 import { CLI_LEAVES } from "../command-spec.js";
 import { CliError } from "../errors.js";
@@ -16,6 +17,9 @@ Usage:
     [--limit <1..50>] [--cursor <token>] [--facets type,tags] [--json] [--dir <path>]
 
 Searches current local bytes, including unsent checkout edits. Default limit: 10.
+Keeps a search index for each bundle in private Superbee state, never in the bundle; the first
+search of a large bundle builds it and says so on stderr. The search-index folder there is derived,
+grows with the number of bundles searched, and is safe to delete.
 Unreadable documents are omitted and reported under skipped; storage failures still stop the search.
 Prefixes are literal canonical bundle-relative ID prefixes; a trailing / is allowed.
 Use --cursor with the same query, filters and unchanged bundle to continue.
@@ -28,7 +32,7 @@ const OPTIONS = {
   json: { type: "boolean" }, help: { type: "boolean", short: "h" },
 } as const;
 
-export async function search(argv: string[], deps: { stdout?: (s: string) => void } = {}): Promise<void> {
+export async function search(argv: string[], deps: { stdout?: (s: string) => void; local?: LocalSearchDeps } = {}): Promise<void> {
   const stdout = deps.stdout ?? ((s: string) => void process.stdout.write(s));
   const { values, positionals } = parseLeafOrUsage(
     () => parseArgs({ args: argv, options: OPTIONS, allowPositionals: true }),
@@ -47,8 +51,13 @@ export async function search(argv: string[], deps: { stdout?: (s: string) => voi
       ...(values.facets === undefined ? {} : { facets: values.facets.split(",") }),
     });
     const bundle = await openBundle(values.dir);
-    const source = await searchSourceFromBackend(backendFor(bundle));
-    const result = await searchDocuments(source, request, { scope: versionOfBytes(bundle.root) }, undefined, { maxResultBytes: SEARCH_MAX_OUTPUT_BYTES });
+    const local = new LocalSearch(bundle, deps.local);
+    let result;
+    try {
+      result = await searchDocuments(local.source(backendFor(bundle)), request, { scope: versionOfBytes(bundle.root) }, undefined, { maxResultBytes: SEARCH_MAX_OUTPUT_BYTES });
+    } finally {
+      local.close();
+    }
     const cell = (s: string | undefined) => s && s.length > 80 ? `${s.slice(0, 80)}…` : s ?? "";
     stdout(render({
       count: result.total,
@@ -65,6 +74,16 @@ export async function search(argv: string[], deps: { stdout?: (s: string) => voi
       help: `${cliInvocation()} doc read <id>`,
     }, resolveMode(values)));
   } catch (error) {
+    // Only a refusal a different request can fix is USAGE. A too-broad query has its own code; a
+    // corpus over the in-memory bounds (reached only when the disk index is unavailable) is no
+    // usage error at all.
+    if (error instanceof SearchBroadQueryError)
+      throw new CliError("SEARCH_TOO_BROAD", error.message);
+    if (error instanceof SearchCorpusTooLargeError)
+      throw new CliError("SEARCH_TOO_LARGE", error.message, {
+        details: { limit: error.limit, index: error.indexReason },
+        ...(error.help === undefined ? {} : { help: error.help }),
+      });
     if (error instanceof SearchInputError || error instanceof SearchLimitError)
       throw new CliError("USAGE", error.message, { help: `${cliInvocation()} search --help` });
     throw error;

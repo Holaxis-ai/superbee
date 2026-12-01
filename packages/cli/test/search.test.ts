@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { after } from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -7,7 +8,10 @@ import { initBundle, writeDoc } from "@superbee/core";
 import { search } from "../src/commands/search.js";
 import { CliError } from "../src/errors.js";
 
-async function run(args: string[]) { let output = ""; await search([...args, "--json"], { stdout: (s) => { output += s; } }); return JSON.parse(output); }
+// The search index lives in private state; keep it out of the real home.
+const home = mkdtempSync(path.join(tmpdir(), "superbee-search-home-"));
+after(() => rmSync(home, { recursive: true, force: true }));
+async function run(args: string[]) { let output = ""; await search([...args, "--json"], { stdout: (s) => { output += s; }, local: { home } }); return JSON.parse(output); }
 
 test("search CLI pages filtered local text, shows facets, and sees unsent file edits", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "superbee-search-"));
