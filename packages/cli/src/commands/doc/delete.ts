@@ -6,7 +6,7 @@ import { assertResolvedLocalRouteIdentity, boardAttributionForRoute, resolveLoca
 import { CliError, classifyBundleError } from "../../errors.js";
 import { assertActorAcceptedByBundle, resolveActor } from "../../actor.js";
 import { boardPostPersistHook } from "../../board-attribution.js";
-import { deleteMutatedDoc } from "../../mutate.js";
+import { deleteCliError, firePostPersist, runDelete } from "../../mutate.js";
 import { parseLeafOrUsage } from "../../args.js";
 import { CLI_LEAVES } from "../../command-spec.js";
 import { render, resolveMode } from "../../output.js";
@@ -95,9 +95,12 @@ export async function docDelete(argv: string[], deps: Partial<DocCliDeps>): Prom
   const onPersisted = boardPostPersistHook(route ? boardAttributionForRoute(route) : { kind: "none" }, actor);
 
   if (route) await assertResolvedLocalRouteIdentity(route);
-  const deleted = await deleteMutatedDoc({
-    bundle, id, expectedVersion, onPersisted,
-    staleHead: (err) => new CliError(
+  // Run: Core's delete, which words nothing; this command words what it throws.
+  let deleted: boolean;
+  try {
+    deleted = await runDelete({ bundle, id, expectedVersion });
+  } catch (error) {
+    throw deleteCliError(error, (err) => new CliError(
       "STALE_HEAD",
       `'${id}' has moved since --expected-version ${commandToken(String(err.expected))} was read (current: ` +
         `${err.actual ?? "absent"}) — re-read and retry with the current version.`,
@@ -105,10 +108,11 @@ export async function docDelete(argv: string[], deps: Partial<DocCliDeps>): Prom
         help: `${cliInvocation()} doc read ${commandToken(id)}`,
         details: { expected: err.expected, actual: err.actual },
       },
-    ),
-  });
+    ));
+  }
+  if (deleted) await firePostPersist(onPersisted);
 
-  // AXI P6: deleting an ABSENT id is SUCCESS (deleted:false), never NOT_FOUND — exit 0 either way.
+  // Print. AXI P6: deleting an ABSENT id is SUCCESS (deleted:false), never NOT_FOUND — exit 0 either way.
   const receipt: Record<string, unknown> = { doc: "deleted", id, deleted };
   receipt.help = [`${cliInvocation()} list`];
   stdout(render(receipt, mode));
