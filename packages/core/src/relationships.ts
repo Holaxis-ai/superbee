@@ -5,6 +5,27 @@ import { versionOfBytes } from "./versioning.js";
 
 /** Derived index generation. Advance when parsing or grouping changes the stored occurrences. */
 export const RELATIONSHIP_PARSER_VERSION = "links/v3";
+export const CONCEPT_RELATIONSHIP_PARSER_VERSION = `${RELATIONSHIP_PARSER_VERSION}/okf-0.3` as const;
+const legacyProjection = { parserVersion: RELATIONSHIP_PARSER_VERSION, conceptsOnly: false } as const;
+const conceptProjection = { parserVersion: CONCEPT_RELATIONSHIP_PARSER_VERSION, conceptsOnly: true } as const;
+
+export type RelationshipProjection = typeof legacyProjection | typeof conceptProjection;
+export const RELATIONSHIP_PROJECTION_VERSIONS = [legacyProjection.parserVersion, conceptProjection.parserVersion] as const;
+
+/** Reuse an identity only when both the occurrences and the endpoint decisions agree. */
+export function relationshipProjectionForEdition(edition?: string): RelationshipProjection | null {
+  switch (edition) {
+    case undefined:
+    case "0.1":
+    case "0.2":
+      return legacyProjection;
+    case "0.3":
+      return conceptProjection;
+    default:
+      return null;
+  }
+}
+
 export const MAX_RELATIONSHIP_PAGE_ROWS = 30;
 
 export interface RelationshipPosition {
@@ -69,7 +90,7 @@ export interface RelationshipSource {
 
 /** Keep v0.3 graph edges between concepts while leaving authored link diagnostics intact. */
 export function resolveRelationshipSources(sources: RelationshipSource[], okfVersion?: string): RelationshipSource[] {
-  if (okfVersion !== "0.3") return sources;
+  if (!relationshipProjectionForEdition(okfVersion)?.conceptsOnly) return sources;
   const concepts = sources.filter((source) => source.concept);
   const ids = new Set(concepts.map(({ id }) => id));
   return concepts.map((source) => ({ ...source, links: source.links.filter(({ to }) => ids.has(to)) }));
