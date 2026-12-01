@@ -99,7 +99,7 @@ export const documentsReplace = defineOperation<
         // Core answers a missing document before it builds; a replace never creates.
         if (!existing) throw new DocumentNotFoundError(id);
         const candidate = replacement(existing, frontmatter, body, authored);
-        return { ...candidate, frontmatter: refreshLegacyClock(candidate.frontmatter, okfVersion, now, authored) };
+        return { ...candidate, frontmatter: refreshLegacyClock(candidate.frontmatter, okfVersion, now, authored || ports.keepLegacyTimestamp === true) };
       },
       // Core calls this on the one candidate it could save (with `expectedVersion` there is one
       // attempt; a concurrent write answers `version_conflict`), after its own body guard and

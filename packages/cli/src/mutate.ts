@@ -4,14 +4,13 @@
  * Core owns the read/decide/CAS/retry policy and typed domain failures. This
  * module owns CLI presentation — verb-specific error wording, remote error hints,
  * help text, and the best-effort board attribution hook. Core enforces body-replace
- * guards on every fresh candidate. `doc field` runs `documents.update.v1` (`runUpdate`) and a delete
- * `documents.delete.v1` (`runDelete`), the operations hosted and the local app run too. A command's
- * run step calls `runMutation`, `runUpdate` or `runDelete`, which word nothing; its print step words
- * their failures with `mutationCliError` or `deleteCliError`. `mutateDoc` and `deleteMutatedDoc` do
- * both at once. The
- * mutation-seam boundary test pins that every other CLI writer reaches core's
- * `mutateDocument` only through this module or as a recorded, body-preserving
- * exemption.
+ * guards on every fresh candidate. `doc field` and `doc update` run `documents.update.v1`
+ * (`runUpdate`) and a delete runs `documents.delete.v1` (`runDelete`): the operations hosted and the
+ * local app run too. A command's run step calls `runMutation`, `runUpdate` or `runDelete`, which
+ * word nothing; its print step words their failures with `mutationCliError` or `deleteCliError`.
+ * `mutateDoc` and `deleteMutatedDoc` do both at once. The mutation-seam boundary test pins that
+ * every other CLI writer reaches core's `mutateDocument` only through this module or as a
+ * recorded, body-preserving exemption.
  */
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -318,13 +317,14 @@ export async function runUpdate(run: UpdateRun): Promise<OperationWritten> {
     const { doc: existing, version } = await readStored(bundle, id);
     if (expectedVersion !== undefined && version !== expectedVersion) throw new VersionConflict(id, expectedVersion, version);
     const change = await run.change(structuredClone(existing), edition);
+    let authoredTimestamp = false;
     if ("fieldAction" in change) prepareDocumentFieldAction(existing, change.fieldAction, { registry, okfVersion: edition });
     else {
       const kind = registry.kinds.get(String(existing.frontmatter.type));
       if (kind) for (const field of Object.keys(change.setFields)) assertTypedListPatch(kind, field);
       prepareDocumentAssignments(existing, change.setFields);
+      authoredTimestamp = Object.hasOwn(change.setFields, "timestamp");
     }
-    const authoredTimestamp = "setFields" in change && Object.hasOwn(change.setFields, "timestamp");
     const { ports, written } = writePorts(bundle, registry, run.actor, { ...run.settings, ...(authoredTimestamp ? { authoredTimestamp } : {}) });
     try {
       // A field action is Core's: the CLI also replaces a Kind's declared list field whole, which the

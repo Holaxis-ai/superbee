@@ -26,7 +26,7 @@ View bridge, a hosted service) calls the same code, so callers get the same answ
 | `bundles.inspect.v1` (`bundlesInspect`) | The bundle's description, the tools the caller may use, its store's capabilities | `describeBundle`, `offeredTools`, `capabilities` |
 | `bundles.list.v1` (`bundlesListContract`) | The bundles a connection can reach: contract only, for a door to parse and seal with | none |
 | `documents.create.v1` (`documentsCreate`) | Creates one new document, never overwriting; a refusal says whether anything was saved | `store`, optional `actor`, `producer`, `kinds`, `clock`, `authoredTimestamp` and `onSaved` |
-| `documents.update.v1` (`documentsUpdate`) | Changes fields, one passage or the body of a document at the version read, or applies one field action; keeps every link unless the door allows otherwise | `store`, optional `actor`, `producer`, `kinds`, `clock`, `authoredTimestamp`, `onSaved`, `checkCandidate`, `links`, `allowTruncatedBody` and `allowTypeChange` |
+| `documents.update.v1` (`documentsUpdate`) | Changes fields, one passage or the body of a document at the version read, or applies one field action; keeps every link unless the door allows otherwise | `store`, optional `actor`, `producer`, `kinds`, `clock`, `authoredTimestamp`, `onSaved`, `checkCandidate`, `links`, `allowTruncatedBody`, `allowTypeChange` and `keepLegacyTimestamp` |
 | `documents.replace.v1` (`documentsReplace`) | Replaces a document's whole authored frontmatter and body at the version read | as update |
 | `documents.delete.v1` (`documentsDelete`) | Removes a document at the version read, and names the removal | `store`, `deleteDocument`, the removal |
 | `recipes.preview-evolution.v1` (`recipesPreviewEvolution`) | The plan to upgrade what a recipe installed, and its token | `store`, `recipeSources` |
@@ -46,6 +46,8 @@ The optional write ports are the door's to set, never input keys:
 - `allowTruncatedBody` lets it save a body that looks like a truncated preview.
 - `allowTypeChange` lets it change the type, checked strictly under the new Kind; the type is never
   removed. Off, a type change is refused.
+- `keepLegacyTimestamp` keeps an OKF 0.1 document's stored `timestamp` as stored, usable or not,
+  instead of moving it to the write's instant.
 
 `checkCandidate(stored, candidate)` is a door's own check of an update or replace: it sees the
 candidate the write would save, before the Kind check, and refuses by throwing an

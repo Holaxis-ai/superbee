@@ -1432,23 +1432,30 @@ test("doc update: no patchable field at all is a USAGE error (exit 2) — nothin
   }
 });
 
-test("doc update: kind-aware — patching a doc's type onto a governed kind validates the RESULT (warn-by-default, --strict rejects)", async () => {
+test("doc update: kind-aware — patching a doc's type onto a governed kind validates the RESULT strictly", async () => {
   const { dir, cleanup } = await makeSeededBundle();
   try {
     // No title — will violate the seeded Context Note kind (requires title + timestamp) the moment
     // its type is patched onto "Context Note". The body carries the seeded kind's declared
-    // `# Summary` section so this test isolates the missing-title warning.
+    // `# Summary` section so this test isolates the missing-title finding.
     await writeDoc({ root: dir }, { id: "concepts/needs-title", frontmatter: { type: "Concept", timestamp: OLD_TS }, body: "# Summary\n\nA note-shaped body.\n" });
 
-    const warned = await runDoc(["update", "concepts/needs-title", "--type", "Context Note", "--dir", dir]);
-    assert.equal(warned.doc, "updated");
-    const warnings = warned.warnings as Array<Record<string, unknown>>;
-    assert.equal(warnings.length, 1);
-    assert.equal(warnings[0]!.field, "title");
+    // Decided 2026-12-01: every write is strict, so the finding refuses the retype (it used to
+    // warn and write) and says how to fix it.
+    await assert.rejects(runDoc(["update", "concepts/needs-title", "--type", "Context Note", "--dir", dir]), (err: unknown) => {
+      assert.ok(err instanceof CliError);
+      assert.equal(err.code, "USAGE");
+      const violations = err.details?.violations as Array<Record<string, unknown>>;
+      assert.deepEqual(violations.map((violation) => violation.field), ["title"]);
+      assert.match(err.message, /Nothing was written: every write must satisfy its Kind\. Fix this and retry/);
+      return true;
+    });
+    assert.equal((await readDoc({ root: dir }, "concepts/needs-title")).frontmatter.type, "Concept");
 
-    // The doc WAS updated despite the warning (warn-by-default is non-blocking).
-    const after = await readDoc({ root: dir }, "concepts/needs-title");
-    assert.equal(after.frontmatter.type, "Context Note");
+    // With the title supplied, the retype is valid under the new Kind and saved.
+    const retyped = await runDoc(["update", "concepts/needs-title", "--type", "Context Note", "--title", "Titled", "--dir", dir]);
+    assert.equal(retyped.doc, "updated");
+    assert.equal((await readDoc({ root: dir }, "concepts/needs-title")).frontmatter.type, "Context Note");
   } finally {
     await cleanup();
   }
@@ -1833,21 +1840,24 @@ test("doc update: a kind-declared --<field> flag on an UNGOVERNED type rejects w
   }
 });
 
-test("doc update: a STANDARD-only patch that violates a governing kind stays warn-by-default (non-regression)", async () => {
+test("doc update: a STANDARD-only patch that violates a governing kind is refused, nothing written", async () => {
   const { dir, cleanup } = await makeTaskBundle();
   try {
-    // Missing `status` (a required field) — but the patch below only touches --description, a
-    // standard field, so strict-by-default (triggered only by kind FIELD flags) must NOT engage.
+    // Missing `status` (a required field). Decided 2026-12-01: every write is strict, standard
+    // fields included, so a patch that leaves the Kind unsatisfied is refused (it used to warn).
     await writeDoc(
       { root: dir },
       { id: "tasks/needs-status", frontmatter: { type: "Task", title: "Ship it", timestamp: OLD_TS }, body: "" },
     );
+    const before = await readDocVersioned({ root: dir }, "tasks/needs-status");
 
-    const result = await runDoc(["update", "tasks/needs-status", "--description", "X", "--dir", dir]);
-    assert.equal(result.doc, "updated");
-    assert.equal(result.changed, true);
-    const warnings = result.warnings as Array<Record<string, unknown>> | undefined;
-    assert.ok(warnings && warnings.length > 0, "expected a warn-by-default kind warning, not a rejection");
+    await assert.rejects(runDoc(["update", "tasks/needs-status", "--description", "X", "--dir", dir]), (err: unknown) => {
+      assert.ok(err instanceof CliError);
+      assert.equal(err.code, "USAGE");
+      assert.match(err.message, /does not satisfy the 'Task' kind.*Nothing was written/);
+      return true;
+    });
+    assert.equal((await readDocVersioned({ root: dir }, "tasks/needs-status")).version, before.version);
   } finally {
     await cleanup();
   }

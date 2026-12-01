@@ -240,7 +240,7 @@ export const documentsUpdate = defineOperation<
               if (!existing) throw new DocumentNotFoundError(id);
               const candidate = patched(existing, input);
               // A field action refreshes it in Core.
-              return { ...candidate, frontmatter: refreshLegacyClock(candidate.frontmatter, okfVersion, now, authored) };
+              return { ...candidate, frontmatter: refreshLegacyClock(candidate.frontmatter, okfVersion, now, authored || ports.keepLegacyTimestamp === true) };
             },
           }),
       // Core calls this on the one candidate it could save (with `expectedVersion` there is one
