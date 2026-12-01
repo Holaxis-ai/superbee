@@ -310,6 +310,24 @@ Connector rows in `packages/cli/test/hosted-definition-writes.test.ts` and
 `packages/cli/test/error-boundary.test.ts`, and the unchanged
 `packages/cli/test/recipe-evolve-golden.test.ts`.
 
+## Recipe evolve plan tokens leave out the source
+
+This is an intentional contract change for every recipe. A `recipe evolve` plan token no longer
+binds the recipe's `source` (for a folder, its path on this machine); the recipe's `source_digest`
+already binds what it declares. The same recipe found through any source now plans to the same
+token, so a token is the same whichever door previewed it. Every plan token changes once; a token
+printed by an earlier release is refused as `STALE_HEAD` and a fresh plan gives the new one. Plans
+keep `source`, and nothing else in a plan, a receipt or a written document changes. `recipe evolve`
+now runs as the `recipes.preview-evolution.v1` and `recipes.apply-evolution.v1` operations of
+`@superbee/operations`; its output, errors and exit codes are otherwise unchanged. A plan or
+receipt of any byte size still prints. One the command cannot present (past 10,000 JSON values,
+far beyond any recipe today) fails `RUNTIME` with `details.code` (`result_too_large`, or
+`write_outcome_unknown` with `details.write_state` for an apply that may have written) and a
+`help` saying what to do next; for an apply that is to run the plan again without `--apply`.
+Evidence:
+`packages/cli/test/recipe-evolve-golden.test.ts`, the token test in
+`packages/core/test/recipe-lifecycle.test.ts` and `packages/cli/test/recipe-evolve-operations.test.ts`.
+
 ## Recipe index installs
 
 `recipe add <id> --index <path-or-https-url>` installs a recipe listed in a published

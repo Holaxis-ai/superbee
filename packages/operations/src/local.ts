@@ -5,10 +5,12 @@
  * cost of a bundle that is plain files. Node only: this entry may reach Core's filesystem code,
  * and nothing in `@superbee/operations/contracts` imports it.
  */
+import { builtinRecipeSource } from "@superbee/core/builtin-recipes";
 import { docVersions, queryEdges, queryHeads } from "@superbee/core/engine";
 import { stringifyDoc, type Frontmatter } from "@superbee/core/document-codec";
 import { FilesystemBackend } from "@superbee/core/filesystem";
 import { readRawFilesystemDocument } from "@superbee/core/publication-filesystem";
+import type { RecipeSource } from "@superbee/core/recipe-sources";
 import { searchSourceFromBackend, type SearchSource, type SearchStopV1 } from "@superbee/core/search";
 import type { StorageBackend } from "@superbee/core/storage";
 import type { z } from "zod";
@@ -23,6 +25,7 @@ import { documentsQuery } from "./documents-query.js";
 import { documentsRead } from "./documents-read.js";
 import { documentsSearch } from "./documents-search.js";
 import type { Operation, OperationAnswer, OperationContext, OperationContract } from "./operation.js";
+import { recipesApplyEvolution, recipesPreviewEvolution } from "./recipes-evolution.js";
 import { runOperation } from "./run.js";
 
 /** Code point order: UTF-8 byte order, the order an indexed store sorts ids in. */
@@ -178,13 +181,22 @@ export function localSearchSource(store: StorageBackend, build: SearchSourceBuil
 /** Every port the local operations take, over one store. Each is built from Core and reads the
  * store when its operation runs, so one set of ports serves a long-lived caller and overlapping
  * runs: `search` is a fresh source on each read of it, one per search. `searchScope` binds search
- * cursors to this bundle, and `searchSource` replaces Core's in-memory search source. */
+ * cursors to this bundle, and `searchSource` replaces Core's in-memory search source.
+ * `recipeSources` are where recipe evolution finds a recipe (Core's built-ins unless the door offers
+ * its own), and `actor` is who the door attributes writes to. */
 export function localPorts(
   store: StorageBackend,
-  options: { readonly searchScope?: string; readonly searchSource?: SearchSourceBuilder } = {},
+  options: {
+    readonly searchScope?: string;
+    readonly searchSource?: SearchSourceBuilder;
+    readonly recipeSources?: readonly RecipeSource[];
+    readonly actor?: string;
+  } = {},
 ) {
   return {
     store,
+    recipeSources: options.recipeSources ?? [builtinRecipeSource()],
+    ...(options.actor === undefined ? {} : { actor: options.actor }),
     readEdges: localEdgeReader(store),
     listFolder: localFolderLister(store),
     history: localHistoryReader(store),
@@ -222,4 +234,6 @@ export const localOperations: readonly LocalOperation[] = Object.freeze([
   local(documentsQuery, (all) => all),
   local(documentsRead, (all) => all),
   local(documentsSearch, (all) => all),
+  local(recipesApplyEvolution, (all) => all),
+  local(recipesPreviewEvolution, (all) => all),
 ]);

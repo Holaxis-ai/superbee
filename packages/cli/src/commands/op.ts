@@ -33,6 +33,7 @@ import type { HostedAccountDeps } from "../hosted/account.js";
 import { openCheckoutConnection, type CheckoutConnection } from "../hosted/checkout-connection.js";
 import { FOLDER_ANSWERED_OPERATIONS } from "../hosted/folder-answered.js";
 import { cliOperationContext, localBundlePorts } from "../local-operations.js";
+import { assertActorAcceptedByBundle, resolveActor } from "../actor.js";
 import { openReadBundle } from "../read-bundle.js";
 
 export const OP_USAGE = `superbee op — list and run operations by id: a hosted checkout's host reads, or the packaged reads on a local or Git bundle
@@ -92,6 +93,10 @@ Without --local, a local or Git bundle runs the packaged reads on its own files:
 them with their inputs, and op run prints the operation's answer as it gives it:
 {ok: true, operationId, data} or {ok: false, operationId, error: {code, message, retryable}}.
 A refusal exits non-zero: invalid_input and result_too_large 2, document_not_found 6, others 1.
+Recipe evolution runs here too (recipes.preview-evolution.v1, then recipes.apply-evolution.v1
+with the preview's planToken); the apply is the one listed read_only: false. It is attributed to
+SUPERBEE_ACTOR, checked against the bundle before it runs, and each of its refusals adds
+writeState: what it wrote.
 
 Options:
   --input <json>        The operation's input: one JSON object, at most 64 KiB
@@ -419,8 +424,12 @@ async function runLocal(
     });
   }
   const bundle = await openReadBundle(where.root, commandLiteral("op run <operationId> --dir <standalone-board>"));
-  // No signal handler: Ctrl-C ends the process at once, which a read can always afford.
-  const answer = await operation.answer(input, localBundlePorts(bundle), cliOperationContext());
+  // A write is attributed as other commands attribute theirs: SUPERBEE_ACTOR, checked against the
+  // bundle's edition before anything runs. No signal handler: Ctrl-C ends the process at once; a
+  // write's own answer says what it saved, and a fresh preview shows the rest.
+  const actor = operation.contract.writes ? resolveActor(undefined) : undefined;
+  if (actor !== undefined) await assertActorAcceptedByBundle(bundle, actor);
+  const answer = await operation.answer(input, localBundlePorts(bundle, actor === undefined ? {} : { actor }), cliOperationContext());
   deps.stdout(render(answer, mode));
   if (!answer.ok) {
     throw new CliError(refusalCode(answer.error.code), answer.error.message, { details: { ...answer }, handled: true });
