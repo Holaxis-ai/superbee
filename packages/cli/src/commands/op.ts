@@ -97,7 +97,8 @@ Writes run here too, listed read_only: false: documents.create.v1 creates one ne
 never overwrites; documents.update.v1, documents.replace.v1 and documents.delete.v1 change,
 replace or remove one at the version from your read (expectedVersion); and
 recipes.apply-evolution.v1 applies the plan recipes.preview-evolution.v1 previewed (send its
-planToken). Each is attributed to SUPERBEE_ACTOR, checked against the bundle before it runs, and
+planToken), and recipes.apply-install.v1 creates the documents recipes.preview-install.v1
+previewed (send its preparedAt and planToken). Each is attributed to SUPERBEE_ACTOR, checked against the bundle before it runs, and
 each of its refusals adds writeState: what it wrote.
 
 Options:

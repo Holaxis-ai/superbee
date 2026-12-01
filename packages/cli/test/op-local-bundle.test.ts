@@ -95,10 +95,12 @@ test("op list on a local bundle names every packaged read with its inputs, and a
   assert.deepEqual(record.operations.map(({ id }) => id), localOperations.map(({ contract }) => contract.id));
   const reads = localOperations.filter(({ contract }) => contract.writes !== true && !contract.id.startsWith("recipes."));
   assert.deepEqual(Object.keys(INPUTS), reads.map(({ contract }) => contract.id), "every local document read has a run below");
-  const evolution = record.operations.filter(({ id }) => id.startsWith("recipes."));
-  assert.deepEqual(evolution, [
+  const recipes = record.operations.filter(({ id }) => id.startsWith("recipes."));
+  assert.deepEqual(recipes, [
     { id: "recipes.apply-evolution.v1", inputs: { required: ["recipe", "planToken"], optional: [] }, read_only: false },
+    { id: "recipes.apply-install.v1", inputs: { required: ["recipe", "preparedAt", "planToken"], optional: [] }, read_only: false },
     { id: "recipes.preview-evolution.v1", inputs: { required: ["recipe"], optional: [] }, read_only: true },
+    { id: "recipes.preview-install.v1", inputs: { required: ["recipe"], optional: [] }, read_only: true },
   ]);
   const read = record.operations.find(({ id }) => id === "documents.read.v1")!;
   assert.deepEqual(read, { id: "documents.read.v1", inputs: { required: ["documentId"], optional: [] }, read_only: true });

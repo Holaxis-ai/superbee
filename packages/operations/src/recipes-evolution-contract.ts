@@ -18,9 +18,12 @@ export const RECIPE_EVOLUTION_MAX_OUTPUT_BYTES = 1024 * 1024;
 /** A plan token: Core's digest over the plan, the bundle state it read and the recipe's content. */
 export const planTokenSchema = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 
-const recipeReference = boundedString(1024).describe(
-  "The recipe to evolve to, as this door's recipe sources name it: a built-in recipe name, or another reference the door offers.",
-);
+/** A recipe, as the door's recipe sources name it. */
+export const recipeReferenceSchema = (purpose: string) =>
+  boundedString(1024).describe(
+    `The recipe to ${purpose}, as this door's recipe sources name it: a built-in recipe name, or another reference the door offers.`,
+  );
+const recipeReference = recipeReferenceSchema("evolve to");
 
 /** The installed document's recipe stamp, relative to the recipe being planned. */
 const stampState = z.enum(["current", "stale", "foreign", "missing"]);

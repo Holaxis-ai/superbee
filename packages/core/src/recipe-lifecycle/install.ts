@@ -2,7 +2,7 @@
 // mutation boundary, so a built-in and an external recipe install through the same function and
 // an existing document is never overwritten. Storage-neutral: no Node globals or builtins.
 import { LEGACY_PAGE_MIGRATION_HELP } from "../bundle-health/legacy-page.js";
-import { query, readBlob, readBundleOkfVersion, readDoc, writeBlob } from "../bundle-ops.js";
+import { backendFor, query, readBlob, readBundleOkfVersion, readDoc, writeBlob } from "../bundle-ops.js";
 import { checkConnectorAgainstKinds, CONNECTORS_PREFIX } from "../connectors.js";
 import { resolveContentType } from "../content-type.js";
 import { mutateDocument } from "../document-mutation.js";
@@ -27,6 +27,7 @@ import type { Frontmatter, Bundle, ConceptId, OkfDocument } from "../types.js";
 import type { ValidationWarning } from "../validation.js";
 import { VersionConflict } from "../versioning.js";
 import { ConnectorTargetUnsatisfied, RecipeAssetConflict, RecipeEditionChanged, RecipeInputError } from "./errors.js";
+import { stagingBackend, type DocumentSetCommit, type DocumentSetWrite } from "./set-commit.js";
 import {
   RECIPE_STAMP_KEY,
   normalizeDefinitionBody,
@@ -332,13 +333,24 @@ async function createRecipeDocument(
  * `timestamp` (`options.now`, default the current time); v0.2 preserves explicitly supplied legacy
  * fields but does not invent them. A `VersionConflict` remains an idempotent existing-doc result,
  * never a clobber.
+ *
+ * With `commit`, every document is prepared exactly as it would be written, an existing one still
+ * counting as already there, and `commit` saves the documents it creates once, all expected absent.
+ * A View's entry is a blob, which a set cannot carry, so a recipe with Views is refused before
+ * anything is prepared. A failure while preparing writes nothing; `commit`'s own failure is
+ * rethrown as it is.
  */
 export async function installRecipe(
   bundle: Bundle,
   recipe: LoadedRecipe,
-  options: { now?: string; actor?: string } = {},
+  options: { now?: string; actor?: string; commit?: DocumentSetCommit } = {},
 ): Promise<RecipeInstallResult> {
-  const { actor } = options;
+  const { actor, commit } = options;
+  if (commit && recipe.pages.length > 0) {
+    throw new RecipeInputError(`recipe '${recipe.id}' installs Views, whose entries a set commit cannot carry`);
+  }
+  const staged: DocumentSetWrite[] = [];
+  if (commit) bundle = { ...bundle, backend: stagingBackend(backendFor(bundle), staged) };
   const now = options.now ?? new Date().toISOString();
   const okfVersion = resolveOkfAuthoringVersion(await readBundleOkfVersion(bundle) ?? "0.1");
   // Validate before any artifact write, including recipes whose first artifact is a blob.
@@ -544,6 +556,13 @@ export async function installRecipe(
     migration_required: artifacts.filter((a) => a.migration_required !== undefined).length,
     ...(sourceDiffers > 0 ? { source_differs: sourceDiffers } : {}),
   };
+
+  if (commit && staged.length > 0) {
+    const { versions } = await commit(staged);
+    if (versions.length !== staged.length) {
+      throw new Error(`the set commit answered ${versions.length} versions for ${staged.length} writes`);
+    }
+  }
 
   return {
     id: recipe.id,
