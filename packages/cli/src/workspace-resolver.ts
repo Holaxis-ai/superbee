@@ -30,6 +30,7 @@ import type { CheckoutBinding } from "./hosted/binding.js";
 import { openCheckoutConnection, type CheckoutConnection } from "./hosted/checkout-connection.js";
 import { isFolderAnswered } from "./hosted/folder-answered.js";
 import { bindingHostArgument } from "./hosted/marker.js";
+import { localOperationTools, runLocalOperation, writesLocally } from "./local-operations.js";
 
 /** Hosted discovery time budget and lifetime of a cached answer. */
 export const WORKSPACE_HOSTED_BUDGET_MS = 1_500;
@@ -80,12 +81,42 @@ export function createCatalogWorkspaceResolver(
 
   /**
    * The checkout a workspace is, decided on this machine with no request: its binding read fresh
-   * (never from the catalog). A local or Git folder stops here.
+   * (never from the catalog). A local or Git folder has no host: its operations run on its files.
    */
-  const checkoutOf = async (selector: string): Promise<CheckoutBinding | OperationsStop> => {
+  const checkoutOf = async (selector: string): Promise<CheckoutBinding | { readonly local: "local" | "git" }> => {
     const { target } = await select(selector, async () => undefined);
     const facts = await bundleHomeAt(target.canonicalRoot, { home });
-    return facts.home === "hosted" ? facts.binding : { stop: "no_host_operations", home: facts.home };
+    return facts.home === "hosted" ? facts.binding : { local: facts.home };
+  };
+
+  /** The selected entry and its bundle as the app serves it (`serveWorkspace`). */
+  const openSelected = async (selector: string) => {
+    const { entry, value: bundle } = await select(selector, open);
+    if (!samePhysicalPath(bundle.root, entry.locator.path)) {
+      throw new Error("workspace catalog target changed during selection");
+    }
+    return { entry, workspace: await serveWorkspace(bundle, options.actor, options.home, deriveName) };
+  };
+
+  /**
+   * A local or Git workspace's read, run on its files as `op run --dir` runs it. A write is refused
+   * before the folder is opened: this door runs reads by id, as a host's does, and writes are
+   * reached only through their own tools (`localOperationTools()`, `ViewWorkspace.runOperation`).
+   * `bundleId` may name this entry (its id or label) and is then left out; naming another is refused.
+   */
+  const runLocal = async (selector: string, operationId: string, input: JsonObject): Promise<HostedOperationRun> => {
+    if (writesLocally(operationId)) {
+      return { ok: false, refusal: { code: "unknown_operation", message: `${operationId} writes, and this door runs reads only: use its own tool`, retryable: false } };
+    }
+    const { entry, workspace } = await openSelected(selector);
+    // An input that is not an object goes to the operation as it is, for its parse to refuse.
+    const isObject = typeof input === "object" && input !== null && !Array.isArray(input);
+    const { bundleId, ...rest } = isObject ? input : ({} as JsonObject);
+    if (bundleId !== undefined && bundleId !== selector && bundleId !== entry.id && bundleId !== entry.label) {
+      return { ok: false, refusal: { code: "invalid_input", message: "the input names another bundle than this workspace's: leave bundleId out", retryable: false } };
+    }
+    const answer = await runLocalOperation(workspace.bundle, operationId, isObject ? rest : input, options.actor === undefined ? {} : { actor: options.actor });
+    return answer.ok ? { ok: true, data: answer.data } : { ok: false, refusal: answer.error };
   };
 
   /**
@@ -164,16 +195,15 @@ export function createCatalogWorkspaceResolver(
         }
       }));
     }),
-    open: captureRuntimeCallback(async (selector) => {
-      const { entry, value: bundle } = await select(selector, open);
-      if (!samePhysicalPath(bundle.root, entry.locator.path)) {
-        throw new Error("workspace catalog target changed during selection");
-      }
-      return serveWorkspace(bundle, options.actor, options.home, deriveName);
-    }),
+    open: captureRuntimeCallback(async (selector) => (await openSelected(selector)).workspace),
     listOperations: captureRuntimeCallback(async (selector: string): Promise<HostedOperationListingAnswer | OperationsStop> => {
       const binding = await checkoutOf(selector);
-      if ("stop" in binding) return binding;
+      if ("local" in binding) {
+        const operations = localOperationTools().filter(({ writes }) => !writes).map(({ operationId, title, description, maximumOutputBytes, inputJsonSchema, resultJsonSchema, dataJsonSchema, annotations }) => ({
+          operationId, title, description, maximumOutputBytes, inputJsonSchema, resultJsonSchema, dataJsonSchema, annotations: { ...annotations },
+        }));
+        return { ok: true, listing: { operations, notes: [] } };
+      }
       const connection = await connect(binding);
       if ("stop" in connection) return connection;
       const answer = await connection.client.listOperations(binding.bundle_id);
@@ -193,8 +223,9 @@ export function createCatalogWorkspaceResolver(
     }),
     runOperation: captureRuntimeCallback(async (selector: string, operationId: string, input: JsonObject): Promise<HostedOperationRun | OperationsStop> => {
       const binding = await checkoutOf(selector);
-      if ("stop" in binding) return binding;
-      // Decided here before any request, as `op run` decides them.
+      if ("local" in binding) return runLocal(selector, operationId, input);
+      // A hosted checkout runs on its host here, unlike `ViewWorkspace.runOperation`, which runs it
+      // on the folder (unsent edits seen, writes sent at the next sync). Decided here before any request, as `op run` decides them.
       if (isFolderAnswered(operationId)) return { stop: "folder_answers", operationId };
       if (namesOtherBundle(input, binding.bundle_id)) {
         return { ok: false, refusal: { code: "invalid_input", message: "the input names another bundle than this workspace's: leave bundleId out", retryable: false } };

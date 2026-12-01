@@ -12,7 +12,7 @@ import { FilesystemBackend } from "@superbee/core/filesystem";
 import { readRawFilesystemDocument } from "@superbee/core/publication-filesystem";
 import type { RecipeSource } from "@superbee/core/recipe-sources";
 import { searchSourceFromBackend, type SearchSource, type SearchStopV1 } from "@superbee/core/search";
-import type { StorageBackend } from "@superbee/core/storage";
+import { InvalidInputError, type StorageBackend } from "@superbee/core/storage";
 import type { z } from "zod";
 import { sectionOf } from "@superbee/core/system-documents";
 import { versionOfBytes } from "@superbee/core/versioning";
@@ -114,8 +114,8 @@ export function localFolderLister(store: StorageBackend): FolderLister {
  * serialized and kept only when that reproduces the version.
  */
 async function contentAt(store: StorageBackend, id: string, version: string): Promise<string> {
-  if (store instanceof FilesystemBackend) {
-    const raw = await readRawFilesystemDocument(store, id);
+  const raw = store instanceof FilesystemBackend ? await rawRead(store, id) : undefined;
+  if (raw !== undefined) {
     if (raw.version === version) return new TextDecoder().decode(raw.bytes);
   } else {
     const { doc, version: current } = await store.read(id);
@@ -123,6 +123,17 @@ async function contentAt(store: StorageBackend, id: string, version: string): Pr
     if (current === version && versionOfBytes(text) === version) return text;
   }
   throw new Error(`The store does not keep the content of '${id}' at ${version}`);
+}
+
+/** A folder's exact bytes, or undefined for a wrapped folder (a hosted checkout's guard) Core cannot
+ * read raw: `instanceof` sees through the wrapper, the raw read's lookup by identity does not. */
+async function rawRead(store: FilesystemBackend, id: string): Promise<{ version: string; bytes: Uint8Array } | undefined> {
+  try {
+    return await readRawFilesystemDocument(store, id);
+  } catch (error) {
+    if (error instanceof InvalidInputError) return undefined;
+    throw error;
+  }
 }
 
 /**

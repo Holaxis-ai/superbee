@@ -1,13 +1,5 @@
 import { realpath } from "node:fs/promises";
-import { readDocVersioned, versionOfBytes, type Bundle } from "@superbee/core";
-import { backendFor } from "@superbee/core/bundle-ops";
-import {
-  searchDocuments,
-  validateSearchRequest,
-  SEARCH_MAX_OUTPUT_BYTES,
-  SearchInputError,
-  SearchLimitError,
-} from "@superbee/core/search";
+import { versionOfBytes, type Bundle } from "@superbee/core";
 import { renderDocumentToStaticHtml } from "@superbee/markdown-renderer/static";
 import {
   createBundlelessViewContext,
@@ -24,8 +16,13 @@ import {
   type RegisteredPageLaunch,
 } from "@superbee/view-runtime";
 import { assertActorAcceptedByBundle, resolveActor } from "./actor.js";
+import { CliError } from "./errors.js";
 import { folderIdentity } from "./folder-identity.js";
-import { LocalSearch } from "./local-search.js";
+import {
+  localOperationTools as localTools,
+  refusalCode,
+  runLocalOperation,
+} from "./local-operations.js";
 import {
   MAX_WORKSPACE_CATALOG_PAGE as catalogLimit,
   WORKSPACE_HOMES as workspaceHomes,
@@ -62,8 +59,55 @@ export interface RegisteredViewReceipt {
   readonly contentType: string;
   readonly access: "bundle-read" | "bundle-propose";
 }
+/** An operation's answer: `{ok: true, operationId, data}`, or its refusal. */
+export type OperationEnvelope =
+  | { readonly ok: true; readonly operationId: string; readonly data: unknown }
+  | {
+      readonly ok: false;
+      readonly operationId: string;
+      readonly error: {
+        readonly code: string;
+        readonly message: string;
+        readonly retryable: boolean;
+      } & Readonly<Record<string, unknown>>;
+    };
+type JsonSchemaObject = Readonly<Record<string, unknown>>;
+/** One operation a workspace runs locally, offered as a tool (its row in
+ * `@superbee/operations/tools`). The input schema is the bare contract's. */
+export interface LocalOperationTool {
+  readonly operationId: string;
+  readonly toolName: string;
+  readonly title: string;
+  readonly description: string;
+  readonly annotations: {
+    readonly readOnlyHint: boolean;
+    readonly destructiveHint: boolean;
+    readonly idempotentHint: boolean;
+    readonly openWorldHint: false;
+  };
+  readonly writes: boolean;
+  readonly maximumOutputBytes: number;
+  readonly inputJsonSchema: JsonSchemaObject;
+  readonly resultJsonSchema: JsonSchemaObject;
+  readonly dataJsonSchema: JsonSchemaObject;
+}
+
+/** The operations every workspace runs on its own folder (`ViewWorkspace.runOperation`), in
+ * operation id order. */
+export function localOperationTools(): readonly LocalOperationTool[] {
+  return localTools();
+}
+
 export interface ViewWorkspace {
   name: string;
+  /**
+   * Runs one of {@link localOperationTools} on this workspace's folder and answers its envelope;
+   * never throws for a refusal. A hosted checkout is its folder here: reads see unsent edits, and
+   * a write is held to what sync can send, then reaches the host at the next sync. Writes are
+   * attributed to the workspace's actor. The catalog's by-id `runOperation` differs for a hosted
+   * checkout: it runs on the host, so its reads miss unsent edits.
+   */
+  runOperation(operationId: string, input: unknown): Promise<OperationEnvelope>;
   document(id: string): Promise<{
     id: string;
     version: string;
@@ -212,13 +256,24 @@ function createViewWorkspace(
   // A workspace that has accepted a handoff stays on that working copy for subsequent View
   // navigation and resume. Its existing, path-backed provider owns all access and confirmation.
   let handoffWorkingCopy: string | undefined;
-  // Each search opens and releases its own index handle, so overlapping searches never share
-  // one; a note about the index reaches stderr once for the workspace.
+  // Each run opens and releases its own index handle, so overlapping searches never share one; a
+  // note about the index reaches stderr once for the workspace.
   const searchNotes = new Set<string>();
   const searchNote = (line: string) => {
     if (searchNotes.has(line)) return;
     searchNotes.add(line);
     process.stderr.write(line);
+  };
+  const runOperation = (operationId: string, input: unknown) =>
+    runLocalOperation(bundle, operationId, input, {
+      ...(actor === undefined ? {} : { actor }),
+      search: { stderr: searchNote },
+    }) as Promise<OperationEnvelope>;
+  /** An operation's data, or its refusal thrown with the CLI's code for it. */
+  const dataOf = async (operationId: string, input: unknown) => {
+    const answer = await runOperation(operationId, input);
+    if (answer.ok) return answer.data;
+    throw new CliError(refusalCode(answer.error.code), answer.error.message, { details: { ...answer.error } });
   };
   const pinWorkingCopy = (identity: string) => ({
     identity,
@@ -291,6 +346,7 @@ function createViewWorkspace(
   }
   return {
     name,
+    runOperation,
     open,
     inspect,
     async captureRegisteredView(viewId) {
@@ -328,49 +384,19 @@ function createViewWorkspace(
       }
     },
     async document(id) {
-      const { doc, version } = await readDocVersioned(bundle, id);
+      const { document, version } = (await dataOf("documents.read.v1", { documentId: id })) as {
+        document: { id: string; frontmatter: Record<string, unknown>; body: string };
+        version: string;
+      };
       return {
-        id: doc.id,
+        id: document.id,
         version,
-        frontmatter: doc.frontmatter,
-        ...renderDocumentToStaticHtml(doc),
+        frontmatter: document.frontmatter,
+        ...renderDocumentToStaticHtml(document),
       };
     },
     async search(input) {
-      try {
-        const request = validateSearchRequest(input);
-        // The disk index (in-memory only when it is unavailable); released after each search.
-        const localSearch = new LocalSearch(bundle, { stderr: searchNote });
-        let result;
-        try {
-          result = await searchDocuments(
-            localSearch.source(backendFor(bundle)),
-            request,
-            { scope: versionOfBytes(bundle.root) },
-            undefined,
-            { maxResultBytes: SEARCH_MAX_OUTPUT_BYTES },
-          );
-        } finally {
-          localSearch.close();
-        }
-        const bytes = Buffer.byteLength(JSON.stringify(result));
-        if (bytes > SEARCH_MAX_OUTPUT_BYTES)
-          throw new SearchLimitError(
-            "maxResultBytes",
-            SEARCH_MAX_OUTPUT_BYTES,
-            bytes,
-          );
-        return { ...result };
-      } catch (error) {
-        if (
-          error instanceof SearchInputError ||
-          error instanceof SearchLimitError
-        )
-          throw error;
-        throw new Error(
-          "Could not search the selected local corpus. Check that its documents are readable and retry.",
-        );
-      }
+      return { ...((await dataOf("documents.search.v1", input)) as Record<string, unknown>) };
     },
     listViews: (afterId) =>
       listViewCatalogPage(bundle, {
@@ -474,7 +500,6 @@ export interface ReachableWorkspace {
   readonly command: string;
 }
 export type OperationsStop =
-  | { readonly stop: "no_host_operations"; readonly home: "local" | "git" }
   | { readonly stop: "folder_answers"; readonly operationId: string }
   | {
       readonly stop: "sign_in_required";
