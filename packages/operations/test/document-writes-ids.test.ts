@@ -40,7 +40,15 @@ test("on a filesystem bundle, an id held under another spelling is never written
     await runOperation(documentsReplace, { documentId: "notes/ONE", expectedVersion: version, frontmatter: { type: "Note" }, body: "" }, ports, context()),
     await runOperation(documentsDelete, { documentId: "NOTES/one", expectedVersion: version }, ports, context()),
   ];
-  for (const answer of answers) {
+  for (const [index, answer] of answers.entries()) {
+    // Where spellings are distinct ids, the delete names a document that is not there: already gone
+    // is a success that removed nothing.
+    if (index === 2 && !caseInsensitive) {
+      const { ok, data } = answer as { ok: boolean; data: { changed: boolean; deleted: boolean } };
+      assert.equal(ok, true);
+      assert.deepEqual({ changed: data.changed, deleted: data.deleted }, { changed: false, deleted: true });
+      continue;
+    }
     const { error } = answer as { ok: false; error: { code: string; writeState: string } };
     assert.equal(error.code, caseInsensitive ? "document_id_collision" : "document_not_found");
     assert.equal(error.writeState, "not_applied");
@@ -48,7 +56,7 @@ test("on a filesystem bundle, an id held under another spelling is never written
   assert.equal((await store.read("notes/one")).version, version);
 });
 
-test("an id not in Unicode NFC names no stored document: document_not_found, nothing saved", async (t) => {
+test("an id not in Unicode NFC names no stored document: an update is document_not_found, a delete removes nothing", async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "document-writes-nfc-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await writeFile(path.join(dir, "index.md"), '---\nokf_version: "0.2"\n---\n');
@@ -58,13 +66,14 @@ test("an id not in Unicode NFC names no stored document: document_not_found, not
   const ports = localPorts(store);
   const { version } = await store.read("notes/one");
   const decomposed = "notes/cafe\u0301";
-  for (const answer of [
-    await runOperation(documentsUpdate, { documentId: decomposed, expectedVersion: version, setFields: { title: "x" } }, ports, context()),
-    await runOperation(documentsDelete, { documentId: decomposed, expectedVersion: version }, ports, context()),
-  ]) {
-    const { error } = answer as { ok: false; error: { code: string; writeState: string } };
-    assert.equal(error.code, "document_not_found");
-    assert.equal(error.writeState, "not_applied");
-  }
+  const updated = await runOperation(documentsUpdate, { documentId: decomposed, expectedVersion: version, setFields: { title: "x" } }, ports, context());
+  const { error } = updated as { ok: false; error: { code: string; writeState: string } };
+  assert.equal(error.code, "document_not_found");
+  assert.equal(error.writeState, "not_applied");
+  assert.deepEqual(await runOperation(documentsDelete, { documentId: decomposed, expectedVersion: version }, ports, context()), {
+    ok: true,
+    operationId: "documents.delete.v1",
+    data: { documentId: decomposed, changed: false, deleted: true },
+  });
   assert.deepEqual(await store.list(), ["notes/one"]);
 });

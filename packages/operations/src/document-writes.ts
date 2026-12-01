@@ -262,8 +262,8 @@ export async function reportSaved(ports: DocumentWritePorts, saved: SavedWrite):
  * candidate (the stored document with the change applied, before the managed frontmatter is
  * stamped), it refuses by throwing an `OperationRefusal` with its own code. It runs on the
  * candidate the write would save (with `expectedVersion` there is one attempt; a concurrent write
- * answers `version_conflict`), after the candidate is built and before the Kind check, so its
- * refusal answers before any Kind finding. Its arguments are copies. A throw that is not an
+ * answers `version_conflict`; without, it runs again on each attempt's candidate), after the
+ * candidate is built and before the Kind check, so its refusal answers before any Kind finding. Its arguments are copies. A throw that is not an
  * `OperationRefusal` is read like one of Core's own errors (an `InvalidInputError` during a
  * `setFields` update answers `field_action_refused`), so a door refuses with an `OperationRefusal`.
  */

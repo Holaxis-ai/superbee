@@ -99,7 +99,11 @@ export const documentsUpdateContract = defineContract({
   input: z
     .object({
       documentId: documentIdSchema,
-      expectedVersion: versionSchema,
+      expectedVersion: versionSchema
+        .optional()
+        .describe(
+          "The version from your last read or write. Absent: each attempt saves at the version it read, never over a concurrent change; after a few concurrent changes it answers version_conflict. A fieldAction edit or replace-all needs it.",
+        ),
       fieldAction: fieldActionSchema
         .optional()
         .describe("One explicit core field action. Do not mix with setFields, removeFields, body or bodyEdit."),
@@ -113,7 +117,7 @@ export const documentsUpdateContract = defineContract({
   refusals: UPDATE_REFUSALS,
   messages: documentWriteMessages(
     UPDATE_REFUSALS,
-    "The update input is invalid; nothing was saved. Send expectedVersion and setFields, removeFields, bodyEdit or body; or fieldAction alone, for tags and sources. Do not send managed fields or type.",
+    "The update input is invalid; nothing was saved. Send setFields, removeFields, bodyEdit or body; or fieldAction alone, for tags and sources. expectedVersion is optional (send it to refuse a change made since your read), except that a fieldAction edit or replace-all needs it. Do not send managed fields or type.",
   ),
   error: { ...writeErrorShape, fieldActionDetails: fieldActionDetailsSchema.optional() },
   writes: true,

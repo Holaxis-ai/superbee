@@ -216,6 +216,53 @@ test("delete, review S5: absent past retention settles by read-back; absent is r
   assert.deepEqual((await offline.deliver()).outcome, { kind: "unknown" });
 });
 
+// A delete of a document already gone that names no removal (`documents.delete.v1` answers it
+// with `changed: false`, `deleted: true` and no versions). Built from the documented answers;
+// the recorded fixtures are unchanged.
+const ALREADY_GONE = { ok: true, operationId: "documents.delete.v1", data: { bundleId: "team.knowledge", documentId: "notes/alpha", changed: false, deleted: true } };
+const goneAnswer = (): HostedAnswer => ({ status: 200, headers: new Headers(), body: structuredClone(ALREADY_GONE) });
+
+test("already gone: a delete success naming no removal is admitted, and only with both versions absent and changed false", () => {
+  const expected = { operationIds: ["documents.delete.v1"], documentId: "notes/alpha", bundleId: "team.knowledge" };
+  const { row, result } = classifyWriteAnswer(goneAnswer(), expected);
+  assert.equal(row.answer, "200 ok");
+  assert.deepEqual(result, ALREADY_GONE);
+  // With versions it parses exactly as before.
+  assert.deepEqual(classifyWriteAnswer(answerOf(fixture("delete-200-unchanged")), expected).result, JSON.parse(fixture("delete-200-unchanged").response.body));
+  const other = (data: Record<string, unknown>) =>
+    classifyWriteAnswer({ status: 200, headers: new Headers(), body: { ...ALREADY_GONE, data: { ...ALREADY_GONE.data, ...data } } }, expected).row.answer;
+  assert.equal(other({ version: TOMBSTONE }), "200 other", "one version without the other");
+  assert.equal(other({ deletedVersion: BASE }), "200 other", "one version without the other");
+  assert.equal(other({ changed: true }), "200 other", "a removal must name its versions");
+  assert.equal(other({ deleted: undefined }), "200 other");
+  // Only a delete may omit its version.
+  const asReplace = { ...ALREADY_GONE, operationId: "documents.replace.v1", data: { bundleId: "team.knowledge", documentId: "notes/alpha", changed: false } };
+  assert.equal(classifyWriteAnswer({ status: 200, headers: new Headers(), body: asReplace }, { ...expected, operationIds: ["documents.replace.v1"] }).row.answer, "200 other");
+});
+
+test("already gone: the outcome lookup decodes a committed delete naming no removal", () => {
+  const expected = { requestId: REQUEST_ID, binding: BINDING, bundleId: "team.knowledge", documentId: "notes/alpha", operationIds: ["documents.delete.v1"] };
+  const decoded = decodeOutcomeAnswer({ schemaVersion: 1, requestId: REQUEST_ID, binding: BINDING, status: "committed", result: structuredClone(ALREADY_GONE) }, expected);
+  assert.deepEqual(decoded, { status: "committed", result: ALREADY_GONE, content: null });
+});
+
+test("already gone: a submitted delete answered with no removal converged, as a read-back finding it absent does", async () => {
+  const { deliver, requests, reads } = over({ "/sync/v1/delete": [goneAnswer] }, deleteIntent());
+  const result = await deliver();
+  assert.deepEqual(result.outcome, { kind: "committed", version: DELETION_VERSION });
+  assert.equal(result.intent.state, "acknowledged");
+  assert.deepEqual(requests.map((request) => request.path), ["/sync/v1/delete"]);
+  assert.deepEqual(reads, []);
+});
+
+test("already gone: a lost answer looked up as a committed delete with no removal converged", async () => {
+  const outcome = () => ({ status: 200, headers: new Headers(), body: { schemaVersion: 1, requestId: REQUEST_ID, binding: BINDING, status: "committed", result: structuredClone(ALREADY_GONE) } });
+  const { deliver, requests } = over({ "/sync/v1/delete": [() => ({ status: 503, headers: new Headers(), body: undefined })], "/sync/v1/outcome": [outcome] }, deleteIntent());
+  const result = await deliver();
+  assert.deepEqual(result.outcome, { kind: "committed", version: DELETION_VERSION });
+  assert.deepEqual(requests.map((request) => request.path), ["/sync/v1/delete", "/sync/v1/outcome"]);
+});
+
 // ── the "deleted remotely" tombstone and the explicit re-create ────────────────────────────
 
 test("tombstone: a create refused over a deletion is 'deleted remotely' carrying the tombstone, never a remote version", async () => {

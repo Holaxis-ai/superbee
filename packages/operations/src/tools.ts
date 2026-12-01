@@ -118,7 +118,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = Object.freeze([
     documentsDeleteContract,
     "delete_document",
     "Remove a Superbee document",
-    "Remove one ordinary document from the bundle at the exact version from a read. The document's history is kept; this is not erasure. Links to it from other documents are not checked or changed. Deleting again at the same version answers unchanged. After a conflict or uncertain removal, read the same document before trying again.",
+    "Remove one ordinary document from the bundle at the exact version from a read. The document's history is kept; this is not erasure. Links to it from other documents are not checked or changed. A document already gone answers ok with changed: false, whatever version was sent; a stale version on a document still there answers version_conflict. After a conflict or uncertain removal, read the same document before trying again.",
     write(true, true),
   ),
   row(
@@ -174,7 +174,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = Object.freeze([
     documentsUpdateContract,
     "update_document",
     "Update a Superbee document",
-    `Change part of a document at the version from your last read or write (expectedVersion; each write returns the next one as data.version). Send only the change: setFields {field: value} and removeFields [field] for frontmatter; bodyEdit {oldText, newText} replaces one passage that occurs exactly once (read first; to append, use the body's last line as oldText and repeat it in newText); or body for a whole new body. tags and sources change only with fieldAction, alone in its call: {action: "add", field: "tags", value: "planning"} ("remove", "replace-all"). Type and ${MANAGED_FIELDS} cannot be set. ${LINK_RULE} An update cannot remove or relabel an existing link: read the whole document and call replace_document. After version_conflict or an unknown outcome, read the document again before retrying.`,
+    `Change part of a document. Send expectedVersion, the version from your last read or write (each write returns the next one as data.version), to refuse the change if the document changed since; without it the change applies to the document as it is then, never over a concurrent change, and a fieldAction edit or replace-all is refused. Send only the change: setFields {field: value} and removeFields [field] for frontmatter; bodyEdit {oldText, newText} replaces one passage that occurs exactly once (read first; to append, use the body's last line as oldText and repeat it in newText); or body for a whole new body. tags and sources change only with fieldAction, alone in its call: {action: "add", field: "tags", value: "planning"} ("remove", "replace-all"). Type and ${MANAGED_FIELDS} cannot be set. ${LINK_RULE} An update cannot remove or relabel an existing link: read the whole document and call replace_document. After version_conflict or an unknown outcome, read the document again before retrying.`,
     write(true, false),
   ),
   row(

@@ -258,11 +258,6 @@ test("an input refusal says nothing was saved and names what to fix", async () =
   const at = (change: Record<string, unknown>) => run(store, { documentId: "tasks/b", expectedVersion: version, ...change });
   const MANAGED =
     "Managed frontmatter is set by the server; remove it (timestamp, actor, generated, superbee_updated_by, verified, okf_version).";
-  // The schema's own issues.
-  assert.deepEqual(
-    await run(store, { documentId: "tasks/b", setFields: { owner: "ada" } }),
-    issue("expectedVersion", "Required."),
-  );
   // The data itself.
   assert.deepEqual(await at({ setFields: { timestamp: NOW } }), issue("setFields.timestamp", MANAGED));
   assert.deepEqual(
@@ -343,10 +338,10 @@ test("the contract: a write with two states, hosted's codes in hosted's order, a
   ]);
 });
 
-test("the advertised input: an expected version, and each kind of change optional", () => {
+test("the advertised input: the expected version and each kind of change optional", () => {
   const schema = jsonSchema(documentsUpdateContract.input) as { properties: Record<string, Record<string, unknown>>; required: string[] };
   assert.deepEqual(Object.keys(schema.properties), ["documentId", "expectedVersion", "fieldAction", "setFields", "removeFields", "bodyEdit", "body"]);
-  assert.deepEqual(schema.required, ["documentId", "expectedVersion"]);
+  assert.deepEqual(schema.required, ["documentId"]);
   assert.equal(schema.properties.fieldAction!.description, "One explicit core field action. Do not mix with setFields, removeFields, body or bodyEdit.");
   assert.deepEqual(schema.properties.removeFields, { type: "array", maxItems: 32, items: { type: "string" } });
   assert.deepEqual(schema.properties.bodyEdit, {

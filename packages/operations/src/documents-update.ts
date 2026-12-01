@@ -6,9 +6,13 @@
  * or one field action (tags and sources) that Core applies to the stored document. Core validates
  * the result strictly against its Kind, keeps the managed frontmatter, refreshes OKF 0.1's
  * `timestamp` and saves with a compare-and-swap on `expectedVersion`, so a document changed since
- * the read answers `version_conflict`. The type is never removed, and changed only where the door
- * allows it (checked against the new Kind). A body that is a truncated preview of the stored one,
- * or that drops or relabels a link, is refused unless the door allows it (`ChangePorts`).
+ * the read answers `version_conflict`. A caller may omit `expectedVersion`: then each attempt reads
+ * the stored document and saves with a compare-and-swap on the version it read, never over a
+ * concurrent change (Core's mutation, as `links.add.v1` saves), and after Core's attempt bound
+ * answers `version_conflict`. A field action `edit` or `replace-all` still needs a version. The
+ * type is never removed, and changed only where the door allows it (checked against the new
+ * Kind). A body that is a truncated preview of the stored one, or that drops or relabels a link,
+ * is refused unless the door allows it (`ChangePorts`).
  *
  * Every refusal says what was saved (`document-writes.ts`).
  */
@@ -196,6 +200,9 @@ export const documentsUpdate = defineOperation<
   const { documentId: id, expectedVersion, fieldAction, setFields, removeFields } = input;
   checkData(input, ports);
   checkChanges(input);
+  // Core changes a list entry or the whole list only as the caller saw it.
+  if (expectedVersion === undefined && (fieldAction?.action === "edit" || fieldAction?.action === "replace-all"))
+    throw invalidInput("expectedVersion", `A fieldAction ${fieldAction.action} needs expectedVersion, the version you read.`);
   refuseReservedId(id);
 
   const { backend, started } = watchedStore(store, context);
@@ -219,7 +226,7 @@ export const documentsUpdate = defineOperation<
       registry,
       mode: "patch",
       onAbsent: "fail",
-      expectedVersion,
+      ...(expectedVersion === undefined ? {} : { expectedVersion }),
       strict: true,
       ...bodyPosture(ports, edition),
       ...(authored ? { compareTimestamp: true } : {}),
@@ -243,9 +250,10 @@ export const documentsUpdate = defineOperation<
               return { ...candidate, frontmatter: refreshLegacyClock(candidate.frontmatter, okfVersion, now, authored || ports.keepLegacyTimestamp === true) };
             },
           }),
-      // Core calls this on the one candidate it could save (with `expectedVersion` there is one
-      // attempt; a concurrent write answers `version_conflict`), after its own body guard and
-      // before the Kind check. The door's check answers before this write's own.
+      // Core calls this on each candidate it could save (with `expectedVersion` there is one
+      // attempt; a concurrent write answers `version_conflict`; without, one per attempt), after
+      // its own body guard and before the Kind check. The door's check answers before this
+      // write's own.
       assertCandidate: async (existing, candidate) => {
         stillActive(context);
         if (!existing) return;

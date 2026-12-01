@@ -190,11 +190,11 @@ export async function runDelete(opts: { bundle: Bundle; id: ConceptId; expectedV
     const version = expectedVersion ?? (await storedVersion(backendFor(bundle), bundle.root, id));
     if (version === undefined) return false;
     try {
-      await runParsed(documentsDelete, ports, { documentId: id, expectedVersion: version }, cliOperationContext());
-      return true;
+      // A document already gone answers ok with `changed: false`: nothing was removed.
+      const { changed } = await runParsed(documentsDelete, ports, { documentId: id, expectedVersion: version }, cliOperationContext());
+      return changed;
     } catch (error) {
       if (error instanceof OperationRefusal) {
-        if (error.code === "document_not_found") return false;
         if (error.code === "version_conflict" && expectedVersion === undefined) {
           if (attempt < DELETE_ATTEMPTS) continue;
           throw new CliError(

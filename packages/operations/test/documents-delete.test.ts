@@ -115,11 +115,12 @@ test("a file whose frontmatter does not parse is removed at its version, and kep
   }
 });
 
-test("a document that is not there is document_not_found, as is a second delete at the same version", async () => {
+test("a document that is not there answers ok with changed: false, as does a second delete at the same version", async () => {
   const { store, version } = await bundle();
-  assert.deepEqual(await run(store, { documentId: "notes/none", expectedVersion: version }), refused("document_not_found"));
+  const gone = (documentId: string) => ({ ok: true, operationId: "documents.delete.v1", data: { documentId, changed: false, deleted: true } });
+  assert.deepEqual(await run(store, { documentId: "notes/none", expectedVersion: version }), gone("notes/none"));
   assert.equal((await run(store, { documentId: "notes/one", expectedVersion: version })).ok, true);
-  assert.deepEqual(await run(store, { documentId: "notes/one", expectedVersion: version }), refused("document_not_found"));
+  assert.deepEqual(await run(store, { documentId: "notes/one", expectedVersion: version }), gone("notes/one"));
 });
 
 test("a store that answers a repeat at the same version itself is answered as it said", async () => {
