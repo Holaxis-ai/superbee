@@ -26,13 +26,32 @@ export interface EdgeSelectionV1 {
 }
 
 /**
+ * A row's place in a source's order: the document it was written in and its written position
+ * there. `ordinal` is the source's own (it increases in written order within one document, and two
+ * sources may number the same document differently), so a position is handed back only to the
+ * source that answered it.
+ */
+export interface EdgePositionV1 {
+  readonly from: string;
+  /** A non-negative integer. */
+  readonly ordinal: number;
+}
+
+/**
  * A source's answer. `ready`: the matching occurrences, grouped by `from` in code point order (UTF-8
  * byte order, an index's sort order) and in written order within one document; `more` when over
- * `limit` rows match, and then `edges` is exactly the first `limit` of them in that order. `pending`: the source does not
- * yet cover the bundle; `uninstalled`: the bundle has no link index. Never a partial answer.
+ * `limit` rows match, and then `edges` is exactly the first `limit` of them in that order, and
+ * `next` the position of the last of them (absent when `limit` is 0). `pending`: the source does
+ * not yet cover the bundle; `uninstalled`: the bundle has no link index. Never a partial answer.
  */
 export type EdgeReadV1 =
-  | { readonly status: "ready"; readonly edges: readonly Link[]; readonly more: boolean }
+  | {
+      readonly status: "ready";
+      readonly edges: readonly Link[];
+      readonly more: boolean;
+      /** With `more`: pass it as `after` to read the rows that follow. */
+      readonly next?: EdgePositionV1;
+    }
   | { readonly status: "pending" | "uninstalled" };
 
 /** A graph node: a document whose links count (in OKF 0.3, only a document with a `type`). */
@@ -78,8 +97,13 @@ export interface EdgeSource {
    * too; in OKF 0.3 only links between nodes, path fields included. `okf://` links across bundles
    * are not rows (an `okf:` href without `//` resolves as a local path, and is). Self links and
    * repeated links are rows, each occurrence its own.
+   *
+   * With `after`, only the rows past that position: written in a document whose id sorts after
+   * `after.from` in code points, or in `after.from` itself at a greater ordinal. `after` is a
+   * `next` this source answered, or any position: one whose `from` holds no row skips to the next
+   * document. A malformed `after` or `limit` throws a `TypeError`.
    */
-  edges(selection: EdgeSelectionV1, limit?: number): Promise<EdgeReadV1>;
+  edges(selection: EdgeSelectionV1, limit?: number, after?: EdgePositionV1): Promise<EdgeReadV1>;
   /** The nodes among `ids`; an id that is no node is absent from the map. */
   heads(ids: readonly string[]): Promise<EdgeHeadsReadV1>;
   /**

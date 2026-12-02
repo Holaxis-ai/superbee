@@ -230,7 +230,7 @@ export class LocalSearch {
       throw new Error("The local index kept changing while links were read. Read again.");
     };
     return {
-      edges: (selection, limit) => ready((source) => source.edges(selection, limit)),
+      edges: (selection, limit, after) => ready((source) => source.edges(selection, limit, after)),
       heads: (ids) => ready((source) => source.heads(ids)),
       walk: (start, hops, limit) => ready((source) => source.walk(start, hops, limit)),
     };

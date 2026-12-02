@@ -69,7 +69,7 @@ export function localEdgeSource(store: StorageBackend): EdgeSource {
   let built: Promise<EdgeSource> | undefined;
   const source = () => (built ??= edgeSourceFromBackend(store, { onSkip: () => {} }));
   return {
-    edges: async (selection, limit) => (await source()).edges(selection, limit),
+    edges: async (selection, limit, after) => (await source()).edges(selection, limit, after),
     heads: async (ids) => (await source()).heads(ids),
     walk: async (start, hops, limit) => (await source()).walk(start, hops, limit),
   };

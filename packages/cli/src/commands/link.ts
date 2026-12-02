@@ -74,11 +74,9 @@ import { resolveActor } from "../actor.js";
 import { conceptIdFromCliArgument, resolveConceptIdCliArgument } from "../concept-id.js";
 import { mutationCliError, readStored } from "../mutate.js";
 import { backendFor } from "@superbee/core/bundle-ops";
-import type { EdgeSource } from "@superbee/core/edges";
+import { sortEdges, type EdgeSource } from "@superbee/core/edges";
 import { LocalSearch, type LocalSearchDeps } from "../local-search.js";
 import {
-  EDGES_MAX_ROWS,
-  OperationRefusal,
   documentsEdges,
   documentsRead,
   linksAdd,
@@ -159,7 +157,8 @@ Reports the concept's outbound links and its "cited by" backlinks (derived from 
 stored), each row carrying the link's 'text' — the only relationship-type signal OKF's untyped edges
 carry. Both come from the same edge read, so both follow the bundle edition's one rule: on OKF 0.3
 only links between typed documents are edges; earlier editions include links to untyped and
-not-yet-written documents. More than 1000 links in either direction is refused; narrow with --text.
+not-yet-written documents. Every link is read, a page at a time; rows are sorted by target (outbound)
+or source (backlinks), then text.
 
 Cross-bundle (okf://) links are listed separately in 'qualified_outbound' {text, bundle, href}
 with 'qualified_outbound_count', both omitted when there are none; 'outbound_count' counts local
@@ -195,7 +194,8 @@ accept a single concept id, a trailing-slash prefix ('tasks/' matches every id s
 literal string — one rule, no glob), or are repeatable for a union (OR) within that one flag;
 giving BOTH --from and --to ANDs them (at most 32 values each). Dangling edges (a link to a doc that
 doesn't exist yet) are included before OKF 0.3; on 0.3 only links between typed documents are
-edges. More than 1000 matching links is refused, nothing listed: narrow with --from, --to or --text.
+edges. Every matching link is read, a page at a time, and counted; rows are sorted by source,
+target, then text.
 
 Options:
   --from <id|prefix/>  Restrict to edges whose source matches this id or prefix (repeatable —
@@ -204,7 +204,7 @@ Options:
                        union/OR across repeats)
   --text <t>           Exact-match filter over the whole filtered edge set (same semantics as
                        'link show --text', scoped to --from/--to instead of one concept)
-  --limit <n>          Cap the returned edge rows (default: 100; 0 = all, up to 1000); count
+  --limit <n>          Cap the returned edge rows (default: 100; 0 = all); count
                        always reports the true (post-filter) total
 ${LINK_COMMON_OPTIONS}
 
@@ -903,10 +903,7 @@ async function linkShow(
   if (!impossibleExactId) {
     const source = commandEdges(bundle, local, skipped);
     try {
-      // Too many in one direction: that direction's links with one other document.
-      // Too many in one direction: narrow by one other document; the document itself always reads.
-      const tooMany = { narrow: "narrow them to one other document with link list --from <id> --to <id>", help: `${cliInvocation()} doc read ${commandToken(id)}` };
-      const read = (selection: EdgeRead) => edgesThroughOperation(source.edges, selection, tooMany);
+      const read = (selection: EdgeRead) => edgesThroughOperation(source.edges, selection);
       const exact = textFilter === undefined ? {} : { text: textFilter };
       outbound = await read({ from: id, ...exact });
       inbound = await read({ to: id, ...exact });
@@ -1066,14 +1063,13 @@ async function linkList(argv: string[], stdout: (s: string) => void, local: Loca
   if (fromSelectors.length > 0) scope.from = fromSelectors;
   if (toSelectors.length > 0) scope.to = toSelectors;
   const skipped: SkippedDoc[] = [];
-  const help_ = { narrow: "narrow them to one document with --from <id> or --to <id>", help: `${cliInvocation()} link list --help` };
   const source = commandEdges(bundle, local, skipped);
   let edges: Edge[];
   let scoped: Edge[] = [];
   try {
     const selected: EdgeRead = { ...scope, ...(textFilter === undefined ? {} : { text: textFilter }) };
-    edges = await edgesThroughOperation(source.edges, selected, help_);
-    if (textFilter !== undefined && edges.length === 0) scoped = await edgesThroughOperation(source.edges, scope, help_).catch(() => []);
+    edges = await edgesThroughOperation(source.edges, selected);
+    if (textFilter !== undefined && edges.length === 0) scoped = await edgesThroughOperation(source.edges, scope).catch(() => []);
   } finally {
     source.close();
   }
@@ -1125,27 +1121,23 @@ function commandEdges(bundle: Bundle, deps: LocalSearchDeps, skipped: SkippedDoc
 }
 
 /**
- * The edges `selection` matches, from `documents.edges.v1` over `edges`. More rows than the
- * operation answers is its refusal, said with how to narrow and a command that answers (`tooMany`);
- * any other refusal is the operation's.
+ * Every edge `selection` matches, from `documents.edges.v1` over `edges`, read a page at a time
+ * (each page's `next` as the following one's `after`), sorted by from, to and text. A refusal is
+ * the operation's.
  */
-async function edgesThroughOperation(
-  edges: EdgeSource,
-  selection: EdgeRead,
-  tooMany: { readonly narrow: string; readonly help: string },
-): Promise<Edge[]> {
+async function edgesThroughOperation(edges: EdgeSource, selection: EdgeRead): Promise<Edge[]> {
+  const rows: Edge[] = [];
   try {
-    return [...(await runParsed(documentsEdges, { edges }, selection, cliOperationContext())).edges];
+    let after: string | undefined;
+    do {
+      const page = await runParsed(documentsEdges, { edges }, { ...selection, ...(after === undefined ? {} : { after }) }, cliOperationContext());
+      rows.push(...page.edges);
+      after = page.next;
+    } while (after !== undefined);
   } catch (error) {
-    if (error instanceof OperationRefusal && error.code === "result_too_large") {
-      throw new CliError(
-        "USAGE",
-        `more than ${EDGES_MAX_ROWS} links match, so none were listed; ${tooMany.narrow}`,
-        { help: tooMany.help, details: { reason: "TOO_MANY_LINKS", limit: EDGES_MAX_ROWS } },
-      );
-    }
     throw classifyBundleError(operationFailure(error));
   }
+  return sortEdges(rows);
 }
 
 /** The source document through `documents.read.v1`, or `undefined` when there is none yet. */

@@ -11,7 +11,7 @@
  */
 import assert from "node:assert/strict";
 import nodeTest from "node:test";
-import type { EdgeHeadV1, EdgeSelectionV1, EdgeSource } from "../edges/source.js";
+import type { EdgeHeadV1, EdgePositionV1, EdgeSelectionV1, EdgeSource } from "../edges/source.js";
 import { compareCodePoints } from "../code-point-order.js";
 import { relationshipPage, type RelationshipPosition } from "../relationships.js";
 import { edgeCorpus, type EdgeEdition } from "./corpus.js";
@@ -406,11 +406,35 @@ async function stepsOf(source: EdgeSource, start: readonly string[], hops: numbe
   };
 }
 
-async function rowsOf(source: EdgeSource, selection: EdgeSelectionV1, limit?: number) {
-  const read = await source.edges(selection, limit);
+async function rowsOf(source: EdgeSource, selection: EdgeSelectionV1, limit?: number, after?: EdgePositionV1) {
+  const read = await source.edges(selection, limit, after);
   assert.equal(read.status, "ready");
   if (read.status !== "ready") throw new Error("unreachable");
   return { rows: read.edges.map(({ from, to, text, href }): Row => [from, to, text, href]), more: read.more };
+}
+
+/** Every row `selection` matches, read `limit` at a time, each page from the last one's `next`. */
+async function pagedRowsOf(source: EdgeSource, selection: EdgeSelectionV1, limit: number) {
+  const rows: Row[] = [];
+  let after: EdgePositionV1 | undefined;
+  for (let page = 0; ; page++) {
+    const read = await source.edges(selection, limit, after);
+    assert.equal(read.status, "ready");
+    if (read.status !== "ready") throw new Error("unreachable");
+    assert.ok(read.edges.length <= limit, "a page holds at most limit rows");
+    rows.push(...read.edges.map(({ from, to, text, href }): Row => [from, to, text, href]));
+    if (!read.more) {
+      assert.equal(read.next, undefined, "no next without more");
+      return rows;
+    }
+    assert.equal(read.edges.length, limit, "a page with more is full");
+    const last = read.edges.at(-1)!;
+    assert.ok(read.next !== undefined, "more answers next");
+    assert.equal(read.next.from, last.from, "next names the last row's document");
+    assert.ok(Number.isSafeInteger(read.next.ordinal) && read.next.ordinal >= 0, "next's ordinal is a non-negative integer");
+    after = read.next;
+    assert.ok(page < 1000, "paging ends");
+  }
 }
 
 /** Registers every row of the contract for one source, in each edition. */
@@ -459,6 +483,40 @@ export function registerEdgeSourceContract(options: EdgeSourceContractOptions): 
               `${JSON.stringify(selection)}, limit ${limit}`,
             );
         }
+      }));
+
+    test(`${options.name}, OKF ${edition}: paging with next as after reads every row once, in order`, () =>
+      withSource(async (source) => {
+        for (const limit of [1, 2, 3, 10])
+          assert.deepEqual(await pagedRowsOf(source, {}, limit), all, `limit ${limit}`);
+        for (const selection of SELECTIONS) {
+          const selected = all.filter((row) => selects(selection, row));
+          for (const limit of [1, 2, 5])
+            assert.deepEqual(await pagedRowsOf(source, selection, limit), selected, `${JSON.stringify(selection)}, limit ${limit}`);
+        }
+        // A whole read answers no next; a page of zero rows names no position.
+        const whole = await source.edges({}, all.length);
+        assert.ok(whole.status === "ready" && !whole.more && whole.next === undefined);
+        const empty = await source.edges({}, 0);
+        assert.ok(empty.status === "ready" && empty.more && empty.next === undefined);
+      }));
+
+    test(`${options.name}, OKF ${edition}: after a position whose document holds no row, the next document's rows follow`, () =>
+      withSource(async (source) => {
+        const later = (from: string) => all.filter((row) => compareCodePoints(row[0], from) > 0);
+        // Between documents, before every one, and past every one.
+        for (const from of ["o", "notes/long0", "", "tasks/b0", "zzz"])
+          assert.deepEqual(await rowsOf(source, {}, undefined, { from, ordinal: 0 }), { rows: later(from), more: false }, from);
+        // A position past a document's last row: the documents after it in code points, so
+        // U+1D49C (a surrogate pair, below U+FF5E in UTF-16) follows U+FF5E.
+        const past = { from: "people/\u{FF5E}", ordinal: Number.MAX_SAFE_INTEGER };
+        assert.deepEqual(await rowsOf(source, {}, undefined, past), { rows: later(past.from), more: false });
+        assert.deepEqual(
+          await rowsOf(source, { from: facet("people/") }, undefined, past),
+          { rows: later(past.from).filter((row) => row[0].startsWith("people/")), more: false },
+        );
+        for (const after of [{ from: "tasks/a", ordinal: -1 }, { from: "tasks/a", ordinal: 1.5 }, { from: 1, ordinal: 0 }, null])
+          await assert.rejects(source.edges({}, 1, after as unknown as EdgePositionV1), TypeError, JSON.stringify(after));
       }));
 
     test(`${options.name}, OKF ${edition}: heads name the nodes with their trimmed titles and types, nothing else`, () =>

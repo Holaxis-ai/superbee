@@ -9,6 +9,7 @@ export type {
   EdgeFacetV1,
   EdgeHeadV1,
   EdgeHeadsReadV1,
+  EdgePositionV1,
   EdgeReadV1,
   EdgeSelectionV1,
   EdgeSource,
@@ -16,5 +17,6 @@ export type {
   EdgeWalkReadV1,
 } from "./source.js";
 export { memoryEdgeSource } from "./memory-source.js";
-export { edgeSelection, findEdges } from "./find.js";
+export { edgeSelection, findEdges, sortEdges } from "./find.js";
+export { assertEdgeReadBounds } from "./read-bounds.js";
 export { reachedFrom } from "./walk.js";
