@@ -464,8 +464,13 @@ export async function list(argv: string[], deps: Partial<ListCliDeps> = {}): Pro
     if (uniformType) {
       const registry = await getRegistry();
       const kind = registry.kinds.get(first);
-      if (kind) {
-        const authoringKind = projectKindForAuthoring(await getOkfVersion(), kind);
+      // The columns depend on the edition; a malformed root leaves the hint out, never fails the list.
+      const edition = kind ? await getOkfVersion().then((version) => ({ version }), (err: unknown) => {
+        if (err instanceof MalformedDocumentError) return undefined;
+        throw err;
+      }) : undefined;
+      if (kind && edition) {
+        const authoringKind = projectKindForAuthoring(edition.version, kind);
         const cols = [...new Set([...authoringKind.fields.required, ...authoringKind.fields.optional])].filter(
           (f) => f !== "id" && f !== "title" && f !== "description",
         );

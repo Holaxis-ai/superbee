@@ -628,6 +628,19 @@ test("list selects through documents.query, as Core and Views do: trimmed member
   }
 });
 
+test("list on a malformed root index.md leaves out the all-one-Kind hint instead of failing", async () => {
+  // Main failed the whole command here whenever a result was all one Kind: the hint reads the edition.
+  const { dir, cleanup } = await makeTerminalBundle();
+  try {
+    await writeFile(path.join(dir, "index.md"), "---\nokf_version: [unclosed\n---\n# Board\n");
+    const result = await runJson(["--prefix", "tasks/", "--dir", dir]);
+    assert.equal(result.count, 3);
+    assert.equal((result.help as string[]).some((line) => line.startsWith("all 3 rows are")), false);
+  } finally {
+    await cleanup();
+  }
+});
+
 test("list --type Task --open: composes with --type — kind columns still apply, terminal Tasks excluded", async () => {
   const { dir, cleanup } = await makeTerminalBundle();
   try {
