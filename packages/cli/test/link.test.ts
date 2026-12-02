@@ -1489,3 +1489,45 @@ test("every previously-documented fact from the old single combined block is rea
     assert.match(combined, re, `expected this pre-slice fact to still be reachable somewhere: ${re}`);
   }
 });
+
+// ── link connected: documents.connected.v1 over the local ports ─────────────────────────────
+
+test("link connected: a search's matches and what links connect to them, or the same from --id; bad input is USAGE, a missing id NOT_FOUND", async () => {
+  const { dir, cleanup } = await makeEdgeFixtureBundle();
+  try {
+    const connected = async (args: string[]) => {
+      let out = "";
+      await link(["connected", ...args, "--dir", dir, "--json"], { stdout: (s) => (out += s) });
+      return JSON.parse(out) as Record<string, unknown>;
+    };
+    const fromSearch = await connected(["X", "--hops", "2"]);
+    assert.deepEqual(fromSearch.matches, [{ id: "roadmap-items/x", title: "X", type: "Roadmap Item" }]);
+    assert.deepEqual(fromSearch.connected, [
+      { id: "tasks/a", title: "A", type: "Task", hops: 1, path: [{ from: "roadmap-items/x", to: "tasks/a", text: "contains", direction: "outgoing" }] },
+      {
+        id: "tasks/b",
+        title: "B",
+        type: "Task",
+        hops: 2,
+        path: [
+          { from: "roadmap-items/x", to: "tasks/a", text: "contains", direction: "outgoing" },
+          { from: "tasks/a", to: "tasks/b", text: "first", direction: "outgoing" },
+        ],
+      },
+    ]);
+    assert.equal(fromSearch.more, false);
+    const fromId = await connected(["--id", "tasks/b.md"]);
+    assert.deepEqual(fromId.matches, [{ id: "tasks/b", title: "B", type: "Task" }]);
+    assert.deepEqual(fromId.connected, [
+      { id: "tasks/a", title: "A", type: "Task", hops: 1, path: [{ from: "tasks/a", to: "tasks/b", text: "first", direction: "incoming" }] },
+    ]);
+    for (const args of [[], ["X", "--id", "tasks/a"], ["X", "--hops", "4"], ["X", "--hops", "two"]])
+      await assert.rejects(connected(args), (error: unknown) => error instanceof CliError && error.code === "USAGE", JSON.stringify(args));
+    await assert.rejects(connected(["--id", "ghost"]), (error: unknown) => error instanceof CliError && error.code === "NOT_FOUND");
+    let help = "";
+    await link(["connected", "--help"], { stdout: (s) => (help += s) });
+    assert.match(help, /superbee link connected <query> \[--hops <1\.\.3>\]/);
+  } finally {
+    await cleanup();
+  }
+});

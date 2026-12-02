@@ -5,6 +5,8 @@ import {
   SearchInputError,
   SearchLimitError,
   searchDocuments,
+  type SearchRequestV1,
+  type SearchResultV1,
   type SearchSource,
   type SearchStopV1,
 } from "@superbee/core/search";
@@ -15,7 +17,7 @@ import {
   SEARCH_TOO_LARGE,
   documentsSearchContract,
 } from "./documents-search-contract.js";
-import { OperationRefusal, defineOperation } from "./operation.js";
+import { OperationRefusal, defineOperation, type OperationContext } from "./operation.js";
 import { checkActive } from "./run.js";
 
 export interface SearchPorts {
@@ -49,36 +51,45 @@ function boundedSkips(source: SearchSource): SearchSource {
   };
 }
 
-export const documentsSearch = defineOperation(
-  documentsSearchContract,
-  async ({ search, searchScope }: SearchPorts, input, context) => {
-    const stop: SearchStopV1 = { signal: context.signal, check: () => checkActive(context) };
-    try {
-      const result = await searchDocuments(
-        boundedSkips(search),
-        {
-          query: input.query,
-          match: input.match,
-          ...(input.type === undefined ? {} : { type: input.type }),
-          ...(input.tag === undefined ? {} : { tag: input.tag }),
-          ...(input.prefix === undefined ? {} : { prefix: input.prefix }),
-          limit: input.limit,
-          ...(input.excludeConventions === true ? { excludeConventions: true } : {}),
-          ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
-          ...(input.facets === undefined ? {} : { facets: [...input.facets] }),
-        },
-        searchScope === undefined ? {} : { scope: searchScope },
-        stop,
-        { maxResultBytes: RESULT_BYTES },
-      );
-      // Core's result is the answer as it is, `skipped` included when the source left any out.
-      return result as unknown as z.output<typeof documentsSearchContract.data>;
-    } catch (error) {
-      // `cause` keeps Core's error for a door in the same process; it never reaches the answer.
-      if (error instanceof SearchLimitError)
-        throw new OperationRefusal("result_too_large", SEARCH_TOO_LARGE, undefined, { cause: error });
-      if (error instanceof SearchInputError) throw new OperationRefusal("invalid_input", undefined, undefined, { cause: error });
-      throw error;
-    }
-  },
-);
+/** Core's search over the door's source, its unreadable documents bounded, with Core's refusals
+ * said as an operation's. `cause` keeps Core's error for a door in the same process; it never
+ * reaches the answer. */
+export async function runSearch(
+  { search, searchScope }: SearchPorts,
+  request: SearchRequestV1,
+  context: OperationContext,
+  maxResultBytes: number,
+): Promise<SearchResultV1> {
+  const stop: SearchStopV1 = { signal: context.signal, check: () => checkActive(context) };
+  try {
+    return await searchDocuments(boundedSkips(search), request, searchScope === undefined ? {} : { scope: searchScope }, stop, {
+      maxResultBytes,
+    });
+  } catch (error) {
+    if (error instanceof SearchLimitError)
+      throw new OperationRefusal("result_too_large", SEARCH_TOO_LARGE, undefined, { cause: error });
+    if (error instanceof SearchInputError) throw new OperationRefusal("invalid_input", undefined, undefined, { cause: error });
+    throw error;
+  }
+}
+
+export const documentsSearch = defineOperation(documentsSearchContract, async (ports: SearchPorts, input, context) => {
+  const result = await runSearch(
+    ports,
+    {
+      query: input.query,
+      match: input.match,
+      ...(input.type === undefined ? {} : { type: input.type }),
+      ...(input.tag === undefined ? {} : { tag: input.tag }),
+      ...(input.prefix === undefined ? {} : { prefix: input.prefix }),
+      limit: input.limit,
+      ...(input.excludeConventions === true ? { excludeConventions: true } : {}),
+      ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+      ...(input.facets === undefined ? {} : { facets: [...input.facets] }),
+    },
+    context,
+    RESULT_BYTES,
+  );
+  // Core's result is the answer as it is, `skipped` included when the source left any out.
+  return result as unknown as z.output<typeof documentsSearchContract.data>;
+});

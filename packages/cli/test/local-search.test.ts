@@ -168,7 +168,11 @@ test("a refresh by another process between a link read's calls is read again, ne
             }
             return answer;
           };
-          return { edges: (selection, limit) => after(source.edges(selection, limit)), heads: (ids) => after(source.heads(ids)) };
+          return {
+            edges: (selection, limit) => after(source.edges(selection, limit)),
+            heads: (ids) => after(source.heads(ids)),
+            walk: (start, hops, limit) => after(source.walk(start, hops, limit)),
+          };
         },
       };
     };

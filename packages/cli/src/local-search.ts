@@ -232,6 +232,7 @@ export class LocalSearch {
     return {
       edges: (selection, limit) => ready((source) => source.edges(selection, limit)),
       heads: (ids) => ready((source) => source.heads(ids)),
+      walk: (start, hops, limit) => ready((source) => source.walk(start, hops, limit)),
     };
   }
 

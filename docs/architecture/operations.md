@@ -43,6 +43,7 @@ All are reads except the four document writes (`documents.create.v1`, `documents
 | `bundles.model.v1` | The declared Kinds and relationships as Core projects them, the versions they came from, and a version over the model | `store` |
 | `documents.search.v1` | Core's ranked hits with excerpts, facets and a cursor; search names unreadable documents in `skipped` (the first 20 in id order, reasons cut to 300 characters; `corpus.skipped` counts them all) | `search` (Core's `SearchSource`); optional `searchScope`, what a cursor binds to besides the corpus |
 | `documents.edges.v1` | Link rows matching `from`, `to` and `text` selectors, at most 1000 | `edges`: an `EdgeSource` (`@superbee/core/edges`), Core's in-memory one, the local index, or a door's link index |
+| `documents.connected.v1` | A search's 10 best matches (or one document by id), then every document within 1 to 3 links of them, both directions, each once with the shortest path of links that reached it (ties broken by the edge source's walk order); heads only, at most 100 documents in all, `more` when the walk was cut. Links to missing documents or other bundles are not followed; an edge source not ready refuses as `documents.edges.v1` does | `search` (as `documents.search.v1`) and `edges`, whose `walk` follows the links (Core's in-memory one, the local index, or a door's link index) |
 | `bundles.folder.v1` | One page of a folder's direct children | `listFolder` (`FolderLister`): a folder listing |
 | `documents.history.v1` | One page of a document's versions, newest first | `history` (`HistoryReader`): a paged history |
 | `bundles.graph.v1` | Every document head, the declared model (as `bundles.model.v1`) and every link, in one read: at most 1000 documents, 10000 links, 8 MiB of documents and 2 MiB of answer, else `result_too_large`; `readIdentity` is a version over the answer | `store`, and `listDocumentIds` (every id) or `readIndexedGraph` (a door's index); optional `validateSnapshot` (run last), `graphCache` (released answers) and `bundleId` (in the identity) |
@@ -81,7 +82,7 @@ The CLI runs its local reads through these: `doc read` (`documents.read.v1`), `l
 (`documents.query.v1`, every page in id order; the comma sets, logical `progress_status`, `--open`,
 newest-first order and the total count are the command's own, over those pages, with the folder
 listed once per command; a head the operation cannot answer is skipped and named), `search` (`documents.search.v1` over the local search index) and `doc
-history` (`documents.history.v1`, paged). The local MCP app reaches every local operation through
+history` (`documents.history.v1`, paged), and `link connected` runs `documents.connected.v1`. The local MCP app reaches every local operation through
 the CLI's `view-workspace/v1`: a workspace's `runOperation` runs it on the folder (a hosted
 checkout's folder too, with its writes held to what sync can send), and the catalog runs a local
 or Git workspace's operations by id.

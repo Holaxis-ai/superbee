@@ -424,11 +424,12 @@ export const CLI_COMMAND_GROUPS = [
           publicLeaf("linkAdd", "link add", two, 9, DIR_SURFACE),
           publicLeaf("linkShow", "link show", one, undefined, DIR_SURFACE),
           publicLeaf("linkList", "link list", zero, undefined, DIR_SURFACE),
+          publicLeaf("linkConnected", "link connected", zeroOrOne, undefined, DIR_SURFACE),
         ],
         usage:
-          "link (add <from> <to> [--text <t>] [--bundle <alias>] [--actor <n>] | show <id> [--limit <n>] [--text <t>] [--with <alias>=<value>]... [--with-deps] | list [--from <id|prefix/>] [--to <id|prefix/>] [--text <t>] [--limit <n>]) [--dir <path>]",
+          "link (add <from> <to> [--text <t>] [--bundle <alias>] [--actor <n>] | show <id> [--limit <n>] [--text <t>] [--with <alias>=<value>]... [--with-deps] | list [--from <id|prefix/>] [--to <id|prefix/>] [--text <t>] [--limit <n>] | connected (<query> | --id <id>) [--hops <1..3>]) [--dir <path>]",
         summary:
-          "Add a cross-link, show a concept's links + backlinks, or query the whole bundle's derived edge list filtered by from/to (id or prefix/, repeatable/union) and exact-match text",
+          "Add a cross-link, show a concept's links + backlinks, query the whole bundle's derived edge list filtered by from/to (id or prefix/, repeatable/union) and exact-match text, or search then follow links up to 3 hops from the matches",
       },
     ],
   },

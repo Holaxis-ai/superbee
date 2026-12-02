@@ -11,7 +11,8 @@
  */
 import assert from "node:assert/strict";
 import nodeTest from "node:test";
-import type { EdgeSelectionV1, EdgeSource } from "../edges/source.js";
+import type { EdgeHeadV1, EdgeSelectionV1, EdgeSource } from "../edges/source.js";
+import { compareCodePoints } from "../code-point-order.js";
 import { relationshipPage, type RelationshipPosition } from "../relationships.js";
 import { edgeCorpus, type EdgeEdition } from "./corpus.js";
 
@@ -335,6 +336,76 @@ const PAGES: Readonly<Record<EdgeEdition, Readonly<Record<string, readonly PageR
   },
 };
 
+type StepRow = readonly [id: string, hop: number, direction: "outgoing" | "incoming", link: Row];
+
+/**
+ * The walk read straight from its definition over an edition's rows: every candidate of a hop
+ * sorted by (rank of the node it comes from, outgoing first, the reached id, written position),
+ * the first of each id kept. A row's written position is its place among its source's rows.
+ */
+function expectedWalk(edition: EdgeEdition, start: readonly string[], hops: number, limit: number) {
+  const rows = ROWS[edition];
+  const heads = HEADS[edition];
+  const position = rows.map((row, index) => index - rows.findIndex(([from]) => from === row[0]));
+  const reached = new Set<string>();
+  let frontier: string[] = [];
+  for (const id of start) if (id in heads && !reached.has(id)) (reached.add(id), frontier.push(id));
+  const steps: StepRow[] = [];
+  for (let hop = 1; hop <= hops && frontier.length > 0; hop++) {
+    const candidates: [number, number, string, number, Row][] = [];
+    for (const [index, row] of rows.entries()) {
+      const [from, to] = row;
+      if (frontier.includes(from) && to in heads && !reached.has(to)) candidates.push([frontier.indexOf(from), 0, to, position[index]!, row]);
+      if (frontier.includes(to) && from in heads && !reached.has(from)) candidates.push([frontier.indexOf(to), 1, from, position[index]!, row]);
+    }
+    candidates.sort((a, b) => a[0] - b[0] || a[1] - b[1] || compareCodePoints(a[2], b[2]) || a[3] - b[3]);
+    frontier = [];
+    for (const [, direction, id, , row] of candidates) {
+      if (reached.has(id)) continue;
+      reached.add(id);
+      frontier.push(id);
+      steps.push([id, hop, direction === 0 ? "outgoing" : "incoming", row]);
+    }
+  }
+  return { steps: steps.slice(0, limit), more: steps.length > limit };
+}
+
+/** Walks checked against {@link expectedWalk}: starts, hops and limits. */
+const WALKS: readonly (readonly [start: readonly string[], hops: number, limit: number])[] = [
+  [["tasks/a"], 0, 100],
+  [["tasks/a"], 1, 100],
+  [["tasks/a"], 2, 100],
+  [["tasks/a"], 3, 100],
+  [["tasks/a"], 3, 0],
+  [["tasks/a"], 3, 1],
+  [["tasks/a"], 3, 5],
+  [["tasks/a"], 3, 6],
+  [["tasks/a"], 1, 5],
+  [["ghost", "tasks/b", "tasks/a", "tasks/b"], 2, 100],
+  [["notes/long"], 3, 100],
+  [["my_notes/a", "people/\u{FF5E}"], 3, 100],
+  [["people/\u{1D49C}"], 2, 100],
+  [["metrics/m", "roadmap-items/x"], 1, 100],
+  [["MY_NOTES/a", "ghost", "tasks/okf:b"], 3, 100],
+  [[], 3, 100],
+];
+
+async function stepsOf(source: EdgeSource, start: readonly string[], hops: number, limit: number) {
+  const read = await source.walk(start, hops, limit);
+  assert.equal(read.status, "ready");
+  if (read.status !== "ready") throw new Error("unreachable");
+  const heads = await source.heads(read.steps.map(({ id }) => id));
+  assert.equal(heads.status, "ready");
+  for (const step of read.steps) {
+    const head: EdgeHeadV1 | undefined = heads.status === "ready" ? heads.heads.get(step.id) : undefined;
+    assert.deepEqual([step.title, step.type], [head?.title, head?.type], `${step.id}'s head`);
+  }
+  return {
+    steps: read.steps.map(({ id, hop, direction, link: { from, to, text, href } }): StepRow => [id, hop, direction, [from, to, text, href]]),
+    more: read.more,
+  };
+}
+
 async function rowsOf(source: EdgeSource, selection: EdgeSelectionV1, limit?: number) {
   const read = await source.edges(selection, limit);
   assert.equal(read.status, "ready");
@@ -429,5 +500,43 @@ export function registerEdgeSourceContract(options: EdgeSourceContractOptions): 
           assert.deepEqual(paged, expected, `${documentId}, paged`);
         }
       }));
+
+    test(`${options.name}, OKF ${edition}: a walk reaches each node once, by its least link, hop by hop, in order`, () =>
+      withSource(async (source) => {
+        for (const [start, hops, limit] of WALKS)
+          assert.deepEqual(
+            await stepsOf(source, start, hops, limit),
+            expectedWalk(edition, start, hops, limit),
+            JSON.stringify({ start, hops, limit }),
+          );
+        for (const [hops, limit] of [[-1, 1], [1, -1], [1.5, 1], [1, Number.NaN], [1, Infinity]] as const)
+          await assert.rejects(source.walk(["tasks/a"], hops, limit), TypeError, `${hops}, ${limit}`);
+      }));
   }
+  // One walk written out, so the definition above is checked against a reading by hand.
+  test(`${options.name}, OKF 0.3: two hops from tasks/a, as written out`, async () => {
+    const fixture = await options.create(edgeCorpus("0.3"), "0.3");
+    try {
+      const read = await fixture.source.walk(["tasks/a"], 2, 100);
+      assert.deepEqual(read, {
+        status: "ready",
+        more: false,
+        steps: [
+          step("tasks/b", "B", "Task", 1, "outgoing", ["tasks/a", "tasks/b", "b", "b.md"]),
+          step("metrics/m", "M", "Metric", 1, "incoming", ["metrics/m", "tasks/a", "z", "/tasks/a.md"]),
+          step("notes/long", "Long", "Note", 1, "incoming", ["notes/long", "tasks/a", "\u{E9}", "../tasks/a.md"]),
+          step("people/\u{FF5E}", null, "Person", 1, "incoming", ["people/\u{FF5E}", "tasks/a", "t", "../tasks/a.md"]),
+          step("roadmap-items/x", "X", "Roadmap Item", 1, "incoming", ["roadmap-items/x", "tasks/a", "contains", "/tasks/a.md"]),
+          step("myXnotes/b", "Not under score", "Note", 2, "outgoing", ["notes/long", "myXnotes/b", "j", "../myXnotes/b.md"]),
+          step("my_notes/a", "Under score", "Note", 2, "outgoing", ["notes/long", "my_notes/a", "k", "../my_notes/a.md"]),
+        ],
+      });
+    } finally {
+      await fixture.cleanup?.();
+    }
+  });
+}
+
+function step(id: string, title: string | null, type: string, hop: number, direction: "outgoing" | "incoming", [from, to, text, href]: Row) {
+  return { id, title, type, hop, direction, link: { from, to, text, href } };
 }

@@ -83,6 +83,14 @@ export {
 } from "./documents-query-contract.js";
 export { EDGES_MAX_OUTPUT_BYTES, EDGES_MAX_ROWS, documentsEdgesContract } from "./documents-edges-contract.js";
 export {
+  CONNECTED_MATCHES,
+  CONNECTED_MAX_DOCUMENTS,
+  CONNECTED_MAX_HOPS,
+  CONNECTED_MAX_OUTPUT_BYTES,
+  CONNECTED_TEXT_CHARS,
+  documentsConnectedContract,
+} from "./documents-connected-contract.js";
+export {
   KIND_FIELD_TYPES,
   MODEL_MAX_CANDIDATES,
   MODEL_MAX_REGISTRY_WARNINGS,

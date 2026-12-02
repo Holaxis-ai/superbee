@@ -71,6 +71,7 @@ test("the local operations are the packaged reads, the document, Kind and link w
       "bundles.graph.v1",
       "bundles.inspect.v1",
       "bundles.model.v1",
+      "documents.connected.v1",
       "documents.create.v1",
       "documents.delete.v1",
       "documents.edges.v1",

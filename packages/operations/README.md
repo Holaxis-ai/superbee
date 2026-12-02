@@ -19,6 +19,7 @@ View bridge, a hosted service) calls the same code, so callers get the same answ
 | `bundles.model.v1` (`bundlesModel`) | The bundle's declared Kinds and relationships | `store` |
 | `documents.search.v1` (`documentsSearch`) | Ranked hits with excerpts | `search` (Core's `SearchSource`), optional `searchScope` |
 | `documents.edges.v1` (`documentsEdges`) | Link rows matching selectors | `edges`, an edge source (`@superbee/core/edges`): Core's in-memory one, the local index, or a door's own link index behind the same interface |
+| `documents.connected.v1` (`documentsConnected`) | A search's best matches, or one document, and the documents within 1 to 3 links of them, each with the path that reached it; at most 100 | `search` and `edges` (its `walk`) |
 | `bundles.folder.v1` (`bundlesFolder`) | One page of a folder's children | `listFolder`, a folder listing |
 | `documents.history.v1` (`documentsHistory`) | One page of a document's versions | `history`, a paged history |
 | `bundles.graph.v1` (`bundlesGraph`) | Every document head, the declared model and every link, in one bounded read | `store`, and `listDocumentIds` or `readIndexedGraph`; optional `validateSnapshot`, `graphCache`, `bundleId` |
