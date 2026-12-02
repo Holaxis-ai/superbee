@@ -19,11 +19,13 @@ export const CONNECTED_TEXT_CHARS = 256;
 export const CONNECTED_MAX_OUTPUT_BYTES = 1024 * 1024;
 
 const text = z.string().max(CONNECTED_TEXT_CHARS);
-const head = { id: documentIdSchema, title: text.optional(), type: text.optional() };
+// Ids in the answer come from the store, as in `documents.edges.v1`: one that fails the input's id
+// check must not turn the whole answer into `internal_error`.
+const head = { id: z.string(), title: text.optional(), type: text.optional() };
 /** One link on a path: `outgoing` was written in the document before it on the path, `incoming`
  * in the document after it (a backlink). */
 const link = z
-  .object({ from: documentIdSchema, to: documentIdSchema, text, direction: z.enum(["outgoing", "incoming"]) })
+  .object({ from: z.string(), to: z.string(), text, direction: z.enum(["outgoing", "incoming"]) })
   .strict();
 
 export const documentsConnectedContract = defineContract({

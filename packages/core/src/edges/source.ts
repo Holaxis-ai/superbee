@@ -93,7 +93,8 @@ export interface EdgeSource {
    * is reached by its least candidate link, by: the rank of the node it is reached from; `outgoing`
    * before `incoming`; then the link's written position in its own document. Hop `h` is ordered by
    * that rank, that direction, then the node id in code points, and ranked in that order for hop
-   * `h + 1`. Steps run hop by hop.
+   * `h + 1`. Steps run hop by hop. A source that cannot hold one state across hops may answer
+   * different hops from different states.
    */
   walk(start: readonly string[], hops: number, limit: number): Promise<EdgeWalkReadV1>;
 }
