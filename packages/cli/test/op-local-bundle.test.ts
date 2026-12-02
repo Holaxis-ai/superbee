@@ -276,6 +276,14 @@ test("op run updates, replaces and deletes a document on a local bundle at the v
   };
 
   const read = await store().read("tasks/b");
+  // A whole new body is saved only over the version the caller read.
+  const unversioned = await answer("documents.update.v1", { documentId: "tasks/b", body: "Mine.\n" });
+  assert.equal(unversioned.printed.error?.code, "invalid_input", unversioned.out);
+  assert.equal(unversioned.printed.error?.writeState, "not_applied");
+  assert.deepEqual(unversioned.printed.error?.inputIssues, [
+    { path: "expectedVersion", message: "A whole new body needs expectedVersion, the version you read." },
+  ]);
+  assert.equal((await store().read("tasks/b")).version, read.version);
   const updated = await answer("documents.update.v1", { documentId: "tasks/b", expectedVersion: read.version, setFields: { title: "Order more jars" } });
   assert.equal(updated.error, undefined, updated.out);
   const afterUpdate = await store().read("tasks/b");

@@ -9,10 +9,11 @@
  * the read answers `version_conflict`. A caller may omit `expectedVersion`: then each attempt reads
  * the stored document and saves with a compare-and-swap on the version it read, never over a
  * concurrent change (Core's mutation, as `links.add.v1` saves), and after Core's attempt bound
- * answers `version_conflict`. A field action `edit` or `replace-all` still needs a version. The
- * type is never removed; a new type is checked against the new Kind. A body that is a truncated
- * preview of the stored one is refused, as is one that drops a link unless the door says the person
- * approved it (`LinkRemovalPorts`). A link's text may change.
+ * answers `version_conflict`. A field action `edit` or `replace-all`, and a whole new `body`, still
+ * need a version: each replaces what the caller saw. The type is never removed; a new type is
+ * checked against the new Kind. A body that is a truncated preview of the stored one is refused,
+ * as is one that drops a link unless the door says the person approved it (`LinkRemovalPorts`). A
+ * link's text may change.
  *
  * Every refusal says what was saved (`document-writes.ts`).
  */
@@ -192,9 +193,11 @@ export const documentsUpdate = defineOperation<
   const { documentId: id, expectedVersion, fieldAction, setFields, removeFields } = input;
   checkData(input);
   checkChanges(input);
-  // Core changes a list entry or the whole list only as the caller saw it.
+  // Core changes a list entry, the whole list or the whole body only as the caller saw it.
   if (expectedVersion === undefined && (fieldAction?.action === "edit" || fieldAction?.action === "replace-all"))
     throw invalidInput("expectedVersion", `A fieldAction ${fieldAction.action} needs expectedVersion, the version you read.`);
+  if (expectedVersion === undefined && input.body !== undefined)
+    throw invalidInput("expectedVersion", "A whole new body needs expectedVersion, the version you read.");
   refuseReservedId(id);
 
   const { backend, started } = watchedStore(store, context);
