@@ -536,7 +536,7 @@ export async function saveTransientView(
   launches: PageLaunchRegistry,
   authorizations: ViewAuthorizationStore,
   input: SaveTransientViewInput,
-  options: { actor?: string; now?: string } = {},
+  options: { actor?: string; producer?: string; now?: string } = {},
 ): Promise<SaveTransientViewResult> {
   const launchId = input.launchId.trim();
   if (!launchId || launchId.length > 128) {

@@ -1,10 +1,12 @@
 import {
   VersionConflict,
   SUPERBEE_UPDATED_BY_FIELD,
+  assertDoorProducer,
   loadKinds,
   mutateDocument,
   normalizeDocumentBodyForStorage,
   readBlob,
+  readBundleOkfVersion,
   readDocVersioned,
   writeBlob,
   type Bundle,
@@ -139,7 +141,9 @@ export async function persistTransientView(
   source: TransientViewSaveSource,
   input: SaveTransientViewInput,
   revalidateSource: () => Promise<boolean>,
-  options: { actor?: string; now?: string } = {},
+  /** `actor` is who the save is attributed to; `producer`, when given, the registration's content
+   * producer (`generated.by`), such as the agent that saved the View for that person. */
+  options: { actor?: string; producer?: string; now?: string } = {},
 ): Promise<SaveTransientViewResult> {
   const viewId = input.viewId.trim();
   const entry = transientViewEntry(viewId);
@@ -150,6 +154,14 @@ export async function persistTransientView(
   const title = source.title.trim();
   if (!title || title.length > 120) {
     throw new TransientViewSaveError("the transient View title is invalid for a durable registration");
+  }
+  // Before either write: a producer the registration cannot record leaves nothing behind.
+  if (options.producer !== undefined) {
+    try {
+      assertDoorProducer(options.producer, (await readBundleOkfVersion(bundle)) ?? "0.1");
+    } catch (error) {
+      throw new TransientViewSaveError((error as Error).message);
+    }
   }
 
   const mutationNow = options.now ?? new Date().toISOString();
@@ -257,6 +269,7 @@ export async function persistTransientView(
           registry,
           strict: true,
           actor: options.actor,
+          ...(options.producer === undefined ? {} : { producer: options.producer }),
           persistActor: true,
           now: () => mutationNow,
           buildCandidate: () => ({

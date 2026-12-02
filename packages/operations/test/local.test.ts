@@ -7,6 +7,7 @@ import { queryEdges } from "@superbee/core/engine";
 import { FilesystemBackend } from "@superbee/core/filesystem";
 import { MemoryBackend } from "@superbee/core/memory-backend";
 import { searchDocuments, searchSourceFromBackend } from "@superbee/core/search";
+import { trustTier } from "@superbee/core";
 import type { StorageBackend } from "@superbee/core/storage";
 import { type OperationContext } from "../dist/index.js";
 import {
@@ -338,4 +339,93 @@ test("inspect describes a folder from docs/bundle, its store's declared capabili
   assert.deepEqual(data(await run("bundles.inspect.v1", {}, bare)).bundle, { bundleId: "", name: "", purpose: "", domains: [], lifecycle: "", sensitivity: "" });
   const memory = new MemoryBackend();
   assert.deepEqual(data(await run("bundles.inspect.v1", {}, memory)).bundle.name, "");
+});
+
+test("a door's producer: writes are attributed to the person and record the agent as content producer; trust is unchanged", async () => {
+  const PERSON = "human:pat";
+  const AGENT = "acme/agent-1";
+  const writes = ["documents.create.v1", "documents.update.v1", "documents.replace.v1", "links.add.v1", "kinds.change-field.v1"];
+  for (const edition of ["0.2", "0.3"]) {
+    const store = new MemoryBackend();
+    await store.writeReserved("", "index.md", `---\nokf_version: "${edition}"\n---\n`);
+    await store.write("conventions/task", {
+      id: "conventions/task",
+      frontmatter: { type: "Convention", title: "Task", governs: "Task" },
+      body: "Tasks.\n",
+    });
+    const ports = localPorts(store, { actor: PERSON, producer: AGENT });
+    const write = (id: string, input: unknown) => localOperations.find((op) => op.contract.id === id)!.answer(input, ports, context());
+    const stamped = async (id: string) => {
+      const { frontmatter } = (await store.read(id)).doc;
+      assert.equal(frontmatter.superbee_updated_by, PERSON, `${edition} ${id}`);
+      assert.equal((frontmatter.generated as { by?: unknown }).by, AGENT, `${edition} ${id}`);
+      return frontmatter;
+    };
+
+    const created = data(await write(writes[0]!, { documentId: "notes/a", expectAbsent: true, frontmatter: { type: "Note", title: "A" }, body: "A.\n" }));
+    await stamped("notes/a");
+    // An agent-produced document attributed to a person is not reviewed by that person.
+    assert.equal(trustTier((await stamped("notes/a")), edition), "unverified");
+    const updated = data(await write(writes[1]!, { documentId: "notes/a", expectedVersion: created.version, setFields: { title: "A2" } }));
+    await stamped("notes/a");
+    await store.write("notes/b", { id: "notes/b", frontmatter: { type: "Note", title: "B" }, body: "B.\n" });
+    const replaced = await write(writes[2]!, { documentId: "notes/b", expectedVersion: (await store.read("notes/b")).version, frontmatter: { type: "Note", title: "B2" }, body: "B2.\n" });
+    data(replaced);
+    await stamped("notes/b");
+    data(await write(writes[3]!, { documentId: "notes/a", to: "notes/b", expectedVersion: updated.version }));
+    assert.equal(trustTier(await stamped("notes/a"), edition), "unverified");
+    data(await write(writes[4]!, { kind: "Task", field: "due", action: "add" }));
+    await stamped("conventions/task");
+
+    // No producer: the actor is both, as before.
+    const plain = localPorts(store, { actor: PERSON });
+    data(await localOperations.find((op) => op.contract.id === "documents.create.v1")!.answer(
+      { documentId: "notes/c", expectAbsent: true, frontmatter: { type: "Note", title: "C" }, body: "C.\n" }, plain, context()));
+    const c = (await store.read("notes/c")).doc.frontmatter;
+    assert.equal(c.superbee_updated_by, PERSON);
+    assert.equal((c.generated as { by?: unknown }).by, PERSON);
+
+    // A producer the edition cannot record, or one that claims to be a person, is refused before
+    // any write, and nothing is saved.
+    for (const producer of ["Acme Agent", "human:mallory", "Human:mallory", PERSON]) {
+      for (const id of writes) {
+        const input = {
+          "documents.create.v1": { documentId: "notes/d", expectAbsent: true, frontmatter: { type: "Note", title: "D" }, body: "D.\n" },
+          "documents.update.v1": { documentId: "notes/c", setFields: { title: "Mallory" } },
+          "documents.replace.v1": { documentId: "notes/c", expectedVersion: (await store.read("notes/c")).version, frontmatter: { type: "Note", title: "M" }, body: "M.\n" },
+          "links.add.v1": { documentId: "notes/c", to: "notes/a" },
+          "kinds.change-field.v1": { kind: "Task", field: "owner", action: "add" },
+        }[id];
+        const before = JSON.stringify(await Promise.all((await store.list()).map(async (doc) => (await store.read(doc)).version)));
+        const refused = await localOperations.find((op) => op.contract.id === id)!.answer(input, localPorts(store, { actor: PERSON, producer }), context());
+        assert.equal(refused.ok ? undefined : refused.error.code, "validation_failed", `${edition} ${id} ${producer} ${JSON.stringify(refused)}`);
+        assert.equal(refused.ok ? undefined : refused.error.writeState, "not_applied");
+        assert.equal(JSON.stringify(await Promise.all((await store.list()).map(async (doc) => (await store.read(doc)).version))), before);
+      }
+    }
+    await assert.rejects(store.read("notes/d"));
+
+    // A verification is the person's own act: a door with an agent producer cannot record it, and
+    // a door with none still can.
+    const verify = localOperations.find((op) => op.contract.id === "documents.verify.v1")!;
+    const unverified = await verify.answer({ documentId: "notes/c" }, localPorts(store, { actor: PERSON, producer: AGENT }), context());
+    assert.equal(unverified.ok ? undefined : unverified.error.code, "verifier_refused", JSON.stringify(unverified));
+    assert.equal(trustTier((await store.read("notes/c")).doc.frontmatter, edition), "unverified");
+    data(await verify.answer({ documentId: "notes/c" }, localPorts(store, { actor: PERSON }), context()));
+    assert.equal(trustTier((await store.read("notes/c")).doc.frontmatter, edition), "human-reviewed");
+  }
+});
+
+test("a door's producer on OKF 0.1, which has no content producer: the write saves and stores it nowhere", async () => {
+  const store = new MemoryBackend();
+  await store.writeReserved("", "index.md", '---\nokf_version: "0.1"\n---\n');
+  const answer = await localOperations.find((op) => op.contract.id === "documents.create.v1")!.answer(
+    { documentId: "notes/a", expectAbsent: true, frontmatter: { type: "Note", title: "A" }, body: "A.\n" },
+    localPorts(store, { actor: "human:pat", producer: "acme/agent-1" }),
+    context(),
+  );
+  data(answer);
+  const { doc } = await store.read("notes/a");
+  assert.equal(doc.frontmatter.actor, "human:pat");
+  assert.doesNotMatch(JSON.stringify(doc), /acme\/agent-1/);
 });

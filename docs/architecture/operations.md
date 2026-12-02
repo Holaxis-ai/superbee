@@ -53,7 +53,7 @@ All are reads except the four document writes (`documents.create.v1`, `documents
 | `documents.update.v1` | Changes part of a stored document with Core's patch mutation at the version read: fields to set or remove, one passage (`bodyEdit`) or the whole body, or one field action alone (tags, sources); never managed frontmatter, and on OKF 0.1 a change moves `timestamp` to the write's instant. The type may change, checked against the new Kind, and is never removed. A link's text may change; a body that drops a link is refused unless the door says the person approved it, and a truncated preview is always refused | `store`; optional `actor`, `producer`, `links: "replace"`, `rules` and `checkCandidate` |
 | `documents.replace.v1` | Replaces a stored document's whole authored frontmatter and body with Core's replace-document mutation at the version read, keeping its stored managed frontmatter as stored; never creates; the type may change and links follow the update's rules | `store`; optional `actor`, `producer`, `links: "replace"`, `rules` and `checkCandidate` |
 | `documents.delete.v1` | Removes a stored document at the version read; links to it are neither checked nor changed; the receipt's `version` names the removal | `store`; `deleteDocument` (`DocumentDeleter`): the removal, with its own compare-and-swap |
-| `documents.verify.v1` | Appends one OKF verification event `{ by, at }` with Core's verify mutation at the version read, checked strictly against the Kind; `by` is the door's `actor` and `at` its clock, never input; refuses OKF 0.1 (`verification_unsupported`) and a door with no actor the edition can record (`verifier_refused`) | `store`; `actor`; optional `producer`, `clock` and `checkCandidate` |
+| `documents.verify.v1` | Appends one OKF verification event `{ by, at }` with Core's verify mutation at the version read, checked strictly against the Kind; `by` is the door's `actor` and `at` its clock, never input; refuses OKF 0.1 (`verification_unsupported`), a door with no actor the edition can record, and a door whose `producer` is not its actor (`verifier_refused`) | `store`; `actor`; optional `producer`, `clock` and `checkCandidate` |
 | `recipes.preview-evolution.v1` | Core's plan to upgrade what a recipe installed, with the token an apply sends back; at most 100 blockers, all counted | `store`; `recipeSources` (Core's `RecipeSource` list) |
 | `recipes.apply-evolution.v1` | Applies exactly the previewed plan, or refuses saying what was written | `store`; `recipeSources`; optional `actor` |
 | `recipes.preview-install.v1` | The documents a recipe would create at a retained time (`preparedAt`), each target's action, what blocks the plan, and the token an apply sends back | `store`; `recipeSources`; a door's limits, each optional: `connectors`, `setLimits`, `readTargets`, `checkDefinitions`, `mayApply`; and `onInstalled` (Core's result). Every door installs into every edition Core writes, keeps a document that matches the recipe's or that this recipe wrote at an older version, blocks any other different target (`target_conflict`), and installs Kinds that link to a Kind the bundle lacks (listed as `missingKinds`) |
@@ -181,7 +181,13 @@ There is no registry here. A door lists the operations it offers.
    way). It never reaches the answer. A create's refusal of a reserved, non-canonical or colliding
    id carries Core's own error for that id, which names the spelling to use.
 7. **Who writes comes from the door.** An actor is a port the door fills from the caller it
-   admitted, never an input field.
+   admitted, never an input field. So is the content producer (`producer`, stored as
+   `generated.by` on OKF 0.2 and later, the actor when absent): an agent writing for a person
+   passes the person as `actor` and itself as `producer`. A producer never names a person
+   (`human:`), and a verify refuses one that is not the actor (`verifier_refused`): a verification
+   is the person's own act. `localPorts`, the CLI's `localBundlePorts` and `runLocalOperation`, and
+   the View workspace (`openViewWorkspace`, `createViewWorkspaceCatalog`; its operation writes and
+   View saves) take both.
 
 ### Document writes
 

@@ -1,5 +1,5 @@
 import { realpath } from "node:fs/promises";
-import { versionOfBytes, type Bundle } from "@superbee/core";
+import { assertDoorProducer, readBundleOkfVersion, versionOfBytes, type Bundle } from "@superbee/core";
 import { renderDocumentToStaticHtml } from "@superbee/markdown-renderer/static";
 import {
   createBundlelessViewContext,
@@ -105,7 +105,8 @@ export interface ViewWorkspace {
    * Runs one of {@link localOperationTools} on this workspace's folder and answers its envelope;
    * never throws for a refusal. A hosted checkout is its folder here: reads see unsent edits, and
    * a write is held to what sync can send, then reaches the host at the next sync. Writes are
-   * attributed to the workspace's actor. The catalog's by-id `runOperation` differs for a hosted
+   * attributed to the workspace's actor, with its producer (when given) as their content producer:
+   * an agent writing for a person. The catalog's by-id `runOperation` differs for a hosted
    * checkout: it runs on the host, so its reads miss unsent edits.
    */
   runOperation(operationId: string, input: unknown): Promise<OperationEnvelope>;
@@ -180,14 +181,17 @@ export interface ViewWorkspace {
   ): Promise<ViewActionOutcome>;
 }
 
-/** A trusted local presentation host owns the user interface. Each instance pins one working copy. */
+/** A trusted local presentation host owns the user interface. Each instance pins one working copy.
+ * `actor` (else `SUPERBEE_ACTOR`) is who its writes are attributed to; `producer`, when given, is the
+ * content producer its operation writes and View saves record, such as the connected agent writing
+ * for that person. */
 export async function openViewWorkspace(
   source: "catalog" | "directory",
   selector: string,
-  options: { actor?: string } = {},
+  options: { actor?: string; producer?: string } = {},
 ): Promise<ViewWorkspace> {
   const actor = resolveActor(options.actor);
-  return bindViewWorkspace(await openPluginWorkspace(source, selector), actor);
+  return bindViewWorkspace(await openPluginWorkspace(source, selector), actor, options.producer);
 }
 
 type WorkspaceContext = {
@@ -199,9 +203,18 @@ type WorkspaceContext = {
 async function bindViewWorkspace(
   context: WorkspaceContext,
   actor: string | undefined,
+  producer?: string,
 ): Promise<ViewWorkspace> {
   await assertActorAcceptedByBundle(context.bundle, actor);
-  return createViewWorkspace(context, actor);
+  if (producer !== undefined) {
+    // Once, before any write the workspace makes: its operations and its View saves.
+    try {
+      assertDoorProducer(producer, (await readBundleOkfVersion(context.bundle)) ?? "0.1");
+    } catch (error) {
+      throw new CliError("USAGE", (error as Error).message, { details: { producer } });
+    }
+  }
+  return createViewWorkspace(context, actor, producer);
 }
 
 async function currentWorkingCopy(root: string): Promise<string | null> {
@@ -240,6 +253,7 @@ function registeredReceipt(launch: RegisteredPageLaunch, workingCopy: string): R
 function createViewWorkspace(
   { bundle, name, viewAuthorization }: WorkspaceContext,
   actor?: string,
+  producer?: string,
 ): ViewWorkspace {
   const {
     launches,
@@ -269,6 +283,7 @@ function createViewWorkspace(
     runLocalOperation(bundle, operationId, input, {
       operations: localToolOperationIds(),
       ...(actor === undefined ? {} : { actor }),
+      ...(producer === undefined ? {} : { producer }),
       search: { stderr: searchNote },
     }) as Promise<OperationEnvelope>;
   /** An operation's data, or its refusal thrown with the CLI's code for it. */
@@ -453,7 +468,7 @@ function createViewWorkspace(
         launches,
         transient,
         { launchId, viewId, description },
-        { actor },
+        { actor, ...(producer === undefined ? {} : { producer }) },
       ),
     async prepare(id, action) {
       let parsed;
@@ -560,9 +575,12 @@ export interface ViewWorkspaceCatalog {
   >;
 }
 
-/** The CLI owns catalog selection, checkout identity and hosted sessions. */
+/** The CLI owns catalog selection, checkout identity and hosted sessions. A workspace it opens
+ * attributes writes and records their producer as {@link openViewWorkspace} does; its by-id
+ * `runOperation` runs reads locally and a hosted checkout's operations on the host, so neither
+ * records `producer`. */
 export function createViewWorkspaceCatalog(
-  options: { actor?: string } = {},
+  options: { actor?: string; producer?: string } = {},
 ): ViewWorkspaceCatalog {
   assertWorkspaceProviderHost();
   const actor = resolveActor(options.actor);
@@ -574,7 +592,7 @@ export function createViewWorkspaceCatalog(
     listOperations,
     runOperation,
     async open(selector) {
-      return bindViewWorkspace(await open(selector), actor);
+      return bindViewWorkspace(await open(selector), actor, options.producer);
     },
   };
 }

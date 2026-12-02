@@ -94,7 +94,7 @@ export { okfValuesEqual } from "./okf-authored-values.js";
 
 // OKF trust: the one actor grammar and the one `verified` read/append policy every surface
 // (CLI receipts, status counts, list projection, the UI header) derives the trust tier through.
-export { OKF_ACTOR_FORMS, isOkfActor, isHumanActor, suggestOkfActor } from "./okf-actor.js";
+export { OKF_ACTOR_FORMS, assertDoorProducer, isOkfActor, isHumanActor, suggestOkfActor } from "./okf-actor.js";
 export type { OkfActorSuggestion } from "./okf-actor.js";
 export {
   TRUST_TIERS,

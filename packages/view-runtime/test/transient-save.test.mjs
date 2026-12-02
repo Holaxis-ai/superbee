@@ -492,3 +492,44 @@ test("lost write acknowledgements reconcile exact committed state without false 
     );
   }
 });
+
+test("an agent's save for a person: the registration is attributed to the person and records the agent as content producer", async () => {
+  for (const edition of ["0.2", "0.3"]) {
+    const backend = new MemoryBackend();
+    await backend.writeReserved("", "index.md", `---\nokf_version: "${edition}"\n---\n`);
+    const f = fixture(backend, `mem://transient-save-producer-${edition}`);
+    await approve(f);
+    const saved = await saveTransientView(
+      f.bundle,
+      f.launches,
+      f.authorizations,
+      { launchId: f.launch.launchId, viewId: "views-registry/agent-saved" },
+      { actor: "human:pat", producer: "acme/agent-1", now: "2026-12-02T12:00:00.000Z" },
+    );
+    const { frontmatter } = (await readDocVersioned(f.bundle, saved.viewId)).doc;
+    assert.equal(frontmatter.superbee_updated_by, "human:pat", edition);
+    assert.equal(frontmatter.generated?.by, "acme/agent-1", edition);
+  }
+});
+
+test("a save whose producer names a person, in any letter case, writes nothing", async () => {
+  for (const producer of ["human:mallory", "HUMAN:mallory"]) {
+    const backend = new MemoryBackend();
+    await backend.writeReserved("", "index.md", '---\nokf_version: "0.2"\n---\n');
+    const f = fixture(backend, `mem://transient-save-person-${producer}`);
+    await approve(f);
+    await assert.rejects(
+      saveTransientView(
+        f.bundle,
+        f.launches,
+        f.authorizations,
+        { launchId: f.launch.launchId, viewId: "views-registry/mallory" },
+        { actor: "human:pat", producer },
+      ),
+      (error) => error instanceof TransientViewSaveError && error.message.includes("names a person") && error.retainedEntry === undefined,
+    );
+    assert.equal(await readBlob(f.bundle, "views/mallory.html"), null);
+    await assert.rejects(readDocVersioned(f.bundle, "views-registry/mallory"));
+    assert.deepEqual(await backend.list(), []);
+  }
+});

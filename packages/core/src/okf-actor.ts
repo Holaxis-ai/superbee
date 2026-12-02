@@ -102,4 +102,22 @@ export function suggestOkfActor(value: string): OkfActorSuggestion {
   return { primary: `process:${id}`, alternatives: [`human:${id}`], placeholder: false };
 }
 
-export { OkfActorError } from "./errors.js";
+import { OkfActorError } from "./errors.js";
+
+export { OkfActorError };
+
+/**
+ * Refuses, with `OkfActorError`, a door's explicit content producer: the agent or tool that wrote
+ * for the actor. It never names a person (`human:`, any letter case; a person's own write leaves the
+ * producer out and the actor is recorded), and on OKF 0.2 and 0.3 it must be a form the edition
+ * records. OKF 0.1 has no content producer, so there only the person rule applies. Doors check it
+ * before any write; Core's own writes may still record a person as producer.
+ */
+export function assertDoorProducer(producer: string, okfVersion: string): void {
+  if (/^human:/i.test(producer)) {
+    throw new OkfActorError(producer, `mutation producer '${producer}' names a person; a producer is the agent or tool that wrote, and the person is the actor`);
+  }
+  if ((okfVersion === "0.2" || okfVersion === "0.3") && !isOkfActor(producer, okfVersion)) {
+    throw new OkfActorError(producer, `OKF v${okfVersion} mutation producer '${producer}' must be ${authoredOkfActorForms(okfVersion)}`);
+  }
+}

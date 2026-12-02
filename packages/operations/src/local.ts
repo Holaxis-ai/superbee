@@ -267,7 +267,8 @@ export function localSearchSource(store: StorageBackend, build: SearchSourceBuil
  * runs: `search` is a fresh source on each read of it, one per search. `searchScope` binds search
  * cursors to this bundle, and `searchSource` replaces Core's in-memory search source.
  * `recipeSources` are where recipe install and evolution find a recipe (Core's built-ins unless the
- * door offers its own), and `actor` is who the door attributes writes to. `edgeSource` replaces
+ * door offers its own), `actor` is who the door attributes writes to, and `producer` the content
+ * producer its writes record (`generated.by`; the actor when absent). `edgeSource` replaces
  * Core's in-memory edge source, one per operation, and `linksOf` gives the graph its links from the
  * same index. With `relationshipScope` (a bundle id naming this folder), a bundle too large for the
  * whole graph pages its relationships through the edge source, with cursors that name that scope.
@@ -284,6 +285,8 @@ export function localPorts(
     readonly relationshipScope?: string;
     readonly recipeSources?: readonly RecipeSource[];
     readonly actor?: string;
+    /** The content producer writes record when it is not the actor: an agent writing for a person. */
+    readonly producer?: string;
     /** The operation ids this door offers, which `bundles.inspect.v1` lists as tools; every local
      * operation by default. */
     readonly operations?: readonly string[];
@@ -295,6 +298,7 @@ export function localPorts(
     store,
     recipeSources: options.recipeSources ?? [builtinRecipeSource()],
     ...(options.actor === undefined ? {} : { actor: options.actor }),
+    ...(options.producer === undefined ? {} : { producer: options.producer }),
     // A folder has no other check of its Conventions.
     rules: ["convention_schema"] as readonly WriteRule[],
     deleteDocument: localDocumentDeleter(store),

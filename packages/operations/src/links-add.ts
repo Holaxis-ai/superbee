@@ -49,6 +49,7 @@ import {
   writeRefusal,
   type CandidateCheckPorts,
   type DocumentWritePorts,
+  recordedProducer,
 } from "./document-writes.js";
 import { linksAddContract } from "./links-add-contract.js";
 import { defineOperation } from "./operation.js";
@@ -159,7 +160,7 @@ export const linksAdd = defineOperation<
   (typeof linksAddContract.refusals)[number],
   LinkAddPorts
 >(linksAddContract, async (ports, input, context) => {
-  const { store, actor, producer } = ports;
+  const { store, actor } = ports;
   const { documentId: id, expectedVersion } = input;
   refuseReservedId(id);
   const { target, href, text } = plan(input);
@@ -186,7 +187,7 @@ export const linksAdd = defineOperation<
       ...(expectedVersion === undefined ? {} : { expectedVersion }),
       strict: true,
       ...(actor === undefined ? {} : { actor }),
-      ...(producer === undefined ? {} : { producer }),
+      ...recordedProducer(ports, edition),
       now,
       buildCandidate: (existing, { okfVersion }) => {
         stillActive(context);

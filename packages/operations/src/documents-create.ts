@@ -41,6 +41,7 @@ import {
   writeClock,
   writeKinds,
   type DocumentWritePorts,
+  recordedProducer,
 } from "./document-writes.js";
 import { defineOperation } from "./operation.js";
 import { assertBundleRules, type WriteRulePorts } from "./write-rules.js";
@@ -88,7 +89,7 @@ export const documentsCreate = defineOperation<
   (typeof documentsCreateContract.refusals)[number],
   CreatePorts
 >(documentsCreateContract, async (ports, input, context) => {
-  const { store, actor, producer } = ports;
+  const { store, actor } = ports;
   const { documentId: id, frontmatter, body } = input;
   if (frontmatter === undefined || body === undefined) throw invalidInput("(input)", "Send frontmatter and body.");
   checkFrontmatter(frontmatter);
@@ -114,7 +115,7 @@ export const documentsCreate = defineOperation<
       mode: "create-only",
       strict: true,
       ...(actor === undefined ? {} : { actor }),
-      ...(producer === undefined ? {} : { producer }),
+      ...recordedProducer(ports, edition),
       now: writeClock(ports, context),
       buildCandidate: () => ({ frontmatter: structuredClone(frontmatter) as OkfDocument["frontmatter"], body }),
       assertCandidate: async (_existing, candidate) => {

@@ -17,6 +17,7 @@ import {
   type DocumentMutationResult,
 } from "@superbee/core/document-mutation";
 import type { KindRegistry } from "@superbee/core/kinds";
+import { assertDoorProducer } from "@superbee/core/okf-actor";
 import { loadKinds } from "@superbee/core/kinds-load";
 import { parseLinksFromDoc } from "@superbee/core/links";
 import { foldPath } from "@superbee/core/path-fold";
@@ -162,6 +163,22 @@ export function aliasOf(path: string, other: string): FilesystemIdentityAliasErr
 /** The bundle's OKF edition, as Core's mutation reads it (`0.1` when the root names none). */
 export async function bundleEdition(store: StorageBackend): Promise<string> {
   return (await readBundleOkfVersion({ root: "/", backend: store })) ?? "0.1";
+}
+
+/**
+ * The content producer a door asked `edition`'s write to record, as `mutateDocument`'s option, or
+ * a `validation_failed` refusal before anything is written: Core's `assertDoorProducer` (never a
+ * person, and a form the edition records).
+ */
+export function recordedProducer(ports: DocumentWritePorts, edition: string): { producer?: string } {
+  const { producer } = ports;
+  if (producer === undefined) return {};
+  try {
+    assertDoorProducer(producer, edition);
+  } catch (error) {
+    throw notApplied("validation_failed", {}, error);
+  }
+  return { producer };
 }
 
 /** A `validation_failed` refusal with one body finding. */

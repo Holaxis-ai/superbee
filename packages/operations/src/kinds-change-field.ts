@@ -58,6 +58,7 @@ import {
   writeKinds,
   writeRefusal,
   type DocumentWritePorts,
+  recordedProducer,
 } from "./document-writes.js";
 import {
   KIND_CHANGE_MAX_INSTANCES,
@@ -244,7 +245,7 @@ export const kindsChangeField = defineOperation<
   (typeof kindsChangeFieldContract.refusals)[number],
   KindChangePorts
 >(kindsChangeFieldContract, async (ports, input, context) => {
-  const { store, actor, producer } = ports;
+  const { store, actor } = ports;
   const { kind: governs, field: requested, action, required, values, type, expectedVersion } = input;
   checkInput(input);
 
@@ -281,7 +282,7 @@ export const kindsChangeField = defineOperation<
       ...(expectedVersion === undefined ? {} : { expectedVersion }),
       strict: true,
       ...(actor === undefined ? {} : { actor }),
-      ...(producer === undefined ? {} : { producer }),
+      ...recordedProducer(ports, okfVersion),
       now: writeClock(ports, context),
       input: () => {
         stillActive(context);

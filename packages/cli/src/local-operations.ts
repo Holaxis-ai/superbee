@@ -26,11 +26,17 @@ export function cliOperationContext(signal: AbortSignal = new AbortController().
  * cursor naming a scope derived from the root (`localRelationshipScope`). `close()` releases the
  * index, which otherwise stays open for the ports' lifetime, one command. Recipes resolve by name
  * only (`operationsDoorRecipeSources`: registered plugins and built-ins, never a folder path), and
- * writes are attributed to `actor`. `operations` are the ids the door offers, which `bundles.inspect.v1` lists
+ * writes are attributed to `actor`, with `producer` as their content producer when it is not the
+ * actor. `operations` are the ids the door offers, which `bundles.inspect.v1` lists
  * as its tools (every local operation unless the door says otherwise). */
 export function localBundlePorts(
   bundle: Bundle,
-  options: { readonly actor?: string; readonly search?: LocalSearchDeps; readonly operations?: readonly string[] } = {},
+  options: {
+    readonly actor?: string;
+    readonly producer?: string;
+    readonly search?: LocalSearchDeps;
+    readonly operations?: readonly string[];
+  } = {},
 ): LocalPorts & { readonly close: () => void } {
   const local = new LocalSearch(bundle, options.search);
   const ports = localPorts(backendFor(bundle), {
@@ -42,6 +48,7 @@ export function localBundlePorts(
     relationshipScope: localRelationshipScope(bundle.root),
     recipeSources: operationsDoorRecipeSources(),
     ...(options.actor === undefined ? {} : { actor: options.actor }),
+    ...(options.producer === undefined ? {} : { producer: options.producer }),
     ...(options.operations === undefined ? {} : { operations: options.operations }),
   });
   // Defined, not spread: `search` is a getter that hands each run its own source.
@@ -158,8 +165,10 @@ export function operationFailure(error: unknown): unknown {
 /**
  * Runs one local operation on `bundle` and answers its envelope, as `op run --dir` runs it: the
  * bundle's own files, the disk search index, writes attributed to `actor` (checked against the
- * bundle's edition first). `bundle` may be a hosted checkout served with its guard: a write sync
- * could not send answers `invalid_input` with the guard's reason. `operations` are the ids the
+ * bundle's edition first) and produced by `producer` (the actor when absent; one the write cannot
+ * record is the operation's refusal). `bundle` may be a hosted
+ * checkout served with its guard: a write sync could not send answers `invalid_input` with the
+ * guard's reason. `operations` are the ids the
  * calling door offers (every local operation by default): `bundles.inspect.v1` lists exactly those,
  * and an id outside them, or with no local operation, answers `unknown_operation`.
  */
@@ -169,6 +178,7 @@ export async function runLocalOperation(
   input: unknown,
   options: {
     readonly actor?: string;
+    readonly producer?: string;
     readonly search?: LocalSearchDeps;
     readonly signal?: AbortSignal;
     readonly operations?: readonly string[];
@@ -183,9 +193,11 @@ export async function runLocalOperation(
     };
   }
   const actor = operation.contract.writes ? options.actor : undefined;
+  const producer = operation.contract.writes ? options.producer : undefined;
   if (actor !== undefined) await assertActorAcceptedByBundle(bundle, actor);
   const ports = localBundlePorts(operation.contract.writes ? guardedForWrites(bundle) : bundle, {
     ...(actor === undefined ? {} : { actor }),
+    ...(producer === undefined ? {} : { producer }),
     ...(options.search === undefined ? {} : { search: options.search }),
     ...(options.operations === undefined ? {} : { operations: options.operations }),
   });
