@@ -108,15 +108,16 @@ async function rejectsWith(fn: () => Promise<unknown>, code: string, match?: Reg
 
 // ── Byte-identity for a bundle with no dependencies and no okf: hrefs ─────────────────────────
 
-test("golden: link show on examples/sample-bundle is byte-identical to the pre-change output (TOON and JSON)", async () => {
+// Outbound rows are the edges `documents.edges.v1` answers, which carry no written href.
+test("golden: link show on examples/sample-bundle (TOON and JSON)", async () => {
   let toon = "";
   await link(["show", "concepts/link-graph", "--dir", SAMPLE_BUNDLE], { stdout: (s) => (toon += s), autoPull: noPull });
   assert.equal(
     toon,
-    "id: concepts/link-graph\nexists: true\noutbound_count: 3\noutbound[3]{to,text,href}:\n" +
-      "  concepts/okf-alignment,OKF Alignment,./okf-alignment.md\n" +
-      "  references/okf-spec,Open Knowledge Format v0.1 (Draft),../references/okf-spec.md\n" +
-      "  references/okf-spec,Open Knowledge Format v0.1 (Draft),../references/okf-spec.md\n" +
+    "id: concepts/link-graph\nexists: true\noutbound_count: 3\noutbound[3]{to,text}:\n" +
+      "  concepts/okf-alignment,OKF Alignment\n" +
+      "  references/okf-spec,Open Knowledge Format v0.1 (Draft)\n" +
+      "  references/okf-spec,Open Knowledge Format v0.1 (Draft)\n" +
       "backlink_count: 1\nbacklinks[1]{from,text}:\n  concepts/okf-alignment,The Link Graph\n",
   );
   let json = "";
@@ -124,9 +125,9 @@ test("golden: link show on examples/sample-bundle is byte-identical to the pre-c
   assert.equal(
     json,
     '{"id":"concepts/link-graph","exists":true,"outbound_count":3,"outbound":[' +
-      '{"to":"concepts/okf-alignment","text":"OKF Alignment","href":"./okf-alignment.md"},' +
-      '{"to":"references/okf-spec","text":"Open Knowledge Format v0.1 (Draft)","href":"../references/okf-spec.md"},' +
-      '{"to":"references/okf-spec","text":"Open Knowledge Format v0.1 (Draft)","href":"../references/okf-spec.md"}],' +
+      '{"to":"concepts/okf-alignment","text":"OKF Alignment"},' +
+      '{"to":"references/okf-spec","text":"Open Knowledge Format v0.1 (Draft)"},' +
+      '{"to":"references/okf-spec","text":"Open Knowledge Format v0.1 (Draft)"}],' +
       '"backlink_count":1,"backlinks":[{"from":"concepts/okf-alignment","text":"The Link Graph"}]}\n',
   );
 });
@@ -620,14 +621,19 @@ test("without git, the pin check and --with-deps fail closed with GIT_MISSING", 
   }
 });
 
-test("link list and link show never show a malformed okf: href as a local edge", async () => {
+// link list and link show answer the edges `documents.edges.v1` answers, the edition's one rule on
+// every door: before OKF 0.3 a malformed okf: href without `//` resolves as a path, so it is a local
+// edge (Core's edge harness pins it), and link show also lists it as an invalid qualified link.
+test("link list and link show answer a malformed okf: href as the edges operation does", async () => {
   const fx = await makeRepo({ menuBody: "[pours](okf:beers/whale.md)\n[local](../menus/whale.md)\n" });
   try {
     const listed = await runLink(["list", "--dir", fx.town.root]);
-    assert.deepEqual(listed.edges, [{ from: "menus/whale", to: "menus/whale", text: "local" }]);
-    assert.equal(listed.count, 1);
+    assert.deepEqual(listed.edges, [
+      { from: "menus/whale", to: "menus/okf:beers/whale", text: "pours" },
+      { from: "menus/whale", to: "menus/whale", text: "local" },
+    ]);
     const shown = await runLink(["show", "menus/whale", "--dir", fx.town.root]);
-    assert.equal(shown.outbound_count, 1);
+    assert.equal(shown.outbound_count, 2);
     assert.deepEqual(shown.qualified_outbound, [{ text: "pours", bundle: null, href: "okf:beers/whale.md" }]);
   } finally {
     await fx.cleanup();
