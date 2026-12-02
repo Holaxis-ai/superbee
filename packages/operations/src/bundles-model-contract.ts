@@ -30,11 +30,16 @@ export const KIND_FIELD_TYPES = [
   "longitude",
 ] as const;
 export const fieldTypeSchema = z.enum(KIND_FIELD_TYPES);
+/** The policies a Kind may declare in `undeclared_fields`: Core's `UNDECLARED_FIELDS_POLICIES`. */
+export const KIND_UNDECLARED_FIELDS = ["warn", "error"] as const;
 
 // Transport shape only. Core owns parsing and the projector owns semantics.
 const strings = z.array(z.string());
 const descriptions = z.record(z.string(), z.string());
 const path = z.tuple([z.enum(["links", "expects_inbound"]), z.string()]);
+const warningSchema = z
+  .object({ code: z.string(), message: z.string(), field: z.string().optional(), severity: z.string().optional() })
+  .strict();
 export const domainModelSchema = z
   .object({
     schemaVersion: z.literal(0),
@@ -68,6 +73,21 @@ export const domainModelSchema = z
             // parses the `<n>(m|h|d)` grammar itself.
             freshnessHorizonMs: integer().positive().optional(),
             browseCollapsed: z.boolean().optional(),
+            // Core's reading order, only when the Kind declares one: declared orders first,
+            // ascending, ties by id; the rest by id.
+            order: z.number().finite().optional(),
+            // How a write treats a key the Kind does not declare, only when the Kind says.
+            undeclaredFields: z.enum(KIND_UNDECLARED_FIELDS).optional(),
+            // The Kind's deprecation policy, only when it declares one, with Core's problems in it.
+            deprecated: z
+              .object({
+                fields: strings,
+                values: z.record(z.string(), strings),
+                links: strings,
+                problems: z.array(warningSchema).optional(),
+              })
+              .strict()
+              .optional(),
             claim: z
               .object({ ownerField: z.string().optional(), stateField: z.string().optional() })
               .strict()
@@ -94,18 +114,7 @@ export const domainModelSchema = z
     ),
     // Each Kind declaration that could not be read whole, as Core's registry reports it. The model
     // still answers the rest, so a broken declaration never hides the model needed to fix it.
-    registryWarnings: z
-      .array(
-        z
-          .object({
-            code: z.string(),
-            message: z.string(),
-            field: z.string().optional(),
-            severity: z.string().optional(),
-          })
-          .strict(),
-      )
-      .max(MODEL_MAX_REGISTRY_WARNINGS),
+    registryWarnings: z.array(warningSchema).max(MODEL_MAX_REGISTRY_WARNINGS),
     diagnostics: z.array(
       z
         .object({

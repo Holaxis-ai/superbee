@@ -11,7 +11,7 @@ superbee bundle locate
 superbee list --limit 50
 superbee kinds
 superbee recipes
-superbee link list --limit 100
+superbee link show <id>
 ```
 
 Run the relevant command's `--help` before writing. Preserve source documents and existing domain

@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { KIND_FIELD_TYPES as CORE_FIELD_TYPES } from "@superbee/core/kinds";
+import { KIND_FIELD_TYPES as CORE_FIELD_TYPES, UNDECLARED_FIELDS_POLICIES } from "@superbee/core/kinds";
 import { MemoryBackend } from "@superbee/core/memory-backend";
 import type { StorageBackend } from "@superbee/core/storage";
 import { versionOfBytes } from "@superbee/core/versioning";
-import { KIND_FIELD_TYPES, bundlesModel, canonicalJson, runOperation, type OperationContext } from "../dist/index.js";
+import { KIND_FIELD_TYPES, KIND_UNDECLARED_FIELDS, bundlesModel, canonicalJson, runOperation, type OperationContext } from "../dist/index.js";
 
 const context = (overrides: Partial<OperationContext> = {}): OperationContext => ({
   requestId: "request-1",
@@ -74,6 +74,24 @@ test("a model answers Core's projection, its sources' versions in id order, and 
   assert.equal(Object.hasOwn(person.fields, "types"), false);
 });
 
+test("a Kind's reading order, undeclared-field policy and deprecation policy are answered only where declared", async () => {
+  const task = { ...TASK, order: 20, undeclared_fields: "error", deprecated: { fields: ["owner"], links: ["owner"] } };
+  const person = { ...PERSON, expects_inbound: { owner: "Task" } };
+  const answer = await runOperation(bundlesModel, {}, { store: await bundle(ROOT, { task, person }) }, context());
+  assert.equal(answer.ok, true);
+  const kinds = (answer as { data: { model: { kinds: Record<string, any>[] } } }).data.model.kinds;
+  const declared = kinds.find((kind) => kind.governs === "Task")!;
+  assert.equal(declared.order, 20);
+  assert.equal(declared.undeclaredFields, "error");
+  // Core's problems for the policy: here the registry still expects inbound 'owner' links.
+  assert.deepEqual(
+    { ...declared.deprecated, problems: declared.deprecated.problems.map((p: { code: string; field: string }) => [p.code, p.field]) },
+    { fields: ["owner"], values: {}, links: ["owner"], problems: [["KIND_DEPRECATION_INVALID", "deprecated.links.owner"]] },
+  );
+  const plain = kinds.find((kind) => kind.governs === "Person")!;
+  for (const key of ["order", "undeclaredFields", "deprecated"]) assert.equal(Object.hasOwn(plain, key), false, key);
+});
+
 test("the same bundle answers the same version; a changed Kind answers another", async () => {
   const first = await runOperation(bundlesModel, {}, { store: await bundle() }, context());
   const again = await runOperation(bundlesModel, {}, { store: await bundle() }, context());
@@ -93,6 +111,9 @@ test("no root, or an edition the model does not read, is validation_failed", asy
     await runOperation(bundlesModel, {}, { store: await bundle('---\nokf_version: "9.9"\n---\n') }, context()),
     INVALID_DATA,
   );
+  // A root that names no edition is OKF 0.1, as the write operations read it.
+  const legacy = await runOperation(bundlesModel, {}, { store: await bundle("---\ntitle: Old\n---\n# Old\n") }, context());
+  assert.equal((legacy as { data: { okfVersion: string } }).data.okfVersion, "0.1");
 });
 
 test("a broken Kind declaration is answered as a registry warning beside the Kinds that read", async () => {
@@ -186,6 +207,7 @@ test("a cancelled request answers cancelled", async () => {
 
 test("the contract's field types are Core's", () => {
   assert.deepEqual([...KIND_FIELD_TYPES].sort(), [...CORE_FIELD_TYPES].sort());
+  assert.deepEqual([...KIND_UNDECLARED_FIELDS], [...UNDECLARED_FIELDS_POLICIES]);
 });
 
 test("the definition names its id, bounds and every refusal it can give, in wire order", () => {

@@ -80,8 +80,7 @@ test("bundle id: created, kept fields, and the two refusals", () => {
   const stored = doc(BUNDLE_NAME_DOC_ID, { type: BUNDLE_NAME_DOC_TYPE, title: "T", bundle_id: "old" }, "b");
   assert.deepEqual(refused(() => bundleIdDeclaration(stored, "acme"), BundleIdRefusedError).refusal,
     { reason: "bundle_id_differs", current: "old", requested: "acme" });
-  assert.deepEqual(bundleIdDeclaration(stored, "acme", { replace: true }), { frontmatter: { type: BUNDLE_NAME_DOC_TYPE, title: "T", bundle_id: "acme" }, body: "b" });
-  assert.deepEqual(bundleIdDeclaration(stored, "old").frontmatter.bundle_id, "old");
+  assert.deepEqual(bundleIdDeclaration(stored, "old"), { frontmatter: { type: BUNDLE_NAME_DOC_TYPE, title: "T", bundle_id: "old" }, body: "b" });
   assert.deepEqual(refused(() => bundleIdDeclaration(doc(BUNDLE_NAME_DOC_ID, { type: "Note" }), "acme"), BundleIdRefusedError).refusal,
     { reason: "not_bundle_name_doc", type: "Note" });
 });

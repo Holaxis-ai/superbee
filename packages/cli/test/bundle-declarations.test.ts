@@ -14,6 +14,7 @@ import {
   mutationActorFromFrontmatter,
   parseDependencies,
   readDoc,
+  readDocVersioned,
   VersionConflict,
   writeDoc,
   type Bundle,
@@ -21,6 +22,7 @@ import {
 
 import { bundleCommand } from "../src/commands/bundle.js";
 import { deps, depsAddRerun } from "../src/commands/deps.js";
+import { doc } from "../src/commands/doc.js";
 import { link } from "../src/commands/link.js";
 import { status } from "../src/commands/status.js";
 import { declarationErrorHooks } from "../src/declaration-writes.js";
@@ -117,17 +119,35 @@ test("bundle id set on an existing docs/bundle changes only bundle_id; the same 
   }
 });
 
-test("bundle id set refuses a different existing id without --force, and replaces it with --force", async () => {
+test("bundle id set never changes a declared id: the refusal says what is true, and its suggested command runs as printed", async () => {
   const fx = await fixture();
   try {
     await bundleId(fx, "hm-old");
     const err = await rejectsWith(() => bundleId(fx, "hm-new"), "CONFLICT", "BUNDLE_ID_DIFFERS");
     assert.equal(err.details?.current, "hm-old");
+    assert.match(err.message, /this bundle's id is "hm-old", and a declared bundle id does not change/);
+    assert.match(err.message, /Nothing was written/);
     assert.equal(declaredBundleId(await readDoc(fx.bundle, "docs/bundle")), "hm-old");
-    const forced = await bundleId(fx, "hm-new", "--force");
-    assert.equal(forced.result, "updated");
-    assert.equal(forced.previous, "hm-old");
-    assert.equal(declaredBundleId(await readDoc(fx.bundle, "docs/bundle")), "hm-new");
+    // --force is gone: one behavior, the write operations'.
+    await rejectsWith(() => bundleId(fx, "hm-new", "--force"), "USAGE");
+    // The suggested command, as printed (with the --dir the caller gave), reads the declared id.
+    const printed = String(err.help).split(" ");
+    assert.deepEqual(printed.slice(-5), ["doc", "read", "docs/bundle", "--dir", fx.bundle.root]);
+    let out = "";
+    await doc([...printed.slice(-4), "--json"], { stdout: (s: string) => (out += s) });
+    assert.match(out, /bundle_id"?: ?"?hm-old/);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test("bundle id set: a write operation refuses a changed id on a bundle any door wrote", async () => {
+  const fx = await fixture("0.3");
+  try {
+    const first = await bundleId(fx, "hm-town");
+    assert.equal(first.result, "created");
+    assert.equal((await bundleId(fx, "hm-town")).changed, false);
+    await rejectsWith(() => bundleId(fx, "hm-other"), "CONFLICT", "BUNDLE_ID_DIFFERS");
   } finally {
     await fx.cleanup();
   }
@@ -153,12 +173,23 @@ test("bundle id set attributes the write and honors --expected-version", async (
   try {
     const first = await bundleId(fx, "hm-town", "--actor", "human:mike");
     assert.equal(mutationActorFromFrontmatter((await readDoc(fx.bundle, "docs/bundle")).frontmatter), "human:mike");
-    const stale = await rejectsWith(() => bundleId(fx, "hm-other", "--force", "--expected-version", "not-the-version"), "STALE_HEAD");
+    const stale = await rejectsWith(() => bundleId(fx, "hm-town", "--expected-version", "not-the-version"), "STALE_HEAD");
     assert.equal(stale.details?.actual, first.version);
     assert.equal(declaredBundleId(await readDoc(fx.bundle, "docs/bundle")), "hm-town");
-    const ok = await bundleId(fx, "hm-other", "--force", "--expected-version", String(first.version));
-    assert.equal(ok.changed, true);
-    await rejectsWith(() => bundleId(fx, "hm-third", "--force", "--expected-version", " "), "USAGE");
+    const ok = await bundleId(fx, "hm-town", "--expected-version", String(first.version));
+    assert.equal(ok.changed, false);
+    await rejectsWith(() => bundleId(fx, "hm-town", "--expected-version", " "), "USAGE");
+    // A docs/bundle with no id yet takes one at the caller's version.
+    const fresh = await fixture();
+    try {
+      await writeDoc(fresh.bundle, { id: "docs/bundle", frontmatter: { type: "Bundle Name", title: "Fresh" }, body: "" });
+      const { version } = await readDocVersioned(fresh.bundle, "docs/bundle");
+      const set = await bundleId(fresh, "hm-fresh", "--expected-version", version);
+      assert.equal(set.result, "updated");
+      assert.equal(declaredBundleId(await readDoc(fresh.bundle, "docs/bundle")), "hm-fresh");
+    } finally {
+      await fresh.cleanup();
+    }
   } finally {
     await fx.cleanup();
   }

@@ -2,7 +2,7 @@
 import type { z } from "zod";
 import { readBundleOkfVersion } from "@superbee/core/bundle-ops";
 import { projectDomainModelV0 } from "@superbee/core/domain-model";
-import { CONVENTIONS_PREFIX, freshnessHorizonMs } from "@superbee/core/kinds";
+import { CONVENTIONS_PREFIX, freshnessHorizonMs, kindDeprecationProblems } from "@superbee/core/kinds";
 import { loadKinds } from "@superbee/core/kinds-load";
 import type { ReadResult, ReservedReadResult, StorageBackend } from "@superbee/core/storage";
 import { versionOfBytes } from "@superbee/core/versioning";
@@ -82,29 +82,48 @@ export const bundlesModel = defineOperation(bundlesModelContract, async ({ store
     if (error instanceof OperationRefusal) throw error;
     throw new OperationRefusal("validation_failed");
   }
-  const edition = modelEditionSchema.safeParse(okfVersion);
+  // A root that names no edition is OKF 0.1, as every write reads it (`bundleEdition`).
+  const edition = modelEditionSchema.safeParse(okfVersion ?? "0.1");
   if (!edition.success || !root || !validVersion(root.version)) throw new OperationRefusal("validation_failed");
   const registry = await loadKinds(bundle);
   // A broken declaration is answered as a warning beside the Kinds that read, never a refusal.
   if (registry.warnings.length > MODEL_MAX_REGISTRY_WARNINGS) throw new OperationRefusal("result_too_large");
   const projected = projectDomainModelV0(registry);
+  // The keys the wire carries; Core may add metadata to a warning that the model does not.
+  const wireWarning = ({ code, message, field, severity }: { code: string; message: string; field?: string; severity?: string }) => ({
+    code,
+    message,
+    ...(field === undefined ? {} : { field }),
+    ...(severity === undefined ? {} : { severity }),
+  });
   const model = {
     ...projected,
-    // The keys the wire carries; Core may add metadata to a warning that the model does not.
-    registryWarnings: projected.registryWarnings.map(({ code, message, field, severity }) => ({
-      code,
-      message,
-      ...(field === undefined ? {} : { field }),
-      ...(severity === undefined ? {} : { severity }),
-    })),
+    registryWarnings: projected.registryWarnings.map(wireWarning),
     kinds: projected.kinds.map((kind) => {
       const convention = registry.kinds.get(kind.governs);
       const horizon = convention ? freshnessHorizonMs(convention) : undefined;
       const types = convention?.fields.types;
-      // Only a typed Kind gains the key, so an untyped model (and its version) is unchanged.
+      // A key only where the Kind declares it, so a model without one (and its version) is unchanged.
       const typed =
         types && Object.keys(types).length > 0 ? { ...kind, fields: { ...kind.fields, types: { ...types } } } : kind;
-      return horizon === undefined ? typed : { ...typed, freshnessHorizonMs: horizon };
+      const deprecated = convention?.deprecated;
+      const problems = deprecated && convention ? kindDeprecationProblems(convention, registry) : [];
+      return {
+        ...typed,
+        ...(horizon === undefined ? {} : { freshnessHorizonMs: horizon }),
+        ...(convention?.order === undefined ? {} : { order: convention.order }),
+        ...(convention?.undeclaredFields === undefined ? {} : { undeclaredFields: convention.undeclaredFields }),
+        ...(deprecated === undefined
+          ? {}
+          : {
+              deprecated: {
+                fields: [...deprecated.fields],
+                values: Object.fromEntries(Object.entries(deprecated.values).map(([field, values]) => [field, [...values]])),
+                links: [...deprecated.links],
+                ...(problems.length === 0 ? {} : { problems: problems.map(wireWarning) }),
+              },
+            }),
+      };
     }),
   };
   if (!domainModelSchema.safeParse(model).success) throw new OperationRefusal("validation_failed");

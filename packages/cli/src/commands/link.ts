@@ -11,8 +11,9 @@ import { renderUsage } from "../output.js";
 // `generated.at` without inventing legacy metadata. The idempotent no-op path (source already carries the
 // same target + exact text) advances neither clock. `link show <id>` reports
 // the concept's
-// outbound links (core `parseLinks`) and its "cited by" set (core `backlinks`), each row carrying
-// the citing/cited link's `text` — the only relationship-type signal OKF's untyped edges carry.
+// outbound links and its "cited by" set, both from `documents.edges.v1` (`from`, then `to`), each
+// row carrying the link's `text` — the only relationship-type signal OKF's untyped edges carry.
+// `link list` is the same operation over --from/--to selectors.
 // `link show --text <t>` filters BOTH directions to links whose text EXACTLY matches `<t>` (not a
 // substring match) — a reader-side lens over the same edges, never a second derivation.
 // `link add`'s SUCCESS envelope (`changed:true` only — the idempotent no-op path never checks) also
@@ -73,9 +74,18 @@ import { resolveActor } from "../actor.js";
 import { conceptIdFromCliArgument, resolveConceptIdCliArgument } from "../concept-id.js";
 import { mutationCliError, readStored } from "../mutate.js";
 import { backendFor } from "@superbee/core/bundle-ops";
-import { edgeSelection, findEdges } from "@superbee/core/edges";
+import type { EdgeSource } from "@superbee/core/edges";
 import { LocalSearch, type LocalSearchDeps } from "../local-search.js";
-import { linksAdd, runParsed, type LinkAddPorts, type SavedWrite } from "@superbee/operations";
+import {
+  EDGES_MAX_ROWS,
+  OperationRefusal,
+  documentsEdges,
+  documentsRead,
+  linksAdd,
+  runParsed,
+  type LinkAddPorts,
+  type SavedWrite,
+} from "@superbee/operations";
 import { cliOperationContext, guardedForWrites, operationFailure } from "../local-operations.js";
 import { commandQuoted, commandToken } from "../command-text.js";
 import { linkConnected } from "./link-connected.js";
@@ -145,9 +155,11 @@ export const LINK_SHOW_USAGE = `superbee link show — show a concept's outbound
 Usage:
   superbee link show <id> [--limit <n>] [--text <t>] [--with <alias>=<value>]... [--with-deps] [options]
 
-Reports the concept's outbound links (core 'parseLinks') and its "cited by" backlinks (derived by
-reversing the resolved link graph, never stored — core 'backlinks'), each row carrying the citing/
-cited link's 'text' — the only relationship-type signal OKF's untyped edges carry.
+Reports the concept's outbound links and its "cited by" backlinks (derived from the links, never
+stored), each row carrying the link's 'text' — the only relationship-type signal OKF's untyped edges
+carry. Both come from the same edge read, so both follow the bundle edition's one rule: on OKF 0.3
+only links between typed documents are edges; earlier editions include links to untyped and
+not-yet-written documents. More than 1000 links in either direction is refused; narrow with --text.
 
 Cross-bundle (okf://) links are listed separately in 'qualified_outbound' {text, bundle, href}
 with 'qualified_outbound_count', both omitted when there are none; 'outbound_count' counts local
@@ -181,8 +193,9 @@ Queries the WHOLE bundle's derived edge list (the same edges 'link show' compute
 filtered — the atom a blast-radius/containment/ontology question reduces to. --from/--to each
 accept a single concept id, a trailing-slash prefix ('tasks/' matches every id starting with that
 literal string — one rule, no glob), or are repeatable for a union (OR) within that one flag;
-giving BOTH --from and --to ANDs them. Dangling edges (a link to a doc that doesn't exist yet) are
-included.
+giving BOTH --from and --to ANDs them (at most 32 values each). Dangling edges (a link to a doc that
+doesn't exist yet) are included before OKF 0.3; on 0.3 only links between typed documents are
+edges. More than 1000 matching links is refused, nothing listed: narrow with --from, --to or --text.
 
 Options:
   --from <id|prefix/>  Restrict to edges whose source matches this id or prefix (repeatable —
@@ -191,8 +204,8 @@ Options:
                        union/OR across repeats)
   --text <t>           Exact-match filter over the whole filtered edge set (same semantics as
                        'link show --text', scoped to --from/--to instead of one concept)
-  --limit <n>          Cap the returned edge rows (default: 100; 0 = unlimited); count always
-                       reports the true (post-filter) total
+  --limit <n>          Cap the returned edge rows (default: 100; 0 = all, up to 1000); count
+                       always reports the true (post-filter) total
 ${LINK_COMMON_OPTIONS}
 
 Examples:
@@ -864,63 +877,59 @@ async function linkShow(
   const bundle = await openBundle(values.dir);
   if (!impossibleExactId) id = await resolveConceptIdCliArgument(bundle, rawId);
 
-  // Outbound links come from the source doc (missing doc → NOT_FOUND). Backlinks are derived over the
-  // whole bundle and are valid even for a not-yet-written target, so they are computed regardless.
-  let outbound: { to: string; text: string; href: string }[] = [];
+  // Both directions come from one operation, `documents.edges.v1`: outbound with `from`, backlinks
+  // with `to`, so both follow the edition's one rule for which links are edges. Backlinks are valid
+  // even for a not-yet-written target. The source document itself is read with `documents.read.v1`,
+  // for whether it exists and for its cross-bundle (okf://) links, which are not edges here.
   let qualified: QualifiedLink[] = [];
   let exists = !impossibleExactId;
   if (!impossibleExactId) {
-    try {
-      const [source, okfVersion] = await Promise.all([
-        readDoc(bundle, id),
-        readBundleOkfVersion(bundle, { allowMalformedRoot: true }),
-      ]);
-      // A malformed `okf:` href without `//` would also parse as a local link; it belongs only to
-      // the qualified table.
-      outbound = parseLinks(bundle, source, okfVersion)
-        .filter((l) => !isQualifiedHref(l.href))
-        .map((l) => ({ to: l.to, text: l.text, href: l.href }));
-      qualified = parseQualifiedLinks(source, okfVersion);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
-        throw classifyBundleError(err);
-      }
-      // ENOENT: no document at this id YET. NOT an error — a concept can be CITED before it is written
-      // (backlinks are derived over the whole bundle and stay meaningful). Report `exists:false` so an
-      // agent can distinguish "doc exists, zero outbound links" from "no doc here" — which a bare
-      // outbound_count:0 could not (the #5 gap: `link add` errors NOT_FOUND on the same id; `link show`
-      // must not silently look identical to an existing-but-linkless doc).
+    const source = await readSource(bundle, id);
+    if (source === undefined) {
+      // No document at this id YET. NOT an error — a concept can be CITED before it is written
+      // (backlinks stay meaningful). Report `exists:false` so an agent can distinguish "doc exists,
+      // zero outbound links" from "no doc here" — which a bare outbound_count:0 could not.
       exists = false;
+    } else {
+      qualified = parseQualifiedLinks(source, await readBundleOkfVersion(bundle, { allowMalformedRoot: true }));
     }
   }
 
   const skipped: SkippedDoc[] = [];
-  // Backlinks of an exact id only: a trailing slash names no document and cites nothing.
-  const inbound = id.endsWith("/")
-    ? []
-    : (await indexedEdges(bundle, { to: id }, (row) => skipped.push(row), local)).filter((l) => !isQualifiedHref(l.href));
-  // Distinct link texts across BOTH directions, captured BEFORE filtering — fuel for the
-  // zero-match near-miss hint below. Exact match means a typo ('contain' for 'contains') would
-  // otherwise read as an empty graph; naming what IS there mirrors `doc read --field`'s
-  // absent-field behavior.
-  const textsPresent =
-    textFilter === undefined
-      ? []
-      : [...new Set([...outbound, ...inbound, ...qualified].map((l) => l.text))].sort((a, b) => a.localeCompare(b));
-  if (textFilter !== undefined) {
-    outbound = outbound.filter((l) => l.text === textFilter);
-    qualified = qualified.filter((l) => l.text === textFilter);
+  let outbound: Edge[] = [];
+  let inbound: Edge[] = [];
+  let textsPresent: string[] = [];
+  // A trailing slash names no document: it links nowhere and nothing cites it.
+  if (!impossibleExactId) {
+    const source = commandEdges(bundle, local, skipped);
+    try {
+      // Too many in one direction: that direction's links with one other document.
+      // Too many in one direction: narrow by one other document; the document itself always reads.
+      const tooMany = { narrow: "narrow them to one other document with link list --from <id> --to <id>", help: `${cliInvocation()} doc read ${commandToken(id)}` };
+      const read = (selection: EdgeRead) => edgesThroughOperation(source.edges, selection, tooMany);
+      const exact = textFilter === undefined ? {} : { text: textFilter };
+      outbound = await read({ from: id, ...exact });
+      inbound = await read({ to: id, ...exact });
+      // Distinct link texts across BOTH directions when `--text` matched nothing — fuel for the
+      // near-miss hint below. Exact match means a typo ('contain' for 'contains') would otherwise
+      // read as an empty graph; naming what IS there mirrors `doc read --field`'s absent-field behavior.
+      if (textFilter !== undefined && outbound.length === 0 && inbound.length === 0) {
+        const every = [...(await read({ from: id }).catch(() => [])), ...(await read({ to: id }).catch(() => []))];
+        textsPresent = [...new Set([...every, ...qualified].map((l) => l.text))].sort((a, b) => a.localeCompare(b));
+      }
+    } finally {
+      source.close();
+    }
   }
+  if (textFilter !== undefined) qualified = qualified.filter((l) => l.text === textFilter);
   const qualifiedRows = await qualifiedOutboundRows(bundle, qualified, {
     withValues: values.with ?? [],
     withDeps: values["with-deps"] === true,
     ...(home === undefined ? {} : { home }),
   });
   const qualifiedShown = limit > 0 ? qualifiedRows.slice(0, limit) : qualifiedRows;
-  // `inboundMatched` is the FILTERED set whenever `--text` is set — the honest post-filter total
-  // every downstream count/help message below reads from, never the unfiltered `inbound` length
-  // dressed up as if it were the filtered count.
-  const inboundMatched = textFilter !== undefined ? inbound.filter((l) => l.text === textFilter) : inbound;
+  // The operation filtered by `--text`: these are the honest post-filter totals.
+  const inboundMatched = inbound;
   const outboundShown = limit > 0 ? outbound.slice(0, limit) : outbound;
   const inboundShown = limit > 0 ? inboundMatched.slice(0, limit) : inboundMatched;
   const payload: Record<string, unknown> = {
@@ -928,7 +937,7 @@ async function linkShow(
     exists,
     ...(skipped.length ? { skipped } : {}),
     outbound_count: outbound.length,
-    outbound: outboundShown,
+    outbound: outboundShown.map((l) => ({ to: l.to, text: l.text })),
     backlink_count: inboundMatched.length,
     backlinks: inboundShown.map((l) => ({ from: l.from, text: l.text })),
   };
@@ -970,7 +979,7 @@ async function linkShow(
 
 /**
  * `link list` (graph-query-v0): the whole-bundle derived edge list, filtered — a thin CLI face
- * over core `queryEdges`. Row schema is AXI-minimal (`{from, to, text}` + `count`), no `--fields`
+ * over `documents.edges.v1`. Row schema is AXI-minimal (`{from, to, text}` + `count`), no `--fields`
  * hatch (no consumer has asked for one yet). `--from`/`--to` are repeatable (union within the
  * flag, AND across the two flags) and each accept an exact id or a trailing-slash prefix. CLI
  * path aliases are resolved once before entering core's exact canonical selector contract.
@@ -1034,7 +1043,7 @@ async function linkList(argv: string[], stdout: (s: string) => void, local: Loca
     const raw = values.limit.trim();
     if (!/^\d+$/.test(raw)) {
       throw new CliError("USAGE", "--limit must be a non-negative integer (0 = unlimited)", {
-        help: `${cliInvocation()} link list --limit 100`,
+        help: `${cliInvocation()} link list --help`,
       });
     }
     limit = Number(raw);
@@ -1051,27 +1060,26 @@ async function linkList(argv: string[], stdout: (s: string) => void, local: Loca
     Promise.all(toValues.map(resolveSelector)),
   ]);
 
-  // The scope filter carries ONLY --from/--to, never --text: this fetches the from/to-scoped edge
-  // set in exactly ONE queryEdges call regardless of whether --text
-  // is also given. --text is then applied as a local exact-match filter over that same
-  // already-fetched list — so a zero-match --text query costs ONE scan, not two (the near-miss
-  // hint below reuses these SAME scoped edges for its "texts present" list rather than re-scanning).
-  const scopeFilter: EdgeFilter = {};
-  if (fromSelectors.length > 0) scopeFilter.from = fromSelectors;
-  if (toSelectors.length > 0) scopeFilter.to = toSelectors;
-
-  // Run.
-  let scopedEdges: Link[];
-  let skipped: SkippedDoc[];
+  // One `documents.edges.v1` read: --from/--to as its selectors and --text as its exact text. Only
+  // when --text matches nothing is the scope read again without it, for the near-miss hint.
+  const scope: EdgeRead = {};
+  if (fromSelectors.length > 0) scope.from = fromSelectors;
+  if (toSelectors.length > 0) scope.to = toSelectors;
+  const skipped: SkippedDoc[] = [];
+  const help_ = { narrow: "narrow them to one document with --from <id> or --to <id>", help: `${cliInvocation()} link list --help` };
+  const source = commandEdges(bundle, local, skipped);
+  let edges: Edge[];
+  let scoped: Edge[] = [];
   try {
-    ({ edges: scopedEdges, skipped } = await localEdges(bundle, scopeFilter, local));
-  } catch (err) {
-    throw classifyBundleError(err);
+    const selected: EdgeRead = { ...scope, ...(textFilter === undefined ? {} : { text: textFilter }) };
+    edges = await edgesThroughOperation(source.edges, selected, help_);
+    if (textFilter !== undefined && edges.length === 0) scoped = await edgesThroughOperation(source.edges, scope, help_).catch(() => []);
+  } finally {
+    source.close();
   }
 
   // Print.
 
-  const edges = textFilter !== undefined ? scopedEdges.filter((e) => e.text === textFilter) : scopedEdges;
   const rows = edges.map((e) => ({ from: e.from, to: e.to, text: e.text }));
   const total = rows.length;
   const shownRows = limit > 0 ? rows.slice(0, limit) : rows;
@@ -1089,38 +1097,63 @@ async function linkList(argv: string[], stdout: (s: string) => void, local: Loca
   // Zero-match with --text: name the distinct texts present among the SAME --from/--to-scoped
   // edges already fetched above (no second scan) — the same near-miss hint `link show` gives.
   if (textFilter !== undefined && total === 0) {
-    const textsPresent = [...new Set(scopedEdges.map((e) => e.text))].sort((a, b) => a.localeCompare(b));
+    const textsPresent = [...new Set(scoped.map((e) => e.text))].sort((a, b) => a.localeCompare(b));
     help.push(nearMissTextHint(textFilter, textsPresent, ""));
   }
   if (help.length > 0) out.help = help;
   stdout(render(out, resolveMode(values)));
 }
 
-/**
- * The bundle's local edges matching `filter`, and the documents skipped as unreadable. A malformed
- * `okf:` href without `//` also parses as a local relative edge; it is a cross-bundle link
- * (invalid_ref in status), never a local one. Core's errors reach the caller as thrown.
- */
-async function localEdges(bundle: Bundle, filter: EdgeFilter, local: LocalSearchDeps): Promise<{ edges: Link[]; skipped: SkippedDoc[] }> {
-  const skipped: SkippedDoc[] = [];
-  const edges = (await indexedEdges(bundle, filter, (row) => skipped.push(row), local)).filter((e) => !isQualifiedHref(e.href));
-  return { edges, skipped };
+/** One link fact as `documents.edges.v1` answers it. */
+type Edge = { from: string; to: string; text: string };
+
+/** What a `documents.edges.v1` read selects: ids or `id/` prefixes, and an exact text. */
+interface EdgeRead {
+  from?: string | string[];
+  to?: string | string[];
+  text?: string;
 }
 
 /**
- * Core's edge read (`findEdges`, ordered by from, to and text) over the bundle's local index, or
- * in memory when the index cannot be used here (`LocalSearch.edges`). Selectors are checked first,
- * so a bad one reads nothing.
+ * The bundle's edge source for one command: its local index (in memory when the index cannot be
+ * used here, `LocalSearch.edges`), the door's port for `documents.edges.v1`. Documents it skips as
+ * unreadable are added to `skipped`. `close()` releases the index.
  */
-async function indexedEdges(bundle: Bundle, filter: EdgeFilter, onSkip: (row: SkippedDoc) => void, deps: LocalSearchDeps): Promise<Link[]> {
-  const selection = edgeSelection(filter);
+function commandEdges(bundle: Bundle, deps: LocalSearchDeps, skipped: SkippedDoc[]): { edges: EdgeSource; close: () => void } {
   const local = new LocalSearch(bundle, deps);
+  return { edges: local.edges(backendFor(bundle), { onSkip: (row) => skipped.push(row) }), close: () => local.close() };
+}
+
+/**
+ * The edges `selection` matches, from `documents.edges.v1` over `edges`. More rows than the
+ * operation answers is its refusal, said with how to narrow and a command that answers (`tooMany`);
+ * any other refusal is the operation's.
+ */
+async function edgesThroughOperation(
+  edges: EdgeSource,
+  selection: EdgeRead,
+  tooMany: { readonly narrow: string; readonly help: string },
+): Promise<Edge[]> {
   try {
-    // `LocalSearch.edges` answers ready or throws.
-    const read = await findEdges(local.edges(backendFor(bundle), { onSkip }), selection);
-    if (read.status !== "ready") throw new Error("The local index answered no links. Read again.");
-    return [...read.edges];
-  } finally {
-    local.close();
+    return [...(await runParsed(documentsEdges, { edges }, selection, cliOperationContext())).edges];
+  } catch (error) {
+    if (error instanceof OperationRefusal && error.code === "result_too_large") {
+      throw new CliError(
+        "USAGE",
+        `more than ${EDGES_MAX_ROWS} links match, so none were listed; ${tooMany.narrow}`,
+        { help: tooMany.help, details: { reason: "TOO_MANY_LINKS", limit: EDGES_MAX_ROWS } },
+      );
+    }
+    throw classifyBundleError(operationFailure(error));
+  }
+}
+
+/** The source document through `documents.read.v1`, or `undefined` when there is none yet. */
+async function readSource(bundle: Bundle, id: string): Promise<OkfDocument | undefined> {
+  try {
+    return (await runParsed(documentsRead, { store: backendFor(bundle) }, { documentId: id }, cliOperationContext())).document as OkfDocument;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return undefined;
+    throw classifyBundleError(error);
   }
 }

@@ -11,6 +11,10 @@ import { renderUsage } from "../output.js";
 // Lists BUILT-INS ONLY (approved §B decision 9) — an external (path-addressed) recipe is not
 // enumerable, since there is no registry of "every recipe folder that might exist on disk
 // somewhere." A `recipes --path <dir>` inspect is reserved, not built.
+//
+// The catalog is the CLI's own, read locally. What it reads from a bundle, the documents under
+// conventions/ and connectors/, it reads through the operations (`documents.query.v1`, then
+// `documents.read.v1` for each), and Core's recipe-lifecycle rules judge them, as client code.
 import { parseArgs } from "node:util";
 import type { Bundle } from "@superbee/core";
 import {
@@ -25,15 +29,22 @@ import { render, resolveMode } from "../output.js";
 import { cliInvocation } from "../invocation.js";
 import type { OkfDocument, ConceptId } from "@superbee/core";
 import { readBundleOkfVersion } from "@superbee/core";
+import { CONVENTIONS_PREFIX } from "@superbee/core/kinds";
+import { CONNECTORS_PREFIX } from "@superbee/core/system-documents";
 import {
-  installedConnectorDocs,
-  installedConventionDocs,
   installedRecipes,
   isRecipeApplied,
   recipeDrifts,
   type InstalledRecipeRow,
 } from "@superbee/core/recipe-lifecycle";
 import { builtinNames, resolveRecipe, type LoadedRecipe } from "../recipe-source.js";
+import { readEveryDocument } from "./list.js";
+
+/** The whole documents under `prefix`, by id, read through the operations. */
+async function documentsUnder(bundle: Bundle, prefix: string): Promise<Map<ConceptId, OkfDocument>> {
+  const { documents } = await readEveryDocument(bundle, { prefix });
+  return new Map(documents.map((doc) => [doc.id, doc]));
+}
 import { commandFragment, commandLiteral, commandQuoted, commandToken, type CommandPrefix, type CommandText } from "../command-text.js";
 
 export const RECIPES_USAGE = `superbee recipes — browse built-in recipes before or after init
@@ -190,7 +201,7 @@ export async function recipes(argv: string[], deps: Partial<RecipesCliDeps> = {}
   }
 
   const bundle = await optionalBundle(values, resolvedDeps);
-  const installed: Map<ConceptId, OkfDocument> | undefined = bundle ? await installedConventionDocs(bundle) : undefined;
+  const installed: Map<ConceptId, OkfDocument> | undefined = bundle ? await documentsUnder(bundle, CONVENTIONS_PREFIX) : undefined;
   const appliedIds = installed === undefined ? undefined : new Set(installed.keys());
   const okfVersion = bundle ? (await readBundleOkfVersion(bundle)) ?? "0.1" : undefined;
   const now = new Date().toISOString();
@@ -233,7 +244,7 @@ export async function recipes(argv: string[], deps: Partial<RecipesCliDeps> = {}
   // With a bundle: each recipe's state, read from the stamps its conventions carry.
   const stamps: Record<string, unknown> = {};
   if (installed !== undefined) {
-    const connectors = await installedConnectorDocs(bundle!);
+    const connectors = await documentsUnder(bundle!, CONNECTORS_PREFIX);
     const { rows: installedRows, unstamped } = installedRecipes([...installed.values(), ...connectors.values()], known);
     stamps.installed_count = installedRows.length;
     stamps.installed = installedRows.map(installedRow);

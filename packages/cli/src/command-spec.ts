@@ -284,9 +284,9 @@ export const CLI_COMMAND_GROUPS = [
       {
         id: "bundleIdSet",
         leaves: [publicLeaf("bundleIdSet", "bundle id set", one, undefined, DIR_SURFACE)],
-        usage: "bundle id set <id> [--force] [--expected-version <v>] [--actor <n>] [--dir <path>]",
+        usage: "bundle id set <id> [--expected-version <v>] [--actor <n>] [--dir <path>]",
         summary:
-          "Declare this bundle's portable id (bundle_id in docs/bundle, which it creates when missing, keeping every other field); refuses to change a different existing id without --force",
+          "Declare this bundle's portable id (bundle_id in docs/bundle, which it creates when missing, keeping every other field); a declared id never changes, so a different one is refused",
       },
       {
         id: "deps",

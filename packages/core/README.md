@@ -1414,8 +1414,9 @@ declared relationships, registry warnings and informational outside-scope endpoi
 Structurally malformed inputs throw `TypeError`.
 
 The v0 shape preserves authored array order and warning metadata. It does not
-include `fields.types` or derived `freshnessHorizonMs`; adapters that already add
-these fields keep that enrichment. Projection does not establish snapshot coherence,
+include `fields.types`, derived `freshnessHorizonMs`, `order`, `undeclaredFields` or
+`deprecated`; adapters that already add these fields (`bundles.model.v1` does) keep
+that enrichment. Projection does not establish snapshot coherence,
 authorization or permission to disclose a bundle's declarations.
 
 See [explicit recipe-set structural preflight](recipe-set-preflight.md) for the opt-in read-only composition checker and its evidence limits.
