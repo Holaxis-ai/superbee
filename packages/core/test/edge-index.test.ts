@@ -268,3 +268,54 @@ test("linksOf answers the links of exactly the documents a caller read, refreshi
     }
   });
 });
+
+test("a slower refresh never writes back an older read over a newer one", async () => {
+  await withBundle("0.3", async (fixture) => {
+    await writeCorpus(fixture);
+    await unlink(path.join(fixture.root, "notes", "broken.md"));
+    const { openLocalSearchIndexWith } = await import("../src/local-search-index.js");
+    const untrusted = { contentStamp: async () => undefined };
+    const fast = await openLocalSearchIndexWith(fixture, untrusted);
+    await fast.edgeSource().heads([]);
+    // The slow refresh reads the file as it is now (v1), then waits while it changes to v2 and a
+    // faster refresh records v2.
+    await put(fixture, "tasks/b", doc("type: Task", "[v1](a.md)"));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let readSlow!: () => void;
+    const slowRead = new Promise<void>((resolve) => (readSlow = resolve));
+    const real = fixture.backend;
+    const slowBackend = {
+      list: () => real.list(),
+      read: (id: string) => real.read(id),
+      readReserved: (...args: Parameters<FilesystemBackend["readReserved"]>) => real.readReserved(...args),
+      readMany: async (ids: string[]) => {
+        const results = await real.readMany(ids);
+        readSlow();
+        await gate;
+        return results;
+      },
+    };
+    const slow = await openLocalSearchIndexWith({ ...fixture, backend: slowBackend }, untrusted);
+    try {
+      const slowDone = slow.edgeSource().heads([]);
+      await slowRead;
+      await put(fixture, "tasks/b", doc("type: Task", "[v2](a.md)"));
+      await fast.edgeSource().heads([]);
+      release();
+      await slowDone;
+      const { DatabaseSync } = await import("node:sqlite");
+      const check = new DatabaseSync(fixture.indexPath);
+      try {
+        assert.equal((check.prepare("SELECT version FROM docs WHERE id = 'tasks/b'").get() as { version: string }).version, (await real.read("tasks/b")).version);
+        assert.deepEqual(check.prepare("SELECT text FROM edges WHERE source = 'tasks/b'").all().map((row) => (row as { text: string }).text), ["v2"]);
+      } finally {
+        check.close();
+      }
+    } finally {
+      release();
+      slow.close();
+      fast.close();
+    }
+  });
+});

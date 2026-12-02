@@ -140,6 +140,48 @@ test("link show and link list read through the same index, and in memory with on
   }
 });
 
+test("a refresh by another process between a link read's calls is read again, never answered as no links", async () => {
+  const { dir, home, cleanup } = await fixture();
+  try {
+    await writeFile(path.join(dir, "notes/beta.md"), "---\ntype: Note\n---\n[cites](alpha.md)\n");
+    const { openLocalSearchIndex: open } = await import("@superbee/core/search-index");
+    let sources = 0;
+    let pending = 0;
+    // The first source's first call is followed by another handle's refresh after an unrelated file
+    // is added, so that source's next call answers `pending`.
+    const racing: typeof openLocalSearchIndex = async (options) => {
+      const index = await open(options);
+      return {
+        ...index,
+        edgeSource: (sourceOptions) => {
+          const source = index.edgeSource(sourceOptions);
+          if (++sources > 1) return source;
+          let calls = 0;
+          const after = async <T extends { status: string }>(read: Promise<T>): Promise<T> => {
+            const answer = await read;
+            if (answer.status === "pending") pending += 1;
+            if (++calls === 1) {
+              await writeFile(path.join(dir, "notes/gamma.md"), "---\ntype: Note\n---\nunrelated\n");
+              const other = await open(options);
+              await other.edgeSource({ onSkip: () => {} }).heads([]);
+              other.close();
+            }
+            return answer;
+          };
+          return { edges: (selection, limit) => after(source.edges(selection, limit)), heads: (ids) => after(source.heads(ids)) };
+        },
+      };
+    };
+    let out = "";
+    await link(["show", "notes/alpha", "--dir", dir, "--json"], { stdout: (s) => void (out += s), local: { home, openIndex: racing } });
+    assert.equal(pending, 1, "the race happened");
+    assert.equal(sources, 2, "the read moved to a new source once");
+    assert.deepEqual(JSON.parse(out).backlinks, [{ from: "notes/beta", text: "cites" }]);
+  } finally {
+    await cleanup();
+  }
+});
+
 test("the index lives under the private state root, one file per bundle folder, and nothing is written in the bundle", async () => {
   const one = await fixture();
   const two = await fixture();

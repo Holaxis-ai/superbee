@@ -662,7 +662,7 @@ async function refresh(
   let pending: Change[] = [];
   let pendingText = 0;
   const flush = (): void => {
-    apply(db, pending);
+    apply(db, pending, manifest);
     pending = [];
     pendingText = 0;
   };
@@ -800,12 +800,14 @@ function derivedRow(
 }
 
 /**
- * One write transaction. Each change is applied against the row as it is now, not as this process
- * last saw it, so two processes refreshing at once both leave a row derived from a real read.
+ * One write transaction. A stored row is replaced only while it still has the version this refresh
+ * found in `manifest`: when another process wrote it in between, that write stands, so a slower
+ * process never puts back an older read over a newer one. A file changed again since is read on the
+ * next refresh, as its stamp no longer matches.
  */
-function apply(db: Database, changes: readonly Change[]): void {
+function apply(db: Database, changes: readonly Change[], manifest: ReadonlyMap<string, ManifestRow>): void {
   if (changes.length === 0) return;
-  const find = db.prepare("SELECT rowid, state FROM main.docs WHERE id = ?");
+  const find = db.prepare("SELECT rowid, state, version FROM main.docs WHERE id = ?");
   const stampOnly = db.prepare("UPDATE main.docs SET stamp = ?, settled = ? WHERE id = ? AND version = ? AND state != ?");
   const update = db.prepare(
     "UPDATE main.docs SET version = ?, stamp = ?, settled = ?, state = ?, reason = ?, title = ?, type = ?, tags = ?, title_phrase = ?, id_phrase = ?, node = ?, head_title = ?, head_type = ?, link_error = ? WHERE rowid = ?",
@@ -825,13 +827,18 @@ function apply(db: Database, changes: readonly Change[]): void {
   // Node 26 refuses to convert to a number; nothing here reads it.
   for (const statement of [stampOnly, update, insert, remove, unindex, index, dropLinks, addLink, advance]) statement.setReadBigInts(true);
   transaction(db, () => {
-    if (changes.some((change) => change.kind !== "stamp")) advance.run();
+    let changed = false;
     for (const change of changes) {
-      const existing = find.get(change.id) as { rowid: number; state: number } | undefined;
+      const existing = find.get(change.id) as { rowid: number; state: number; version: string | null } | undefined;
       if (change.kind === "stamp") {
         stampOnly.run(change.stamp?.value ?? null, change.stamp?.settled ? 1 : 0, change.id, change.version, MALFORMED);
         continue;
       }
+      // Another process wrote this row since the manifest was read: its write stands. A missing row is
+      // always written (a file every reader lists must have one, even after another rebuilt the file).
+      const seen = manifest.get(change.id);
+      if (existing !== undefined && (seen === undefined || existing.version !== seen.version)) continue;
+      changed = true;
       if (existing !== undefined && existing.state === INDEXED) unindex.run(existing.rowid);
       // A document's links change with its row, in this transaction.
       dropLinks.run(change.id);
@@ -866,6 +873,7 @@ function apply(db: Database, changes: readonly Change[]): void {
       for (const [ordinal, occurrence] of change.links.entries())
         addLink.run(change.id, ordinal, occurrence.to, occurrence.text, occurrence.href);
     }
+    if (changed) advance.run();
   });
 }
 

@@ -1126,8 +1126,10 @@ async function indexedEdges(bundle: Bundle, filter: EdgeFilter, onSkip: (row: Sk
   const selection = edgeSelection(filter);
   const local = new LocalSearch(bundle, deps);
   try {
+    // `LocalSearch.edges` answers ready or throws.
     const read = await findEdges(local.edges(backendFor(bundle), { onSkip }), selection);
-    return read.status === "ready" ? [...read.edges] : [];
+    if (read.status !== "ready") throw new Error("The local index answered no links. Read again.");
+    return [...read.edges];
   } finally {
     local.close();
   }

@@ -212,13 +212,26 @@ export class LocalSearch {
    * The bundle's links for one read over `store`: the disk index's edge source when it can (its
    * first read brings the file up to the folder), else Core's in-memory source with the same kind of
    * note as a search's. Unreadable documents go to `onSkip`, as Core's in-memory read reports them.
+   *
+   * Another process's refresh between two calls makes the index answer `pending` (its state moved).
+   * Then the read moves once to a new source, which refreshes and pins the new state, and asks
+   * again; still not ready, it throws. It never answers `pending` as an empty read.
    */
   edges(store: StorageBackend = backendFor(this.#bundle), options: Pick<QueryOptions, "onSkip"> = {}): EdgeSource {
     let chosen: Promise<EdgeSource> | undefined;
     const source = () => (chosen ??= this.#edgeSource(store, options));
+    // The skipped documents were reported by the first source; a later one keeps its tolerance only.
+    const again = () => (chosen = this.#edgeSource(store, options.onSkip === undefined ? {} : { onSkip: () => {} }));
+    const ready = async <T extends { readonly status: string }>(read: (source: EdgeSource) => Promise<T>): Promise<T> => {
+      const first = await read(await source());
+      if (first.status === "ready") return first;
+      const second = await read(await again());
+      if (second.status === "ready") return second;
+      throw new Error("The local index kept changing while links were read. Read again.");
+    };
     return {
-      edges: async (selection, limit) => (await source()).edges(selection, limit),
-      heads: async (ids) => (await source()).heads(ids),
+      edges: (selection, limit) => ready((source) => source.edges(selection, limit)),
+      heads: (ids) => ready((source) => source.heads(ids)),
     };
   }
 
