@@ -76,6 +76,8 @@ async function answers(make: (onSkip: (skip: SkippedDoc) => void) => Promise<Edg
     out.push(await relationshipPage(source, id, 2), await relationshipPage(source, id, 30));
   }
   out.push(await source.heads(["tasks/a", "notes/plain", "notes/broken", "ghost/x", "people/p"]));
+  for (const start of [["tasks/a"], ["people/p", "notes/plain"], ["ghost/x", "tasks/b", "tasks/b"], ["notes/broken"]])
+    for (const [hops, limit] of [[1, 100], [3, 100], [3, 1], [2, 2], [0, 5]] as const) out.push(await source.walk(start, hops, limit));
   return JSON.stringify({ out, skipped }, (_key, value: unknown) => (value instanceof Map ? [...value] : value));
 }
 
@@ -169,6 +171,7 @@ test("a source that outlives another refresh answers pending, never a mix of two
       assert.equal((await other.edgeSource(skip).edges({})).status, "ready");
       assert.deepEqual(await source.edges({}), { status: "pending" });
       assert.deepEqual(await source.heads(["tasks/a"]), { status: "pending" });
+      assert.deepEqual(await source.walk(["tasks/a"], 3, 100), { status: "pending" });
       // A refresh that finds nothing changed writes nothing, and a new source reads the new state.
       const fresh = index.edgeSource(skip);
       assert.equal((await fresh.edges({ from: { ids: ["tasks/c"], prefixes: [] } })).status, "ready");
@@ -316,6 +319,47 @@ test("a slower refresh never writes back an older read over a newer one", async 
       release();
       slow.close();
       fast.close();
+    }
+  });
+});
+
+test("a walk through a hub with thousands of backlinks, cycles and two paths: the index answers what memory answers", async () => {
+  await withBundle("0.3", async (fixture) => {
+    // 3,000 notes link to one hub and to the next note (a cycle round them all); the hub links to
+    // two tasks that link to each other, and task b is also reached from note 7 (two paths).
+    await put(fixture, "hub/h", doc("type: Hub\ntitle: Hub", "[first](../tasks/a.md) [second](../tasks/b.md) [self](h.md)"));
+    await put(fixture, "tasks/a", doc("type: Task\ntitle: A", "[next](b.md)"));
+    await put(fixture, "tasks/b", doc("type: Task\ntitle: B", "[back](a.md) [gone](../ghost/x.md)"));
+    const notes = 3_000;
+    for (let i = 0; i < notes; i++) {
+      const extra = i === 7 ? " [also](../tasks/b.md)" : "";
+      await put(fixture, `notes/n-${i}`, doc(`type: Note\ntitle: Note ${i}`, `[hub](../hub/h.md) [next](n-${(i + 1) % notes}.md)${extra}`));
+    }
+    const index = await openLocalSearchIndex(fixture);
+    try {
+      const memory = await edgeSourceFromBackend(new FilesystemBackend(fixture.root));
+      const disk = index.edgeSource();
+      for (const start of [["tasks/a"], ["hub/h"], ["notes/n-7"], ["notes/n-0", "tasks/b"]])
+        for (const [hops, limit] of [[1, 100], [2, 100], [3, 100], [3, 2_999], [3, 5_000], [2, 0]] as const) {
+          const read = await disk.walk(start, hops, limit);
+          assert.deepEqual(read, await memory.walk(start, hops, limit), JSON.stringify({ start, hops, limit }));
+        }
+      // From task a: b and the hub at one hop, then every note through the hub's backlinks; capped.
+      const capped = await disk.walk(["tasks/a"], 2, 100);
+      assert.equal(capped.status, "ready");
+      if (capped.status !== "ready") return;
+      assert.equal(capped.more, true);
+      assert.equal(capped.steps.length, 100);
+      assert.deepEqual(capped.steps.slice(0, 2).map(({ id, hop, direction }) => [id, hop, direction]), [
+        ["tasks/b", 1, "outgoing"],
+        ["hub/h", 1, "incoming"],
+      ]);
+      // Note 7 is reached once, by its least link: from task b (rank 0) before the hub (rank 1).
+      const seven = capped.steps.filter(({ id }) => id === "notes/n-7");
+      assert.deepEqual(seven.map(({ hop, link }) => [hop, link.from, link.to, link.text]), [[2, "notes/n-7", "tasks/b", "also"]]);
+      assert.equal(new Set(capped.steps.map(({ id }) => id)).size, 100);
+    } finally {
+      index.close();
     }
   });
 });

@@ -26,7 +26,8 @@ import path from "node:path";
 import { FilesystemBackend, filesystemDocumentStamp } from "./backend.js";
 import { isConventionRecord } from "./convention-record.js";
 import { readManyExisting, type SkippedDoc } from "./document-scan.js";
-import type { EdgeFacetV1, EdgeHeadV1, EdgeSelectionV1, EdgeSource } from "./edges/source.js";
+import type { EdgeFacetV1, EdgeHeadV1, EdgeSelectionV1, EdgeSource, EdgeStepV1 } from "./edges/source.js";
+import { assertWalkBounds } from "./edges/walk.js";
 import { deriveRelationshipSource, readBundleOkfVersion } from "./engine.js";
 import { InvalidInputError } from "./errors.js";
 import { headsDigest } from "./heads-digest.js";
@@ -259,6 +260,11 @@ export async function openLocalSearchIndexWith(
         async heads(ids: readonly string[]) {
           const state = await snapshot();
           return typed(() => readHeads(db, state, ids));
+        },
+        async walk(start: readonly string[], hops: number, limit: number) {
+          assertWalkBounds(start, hops, limit);
+          const state = await snapshot();
+          return typed(() => readWalk(db, state, start, hops, limit));
         },
       });
     },
@@ -1155,6 +1161,65 @@ function readHeads(db: Database, state: EdgeSnapshot, ids: readonly string[]) {
       if (row !== undefined) heads.set(id, Object.freeze({ id, title: row.head_title, type: row.head_type }));
     }
     return { status: "ready" as const, heads };
+  });
+}
+
+/**
+ * One hop of a walk: every node not in `reached` that one link joins to a node of `frontier` (ranked
+ * by its position there), each with its least candidate link (rank, outgoing first, written
+ * position), ordered by rank, direction and id, at most `bound` of them. A link counts only between
+ * nodes: the frontier holds nodes, and the joined end must be one.
+ */
+const WALK_HOP_SQL = `
+  WITH f AS (SELECT key AS rank, value AS id FROM json_each(?)),
+  c AS (
+    SELECT f.rank AS rank, 0 AS dir, e.target AS id, e.source AS "from", e.target AS "to", e.text AS text, e.href AS href, e.ordinal AS ordinal
+      FROM f JOIN main.edges e ON e.source = f.id
+    UNION ALL
+    SELECT f.rank, 1, e.source, e.source, e.target, e.text, e.href, e.ordinal
+      FROM f JOIN main.edges e INDEXED BY edges_by_target ON e.target = f.id
+  ),
+  k AS (
+    SELECT c.*, ROW_NUMBER() OVER (PARTITION BY c.id ORDER BY c.rank, c.dir, c.ordinal) AS n
+      FROM c WHERE c.id NOT IN (SELECT value FROM json_each(?))
+  )
+  SELECT k.id AS id, k.dir AS dir, k."from" AS "from", k."to" AS "to", k.text AS text, k.href AS href,
+         d.head_title AS title, d.head_type AS type
+    FROM k JOIN main.docs d ON d.id = k.id AND d.node = 1
+   WHERE k.n = 1
+   ORDER BY k.rank, k.dir, k.id
+   LIMIT ?`;
+
+/** A walk (`EdgeSource.walk`) in one read transaction, one query per hop. */
+function readWalk(db: Database, state: EdgeSnapshot, start: readonly string[], hops: number, limit: number) {
+  return readSnapshot(db, state, () => {
+    const nodes = new Set(
+      (db.prepare("SELECT id FROM main.docs WHERE node = 1 AND id IN (SELECT value FROM json_each(?))").all(JSON.stringify(start)) as unknown as { id: string }[]).map(
+        ({ id }) => id,
+      ),
+    );
+    const reached: string[] = [...new Set(start.filter((id) => nodes.has(id)))];
+    let frontier = [...reached];
+    const steps: EdgeStepV1[] = [];
+    let more = false;
+    const hop = db.prepare(WALK_HOP_SQL);
+    for (let h = 1; h <= hops && frontier.length > 0 && !more; h++) {
+      const room = limit - steps.length;
+      const rows = hop.all(JSON.stringify(frontier), JSON.stringify(reached), room + 1) as unknown as {
+        id: string; dir: number; from: string; to: string; text: string; href: string; title: string | null; type: string | null;
+      }[];
+      if (rows.length > room) {
+        more = true;
+        rows.length = room;
+      }
+      frontier = [];
+      for (const { id, dir, from, to, text, href, title, type } of rows) {
+        steps.push(Object.freeze({ id, title, type, hop: h, direction: dir === 0 ? "outgoing" : "incoming", link: { from, to, text, href } }));
+        reached.push(id);
+        frontier.push(id);
+      }
+    }
+    return { status: "ready" as const, steps, more };
   });
 }
 

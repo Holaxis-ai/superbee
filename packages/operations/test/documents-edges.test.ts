@@ -30,6 +30,7 @@ function source(answer: EdgeReadV1 = { status: "ready", edges: ROWS, more: false
       return answer;
     },
     heads: async () => ({ status: "uninstalled" }),
+    walk: async () => ({ status: "uninstalled" }),
   };
   return { edges, asked };
 }
@@ -68,6 +69,7 @@ test("selectors outside the schema are refused before the source is asked", asyn
   const edges: EdgeSource = {
     edges: async () => assert.fail("the source must not be asked"),
     heads: async () => assert.fail("the source must not be asked"),
+    walk: async () => assert.fail("the source must not be asked"),
   };
   for (const input of [
     { from: "" },

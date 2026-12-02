@@ -5,7 +5,8 @@
 import { compareCodePoints } from "../code-point-order.js";
 import type { RelationshipSource } from "../relationships.js";
 import type { Link } from "../types.js";
-import type { EdgeFacetV1, EdgeHeadV1, EdgeSelectionV1, EdgeSource } from "./source.js";
+import type { EdgeFacetV1, EdgeHeadV1, EdgeSelectionV1, EdgeSource, EdgeStepV1 } from "./source.js";
+import { assertWalkBounds } from "./walk.js";
 
 function matches(value: string, facet: EdgeFacetV1 | undefined): boolean {
   return facet === undefined || facet.ids.includes(value) || facet.prefixes.some((prefix) => value.startsWith(prefix));
@@ -81,6 +82,53 @@ export function memoryEdgeSource(sources: readonly RelationshipSource[]): EdgeSo
         if (head) found.set(id, head);
       }
       return { status: "ready" as const, heads: found };
+    },
+    async walk(start: readonly string[], hops: number, limit: number) {
+      assertWalkBounds(start, hops, limit);
+      const reached = new Set<string>();
+      let frontier: string[] = [];
+      for (const id of start)
+        if (heads.has(id) && !reached.has(id)) {
+          reached.add(id);
+          frontier.push(id);
+        }
+      const steps: EdgeStepV1[] = [];
+      let more = false;
+      for (let hop = 1; hop <= hops && frontier.length > 0 && !more; hop++) {
+        // Each new node's least candidate: [rank, direction (0 outgoing), written position, row].
+        const best = new Map<string, readonly [number, 0 | 1, number, Link]>();
+        const consider = (id: string, candidate: readonly [number, 0 | 1, number, Link]) => {
+          if (reached.has(id) || !heads.has(id)) return;
+          const held = best.get(id);
+          if (held === undefined || (candidate[0] - held[0] || candidate[1] - held[1] || candidate[2] - held[2]) < 0)
+            best.set(id, candidate);
+        };
+        for (const [rank, id] of frontier.entries()) {
+          const own = bySource.get(id);
+          if (own) for (const position of range(own)) consider(rows[position]!.to, [rank, 0, position - own[0], rows[position]!]);
+          for (const position of targets().get(id) ?? []) {
+            const row = rows[position]!;
+            consider(row.from, [rank, 1, position - bySource.get(row.from)![0], row]);
+          }
+        }
+        const level = [...best].sort(
+          ([a, x], [b, y]) => x[0] - y[0] || x[1] - y[1] || compareCodePoints(a, b),
+        );
+        const room = limit - steps.length;
+        if (level.length > room) {
+          more = true;
+          level.length = room;
+        }
+        frontier = [];
+        for (const [id, [, direction, , { from, to, text, href }]] of level) {
+          const head = heads.get(id)!;
+          const link = { from, to, text, href };
+          steps.push(Object.freeze({ id, title: head.title, type: head.type, hop, direction: direction === 0 ? "outgoing" : "incoming", link }));
+          reached.add(id);
+          frontier.push(id);
+        }
+      }
+      return { status: "ready" as const, steps, more };
     },
   });
 }

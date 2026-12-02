@@ -48,6 +48,29 @@ export type EdgeHeadsReadV1 =
   | { readonly status: "ready"; readonly heads: ReadonlyMap<string, EdgeHeadV1> }
   | { readonly status: "pending" | "uninstalled" };
 
+/** A document a walk reached, and the one link that reached it. */
+export interface EdgeStepV1 {
+  readonly id: string;
+  /** The trimmed `title`, or null, as its head carries it. */
+  readonly title: string | null;
+  /** The trimmed `type`, or null, as its head carries it. */
+  readonly type: string | null;
+  /** How many links from a start: 1 for a start's neighbor. */
+  readonly hop: number;
+  /** `outgoing`: `link` was written in the document reached before this one (`link.to` is this
+   * one); `incoming`: written in this one, to it (`link.from` is this one, a backlink). */
+  readonly direction: "outgoing" | "incoming";
+  /** The link, as `edges` answers it. The other end is a start or a step listed before this one. */
+  readonly link: Link;
+}
+
+/** A walk's answer: `ready` with the documents reached in walk order, `more` when the walk reached
+ * more than its limit within its hops (then `steps` is exactly the first `limit`); otherwise as
+ * {@link EdgeReadV1}. Never a partial answer. */
+export type EdgeWalkReadV1 =
+  | { readonly status: "ready"; readonly steps: readonly EdgeStepV1[]; readonly more: boolean }
+  | { readonly status: "pending" | "uninstalled" };
+
 export interface EdgeSource {
   /**
    * The link occurrences matching `selection`, at most `limit` of them (every one when absent). A
@@ -59,4 +82,18 @@ export interface EdgeSource {
   edges(selection: EdgeSelectionV1, limit?: number): Promise<EdgeReadV1>;
   /** The nodes among `ids`; an id that is no node is absent from the map. */
   heads(ids: readonly string[]): Promise<EdgeHeadsReadV1>;
+  /**
+   * The nodes within `hops` links of `start`, following links both ways, breadth first, each node
+   * once, at most `limit` of them (starts not counted). Only links between nodes are followed, so a
+   * link to a missing document, a self link and a link across bundles never are. A start that is no
+   * node is left out; a repeated start counts once.
+   *
+   * The order is exact, so every source answers the same steps. Starts are ranked as given. Hop
+   * `h` holds every node not reached before it that one link joins to a node of hop `h - 1`. Each
+   * is reached by its least candidate link, by: the rank of the node it is reached from; `outgoing`
+   * before `incoming`; then the link's written position in its own document. Hop `h` is ordered by
+   * that rank, that direction, then the node id in code points, and ranked in that order for hop
+   * `h + 1`. Steps run hop by hop.
+   */
+  walk(start: readonly string[], hops: number, limit: number): Promise<EdgeWalkReadV1>;
 }
