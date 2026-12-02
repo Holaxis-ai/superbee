@@ -349,7 +349,7 @@ export const CLI_COMMAND_GROUPS = [
         leaves: [publicLeaf("docUpdate", "doc update", one, undefined, DIR_BODY_FILE_DYNAMIC_SURFACE)],
         usage:
           "doc update <id> [--<field> <value> ...] [--title <t>] [--type <t>] [--stale-after <iso>] [--body <s> | --body-file <p>] [--expected-version <v>] [--actor <n>] [--dir <path>]",
-        summary: "Patch given fields (incl. kind-declared fields like --progress_status) of an existing doc, preserving the rest; optimistic-CAS with --expected-version",
+        summary: "Patch given fields (incl. kind-declared fields like --progress_status) of an existing doc, preserving the rest; optimistic-CAS with --expected-version. Without it, --body/--body-file replaces whatever body is stored, retried over a concurrent edit",
       },
       {
         id: "docField",
