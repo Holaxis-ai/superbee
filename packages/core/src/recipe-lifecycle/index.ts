@@ -41,6 +41,7 @@ export type {
   RecipePageResult,
   RecipeReferenceResult,
 } from "./install.js";
+export { legacyEntryAlias, legacyRegistryAlias } from "./legacy-aliases.js";
 export { applyRecipeEvolution, planRecipeEvolution } from "./evolution.js";
 export type { DocumentSetCommit, DocumentSetWrite } from "./set-commit.js";
 export type {

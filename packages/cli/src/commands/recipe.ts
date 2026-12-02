@@ -13,9 +13,10 @@ import type { RecipeInstallDeps } from "./recipe-install.js";
 //
 // Mirrors `new.ts`'s create-only / expect-absent-CAS receipt shape, but at the RECIPE level: each
 // of the recipe's convention docs is written via the engine's expect-absent CAS create
-// (`installRecipe` from `@superbee/core/recipe-lifecycle`), so a doc that already exists is left
-// untouched (idempotent changed:false) rather than erroring or overwriting. A built-in and an
-// external recipe both flow through `resolveRecipe` -> `installRecipe` — the SAME functions, no
+// (Core's `installRecipe`, run by the `recipes.preview-install.v1` / `recipes.apply-install.v1`
+// operations: `recipe-add-operations.ts`), so a doc that already exists is left untouched
+// (idempotent changed:false) rather than erroring or overwriting. A built-in and an external recipe
+// both flow through `resolveRecipe` -> the install operations — the SAME functions, no
 // special-casing — which is what makes recipe application generic rather than a one-off
 // `init`-only special case.
 import { parseArgs } from "node:util";
@@ -27,9 +28,11 @@ import { parseLeafOrUsage } from "../args.js";
 import { CLI_LEAVES } from "../command-spec.js";
 import { render, resolveMode } from "../output.js";
 import { cliInvocation, exactCliInvocation } from "../invocation.js";
-import { installRecipe, planRecipeDeclarationRetirement, planRecipeDeclarationRetirementApply, applyRecipeDeclarationRetirement, RecipeRetirementApplyError } from "@superbee/core/recipe-lifecycle";
+import { planRecipeDeclarationRetirement, planRecipeDeclarationRetirementApply, applyRecipeDeclarationRetirement, RecipeRetirementApplyError } from "@superbee/core/recipe-lifecycle";
 import { backendFor } from "@superbee/core/bundle-ops";
 import { applyRecipeEvolutionPlan, previewRecipeEvolution } from "../recipe-evolution-operations.js";
+import { installRecipeThroughOperations } from "../recipe-add-operations.js";
+import type { RecipeInstallResult } from "@superbee/core/recipe-lifecycle";
 import { resolveRecipe, type LoadedRecipe, type RecipeError } from "../recipe-source.js";
 import { resolveIndexRecipe, resolveCookbook, type VerifiedIndexRecipe } from "@superbee/core/recipe-sources";
 import { acquireRecipeIndex, type FetchLike, type RecipeIndexLimits } from "../recipe-source-index.js";
@@ -500,14 +503,9 @@ async function installReceipt(
   actor: string | undefined,
   evolve: string | undefined,
 ): Promise<Record<string, unknown>> {
-  // Core's recipe lifecycle throws typed errors; classify them here, through the one CLI mapping,
-  // so this command throws a CliError like every other command.
-  let result: Awaited<ReturnType<typeof installRecipe>>;
-  try {
-    result = await installRecipe(bundle, recipe, { actor });
-  } catch (error) {
-    throw classifyBundleError(error);
-  }
+  // The install operations run Core's installer and hand back its whole result; a failure arrives
+  // as the CliError Core's typed error has always mapped to.
+  const result: RecipeInstallResult = await installRecipeThroughOperations(bundle, recipe, actor);
 
   // Duplicate-`governs` against the TARGET bundle (approved §B decision 8(ii)) is surfaced via the
   // EXISTING `loadKinds` machinery, post-apply — no new conflict machinery. A doc that lost its
