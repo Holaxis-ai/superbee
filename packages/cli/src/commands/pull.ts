@@ -3,10 +3,10 @@ import { renderUsage } from "../output.js";
 // reverse of `promote`.
 //
 // ROUTES BY TARGET, symmetric with `promote` (A6, I8): a `--doc-key` ending `.md` (case-insensitive,
-// B6) is a DOC — delivered as the CANONICAL OKF re-serialization via `readDocVersioned` + core's
-// `stringifyDoc` (the ONE serializer). This is
+// B6) is a DOC — read with the shared `documents.read.v1` operation and delivered as the CANONICAL
+// OKF re-serialization via core's `stringifyDoc` (the ONE serializer). This is
 // deliberately different from `doc read --out`'s LOCAL path (which streams raw on-disk bytes): `pull`
-// is built fresh on the ENGINE API and is backend-agnostic by design. For an ENGINE-WRITTEN doc this
+// reads through the operation over the bundle's store and is backend-agnostic by design. For an ENGINE-WRITTEN doc this
 // is byte-identical to the original (`stringifyDoc` is exactly what `writeDoc` used to produce the
 // on-disk bytes in the first place); a hand-edited file with idiosyncratic YAML formatting (unusual
 // quoting, key order, comments) round-trips to the canonical form, not its original bytes — the SAME
@@ -38,13 +38,16 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { homedir } from "node:os";
 import {
-  readDocVersioned,
   readBlob,
   stringifyDoc,
   conceptIdFromPath,
   blobVersion,
   type Bundle,
+  type Frontmatter,
 } from "@superbee/core";
+import { backendFor } from "@superbee/core/bundle-ops";
+import { documentsRead, runParsed } from "@superbee/operations";
+import { cliOperationContext, operationFailure } from "../local-operations.js";
 import { openBundle } from "../bundle.js";
 import { CliError, toExit, asHandled, classifyBundleError } from "../errors.js";
 import { parseLeafOrUsage } from "../args.js";
@@ -137,23 +140,27 @@ interface PullResult {
   fields: Record<string, unknown>;
 }
 
+/** The doc route: `documents.read.v1` over the bundle's store, re-serialized canonically. Core's
+ * read failures (a missing, unsafe, reserved or malformed document) are worded as `doc read` words them. */
 async function pullDoc(bundle: Bundle, key: string): Promise<PullResult> {
   const canonicalPath = key.slice(0, -3) + ".md";
   const id = conceptIdFromPath(canonicalPath);
-  let result: Awaited<ReturnType<typeof readDocVersioned>>;
+  let result: Awaited<ReturnType<typeof documentsRead.run>>;
   try {
-    result = await readDocVersioned(bundle, id);
+    result = await runParsed(documentsRead, { store: backendFor(bundle) }, { documentId: id }, cliOperationContext());
   } catch (err) {
-    throw readErrorToCliError(err, id);
+    throw readErrorToCliError(operationFailure(err), id);
   }
-  const raw = stringifyDoc(result.doc.frontmatter, result.doc.body);
+  const { document } = result;
+  // The read answers Core's own stored frontmatter; only the wire type is looser.
+  const raw = stringifyDoc(document.frontmatter as Frontmatter, document.body);
   const bytes = Buffer.from(raw, "utf8");
   return {
     bytes,
     fields: {
       route: "doc",
-      id: result.doc.id,
-      type: result.doc.frontmatter.type,
+      id: document.id,
+      type: document.frontmatter.type,
       version: result.version,
       size_bytes: bytes.byteLength,
     },
