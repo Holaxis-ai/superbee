@@ -61,15 +61,15 @@ export async function fetchDocumentOpenCommand(documentId: string): Promise<stri
 }
 
 /**
- * Every valid durable View from the server-owned shared catalog. Discovery no longer re-runs in
- * the browser: the web launcher, CLI, and MCP all consume the same runtime projection.
+ * The bundle's registered Views, as `views.list.v1` lists them (the CLI's `view list` and the MCP
+ * `list_views` tool list the same). A View without a title is shown by its id.
  */
 export async function listPages(): Promise<PageEntry[]> {
   const payload = await readShellJson<{
     views?: Array<{
-      id: string;
+      registryId: string;
       version: string;
-      title: string;
+      title?: string;
       access: BridgeCapability;
       description?: string;
       actor?: string;
@@ -78,9 +78,9 @@ export async function listPages(): Promise<PageEntry[]> {
     }>;
   }>("/__ui/views");
   return (payload.views ?? []).map((entry) => ({
-    id: entry.id,
+    id: entry.registryId,
     version: entry.version,
-    title: entry.title,
+    title: entry.title ?? entry.registryId,
     bridge: entry.access,
     ...(entry.description ? { description: entry.description } : {}),
     ...(entry.actor ? { actor: entry.actor } : {}),

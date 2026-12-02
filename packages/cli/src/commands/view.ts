@@ -1,10 +1,10 @@
 import { renderUsage } from "../output.js";
 import { parseArgs } from "node:util";
-import { listViewCatalog } from "@superbee/view-runtime";
 import { parseSelectorOrUsage } from "../args.js";
 import { CLI_LEAVES } from "../command-spec.js";
 import { maybeAutoPull } from "../autopull.js";
 import { openBundle } from "../bundle.js";
+import { localViews } from "../local-operations.js";
 import { CliError } from "../errors.js";
 import { cliInvocation } from "../invocation.js";
 import { commandToken } from "../command-text.js";
@@ -21,8 +21,10 @@ Usage:
   superbee view update <viewId> --expected-version <sha256:...> [--file <path>] [--dir <path>] [--json]
   superbee view create <name> --title <text> [--description <text>] [--access bundle-read|none] [--file <path>] [--dir <path>] [--json]
 
-Lists the same registered durable Views used by the web launcher and MCP list_views tool. Rows are
-sorted by stable View id and include the declared access and optional presentation hint.
+Lists the bundle's registered Views (views.list.v1, the same list as the web launcher and the MCP
+list_views tool): every View document that is a valid registration, sorted by id, with its declared
+access and optional title, description and presentation. Whether a View's HTML opens is checked
+when it is opened; superbee status names registrations that are broken.
 Open selects one exact registered local View through the reusable managed UI. Its private,
 one-use browser handoff expires after 60 seconds and establishes this UI authority's session;
 the shell still requires approval for executable data-bearing View bytes. No reusable session
@@ -112,19 +114,16 @@ export async function view(argv: string[], deps: Partial<ViewCliDeps> = {}): Pro
   }
 
   await (deps.autoPull ?? maybeAutoPull)(values.dir);
-  const catalog = await listViewCatalog(await openBundle(values.dir));
-  const rows = limit === 0 ? catalog.entries : catalog.entries.slice(0, limit);
-  const truncated = rows.length < catalog.total;
+  const all = await localViews(await openBundle(values.dir));
+  const rows = limit === 0 ? all : all.slice(0, limit);
+  const truncated = rows.length < all.length;
   stdout(render({
     views: {
-      count: catalog.total,
+      count: all.length,
       shown: rows.length,
       truncated,
       rows,
     },
-    invalid_registrations: catalog.invalidRegistrations,
-    unavailable_entries: catalog.unavailableEntries,
-    skipped_documents: catalog.skippedDocuments,
     ...(truncated ? { help: [`${cliInvocation()} view list --limit 0`] } : {}),
   }, resolveMode(values)));
 }

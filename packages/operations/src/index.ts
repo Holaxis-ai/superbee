@@ -36,6 +36,7 @@ export { documentsHistory, type HistoryPorts, type HistoryReader, type HistoryVe
 export { kindsChangeField, type KindChangePorts } from "./kinds-change-field.js";
 export { kindsApplyDraft, kindsPreviewDraft, type KindDraftApplyPorts, type KindDraftPorts } from "./kinds-draft.js";
 export { linksAdd, type LinkAddPorts } from "./links-add.js";
+export { viewsList, type ViewsListPorts } from "./views-list.js";
 export {
   recipesApplyEvolution,
   recipesPreviewEvolution,

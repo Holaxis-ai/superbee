@@ -31,6 +31,7 @@ import { documentsDelete, type DocumentDeleter } from "./documents-delete.js";
 import { documentsEdges } from "./documents-edges.js";
 import { documentsHistory, type HistoryReader, type HistoryVersion } from "./documents-history.js";
 import { documentsQuery } from "./documents-query.js";
+import { viewsList } from "./views-list.js";
 import { documentsRead } from "./documents-read.js";
 import { documentsRelationships, type RelationshipsBeyondGraph } from "./documents-relationships.js";
 import { documentsReplace } from "./documents-replace.js";
@@ -371,4 +372,5 @@ export const localOperations: readonly LocalOperation[] = Object.freeze([
   local(recipesApplyInstall, (all) => all),
   local(recipesPreviewEvolution, (all) => all),
   local(recipesPreviewInstall, (all) => all),
+  local(viewsList, (all) => all),
 ]);

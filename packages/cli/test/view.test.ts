@@ -12,7 +12,7 @@ import { createBundleRouter } from "../../ui-server/dist/bundle-router.js";
 import { CliError } from "../src/errors.js";
 import type { ManagedUiControllerOptions } from "../src/ui/managed-authority.js";
 
-test("view list is discoverable and projects the shared durable catalog", async () => {
+test("view list is discoverable and lists every registered View through views.list.v1", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "aslite-view-list-"));
   try {
     const bundle = await initBundle(dir);
@@ -33,16 +33,34 @@ test("view list is discoverable and projects the shared durable catalog", async 
       new TextEncoder().encode("<!doctype html><title>Roadmap</title>"),
       "text/html; charset=utf-8",
     );
-    let output = "";
-    await view(["list", "--dir", dir, "--json"], {
-      stdout: (text) => { output += text; },
-      autoPull: async () => {},
+    // A registration whose entry is missing is still a View: opening it is what checks the bytes.
+    await writeDoc(bundle, {
+      id: "views-registry/draft",
+      frontmatter: { type: "View", entry: "views/draft.html" },
+      body: "",
     });
-    const parsed = JSON.parse(output);
-    assert.equal(parsed.views.count, 1);
-    assert.equal(parsed.views.rows[0].id, "views-registry/roadmap");
-    assert.equal(parsed.views.rows[0].entry, undefined);
-    assert.equal(parsed.views.rows[0].presentation, "workspace");
+    let output = "";
+    const list = async (...args: string[]) => {
+      output = "";
+      await view(["list", "--dir", dir, "--json", ...args], {
+        stdout: (text) => { output += text; },
+        autoPull: async () => {},
+      });
+      return JSON.parse(output);
+    };
+    const parsed = await list();
+    assert.deepEqual(Object.keys(parsed), ["views"]);
+    assert.equal(parsed.views.count, 2);
+    assert.equal(parsed.views.truncated, false);
+    assert.deepEqual(parsed.views.rows.map((row: { registryId: string }) => row.registryId), ["views-registry/draft", "views-registry/roadmap"]);
+    assert.deepEqual(parsed.views.rows[0], { registryId: "views-registry/draft", version: parsed.views.rows[0].version, access: "none" });
+    assert.equal(parsed.views.rows[1].title, "Roadmap");
+    assert.equal(parsed.views.rows[1].access, "bundle-read");
+    assert.equal(parsed.views.rows[1].entry, undefined);
+    assert.equal(parsed.views.rows[1].presentation, "workspace");
+    const capped = await list("--limit", "1");
+    assert.deepEqual([capped.views.count, capped.views.shown, capped.views.truncated], [2, 1, true]);
+    assert.match(capped.help[0], /view list --limit 0$/);
     assert.ok(KNOWN_COMMANDS.includes("view"));
     assert.ok(COMMAND_GROUPS.flatMap((group) => group.commands).some((row) => row.usage.startsWith("view list")));
   } finally {

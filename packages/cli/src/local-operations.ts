@@ -6,7 +6,17 @@
 import { versionOfBytes, type Bundle } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
 import type { StorageBackend } from "@superbee/core/storage";
-import { OperationRefusal, answerSchema, jsonSchema, type OperationAnswer, type OperationContext } from "@superbee/operations";
+import {
+  OperationRefusal,
+  VIEWS_PAGE_SIZE,
+  answerSchema,
+  jsonSchema,
+  runParsed,
+  viewsList,
+  type OperationAnswer,
+  type OperationContext,
+  type ViewRow,
+} from "@superbee/operations";
 import { localOperations, localPorts, type LocalPorts } from "@superbee/operations/local";
 import { operationTool, type OperationTool } from "@superbee/operations/tools";
 import { assertActorAcceptedByBundle } from "./actor.js";
@@ -55,6 +65,25 @@ export function localBundlePorts(
   return Object.defineProperty(ports, "close", { value: () => local.close(), enumerable: false }) as LocalPorts & {
     readonly close: () => void;
   };
+}
+
+/** Every registered View in `bundle`, in id order: each page of `views.list.v1`, as `view list` and
+ * the web launcher list them. A refusal is said as the CLI says the failure behind it. */
+export async function localViews(bundle: Bundle, context: OperationContext = cliOperationContext()): Promise<ViewRow[]> {
+  const store = backendFor(bundle);
+  const views: ViewRow[] = [];
+  let after: string | undefined;
+  do {
+    let page: Awaited<ReturnType<typeof viewsList.run>>;
+    try {
+      page = await runParsed(viewsList, { store }, { limit: VIEWS_PAGE_SIZE, ...(after === undefined ? {} : { after }) }, context);
+    } catch (error) {
+      throw operationFailure(error);
+    }
+    views.push(...page.views);
+    after = page.next;
+  } while (after !== undefined);
+  return views;
 }
 
 /** The bundle id a local relationship cursor names: this folder's root, hashed, so a cursor from

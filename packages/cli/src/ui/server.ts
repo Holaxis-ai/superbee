@@ -9,6 +9,7 @@ import {
 import type { Bundle } from "@superbee/core";
 import { renderDocumentToStaticHtml } from "@superbee/markdown-renderer/static";
 import { deriveBundleDisplayName } from "../bundle-name.js";
+import { localViews } from "../local-operations.js";
 import { serveEmbeddedUiAsset } from "./assets.js";
 import { createSharingLoader, createWorkspacesLoader } from "./sharing.js";
 import { LocalViewAuthorizationStore } from "./view-authorizations.js";
@@ -20,6 +21,7 @@ type InjectedUiServerOption =
   | "resolveBundleDisplayName"
   | "loadSharingSummary"
   | "loadWorkspaces"
+  | "listViews"
   | "renderDocument";
 export type UiServerOptions = Omit<RuntimeUiServerOptions, InjectedUiServerOption>;
 
@@ -34,5 +36,6 @@ export function bootUiServer(options: UiServerOptions): Promise<UiServerHandle> 
     resolveBundleDisplayName: captureRuntimeCallback(async (bundle: Bundle) => (await deriveBundleDisplayName(bundle)).name),
     loadSharingSummary: createSharingLoader(options.bundle.root),
     loadWorkspaces: createWorkspacesLoader(options.bundle.root),
+    listViews: () => localViews(options.bundle),
   });
 }

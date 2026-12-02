@@ -73,18 +73,6 @@ export {
   type SaveTransientViewResult,
 } from "./transient-save.js";
 
-export {
-  listViewCatalog,
-  listViewCatalogPage,
-  projectViewCatalog,
-  type ViewCatalog,
-  type ViewCatalogEntry,
-  type ViewCatalogPage,
-  type ViewCatalogPageOptions,
-  type ViewCatalogProjectionOptions,
-  type ViewPresentation,
-} from "./catalog.js";
-
 interface BasePageLaunch {
   launchId: string;
   nonce: string;

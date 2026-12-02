@@ -1,7 +1,7 @@
 // The local MCP app's seam to operations (`view-workspace/v1`): a workspace runs the local
 // operations on its own folder, and the catalog runs a local or Git workspace's reads by id
 // instead of stopping; its writes go only through their own tools. The document read and search behind the app's tools go through
-// `documents.read.v1` and `documents.search.v1`.
+// `documents.read.v1` and `documents.search.v1`; its View list is `views.list.v1`.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, realpath, rm, writeFile, mkdir } from "node:fs/promises";
@@ -69,6 +69,15 @@ test("a fixed-folder workspace runs operations on its files: read, search and a 
     assert.deepEqual(missing.ok ? undefined : missing.error.code, "document_not_found");
     await assert.rejects(workspace.document("notes/absent"), (error: unknown) => error instanceof CliError && error.code === "NOT_FOUND");
     await assert.rejects(workspace.search({ query: "" }), (error: unknown) => error instanceof CliError && error.code === "USAGE");
+    // The app's View list is views.list.v1 (list_views): every registration, the entry unread.
+    await mkdir(path.join(dir, "views-registry"), { recursive: true });
+    await writeFile(path.join(dir, "views-registry", "board.md"), "---\ntype: View\ntitle: Board\nentry: views/board.html\naccess: bundle-read\n---\n");
+    assert.equal(localOperationTools().find(({ operationId }) => operationId === "views.list.v1")?.toolName, "list_views");
+    const views = await workspace.runOperation("views.list.v1", {});
+    assert.deepEqual(
+      views.ok && (views.data as { views: { registryId: string; title: string; access: string }[] }).views.map(({ registryId, title, access }) => [registryId, title, access]),
+      [["views-registry/board", "Board", "bundle-read"]],
+    );
     const unknown = await workspace.runOperation("bundles.list.v1", {});
     assert.deepEqual(unknown.ok ? undefined : unknown.error.code, "unknown_operation");
 

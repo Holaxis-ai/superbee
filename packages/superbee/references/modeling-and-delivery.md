@@ -85,7 +85,7 @@ stored. A stored document over a limit, or with invalid YAML, fails `doc read` w
 `FRONTMATTER_ALIAS_LIMIT`, `FRONTMATTER_CYCLE` or `FRONTMATTER_MALFORMED`).
 
 `superbee status` and `superbee list` name affected documents. `search`, `query`, `index generate`,
-`link list`, `link show` and `view list` skip it, say so, and keep working. `doc update` and
+`link list` and `link show` skip it, say so, and keep working; `view list` leaves it out. `doc update` and
 `doc field` cannot change it. To clear it, edit the frontmatter in the file or run
 `superbee doc delete <id>`. Removing or rewriting someone's document is the person's call, so ask
 first.

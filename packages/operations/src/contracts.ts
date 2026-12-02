@@ -141,6 +141,17 @@ export {
 export { LIST_MAX_BUNDLES, LIST_MAX_OUTPUT_BYTES, bundlesListContract } from "./bundles-list-contract.js";
 export { HISTORY_MAX_VERSIONS, documentsHistoryContract } from "./documents-history-contract.js";
 export {
+  VIEWS_PAGE_SIZE,
+  VIEW_ACCESS,
+  VIEW_DESCRIPTION_MAX,
+  VIEW_LABEL_MAX,
+  VIEW_PRESENTATIONS,
+  VIEW_TITLE_MAX,
+  viewRowSchema,
+  viewsListContract,
+  type ViewRow,
+} from "./views-list-contract.js";
+export {
   RECIPE_EVOLUTION_MAX_BLOCKERS,
   RECIPE_EVOLUTION_MAX_OUTPUT_BYTES,
   planTokenSchema,

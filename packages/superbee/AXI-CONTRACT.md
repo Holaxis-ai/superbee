@@ -446,9 +446,10 @@ verbs; a reserved file keeps the hand merge. Evidence: `packages/cli/test/sync-g
 `packages/board-git/test/saved-copies.test.ts`.
 
 In a local bundle or Git board, one unreadable document does not stop whole-bundle reads: `list`,
-`query`, `search`, `index generate`, `link list`, `link show`, `status`, `view list` and
-`kinds --coverage` skip and report it. `doc read`, `doc update` and `doc field` on that document fail
-with the same `RUNTIME` error. Editing its frontmatter in the file or `doc delete <id>` clears it.
+`query`, `search`, `index generate`, `link list`, `link show`, `status` and `kinds --coverage`
+skip and report it; `view list` leaves it out. `doc read`, `doc update` and `doc field` on that
+document fail with the same `RUNTIME` error. Editing its frontmatter in the file or
+`doc delete <id>` clears it.
 
 ## Document import
 
