@@ -74,7 +74,7 @@ const MAX_QUERY_PREFIX_BYTES = 512;
 /** The most values one `field` filter may list. */
 const MAX_FIELD_VALUES = 32;
 const MAX_CANONICAL_ID_BYTES = 512;
-/** `documents.edges.v1`'s own row ceiling; the operation refuses above it. */
+/** `documents.edges.v1`'s page size: more matching links than one page holds is refused here. */
 const MAX_EDGE_ROWS = 1000;
 const MAX_DOCUMENT_BODY_BYTES = 1024 * 1024;
 const MAX_REPLY_BYTES = 2 * 1024 * 1024;
@@ -568,10 +568,11 @@ function translate(
       };
     }
     case "edges": {
-      // The operation's rows and order, as they are; above its cap it refuses (`result_too_large`).
-      const edges = (data as { edges: { from: string; to: string; text: string }[] }).edges.map(
-        ({ from, to, text }) => ({ from, to, text }),
-      );
+      // The operation's rows and order, as they are. One page is every row only when it names no
+      // next; past one page the bridge refuses (as it refuses `result_too_large`), never a cut list.
+      const page = data as { edges: { from: string; to: string; text: string }[]; next?: string };
+      if (page.next !== undefined) throw new BridgeFailure("TOO_LARGE", `more than ${MAX_EDGE_ROWS} links match`);
+      const edges = page.edges.map(({ from, to, text }) => ({ from, to, text }));
       return { edges, count: edges.length };
     }
     case "graph": {

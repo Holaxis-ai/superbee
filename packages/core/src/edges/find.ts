@@ -28,8 +28,13 @@ export function edgeSelection(filter: EdgeFilter): EdgeSelectionV1 {
   return { ...(from ? { from } : {}), ...(to ? { to } : {}), ...(filter.text === undefined ? {} : { text: filter.text }) };
 }
 
-const byFromToText = (a: Link, b: Link) =>
+const byFromToText = (a: Pick<Link, "from" | "to" | "text">, b: Pick<Link, "from" | "to" | "text">) =>
   compareCodePoints(a.from, b.from) || compareCodePoints(a.to, b.to) || compareCodePoints(a.text, b.text);
+
+/** `edges` ordered by `from`, `to` and `text` in code points; equal rows keep their order. A copy. */
+export function sortEdges<T extends Pick<Link, "from" | "to" | "text">>(edges: readonly T[]): T[] {
+  return [...edges].sort(byFromToText);
+}
 
 /**
  * The edges matching `selection`, ordered by `from`, `to` and `text` in code points (UTF-8 byte
@@ -40,5 +45,5 @@ export async function findEdges(source: EdgeSource, selection: EdgeSelectionV1, 
   const read = await source.edges(selection, limit);
   if (read.status !== "ready") return read;
   if (read.more) return { status: "ready", edges: [], more: true };
-  return { status: "ready", edges: [...read.edges].sort(byFromToText), more: false };
+  return { status: "ready", edges: sortEdges(read.edges), more: false };
 }

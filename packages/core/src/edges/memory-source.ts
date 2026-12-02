@@ -5,7 +5,8 @@
 import { compareCodePoints } from "../code-point-order.js";
 import type { RelationshipSource } from "../relationships.js";
 import type { Link } from "../types.js";
-import type { EdgeFacetV1, EdgeHeadV1, EdgeSelectionV1, EdgeSource, EdgeStepV1 } from "./source.js";
+import { assertEdgeReadBounds } from "./read-bounds.js";
+import type { EdgeFacetV1, EdgeHeadV1, EdgePositionV1, EdgeSelectionV1, EdgeSource, EdgeStepV1 } from "./source.js";
 import { assertWalkBounds } from "./walk.js";
 
 function matches(value: string, facet: EdgeFacetV1 | undefined): boolean {
@@ -42,6 +43,20 @@ export function memoryEdgeSource(sources: readonly RelationshipSource[]): EdgeSo
     }
     return byTarget;
   };
+  /** The first row past `after`: a source's own range from `after.ordinal + 1`, else the first row
+   * of the first source sorting after `after.from`. */
+  const firstAfter = ({ from, ordinal }: EdgePositionV1): number => {
+    const own = bySource.get(from);
+    if (own) return Math.min(own[0] + ordinal + 1, own[1]);
+    let low = 0;
+    let high = ordered.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (compareCodePoints(ordered[middle]!.id, from) <= 0) low = middle + 1;
+      else high = middle;
+    }
+    return low === ordered.length ? rows.length : bySource.get(ordered[low]!.id)![0];
+  };
   const range = ([start, end]: readonly [number, number]) => Array.from({ length: end - start }, (_, i) => start + i);
   /** The rows a facet can match, seeking by source or target id; a prefix scans. */
   const seek = (facet: EdgeFacetV1, by: "from" | "to"): number[] => {
@@ -57,13 +72,16 @@ export function memoryEdgeSource(sources: readonly RelationshipSource[]): EdgeSo
   };
 
   return Object.freeze({
-    async edges(selection: EdgeSelectionV1, limit = Infinity) {
-      if (!(limit === Infinity || (Number.isSafeInteger(limit) && limit >= 0)))
-        throw new TypeError("An edge read's limit must be a non-negative integer");
+    async edges(selection: EdgeSelectionV1, limit = Infinity, after?: EdgePositionV1) {
+      assertEdgeReadBounds(limit, after);
       const candidates = selection.from ? seek(selection.from, "from") : selection.to ? seek(selection.to, "to") : undefined;
+      // Rows are held in the interface's order, so the rows past `after` are those from `first` on.
+      const first = after === undefined ? 0 : firstAfter(after);
       const edges: Link[] = [];
+      let last: number | undefined;
       let more = false;
       for (const position of candidates ?? rows.keys()) {
+        if (position < first) continue;
         const row = rows[position]!;
         if (!matches(row.from, selection.from) || !matches(row.to, selection.to)) continue;
         if (selection.text !== undefined && row.text !== selection.text) continue;
@@ -72,8 +90,11 @@ export function memoryEdgeSource(sources: readonly RelationshipSource[]): EdgeSo
           break;
         }
         edges.push(row);
+        last = position;
       }
-      return { status: "ready" as const, edges, more };
+      if (!more || last === undefined) return { status: "ready" as const, edges, more };
+      const from = rows[last]!.from;
+      return { status: "ready" as const, edges, more, next: { from, ordinal: last - bySource.get(from)![0] } };
     },
     async heads(ids: readonly string[]) {
       const found = new Map<string, EdgeHeadV1>();

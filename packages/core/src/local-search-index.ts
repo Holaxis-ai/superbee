@@ -26,7 +26,8 @@ import path from "node:path";
 import { FilesystemBackend, filesystemDocumentStamp } from "./backend.js";
 import { isConventionRecord } from "./convention-record.js";
 import { readManyExisting, type SkippedDoc } from "./document-scan.js";
-import type { EdgeFacetV1, EdgeHeadV1, EdgeSelectionV1, EdgeSource, EdgeStepV1 } from "./edges/source.js";
+import { assertEdgeReadBounds } from "./edges/read-bounds.js";
+import type { EdgeFacetV1, EdgeHeadV1, EdgePositionV1, EdgeSelectionV1, EdgeSource, EdgeStepV1 } from "./edges/source.js";
 import { assertWalkBounds } from "./edges/walk.js";
 import { deriveRelationshipSource, readBundleOkfVersion } from "./engine.js";
 import { InvalidInputError } from "./errors.js";
@@ -251,11 +252,10 @@ export async function openLocalSearchIndexWith(
           }),
         ));
       return Object.freeze({
-        async edges(selection: EdgeSelectionV1, limit?: number) {
-          if (!(limit === undefined || limit === Infinity || (Number.isSafeInteger(limit) && limit >= 0)))
-            throw new TypeError("An edge read's limit must be a non-negative integer");
+        async edges(selection: EdgeSelectionV1, limit?: number, after?: EdgePositionV1) {
+          assertEdgeReadBounds(limit, after);
           const state = await snapshot();
-          return typed(() => readEdges(db, state, selection, limit));
+          return typed(() => readEdges(db, state, selection, limit, after));
         },
         async heads(ids: readonly string[]) {
           const state = await snapshot();
@@ -1077,7 +1077,7 @@ function prefixEnd(prefix: string): string | undefined {
 
 /** A facet as SQL over `column`: exact ids, and each prefix as a range seek under BINARY collation
  * (exact bytes: no case folding, no wildcards). An empty facet matches nothing. */
-function facetSql(column: "source" | "target", facet: EdgeFacetV1, params: string[]): string {
+function facetSql(column: "source" | "target", facet: EdgeFacetV1, params: (string | number)[]): string {
   const terms: string[] = [];
   if (facet.ids.length > 0) {
     terms.push(`e.${column} IN (SELECT value FROM json_each(?))`);
@@ -1091,9 +1091,20 @@ function facetSql(column: "source" | "target", facet: EdgeFacetV1, params: strin
   return terms.length === 0 ? "0" : `(${terms.join(" OR ")})`;
 }
 
-function readEdges(db: Database, state: EdgeSnapshot, selection: EdgeSelectionV1, limit: number | undefined) {
-  const params: string[] = [];
+function readEdges(
+  db: Database,
+  state: EdgeSnapshot,
+  selection: EdgeSelectionV1,
+  limit: number | undefined,
+  after: EdgePositionV1 | undefined,
+) {
+  const params: (string | number)[] = [];
   const where: string[] = [];
+  // Ids compare as BINARY, UTF-8 bytes: code point order, the interface's.
+  if (after !== undefined) {
+    where.push("(e.source, e.ordinal) > (?, ?)");
+    params.push(after.from, after.ordinal);
+  }
   if (selection.from !== undefined) where.push(facetSql("source", selection.from, params));
   if (selection.to !== undefined) where.push(facetSql("target", selection.to, params));
   if (selection.text !== undefined) {
@@ -1104,14 +1115,18 @@ function readEdges(db: Database, state: EdgeSnapshot, selection: EdgeSelectionV1
   if (state.conceptsOnly) where.push("EXISTS (SELECT 1 FROM main.docs n WHERE n.id = e.target AND n.node = 1)");
   const bounded = limit !== undefined && limit !== Infinity;
   const sql =
-    `SELECT e.source AS "from", e.target AS "to", e.text AS text, e.href AS href FROM main.edges e` +
+    `SELECT e.source AS "from", e.target AS "to", e.text AS text, e.href AS href, e.ordinal AS ordinal FROM main.edges e` +
     (where.length === 0 ? "" : ` WHERE ${where.join(" AND ")}`) +
     ` ORDER BY e.source, e.ordinal${bounded ? ` LIMIT ${limit + 1}` : ""}`;
   return readSnapshot(db, state, () => {
-    const rows = db.prepare(sql).all(...params) as unknown as Link[];
+    const rows = db.prepare(sql).all(...params) as unknown as (Link & { ordinal: number })[];
     const more = bounded && rows.length > limit;
-    const edges = (more ? rows.slice(0, limit) : rows).map(({ from, to, text, href }): Link => ({ from, to, text, href }));
-    return { status: "ready" as const, edges, more };
+    const kept = more ? rows.slice(0, limit) : rows;
+    const edges = kept.map(({ from, to, text, href }): Link => ({ from, to, text, href }));
+    const last = kept.at(-1);
+    return more && last !== undefined
+      ? { status: "ready" as const, edges, more, next: { from: last.from, ordinal: Number(last.ordinal) } }
+      : { status: "ready" as const, edges, more };
   });
 }
 

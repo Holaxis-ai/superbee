@@ -33,7 +33,6 @@ import {
   type Version,
 } from "@superbee/core";
 import { link, addLink } from "../src/commands/link.js";
-import { doc } from "../src/commands/doc.js";
 import { CliError, classifyBundleError, toExit } from "../src/errors.js";
 import { detectHostAliasing, hostAliasesPair } from "../../core/test/host-class.js";
 import { renderedQuoted, renderedQuotedPattern } from "./support/rendered-command.js";
@@ -129,44 +128,33 @@ test("OKF 0.3: link show's outbound and backlinks follow one rule, the edition's
   assert.deepEqual(listed.edges, [{ from: "notes/a", to: "notes/typed", text: "typed" }]);
 });
 
-test("more links than the edges operation answers is refused; the command it prints runs as printed and answers, and narrowing as it says lists", async (t) => {
+test("more links than one page of the edges operation: link list and link show read every page and count them all", async (t) => {
   const { dir, cleanup } = await makeFixtureBundle();
   t.after(cleanup);
-  // 1001 links from concepts/a to concepts/b; one more from concepts/b.
-  const body = Array.from({ length: 1001 }, (_, i) => `[l${i}](b.md)`).join("\n");
+  // 2001 links from concepts/a to concepts/b; one more from concepts/b.
+  const body = Array.from({ length: 2001 }, (_, i) => `[l${i}](b.md)`).join("\n");
   await writeDoc({ root: dir }, { id: "concepts/a", frontmatter: { type: "Concept", title: "A", timestamp: OLD_TS }, body });
   await writeDoc({ root: dir }, { id: "concepts/b", frontmatter: { type: "Concept", title: "B", timestamp: OLD_TS }, body: "[back](a.md)" });
-  const refused = async (run: () => Promise<unknown>, narrow: RegExp): Promise<CliError> => {
-    let caught: CliError | undefined;
-    await assert.rejects(run, (error: unknown) => {
-      assert.ok(error instanceof CliError, String(error));
-      assert.equal(error.code, "USAGE");
-      assert.equal(error.details?.reason, "TOO_MANY_LINKS");
-      assert.match(error.message, /more than 1000 links match, so none were listed; /);
-      assert.match(error.message, narrow);
-      caught = error;
-      return true;
-    });
-    return caught!;
-  };
-  const argv = (help: string, verb: string) => help.slice(help.indexOf(` ${verb} `) + 1).split(" ");
+  const texts = Array.from({ length: 2001 }, (_, i) => `l${i}`).sort();
 
-  // link list: its help prints the selectors; narrowed by one document, it lists.
-  const all = await refused(() => linkList(dir, []), /narrow them to one document with --from <id> or --to <id>/);
-  assert.ok(all.help!.endsWith(" link list --help"), all.help);
-  let help = "";
-  await link(argv(all.help!, "link").slice(1), { stdout: (s) => (help += s) });
-  assert.match(help, /--from <id\|prefix\/>/);
-  assert.match(help, /--to <id\|prefix\/>/);
-  assert.deepEqual((await linkList(dir, ["--from", "concepts/b"])).edges, [{ from: "concepts/b", to: "concepts/a", text: "back" }]);
+  type Listed = { count: number; edges: { from: string; to: string; text: string }[] };
+  type Shown = { outbound_count: number; outbound: { text: string }[]; backlink_count: number; backlinks: unknown[] };
+  const all = (await linkList(dir, ["--limit", "0", "--from", "concepts/"])) as unknown as Listed;
+  assert.equal(all.count, 2002);
+  assert.deepEqual(all.edges.slice(0, 2001), texts.map((text) => ({ from: "concepts/a", to: "concepts/b", text })));
+  assert.deepEqual(all.edges.at(-1), { from: "concepts/b", to: "concepts/a", text: "back" });
+  const first = (await linkList(dir, [])) as unknown as Listed;
+  assert.equal(first.count, 2002);
+  assert.equal(first.edges.length, 100);
+  assert.equal((await linkList(dir, ["--to", "concepts/b", "--text", "l1999"])).count, 1);
 
-  // link show: its help reads the document; narrowed by one other document, the links list.
-  const shown = await refused(() => linkShow(dir, ["concepts/a"]), /narrow them to one other document with link list --from <id> --to <id>/);
-  assert.ok(shown.help!.endsWith(" doc read concepts/a"), shown.help);
-  let read = "";
-  await doc([...argv(shown.help!, "doc").slice(1), "--dir", dir, "--json"], { stdout: (s) => (read += s) });
-  assert.match(read, /"title":"A"/);
-  assert.equal((await linkList(dir, ["--from", "concepts/b", "--to", "concepts/a"])).count, 1);
+  const shown = (await linkShow(dir, ["concepts/a", "--limit", "0"])) as unknown as Shown;
+  assert.equal(shown.outbound_count, 2001);
+  assert.deepEqual(shown.outbound.map(({ text }) => text), texts);
+  assert.equal(shown.backlink_count, 1);
+  const hub = (await linkShow(dir, ["concepts/b"])) as unknown as Shown;
+  assert.equal(hub.backlink_count, 2001);
+  assert.equal(hub.backlinks.length, 50);
 });
 
 test("link show can inspect an ordinary document when the bundle root needs repair", async (t) => {
@@ -1543,7 +1531,7 @@ test("every previously-documented fact from the old single combined block is rea
     /Filter outbound links AND backlinks to those whose text is EXACTLY <t>/,
     /Cap each of the outbound\/backlink lists \(default: 50; 0 = unlimited\)/,
     /Falls back to SUPERBEE_ACTOR; an existing\s+link remains a true no-op/,
-    /Cap the returned edge rows \(default: 100; 0 = all, up to 1000\)/,
+    /Cap the returned edge rows \(default: 100; 0 = all\)/,
   ];
   for (const re of mustAppearSomewhere) {
     assert.match(combined, re, `expected this pre-slice fact to still be reachable somewhere: ${re}`);

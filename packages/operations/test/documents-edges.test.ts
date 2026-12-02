@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { EdgeReadV1, EdgeSelectionV1, EdgeSource } from "@superbee/core/edges";
+import { memoryEdgeSource, type EdgePositionV1, type EdgeReadV1, type EdgeSelectionV1, type EdgeSource } from "@superbee/core/edges";
 import { documentsEdges, runOperation, type OperationContext } from "../dist/index.js";
 
 const context = (overrides: Partial<OperationContext> = {}): OperationContext => ({
@@ -23,10 +23,10 @@ const ROWS = [
 ];
 
 function source(answer: EdgeReadV1 = { status: "ready", edges: ROWS, more: false }) {
-  const asked: Array<[EdgeSelectionV1, number | undefined]> = [];
+  const asked: Array<[EdgeSelectionV1, number | undefined, EdgePositionV1 | undefined]> = [];
   const edges: EdgeSource = {
-    async edges(selection, limit) {
-      asked.push([selection, limit]);
+    async edges(selection, limit, after) {
+      asked.push([selection, limit, after]);
       return answer;
     },
     heads: async () => ({ status: "uninstalled" }),
@@ -46,20 +46,69 @@ test("the source's rows are the answer without their href, and the selectors rea
   await runOperation(documentsEdges, { from: ["tasks/", "tasks/a", "tasks/a"], text: " Bob " }, { edges }, context());
   await runOperation(documentsEdges, {}, { edges }, context());
   assert.deepEqual(asked, [
-    [{ to: { ids: ["people/bob"], prefixes: [] } }, 1000],
-    [{ from: { ids: ["tasks/a"], prefixes: ["tasks/"] }, text: " Bob " }, 1000],
-    [{}, 1000],
+    [{ to: { ids: ["people/bob"], prefixes: [] } }, 1000, undefined],
+    [{ from: { ids: ["tasks/a"], prefixes: ["tasks/"] }, text: " Bob " }, 1000, undefined],
+    [{}, 1000, undefined],
   ]);
 });
 
-test("a source that is not ready, or has more rows than the limit, refuses with its own code, message and retry hint", async () => {
+test("more rows than a page answers next, and next as after reads the rest, each row once", async () => {
+  const links = Array.from({ length: 2_345 }, (_, i) => ({
+    from: `tasks/${String(Math.floor(i / 700)).padStart(2, "0")}`,
+    to: `people/${i % 3}`,
+    text: `t${i}`,
+    href: "x.md",
+  }));
+  const ids = [...new Set(links.map(({ from }) => from))];
+  const edges = memoryEdgeSource(ids.map((id) => ({ id, title: null, links: links.filter(({ from }) => from === id) })));
+  const pages: unknown[][] = [];
+  let after: string | undefined;
+  for (;;) {
+    const answer = await runOperation(documentsEdges, { from: "tasks/", ...(after === undefined ? {} : { after }) }, { edges }, context());
+    assert.equal(answer.ok, true);
+    if (!answer.ok) return;
+    pages.push(answer.data.edges);
+    if (answer.data.next === undefined) break;
+    after = answer.data.next;
+  }
+  assert.deepEqual(pages.map((page) => page.length), [1000, 1000, 345]);
+  assert.deepEqual(pages.flat(), links.map(({ from, to, text }) => ({ from, to, text })));
+});
+
+test("a page whose text would not fit the answer is cut short, its next the source's own", async () => {
+  const links = Array.from({ length: 30 }, (_, i) => ({ from: "tasks/a", to: "tasks/b", text: `${i}`.padEnd(100_000, "x"), href: "b.md" }));
+  const edges = memoryEdgeSource([{ id: "tasks/a", title: null, links }]);
+  const seen: string[] = [];
+  let after: string | undefined;
+  for (let pages = 1; ; pages++) {
+    const answer = await runOperation(documentsEdges, after === undefined ? {} : { after }, { edges }, context());
+    assert.equal(answer.ok, true, JSON.stringify(answer).slice(0, 200));
+    if (!answer.ok) return;
+    assert.ok(answer.data.edges.length <= 10);
+    seen.push(...answer.data.edges.map(({ text }) => text));
+    if (answer.data.next === undefined) break;
+    after = answer.data.next;
+    assert.ok(pages < 10);
+  }
+  assert.deepEqual(seen, links.map(({ text }) => text));
+  const huge = memoryEdgeSource([{ id: "tasks/a", title: null, links: [{ ...links[0]!, text: "x".repeat(1024 * 1024) }] }]);
+  assert.deepEqual(
+    await runOperation(documentsEdges, {}, { edges: huge }, context()),
+    refusal("result_too_large", "One link's text is too large to answer."),
+  );
+});
+
+test("after reaches the source as the position it named", async () => {
+  const { edges, asked } = source();
+  await runOperation(documentsEdges, { to: "people/bob", after: "12:tasks/a b" }, { edges }, context());
+  assert.deepEqual(asked, [[{ to: { ids: ["people/bob"], prefixes: [] } }, 1000, { from: "tasks/a b", ordinal: 12 }]]);
+});
+
+test("a source that is not ready, or answers more without next, refuses with its own code, message and retry hint", async () => {
   const cases: Array<[EdgeReadV1, ReturnType<typeof refusal>]> = [
     [{ status: "pending" }, refusal("backend_unavailable", "Links are still being indexed. Try again.", true)],
     [{ status: "uninstalled" }, refusal("links_unavailable", "Links are not indexed for this bundle.")],
-    [
-      { status: "ready", edges: [], more: true },
-      refusal("result_too_large", "More than 1000 links match, or their text is too large. Narrow the selectors."),
-    ],
+    [{ status: "ready", edges: ROWS, more: true }, refusal("internal_error", "The operation could not be completed.")],
   ];
   for (const [read, expected] of cases)
     assert.deepEqual(await runOperation(documentsEdges, {}, source(read), context()), expected, JSON.stringify(read));
@@ -81,6 +130,14 @@ test("selectors outside the schema are refused before the source is asked", asyn
     { text: "\uD800" },
     { text: "x".repeat(1025) },
     { bundleId: "a.b" },
+    { after: "" },
+    { after: "tasks/a" },
+    { after: "-1:tasks/a" },
+    { after: "01:tasks/a" },
+    { after: "1:../up" },
+    { after: "99999999999999999:tasks/a" },
+    { after: `1:${"a".repeat(1100)}` },
+    { after: 1 },
   ])
     assert.deepEqual(
       await runOperation(documentsEdges, input, { edges }, context()),

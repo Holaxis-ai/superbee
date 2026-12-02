@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { sortEdges } from "@superbee/core/edges";
 import { queryEdges } from "@superbee/core/engine";
 import { FilesystemBackend } from "@superbee/core/filesystem";
 import { MemoryBackend } from "@superbee/core/memory-backend";
@@ -97,7 +98,7 @@ test("the local operations are the packaged reads, the document, Kind and link w
   );
 });
 
-test("edges: Core's rows for the selectors, in Core's order, with only from, to and text", async (t) => {
+test("edges: Core's rows for the selectors, in written order, with only from, to and text", async (t) => {
   const store = await folder(t, {
     "tasks/a.md": doc("Task", "A", "See [Bob](../people/bob.md) and [notes](../notes/n.md).\n"),
     "tasks/b.md": doc("Task", "B", "Owner: [owner](../people/bob.md).\n"),
@@ -106,7 +107,12 @@ test("edges: Core's rows for the selectors, in Core's order, with only from, to 
   });
   const all = data(await run("documents.edges.v1", {}, store));
   const core = (await queryEdges(store, {}, { onSkip: () => {} })).map(({ from, to, text }) => ({ from, to, text }));
-  assert.deepEqual(all.edges, core);
+  // Core's read sorts by from, to and text; the operation answers as written.
+  assert.deepEqual(sortEdges(all.edges), core);
+  assert.deepEqual(all.edges.slice(1, 3), [
+    { from: "tasks/a", to: "people/bob", text: "Bob" },
+    { from: "tasks/a", to: "notes/n", text: "notes" },
+  ]);
   assert.equal(all.edges.length, 4);
   assert.deepEqual(data(await run("documents.edges.v1", { to: "people/bob" }, store)).edges, [
     { from: "tasks/a", to: "people/bob", text: "Bob" },

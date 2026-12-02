@@ -652,6 +652,10 @@ test("edges maps to documents.edges.v1: the View's selectors as sent, the operat
   const asked = await f.request({ id: "2", type: "edges", params });
   assert.deepEqual(f.calls[1].input, { ...params, bundleId: "bound" });
   assert.deepEqual(asked.result, { edges: unordered, count: 2 });
+  // More than one page of the operation is refused, never a cut list.
+  f.state.answer = () => envelope("documents.edges.v1", { edges: unordered, next: "0:bridge/alpha" });
+  const paged = await f.request({ id: "3", type: "edges", params: {} });
+  assert.equal(paged?.error?.code, "TOO_LARGE");
   // Only the envelope is the host's: params must be an object of from, to and text. Everything
   // else is the operation's to refuse, and its invalid_input answers USAGE.
   const calls = f.calls.length;
