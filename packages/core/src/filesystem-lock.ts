@@ -56,6 +56,8 @@ export class FilesystemMutationLockError extends Error {
   readonly owner: FilesystemMutationLockOwner | null;
   readonly stale: boolean;
   readonly malformed: boolean;
+  /** True only when the wait for the lock ran out; nothing was changed and the caller may retry. */
+  readonly timedOut: boolean;
 
   constructor(
     message: string,
@@ -64,6 +66,7 @@ export class FilesystemMutationLockError extends Error {
       owner: FilesystemMutationLockOwner | null;
       stale: boolean;
       malformed: boolean;
+      timedOut?: boolean;
     },
   ) {
     super(message);
@@ -72,6 +75,7 @@ export class FilesystemMutationLockError extends Error {
     this.owner = details.owner;
     this.stale = details.stale;
     this.malformed = details.malformed;
+    this.timedOut = details.timedOut ?? false;
   }
 }
 
@@ -497,7 +501,7 @@ async function timeoutError(
     owner !== null && owner.target !== guarded
       ? ` Its holder recorded '${owner.target}' for the same lock key.`
       : "";
-  return new FilesystemMutationLockError(`${message} The lock guards '${guarded}'.${heldFor}`, { lockPath, owner, stale, malformed });
+  return new FilesystemMutationLockError(`${message} The lock guards '${guarded}'.${heldFor}`, { lockPath, owner, stale, malformed, timedOut: true });
 }
 
 /** Resolve `portableRoot` the way both claim entry points do: physical when it exists, else lexical. */

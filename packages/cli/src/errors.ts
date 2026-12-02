@@ -8,8 +8,11 @@
 // reach a command catch-all or fall all the way to `toExit`.
 //
 // The 0/1/2/4/5/6 exit taxonomy is PRESERVED intact from holaxis-agentstate.
+import { hostname } from "node:os";
+
 import {
   FieldActionError,
+  FilesystemMutationLockError,
   InvalidInputError,
   FrontmatterRefusedError,
   NonCanonicalDocumentIdError,
@@ -330,6 +333,11 @@ export function classifyBundleError(err: unknown): CliError {
       return new CliError("RUNTIME", err.message);
     }
     return new CliError("USAGE", err.message);
+  }
+  // A wait that ran out on a lock held by a live process on this host changed nothing, and its
+  // message already says to retry. Malformed, stale and other-host locks need a person instead.
+  if (err instanceof FilesystemMutationLockError && err.timedOut && !err.malformed && !err.stale && err.owner?.hostname === hostname()) {
+    return new CliError("TRANSIENT", err.message, { details: { retryable: true, lock_path: err.lockPath } });
   }
   return new CliError("RUNTIME", err instanceof Error ? err.message : String(err));
 }
