@@ -20,7 +20,8 @@ export type {
   SavedWrite,
 } from "./document-writes.js";
 export { documentsUpdate, type UpdatePorts } from "./documents-update.js";
-export { documentsReplace, type ReplacePorts } from "./documents-replace.js";
+export { documentsReplace, type ManagedFields, type ReplacePorts } from "./documents-replace.js";
+export { LOCAL_WRITE_RULES, WRITE_RULE_MESSAGES, type WriteRule, type WriteRulePorts } from "./write-rules.js";
 export { documentsDelete, type DeletePorts, type DocumentDeleter, type DocumentRemoval } from "./documents-delete.js";
 export { documentsSearch, type SearchPorts } from "./documents-search.js";
 export { QUERY_MAX_FRONTMATTER_BYTES, QueryHeadTooLargeError, documentsQuery, type QueryPorts } from "./documents-query.js";

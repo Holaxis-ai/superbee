@@ -13,6 +13,7 @@ import {
   BodyReplaceError,
   DocumentNotFoundError,
   KindConformanceError,
+  assertWritableConceptDocument,
   bodyPreviewFinding,
   computeDroppedLinks,
   parseTimestamp,
@@ -23,6 +24,7 @@ import { loadKinds } from "@superbee/core/kinds-load";
 import { parseLinksFromDoc } from "@superbee/core/links";
 import { foldPath } from "@superbee/core/path-fold";
 import {
+  FilesystemIdentityAliasError,
   InvalidInputError,
   MalformedDocumentError,
   VersionConflict,
@@ -119,10 +121,55 @@ export function checkFrontmatter(
 }
 
 /** Refuses an id a bundle keeps for its own files (index, log), in any letter case: on a
- * case-insensitive disk `Index` or `LOG` is the bundle's own file. */
-export function refuseReservedId(id: string): void {
-  if (isReservedFile(pathFromConceptId(foldPath(id))))
-    throw invalidInput("documentId", "This id is kept for a bundle's own files (index, log). Choose another id.");
+ * case-insensitive disk `Index` or `LOG` is the bundle's own file. Behind the refusal (its
+ * `cause`, never on the wire) is Core's error for the same id: its reserved-file refusal, or, for
+ * another spelling of a reserved file the store holds (`held`), the error a case-insensitive disk
+ * gives, naming the file's own spelling. */
+export function refuseReservedId(id: string, held = false): void {
+  const reserved = pathFromConceptId(foldPath(id));
+  if (!isReservedFile(reserved)) return;
+  const own = pathFromConceptId(id);
+  const refused = invalidInput("documentId", "This id is kept for a bundle's own files (index, log). Choose another id.");
+  if (own === reserved) throw withCause(refused, coreRefusal(() => assertWritableConceptDocument({ id, frontmatter: { type: "-" }, body: "" })));
+  throw withCause(refused, held ? aliasOf(own, reserved) : undefined);
+}
+
+/** Whether `store` holds the bundle file (index, log) that `id` spells another way: what
+ * {@link refuseReservedId} names behind its refusal. */
+export async function reservedFileHeld(store: StorageBackend, id: string): Promise<boolean> {
+  const reserved = pathFromConceptId(foldPath(id));
+  if (!isReservedFile(reserved) || reserved === pathFromConceptId(id)) return false;
+  const at = reserved.lastIndexOf("/");
+  try {
+    return (await store.readReserved(reserved.slice(0, Math.max(at, 0)), reserved.slice(at + 1) as "index.md" | "log.md")) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** What `check` throws, or nothing. */
+function coreRefusal(check: () => void): unknown {
+  try {
+    check();
+  } catch (error) {
+    return error;
+  }
+  return undefined;
+}
+
+/**
+ * Core's error for a new `path` that a stored `other` holds under another spelling (`foldPath`
+ * makes them one file or folder): the first segment the two spell differently, as a
+ * case-insensitive or normalizing disk refuses it, naming the stored spelling. Nothing when they
+ * spell every shared segment alike (a stored file where `path` needs a folder).
+ */
+export function aliasOf(path: string, other: string): FilesystemIdentityAliasError | undefined {
+  const mine = path.split("/");
+  const theirs = other.split("/");
+  const index = mine.findIndex((segment, at) => at < theirs.length && segment !== theirs[at]);
+  if (index < 0) return undefined;
+  const file = index === mine.length - 1 && index === theirs.length - 1;
+  return new FilesystemIdentityAliasError(path, mine[index]!, theirs[index], file ? "file" : "folder", index);
 }
 
 /** The bundle's OKF edition, as Core's mutation reads it (`0.1` when the root names none). */
@@ -191,9 +238,10 @@ export function assertBodyPreserved(existing: OkfDocument, body: string, ports: 
 }
 
 /** An authored `timestamp` in `fields` (at `at`) that the bundle's edition cannot read, by Core's
- * reading of it, is `invalid_input`, nothing saved. */
+ * reading of it, is `invalid_input`, nothing saved. On OKF 0.3 it is kept as sent, as Core keeps it. */
 export function checkAuthoredTimestamp(fields: Record<string, unknown> | undefined, edition: string, at: string): void {
-  if (fields === undefined || !Object.hasOwn(fields, "timestamp")) return;
+  // OKF 0.3 keeps no legacy clock: Core keeps an authored `timestamp` as sent and never reads it.
+  if (edition === "0.3" || fields === undefined || !Object.hasOwn(fields, "timestamp")) return;
   if (parseTimestamp(fields.timestamp, edition) === null)
     throw invalidInput(`${at}.timestamp`, "Send timestamp as a date and time this bundle's OKF edition reads, such as 2026-09-08T12:30:00Z.");
 }
@@ -399,8 +447,10 @@ export function writeRefusal(
   return notApplied("internal_error", {}, error);
 }
 
-const withCause = (refused: OperationRefusal, cause: unknown) =>
-  new OperationRefusal(refused.code, refused.answerMessage, refused.details, { cause });
+/** `refused` with `cause` behind it, when there is one. */
+function withCause(refused: OperationRefusal, cause: unknown): OperationRefusal {
+  return cause === undefined ? refused : new OperationRefusal(refused.code, refused.answerMessage, refused.details, { cause });
+}
 
 /** One Kind finding while it is built. */
 interface KindFinding {

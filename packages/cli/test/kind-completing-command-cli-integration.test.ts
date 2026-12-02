@@ -19,13 +19,19 @@
  */
 import test, { before } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { extractSerializedField, parseCommandLine, rendered } from "./support/rendered-command.js";
+
+/** A Task document missing its required field, as a bundle can hold one (every write refuses to save one). */
+async function plantNonconforming(dir: string, id: string, title: string): Promise<void> {
+  await mkdir(path.join(dir, path.dirname(id)), { recursive: true });
+  await writeFile(path.join(dir, `${id}.md`), `---\ntype: Task\ntitle: ${title}\n---\n`);
+}
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cliPackageRoot = path.resolve(here, "../../superbee");
@@ -105,10 +111,8 @@ test("built CLI: a `doc update --strict` kind refusal's help is a literal comple
     const recipeResult = run(["recipe", "add", "work-tracking", "--json"], { cwd: dir, env });
     assert.equal(recipeResult.status, 0, `recipe add failed: ${recipeResult.stdout}${recipeResult.stderr}`);
 
-    const write = run(["doc", "write", "tasks/x", "--type", "Task", "--title", "Ship it", "--json"], { cwd: dir, env });
-    assert.equal(write.status, 0, `doc write failed: ${write.stdout}${write.stderr}`);
-    // Warn-and-write: created despite missing the required 'status' field.
-    assert.match(write.stdout, /KIND_FIELD_MISSING/);
+    // A stored doc missing the required 'status' field (every write now refuses to save one).
+    await plantNonconforming(dir, "tasks/x", "Ship it");
 
     // Trigger the refusal via `doc update --strict` (one of the two surfaces the DoD names) —
     // patching an unrelated standard field so the refusal fires against the doc's FULL resulting
@@ -157,59 +161,35 @@ test("built CLI: a `doc update --strict` kind refusal's help is a literal comple
   }
 });
 
-test("built CLI: a `doc write --strict` kind refusal OVERWRITING an EXISTING doc gets the same literal completing command, and executing it converges the doc to conformance", async () => {
+test("built CLI: a `doc write` kind refusal OVERWRITING an EXISTING doc points to `doc update`, and executing it converges the doc to conformance", async () => {
   const dir = await tempDir("aslite-kind-complete-bundle-");
   const { env } = await makeBinOnPath();
   try {
     run(["init", "--okf-version", "0.2", "--recipe", "none", "--json"], { cwd: dir, env });
     const recipeResult = run(["recipe", "add", "work-tracking", "--json"], { cwd: dir, env });
     assert.equal(recipeResult.status, 0, `recipe add failed: ${recipeResult.stdout}${recipeResult.stderr}`);
+    await plantNonconforming(dir, "tasks/z", "Zed");
+    const stored = await readFile(path.join(dir, "tasks/z.md"), "utf8");
 
-    // Create the doc first (warn-and-write, no --strict) so it EXISTS on disk before the refusal —
-    // the scenario `doc update <id>` can actually complete (see the next test for the create case).
-    const created = run(["doc", "write", "tasks/z", "--type", "Task", "--title", "Zed", "--json"], { cwd: dir, env });
-    assert.equal(created.status, 0, `initial doc write failed: ${created.stdout}${created.stderr}`);
-
-    const refusal = run(
-      ["doc", "write", "tasks/z", "--type", "Task", "--title", "Zed2", "--strict", "--json"],
-      { cwd: dir, env },
-    );
+    // `doc write` has no flag for `status`: `doc update` sets it and keeps the rest.
+    const refusal = run(["doc", "write", "tasks/z", "--type", "Task", "--title", "Zed2", "--json"], { cwd: dir, env });
     assert.equal(refusal.status, 2, `expected USAGE exit 2, got ${refusal.status}: ${refusal.stdout}${refusal.stderr}`);
     const help = extractHelpLine(refusal.stdout);
-    assert.ok(help, `the refusal must carry a help fixing command; stdout=${refusal.stdout}`);
     assert.equal(help, `superbee doc update tasks/z --progress_status ${rendered("<todo|in_progress|blocked|done|canceled>")}`);
+    assert.equal(await readFile(path.join(dir, "tasks/z.md"), "utf8"), stored, "the refused write never touched disk");
 
-    const filled = fillPlaceholders(help);
-    const [bin, ...argv] = parseCommandLine(filled);
+    const [bin, ...argv] = parseCommandLine(fillPlaceholders(help!));
     assert.equal(bin, "superbee");
     const completing = run(argv, { cwd: dir, env });
-    assert.equal(
-      completing.status,
-      0,
-      `the filled completing command must succeed, got ${completing.status}: ${completing.stdout}${completing.stderr}`,
-    );
-
-    // Convergence proof: a fresh --strict validation of the CURRENT persisted doc now succeeds.
-    // (NOT re-running the same `doc write --strict` — `doc write` is a FULL replace with a fixed
-    // flag set that cannot carry `status`, so repeating it would re-drop the very field the
-    // completing command just patched in; `doc update --strict` validates the doc AS PERSISTED.)
-    const reconfirm = run(["doc", "update", "tasks/z", "--description", "confirmed", "--strict", "--json"], {
-      cwd: dir,
-      env,
-    });
-    assert.equal(
-      reconfirm.status,
-      0,
-      `expected the doc to now satisfy the kind, got ${reconfirm.status}: ${reconfirm.stdout}${reconfirm.stderr}`,
-    );
-    const reconfirmed = JSON.parse(reconfirm.stdout) as Record<string, unknown>;
-    assert.equal(reconfirmed.warnings, undefined, "no residual kind warnings after convergence");
+    assert.equal(completing.status, 0, `${completing.stdout}${completing.stderr}`);
+    const reconfirm = run(["doc", "update", "tasks/z", "--title", "Zed2", "--json"], { cwd: dir, env });
+    assert.equal(reconfirm.status, 0, `the doc now satisfies the kind: ${reconfirm.stdout}${reconfirm.stderr}`);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-test("built CLI: a `doc write --strict` kind refusal on a BRAND-NEW doc (nothing persisted) falls back to the generic 'kinds' help — a 'doc update' command would 404 against an id that was never written", async () => {
+test("built CLI: a `doc write --strict` kind refusal on a BRAND-NEW doc (nothing persisted) points to `new` with the missing fields, and executing it creates the doc", async () => {
   const dir = await tempDir("aslite-kind-complete-bundle-");
   const { env } = await makeBinOnPath();
   try {
@@ -220,11 +200,17 @@ test("built CLI: a `doc write --strict` kind refusal on a BRAND-NEW doc (nothing
     const refusal = run(["doc", "write", "tasks/y", "--type", "Task", "--strict", "--json"], { cwd: dir, env });
     assert.equal(refusal.status, 2, `expected USAGE exit 2, got ${refusal.status}: ${refusal.stdout}${refusal.stderr}`);
     const help = extractHelpLine(refusal.stdout);
-    assert.equal(help, "superbee kinds", "a create-time refusal must not emit a doc-update command for an id that was never persisted");
+    assert.equal(help, `superbee new Task tasks/y --title <value> --progress_status ${rendered("<todo|in_progress|blocked|done|canceled>")}`);
 
     // Confirm the premise: the doc genuinely does not exist (a 'doc update' would NOT_FOUND).
     const reread = run(["doc", "read", "tasks/y", "--json"], { cwd: dir, env });
     assert.equal(reread.status, 6, "NOT_FOUND — nothing was persisted by the refused write");
+
+    const [bin, ...argv] = parseCommandLine(fillPlaceholders(help!));
+    assert.equal(bin, "superbee");
+    const created = run([...argv, "--json"], { cwd: dir, env });
+    assert.equal(created.status, 0, `${created.stdout}${created.stderr}`);
+    assert.equal(run(["doc", "read", "tasks/y", "--json"], { cwd: dir, env }).status, 0);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

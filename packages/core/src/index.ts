@@ -371,6 +371,7 @@ export {
   DependencyDeclarationRefusedError,
   assertDependencyEntry,
   addDependencyDeclaration,
+  assertDependencyDocument,
   removeDependencyDeclaration,
 } from "./dependencies.js";
 export type {
@@ -529,7 +530,7 @@ export type {
 export { isManagedDocumentMetadataField, MANAGED_DOCUMENT_METADATA_FIELDS } from "./managed-document-metadata.js";
 
 export { kindCoverage } from "./kind-coverage.js";
-export { KIND_FIELD_UNDECLARED, KIND_TYPE_UNDECLARED, isKindEnvelopeField, kindDeclaredFieldNames, kindDeclaredStorageFields, kindFieldsUndeclaredFinding, undeclaredFrontmatterKeys, undeclaredFieldWarnings, undeclaredTypeFinding, unknownKindFieldNames } from "./kind-undeclared-fields.js";
+export { KIND_FIELD_UNDECLARED, KIND_TYPE_UNDECLARED, isKindEnvelopeField, kindTypeKey, kindDeclaredFieldNames, kindDeclaredStorageFields, kindFieldsUndeclaredFinding, undeclaredFrontmatterKeys, undeclaredFieldWarnings, undeclaredTypeFinding, unknownKindFieldNames } from "./kind-undeclared-fields.js";
 export type { KindFieldUndeclaredDetails, KindFieldUndeclaredFinding, KindTypeUndeclaredDetails, KindTypeUndeclaredFinding } from "./kind-undeclared-fields.js";
 export {
   BUNDLE_SECTIONS, OWNED_BLOB_ROOTS, OWNED_LOCATIONS, RECIPES_PREFIX, REFERENCE_TYPE, REFERENCES_PREFIX, SUPERBEE_RESERVED_ROOT_PREFIX,

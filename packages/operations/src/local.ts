@@ -25,6 +25,7 @@ import { bundlesInspect, type InspectPorts } from "./bundles-inspect.js";
 import { bundlesModel } from "./bundles-model.js";
 import type { LinkChange } from "./document-writes.js";
 import { documentsCreate } from "./documents-create.js";
+import { LOCAL_WRITE_RULES } from "./write-rules.js";
 import { documentsDelete, type DocumentDeleter } from "./documents-delete.js";
 import { documentsEdges, type EdgeReader } from "./documents-edges.js";
 import { documentsHistory, type HistoryReader, type HistoryVersion } from "./documents-history.js";
@@ -273,7 +274,8 @@ export function localSearchSource(store: StorageBackend, build: SearchSourceBuil
  * `recipeSources` are where recipe install and evolution find a recipe (Core's built-ins unless the
  * door offers its own), and `actor` is who the door attributes writes to. `links` is what a replace
  * may do to links (`replace` unless the door says otherwise): a local bundle is the person's own
- * folder, and a replace names the exact version its caller read. An update keeps them. */
+ * folder, and a replace names the exact version its caller read. An update keeps them. Writes run
+ * Core's bundle rules (`LOCAL_WRITE_RULES`): nothing else checks the bundle's own documents here. */
 export function localPorts(
   store: StorageBackend,
   options: {
@@ -295,6 +297,8 @@ export function localPorts(
     recipeSources: options.recipeSources ?? [builtinRecipeSource()],
     ...(options.actor === undefined ? {} : { actor: options.actor }),
     links: options.links ?? ("replace" as LinkChange),
+    // The person's own folder has no other check of the bundle's own documents.
+    rules: LOCAL_WRITE_RULES,
     deleteDocument: localDocumentDeleter(store),
     readEdges: localEdgeReader(store),
     listFolder: localFolderLister(store),

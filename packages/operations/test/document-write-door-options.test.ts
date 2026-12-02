@@ -227,7 +227,9 @@ test("a truncated preview is saved only where the door allows it", async () => {
   assert.equal((await store.read("notes/one")).doc.body, preview);
 });
 
-for (const edition of ["0.1", "0.2", "0.3"] as const)
+// OKF 0.3 keeps no legacy clock: an authored `timestamp` is kept as sent there, as Core keeps it
+// (`document-write-whole.test.ts`).
+for (const edition of ["0.1", "0.2"] as const)
   test(`on OKF ${edition}, an authored timestamp the edition cannot read is invalid_input, nothing saved`, async () => {
     const { store, version } = await bundle(edition);
     const ports = { store, authoredTimestamp: true };
@@ -270,7 +272,7 @@ for (const edition of ["0.1", "0.2", "0.3"] as const)
     );
     assert.equal((await store.read("notes/one")).version, version);
     assert.deepEqual(await store.list("notes/"), ["notes/one"]);
-    // OKF 0.2 and 0.3 need an explicit offset; 0.1 reads what a date parser reads.
+    // OKF 0.2 needs an explicit offset; 0.1 reads what a date parser reads.
     const local = await runOperation(documentsUpdate, { documentId: "notes/one", expectedVersion: version, setFields: { timestamp: "2025-05-05T05:05:05" } }, ports, context());
     if (edition === "0.1") assert.equal(local.ok, true);
     else assert.deepEqual(shape(local), invalid("setFields"));

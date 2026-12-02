@@ -1152,29 +1152,26 @@ test("new: prototype-looking declared fields persist as exact own properties and
   }
 });
 
-test("doc write: warn-by-default when a kind governs --type (exit 0, warnings[] attached, doc still written)", async () => {
+test("doc write: a Kind finding refuses the write when a kind governs --type (exit 2, nothing written); it used to warn and write", async () => {
   const { dir, cleanup } = await makeSeededBundle();
   try {
-    let out = "";
     // FULL_SECTIONS_BODY carries all four seeded sections, isolating the missing-title violation
-    // from the (unrelated) section lint the seed's `sections:` declaration now also runs. Its
-    // Pointers link names concepts/a, which exists, so no post-write link warning joins in.
+    // from the (unrelated) section lint the seed's `sections:` declaration now also runs.
     await writeConceptA(dir);
-    await doc(
-      ["write", "context-notes/bad", "--type", "Context Note", "--body", FULL_SECTIONS_BODY, "--dir", dir, "--json"],
-      { stdout: (s) => (out += s) },
+    await assert.rejects(
+      () => doc(["write", "context-notes/bad", "--type", "Context Note", "--body", FULL_SECTIONS_BODY, "--dir", dir, "--json"], { stdout: () => {} }),
+      (error: unknown) => {
+        assert.ok(error instanceof CliError);
+        assert.equal(error.exitCode, 2);
+        // Exactly the missing-title finding: core defaults a timestamp-less candidate before
+        // validation, so validation sees the value that would actually be persisted.
+        const violations = error.details?.violations as Array<Record<string, unknown>>;
+        assert.equal(violations.length, 1);
+        assert.equal(violations[0]!.field, "title");
+        return true;
+      },
     );
-    const result = JSON.parse(out) as Record<string, unknown>;
-    assert.equal(result.doc, "written");
-    const warnings = result.warnings as Array<Record<string, unknown>>;
-    // Exactly the missing-title warning: core defaults a timestamp-less candidate before
-    // validation, so validation sees the value that will actually be persisted.
-    assert.equal(warnings.length, 1);
-    assert.equal(warnings[0]!.field, "title");
-
-    // The doc WAS written despite the warnings (warn-by-default is non-blocking).
-    const saved = await readDoc({ root: dir }, "context-notes/bad");
-    assert.equal(saved.frontmatter.type, "Context Note");
+    await assert.rejects(() => readDoc({ root: dir }, "context-notes/bad"));
   } finally {
     await cleanup();
   }

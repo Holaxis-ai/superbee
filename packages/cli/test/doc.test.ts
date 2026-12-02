@@ -1519,7 +1519,7 @@ test("doc update --strict: a kind refusal's help is a literal completing 'doc up
   }
 });
 
-test("doc write --strict: a kind refusal OVERWRITING an EXISTING doc gets the same literal completing 'doc update' help (the id is still readable — the refused write never touched disk)", async () => {
+test("doc write: a kind refusal OVERWRITING an EXISTING doc points to 'doc update', which changes that field and keeps the rest (the refused write never touched disk)", async () => {
   const { dir, cleanup } = await makeTaskBundle();
   try {
     await writeDoc(
@@ -1536,15 +1536,14 @@ test("doc write --strict: a kind refusal OVERWRITING an EXISTING doc gets the sa
         assert.ok(err instanceof CliError);
         assert.equal(err.code, "USAGE");
         assert.equal(err.exitCode, 2);
-        assert.equal(
-          err.help,
-          `${cliInvocation()} doc update tasks/z --progress_status ${rendered("<todo|in_progress|blocked|done|canceled>")}`,
-        );
+        // 'doc write' has no flag for the field: 'doc update' sets it and keeps the rest.
+        assert.equal(err.help, `${cliInvocation()} doc update tasks/z --progress_status ${rendered("<todo|in_progress|blocked|done|canceled>")}`);
+        assert.match(err.message, /Nothing was written: every write must satisfy its Kind\. 'doc write' replaces the whole document and cannot set 'progress_status'; to change some fields and keep the rest, use 'doc update' instead, for example: /);
         return true;
       },
     );
 
-    // The refused write never touched disk — the id is still there for the emitted 'doc update'.
+    // The refused write never touched disk.
     const after = await readDoc({ root: dir }, "tasks/z");
     assert.equal(after.frontmatter.title, "Zed");
   } finally {
@@ -1552,7 +1551,7 @@ test("doc write --strict: a kind refusal OVERWRITING an EXISTING doc gets the sa
   }
 });
 
-test("doc write --strict: a kind refusal on a BRAND-NEW doc (never persisted) falls back to the generic 'kinds' help — a 'doc update' command would 404 against an id nothing ever wrote", async () => {
+test("doc write --strict: a kind refusal on a BRAND-NEW doc (never persisted) points to 'new' with the missing fields — a 'doc update' command would 404 against an id nothing ever wrote", async () => {
   const { dir, cleanup } = await makeTaskBundle();
   try {
     await assert.rejects(
@@ -1564,7 +1563,7 @@ test("doc write --strict: a kind refusal on a BRAND-NEW doc (never persisted) fa
         assert.ok(err instanceof CliError);
         assert.equal(err.code, "USAGE");
         assert.equal(err.exitCode, 2);
-        assert.equal(err.help, `${cliInvocation()} kinds`);
+        assert.equal(err.help, `${cliInvocation()} new Task tasks/y --title <value> --progress_status ${rendered("<todo|in_progress|blocked|done|canceled>")}`);
         return true;
       },
     );
@@ -1936,7 +1935,7 @@ test("doc update: a standard value flag with no value (final argv token) is a cl
   }
 });
 
-test("doc write over a CONFORMING existing doc now REFUSES dropping a REQUIRED frontmatter field — the monotone conformance ratchet upgrades the old warn-only contract to a refusal, with a completing 'doc update' help (cold-start study r3; superseded by tasks/overwrite-monotone-ratchet)", async () => {
+test("doc write over a CONFORMING existing doc REFUSES dropping a REQUIRED frontmatter field, pointing to 'doc update' (cold-start study r3; superseded by tasks/overwrite-monotone-ratchet, then strict Kinds on every write)", async () => {
   const { dir, cleanup } = await makeTaskBundle();
   try {
     await writeDoc(
@@ -1959,12 +1958,9 @@ test("doc write over a CONFORMING existing doc now REFUSES dropping a REQUIRED f
         assert.equal(err.code, "USAGE");
         assert.equal(err.exitCode, 2);
         assert.match(err.message, /status/);
-        // Composition with PR #115: the refusal's help is a literal completing 'doc update' argv
-        // naming the dropped required field — docExists resolves true (the doc exists by construction).
-        assert.equal(
-          err.help,
-          `${cliInvocation()} doc update tasks/x --progress_status ${rendered("<todo|in_progress|blocked|done|canceled>")}`,
-        );
+        // 'doc write' has no flag for the field: 'doc update' changes what the write meant to and
+        // keeps the stored field.
+        assert.equal(err.help, `${cliInvocation()} doc update tasks/x --progress_status ${rendered("<todo|in_progress|blocked|done|canceled>")}`);
         return true;
       },
     );

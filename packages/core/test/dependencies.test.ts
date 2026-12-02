@@ -6,6 +6,8 @@ import {
   BUNDLE_NAME_DOC_TYPE,
   DEPENDENCIES_DOC_ID,
   DEPENDENCIES_DOC_TYPE,
+  DependencyDeclarationRefusedError,
+  assertDependencyDocument,
   declaredBundleId,
   isHostedBundleId,
   isNonPortableDependencyPath,
@@ -134,4 +136,25 @@ test("declaredBundleId reads bundle_id only from docs/bundle under the marker ty
 test("isHostedBundleId keeps the hosted grammar", () => {
   for (const id of ["hm-beer-catalog", "a", "a.b_c-d", "a".repeat(128)]) assert.equal(isHostedBundleId(id), true, id);
   for (const id of ["-a", "A", "a-", "a--b", "1a", "", "a".repeat(129), "a b"]) assert.equal(isHostedBundleId(id), false, id);
+});
+
+test("a whole docs/dependencies write is refused only for what it introduces", () => {
+  const stored = depsDoc({ other: { bundle_id: "other-bundle" }, "BAD!": { bundle_id: "x" } });
+  const reason = (fn: () => void) => {
+    try {
+      fn();
+    } catch (error) {
+      assert.ok(error instanceof DependencyDeclarationRefusedError);
+      return error.reason;
+    }
+    return undefined;
+  };
+  // The stored defect does not block another change; a new one does.
+  assert.equal(reason(() => assertDependencyDocument(stored, depsDoc({ other: { bundle_id: "other-bundle" }, "BAD!": { bundle_id: "x" }, more: { bundle_id: "more" } }))), undefined);
+  assert.equal(reason(() => assertDependencyDocument(stored, depsDoc({ other: { bundle_id: "Other Bundle" } }))), "problem_introduced");
+  assert.equal(reason(() => assertDependencyDocument(undefined, depsDoc({ me: { bundle_id: "here" } }), { selfBundleId: "here" })), "problem_introduced");
+  assert.equal(reason(() => assertDependencyDocument(stored, depsDoc(["a"]))), "document_shape");
+  assert.equal(reason(() => assertDependencyDocument(depsDoc({}, "Note"), depsDoc({}))), "document_type");
+  // A document of another type declares nothing.
+  assert.equal(reason(() => assertDependencyDocument(stored, depsDoc({ "BAD!": 1 }, "Note"))), undefined);
 });

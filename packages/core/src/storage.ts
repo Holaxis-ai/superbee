@@ -19,7 +19,7 @@ export type {
   WriteOptions,
 } from "./types.js";
 
-export { InvalidInputError } from "./errors.js";
+export { FilesystemIdentityAliasError, InvalidInputError, NonCanonicalDocumentIdError } from "./errors.js";
 export { compareCodeUnits } from "./code-unit-order.js";
 export { MalformedDocumentError } from "./frontmatter-contract.js";
 export {
@@ -33,6 +33,7 @@ export {
   isReservedFile,
   nonCanonicalDocumentId,
   pathFromConceptId,
+  suggestCanonicalDocumentId,
   toPosix,
 } from "./paths.js";
 export type { NonCanonicalDocumentId } from "./paths.js";

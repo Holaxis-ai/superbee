@@ -83,9 +83,14 @@ test("a declared bare Kind remains valid beside identical qualified titles", asy
     const listed = await run(list, ["--type", "Decision", "--dir", f.dir]);
     assert.equal(listed.count, 1);
     assert.equal(listed.kind_candidates, undefined);
-    const written = await run(doc, ["write", "decisions/generic", "--type", "Decision", "--title", "Missing required reason", "--body", "", "--dir", f.dir]);
-    assert.ok(written.warnings.some((w: { code: string }) => w.code === "KIND_FIELD_MISSING"));
-    assert.ok(!written.warnings.some((w: { details?: { kind_candidates?: unknown } }) => w.details?.kind_candidates));
+    // The bare Kind governs the write: its finding refuses it (every write is strict), and the
+    // refusal offers no qualified-title candidates.
+    const refused = await run(doc, ["write", "decisions/generic", "--type", "Decision", "--title", "Missing required reason", "--body", "", "--dir", f.dir])
+      .then(() => undefined, (error: unknown) => error);
+    assert.ok(refused instanceof CliError, String(refused));
+    const violations = refused.details?.violations as { code: string; details?: { kind_candidates?: unknown } }[];
+    assert.ok(violations.some((w) => w.code === "KIND_FIELD_MISSING"));
+    assert.ok(!violations.some((w) => w.details?.kind_candidates));
   } finally { await f.cleanup(); }
 });
 

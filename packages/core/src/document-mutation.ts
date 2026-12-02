@@ -700,5 +700,8 @@ export async function mutateDocument(opts: MutateDocumentOptions): Promise<Docum
     : { doc: outcome.result.doc!, changed: false, version: outcome.version!, warnings: outcome.result.warnings, guidance: [], ...scoped };
 }
 
+/** The rule a document must meet to be saved as a concept document (a safe id, not a bundle's
+ * own file, a type), as every mutation checks it before it writes. */
+export { assertWritableConceptDocument };
 export { TypedListPatchError, assertTypedListPatch, BodyReplaceError, bodyPreviewFinding, computeDroppedLinks, guardBodyReplace, guardTruncatedBodyPreview, guardDroppedLinks, droppedLinks } from "./body-replace-guards.js";
 export type { BodyReplaceFinding, BodyPreviewFinding, BodyReplacePosture } from "./body-replace-guards.js";

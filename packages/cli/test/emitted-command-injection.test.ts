@@ -229,13 +229,11 @@ test("a completing `doc update` command renders a hostile field name and enum va
       body: BODY,
     });
 
-    // `doc write --strict` over an EXISTING doc is the surface whose help is documented as a
+    // A Kind refusal of `doc update` on an EXISTING doc is the surface whose help is documented as a
     // literal, ready-to-run `doc update` argv — the one a consumer is most likely to paste unedited.
+    // (`doc write` replaces the whole document, so its refusals name no such command.)
     const err = await rejection(() =>
-      doc(
-        ["write", "hostile/one", "--type", "Hostile", "--title", "Two", "--body", BODY, "--strict", "--dir", dir, "--json"],
-        { stdout: () => {} },
-      ),
+      doc(["update", "hostile/one", "--title", "Two", "--dir", dir, "--json"], { stdout: () => {} }),
     );
     assert.ok(err.help, "the strict refusal must carry a completing command");
     await assertInert(err.help, "completing doc update (field name + enum placeholder)");
