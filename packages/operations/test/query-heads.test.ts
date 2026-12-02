@@ -86,9 +86,26 @@ test("large unfiltered query reads exactly its requested limit and does not muta
   assert.equal(backend.reads.length, 100);
   assert.deepEqual(
     backend.batches.map((b) => b.length),
-    [32, 32, 32, 4],
+    [100],
+    "one read pass: the first batch is what the limit needs",
   );
   assert.deepEqual(backend.ids, before);
+});
+
+test("a sparse filter reads in growing batches, not one small pass after another", async () => {
+  const backend = await fixture(1985);
+  assert.deepEqual(await queryLimitedHeads(backend, { type: "absent" }, 100, active), []);
+  assert.deepEqual(
+    backend.batches.map((b) => b.length),
+    [100, 200, 400, 512, 512, 261],
+  );
+  backend.batches = [];
+  // Every match (a count, or newest first) starts small and grows the same way.
+  await queryLimitedHeads(backend, { type: "absent" }, 1, active, "id", undefined, { every: true });
+  assert.deepEqual(
+    backend.batches.map((b) => b.length),
+    [32, 64, 128, 256, 512, 512, 481],
+  );
 });
 
 test("fallback limit chooses the first code-unit ID before reading, matching an explicit first page", async () => {

@@ -98,15 +98,19 @@ export const documentsQuery = defineOperation(
     const name = (id: string, reason: string) => {
       if (!skipped.has(id)) skipped.set(id, reason.slice(0, QUERY_SKIPPED_REASON_CHARS));
     };
-    const chosen = await selectionOf(store, input);
+    // The Kinds the selection needs load while the store lists and reads its first documents.
+    const choosing = selectionOf(store, input);
+    choosing.catch(() => {});
     // A head the answer cannot carry is named and left out before the limit, like an unparsable
     // document: one such document never fails the query, and a page is still full when more match.
-    const select = (heads: HeadResult[]) =>
-      (chosen === undefined ? heads : chosen(heads)).filter((head) => {
+    const select = async (heads: HeadResult[]) => {
+      const chosen = await choosing;
+      return (chosen === undefined ? heads : chosen(heads)).filter((head) => {
         const reason = uncarriedReason(head);
         if (reason !== undefined) name(head.id, reason);
         return reason === undefined;
       });
+    };
     checkActive(context);
     const counting = input.count === true;
     const selected = await queryLimitedHeads(
@@ -122,6 +126,8 @@ export const documentsQuery = defineOperation(
         ...(counting ? { every: true } : {}),
       },
     );
+    // A selection that could not load fails the query even when no document was read.
+    await choosing;
     checkActive(context);
     // One malformed or uncarried document is named, never a failed query for the whole bundle.
     const named = [...skipped]
