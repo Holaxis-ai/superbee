@@ -23,14 +23,13 @@ import {
   type Bundle,
   type KindConvention,
   type KindRegistry,
-  type OkfDocument,
   type ValidationWarning,
 } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
-import { OperationRefusal, bundlesModel, documentsRead, runParsed } from "@superbee/operations";
+import { OperationRefusal, bundlesModel, runParsed } from "@superbee/operations";
 import { openBundle } from "../bundle.js";
 import { cliOperationContext, operationFailure } from "../local-operations.js";
-import { queryEveryHead } from "./list.js";
+import { readEveryDocument } from "./list.js";
 import { parseLeafOrUsage } from "../args.js";
 import { CLI_LEAVES } from "../command-spec.js";
 import { render, resolveMode } from "../output.js";
@@ -278,9 +277,6 @@ async function modelRefusal(bundle: Bundle, error: unknown): Promise<unknown> {
   );
 }
 
-/** How many whole-document reads `--coverage` keeps in flight. */
-const COVERAGE_READS = 16;
-
 interface KindsListed {
   /** The declared Kinds in the bundle's reading order. */
   kinds: ModelKind[];
@@ -318,30 +314,8 @@ async function listKinds(bundle: Bundle, input: { coverage?: { now: Date; kind?:
     const { now, kind } = input.coverage;
     const registry: KindRegistry = { kinds: new Map(kinds.map((k) => [k.governs, k])), warnings };
     if (kind !== undefined && !registry.kinds.has(kind)) throw new KindsRefusedError();
-    // Every document id: the heads the query answers, and the ones it leaves out, which a whole read
-    // may still answer (a head over the query's frontmatter bound); only an unreadable one is skipped.
-    const left: { id: string; reason: string }[] = [];
-    const walked = await queryEveryHead(bundle, {}, left);
-    const heads = [...walked.heads, ...left];
-    const skipped: { id: string }[] = [];
-    const documents: OkfDocument[] = [];
-    const context = cliOperationContext();
-    // A few reads at a time: each is its own operation run over the folder.
-    let next = 0;
-    const reader = async (): Promise<void> => {
-      for (let i = next++; i < heads.length; i = next++) {
-        const { id } = heads[i]!;
-        try {
-          const { document } = await runParsed(documentsRead, { store }, { documentId: id }, context);
-          documents.push(document as OkfDocument);
-        } catch {
-          // A document that does not read whole (its frontmatter does not parse) is skipped.
-          skipped.push({ id });
-        }
-      }
-    };
-    await Promise.all(Array.from({ length: COVERAGE_READS }, reader));
-    result.coverage = { measurements: kindCoverage(registry, documents, { now, okfVersion, kind }), skipped: skipped.map(({ id }) => id) };
+    const { documents, skipped } = await readEveryDocument(bundle, {});
+    result.coverage = { measurements: kindCoverage(registry, documents, { now, okfVersion, kind }), skipped };
   }
   return result;
 }

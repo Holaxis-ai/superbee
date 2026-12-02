@@ -46,12 +46,13 @@ import {
   progressStatusCoordinate,
   projectKindForAuthoring,
   type Bundle,
+  type OkfDocument,
   type HeadResult,
   type KindRegistry,
   type QueryFilter,
   isPermissionDeniedSkip,
 } from "@superbee/core";
-import { QUERY_MAX_DOCUMENTS, QUERY_MAX_SKIPPED, QueryHeadTooLargeError, documentsQuery, runParsed } from "@superbee/operations";
+import { QUERY_MAX_DOCUMENTS, QUERY_MAX_SKIPPED, QueryHeadTooLargeError, documentsQuery, documentsRead, runParsed } from "@superbee/operations";
 import { backendFor } from "@superbee/core/bundle-ops";
 import { cliOperationContext } from "../local-operations.js";
 import { openReadBundle } from "../read-bundle.js";
@@ -591,4 +592,37 @@ export async function queryEveryHead(
     limit = QUERY_MAX_DOCUMENTS;
   }
   return { heads, oversized, unencodable, unnamed };
+}
+
+/** How many whole-document reads {@link readEveryDocument} keeps in flight. */
+const WHOLE_READS = 16;
+
+/**
+ * Every whole document matching `filter`, in id order, through the operations: each id from
+ * `documents.query.v1` ({@link queryEveryHead}, including the heads it leaves out, which a whole
+ * read may still answer, such as one over its frontmatter bound), and each document through
+ * `documents.read.v1`. A document that does not read whole (its frontmatter does not parse) is
+ * left out, its id in `skipped`.
+ */
+export async function readEveryDocument(bundle: Bundle, filter: QueryFilter): Promise<{ documents: OkfDocument[]; skipped: string[] }> {
+  const left: { id: string; reason: string }[] = [];
+  const { heads } = await queryEveryHead(bundle, filter, left);
+  const ids = [...heads.map(({ id }) => id), ...left.map(({ id }) => id)];
+  const store = backendFor(bundle);
+  const context = cliOperationContext();
+  const read: (OkfDocument | undefined)[] = new Array(ids.length);
+  const skipped: string[] = [];
+  let next = 0;
+  const reader = async (): Promise<void> => {
+    for (let i = next++; i < ids.length; i = next++) {
+      try {
+        read[i] = (await runParsed(documentsRead, { store }, { documentId: ids[i]! }, context)).document as OkfDocument;
+      } catch {
+        skipped.push(ids[i]!);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: WHOLE_READS }, reader));
+  const documents = read.filter((doc): doc is OkfDocument => doc !== undefined).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return { documents, skipped: skipped.sort() };
 }
