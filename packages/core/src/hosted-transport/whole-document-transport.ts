@@ -66,12 +66,28 @@ export const HOSTED_MANAGED_FIELDS: ReadonlySet<string> = new Set(["actor", "sup
  * attribution, never as an authorization input), and `verified` events are the checks the folder
  * records, which the host has no path to write again. The host's own record of the creation is its
  * history row, which names the person who published; every later write through the host stamps
- * `superbee_updated_by` itself and carries `verified` from the stored document. A field outside
- * this list ({@link IMPORT_DROPPED_FIELDS}) never leaves.
+ * `superbee_updated_by` itself and carries `verified` from the stored document. Attribution spelled
+ * like an identity only the host assigns does not travel as stated ({@link isHostAssignedAttribution}).
+ * A field outside this list ({@link IMPORT_DROPPED_FIELDS}) never leaves.
  */
 export const IMPORT_CARRIED_FIELDS: readonly string[] = Object.freeze(["generated", "timestamp", "actor", "okf_version", "superbee_updated_by", "verified"]);
 /** The managed fields a creation drops: none today; a managed field added later stays behind until it is named above. */
 export const IMPORT_DROPPED_FIELDS: readonly string[] = Object.freeze([...HOSTED_MANAGED_FIELDS].filter((field) => !IMPORT_CARRIED_FIELDS.includes(field)));
+
+/** The producer a hosted write records (superbee-hosted `HOSTED_KIND_WRITE.producer`). */
+export const HOSTED_PRODUCER = "process:superbee-hosted";
+
+/**
+ * Attribution spellings only the host assigns: its principals (`person:`, `app:`, `connection:`,
+ * `workload:`) and the producers it records for its doors (`agent/`, `app/`, `connection/`, `mcp/`,
+ * `superbee/`). The same rule as the host's one-shot creation (superbee-hosted
+ * `HOST_ASSIGNED_ATTRIBUTION`). A local agent's own name (`anthropic/claude`) and `process:` values
+ * are not among them.
+ */
+export const HOST_ASSIGNED_ATTRIBUTION = /^(?:(?:person|app|connection|workload):|(?:agent|app|connection|mcp|superbee)\/)/i;
+
+/** Whether a carried attribution value is spelled like one only the host assigns. */
+export const isHostAssignedAttribution = (value: unknown): boolean => typeof value === "string" && HOST_ASSIGNED_ATTRIBUTION.test(value.trim());
 
 /** The most frontmatter fields the kernel accepts on a create or replace. */
 export const FRONTMATTER_KEY_LIMIT = 32;
@@ -185,13 +201,23 @@ function jsonPure(value: unknown): boolean {
   return false;
 }
 
+/** A carried `generated` with a `by` spelled like a host identity replaced by {@link HOSTED_PRODUCER}, its `at` kept. */
+function withHostProducer(generated: unknown): unknown {
+  if (generated === null || typeof generated !== "object" || Array.isArray(generated)) return generated;
+  const by = (generated as Record<string, unknown>).by;
+  return isHostAssignedAttribution(by) ? { ...(generated as Record<string, unknown>), by: HOSTED_PRODUCER } : generated;
+}
+
 export interface WholeDocumentRequestOptions {
   /**
    * `write` (the default): every managed field is removed, as every write to an existing bundle
    * needs. `import`: the document is part of a bundle's creation, where the host stores what it
    * is sent and holds nothing to carry managed fields from, so {@link IMPORT_CARRIED_FIELDS}
-   * travel as the folder states them and {@link IMPORT_DROPPED_FIELDS} are removed. Only a create
-   * may be an import; any other operation is refused.
+   * travel as the folder states them and {@link IMPORT_DROPPED_FIELDS} are removed. Attribution
+   * spelled like an identity only the host assigns ({@link isHostAssignedAttribution}) does not
+   * travel as stated: such a `superbee_updated_by` is dropped, and such a `generated.by` becomes
+   * the host's own producer, as the host's one-shot creation stores them. Only a create may be an
+   * import; any other operation is refused.
    */
   mode?: "write" | "import";
 }
@@ -225,8 +251,9 @@ export function wholeDocumentRequest(
   const dropped: string[] = [];
   for (const [key, value] of Object.entries(parsed.frontmatter)) {
     if (!HOSTED_MANAGED_FIELDS.has(key)) (frontmatter as Record<string, unknown>)[key] = value;
+    else if (importing && key === "superbee_updated_by" && isHostAssignedAttribution(value)) dropped.push(key);
     else if (importing && IMPORT_CARRIED_FIELDS.includes(key)) {
-      (frontmatter as Record<string, unknown>)[key] = value;
+      (frontmatter as Record<string, unknown>)[key] = key === "generated" ? withHostProducer(value) : value;
       carried.push(key);
     } else if (importing) dropped.push(key);
   }

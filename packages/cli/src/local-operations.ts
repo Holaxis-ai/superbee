@@ -112,12 +112,17 @@ export interface LocalOperationTool extends OperationTool {
 
 let tools: readonly LocalOperationTool[] | undefined;
 
-/** Every local operation that has a tool row, in operation id order. */
+/** Operations a tool door never offers: a verification is a person's act, recorded by `doc verify`,
+ * never by an agent through a tool. */
+const PERSON_ONLY_OPERATIONS: ReadonlySet<string> = new Set(["documents.verify.v1"]);
+
+/** Every local operation that has a tool row, in operation id order, except the person-only ones
+ * (`doc verify` runs verification itself). */
 export function localOperationTools(): readonly LocalOperationTool[] {
   tools ??= Object.freeze(
     localOperations.flatMap(({ contract }) => {
       const tool = operationTool(contract.id);
-      if (tool === undefined) return [];
+      if (tool === undefined || PERSON_ONLY_OPERATIONS.has(contract.id)) return [];
       return [
         Object.freeze({
           ...tool,

@@ -42,6 +42,7 @@ import {
   UPDATE_ANSWER_ROWS,
   wholeDocumentRequest,
   HOSTED_MANAGED_FIELDS,
+  HOSTED_PRODUCER,
   IMPORT_CARRIED_FIELDS,
   IMPORT_DROPPED_FIELDS,
   WHOLE_DOCUMENT_SETTLEMENT,
@@ -769,7 +770,7 @@ test("whole-document request: the kernel's structural bounds refuse a document b
 test("whole-document request: an import create carries every managed field as authored, attribution and verification included", () => {
   const generated = { by: "agent:writer", at: "2026-09-01T00:00:00.000Z" };
   const verified = [{ by: "person:ada", at: "2026-09-02T00:00:00.000Z" }];
-  const authored = { type: "Note", title: "Alpha", generated, verified, superbee_updated_by: "person:ada", timestamp: "2026-09-01T00:00:00.000Z", actor: "someone", okf_version: "0.2" };
+  const authored = { type: "Note", title: "Alpha", generated, verified, superbee_updated_by: "human:ada", timestamp: "2026-09-01T00:00:00.000Z", actor: "someone", okf_version: "0.2" };
   assert.deepEqual([...IMPORT_CARRIED_FIELDS, ...IMPORT_DROPPED_FIELDS].sort(), [...HOSTED_MANAGED_FIELDS].sort(), "every managed field is either carried or dropped");
   assert.deepEqual([...IMPORT_DROPPED_FIELDS], []);
   const create = wholeDocumentRequest("team.knowledge", intentOf(null, authored), "0.2", { mode: "import" });
@@ -793,6 +794,27 @@ test("whole-document request: an import create carries every managed field as au
   // A v0.1 document keeps its unquoted YAML timestamp as the normalized ISO string a local engine reads.
   const v01 = wholeDocumentRequest("team.knowledge", { ...intentOf(null), content: "---\ntype: Note\ntimestamp: 2026-07-01T12:05:00Z\nactor: person:ada\n---\nx\n" }, "0.1", { mode: "import" });
   assert.deepEqual(v01.kind === "create" && v01.payload.frontmatter, { type: "Note", timestamp: "2026-07-01T12:05:00.000Z", actor: "person:ada" });
+});
+
+test("whole-document request: an import create does not carry attribution spelled like an identity only the host assigns", () => {
+  const at = "2026-09-01T00:00:00.000Z";
+  const create = (frontmatter: Record<string, unknown>) => {
+    const request = wholeDocumentRequest("team.knowledge", intentOf(null, { type: "Note", title: "Alpha", ...frontmatter }), "0.2", { mode: "import" });
+    assert.equal(request.kind, "create");
+    return request as Extract<typeof request, { kind: "create" }>;
+  };
+  for (const hostSpelled of ["person:ada", "APP:notes", " connection:9b1e", "workload:x", "agent/3f2c", "app/notes", "connection/9b1e", "mcp/unverified-client", "superbee/cli"]) {
+    // The updater is dropped (the host's history row names the creator), and the producer becomes
+    // the host's own, its instant kept: what the host's one-shot creation stores.
+    const sent = create({ superbee_updated_by: hostSpelled, generated: { by: hostSpelled, at } });
+    assert.deepEqual(sent.payload.frontmatter, { type: "Note", title: "Alpha", generated: { by: HOSTED_PRODUCER, at } }, hostSpelled);
+    assert.deepEqual(sent.provenance, { carried: ["generated"], dropped: ["superbee_updated_by"] });
+  }
+  // A local name, a person's plain name and a `process:` value stay the folder's claim.
+  for (const local of ["anthropic/claude", "openai/codex", "human:ada", "Ada Lovelace", "process:superbee", HOSTED_PRODUCER]) {
+    const sent = create({ superbee_updated_by: local, generated: { by: local, at } });
+    assert.deepEqual(sent.payload.frontmatter, { type: "Note", title: "Alpha", superbee_updated_by: local, generated: { by: local, at } }, local);
+  }
 });
 
 test("whole-document transport: a create whose conflict read finds the document deleted is unknown, and the next delivery creates it", async () => {

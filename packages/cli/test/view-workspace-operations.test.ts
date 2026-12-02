@@ -31,11 +31,12 @@ async function folder(t: test.TestContext): Promise<{ home: string; dir: string 
   return { home, dir };
 }
 
-test("localOperationTools offers every local operation with its tool row and schemas", () => {
+test("localOperationTools offers every local operation with its tool row and schemas, except verification", () => {
   const tools = localOperationTools();
+  assert.equal(tools.some(({ operationId }) => operationId === "documents.verify.v1"), false, "verification is a person's act");
   assert.deepEqual(
     tools.map(({ operationId, toolName, title, description, annotations }) => ({ operationId, toolName, title, description, annotations })),
-    OPERATION_TOOLS.filter(({ operationId }) => localOperations.some(({ contract }) => contract.id === operationId)).map(
+    OPERATION_TOOLS.filter(({ operationId }) => operationId !== "documents.verify.v1" && localOperations.some(({ contract }) => contract.id === operationId)).map(
       ({ operationId, toolName, title, description, annotations }) => ({ operationId, toolName, title, description, annotations }),
     ),
   );
@@ -125,7 +126,10 @@ test("the catalog's by-id door refuses every write in the tools table on a local
   const { home, dir } = await folder(t);
   await addCatalogEntry("planning", dir, { home });
   const writes = OPERATION_TOOLS.filter(({ annotations }) => !annotations.readOnlyHint).map(({ operationId }) => operationId);
-  assert.deepEqual(writes, localOperationTools().filter(({ writes }) => writes).map(({ operationId }) => operationId));
+  assert.deepEqual(
+    writes.filter((operationId) => operationId !== "documents.verify.v1"),
+    localOperationTools().filter(({ writes }) => writes).map(({ operationId }) => operationId),
+  );
   assert.ok(writes.includes("documents.delete.v1") && writes.includes("recipes.apply-evolution.v1"));
   const before = await readFile(path.join(dir, "notes", "offsite.md"), "utf8");
   await withIsolatedUserEnv(home, async () => {
@@ -228,9 +232,9 @@ test("a workspace opened with a producer: its writes are attributed to the perso
         assert.deepEqual(refused.ok ? undefined : [refused.error.code, refused.error.writeState], ["validation_failed", "not_applied"]);
       }
       await assert.rejects(readFile(path.join(dir, "notes", "never.md"), "utf8"));
-      // A workspace with an agent producer cannot verify for its person.
+      // A workspace never offers verification: that is a person's act, through `doc verify`.
       const verified = await workspace.runOperation("documents.verify.v1", { documentId: "notes/agenda" });
-      assert.equal(verified.ok ? undefined : verified.error.code, "verifier_refused");
+      assert.equal(verified.ok ? undefined : verified.error.code, "unknown_operation");
     });
   }
 });

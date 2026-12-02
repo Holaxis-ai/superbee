@@ -68,7 +68,7 @@ async function rejects(promise: Promise<unknown>): Promise<CliError> {
 
 const ROOT = '---\nokf_version: "0.2"\ntitle: Team notes\n---\n# Team notes\n';
 const NO_PROVENANCE = { carried: { generated: 0, timestamp: 0, actor: 0, okf_version: 0, superbee_updated_by: 0, verified: 0 }, dropped: {} };
-const PROVENANCE_NOTE = "provenance travels as each file states it (a claim, not a verification), so documents read on the host as they do here; the host records the creation as yours and stamps the writer itself on every later edit";
+const PROVENANCE_NOTE = "provenance travels as each file states it (a claim, not a verification), except attribution spelled like an identity only the host assigns, so documents read on the host as they do here; the host records the creation as yours and stamps the writer itself on every later edit";
 
 async function writeBundle(folder: string): Promise<void> {
   await mkdir(path.join(folder, "notes"), { recursive: true });
@@ -266,7 +266,7 @@ test("publish carries each document's provenance as authored, attribution and ve
       "verified:",
       "  - by: person:ada",
       "    at: 2026-09-02T00:00:00.000Z",
-      "superbee_updated_by: person:ada",
+      "superbee_updated_by: human:ada",
       "timestamp: 2026-09-03T00:00:00Z",
       "actor: person:ada",
       "---",
@@ -290,7 +290,7 @@ test("publish carries each document's provenance as authored, attribution and ve
     title: "Gamma",
     generated: { by: "agent:writer", at: "2026-09-01T00:00:00.000Z" },
     verified: [{ by: "person:ada", at: "2026-09-02T00:00:00.000Z" }],
-    superbee_updated_by: "person:ada",
+    superbee_updated_by: "human:ada",
     // An OKF 0.2 legacy timestamp is kept as the file spells it, as a local engine reads it.
     timestamp: "2026-09-03T00:00:00Z",
     actor: "person:ada",
@@ -338,13 +338,13 @@ test("a host that still refuses attribution and verification on create is named 
   const h = await harness();
   const folder = path.join(h.cwd, "b");
   await writeBundle(folder);
-  await writeFile(path.join(folder, "notes", "gamma.md"), "---\ntype: Note\nsuperbee_updated_by: person:ada\n---\nGamma.\n");
+  await writeFile(path.join(folder, "notes", "gamma.md"), "---\ntype: Note\nsuperbee_updated_by: human:ada\n---\nGamma.\n");
   const fake = new FakeCreateHost({ refusesProvenance: true });
   const error = await rejects(run(h, ["--to", "hosted", "--dir", folder, "--host", HOST, "--yes"], fake));
   assert.equal(error.code, "FORBIDDEN");
   assert.equal(error.details?.reason, "host_predates_provenance");
   assert.doesNotMatch(error.help ?? "", /fix the files/);
-  assert.equal(await readFile(path.join(folder, "notes", "gamma.md"), "utf8"), "---\ntype: Note\nsuperbee_updated_by: person:ada\n---\nGamma.\n");
+  assert.equal(await readFile(path.join(folder, "notes", "gamma.md"), "utf8"), "---\ntype: Note\nsuperbee_updated_by: human:ada\n---\nGamma.\n");
 });
 
 test("--with-history leaves behind, by name, an earlier version whose carried verification pushes its frontmatter past 16 KiB", async () => {

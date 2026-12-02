@@ -8,7 +8,8 @@
 //   documents       every `.md` file that is not a reserved file, as `{id, frontmatter, body}`;
 //                   provenance (`generated`, `timestamp`, `actor`, `okf_version`,
 //                   `superbee_updated_by`, `verified`) as the file states it (`provenance` counts
-//                   each)
+//                   each), except attribution spelled like an identity only the host assigns, which
+//                   the host's one-shot creation would not store either (`wholeDocumentRequest`)
 //   reserved        `index.md` and `log.md` at any level, as their exact text
 //   blobs           every other plain file, with a content type from its extension (base64 in
 //                   the one-shot request, raw bytes in a staged creation)
@@ -40,7 +41,7 @@ import {
 } from "@superbee/core";
 import { bundleKindFindings } from "@superbee/core/bundle-health";
 import { okfVersionOfRootIndex } from "@superbee/core/engine";
-import { IMPORT_CARRIED_FIELDS, IMPORT_DROPPED_FIELDS, wholeDocumentRequest, WholeDocumentInputError } from "@superbee/core/hosted-transport";
+import { HOSTED_PRODUCER, IMPORT_CARRIED_FIELDS, IMPORT_DROPPED_FIELDS, wholeDocumentRequest, WholeDocumentInputError } from "@superbee/core/hosted-transport";
 import { versionOfBytes } from "@superbee/core/versioning";
 
 import type { GitBoardFacts } from "../bundle-home.js";
@@ -190,9 +191,6 @@ async function walkAll(folder: string, prefix = "", out: { rel: string; kind: "f
   }
   return out;
 }
-
-/** The producer a hosted write records (superbee-hosted `HOSTED_KIND_WRITE.producer`). */
-const HOSTED_PRODUCER = "process:superbee-hosted";
 
 /** The host refuses control and format characters (bidi overrides, zero-width) in an author. */
 function cleanAuthor(author: string): string {
