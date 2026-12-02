@@ -25,6 +25,7 @@ async function boot(managed = true): Promise<UiServerHandle> {
   const value = bundle();
   return bootUiServer({
     mode: "dir",
+    listViews: async () => [],
     bundle: value,
     router: createBundleRouter(value),
     renderDocument,
@@ -116,6 +117,7 @@ test("weak or malformed exported management authority is rejected at boot", asyn
   const value = bundle();
   const base = {
     mode: "dir" as const,
+    listViews: async () => [],
     bundle: value,
     router: createBundleRouter(value),
     renderDocument,
@@ -146,6 +148,7 @@ test("authority-specific browser cookies do not collide across loopback ports", 
   const value = bundle();
   const second = await bootUiServer({
     mode: "dir",
+    listViews: async () => [],
     bundle: value,
     router: createBundleRouter(value),
     renderDocument,

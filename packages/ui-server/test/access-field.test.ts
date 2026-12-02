@@ -111,6 +111,7 @@ test("access-only registry docs (dir mode): mint derives the capability from `ac
 
   const server = await bootUiServer({
     mode: "dir",
+    listViews: async () => [],
     bundle,
     router: createBundleRouter(bundle),
     sessionSecret: SECRET,
@@ -168,6 +169,7 @@ test("REJECTION PIN (dir mode): a legacy bridge-only registry doc resolves acces
 
   const server = await bootUiServer({
     mode: "dir",
+    listViews: async () => [],
     bundle,
     router: createBundleRouter(bundle),
     sessionSecret: SECRET,

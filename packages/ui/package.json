@@ -24,6 +24,7 @@
   },
   "devDependencies": {
     "@superbee/core": "*",
+    "@superbee/operations": "*",
     "@superbee/server": "*",
     "@superbee/ui-server": "*",
     "@playwright/test": "^1.49.0",

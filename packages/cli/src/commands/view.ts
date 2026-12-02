@@ -23,8 +23,9 @@ Usage:
 
 Lists the bundle's registered Views (views.list.v1, the same list as the web launcher and the MCP
 list_views tool): every View document that is a valid registration, sorted by id, with its declared
-access and optional title, description and presentation. Whether a View's HTML opens is checked
-when it is opened; superbee status names registrations that are broken.
+access and optional title, description and presentation. Its HTML is not read here, so a listed
+View can still fail to open (a missing entry, bytes that differ from its pin, or an entry that is
+not HTML). superbee status names missing entries and invalid registrations.
 Open selects one exact registered local View through the reusable managed UI. Its private,
 one-use browser handoff expires after 60 seconds and establishes this UI authority's session;
 the shell still requires approval for executable data-bearing View bytes. No reusable session

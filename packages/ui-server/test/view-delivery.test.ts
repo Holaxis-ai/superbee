@@ -81,6 +81,7 @@ async function fixture(): Promise<Fixture> {
 
   const server = await bootUiServer({
     mode: "dir",
+    listViews: async () => [],
     bundle,
     router: createBundleRouter(bundle),
     sessionSecret: SECRET,

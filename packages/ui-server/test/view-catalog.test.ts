@@ -4,7 +4,7 @@ import { MemoryBackend, type Bundle } from "@superbee/core";
 import { createBundleRouter } from "../src/bundle-router.js";
 import { bootUiServer } from "../src/server.js";
 
-async function launcherViews(listViews?: () => Promise<readonly unknown[]>): Promise<{ status: number; body: unknown }> {
+async function launcherViews(listViews: () => Promise<readonly unknown[]>): Promise<{ status: number; body: unknown }> {
   const bundle: Bundle = { root: "mem://ui-view-catalog", backend: new MemoryBackend() };
   const secret = "view-catalog-secret";
   const server = await bootUiServer({
@@ -18,7 +18,7 @@ async function launcherViews(listViews?: () => Promise<readonly unknown[]>): Pro
       headers: { "content-type": "text/plain; charset=utf-8" },
       body: new Uint8Array(),
     }),
-    ...(listViews ? { listViews } : {}),
+    listViews,
   });
   try {
     const response = await fetch(`http://${server.host}:${server.port}/__ui/views`, {
@@ -35,8 +35,7 @@ test("the web launcher endpoint answers the consumer's View rows as given", asyn
   assert.deepEqual(await launcherViews(async () => rows), { status: 200, body: { views: rows } });
 });
 
-test("without a consumer's View list the launcher lists none, and a failed list is a runtime error", async () => {
-  assert.deepEqual(await launcherViews(), { status: 200, body: { views: [] } });
+test("a failed View list is a runtime error, never an empty launcher", async () => {
   const failed = await launcherViews(async () => {
     throw new Error("store unavailable");
   });

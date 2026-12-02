@@ -161,8 +161,8 @@ export interface UiServerOptions extends CommonUiServerOptions {
   /** Consumer-owned registered-workspace rows for the home surface. */
   loadWorkspaces?: () => Promise<WorkspaceSummaryEntry[]>;
   /** Consumer-owned: the bundle's registered Views for the launcher, the rows `views.list.v1`
-   * answers. Absent, the launcher lists none. */
-  listViews?: () => Promise<readonly unknown[]>;
+   * answers. Every consumer supplies it; the runtime never lists Views itself. */
+  listViews: () => Promise<readonly unknown[]>;
   /** Process management exists only for CLI-owned local instances. */
   management?: UiManagementOptions;
 }
@@ -645,7 +645,7 @@ async function kindsResponse(options: UiServerOptions): Promise<Response> {
 /** The launcher's Views: the consumer's `views.list.v1` rows, as the CLI and MCP list them. */
 async function viewsResponse(options: UiServerOptions): Promise<Response> {
   try {
-    const views = options.listViews ? await options.listViews() : [];
+    const views = await options.listViews();
     return new Response(JSON.stringify({ views }), {
       status: 200,
       headers: { "content-type": "application/json; charset=utf-8" },
