@@ -18,7 +18,7 @@ View bridge, a hosted service) calls the same code, so callers get the same answ
 | `documents.query.v1` (`documentsQuery`) | Document heads matching exact filters and Core's selection options (`fieldsAnyOf`, `open`), at most 100, or only their `count` | `store`, optional `okfVersion` |
 | `bundles.model.v1` (`bundlesModel`) | The bundle's declared Kinds and relationships | `store` |
 | `documents.search.v1` (`documentsSearch`) | Ranked hits with excerpts | `search` (Core's `SearchSource`), optional `searchScope` |
-| `documents.edges.v1` (`documentsEdges`) | Link rows matching selectors | `readEdges`, a link index |
+| `documents.edges.v1` (`documentsEdges`) | Link rows matching selectors | `edges`, Core's edge source (`@superbee/core/edges`), or `readEdges`, a door's own link index |
 | `bundles.folder.v1` (`bundlesFolder`) | One page of a folder's children | `listFolder`, a folder listing |
 | `documents.history.v1` (`documentsHistory`) | One page of a document's versions | `history`, a paged history |
 | `bundles.graph.v1` (`bundlesGraph`) | Every document head, the declared model and every link, in one bounded read | `store`, and `listDocumentIds` or `readIndexedGraph`; optional `validateSnapshot`, `graphCache`, `bundleId` |

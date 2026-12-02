@@ -263,6 +263,14 @@
       "types": "./dist/search/index.d.ts",
       "default": "./dist/search/index.js"
     },
+    "./edges": {
+      "types": "./dist/edges/index.d.ts",
+      "default": "./dist/edges/index.js"
+    },
+    "./edge-harness": {
+      "types": "./dist/edge-harness/index.d.ts",
+      "default": "./dist/edge-harness/index.js"
+    },
     "./search-index": {
       "types": "./dist/search-index.d.ts",
       "default": "./dist/search-index.js"

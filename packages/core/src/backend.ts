@@ -93,9 +93,10 @@ function relationshipCacheFormat(projection: RelationshipProjection): number {
 
 function cachedRelationshipSource(value: unknown, projection: RelationshipProjection): CachedRelationshipSource | undefined {
   if (!isOkfRecord(value)) return;
-  const { id, title, stamp, links, concept } = value;
+  const { id, title, type, stamp, links, concept } = value;
+  // A record without `type` predates heads that carry it, and is derived again.
   if (typeof id !== "string" || (typeof title !== "string" && title !== null) ||
-      typeof stamp !== "string" || !Array.isArray(links)) return;
+      (typeof type !== "string" && type !== null) || typeof stamp !== "string" || !Array.isArray(links)) return;
   const occurrences: Link[] = [];
   for (const occurrence of links) {
     if (!isOkfRecord(occurrence)) return;
@@ -105,7 +106,7 @@ function cachedRelationshipSource(value: unknown, projection: RelationshipProjec
     occurrences.push({ from, to, text, href });
   }
   if (projection.conceptsOnly && typeof concept !== "boolean") return;
-  return { id, title, stamp, links: occurrences, ...(typeof concept === "boolean" ? { concept } : {}) };
+  return { id, title, type, stamp, links: occurrences, ...(typeof concept === "boolean" ? { concept } : {}) };
 }
 
 function cachedRelationshipSources(

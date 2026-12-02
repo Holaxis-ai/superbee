@@ -1,0 +1,44 @@
+/** Edge reads written once over any {@link EdgeSource}. */
+import { compareCodePoints } from "../code-point-order.js";
+import { assertSafeConceptId } from "../paths.js";
+import type { EdgeFilter, Link } from "../types.js";
+import type { EdgeFacetV1, EdgeReadV1, EdgeSelectionV1, EdgeSource } from "./source.js";
+
+function facetOf(value: string | string[] | undefined): EdgeFacetV1 | undefined {
+  if (value === undefined) return undefined;
+  const ids: string[] = [];
+  const prefixes: string[] = [];
+  for (const selector of new Set(Array.isArray(value) ? value : [value])) {
+    if (selector.endsWith("/")) {
+      assertSafeConceptId(selector.slice(0, -1));
+      prefixes.push(selector);
+    } else {
+      assertSafeConceptId(selector);
+      ids.push(selector);
+    }
+  }
+  return { ids, prefixes };
+}
+
+/** `filter` as a source matches it, each selector once. Each must be a canonical id, or one
+ * followed by `/`; Core's `InvalidInputError` otherwise. */
+export function edgeSelection(filter: EdgeFilter): EdgeSelectionV1 {
+  const from = facetOf(filter.from);
+  const to = facetOf(filter.to);
+  return { ...(from ? { from } : {}), ...(to ? { to } : {}), ...(filter.text === undefined ? {} : { text: filter.text }) };
+}
+
+const byFromToText = (a: Link, b: Link) =>
+  compareCodePoints(a.from, b.from) || compareCodePoints(a.to, b.to) || compareCodePoints(a.text, b.text);
+
+/**
+ * The edges matching `selection`, ordered by `from`, `to` and `text` in code points (UTF-8 byte
+ * order, an index's order); equal rows keep their written order. More than `limit` rows answer
+ * `more` with no rows, never a cut list.
+ */
+export async function findEdges(source: EdgeSource, selection: EdgeSelectionV1, limit?: number): Promise<EdgeReadV1> {
+  const read = await source.edges(selection, limit);
+  if (read.status !== "ready") return read;
+  if (read.more) return { status: "ready", edges: [], more: true };
+  return { status: "ready", edges: [...read.edges].sort(byFromToText), more: false };
+}
