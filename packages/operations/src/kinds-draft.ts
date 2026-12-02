@@ -42,6 +42,7 @@ import {
 import { frontmatterFindings, recheck, type PriorFindings, type ReadLimitPorts } from "./kind-instance-check.js";
 import { KIND_DRAFT_MAX_INSTANCES, kindsApplyDraftContract, kindsPreviewDraftContract } from "./kinds-draft-contract.js";
 import { OperationRefusal, defineOperation, type OperationContext, type StorePorts } from "./operation.js";
+import { isReservedGovernedType, kindGoverning } from "./write-rules.js";
 
 /** A draft preview's ports: the store, and how the door's store says a read went past its bound. */
 export interface KindDraftPorts extends StorePorts, ReadLimitPorts {}
@@ -52,11 +53,12 @@ type PreviewData = z.output<typeof kindsPreviewDraftContract.data>;
 type ApplyData = z.output<typeof kindsApplyDraftContract.data>;
 
 const KIND_MESSAGE = "Send the type exactly as the documents spell it, without leading or trailing spaces.";
+const RESERVED_MESSAGE = "Convention, Connector, View and Site are the model's own types: a draft never defines their Kinds.";
 
 /** The refusal Core's Kind authoring refusal means; nothing was saved. Core's error is its cause. */
-export function authoringRefusal(error: KindAuthoringError, writes: boolean): OperationRefusal {
+function authoringRefusal(error: KindAuthoringError, writes: boolean): OperationRefusal {
   const code =
-    error.reason === "already-governed" || error.reason === "dismiss-governed"
+    error.reason === "already-governed"
       ? "kind_governed"
       : error.reason === "no-instances"
         ? "no_instances"
@@ -72,7 +74,12 @@ async function draftPlan(store: StorageBackend, type: string, ports: ReadLimitPo
     const heads = await queryHeads(store, { type }, { onSkip: () => {} });
     if (heads.filter((head) => String(head.frontmatter.type) === type).length > KIND_DRAFT_MAX_INSTANCES) throw tooMany();
     stillActive(context);
-    return await prepareKindDraft({ root: "/", backend: store }, type);
+    const plan = await prepareKindDraft({ root: "/", backend: store }, type);
+    // A new definition follows the rule every new Convention follows: none for a type a Kind
+    // governs under a near-miss spelling (Core looks the type up exactly).
+    const near = plan.redraftOver ? undefined : kindGoverning(plan.registry, type);
+    if (near) throw new KindAuthoringError("already-governed", near.governs, { id: near.id });
+    return plan;
   } catch (error) {
     if (error instanceof KindAuthoringError) throw authoringRefusal(error, writes);
     if (!(error instanceof OperationRefusal) && ports.readLimitExceeded?.(error)) throw tooMany(error);
@@ -118,12 +125,14 @@ function dropped(links: readonly { to: string }[]): ApplyData["droppedLinks"] {
 
 export const kindsPreviewDraft = defineOperation(kindsPreviewDraftContract, async (ports: KindDraftPorts, input, context) => {
   if (input.kind.trim() !== input.kind) throw new OperationRefusal("invalid_input", KIND_MESSAGE);
+  if (isReservedGovernedType(input.kind)) throw new OperationRefusal("invalid_input", RESERVED_MESSAGE);
   return previewData(await draftPlan(ports.store, input.kind, ports, context, false));
 });
 
 export const kindsApplyDraft = defineOperation(kindsApplyDraftContract, async (ports: KindDraftApplyPorts, input, context) => {
   const { store, actor, producer } = ports;
   if (input.kind.trim() !== input.kind) throw invalidInput("kind", KIND_MESSAGE);
+  if (isReservedGovernedType(input.kind)) throw invalidInput("kind", RESERVED_MESSAGE);
   const { backend, started } = watchedStore(store, context);
   let registry: KindRegistry | undefined;
   let redraft = false;

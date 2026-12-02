@@ -11,6 +11,9 @@
  * that number with the draft and the documents' shape: an apply after any of them changed answers
  * `version_conflict`. A type whose only definition declares nothing (a declined Kind) is drafted
  * over that definition, in place (`redraft`); the preview names the prose and fields it replaces.
+ * A type a Kind governs under a near-miss spelling is `kind_governed`, as for every new Convention;
+ * the model's own types (Convention, Connector, View, Site) are `invalid_input`: a draft never
+ * defines their Kinds.
  */
 import { z } from "zod";
 import { versionSchema } from "./document-schemas.js";
@@ -29,7 +32,8 @@ export const KIND_DRAFT_MAX_OUTPUT_BYTES = 256 * 1024;
 const kind = boundedString(256);
 
 const KIND_DRAFT_MESSAGES = {
-  kind_governed: "A Kind that declares fields or rules already governs this type; change it with change_kind_field instead.",
+  kind_governed:
+    "A Kind already governs this type, or a type spelled like it (case, spaces, hyphens and underscores aside); change that Kind with change_kind_field instead. A Kind that declares nothing for this exact type is drafted over.",
   no_instances: "No document has this type, so there is nothing to draft a Kind from.",
 } as const;
 

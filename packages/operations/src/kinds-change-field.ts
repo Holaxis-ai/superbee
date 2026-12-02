@@ -31,7 +31,6 @@
 import { KindFieldMutationConflict, mutateDocument } from "@superbee/core/document-mutation";
 import { classifyKindChanges } from "@superbee/core/kind-changes";
 import {
-  CONVENTION_TYPE,
   PROGRESS_STATUS_FIELD,
   RESERVED_KIND_FIELD_NAMES,
   parseConventionDoc,
@@ -59,6 +58,7 @@ import {
 import { kindsChangeFieldContract } from "./kinds-change-field-contract.js";
 import { BOUND, check, frontmatterFindings, incompatible, recheck, type ReadLimitPorts } from "./kind-instance-check.js";
 import { defineOperation } from "./operation.js";
+import { isReservedGovernedType } from "./write-rules.js";
 
 /** A Kind field change's ports: the document-write ports, and how the door's store says a read
  * went past its bound. */
@@ -70,8 +70,6 @@ const isAuthoringEdition = (edition: string): edition is OkfAuthoringVersion =>
 type ChangeInput = z.output<typeof kindsChangeFieldContract.input>;
 type ChangeData = z.output<typeof kindsChangeFieldContract.data>;
 
-/** Types whose Kind is the model's own: changed only through recipe evolution, never here. */
-const RESERVED_GOVERNED_TYPES: ReadonlySet<string> = new Set([CONVENTION_TYPE, "Connector", "View", "Site"]);
 const RESERVED_FIELD_NAMES: ReadonlySet<string> = new Set(RESERVED_KIND_FIELD_NAMES);
 
 /** The input's rules across fields, in this order, before anything is read. */
@@ -123,7 +121,7 @@ export const kindsChangeField = defineOperation<
     stillActive(context);
     const target = registry.kinds.get(governs);
     if (!target) throw invalidInput("kind", "No Kind governs this type. inspect_bundle_model lists the Kinds this bundle declares.");
-    if (RESERVED_GOVERNED_TYPES.has(governs))
+    if (isReservedGovernedType(governs))
       throw incompatible([{ rule: "definition_invalid", conventionId: target.id, type: governs, field: "governs", detail: "This Kind is the model's own and changes only through recipe evolve." }]);
     if (!isAuthoringEdition(edition))
       throw incompatible([{ rule: "definition_invalid", conventionId: target.id, detail: "Kind field changes are not made on this bundle's OKF edition." }]);

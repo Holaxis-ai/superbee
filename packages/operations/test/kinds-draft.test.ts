@@ -13,8 +13,7 @@ import {
   answerSchema,
   kindsApplyDraft,
   kindsApplyDraftContract,
-  kindsDismiss,
-  kindsDismissContract,
+  documentsCreate,
   kindsPreviewDraft,
   kindsPreviewDraftContract,
   runOperation,
@@ -43,7 +42,14 @@ const preview = (store: StorageBackend, input: unknown, ports: Record<string, un
   runOperation(kindsPreviewDraft, input, { store, ...ports }, context());
 const apply = (store: StorageBackend, input: unknown, ports: Record<string, unknown> = {}) =>
   runOperation(kindsApplyDraft, input, { store, actor: "human:ada", ...ports }, context());
-const dismiss = (store: StorageBackend, input: unknown) => runOperation(kindsDismiss, input, { store, actor: "human:ada" }, context());
+/** A decline record, as `kind dismiss` creates it: a Convention that governs the type and declares nothing. */
+const decline = (store: StorageBackend, type: string, id = `conventions/${type.toLowerCase()}`) =>
+  runOperation(
+    documentsCreate,
+    { documentId: id, expectAbsent: true, frontmatter: { type: "Convention", title: type, governs: type, description: `Declined: '${type}' is deliberately unconstrained.` }, body: "The human declined a Kind.\n" },
+    { store, actor: "human:ada", rules: ["convention_schema"] },
+    context(),
+  );
 
 const data = (answer: unknown, contract: Parameters<typeof answerSchema>[0]) => {
   assert.equal((answer as { ok: boolean }).ok, true, JSON.stringify(answer));
@@ -200,16 +206,15 @@ test("a built-in recipe's definition is adopted as it is; the findings the previ
 
 test("a declined type is drafted over its decline in place, naming the prose it replaces and the links it drops", async () => {
   const store = await bundle({ a: {}, b: {} });
-  const declined = data(await dismiss(store, { kind: "Plan", reason: "plans stay freeform" }), kindsDismissContract);
+  assert.equal((await decline(store, "Plan")).ok, true);
   const { doc, version } = await store.read("conventions/plan");
-  assert.equal(version, declined.version);
   await store.write("conventions/plan", { ...doc, body: `${doc.body}\nSee [why](../docs/why.md).\n` }, { expectedVersion: version });
   const plan = data(await preview(store, { kind: "Plan" }), kindsPreviewDraftContract);
   assert.equal(plan.redraft, true);
   assert.deepEqual(plan.replacesProse.map((row: { field: string }) => row.field), ["description", "body"]);
   const saved = data(await apply(store, { kind: "Plan", planToken: plan.planToken }), kindsApplyDraftContract);
   assert.deepEqual(saved.droppedLinks, { count: 1, targets: ["docs/why"], truncated: false });
-  assert.doesNotMatch((await store.read("conventions/plan")).doc.body, /declined/);
+  assert.doesNotMatch((await store.read("conventions/plan")).doc.body, /declined/i);
 });
 
 test("an id another document holds is document_exists and is never overwritten", async () => {
@@ -221,45 +226,51 @@ test("an id another document holds is document_exists and is never overwritten",
   assert.equal((await store.read("conventions/plan")).doc.body, "other\n");
 });
 
-test("dismiss records a declaration-free decline with the bundle's text, once; a governed type or a taken id is refused", async () => {
-  const store = await bundle({ a: {} });
-  const declined = data(await dismiss(store, { kind: "Plan", reason: "plans stay freeform" }), kindsDismissContract);
-  assert.deepEqual({ ...declined, version: undefined }, { kind: "Plan", documentId: "conventions/plan", version: undefined, changed: true });
-  const { doc } = await store.read("conventions/plan");
-  assert.deepEqual(
-    { ...doc.frontmatter, superbee_updated_by: undefined },
-    { type: "Convention", title: "Plan", governs: "Plan", description: "Declined: 'Plan' is deliberately unconstrained.", superbee_updated_by: undefined },
-  );
-  assert.match(doc.body, /^The human declined a Kind for 'Plan': plans stay freeform\./);
-  assert.match(doc.body, /Reopen by drafting a Kind for 'Plan'/);
-  const again = data(await dismiss(store, { kind: "Plan" }), kindsDismissContract);
-  assert.deepEqual(again, { ...declined, changed: false });
-
-  const builtin = data(await dismiss(store, { kind: "Task" }), kindsDismissContract);
-  assert.ok(builtin.catalog?.recipe);
-
-  await store.write("conventions/owned", { id: "conventions/owned", frontmatter: { type: "Convention", title: "Owned", governs: "Owned", fields: { required: ["title"] } }, body: "" });
-  const governed = error(await dismiss(store, { kind: "Owned" }));
-  assert.deepEqual([governed.code, governed.writeState], ["kind_governed", "not_applied"]);
-  const taken = error(await dismiss(store, { kind: "Owned!" }));
-  assert.deepEqual([taken.code, taken.writeState], ["document_exists", "not_applied"]);
-  assert.equal(error(await dismiss(store, { kind: " Plan" })).code, "invalid_input");
+test("a type a Kind governs under a near-miss spelling is kind_governed in preview and apply, as for every new Convention", async () => {
+  const store = await bundle();
+  await store.write("conventions/notes", {
+    id: "conventions/notes",
+    frontmatter: { type: "Convention", title: "Context Note", governs: "Context Note", fields: { required: ["title"] } },
+    body: "",
+  });
+  await store.write("notes/a", { id: "notes/a", frontmatter: { type: "ContextNote", title: "a" }, body: "" });
+  assert.equal(error(await preview(store, { kind: "ContextNote" })).code, "kind_governed");
+  const applied = error(await apply(store, { kind: "ContextNote", planToken: `sha256:${"0".repeat(64)}` }));
+  assert.deepEqual([applied.code, applied.writeState], ["kind_governed", "not_applied"]);
+  const thrown = await runParsed(kindsPreviewDraft, { store }, { kind: "ContextNote" }, context()).catch((e: unknown) => e);
+  assert.ok(thrown instanceof OperationRefusal && thrown.cause instanceof KindAuthoringError);
+  assert.deepEqual([thrown.cause.type, thrown.cause.details.id], ["Context Note", "conventions/notes"]);
+  // A declined near-miss Kind blocks it too: one Kind per type, whatever it declares.
+  const declined = await bundle();
+  assert.equal((await decline(declined, "context-note", "conventions/context-note")).ok, true);
+  await declined.write("notes/a", { id: "notes/a", frontmatter: { type: "ContextNote", title: "a" }, body: "" });
+  assert.equal(error(await preview(declined, { kind: "ContextNote" })).code, "kind_governed");
+  assert.equal(await declined.exists("conventions/contextnote"), false);
 });
 
-test("the local adapter drafts and declines Kinds in a plain folder", async (t) => {
+test("the model's own types are never drafted", async () => {
+  for (const type of ["View", "Site", "Convention", "Connector", "view"]) {
+    const store = await bundle();
+    for (const id of ["a", "b"]) await store.write(`things/${id}`, { id: `things/${id}`, frontmatter: { type, title: id }, body: "" });
+    const previewed = error(await preview(store, { kind: type }));
+    assert.equal(previewed.code, "invalid_input", type);
+    const applied = error(await apply(store, { kind: type, planToken: `sha256:${"0".repeat(64)}` }));
+    assert.deepEqual([applied.code, applied.writeState, applied.inputIssues[0].path], ["invalid_input", "not_applied", "kind"], type);
+    assert.deepEqual(await store.list("conventions/"), [], type);
+  }
+});
+
+test("the local adapter drafts Kinds in a plain folder", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "operations-kind-draft-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(path.join(root, "notes"), { recursive: true });
   await writeFile(path.join(root, "index.md"), '---\nokf_version: "0.2"\n---\n');
   await writeFile(path.join(root, "notes/a.md"), "---\ntype: Note\ntitle: A\ntopic: bees\n---\nA.\n");
-  await writeFile(path.join(root, "notes/b.md"), "---\ntype: Idea\ntitle: B\n---\nB.\n");
   const ports = localPorts(new FilesystemBackend(root), { actor: "human:ada" });
   const answer = (id: string, input: unknown) => localOperations.find((op) => op.contract.id === id)!.answer(input, ports, context());
   const plan = data(await answer("kinds.preview-draft.v1", { kind: "Note" }), kindsPreviewDraftContract);
   assert.equal(data(await answer("kinds.apply-draft.v1", { kind: "Note", planToken: plan.planToken }), kindsApplyDraftContract).changed, true);
   assert.match(await readFile(path.join(root, "conventions/note.md"), "utf8"), /required:\n\s+- title\n\s+- topic/);
-  assert.equal(data(await answer("kinds.dismiss.v1", { kind: "Idea" }), kindsDismissContract).changed, true);
-  assert.match(await readFile(path.join(root, "conventions/idea.md"), "utf8"), /governs: Idea/);
 });
 
 test("the definitions name their ids, bounds and every refusal they can give, in wire order", () => {
@@ -282,19 +293,6 @@ test("the definitions name their ids, bounds and every refusal they can give, in
     "kind_governed",
     "no_instances",
     "version_conflict",
-    "document_exists",
-    "validation_failed",
-    "result_too_large",
-    "cancelled",
-    "deadline_exceeded",
-    "write_outcome_unknown",
-    "internal_error",
-  ]);
-  assert.equal(kindsDismiss.id, "kinds.dismiss.v1");
-  assert.equal(kindsDismiss.writes, true);
-  assert.deepEqual(kindsDismiss.refusals, [
-    "invalid_input",
-    "kind_governed",
     "document_exists",
     "validation_failed",
     "result_too_large",

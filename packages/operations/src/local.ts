@@ -39,7 +39,6 @@ import { documentsUpdate } from "./documents-update.js";
 import { documentsVerify } from "./documents-verify.js";
 import { kindsChangeField } from "./kinds-change-field.js";
 import { kindsApplyDraft, kindsPreviewDraft } from "./kinds-draft.js";
-import { kindsDismiss } from "./kinds-dismiss.js";
 import { linksAdd } from "./links-add.js";
 import type { Operation, OperationAnswer, OperationContext, OperationContract } from "./operation.js";
 import { recipesApplyEvolution, recipesPreviewEvolution } from "./recipes-evolution.js";
@@ -366,7 +365,6 @@ export const localOperations: readonly LocalOperation[] = Object.freeze([
   local(documentsVerify, (all) => all),
   local(kindsApplyDraft, (all) => all),
   local(kindsChangeField, (all) => all),
-  local(kindsDismiss, (all) => all),
   local(kindsPreviewDraft, (all) => all),
   local(linksAdd, (all) => all),
   local(recipesApplyEvolution, (all) => all),

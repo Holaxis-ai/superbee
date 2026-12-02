@@ -34,7 +34,6 @@ View bridge, a hosted service) calls the same code, so callers get the same answ
 | `kinds.change-field.v1` (`kindsChangeField`) | Adds or removes one field on a Kind; a narrowing change is checked against the documents of that type before and after the save | `store`, optional `actor`, `producer`, `kinds`, `clock`, `onSaved` and `readLimitExceeded` |
 | `kinds.preview-draft.v1` (`kindsPreviewDraft`) | A Kind drafted for a type from its documents (or a built-in recipe's definition), the findings the documents would have under it, and the plan's token | `store`, optional `readLimitExceeded` |
 | `kinds.apply-draft.v1` (`kindsApplyDraft`) | Saves exactly a previewed draft, or refuses if the documents or definition changed; checks the documents again after the save | `store`, optional `actor`, `producer`, `clock`, `onSaved` and `readLimitExceeded` |
-| `kinds.dismiss.v1` (`kindsDismiss`) | Records a declined Kind: a definition that governs the type and declares nothing | `store`, optional `actor`, `producer`, `clock` and `onSaved` |
 | `links.add.v1` (`linksAdd`) | Appends one link to a document's body; adding it again changes nothing | `store`, optional `actor`, `producer`, `kinds`, `clock`, `onSaved` and `checkCandidate` |
 | `recipes.preview-evolution.v1` (`recipesPreviewEvolution`) | The plan to upgrade what a recipe installed, and its token | `store`, `recipeSources` |
 | `recipes.apply-evolution.v1` (`recipesApplyEvolution`) | Applies exactly a previewed plan; a refusal says what was written | `store`, `recipeSources`, optional `actor` |

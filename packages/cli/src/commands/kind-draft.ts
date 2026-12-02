@@ -7,21 +7,24 @@
 //   MEASURED post-apply warning count, each priced promotion, and one exact apply command bound to
 //   the plan token. `--apply` is `kinds.apply-draft.v1`: it makes the plan again and refuses on
 //   any drift, then checks the instances once more after the save.
-// - `dismiss` is `kinds.dismiss.v1`: a DECLARATION-FREE convention (`governs` only) recording a
-//   deliberate human decline, which durably silences every proactive channel on every synced
-//   machine; its body names drafting a Kind as the priced reopen route.
+// - `dismiss` creates a DECLARATION-FREE convention (`governs` only) recording a deliberate human
+//   decline with `documents.create.v1` and the local door's Convention rule, its text Core's; it
+//   durably silences every proactive channel on every synced machine, and its body names drafting
+//   a Kind as the priced reopen route. A type already declined is refused as already existing.
 //
 // What these store is Core's text, which names no door. Commands go only in the receipt this door
 // prints (`apply`, `reopen`, `help`), each with the `--dir` the command ran with, so it runs as
 // printed.
 import { backendFor } from "@superbee/core/bundle-ops";
-import { KindAuthoringError } from "@superbee/core/kind-authoring";
+import { DocumentReplaceRefusedError } from "@superbee/core/document-replace-rules";
+import { KindAuthoringError, prepareKindDismissal } from "@superbee/core/kind-authoring";
 import { VersionConflict } from "@superbee/core/storage";
 import {
   KIND_DRAFT_MAX_INSTANCES,
   OperationRefusal,
   kindsApplyDraft,
-  kindsDismiss,
+  documentsCreate,
+  isReservedGovernedType,
   kindsPreviewDraft,
   parseInput,
   runParsed,
@@ -76,7 +79,11 @@ function authoringCliError(error: unknown, type: string, values: KindDraftFlags)
   if (cause instanceof KindAuthoringError) {
     const id = cause.details.id;
     switch (cause.reason) {
-      case "already-governed": return new CliError("USAGE", `'${type}' is already governed by '${id}' — the Kind exists; evolve it instead of drafting a second one`, { help: `${inv} kind field ${commandQuoted(type)} add <name>${suffix}` });
+      case "already-governed": {
+        const governs = cause.type;
+        const as = governs !== type ? ` (as '${governs}', a near-miss spelling)` : "";
+        return new CliError("USAGE", `'${type}' is already governed by '${id}'${as} — the Kind exists; evolve it instead of drafting a second one`, { help: `${inv} kind field ${commandQuoted(governs)} add <name>${suffix}` });
+      }
       case "no-instances": return new CliError("USAGE", `no documents of type '${type}' exist in this bundle — there is nothing to infer a Kind from`, { help: `${inv} list${suffix}` });
       case "plan-changed": return new CliError("STALE_HEAD", `kind draft plan changed (expected ${cause.details.expected}, current ${cause.details.current}); inspect a fresh plan before applying`, { details: { expected_plan: cause.details.expected, current_plan: cause.details.current }, help: redraft });
       case "edition-changed": return new CliError("STALE_HEAD", `the bundle format changed while applying the '${type}' draft — inspect a fresh plan before applying`, { help: redraft });
@@ -211,25 +218,52 @@ export async function kindDismissCommand(
   const inv = cliInvocation();
   const suffix = targetSuffix(values);
   const bundle = await openBundle(values.dir);
-  let dismissed;
+  const reopen = commandFragment`${inv} kind draft ${commandQuoted(type)}${suffix}`;
+  if (isReservedGovernedType(type)) {
+    throw new CliError("USAGE", `'${type}' is one of the model's own types (Convention, Connector, View, Site); a decline is never recorded for it`);
+  }
+  // Core's decline text for this type, built here: the record is an ordinary new Convention.
+  let prepared;
   try {
-    dismissed = await run(
-      kindsDismiss,
-      { store: backendFor(guardedForWrites(bundle)), ...(values.actor ? { actor: values.actor.trim() } : {}) },
-      { kind: type, ...(values.reason === undefined ? {} : { reason: values.reason }) },
+    prepared = await prepareKindDismissal(bundle, type, values.reason === undefined ? {} : { reason: values.reason });
+  } catch (error) {
+    if (error instanceof KindAuthoringError) throw authoringCliError(new OperationRefusal("kind_governed", undefined, undefined, { cause: error }), type, values);
+    throw error;
+  }
+  if (!prepared.options?.buildCandidate) {
+    throw new CliError("ALREADY_EXISTS", `'${type}' is already declined by '${prepared.id}'; nothing was written. Reopen it by drafting a Kind`, { help: reopen });
+  }
+  const candidate = await prepared.options.buildCandidate(undefined, {} as never);
+  // `documents.create.v1` with the local door's Convention rule: no second Kind for a type a Kind
+  // governs under any near-miss spelling, and none for the model's own types.
+  let created;
+  try {
+    created = await run(
+      documentsCreate,
+      {
+        store: backendFor(guardedForWrites(bundle)),
+        rules: ["convention_schema"] as const,
+        ...(values.actor ? { actor: values.actor.trim() } : {}),
+      },
+      { documentId: prepared.id, expectAbsent: true, frontmatter: candidate.frontmatter, body: candidate.body },
     );
   } catch (error) {
+    const cause = error instanceof OperationRefusal ? error.cause : undefined;
+    if (cause instanceof DocumentReplaceRefusedError && cause.refusal.reason === "convention_overwrite") {
+      const governs = cause.refusal.governs;
+      throw new CliError("USAGE", `'${type}' is governed by '${cause.refusal.id}'${governs !== undefined && governs !== type ? ` (as '${governs}')` : ""} — dismiss records a decline for an UNGOVERNED type; nothing was written`, { help: commandFragment`${inv} kinds${suffix}` });
+    }
     throw authoringCliError(error, type, values);
   }
   stdout(
     render(
       {
-        dismissed: dismissed.kind,
-        convention: dismissed.documentId,
-        changed: dismissed.changed,
-        ...(dismissed.changed ? { version: dismissed.version } : {}),
-        ...(dismissed.catalog ? { catalog: dismissed.catalog.recipe } : {}),
-        ...(dismissed.changed ? { reopen: `${inv} kind draft ${commandQuoted(type)}${suffix}` } : {}),
+        dismissed: type,
+        convention: created.documentId,
+        changed: created.changed,
+        version: created.version,
+        ...(prepared.catalog ? { catalog: prepared.catalog.recipeId } : {}),
+        reopen,
         help: [`${inv} kinds${suffix}`],
       },
       resolveMode(values),

@@ -258,7 +258,7 @@ test("kind draft/dismiss: cross-flag and missing-type USAGE rejections", async (
 
 // ── dismiss: decline record + new-guard ───────────────────────────────────────
 
-test("kind dismiss: writes a declaration-free convention; `new` fails byte-identically before and after (O6); re-dismiss is a no-op", async () => {
+test("kind dismiss: writes a declaration-free convention; `new` fails byte-identically before and after (O6); re-dismiss is refused as already declined", async () => {
   const { dir, cleanup } = await tempBundle();
   try {
     await seed(dir, "research/a", { type: "Research", title: "a" });
@@ -303,24 +303,12 @@ test("kind dismiss: writes a declaration-free convention; `new` fails byte-ident
     assert.equal(after.message, before.message);
     assert.equal(after.help, before.help);
 
-    const again = await runKind(["dismiss", "Research", "--dir", dir]);
-    assert.equal(again.changed, false); // idempotent
-  } finally {
-    await cleanup();
-  }
-});
-
-test("kind dismiss: the decline record carries NO engine clock, so its provenance does not depend on which command wrote it first", async () => {
-  // Both writers target `conventions/<slug>` and the draft path PATCHES OVER a dismissal, so a
-  // per-writer clock difference would make a convention's provenance depend on whether it was
-  // dismissed first or drafted first. Reverting the opt-out at the dismiss site alone leaves every
-  // other test green, which is why this one exists.
-  const { dir, cleanup } = await tempBundle();
-  try {
-    await seed(dir, "research/a", { type: "Research", title: "a" });
-    await runKind(["dismiss", "Research", "--dir", dir]);
-    const raw = await readFile(path.join(dir, "conventions", "research.md"), "utf8");
-    assert.doesNotMatch(raw, /^generated:/m, `a dismissal record must carry no engine clock:\n${raw}`);
+    // A repeat decline writes nothing and says so; its help reopens the decline, as printed.
+    const again = await kindError(["dismiss", "Research", "--dir", dir]);
+    assert.equal(again.code, "ALREADY_EXISTS");
+    assert.match(again.message, /already declined by 'conventions\/research'/);
+    assert.equal(again.help, `${cliInvocation()} kind draft ${commandQuoted("Research")} --dir ${commandToken(dir)}`);
+    await runSuggested(again.help!);
   } finally {
     await cleanup();
   }
@@ -602,8 +590,8 @@ test("kind dismiss / draft: a decline recorded with the earlier command-naming t
       { type: CONVENTION_TYPE, title: "Plan", governs: "Plan", description: "Declined: 'Plan' is deliberately unconstrained (recorded by 'kind dismiss')." },
       "The human declined a Kind for 'Plan'. This declaration-free\nconvention records that decision so no future session re-proposes it.\n\nReopen by running `superbee kind draft Plan` — read-only; it prices adding a real schema\nagainst the existing instances before anything is written.\n",
     );
-    const again = await runKind(["dismiss", "Plan", "--dir", dir]);
-    assert.equal(again.changed, false);
+    const again = await kindError(["dismiss", "Plan", "--dir", dir]);
+    assert.equal(again.code, "ALREADY_EXISTS");
     const plan = await runKind(["draft", "Plan", "--dir", dir]);
     assert.equal(plan.redrafts, "conventions/plan");
     const applied = await runKind(["draft", "Plan", "--apply", plan.plan_token as string, "--dir", dir]);
@@ -828,6 +816,44 @@ test("kind draft --apply: a malformed plan token is the caller's input to fix, a
     assert.equal(error.code, "USAGE");
     assert.match(error.message, /planToken/);
     assert.equal((await loadKinds({ root: dir })).kinds.get("Plan"), undefined);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a near-miss spelling of a governed type is never drafted or declined as a second Kind; each help runs as printed", async () => {
+  const { dir, cleanup } = await tempBundle();
+  try {
+    await seed(dir, "conventions/notes", { type: CONVENTION_TYPE, title: "Context Note", governs: "Context Note", fields: { required: ["title"] } });
+    await seed(dir, "notes/a", { type: "ContextNote", title: "a" });
+    const drafted = await kindError(["draft", "ContextNote", "--dir", dir]);
+    assert.equal(drafted.code, "USAGE");
+    assert.match(drafted.message, /already governed by 'conventions\/notes' \(as 'Context Note'/);
+    await runSuggested(drafted.help!, (word) => (word === "<name>" ? "owner" : word));
+    const declined = await kindError(["dismiss", "ContextNote", "--dir", dir]);
+    assert.equal(declined.code, "USAGE");
+    assert.match(declined.message, /governed by 'conventions\/notes' \(as 'Context Note'\)/);
+    await runSuggested(declined.help!);
+    assert.deepEqual([...(await loadKinds({ root: dir })).kinds.keys()].filter((key) => key !== "Context Note" && !key.startsWith("github.com")), []);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("the model's own types are never drafted or declined", async () => {
+  const { dir, cleanup } = await tempBundle();
+  try {
+    for (const type of ["View", "Site", "Convention", "Connector"]) {
+      await seed(dir, `things/${type.toLowerCase()}`, { type, title: type });
+      const drafted = await kindError(["draft", type, "--dir", dir]);
+      assert.equal(drafted.code, "USAGE", type);
+      assert.match(drafted.message, /model's own types/, type);
+      const declined = await kindError(["dismiss", type, "--dir", dir]);
+      assert.equal(declined.code, "USAGE", type);
+      assert.match(declined.message, /model's own types/, type);
+      assert.equal(drafted.help, undefined);
+      assert.equal(declined.help, undefined);
+    }
   } finally {
     await cleanup();
   }
