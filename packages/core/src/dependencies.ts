@@ -80,21 +80,17 @@ export class BundleIdRefusedError extends InvalidInputError {
 /**
  * The `docs/bundle` document that declares `bundleId`, from the stored one (`undefined` when it is
  * absent). Every other field and the body are kept. Refuses a `docs/bundle` of another type, and a
- * different declared id unless `replace` is set. The caller checks `bundleId` with
+ * different declared id: a declared id never changes. The caller checks `bundleId` with
  * {@link isHostedBundleId} first.
  */
-export function bundleIdDeclaration(
-  existing: OkfDocument | undefined,
-  bundleId: string,
-  options: { replace?: boolean } = {},
-): { frontmatter: Frontmatter; body: string } {
+export function bundleIdDeclaration(existing: OkfDocument | undefined, bundleId: string): { frontmatter: Frontmatter; body: string } {
   if (!existing) return { frontmatter: { type: BUNDLE_NAME_DOC_TYPE, bundle_id: bundleId }, body: "" };
   const type = existing.frontmatter.type;
   if (typeof type !== "string" || type.trim() !== BUNDLE_NAME_DOC_TYPE) {
     throw new BundleIdRefusedError({ reason: "not_bundle_name_doc", type });
   }
   const current = existing.frontmatter.bundle_id ?? null;
-  if (current !== null && current !== bundleId && !options.replace) {
+  if (current !== null && current !== bundleId) {
     throw new BundleIdRefusedError({ reason: "bundle_id_differs", current, requested: bundleId });
   }
   return { frontmatter: { ...existing.frontmatter, bundle_id: bundleId }, body: existing.body };
