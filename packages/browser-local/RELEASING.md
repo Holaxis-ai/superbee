@@ -53,15 +53,16 @@ this Server/browser-local delivery or the self-contained executable release.
 ## Browser-local and renderer artifacts
 
 There is no browser-local release workflow; browser-local and the renderer are
-published by hand from approved literal tarballs. `@superbee/view-host` follows the
-same process: public access, stable versions on `latest` and prereleases on `next`
-(its first publication is the stable `0.1.0`, because npm points `latest` at whatever
-a new package name publishes first), a Core range in place of browser-local's exact
-Core dependency (so a consumer's own Core satisfies it and one copy is installed), and
-its own external packed consumer proof in `npm run test:scripts`. Its first
-publication creates the package name on npm, which only a maintainer with npm
-publish rights for the `@superbee` scope can do. Repository access is not npm
+published by hand from approved literal tarballs. Repository access is not npm
 publish access, and npm access alone is not proof of maintainer authorization.
+
+`@superbee/view-host` no longer follows this process. Bump its version (and the
+`packages/view-host` entry in `package-lock.json`), merge to `main`, then push the tag
+`view-host/v<version>` on that `main` commit. `.github/workflows/release-view-host.yml`
+builds, runs the view-host tests and its external packed consumer proof, packs once and
+publishes those bytes through npm trusted publishing: prereleases on `next`, stable
+versions staged on `latest` for human npm approval.
+
 Use a clean checkout of the reviewed merged source. Run `npm ci`, root build and
 typecheck, then the external packed consumer proof in `npm run test:scripts` and the
 browser-local tests. Do not skip checks to use workspace-linked dependencies as a
