@@ -373,7 +373,8 @@ is current if it was recorded at or after the last meaningful content change. Ea
 remain in the document's history. Current human verifications yield 'human-reviewed'.
 Other current verifications yield 'machine-confirmed'. Without a current event, the tier is 'unverified'.
 
-Requires an OKF 0.2 or 0.3 bundle and an explicit verifier.
+Requires an OKF 0.2 or 0.3 bundle and an explicit verifier. Like every write, the document must
+satisfy its Kind, or nothing is written.
 
 Options:
   --actor <actor>        The verifier (also read from SUPERBEE_ACTOR). Must be an OKF actor:

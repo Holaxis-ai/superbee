@@ -5,8 +5,9 @@
  * module owns CLI presentation — verb-specific error wording, remote error hints,
  * help text, and the best-effort board attribution hook. Core enforces body-replace
  * guards on every fresh candidate. `doc field` and `doc update` run `documents.update.v1`
- * (`runUpdate`) and a delete runs `documents.delete.v1` (`runDelete`): the operations hosted and the
- * local app run too. A command's run step calls `runMutation`, `runUpdate` or `runDelete`, which
+ * (`runUpdate`), `doc verify` runs `documents.verify.v1` (`runVerify`) and a delete runs
+ * `documents.delete.v1` (`runDelete`): the operations hosted and the local app run too. A
+ * command's run step calls `runMutation`, `runUpdate`, `runVerify` or `runDelete`, which
  * word nothing; its print step words their failures with `mutationCliError` or `deleteCliError`.
  * `mutateDoc` and `deleteMutatedDoc` do both at once. The mutation-seam boundary test pins that
  * every other CLI writer reaches core's `mutateDocument` only through this module or as a
@@ -57,12 +58,14 @@ import {
   documentsDelete,
   documentsReplace,
   documentsUpdate,
+  documentsVerify,
   OperationRefusal,
   runParsed,
   type ChangePorts,
   type DocumentWritePorts,
   type ReplacePorts,
   type SavedWrite,
+  type VerifyPorts,
 } from "@superbee/operations";
 import { CliError, classifyBundleError } from "./errors.js";
 import { cliOperationContext, guardedForWrites, localBundlePorts, operationFailure } from "./local-operations.js";
@@ -340,6 +343,42 @@ export async function runUpdate(run: UpdateRun): Promise<OperationWritten> {
       if (retriesConflict(error, ["version_conflict"], expectedVersion, attempt)) continue;
       throw operationFailure(error);
     }
+  }
+}
+
+export interface VerifyRun {
+  bundle: Bundle;
+  id: ConceptId;
+  registry: KindRegistry;
+  /** The verifier: the command's resolved actor. */
+  actor: string;
+  /** The caller's version. Absent: each attempt verifies the version it read, retried on a conflict. */
+  expectedVersion?: Version;
+  /** The instant the caller stated (`--at`); absent, the request's clock. And the command's own
+   * check of each candidate. */
+  settings: Pick<VerifyPorts, "verifiedAt" | "checkCandidate">;
+}
+
+/**
+ * Records `actor` as a verifier of a stored document with `documents.verify.v1`, the actor as the
+ * door's identity, never as input. Core's read runs first, in its words; then Core's mutation runs
+ * inside the operation as it ran for `doc verify`: the edition gate, the read, the caller's
+ * version (without one, the operation retries a concurrent change), the append. Words nothing: the failure behind a
+ * refusal (Core's error, the checkout guard's, or the command's own from `checkCandidate`) reaches
+ * the caller as thrown.
+ */
+export async function runVerify(run: VerifyRun): Promise<OperationWritten> {
+  const { bundle, id, registry, actor, expectedVersion } = run;
+  // Core's read first, so an id it refuses (a bundle's own file, an unsafe or absent one) answers
+  // in its words, as its mutation's read did.
+  await readStored(bundle, id);
+  const { ports, written } = writePorts(bundle, registry, actor, {});
+  try {
+    const input = { documentId: id, ...(expectedVersion === undefined ? {} : { expectedVersion }) };
+    await runParsed(documentsVerify, { ...ports, ...run.settings }, input, cliOperationContext());
+    return written();
+  } catch (error) {
+    throw operationFailure(error);
   }
 }
 

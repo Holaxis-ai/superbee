@@ -7,6 +7,10 @@ import { renderUsage } from "../../output.js";
 // meaningful-change comparator already excludes `verified` from that judgment; this verb relies on
 // it rather than re-deriving it. Storage attribution (`superbee_updated_by`) still records who
 // wrote the revision, exactly as `doc update` does.
+//
+// The write runs `documents.verify.v1` (`runVerify`): the resolved actor is this door's identity
+// and `--at` its stated instant, never operation input. Like every write, the result must satisfy
+// its Kind, or nothing is written.
 import { parseArgs } from "node:util";
 import {
   isOkfActor,
@@ -16,6 +20,7 @@ import {
   loadKinds,
   trustTier,
   verificationEvents,
+  type Version,
 } from "@superbee/core";
 import {
   assertResolvedLocalRouteIdentity,
@@ -27,7 +32,8 @@ import { CLI_LEAVES } from "../../command-spec.js";
 import { CliError } from "../../errors.js";
 import { render, resolveMode } from "../../output.js";
 import { cliInvocation } from "../../invocation.js";
-import { mutateDoc } from "../../mutate.js";
+import { firePostPersist, mutationCliError, runVerify, type MutateResult } from "../../mutate.js";
+import { OperationRefusal } from "@superbee/operations";
 import { boardPostPersistHook } from "../../board-attribution.js";
 import { resolveActor } from "../../actor.js";
 import { actorRefusal } from "../../actor-guidance.js";
@@ -137,35 +143,48 @@ export async function docVerify(argv: string[], deps: Partial<DocCliDeps>): Prom
 
   const registry = await loadKinds(bundle);
   if (route) await assertResolvedLocalRouteIdentity(route);
-  const result = await mutateDoc({
-    bundle,
-    id,
-    mode: "patch",
-    onAbsent: "fail",
-    registry,
-    strict: false,
-    helpOnKindReject: `${cliInvocation()} kinds`,
-    actor,
-    persistActor: true,
-    expectedVersion: expectedVersion?.trim(),
-    // No body-replace posture: the body is handed back untouched on every attempt.
-    onPersisted: boardPostPersistHook(route ? boardAttributionForRoute(route) : { kind: "none" }, actor),
-    input: (_existing, context) => {
-      if (context.okfVersion !== okfVersion) throw new CliError("STALE_HEAD", "The bundle edition changed. Retry against the current edition.");
-      return { kind: "verify", event: { by: actor, at } };
-    },
-    errors: {
-      notFound: () =>
-        new CliError("NOT_FOUND", `no concept document at id '${id}'`, { help: `${cliInvocation()} list` }),
-      staleHead: (err) =>
-        new CliError(
-          "STALE_HEAD",
-          `'${id}' has moved since --expected-version ${commandToken(String(err.expected))} was read (current: ` +
-            `${err.actual ?? "absent"}) — re-read and retry with the current version.`,
-          { help: `${cliInvocation()} doc read ${commandToken(id)}`, details: { expected: err.expected, actual: err.actual } },
-        ),
-    },
-  });
+  let result: MutateResult;
+  try {
+    ({ result } = await runVerify({
+      bundle,
+      id,
+      registry,
+      actor,
+      ...(expectedVersion === undefined ? {} : { expectedVersion: expectedVersion.trim() as Version }),
+      settings: {
+        // Without --at, the request's clock: the same instant on every attempt.
+        ...(values.at === undefined ? {} : { verifiedAt: at }),
+        // The edition the flags were checked against must still be the bundle's.
+        checkCandidate: async () => {
+          if (((await readBundleOkfVersion(bundle)) ?? "0.1") !== okfVersion)
+            throw new OperationRefusal("invalid_input", undefined, {}, {
+              cause: new CliError("STALE_HEAD", "The bundle edition changed. Retry against the current edition."),
+            });
+        },
+      },
+    }));
+  } catch (error) {
+    throw await mutationCliError(error, {
+      bundle,
+      id,
+      mode: "patch",
+      registry,
+      helpOnKindReject: `${cliInvocation()} kinds`,
+      strictWrite: true,
+      errors: {
+        notFound: () =>
+          new CliError("NOT_FOUND", `no concept document at id '${id}'`, { help: `${cliInvocation()} list` }),
+        staleHead: (err) =>
+          new CliError(
+            "STALE_HEAD",
+            `'${id}' has moved since --expected-version ${commandToken(String(err.expected))} was read (current: ` +
+              `${err.actual ?? "absent"}) — re-read and retry with the current version.`,
+            { help: `${cliInvocation()} doc read ${commandToken(id)}`, details: { expected: err.expected, actual: err.actual } },
+          ),
+      },
+    });
+  }
+  if (result.changed) await firePostPersist(boardPostPersistHook(route ? boardAttributionForRoute(route) : { kind: "none" }, actor));
 
   const events = verificationEvents(result.doc.frontmatter);
   const latest = latestVerifiedAt(events, okfVersion);
