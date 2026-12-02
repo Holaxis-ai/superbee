@@ -336,9 +336,11 @@ async function createRecipeDocument(
  *
  * With `commit`, every document is prepared exactly as it would be written, an existing one still
  * counting as already there, and `commit` saves the documents it creates once, all expected absent.
- * A View's entry is a blob, which a set cannot carry, so a recipe with Views is refused before
- * anything is prepared. A failure while preparing writes nothing; `commit`'s own failure is
- * rethrown as it is.
+ * A View's entry is a file, which a `DocumentSetCommit` does not carry: it goes through the
+ * bundle's backend, expected absent, as it does without `commit`, and that backend may hold it for
+ * the caller's set instead of saving it. A file already there with the recipe's bytes and content
+ * type is kept. A failure while preparing writes no document; `commit`'s own failure is rethrown
+ * as it is.
  */
 export async function installRecipe(
   bundle: Bundle,
@@ -346,11 +348,8 @@ export async function installRecipe(
   options: { now?: string; actor?: string; commit?: DocumentSetCommit } = {},
 ): Promise<RecipeInstallResult> {
   const { actor, commit } = options;
-  if (commit && recipe.pages.length > 0) {
-    throw new RecipeInputError(`recipe '${recipe.id}' installs Views, whose entries a set commit cannot carry`);
-  }
   const staged: DocumentSetWrite[] = [];
-  if (commit) bundle = { ...bundle, backend: stagingBackend(backendFor(bundle), staged) };
+  if (commit) bundle = { ...bundle, backend: stagingBackend(backendFor(bundle), staged, { files: true }) };
   const now = options.now ?? new Date().toISOString();
   const okfVersion = resolveOkfAuthoringVersion(await readBundleOkfVersion(bundle) ?? "0.1");
   // Validate before any artifact write, including recipes whose first artifact is a blob.

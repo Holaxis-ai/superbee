@@ -43,9 +43,11 @@ export {
 export {
   recipesApplyInstall,
   recipesPreviewInstall,
+  type InstallSetCommit,
   type InstallSetLimits,
   type InstallTargets,
   type RecipeInstallApplyPorts,
   type RecipeInstallPorts,
   type RecipeInstallPreviewPorts,
+  type ViewFile,
 } from "./recipes-install.js";

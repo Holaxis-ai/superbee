@@ -19,7 +19,6 @@ export const RECIPE_INSTALL_MAX_OUTPUT_BYTES = 256 * 1024;
 export const RECIPE_INSTALL_BLOCKERS = [
   "unsupported_edition",
   "unsupported_connectors",
-  "unsupported_views",
   "result_too_large",
   "invalid_artifact",
   "target_conflict",
