@@ -32,6 +32,7 @@ import { canonicalJsonByteLength } from "./canonical-json.js";
 import {
   fits,
   invalidInput,
+  recordedProducer,
   reportSaved,
   stillActive,
   watchedStore,
@@ -130,7 +131,7 @@ export const kindsPreviewDraft = defineOperation(kindsPreviewDraftContract, asyn
 });
 
 export const kindsApplyDraft = defineOperation(kindsApplyDraftContract, async (ports: KindDraftApplyPorts, input, context) => {
-  const { store, actor, producer } = ports;
+  const { store, actor } = ports;
   if (input.kind.trim() !== input.kind) throw invalidInput("kind", KIND_MESSAGE);
   if (isReservedGovernedType(input.kind)) throw invalidInput("kind", RESERVED_MESSAGE);
   const { backend, started } = watchedStore(store, context);
@@ -146,7 +147,7 @@ export const kindsApplyDraft = defineOperation(kindsApplyDraftContract, async (p
       ...(actor === undefined ? {} : { actor }),
       now: writeClock(ports, context),
     });
-    const result = await mutateDocument({ ...prepared.options, ...(producer === undefined ? {} : { producer }) });
+    const result = await mutateDocument({ ...prepared.options, ...recordedProducer(ports, plan.okfVersion) });
     await reportSaved(ports, { ...result, edition: plan.okfVersion });
     const saved = parseConventionDoc(result.doc, { okfVersion: plan.okfVersion });
     const data: ApplyData = {

@@ -302,3 +302,13 @@ test("the definitions name their ids, bounds and every refusal they can give, in
     "internal_error",
   ]);
 });
+
+test("apply records a producer only as every write does: a person's identity as producer is refused before anything is saved", async () => {
+  const store = await bundle({ a: {} });
+  const plan = data(await preview(store, { kind: "Plan" }), kindsPreviewDraftContract);
+  const refused = error(await apply(store, { kind: "Plan", planToken: plan.planToken }, { producer: "human:bo" }));
+  assert.deepEqual([refused.code, refused.writeState], ["validation_failed", "not_applied"]);
+  assert.equal(await store.exists("conventions/plan"), false);
+  const saved = data(await apply(store, { kind: "Plan", planToken: plan.planToken }, { producer: "openai/codex" }), kindsApplyDraftContract);
+  assert.equal(saved.changed, true);
+});
