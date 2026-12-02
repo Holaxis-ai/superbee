@@ -181,7 +181,11 @@ There is no registry here. A door lists the operations it offers.
    way). It never reaches the answer. A create's refusal of a reserved, non-canonical or colliding
    id carries Core's own error for that id, which names the spelling to use.
 7. **Who writes comes from the door.** An actor is a port the door fills from the caller it
-   admitted, never an input field.
+   admitted, never an input field. So is the content producer (`producer`, stored as
+   `generated.by` on OKF 0.2 and later, the actor when absent): an agent writing for a person
+   passes the person as `actor` and itself as `producer`. `localPorts`, the CLI's
+   `localBundlePorts` and `runLocalOperation`, and the View workspace (`openViewWorkspace`,
+   `createViewWorkspaceCatalog`) take both.
 
 ### Document writes
 

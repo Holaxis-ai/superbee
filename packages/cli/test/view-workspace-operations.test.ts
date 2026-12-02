@@ -8,7 +8,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile, mkdir } from "node:fs/promi
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { initBundle } from "@superbee/core";
+import { initBundle, trustTier } from "@superbee/core";
 import { localOperations } from "@superbee/operations/local";
 import { OPERATION_TOOLS } from "@superbee/operations/tools";
 
@@ -179,4 +179,46 @@ test("each local door's bundles.inspect.v1 lists exactly the tools that door run
     assert.ok(offered.tools!.includes("create_document") && offered["op run"]!.includes("create_document"));
   });
   assert.equal(await readFile(path.join(dir, "notes", "offsite.md"), "utf8"), before);
+});
+
+test("a workspace opened with a producer: its writes are attributed to the person and record the agent as content producer", async (t) => {
+  for (const okfVersion of ["0.2", "0.3"] as const) {
+    const base = await realpath(await mkdtemp(path.join(tmpdir(), "sb-view-workspace-producer-")));
+    t.after(() => rm(base, { recursive: true, force: true }));
+    const home = path.join(base, "home");
+    const dir = path.join(base, "bundle");
+    await initBundle(dir, { okfVersion });
+    await withIsolatedUserEnv(home, async () => {
+      const workspace = await openViewWorkspace("directory", dir, { actor: "human:pat", producer: "acme/agent-1" });
+      const created = await workspace.runOperation("documents.create.v1", {
+        documentId: "notes/agenda",
+        expectAbsent: true,
+        frontmatter: { type: "Note", title: "Agenda" },
+        body: "Agenda.\n",
+      });
+      assert.equal(created.ok, true, JSON.stringify(created));
+      const read = await workspace.runOperation("documents.read.v1", { documentId: "notes/agenda" });
+      const { frontmatter } = (read as { data: { document: { frontmatter: Record<string, unknown> } } }).data.document;
+      assert.equal(frontmatter.superbee_updated_by, "human:pat", okfVersion);
+      assert.deepEqual((frontmatter.generated as { by: string }).by, "acme/agent-1", okfVersion);
+      assert.equal(trustTier(frontmatter, okfVersion), "unverified");
+
+      // Without a producer the actor is both, as before.
+      const plain = await openViewWorkspace("directory", dir, { actor: "human:pat" });
+      assert.equal((await plain.runOperation("documents.create.v1", { documentId: "notes/minutes", expectAbsent: true, frontmatter: { type: "Note", title: "Minutes" }, body: "M.\n" })).ok, true);
+      assert.match(await readFile(path.join(dir, "notes", "minutes.md"), "utf8"), /generated:\n {2}by: 'human:pat'/);
+
+      // A producer the edition cannot record is refused at open, in Core's words, and for a direct run before any write.
+      await assert.rejects(
+        openViewWorkspace("directory", dir, { actor: "human:pat", producer: "Acme Agent" }),
+        (error: unknown) => error instanceof CliError && error.code === "USAGE" && /mutation producer 'Acme Agent' must be/.test(error.message),
+      );
+      const bundle = await openBundle(dir);
+      await assert.rejects(
+        runLocalOperation(bundle, "documents.create.v1", { documentId: "notes/never", expectAbsent: true, frontmatter: { type: "Note", title: "N" }, body: "" }, { actor: "human:pat", producer: "Acme Agent" }),
+        (error: unknown) => error instanceof CliError && error.code === "USAGE",
+      );
+      await assert.rejects(readFile(path.join(dir, "notes", "never.md"), "utf8"));
+    });
+  }
 });

@@ -154,7 +154,10 @@ output. A refused read rejects with the bridge error code. Denying or closing th
 The experimental `@superbee/cli/view-workspace/v1` entry supports a trusted local host that
 presents documents and runs registered or temporary Views. Call
 `openViewWorkspace("directory", path, { actor })` or select a catalog ID or label with
-`"catalog"`. Each workspace pins its working copy for the host's lifetime.
+`"catalog"`. Each workspace pins its working copy for the host's lifetime. An agent host
+that writes for a person passes the person as `actor` and the connected agent as `producer`
+(for example `{ actor: "human:pat", producer: "acme/agent-1" }`): the document is attributed to
+the person and records the agent as its content producer (`generated.by`).
 
 The host can search, request inert document HTML, list registered Views and open a launch.
 Present the exact source and requested access in trusted UI to collect approval. Send
@@ -163,7 +166,7 @@ frame reads through `request(launchId, message)`. Show the confirmation returned
 and tokens inside the trusted host. Close each retired frame's launch. When a suspended
 registered View changes, `resume` mints a replacement with its own approval state.
 
-For a host that lets people choose a workspace, call `createViewWorkspaceCatalog({ actor })`.
+For a host that lets people choose a workspace, call `createViewWorkspaceCatalog({ actor, producer })`.
 `list()` returns catalog IDs, labels and availability. `reachable()` includes checkout
 commands for workspaces without a folder here. `open(idOrLabel)` returns the same pinned
 View workspace. `listOperations(idOrLabel)` and `runOperation(idOrLabel, operationId, input)`
