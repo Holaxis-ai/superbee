@@ -3,10 +3,11 @@
  * qualified table, the path/label rule, the subtree commit pin, and byte-identity for a bundle with
  * no dependencies.
  */
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,6 +22,17 @@ import { CliError } from "../src/errors.js";
 import { loadKinds, parseDependencies } from "@superbee/core";
 import { recipe } from "../src/commands/recipe.js";
 import { BUILT_COMMAND, commandEnv } from "./support/command-batch.js";
+
+// `link show` and `link list` keep their index in private state under the home folder; keep it
+// out of the real home.
+const linkIndexHome = mkdtempSync(path.join(tmpdir(), "sb-link-index-home-"));
+const realHome = process.env.HOME;
+process.env.HOME = linkIndexHome;
+after(() => {
+  if (realHome === undefined) delete process.env.HOME;
+  else process.env.HOME = realHome;
+  rmSync(linkIndexHome, { recursive: true, force: true });
+});
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SAMPLE_BUNDLE = path.resolve(here, "../../../examples/sample-bundle");

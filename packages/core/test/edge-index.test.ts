@@ -1,0 +1,270 @@
+// The local index's links (`openLocalSearchIndex(...).edgeSource()`): every read answers what Core's
+// in-memory link read answers on the same folder, unreadable documents included, as the folder
+// changes; a file from before the links rebuilds cleanly; several processes may build and read it at
+// once; a source that outlives a refresh says so instead of mixing two states.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { chmod, mkdir, mkdtemp, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+import { FilesystemBackend } from "../src/backend.js";
+import type { SkippedDoc } from "../src/document-scan.js";
+import { findEdges, type EdgeSelectionV1, type EdgeSource } from "../src/edges/index.js";
+import { edgeSourceFromBackend } from "../src/engine.js";
+import { relationshipPage } from "../src/relationships.js";
+import { searchDocuments, searchSourceFromBackend } from "../src/search/index.js";
+import { openLocalSearchIndex, type LocalSearchIndexV1 } from "../src/search-index.js";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const run = promisify(execFile);
+
+interface Fixture {
+  readonly root: string;
+  readonly indexPath: string;
+  readonly backend: FilesystemBackend;
+}
+
+async function withBundle(edition: string, body: (fixture: Fixture) => Promise<void>): Promise<void> {
+  const root = await mkdtemp(path.join(tmpdir(), "superbee-edge-index-bundle-"));
+  const state = await mkdtemp(path.join(tmpdir(), "superbee-edge-index-state-"));
+  try {
+    await writeFile(path.join(root, "index.md"), `---\nokf_version: '${edition}'\n---\n`);
+    await body({ root, indexPath: path.join(state, "search-index", "bundle.sqlite"), backend: new FilesystemBackend(root) });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(state, { recursive: true, force: true });
+  }
+}
+
+async function put(fixture: Fixture, id: string, text: string): Promise<void> {
+  await mkdir(path.dirname(path.join(fixture.root, `${id}.md`)), { recursive: true });
+  await writeFile(path.join(fixture.root, `${id}.md`), text);
+}
+
+const doc = (frontmatter: string, body: string) => `---\n${frontmatter}\n---\n${body}\n`;
+
+async function writeCorpus(fixture: Fixture): Promise<void> {
+  await put(fixture, "tasks/a", doc("type: Task\ntitle: '  Task A  '", "[owner](../people/p.md) [dep](b.md) [dep](b.md) [self](a.md)"));
+  await put(fixture, "tasks/b", doc("type: Task", "[back](a.md) [ghost](../ghost/x.md) [untyped](../notes/plain.md)"));
+  await put(fixture, "people/p", doc("type: Person\ntitle: P", "[works on](../tasks/a.md) [notes](../notes/plain.md)"));
+  await put(fixture, "notes/plain", doc("title: Plain", "[cites](../tasks/a.md)"));
+  await put(fixture, "notes/broken", "---\ntitle: [unclosed\n---\n[x](../tasks/a.md)\n");
+}
+
+const SELECTIONS: EdgeSelectionV1[] = [
+  {},
+  { from: { ids: ["tasks/a"], prefixes: [] } },
+  { to: { ids: ["tasks/a"], prefixes: [] } },
+  { from: { ids: [], prefixes: ["tasks/"] }, to: { ids: [], prefixes: ["notes/", "people/"] } },
+  { text: "dep" },
+  { to: { ids: ["ghost/x", "notes/plain"], prefixes: [] } },
+  { from: { ids: [], prefixes: [] } },
+];
+
+/** Every answer a source gives on the corpus, with the documents it skipped. */
+async function answers(make: (onSkip: (skip: SkippedDoc) => void) => Promise<EdgeSource> | EdgeSource): Promise<string> {
+  const skipped: SkippedDoc[] = [];
+  const source = await make((skip) => void skipped.push(skip));
+  const out: unknown[] = [];
+  for (const selection of SELECTIONS) for (const limit of [undefined, 0, 1, 3]) out.push(await source.edges(selection, limit));
+  for (const selection of SELECTIONS) out.push(await findEdges(source, selection));
+  for (const id of ["tasks/a", "tasks/b", "people/p", "notes/plain", "notes/broken", "ghost/x"]) {
+    out.push(await relationshipPage(source, id, 2), await relationshipPage(source, id, 30));
+  }
+  out.push(await source.heads(["tasks/a", "notes/plain", "notes/broken", "ghost/x", "people/p"]));
+  return JSON.stringify({ out, skipped }, (_key, value: unknown) => (value instanceof Map ? [...value] : value));
+}
+
+async function assertSameAsMemory(index: LocalSearchIndexV1, fixture: Fixture, label: string): Promise<void> {
+  const memory = await answers((onSkip) => edgeSourceFromBackend(new FilesystemBackend(fixture.root), { onSkip }));
+  assert.equal(await answers((onSkip) => index.edgeSource({ onSkip })), memory, label);
+  // Taking no skips, an unreadable document fails the read, with the same error.
+  const failure = (read: Promise<unknown>) => read.then(() => undefined, (error: Error) => [error.constructor.name, error.message, (error as { code?: unknown }).code]);
+  assert.deepEqual(await failure(index.edgeSource().edges({})), await failure(edgeSourceFromBackend(new FilesystemBackend(fixture.root))), `${label}, no skips`);
+}
+
+for (const edition of ["0.2", "0.3"])
+  test(`OKF ${edition}: the index answers what the in-memory link read answers as the folder changes`, async () => {
+    await withBundle(edition, async (fixture) => {
+      await writeCorpus(fixture);
+      const index = await openLocalSearchIndex(fixture);
+      try {
+        await assertSameAsMemory(index, fixture, "cold");
+        await assertSameAsMemory(index, fixture, "warm");
+        // A target becomes a node: in OKF 0.3 links to it count from now on, with no change to their sources.
+        await put(fixture, "notes/plain", doc("type: Note\ntitle: Plain", "[cites](../tasks/a.md)"));
+        await assertSameAsMemory(index, fixture, "typed");
+        await put(fixture, "ghost/x", doc("type: Ghost", ""));
+        await assertSameAsMemory(index, fixture, "created");
+        await unlink(path.join(fixture.root, "tasks", "b.md"));
+        await assertSameAsMemory(index, fixture, "deleted");
+        await rename(path.join(fixture.root, "people", "p.md"), path.join(fixture.root, "people", "q.md"));
+        await assertSameAsMemory(index, fixture, "renamed");
+        await put(fixture, "notes/broken", doc("type: Note", "[x](../tasks/a.md) [x](../tasks/a.md)"));
+        await put(fixture, "tasks/a", "---\ntype: [unclosed\n---\n");
+        await assertSameAsMemory(index, fixture, "repaired and broken");
+      } finally {
+        index.close();
+      }
+    });
+  });
+
+test("a document whose links cannot be derived fails a link read with Core's error, and is still searched", async () => {
+  await withBundle("0.3", async (fixture) => {
+    await writeCorpus(fixture);
+    await unlink(path.join(fixture.root, "notes", "broken.md"));
+    await put(fixture, "notes/huge", doc("type: Note", `huge [x](../tasks/a.md) ${"a".repeat(270_000)}`));
+    const index = await openLocalSearchIndex(fixture);
+    try {
+      const memory = await edgeSourceFromBackend(fixture.backend).then(
+        () => assert.fail("the in-memory read derives every document"),
+        (error: Error) => error,
+      );
+      const disk = await index.edgeSource().edges({}).then(() => assert.fail("the index derives every document"), (error: Error) => error);
+      assert.deepEqual([disk.name, disk.message, disk instanceof memory.constructor], [memory.name, memory.message, true]);
+      assert.deepEqual((await searchDocuments(index, { query: "huge" })).hits.map((hit) => hit.id), ["notes/huge"]);
+    } finally {
+      index.close();
+    }
+  });
+});
+
+test("a file the host refuses to read is skipped as the in-memory link read skips it, and still fails a search", { skip: process.getuid?.() === 0 || process.platform === "win32" }, async () => {
+  await withBundle("0.2", async (fixture) => {
+    await writeCorpus(fixture);
+    // One unreadable document: which of two fails an in-memory read first is a race.
+    await unlink(path.join(fixture.root, "notes", "broken.md"));
+    const locked = path.join(fixture.root, "tasks", "b.md");
+    await chmod(locked, 0o000);
+    try {
+      const index = await openLocalSearchIndex(fixture);
+      try {
+        await assertSameAsMemory(index, fixture, "denied");
+        await assert.rejects(searchDocuments(index, { query: "task" }), { code: "EACCES" });
+        await assert.rejects(searchSourceFromBackend(fixture.backend), { code: "EACCES" });
+      } finally {
+        index.close();
+      }
+    } finally {
+      await chmod(locked, 0o644);
+    }
+  });
+});
+
+test("a source that outlives another refresh answers pending, never a mix of two states", async () => {
+  await withBundle("0.3", async (fixture) => {
+    await writeCorpus(fixture);
+    const index = await openLocalSearchIndex(fixture);
+    const other = await openLocalSearchIndex(fixture);
+    try {
+      const skip = { onSkip: () => {} };
+      const source = index.edgeSource(skip);
+      assert.equal((await source.edges({})).status, "ready");
+      await put(fixture, "tasks/c", doc("type: Task", "[new](a.md)"));
+      // Another process refreshes the file; this source's state is gone.
+      assert.equal((await other.edgeSource(skip).edges({})).status, "ready");
+      assert.deepEqual(await source.edges({}), { status: "pending" });
+      assert.deepEqual(await source.heads(["tasks/a"]), { status: "pending" });
+      // A refresh that finds nothing changed writes nothing, and a new source reads the new state.
+      const fresh = index.edgeSource(skip);
+      assert.equal((await fresh.edges({ from: { ids: ["tasks/c"], prefixes: [] } })).status, "ready");
+      await other.edgeSource(skip).edges({});
+      assert.deepEqual(await fresh.edges({ from: { ids: ["tasks/c"], prefixes: [] } }), {
+        status: "ready",
+        edges: [{ from: "tasks/c", to: "tasks/a", text: "new", href: "a.md" }],
+        more: false,
+      });
+    } finally {
+      index.close();
+      other.close();
+    }
+  });
+});
+
+test("a file built before the link tables is rebuilt, and search answers as before", async () => {
+  await withBundle("0.3", async (fixture) => {
+    await writeCorpus(fixture);
+    const first = await openLocalSearchIndex(fixture);
+    await first.edgeSource({ onSkip: () => {} }).edges({});
+    first.close();
+    const { DatabaseSync } = await import("node:sqlite");
+    const old = new DatabaseSync(fixture.indexPath);
+    // The search index as it was before this schema: no link tables or columns.
+    old.exec(`
+      UPDATE meta SET value = '1' WHERE key = 'schema';
+      DELETE FROM meta WHERE key IN ('links', 'generation');
+      DROP TABLE edges;
+      ALTER TABLE docs DROP COLUMN link_error;
+      ALTER TABLE docs DROP COLUMN head_type;
+      ALTER TABLE docs DROP COLUMN head_title;
+      ALTER TABLE docs DROP COLUMN node;
+    `);
+    old.close();
+    const index = await openLocalSearchIndex(fixture);
+    try {
+      await assertSameAsMemory(index, fixture, "rebuilt");
+      const memory = await searchSourceFromBackend(fixture.backend);
+      for (const request of [{ query: "task" }, { query: "plain cites", match: "any" as const }])
+        assert.deepEqual(await searchDocuments(index, request), await searchDocuments(memory, request));
+      const check = new DatabaseSync(fixture.indexPath);
+      try {
+        assert.equal((check.prepare("SELECT value FROM meta WHERE key = 'schema'").get() as { value: string }).value, "2");
+      } finally {
+        check.close();
+      }
+    } finally {
+      index.close();
+    }
+  });
+});
+
+test("four processes building and reading one file at once all answer the in-memory read", { timeout: 120_000 }, async () => {
+  await withBundle("0.3", async (fixture) => {
+    for (let i = 0; i < 300; i++)
+      await put(fixture, `notes/n${i}`, doc(`type: Note\ntitle: N${i}`, `[next](n${(i + 1) % 300}.md) [hub](../tasks/a.md)`));
+    await writeCorpus(fixture);
+    const skipped: SkippedDoc[] = [];
+    const memory = await edgeSourceFromBackend(fixture.backend, { onSkip: (skip) => void skipped.push(skip) });
+    const expected = JSON.stringify({ edges: await findEdges(memory, {}), skipped, page: await relationshipPage(memory, "tasks/a", 30) });
+    const child = path.join(HERE, "fixtures", "edge-index-child.ts");
+    const runs = await Promise.all(
+      Array.from({ length: 4 }, () =>
+        run(process.execPath, ["--import", path.join(HERE, "ts-loader.mjs"), child, fixture.root, fixture.indexPath, "tasks/a"], {
+          maxBuffer: 64 * 1024 * 1024,
+        }),
+      ),
+    );
+    for (const { stdout } of runs) assert.equal(stdout, expected);
+  });
+});
+
+test("linksOf answers the links of exactly the documents a caller read, refreshing only when the file holds others", async () => {
+  await withBundle("0.3", async (fixture) => {
+    await writeCorpus(fixture);
+    await unlink(path.join(fixture.root, "notes", "broken.md"));
+    const index = await openLocalSearchIndex(fixture);
+    try {
+      const readAll = async () => {
+        const ids = await fixture.backend.list();
+        return Promise.all(ids.map(async (id) => ({ id, version: (await fixture.backend.read(id)).version })));
+      };
+      const expected = async () => (await edgeSourceFromBackend(new FilesystemBackend(fixture.root)).then((source) => source.edges({}))) as { edges: unknown[] };
+      // A file with no tables yet is built first.
+      assert.deepEqual(await index.linksOf(await readAll(), "0.3"), (await expected()).edges);
+      // An edit the file has not seen: brought up to the folder, then answered.
+      await put(fixture, "tasks/b", doc("type: Task", "[changed](a.md)"));
+      assert.deepEqual(await index.linksOf(await readAll(), "0.3"), (await expected()).edges);
+      // Another edition's rule, a document the caller did not read, or a version the folder no longer has: none.
+      assert.equal(await index.linksOf(await readAll(), "0.2"), undefined);
+      assert.equal(await index.linksOf((await readAll()).slice(1), "0.3"), undefined);
+      const stale = (await readAll()).map((row) => (row.id === "tasks/a" ? { ...row, version: `sha256:${"0".repeat(64)}` } : row));
+      assert.equal(await index.linksOf(stale, "0.3"), undefined);
+    } finally {
+      index.close();
+    }
+  });
+});

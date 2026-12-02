@@ -19,9 +19,11 @@ export function cliOperationContext(signal: AbortSignal = new AbortController().
   return { requestId: crypto.randomUUID(), now: new Date(), deadline: new Date(8.64e15), signal };
 }
 
-/** Every port the local operations take, over `bundle`'s store. Search goes through the same
- * local search as `superbee search` (the disk index, in memory only when it is unavailable), and a
- * search cursor is bound to the bundle's root, as `superbee search` binds it; `close()` releases the
+/** Every port the local operations take, over `bundle`'s store. Search and link reads go through
+ * the same local index as `superbee search` and `superbee link` (the disk index, in memory only when
+ * it is unavailable), and a search cursor is bound to the bundle's root, as `superbee search` binds
+ * it. A relationship page the whole graph refuses as too large is read through the edge source, its
+ * cursor naming a scope derived from the root (`localRelationshipScope`). `close()` releases the
  * index, which otherwise stays open for the ports' lifetime, one command. Recipes resolve by name
  * only (`operationsDoorRecipeSources`: registered plugins and built-ins, never a folder path), and
  * writes are attributed to `actor`. `operations` are the ids the door offers, which `bundles.inspect.v1` lists
@@ -34,6 +36,10 @@ export function localBundlePorts(
   const ports = localPorts(backendFor(bundle), {
     searchScope: versionOfBytes(bundle.root),
     searchSource: async (store) => local.source(store),
+    // As Core's in-memory source for an operation: an unreadable document has no links.
+    edgeSource: (store) => local.edges(store, { onSkip: () => {} }),
+    linksOf: (documents, okfVersion) => local.linksOf(backendFor(bundle), documents, okfVersion),
+    relationshipScope: localRelationshipScope(bundle.root),
     recipeSources: operationsDoorRecipeSources(),
     ...(options.actor === undefined ? {} : { actor: options.actor }),
     ...(options.operations === undefined ? {} : { operations: options.operations }),
@@ -42,6 +48,12 @@ export function localBundlePorts(
   return Object.defineProperty(ports, "close", { value: () => local.close(), enumerable: false }) as LocalPorts & {
     readonly close: () => void;
   };
+}
+
+/** The bundle id a local relationship cursor names: this folder's root, hashed, so a cursor from
+ * another folder is refused. */
+export function localRelationshipScope(root: string): string {
+  return `local-${versionOfBytes(root).replace(/^sha256:/, "").slice(0, 32)}`;
 }
 
 /** The exit a refusal takes: the caller's input, a missing document, or anything else. */

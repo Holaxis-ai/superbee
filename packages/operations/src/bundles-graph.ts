@@ -41,10 +41,17 @@ export interface GraphCache {
  * `readIndexedGraph` (heads and links from its index; undefined while the index does not cover the
  * bundle). `validateSnapshot` runs last, after every check, and before a result is cached: a door
  * whose reads share a snapshot rejects there when it moved. `bundleId`, when given, is part of the
- * read identity, as a door that names the bundle in its answer does.
+ * read identity, as a door that names the bundle in its answer does. With `listDocumentIds`, a door
+ * that keeps a link index may give `linksOf`: every link of exactly the documents the graph read
+ * (ids at those versions, under that edition's link rule), in written order grouped by document,
+ * or undefined when its index holds anything else; the graph then derives them itself.
  */
 export interface GraphPorts extends StorePorts {
   readonly listDocumentIds?: (maximum: number) => Promise<readonly string[]>;
+  readonly linksOf?: (
+    documents: readonly { readonly id: string; readonly version: string }[],
+    okfVersion: string | undefined,
+  ) => Promise<readonly Relationship[] | undefined>;
   readonly readIndexedGraph?: () => Promise<IndexedGraph | undefined>;
   readonly validateSnapshot?: () => Promise<void>;
   readonly graphCache?: GraphCache;
@@ -119,7 +126,7 @@ export async function readGraph(ports: GraphPorts, includeBodies: boolean, conte
 }
 
 async function readBodies(
-  { store }: GraphPorts,
+  { store, linksOf }: GraphPorts,
   orderedIds: string[],
   documents: Graph["documents"],
   relationships: Relationship[],
@@ -171,8 +178,17 @@ async function readBodies(
       sources.push(read.doc);
     }
   }
-  // Every link the edition counts, through Core's edge source over the documents just read, in the
-  // graph's order: documents by id in code units, each one's links as written.
+  // Every link the edition counts, in the graph's order: documents by id in code units, each one's
+  // links as written. A door's index answers them for exactly the documents just read, or Core's
+  // edge source derives them from those documents.
+  // A graph read from a door's indexed graph already holds its links.
+  const known = !useIndex && linksOf ? await linksOf(documents.map(({ id, version }) => ({ id, version })), edition) : undefined;
+  active();
+  if (known !== undefined) {
+    if (known.length > GRAPH_MAX_RELATIONSHIPS - relationships.length) throw refuse("result_too_large");
+    relationships.push(...[...known].sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0)));
+    return;
+  }
   let source: EdgeSource;
   try {
     source = memoryEdgeSource(

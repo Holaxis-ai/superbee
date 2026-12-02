@@ -1,6 +1,7 @@
 // The three link reads (`documents.edges.v1`, `documents.relationships.v1`, `bundles.graph.v1`) on
 // generated folders of each OKF edition, against the digest of the answers recorded before the reads
-// moved onto Core's edge source: any change to any answer, byte for byte, changes the digest.
+// moved onto Core's edge source: any change to any answer, byte for byte, changes the digest. Each
+// folder is read twice: through Core's in-memory source, and through the local index on disk.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -8,6 +9,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { FilesystemBackend } from "@superbee/core/filesystem";
+import { openLocalSearchIndex, type LocalSearchIndexV1 } from "@superbee/core/search-index";
 import type { OperationContext } from "../dist/index.js";
 import { localOperations, localPorts } from "../dist/local.js";
 import { linkedId, writeLinkedBundle, type Edition } from "./fixtures/linked-bundle.ts";
@@ -19,9 +21,25 @@ const context = (): OperationContext => ({
   signal: new AbortController().signal,
 });
 
+let answeredByIndex = 0;
+
 /** Every answer the three reads give on one folder, in a fixed order. */
-async function answers(store: FilesystemBackend, documents: number, edgesOnly = false): Promise<unknown[]> {
-  const ports = localPorts(store);
+async function answers(store: FilesystemBackend, documents: number, edgesOnly: boolean, index?: LocalSearchIndexV1): Promise<unknown[]> {
+  // Through the index, as the CLI wires it: edges, relationships and the graph's links. As Core's
+  // in-memory source for an operation, an unreadable document has no links.
+  const ports = localPorts(
+    store,
+    index === undefined
+      ? {}
+      : {
+          edgeSource: () => index.edgeSource({ onSkip: () => {} }),
+          linksOf: async (documents, okfVersion) => {
+            const links = await index.linksOf(documents, okfVersion);
+            if (links !== undefined) answeredByIndex += 1;
+            return links;
+          },
+        },
+  );
   const run = (id: string, input: unknown) =>
     localOperations.find((op) => op.contract.id === id)!.answer(input, ports, context());
   const out: unknown[] = [];
@@ -82,15 +100,23 @@ const RECORDED: Record<string, string> = {
 const CASES: [Edition, number][] = [["0.1", 400], ["0.2", 400], ["0.3", 400], ["0.3", 2500]];
 
 for (const [edition, documents] of CASES)
-  test(`OKF ${edition}, ${documents} documents: the link reads answer exactly as recorded`, async (t) => {
+  for (const disk of [false, true])
+    test(`OKF ${edition}, ${documents} documents${disk ? ", through the local index" : ""}: the link reads answer exactly as recorded`, async (t) => {
       const root = await mkdtemp(path.join(tmpdir(), "operations-link-golden-"));
+      const state = await mkdtemp(path.join(tmpdir(), "operations-link-golden-state-"));
       t.after(() => rm(root, { recursive: true, force: true }));
+      t.after(() => rm(state, { recursive: true, force: true }));
       await writeLinkedBundle(root, edition, documents);
-      const bytes = JSON.stringify(await answers(new FilesystemBackend(root), documents, documents > 1000));
+      const store = new FilesystemBackend(root);
+      const index = disk ? await openLocalSearchIndex({ backend: store, root, indexPath: path.join(state, "index.sqlite") }) : undefined;
+      t.after(() => index?.close());
+      const bytes = JSON.stringify(await answers(store, documents, documents > 1000, index));
       const digest = createHash("sha256").update(bytes).digest("hex");
       if (process.env.SUPERBEE_LINK_GOLDEN_OUT) {
         const { writeFile } = await import("node:fs/promises");
-        await writeFile(path.join(process.env.SUPERBEE_LINK_GOLDEN_OUT, `${edition}-${documents}.json`), bytes);
+        await writeFile(path.join(process.env.SUPERBEE_LINK_GOLDEN_OUT, `${edition}-${documents}${disk ? "-disk" : ""}.json`), bytes);
       }
       assert.equal(digest, RECORDED[`${edition}/${documents}`], `${edition}/${documents}`);
+      // The graph read its links from the index whenever it answered.
+      if (disk && documents <= 1000) assert.ok(answeredByIndex > 0);
     });

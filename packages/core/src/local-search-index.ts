@@ -11,6 +11,11 @@
  * only records the new stamp. The index holds no corpus-size limit; `maxTermsPerDocument` still
  * skips and counts an over-long document.
  *
+ * The same file keeps the bundle's link facts, refreshed by the same pass: a document read again
+ * has its links derived again, in the same write transaction as its search row, and `edgeSource()`
+ * answers Core's `EdgeSource` with indexed queries over them, as `edgeSourceFromBackend` answers on
+ * the same folder.
+ *
  * The file is derived state: a missing, corrupt, foreign, older-schema or other-text-version file is
  * rebuilt. Several processes may share it: SQLite's WAL journal and a busy timeout serialize the
  * short write transactions, and each search reads one consistent snapshot.
@@ -21,7 +26,9 @@ import path from "node:path";
 import { FilesystemBackend, filesystemDocumentStamp } from "./backend.js";
 import { isConventionRecord } from "./convention-record.js";
 import { readManyExisting, type SkippedDoc } from "./document-scan.js";
-import { readBundleOkfVersion } from "./engine.js";
+import type { EdgeFacetV1, EdgeHeadV1, EdgeSelectionV1, EdgeSource } from "./edges/source.js";
+import { deriveRelationshipSource, readBundleOkfVersion } from "./engine.js";
+import { InvalidInputError } from "./errors.js";
 import { headsDigest } from "./heads-digest.js";
 import { sha256HexOfUtf8 } from "./sha256.js";
 import {
@@ -46,13 +53,17 @@ import type {
   SearchSource,
   SearchTextV1,
 } from "./search/source.js";
-import type { StorageBackend } from "./types.js";
+import { RELATIONSHIP_PROJECTION_VERSIONS, relationshipProjectionForEdition } from "./relationships.js";
+import type { Link, StorageBackend } from "./types.js";
 
 type Sqlite = typeof import("node:sqlite");
 type Database = InstanceType<Sqlite["DatabaseSync"]>;
 
-/** Bumped whenever the tables below change shape; an index of another schema is rebuilt. */
-const SCHEMA_VERSION = "1";
+/** Bumped whenever the tables below change shape; an index of another schema is rebuilt. 2: the
+ * link facts (`edges`, and the node columns of `docs`). */
+const SCHEMA_VERSION = "2";
+/** The link projections the `edges` rows were derived under; another set rebuilds the file. */
+const LINKS_VERSION = RELATIONSHIP_PROJECTION_VERSIONS.join(" ");
 
 /**
  * Names what an index file was built by: this file's schema and `textVersion()` (the ranking
@@ -62,7 +73,7 @@ const SCHEMA_VERSION = "1";
  * Sixteen lowercase hex characters. The file still records and checks these inputs itself.
  */
 export function localSearchIndexFileKey(): string {
-  return sha256HexOfUtf8(`local-search-index\u0000${SCHEMA_VERSION}\u0000${textVersion()}`).slice(0, 16);
+  return sha256HexOfUtf8(`local-search-index\u0000${SCHEMA_VERSION}\u0000${textVersion()}\u0000${LINKS_VERSION}`).slice(0, 16);
 }
 /** Documents read and derived between cancellation checks and memory bounds. */
 const BATCH = 128;
@@ -80,6 +91,9 @@ const INDEXED = 0;
 const OVER_TERM_CAP = 1;
 /** Unreadable: reported in `skipped` with its reason, as the in-memory path reports it. */
 const MALFORMED = 2;
+/** The host refused to read it (EACCES, EPERM). Kept only by a link refresh, which skips such a
+ * file as Core's link reads do; never trusted, so a search reads it again and fails as before. */
+const DENIED = 3;
 
 export type LocalSearchIndexUnavailableReason =
   /** This Node has no `node:sqlite` (older than 22.13, or built without it). */
@@ -121,6 +135,23 @@ export interface LocalSearchIndexOptionsV1 {
 }
 
 export interface LocalSearchIndexV1 extends SearchSource {
+  /**
+   * The bundle's links as Core's `EdgeSource`, over this file. Its first read brings the file up to
+   * the folder (the same pass a search runs) and reports each unreadable document to `onSkip`, in
+   * listing order, as Core's in-memory link read does; every read after that answers from the same
+   * state, or `pending` when another refresh changed the file in between (read again with a new
+   * source). A document whose links cannot be derived fails the read with Core's error, as there.
+   */
+  edgeSource(options?: { readonly onSkip?: (skip: SkippedDoc) => void }): EdgeSource;
+  /**
+   * Every link of exactly `documents` (ids at these versions, and no other document) under
+   * `okfVersion`'s link rule, in the edge source's order (by source in code points, as written
+   * within one), once the file is up to the folder. Undefined when the file holds any other
+   * document or version, was derived under another rule, or holds a document whose links cannot be
+   * derived. A caller that has read the documents itself gets their links without deriving them
+   * again, or derives them when this is undefined.
+   */
+  linksOf(documents: readonly { readonly id: string; readonly version: string }[], okfVersion: string | undefined): Promise<readonly Link[] | undefined>;
   /** Releases the database handle; the source cannot be used afterwards. */
   close(): void;
 }
@@ -186,21 +217,66 @@ export async function openLocalSearchIndexWith(
     }
   };
 
+  /** A busy, full, read-only or failing index is one typed condition a caller can fall back on. */
+  const typed = async <T>(body: () => Promise<T> | T): Promise<T> => {
+    if (closed) throw new TypeError("the local search index is closed");
+    try {
+      return await body();
+    } catch (error) {
+      if (isSqliteError(error)) throw new LocalSearchIndexUnavailableError("index-unusable", { cause: error });
+      throw error;
+    }
+  };
+
   const source: LocalSearchIndexV1 = {
     async evidence(terms, filters, bounds, stop) {
       if (closed) throw new TypeError("the local search index is closed");
       stopIfAsked(stop);
-      try {
-        return await recovering(async () => {
-          await refresh(db, backend, contentStamp, stop);
+      return typed(() =>
+        recovering(async () => {
+          await refresh(db, backend, contentStamp, stop, false);
           stopIfAsked(stop);
           return readEvidence(db, terms, filters, bounds, stop);
-        });
-      } catch (error) {
-        // A busy, full, read-only or failing index is one typed condition a caller can fall back on.
-        if (isSqliteError(error)) throw new LocalSearchIndexUnavailableError("index-unusable", { cause: error });
-        throw error;
-      }
+        }),
+      );
+    },
+    edgeSource(options = {}) {
+      let opened: Promise<EdgeSnapshot> | undefined;
+      const snapshot = () =>
+        (opened ??= typed(() =>
+          recovering(async () => {
+            const listed = await refresh(db, backend, contentStamp, undefined, true);
+            return openEdgeSnapshot(db, backend, listed, options.onSkip);
+          }),
+        ));
+      return Object.freeze({
+        async edges(selection: EdgeSelectionV1, limit?: number) {
+          if (!(limit === undefined || limit === Infinity || (Number.isSafeInteger(limit) && limit >= 0)))
+            throw new TypeError("An edge read's limit must be a non-negative integer");
+          const state = await snapshot();
+          return typed(() => readEdges(db, state, selection, limit));
+        },
+        async heads(ids: readonly string[]) {
+          const state = await snapshot();
+          return typed(() => readHeads(db, state, ids));
+        },
+      });
+    },
+    async linksOf(documents, okfVersion) {
+      const projection = relationshipProjectionForEdition(okfVersion);
+      // Rows of exactly these versions were derived from exactly these bytes, so a file that already
+      // holds them answers without a refresh; one that does not is brought up to the folder first.
+      const read = () => readLinksOf(db, documents, projection);
+      return typed(() =>
+        recovering(async () => {
+          if (ownSchema(readMeta(db))) {
+            const held = read();
+            if (held !== undefined) return held;
+          }
+          await refresh(db, backend, contentStamp, undefined, true);
+          return read();
+        }),
+      );
     },
     async text(hits) {
       if (closed) throw new TypeError("the local search index is closed");
@@ -389,7 +465,7 @@ const FTS_COLUMNS: readonly SearchMatchFieldV1[] = SEARCH_MATCH_FIELDS;
 function dropOwnNames(db: Database): void {
   db.exec("DROP TABLE IF EXISTS temp.vocab_instance; DROP TABLE IF EXISTS temp.vocab_row;");
   const objects = db
-    .prepare("SELECT type, name FROM main.sqlite_master WHERE name IN ('meta', 'docs', 'fts') OR name LIKE 'fts\\_%' ESCAPE '\\'")
+    .prepare("SELECT type, name FROM main.sqlite_master WHERE name IN ('meta', 'docs', 'fts', 'edges', 'edges_by_target') OR name LIKE 'fts\\_%' ESCAPE '\\'")
     .all() as { type: string; name: string }[];
   const order = ["trigger", "view", "index", "table"];
   objects.sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type) || (a.name === "fts" ? -1 : b.name === "fts" ? 1 : 0));
@@ -415,14 +491,29 @@ function createSchema(db: Database, edition: string): void {
       type TEXT,
       tags TEXT NOT NULL,
       title_phrase TEXT NOT NULL,
-      id_phrase TEXT NOT NULL
+      id_phrase TEXT NOT NULL,
+      node INTEGER NOT NULL,
+      head_title TEXT,
+      head_type TEXT,
+      link_error TEXT
     );
     CREATE VIRTUAL TABLE main.fts USING fts5(${FTS_COLUMNS.join(", ")}, tokenize = 'ascii', content = '', contentless_delete = 1, detail = full);
+    CREATE TABLE main.edges (
+      source TEXT NOT NULL,
+      ordinal INTEGER NOT NULL,
+      target TEXT NOT NULL,
+      text TEXT NOT NULL,
+      href TEXT NOT NULL,
+      PRIMARY KEY (source, ordinal)
+    ) WITHOUT ROWID;
+    CREATE INDEX main.edges_by_target ON edges (target, source, ordinal);
   `);
   const put = db.prepare("INSERT INTO main.meta (key, value) VALUES (?, ?)");
   put.run("schema", SCHEMA_VERSION);
   put.run("textVersion", textVersion());
+  put.run("links", LINKS_VERSION);
   put.run("edition", edition);
+  put.run("generation", "0");
 }
 
 function readMeta(db: Database): Map<string, string> | undefined {
@@ -437,13 +528,18 @@ function readMeta(db: Database): Map<string, string> | undefined {
   }
 }
 
-function current(meta: Map<string, string> | undefined, edition: string): boolean {
+/** The file holds this schema's tables, derived by this build. */
+function ownSchema(meta: Map<string, string> | undefined): meta is Map<string, string> {
   return (
     meta !== undefined &&
     meta.get("schema") === SCHEMA_VERSION &&
     meta.get("textVersion") === textVersion() &&
-    meta.get("edition") === edition
+    meta.get("links") === LINKS_VERSION
   );
+}
+
+function current(meta: Map<string, string> | undefined, edition: string): boolean {
+  return ownSchema(meta) && meta.get("edition") === edition;
 }
 
 /** Rebuilds the tables when the file holds another schema, text version or bundle edition. */
@@ -489,6 +585,7 @@ interface ManifestRow {
   readonly stamp: string | null;
   readonly settled: number;
   readonly state: number;
+  readonly reason: string | null;
 }
 
 type Change =
@@ -507,21 +604,42 @@ type Change =
       readonly idPhrase: string;
       /** The six FTS column texts, in FTS_COLUMNS order; absent unless the row is searched. */
       readonly columns?: readonly string[];
+      /** 1 when the document is a graph node (its edition's rule), with its head's title and type. */
+      readonly node: number;
+      readonly headTitle: string | null;
+      readonly headType: string | null;
+      /** Why its links cannot be derived (Core's message); a link read then fails with it. */
+      readonly linkError: string | null;
+      /** Its link occurrences in written order, when it is a node. */
+      readonly links: readonly Link[];
     }
   | { readonly kind: "delete"; readonly id: string };
 
-/** Brings the index up to the bundle: re-reads every file whose stamp cannot vouch for its row. */
+/** What one refresh listed: the ids in listing order, and the edition every row was derived under. */
+interface Listed {
+  readonly ids: readonly string[];
+  readonly edition: string | undefined;
+}
+
+/**
+ * Brings the index up to the bundle: re-reads every file whose stamp cannot vouch for its row, and
+ * derives its search row and its links together. `links`: a file the host refuses to read is kept
+ * as skipped, as Core's link reads skip it, rather than failing the refresh as a search does.
+ */
 async function refresh(
   db: Database,
   backend: LocalSearchIndexOptionsV1["backend"],
   contentStamp: (id: string) => Promise<ContentStampV1 | undefined>,
   stop: SearchStopV1 | undefined,
-): Promise<void> {
+  links: boolean,
+): Promise<Listed> {
   // The edition decides how every document parses, so a change re-derives every row.
-  const edition = JSON.stringify((await readBundleOkfVersion(backend, { allowMalformedRoot: true })) ?? null);
+  const okfVersion = await readBundleOkfVersion(backend, { allowMalformedRoot: true });
+  const edition = JSON.stringify(okfVersion ?? null);
+  const projection = relationshipProjectionForEdition(okfVersion);
   ensureSchema(db, edition);
   const manifest = new Map<string, ManifestRow>();
-  for (const row of db.prepare("SELECT id, version, stamp, settled, state FROM main.docs").all() as unknown as (ManifestRow & {
+  for (const row of db.prepare("SELECT id, version, stamp, settled, state, reason FROM main.docs").all() as unknown as (ManifestRow & {
     id: string;
   })[])
     manifest.set(row.id, row);
@@ -557,17 +675,29 @@ async function refresh(
     stopIfAsked(stop);
     const batch = stale.slice(start, start + BATCH);
     const malformed = new Map<string, SkippedDoc>();
+    const denied = new Map<string, SkippedDoc>();
     const results = await readManyExisting(
       backend,
       batch.map((entry) => entry.id),
       (skip) => void malformed.set(skip.id, skip),
+      undefined,
+      links ? (skip) => void denied.set(skip.id, skip) : undefined,
     );
     let next = 0;
     for (const [position, { id, stamp }] of batch.entries()) {
       if (position % SIGNAL_INTERVAL === 0) stopIfAsked(stop);
-      const skip = malformed.get(id);
-      if (skip !== undefined) {
-        queue(malformedRow(id, stamp, skip.reason));
+      const unread = malformed.has(id)
+        ? ([MALFORMED, malformed.get(id)!.reason, stamp] as const)
+        : denied.has(id)
+          ? ([DENIED, denied.get(id)!.reason, undefined] as const)
+          : undefined;
+      if (unread !== undefined) {
+        const [state, reason, kept] = unread;
+        // Unreadable as recorded: nothing to write.
+        const row = manifest.get(id);
+        const same =
+          row !== undefined && row.state === state && row.reason === reason && row.stamp === (kept?.value ?? null) && row.settled === (kept?.settled ? 1 : 0);
+        if (!same) queue(unreadRow(id, kept, state, reason));
         continue;
       }
       const result = results[next];
@@ -584,22 +714,63 @@ async function refresh(
           queue({ kind: "stamp", id, version: result.version, stamp });
         continue;
       }
-      queue(derivedRow({ ...result.doc, version: result.version }, stamp));
+      queue(derivedRow({ ...result.doc, version: result.version }, stamp, projection));
     }
     if (next !== results.length) throw new TypeError("Search backend returned a different document identity.");
   }
   const listed = new Set(ids);
   for (const id of manifest.keys()) if (!listed.has(id)) queue({ kind: "delete", id });
   flush();
+  return { ids, edition: okfVersion };
 }
 
-function malformedRow(id: string, stamp: ContentStampV1 | undefined, reason: string): Change {
-  return { kind: "row", id, version: null, stamp, state: MALFORMED, reason, title: null, type: null, tags: "[]", titlePhrase: "", idPhrase: "" };
+function unreadRow(id: string, stamp: ContentStampV1 | undefined, state: typeof MALFORMED | typeof DENIED, reason: string): Change {
+  return {
+    kind: "row",
+    id,
+    version: null,
+    stamp,
+    state,
+    reason,
+    title: null,
+    type: null,
+    tags: "[]",
+    titlePhrase: "",
+    idPhrase: "",
+    node: 0,
+    headTitle: null,
+    headType: null,
+    linkError: null,
+    links: [],
+  };
+}
+
+/** A document's links as Core's link reads derive them (`deriveRelationshipSource`): its node
+ * status, head and occurrences, or the error that fails a link read. */
+function derivedLinks(
+  document: { readonly id: string; readonly frontmatter: Readonly<Record<string, unknown>>; readonly body: string },
+  projection: ReturnType<typeof relationshipProjectionForEdition>,
+): Pick<Extract<Change, { kind: "row" }>, "node" | "headTitle" | "headType" | "linkError" | "links"> {
+  try {
+    const source = deriveRelationshipSource(document as Parameters<typeof deriveRelationshipSource>[0], projection);
+    const node = projection?.conceptsOnly ? source.concept === true : true;
+    return {
+      node: node ? 1 : 0,
+      headTitle: source.title,
+      headType: source.type ?? null,
+      linkError: null,
+      links: node ? source.links : [],
+    };
+  } catch (error) {
+    // A search still indexes the document; only a link read fails, with Core's own error.
+    return { node: 0, headTitle: null, headType: null, linkError: error instanceof Error ? error.message : String(error), links: [] };
+  }
 }
 
 function derivedRow(
   document: { readonly id: string; readonly version: string; readonly frontmatter: Readonly<Record<string, unknown>>; readonly body: string },
   stamp: ContentStampV1 | undefined,
+  projection: ReturnType<typeof relationshipProjectionForEdition>,
 ): Change {
   const text = searchRowText(document);
   const searched = text.bodyTermCount <= SEARCH_LIMITS.maxTermsPerDocument;
@@ -624,6 +795,7 @@ function derivedRow(
     titlePhrase: text.titlePhrase,
     idPhrase: text.idPhrase,
     ...(searched ? { columns: FTS_COLUMNS.map((field) => byField[field]) } : {}),
+    ...derivedLinks(document, projection),
   };
 }
 
@@ -636,18 +808,24 @@ function apply(db: Database, changes: readonly Change[]): void {
   const find = db.prepare("SELECT rowid, state FROM main.docs WHERE id = ?");
   const stampOnly = db.prepare("UPDATE main.docs SET stamp = ?, settled = ? WHERE id = ? AND version = ? AND state != ?");
   const update = db.prepare(
-    "UPDATE main.docs SET version = ?, stamp = ?, settled = ?, state = ?, reason = ?, title = ?, type = ?, tags = ?, title_phrase = ?, id_phrase = ? WHERE rowid = ?",
+    "UPDATE main.docs SET version = ?, stamp = ?, settled = ?, state = ?, reason = ?, title = ?, type = ?, tags = ?, title_phrase = ?, id_phrase = ?, node = ?, head_title = ?, head_type = ?, link_error = ? WHERE rowid = ?",
   );
   const insert = db.prepare(
-    "INSERT INTO main.docs (id, version, stamp, settled, state, reason, title, type, tags, title_phrase, id_phrase) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING rowid",
+    "INSERT INTO main.docs (id, version, stamp, settled, state, reason, title, type, tags, title_phrase, id_phrase, node, head_title, head_type, link_error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING rowid",
   );
   const remove = db.prepare("DELETE FROM main.docs WHERE rowid = ?");
   const unindex = db.prepare("DELETE FROM main.fts WHERE rowid = ?");
   const index = db.prepare(`INSERT INTO main.fts (rowid, ${FTS_COLUMNS.join(", ")}) VALUES (?, ${FTS_COLUMNS.map(() => "?").join(", ")})`);
+  const dropLinks = db.prepare("DELETE FROM main.edges WHERE source = ?");
+  const addLink = db.prepare("INSERT INTO main.edges (source, ordinal, target, text, href) VALUES (?, ?, ?, ?, ?)");
+  // A change to any row moves the generation, so an edge source that read before it can tell; a
+  // new stamp alone changes no answer.
+  const advance = db.prepare("UPDATE main.meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) WHERE key = 'generation'");
   // A write through FTS5 can report a shadow-table rowid past 2^53 as its last insert rowid, which
   // Node 26 refuses to convert to a number; nothing here reads it.
-  for (const statement of [stampOnly, update, insert, remove, unindex, index]) statement.setReadBigInts(true);
+  for (const statement of [stampOnly, update, insert, remove, unindex, index, dropLinks, addLink, advance]) statement.setReadBigInts(true);
   transaction(db, () => {
+    if (changes.some((change) => change.kind !== "stamp")) advance.run();
     for (const change of changes) {
       const existing = find.get(change.id) as { rowid: number; state: number } | undefined;
       if (change.kind === "stamp") {
@@ -655,6 +833,8 @@ function apply(db: Database, changes: readonly Change[]): void {
         continue;
       }
       if (existing !== undefined && existing.state === INDEXED) unindex.run(existing.rowid);
+      // A document's links change with its row, in this transaction.
+      dropLinks.run(change.id);
       if (change.kind === "delete") {
         if (existing !== undefined) remove.run(existing.rowid);
         continue;
@@ -670,6 +850,10 @@ function apply(db: Database, changes: readonly Change[]): void {
         change.tags,
         change.titlePhrase,
         change.idPhrase,
+        change.node,
+        change.headTitle,
+        change.headType,
+        change.linkError,
       ] as const;
       let rowid: number;
       if (existing !== undefined) {
@@ -679,6 +863,8 @@ function apply(db: Database, changes: readonly Change[]): void {
         rowid = Number((insert.get(change.id, ...values) as { rowid: number | bigint }).rowid);
       }
       if (change.columns !== undefined) index.run(rowid, ...change.columns);
+      for (const [ordinal, occurrence] of change.links.entries())
+        addLink.run(change.id, ordinal, occurrence.to, occurrence.text, occurrence.href);
     }
   });
 }
@@ -798,6 +984,170 @@ function readEvidence(
   } finally {
     db.exec("COMMIT");
   }
+}
+
+// ── link reads ───────────────────────────────────────────────────────────────
+
+/** What an edge source answers from: the file's generation when it first read, and the edition's
+ * node rule. */
+interface EdgeSnapshot {
+  readonly generation: string;
+  readonly conceptsOnly: boolean;
+}
+
+/** Inside one read transaction; `pending` once another refresh has changed the file since `state`. */
+function readSnapshot<T>(db: Database, state: EdgeSnapshot, body: () => T): T | { readonly status: "pending" } {
+  db.exec("BEGIN");
+  try {
+    if (generationOf(db) !== state.generation) return { status: "pending" };
+    return body();
+  } finally {
+    db.exec("COMMIT");
+  }
+}
+
+function generationOf(db: Database): string {
+  return (db.prepare("SELECT value FROM main.meta WHERE key = 'generation'").get() as { value: string }).value;
+}
+
+/**
+ * Pins an edge source to the file as its own refresh left it, and reports the unreadable documents
+ * in listing order. As Core's in-memory link read, it fails on the first document (in listing
+ * order) whose links cannot be derived, or that cannot be read when nobody takes `onSkip`: that
+ * document is read again here, so the failure is Core's own error.
+ */
+async function openEdgeSnapshot(
+  db: Database,
+  backend: LocalSearchIndexOptionsV1["backend"],
+  listed: Listed,
+  onSkip: ((skip: SkippedDoc) => void) | undefined,
+): Promise<EdgeSnapshot> {
+  db.exec("BEGIN");
+  let generation: string;
+  let unread: Map<string, string>;
+  let failed: Map<string, string>;
+  try {
+    generation = generationOf(db);
+    const rows = db
+      .prepare("SELECT id, state, reason, link_error FROM main.docs WHERE state IN (?, ?) OR link_error IS NOT NULL")
+      .all(MALFORMED, DENIED) as unknown as { id: string; state: number; reason: string | null; link_error: string | null }[];
+    unread = new Map(rows.filter((row) => row.link_error === null).map((row) => [row.id, row.reason ?? ""]));
+    failed = new Map(rows.filter((row) => row.link_error !== null).map((row) => [row.id, row.link_error!]));
+  } finally {
+    db.exec("COMMIT");
+  }
+  const projection = relationshipProjectionForEdition(listed.edition);
+  for (const id of listed.ids) {
+    const message = failed.get(id);
+    if (message === undefined && (onSkip !== undefined || !unread.has(id))) continue;
+    const { doc } = await backend.read(id);
+    if (message !== undefined) deriveRelationshipSource(doc, projection);
+    // Readable and derivable now: it changed after the refresh, which a later read picks up.
+    throw new InvalidInputError(message ?? `'${id}' changed while its links were read. Read again.`);
+  }
+  if (onSkip !== undefined) for (const id of listed.ids) if (unread.has(id)) onSkip({ id, reason: unread.get(id)! });
+  return { generation, conceptsOnly: projection?.conceptsOnly === true };
+}
+
+/** The least string above every string that starts with `prefix`, in code point (UTF-8 byte) order;
+ * undefined when there is none. */
+function prefixEnd(prefix: string): string | undefined {
+  const points = [...prefix];
+  while (points.length > 0) {
+    const last = points.pop()!.codePointAt(0)!;
+    if (last === 0x10ffff) continue;
+    return points.join("") + String.fromCodePoint(last === 0xd7ff ? 0xe000 : last + 1);
+  }
+  return undefined;
+}
+
+/** A facet as SQL over `column`: exact ids, and each prefix as a range seek under BINARY collation
+ * (exact bytes: no case folding, no wildcards). An empty facet matches nothing. */
+function facetSql(column: "source" | "target", facet: EdgeFacetV1, params: string[]): string {
+  const terms: string[] = [];
+  if (facet.ids.length > 0) {
+    terms.push(`e.${column} IN (SELECT value FROM json_each(?))`);
+    params.push(JSON.stringify(facet.ids));
+  }
+  for (const prefix of facet.prefixes) {
+    const end = prefixEnd(prefix);
+    terms.push(end === undefined ? `e.${column} >= ?` : `(e.${column} >= ? AND e.${column} < ?)`);
+    params.push(prefix, ...(end === undefined ? [] : [end]));
+  }
+  return terms.length === 0 ? "0" : `(${terms.join(" OR ")})`;
+}
+
+function readEdges(db: Database, state: EdgeSnapshot, selection: EdgeSelectionV1, limit: number | undefined) {
+  const params: string[] = [];
+  const where: string[] = [];
+  if (selection.from !== undefined) where.push(facetSql("source", selection.from, params));
+  if (selection.to !== undefined) where.push(facetSql("target", selection.to, params));
+  if (selection.text !== undefined) {
+    where.push("e.text = ?");
+    params.push(selection.text);
+  }
+  // In OKF 0.3 a link counts only between nodes; only a node's links are stored.
+  if (state.conceptsOnly) where.push("EXISTS (SELECT 1 FROM main.docs n WHERE n.id = e.target AND n.node = 1)");
+  const bounded = limit !== undefined && limit !== Infinity;
+  const sql =
+    `SELECT e.source AS "from", e.target AS "to", e.text AS text, e.href AS href FROM main.edges e` +
+    (where.length === 0 ? "" : ` WHERE ${where.join(" AND ")}`) +
+    ` ORDER BY e.source, e.ordinal${bounded ? ` LIMIT ${limit + 1}` : ""}`;
+  return readSnapshot(db, state, () => {
+    const rows = db.prepare(sql).all(...params) as unknown as Link[];
+    const more = bounded && rows.length > limit;
+    const edges = (more ? rows.slice(0, limit) : rows).map(({ from, to, text, href }): Link => ({ from, to, text, href }));
+    return { status: "ready" as const, edges, more };
+  });
+}
+
+/** In one read transaction: every link, when the file holds exactly `documents`, all derived under
+ * `projection`'s link rule. */
+function readLinksOf(
+  db: Database,
+  documents: readonly { readonly id: string; readonly version: string }[],
+  projection: ReturnType<typeof relationshipProjectionForEdition>,
+): readonly Link[] | undefined {
+  db.exec("BEGIN");
+  try {
+    // Derived under another edition's link rule: not these documents' links.
+    const edition = readMeta(db)?.get("edition");
+    if (edition === undefined || relationshipProjectionForEdition((JSON.parse(edition) as string | null) ?? undefined) !== projection) return undefined;
+    const conceptsOnly = projection?.conceptsOnly === true;
+    const rows = db.prepare("SELECT id, version, link_error FROM main.docs").all() as unknown as {
+      id: string;
+      version: string | null;
+      link_error: string | null;
+    }[];
+    if (rows.length !== documents.length) return undefined;
+    const held = new Map(rows.map((row) => [row.id, row]));
+    for (const { id, version } of documents) {
+      const row = held.get(id);
+      if (row === undefined || row.version !== version || row.link_error !== null) return undefined;
+    }
+    const node = conceptsOnly ? " WHERE EXISTS (SELECT 1 FROM main.docs n WHERE n.id = e.target AND n.node = 1)" : "";
+    const links = db
+      .prepare(`SELECT e.source AS "from", e.target AS "to", e.text AS text, e.href AS href FROM main.edges e${node} ORDER BY e.source, e.ordinal`)
+      .all() as unknown as Link[];
+    return links.map(({ from, to, text, href }): Link => ({ from, to, text, href }));
+  } finally {
+    db.exec("COMMIT");
+  }
+}
+
+function readHeads(db: Database, state: EdgeSnapshot, ids: readonly string[]) {
+  return readSnapshot(db, state, () => {
+    const rows = db
+      .prepare("SELECT id, head_title, head_type FROM main.docs WHERE node = 1 AND id IN (SELECT value FROM json_each(?))")
+      .all(JSON.stringify(ids)) as unknown as { id: string; head_title: string | null; head_type: string | null }[];
+    const found = new Map(rows.map((row) => [row.id, row]));
+    const heads = new Map<string, EdgeHeadV1>();
+    for (const id of ids) {
+      const row = found.get(id);
+      if (row !== undefined) heads.set(id, Object.freeze({ id, title: row.head_title, type: row.head_type }));
+    }
+    return { status: "ready" as const, heads };
+  });
 }
 
 /** Description and body of the hits, read again; a file changed since its evidence gives none. */

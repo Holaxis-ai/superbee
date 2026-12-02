@@ -12,9 +12,10 @@
  * Runs the command function in-process (no subprocess) against a real temp filesystem
  * bundle, mirroring `packages/core/test`'s node:test + ts-loader pattern.
  */
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -35,6 +36,17 @@ import { link, addLink } from "../src/commands/link.js";
 import { CliError, classifyBundleError, toExit } from "../src/errors.js";
 import { detectHostAliasing, hostAliasesPair } from "../../core/test/host-class.js";
 import { renderedQuoted, renderedQuotedPattern } from "./support/rendered-command.js";
+
+// `link show` and `link list` keep their index in private state under the home folder; keep it
+// out of the real home.
+const linkIndexHome = mkdtempSync(path.join(tmpdir(), "sb-link-index-home-"));
+const realHome = process.env.HOME;
+process.env.HOME = linkIndexHome;
+after(() => {
+  if (realHome === undefined) delete process.env.HOME;
+  else process.env.HOME = realHome;
+  rmSync(linkIndexHome, { recursive: true, force: true });
+});
 
 const OLD_TS = "2020-01-01T00:00:00.000Z";
 

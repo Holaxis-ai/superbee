@@ -1,6 +1,7 @@
 // Core's edge sources against the edge contract every source must pass: the in-memory source over
 // parsed documents, and the source Core reads a store through, over a memory store and a folder
-// (a fresh link cache, then the cache it wrote).
+// (a fresh link cache, then the cache it wrote), and the local index on disk (built cold, then
+// read warm from the file it built).
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,6 +15,7 @@ import { FilesystemBackend } from "../src/filesystem.js";
 import { parseMarkdown } from "../src/frontmatter.js";
 import { MemoryBackend } from "../src/memory-backend.js";
 import { resolveRelationshipSources } from "../src/relationships.js";
+import { openLocalSearchIndex } from "../src/search-index.js";
 
 const documents = (files: Readonly<Record<string, string>>, edition: string) =>
   Object.entries(files)
@@ -54,6 +56,30 @@ for (const warm of [false, true])
       // The first read writes the folder's link cache; a second backend reads it back.
       if (warm) await edgeSourceFromBackend(new FilesystemBackend(root));
       return { source: await edgeSourceFromBackend(new FilesystemBackend(root)), cleanup: () => rm(root, { recursive: true, force: true }) };
+    },
+  });
+
+for (const warm of [false, true])
+  registerEdgeSourceContract({
+    name: `the local index's edge source, ${warm ? "warm" : "cold"}`,
+    create: async (files) => {
+      const root = await folder(files);
+      const state = await mkdtemp(path.join(tmpdir(), "superbee-edge-index-state-"));
+      const open = () => openLocalSearchIndex({ backend: new FilesystemBackend(root), root, indexPath: path.join(state, "index.sqlite") });
+      if (warm) {
+        const first = await open();
+        await first.edgeSource().edges({});
+        first.close();
+      }
+      const index = await open();
+      return {
+        source: index.edgeSource(),
+        cleanup: async () => {
+          index.close();
+          await rm(root, { recursive: true, force: true });
+          await rm(state, { recursive: true, force: true });
+        },
+      };
     },
   });
 
