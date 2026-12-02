@@ -116,9 +116,12 @@ export const BODY_DIAGNOSTIC_MESSAGES = Object.freeze({
   BODY_PREVIEW_TRUNCATED:
     "The body is a truncated preview or only the start of the stored body. Read the whole document first; use bodyEdit for one passage, or omit body to change fields only.",
   BODY_LINK_REMOVAL:
-    "The edit removes or relabels an existing link. Keep every link as it is, or read the whole document and call replace_document to remove or relabel links.",
+    "The edit removes an existing link. Keep each link's target (its text may change); removing a link needs the person's approval.",
 } as const);
-/** The link-removal message on an OKF 0.3 bundle, which keeps each link's text as well. */
+/** The link-removal messages answers carried before one message served every edition. Stored
+ * answers may still carry them, so a finding with one of them still parses. */
+const PRIOR_LINK_REMOVAL_MESSAGE =
+  "The edit removes or relabels an existing link. Keep every link as it is, or read the whole document and call replace_document to remove or relabel links.";
 export const OKF03_LINK_REMOVAL_MESSAGE =
   "The edit removes or relabels an existing link. Keep each link’s target and label, then try again.";
 
@@ -208,6 +211,7 @@ const bodyDiagnosticItem = z.discriminatedUnion("code", [
       severity,
       message: z.union([
         z.literal(BODY_DIAGNOSTIC_MESSAGES.BODY_LINK_REMOVAL),
+        z.literal(PRIOR_LINK_REMOVAL_MESSAGE),
         z.literal(OKF03_LINK_REMOVAL_MESSAGE),
         z.literal(EARLIER_FINDING_MESSAGES.BODY_LINK_REMOVAL!),
       ]),

@@ -29,8 +29,8 @@ import { renderUsage } from "../output.js";
 // re-`pull` -> re-apply -> re-`promote` without a second discovery round trip.
 //
 // The doc route is a WHOLE-BODY replace, so it carries the same two body-replace guards as `doc
-// write`/`doc update` — the replace operation enforces them; this verb only declares its opt-outs. Promoting a file whose bytes are a `doc read` body preview over
-// an EXISTING doc is refused unless `--accept-truncated-body` opts in, and a promote that would drop
+// write`/`doc update` — the replace operation enforces them. Promoting a file whose bytes are a
+// `doc read` body preview over an EXISTING doc is always refused, and a promote that would drop
 // an outbound cross-link the stored body carried is refused unless `--replace-links` opts in. The
 // pull -> edit -> promote loop therefore behaves exactly like read -> edit -> `doc update
 // --body-file`: a deliberate link removal in the edited file is stated once, on the command.
@@ -124,22 +124,14 @@ Options:
                             forward attribution to storage; filesystem blobs have no actor history.
                             Hosted blobs use the signed-in writer: explicit --actor is unsupported,
                             and actor environment variables do not label their frozen requests.
-  --strict                 Accepted for compatibility: every doc-route write is validated
-                            strictly against its Kind. A new or changed key the kind does not
-                            declare is only a warning unless the kind sets undeclared_fields: error
-  --accept-truncated-body  Doc route only: required to replace an EXISTING doc's body with a
-                            TRUNCATED 'doc read' body preview — one still carrying the generated
-                            truncation notice, or one that is exactly the preview slice of that
-                            doc's own longer stored body. Without it such a promote is refused
-                            (exit 2) and nothing is written; 'pull --doc-key <key> --out <path>'
-                            gets the complete document to edit. The expect-absent CREATE route has
-                            no stored body to lose and is never guarded.
   --replace-links          Doc route only: required when the promoted body would DROP an outbound
                             cross-link the EXISTING doc's stored body carries (OKF links live in the
                             body, so a whole-body replace removes any link the new body does not
                             repeat). Without it such a promote is refused (exit 2) and nothing is
                             written; keep the link in the file, or pass this to drop it deliberately.
-                            The expect-absent CREATE route is never guarded.
+                            The expect-absent CREATE route is never guarded. A file whose body is
+                            a TRUNCATED 'doc read' preview of an EXISTING doc is always refused;
+                            'pull --doc-key <key> --out <path>' gets the complete document to edit.
   --dir <path>              Bundle directory (default: discovered from the cwd)
   --json                    Emit compact JSON instead of TOON
   -h, --help                Show this help
@@ -168,9 +160,7 @@ export async function promote(argv: string[], deps: Partial<PromoteCliDeps> = {}
           "doc-key": { type: "string" },
           "content-type": { type: "string" },
           "expected-version": { type: "string" },
-          "accept-truncated-body": { type: "boolean" },
           "replace-links": { type: "boolean" },
-          strict: { type: "boolean" },
           actor: { type: "string" },
           dir: { type: "string" },
           json: { type: "boolean" },
@@ -211,7 +201,7 @@ export async function promote(argv: string[], deps: Partial<PromoteCliDeps> = {}
   // a silent no-op. Blobs are opaque bytes that are never parsed, so they have no body to truncate
   // and no links to drop — nothing for either override to authorize. Accepting one would let a
   // caller believe they had waived a guard that was never going to run.
-  for (const docOnly of ["accept-truncated-body", "replace-links"] as const) {
+  for (const docOnly of ["replace-links"] as const) {
     if (!docRoute && values[docOnly] !== undefined) {
       throw new CliError(
         "USAGE",
@@ -248,7 +238,6 @@ export async function promote(argv: string[], deps: Partial<PromoteCliDeps> = {}
       {
         expectedVersion,
         actor,
-        acceptTruncatedBody: Boolean(values["accept-truncated-body"]),
         replaceLinks: Boolean(values["replace-links"]),
       },
       stdout,
@@ -263,7 +252,7 @@ async function promoteDoc(
   file: string,
   key: string,
   bundle: Bundle,
-  opts: { expectedVersion: string | null; actor?: string; acceptTruncatedBody: boolean; replaceLinks: boolean },
+  opts: { expectedVersion: string | null; actor?: string; replaceLinks: boolean },
   stdout: (s: string) => void,
   mode: OutputMode,
 ): Promise<void> {
@@ -308,11 +297,7 @@ async function promoteDoc(
       ...(opts.actor === undefined ? {} : { actor: opts.actor }),
       mode: opts.expectedVersion === null ? "create-only" : "overwrite",
       ...(opts.expectedVersion === null ? {} : { expectedVersion: opts.expectedVersion }),
-      settings: {
-        allowTypeChange: true,
-        links: opts.replaceLinks ? "replace" : "relabel",
-        ...(opts.acceptTruncatedBody ? { allowTruncatedBody: true } : {}),
-      },
+      ...(opts.replaceLinks ? { links: "replace" as const } : {}),
       // Parsed on the edition each attempt reads, so source clock spellings follow it.
       document: (_existing, edition) => {
         const parsed = parseMarkdown(raw, file, { okfVersion: edition });

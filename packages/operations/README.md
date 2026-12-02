@@ -25,9 +25,9 @@ View bridge, a hosted service) calls the same code, so callers get the same answ
 | `documents.relationships.v1` (`documentsRelationships`) | One page of a document's direct incoming and outgoing links | the graph's ports, or `readRelationshipPage` (a relationship index) with `bundleId` |
 | `bundles.inspect.v1` (`bundlesInspect`) | The bundle's description, the tools the caller may use, its store's capabilities | `describeBundle`, `offeredTools`, `capabilities` |
 | `bundles.list.v1` (`bundlesListContract`) | The bundles a connection can reach: contract only, for a door to parse and seal with | none |
-| `documents.create.v1` (`documentsCreate`) | Creates one new document, never overwriting; a refusal says whether anything was saved | `store`, optional `actor`, `producer`, `kinds`, `clock`, `authoredTimestamp`, `onSaved` and `rules` |
-| `documents.update.v1` (`documentsUpdate`) | Changes fields, one passage or the body of a document at the version read, or applies one field action; keeps every link unless the door allows otherwise | `store`, optional `actor`, `producer`, `kinds`, `clock`, `authoredTimestamp`, `onSaved`, `checkCandidate`, `links`, `allowTruncatedBody`, `allowTypeChange`, `keepLegacyTimestamp` and `rules` |
-| `documents.replace.v1` (`documentsReplace`) | Replaces a document's whole authored frontmatter and body at the version read | as update, and `managed` |
+| `documents.create.v1` (`documentsCreate`) | Creates one new document, never overwriting; a refusal says whether anything was saved | `store`, optional `actor`, `producer`, `kinds`, `clock`, `onSaved` and `rules` |
+| `documents.update.v1` (`documentsUpdate`) | Changes fields, one passage or the body of a document at the version read, or applies one field action; drops a link only when the door says the person approved it | `store`, optional `actor`, `producer`, `kinds`, `clock`, `onSaved`, `checkCandidate`, `links` and `rules` |
+| `documents.replace.v1` (`documentsReplace`) | Replaces a document's whole authored frontmatter and body at the version read, keeping its stored managed frontmatter | as update |
 | `documents.verify.v1` (`documentsVerify`) | Records that the door's `actor` verified a document (OKF 0.2, 0.3): appends `{ by, at }` to `verified` at the version read, and answers the trust tier | `store`, `actor` (the verifier), optional `producer`, `kinds`, `clock` (the instant recorded), `onSaved` and `checkCandidate` |
 | `documents.delete.v1` (`documentsDelete`) | Removes a document at the version read, and names the removal | `store`, `deleteDocument`, the removal |
 | `recipes.preview-evolution.v1` (`recipesPreviewEvolution`) | The plan to upgrade what a recipe installed, and its token | `store`, `recipeSources` |
@@ -40,36 +40,23 @@ The optional write ports are the door's to set, never input keys:
 - `onSaved(saved)` receives what the write saved in full (the document, the stored one it replaced,
   Core's warnings with their messages, a field action's whole scope, the edition). The answer never
   carries more for it.
-- `authoredTimestamp` lets the caller send the legacy `timestamp` field, in a form the bundle's
-  OKF edition reads (OKF 0.3, which keeps no legacy clock, keeps it as sent).
-- `links` is what an update or replace may do to a link: `keep` it (the default), `relabel` it
-  (change its text, keep its target) or `replace` it (drop or relabel it).
-- `allowTruncatedBody` lets it save a body that looks like a truncated preview.
-- `allowTypeChange` lets it change the type, checked strictly under the new Kind; the type is never
-  removed. Off, a type change is refused.
-- `keepLegacyTimestamp` keeps an OKF 0.1 document's stored `timestamp` as stored, usable or not,
-  instead of moving it to the write's instant.
-- `managed` (replace) says who decides the managed frontmatter: `keep` the stored values (the
-  default), or `core`, for a door whose caller replaces a document whole with only what it
-  authors: Core decides them as its whole overwrite does, at the version read. A stored managed
-  field Core does not restamp (`verified` on OKF 0.1, `actor` on 0.2) is then gone, and a resend
-  that differs only in what Core stamps or attributes changes nothing. OKF 0.3 keeps them.
+- `links: "replace"` says the person approved dropping links (for example from a diff that shows
+  the removal). Absent, an update or replace whose body drops a link is refused.
 
-- `rules` names Core's rules the write runs beyond its own. None runs unless named, since a door
-  may have its own check that answers first (the hosted service proves a Convention change itself,
-  and its sync pushes `docs/bundle` and `docs/dependencies` as ordinary documents). The local
-  ports run `LOCAL_WRITE_RULES`: `convention_schema`, `bundle_id` and `dependencies`.
-  - `convention_overwrite` (replace): a Kind's Convention is never replaced whole, for a door whose
-    caller cannot send its schema (`doc write`).
-  - `convention_schema` (create, update, replace): a Convention keeps its type, `governs` and
-    `fields`, which change through `kinds.change-field.v1`, and a new Convention never governs a
-    type a stored one governs (case, spacing, hyphens and underscores ignored); its title, body,
-    links and other settings may change.
-  - `body_would_blank` (replace): an empty body never blanks a stored one, for a door whose empty
-    body means its caller gave none.
-  - `bundle_id` (update, replace): `docs/bundle` keeps its declared `bundle_id`.
-  - `dependencies` (create, update, replace): `docs/dependencies` gains no problem Core's parser
-    drops.
+Every door gets the same behavior for the rest: `timestamp` and the other managed fields are the
+write's (a caller sending one is refused, and on OKF 0.1 a change moves `timestamp` to the write's
+instant); a replace keeps the stored managed fields as stored; a link's text may change; a body
+that looks like a truncated preview is refused; and the type may change, checked strictly under the
+new Kind, but is never removed.
+
+- `rules` names Core's rules the write runs beyond the ones every write runs. Every write keeps
+  `docs/bundle`'s declared `bundle_id` (update, replace) and refuses a `docs/dependencies` that
+  gains a problem Core's parser drops (create, update, replace). The one rule a door names is
+  `convention_schema` (create, update, replace): a Convention keeps its type, `governs` and
+  `fields`, which change through `kinds.change-field.v1`, and a new Convention never governs a
+  type a stored one governs (case, spacing, hyphens and underscores ignored); its title, body,
+  links and other settings may change. The local ports run it; the hosted service proves a
+  Convention change itself.
 
   A rule's refusal is `invalid_input`, nothing saved, with its own fixed message
   (`WRITE_RULE_MESSAGES`, or what a dependency entry needs) saying what to do instead, the same

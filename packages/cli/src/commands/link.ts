@@ -7,7 +7,7 @@ import { renderUsage } from "../output.js";
 // OKF samples, and the reference graph builder use — via core `relativeHref`) with the
 // `links.add.v1` operation, the one hosted and the local app run too. The source must satisfy its
 // Kind, as every write must. Appending a cross-link is a meaningful change: v0.1 refreshes
-// `frontmatter.timestamp` by default (`--keep-timestamp` preserves it), while v0.2 advances
+// `frontmatter.timestamp`, while v0.2 advances
 // `generated.at` without inventing legacy metadata. The idempotent no-op path (source already carries the
 // same target + exact text) advances neither clock. `link show <id>` reports
 // the concept's
@@ -127,8 +127,6 @@ LINK_ALIAS_UNDECLARED warning. The other bundle is never read, so no LINK_TARGET
 Options:
   --text <t>           Link display text (default: the target id)
   --bundle <alias>     Link to <to> in the bundle declared as <alias> (okf://<alias>/<to>.md)
-  --keep-timestamp     Preserve the source's existing timestamp (default: refresh to now,
-                       since adding a cross-link is a meaningful change)
   --actor <name>       Attribute a newly-added link in the source doc and backend history.
                        Falls back to SUPERBEE_ACTOR; an existing
                        link remains a true no-op. OKF v0.2 bundles accept only an OKF actor
@@ -385,8 +383,6 @@ function linkAddRefusal(refusal: LinkAddRefusal, local?: { from: string; to: str
 export interface AddLinkOptions {
   /** Link display text (default: the target id, mirroring `link add`'s own default). */
   text?: string;
-  /** Preserve the source's existing timestamp instead of refreshing it to now(). */
-  keepTimestamp?: boolean;
   /** Advisory attribution, already resolved at the CLI boundary. */
   actor?: string;
 }
@@ -446,8 +442,7 @@ export async function addLink(
   let appended: LinkAppended;
   try {
     appended = await appendLink(bundle, {
-      from, text, registry, target: { kind: "local", to: normalizedTo },
-      keepTimestamp: Boolean(opts.keepTimestamp), actor: opts.actor,
+      from, text, registry, target: { kind: "local", to: normalizedTo }, actor: opts.actor,
     });
   } catch (error) {
     throw await mutationCliError(error, {
@@ -514,8 +509,6 @@ interface LinkAppendInput {
   /** What the link points at: a local id, or an alias and an id in that bundle. */
   target: { kind: "local"; to: string } | { kind: "qualified"; alias: string; id: string };
   registry: KindRegistry;
-  /** Keep the source's v0.1 timestamp instead of refreshing it. */
-  keepTimestamp: boolean;
   actor?: string;
 }
 
@@ -542,7 +535,6 @@ async function appendLink(bundle: Bundle, input: LinkAppendInput): Promise<LinkA
     store: backendFor(guardedForWrites(bundle)),
     kinds: input.registry,
     ...(input.actor === undefined ? {} : { actor: input.actor }),
-    keepLegacyTimestamp: input.keepTimestamp,
     onSaved: (write) => void (saved = write),
   };
   const { target } = input;
@@ -570,7 +562,6 @@ export interface AddQualifiedLinkOptions {
   /** The declared alias of the target bundle (`--bundle`). Optional when `to` is an okf:// href. */
   bundle?: string;
   text?: string;
-  keepTimestamp?: boolean;
   actor?: string;
 }
 
@@ -623,8 +614,7 @@ export async function addQualifiedLink(
   let appended: LinkAppended;
   try {
     appended = await appendLink(bundle, {
-      from, text, registry, target: { kind: "qualified", alias: finalAlias, id },
-      keepTimestamp: Boolean(opts.keepTimestamp), actor: opts.actor,
+      from, text, registry, target: { kind: "qualified", alias: finalAlias, id }, actor: opts.actor,
     });
   } catch (error) {
     throw await mutationCliError(error, {
@@ -722,7 +712,6 @@ async function linkAdd(argv: string[], stdout: (s: string) => void): Promise<voi
         options: {
           text: { type: "string" },
           bundle: { type: "string" },
-          "keep-timestamp": { type: "boolean" },
           actor: { type: "string" },
           dir: { type: "string" },
           json: { type: "boolean" },
@@ -753,7 +742,6 @@ async function linkAdd(argv: string[], stdout: (s: string) => void): Promise<voi
     const result = await addQualifiedLink(bundle, from, to, {
       bundle: values.bundle,
       text: values.text,
-      keepTimestamp: values["keep-timestamp"],
       actor,
     });
     const receipt: Record<string, unknown> = result.changed
@@ -767,7 +755,6 @@ async function linkAdd(argv: string[], stdout: (s: string) => void): Promise<voi
 
   const result = await addLink(bundle, from, to, {
     text: values.text,
-    keepTimestamp: values["keep-timestamp"],
     actor,
   });
 

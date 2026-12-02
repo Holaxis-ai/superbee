@@ -1,10 +1,9 @@
 /**
- * Core's rules for writes that a door asks for (`WriteRulePorts.rules`), beyond the ones every write
- * runs. Each is off unless the door names it, because a hosted service has its own check that
- * answers first and decides differently: its definition writers may replace a Convention after its
- * own proof, and its sync pushes `docs/bundle` and `docs/dependencies` as ordinary documents. The
- * local ports (`local.ts`) turn on the three bundle rules; the CLI's `doc write` turns on the two
- * whole-replace guards it has always had.
+ * Core's rules for the bundle's own documents, which every create, update and replace runs: the
+ * bundle's declared `bundle_id` in `docs/bundle`, and `docs/dependencies`. One more a door asks for
+ * (`WriteRulePorts.rules`): `convention_schema`, which a folder runs and the hosted service does
+ * not, since its model apply proves a whole-Convention change against every stored document
+ * before it saves.
  *
  * A refusal is `invalid_input`, nothing saved, with a fixed message per rule (and an input issue at
  * the field it is about) saying what was refused and what to do instead. It never quotes a value.
@@ -21,7 +20,7 @@ import {
   declaredBundleId,
   type DependencyProblemCode,
 } from "@superbee/core/dependencies";
-import { DocumentReplaceRefusedError, assertWholeDocumentReplace } from "@superbee/core/document-replace-rules";
+import { DocumentReplaceRefusedError } from "@superbee/core/document-replace-rules";
 import { kindTypeKey } from "@superbee/core/kind-undeclared-fields";
 import { loadKinds } from "@superbee/core/kinds-load";
 import type { OkfDocument, StorageBackend } from "@superbee/core/storage";
@@ -30,45 +29,34 @@ import { issuePath } from "./document-writes.js";
 import { OperationRefusal } from "./operation.js";
 
 /**
- * A rule a door may ask a write to run:
- * - `convention_overwrite` (replace): a Kind's Convention is never replaced whole (Core's
- *   whole-replace rule), for a door whose caller cannot send its schema (`doc write`).
- * - `convention_schema` (create, update, replace): a Kind's Convention stays a Convention, and keeps
- *   what it `governs` and its field declarations (`fields`: required, optional, values, types...),
- *   which change only through `kinds.change-field.v1`, which checks the documents of that Kind; and
- *   a new Convention never governs a type a stored Convention already governs (compared with case,
- *   spacing, hyphens and underscores ignored, as the registry's near-miss check reads a type).
- *   Anything else about a Convention (title, body, links, nested settings such as `links` or
- *   `claim`) may change.
- * - `body_would_blank` (replace): an empty body never blanks a non-empty stored one, for a door
- *   whose empty body means its caller gave none.
- * - `bundle_id` (update, replace): the bundle's declared `bundle_id` in `docs/bundle` never changes
- *   or goes, and another document is never taken over as `docs/bundle`, since links from other
- *   bundles resolve against it.
- * - `dependencies` (create, update, replace): `docs/dependencies` never gains a problem Core's
- *   parser drops, never takes over a document of another type, and its `dependencies` stays a
- *   mapping.
+ * A rule a door may ask a write to run: `convention_schema` (create, update, replace), a Kind's
+ * Convention stays a Convention, and keeps what it `governs` and its field declarations (`fields`:
+ * required, optional, values, types...), which change only through `kinds.change-field.v1`, which
+ * checks the documents of that Kind; and a new Convention never governs a type a stored Convention
+ * already governs (compared with case, spacing, hyphens and underscores ignored, as the registry's
+ * near-miss check reads a type). Anything else about a Convention (title, body, links, nested
+ * settings such as `links` or `claim`) may change.
+ *
+ * Every write also runs, whatever the door says: `docs/bundle`'s declared `bundle_id` never changes
+ * or goes, and another document is never taken over as `docs/bundle`, since links from other
+ * bundles resolve against it (update, replace); and `docs/dependencies` never gains a problem
+ * Core's parser drops, never takes over a document of another type, and its `dependencies` stays a
+ * mapping (create, update, replace).
  */
-export type WriteRule = "convention_overwrite" | "convention_schema" | "body_would_blank" | "bundle_id" | "dependencies";
+export type WriteRule = "convention_schema";
 
 /** The rules a door asks a write to run. */
 export interface WriteRulePorts {
-  /** Core's rules this write runs beyond its own (`WriteRule`). Absent: none. */
+  /** Core's rules this write runs beyond the ones every write runs (`WriteRule`). Absent: none. */
   readonly rules?: readonly WriteRule[];
 }
 
-/** The bundle rules a local door runs: the person's own folder has no other check of them. */
-export const LOCAL_WRITE_RULES: readonly WriteRule[] = Object.freeze(["convention_schema", "bundle_id", "dependencies"]);
-
 /** Each rule's answer: what was refused, and what to do instead. */
 export const WRITE_RULE_MESSAGES = Object.freeze({
-  convention_overwrite:
-    "A Kind's Convention is not replaced whole here: nothing was saved. Change its title or body with update_document, and its fields with change_kind_field.",
   convention_schema:
     "A Kind's Convention keeps its type, what it governs and its field declarations through a document write: nothing was saved. Change a field with change_kind_field, which checks the documents of that Kind; send type, governs and fields as read.",
   convention_governed:
     "A Kind this bundle already governs keeps its one Convention: nothing was saved. Change that Kind's fields with change_kind_field; a new Convention may govern only a type no Kind governs yet.",
-  body_would_blank: "This write gave no body, and the stored body is not blanked: nothing was saved. Send the body.",
   bundle_id:
     "docs/bundle keeps its declared bundle_id, which links from other bundles resolve against: nothing was saved. A document write cannot change or remove it; send it as read.",
   not_bundle_name_doc: "docs/bundle holds another document, which a write cannot turn into the bundle's name and id: nothing was saved.",
@@ -92,26 +80,7 @@ const DEPENDENCY_PROBLEMS: Readonly<Partial<Record<DependencyProblemCode, string
 const refused = (message: string, path: string, cause: unknown) =>
   new OperationRefusal("invalid_input", message, { writeState: "not_applied", inputIssues: [{ path: issuePath(path), message }] }, { cause });
 
-/** A replace's whole-document rules the door asked for, over the stored document it read, before
- * anything else judges the replacement (Core's order for a whole replace). */
-export function assertWholeReplaceRules(ports: WriteRulePorts, id: string, existing: OkfDocument, body: string): void {
-  const rules = ports.rules ?? [];
-  if (rules.includes("convention_overwrite")) {
-    try {
-      assertWholeDocumentReplace(id, existing, { bodySupplied: true });
-    } catch (error) {
-      throw refused(WRITE_RULE_MESSAGES.convention_overwrite, "frontmatter", error);
-    }
-  }
-  if (rules.includes("body_would_blank") && body === "" && existing.body.trim() !== "")
-    throw refused(
-      WRITE_RULE_MESSAGES.body_would_blank,
-      "body",
-      new DocumentReplaceRefusedError({ reason: "body_would_blank", id, existingBodyChars: existing.body.length }),
-    );
-}
-
-/** The bundle rules the door asked for, on the document a write would save (`candidate`) over the
+/** The bundle rules every write runs, and the ones the door asked for, on the document a write would save (`candidate`) over the
  * stored one (`stored`, absent for a create). `at` is where the write's input carries frontmatter
  * (`frontmatter`, or an update's `setFields`). */
 export async function assertBundleRules(
@@ -124,7 +93,7 @@ export async function assertBundleRules(
   const rules = ports.rules ?? [];
   if (rules.includes("convention_schema") && stored) assertConventionSchema(stored, candidate, at);
   if (rules.includes("convention_schema") && !stored) await assertNewConvention(store, candidate, at);
-  if (rules.includes("bundle_id") && candidate.id === BUNDLE_NAME_DOC_ID && stored) {
+  if (candidate.id === BUNDLE_NAME_DOC_ID && stored) {
     try {
       assertBundleId(stored, candidate);
     } catch (error) {
@@ -133,7 +102,7 @@ export async function assertBundleRules(
       throw refused(WRITE_RULE_MESSAGES.bundle_id, `${at}.bundle_id`, error);
     }
   }
-  if (rules.includes("dependencies") && candidate.id === DEPENDENCIES_DOC_ID) {
+  if (candidate.id === DEPENDENCIES_DOC_ID) {
     const selfBundleId = await bundleIdOf(store);
     try {
       assertDependencyDocument(stored, candidate, selfBundleId === undefined ? {} : { selfBundleId });

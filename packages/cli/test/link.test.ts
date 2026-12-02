@@ -149,20 +149,6 @@ test("link add: refreshes the source timestamp by default (freshness reflects th
   }
 });
 
-test("link add --keep-timestamp: preserves the source's existing timestamp", async () => {
-  const { dir, cleanup } = await makeFixtureBundle();
-  try {
-    const result = await linkAdd(dir, ["concepts/a", "concepts/b", "--keep-timestamp"]);
-    assert.equal(result.changed, true);
-
-    const doc = await readDoc({ root: dir }, "concepts/a");
-    assert.equal(doc.frontmatter.timestamp, OLD_TS);
-    assert.match(doc.body, /\[concepts\/b\]\(b\.md\)/);
-  } finally {
-    await cleanup();
-  }
-});
-
 test("link add on an explicit v0.2 bundle updates generated provenance without reintroducing legacy metadata", async () => {
   const { dir, cleanup } = await makeFixtureBundle();
   try {
@@ -1433,14 +1419,15 @@ test("link --help (bare) is a short INDEX: names all three subcommands and point
   assert.match(text, /link list\b/);
   assert.match(text, /link <verb> --help/);
   // The full-detail-only facts (a specific verb's own flags) are NOT in the index.
-  assert.doesNotMatch(text, /--keep-timestamp/, "the index must not carry link add's own flag detail");
+  assert.doesNotMatch(text, /Link display text/, "the index must not carry link add's own flag detail");
   assert.doesNotMatch(text, /--from <id\|prefix\/>/, "the index must not carry link list's own flag detail");
 });
 
-test("link add --help: focused on 'add' — carries its own flags (--text, --keep-timestamp, --actor) and the idempotency + graph-lint facts, but not link list's --from/--to/--limit-100 semantics", async () => {
+test("link add --help: focused on 'add' — carries its own flags (--text, --actor) and the idempotency + graph-lint facts, but not link list's --from/--to/--limit-100 semantics", async () => {
   const text = await captureHelp(["add", "--help"]);
   assert.match(text, /link add —/);
-  assert.match(text, /--keep-timestamp/);
+  assert.match(text, /--text <t>/);
+  assert.doesNotMatch(text, /--keep-timestamp/);
   assert.match(text, /--actor <name>/);
   assert.match(text, /Idempotent: re-adding the same target/);
   assert.match(text, /Graph lint:/);
@@ -1472,7 +1459,7 @@ test("link list --help: focused on 'list' — carries the whole-bundle-scan fact
   assert.match(text, /Dangling edges/);
   assert.doesNotMatch(text, /link add —/);
   assert.doesNotMatch(text, /link show —/);
-  assert.doesNotMatch(text, /--keep-timestamp/, "link list help must not carry link add's flags");
+  assert.doesNotMatch(text, /Link display text/, "link list help must not carry link add's flags");
 });
 
 test("every previously-documented fact from the old single combined block is reachable SOMEWHERE across the four help surfaces (nothing silently dropped by the slice)", async () => {

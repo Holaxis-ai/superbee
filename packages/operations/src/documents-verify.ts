@@ -113,7 +113,6 @@ export const documentsVerify = defineOperation<
       started: started(),
       registry,
       conflict: "version_conflict",
-      edition,
       inputError: (refused) => (refused instanceof OkfActorError ? verifierRefused(refused) : undefined),
     });
   }

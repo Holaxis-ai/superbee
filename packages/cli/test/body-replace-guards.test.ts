@@ -16,7 +16,7 @@ for (const row of bodyReplaceCases) test(`CLI/core agreement: ${row.name}`, () =
   assert.equal(coreError.finding.reason, row.reason);
   const projected = bodyReplaceCliError(coreError);
   assert.equal(projected.code, "USAGE");
-  assert.match(projected.message, row.reason === "dropped_links" ? /Pass --replace-links/ : /Pass --accept-truncated-body/);
+  assert.match(projected.message, row.reason === "dropped_links" ? /Pass --replace-links/ : /Read the COMPLETE body first/);
   assert.throws(() => guardBodyReplace(bundle, existing, row.next), (e: unknown) => e instanceof CliError && e.message === projected.message && JSON.stringify(e.details) === JSON.stringify(projected.details));
 });
 test("CLI mutation forwards explicit loss posture and translates core refusal", async () => {

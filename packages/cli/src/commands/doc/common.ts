@@ -98,45 +98,33 @@ Options:
   --description <d>    One-sentence summary
   --resource <uri>     Canonical URI of the underlying asset
   --tag <t>            A tag (repeatable)
-  --timestamp <iso>    Explicit legacy last-change time. OKF v0.2 requires a real ISO-8601 date
-                       and time with an explicit UTC offset (Z or numeric). v0.1 stays compatible.
   --stale-after <iso>  Expiration in OKF 0.2 or 0.3. Use a date and time with a zone,
                        e.g. 2026-09-07T12:00:00Z. OKF 0.3 also accepts a date alone.
   --body <s>           Markdown body inline
-  --body-file <path>   Read the markdown body from a file (else: piped stdin)
-  --blank-body         Required to deliberately overwrite an EXISTING doc's non-empty body with an
-                       empty one when no other body source is given. --body (even --body "") and
-                       --body-file always count as an explicit source; piped stdin counts ONLY when
-                       it carries NON-EMPTY content — an empty pipe, a character device, or an
-                       interactive TTY all count as "nothing given" here (pass --body "" to blank
-                       explicitly instead). A NEW doc with no body source is always allowed — see
+  --body-file <path>   Read the markdown body from a file (else: piped stdin). Writing over an
+                       EXISTING doc needs a body source: --body (even --body "", which blanks it)
+                       and --body-file always count; piped stdin counts ONLY when it carries
+                       NON-EMPTY content. Without one the write is refused (exit 2) and nothing is
+                       written. A NEW doc with no body source is created with an empty body — see
                        'doc update' to patch other fields while preserving the body.
   --replace-links      Required to overwrite an EXISTING doc's body when the new body would silently
                        DROP one or more of its outbound cross-links (links live in the body, per OKF),
                        whatever their type: links to documents here and okf://<alias>/<path>.md links into another
                        bundle; web links are not cross-links. Without it, such a replace is refused
                        (exit 2, naming the dropped link(s)). A new body that still contains the same
-                       link(s) never needs this flag; naming a target in prose does not keep its link.
-                       SHORT-TERM guard: see 'link add'/'link show' to manage links.
-  --accept-truncated-body
-                       Required to overwrite an EXISTING doc's body with a TRUNCATED 'doc read' body
-                       preview — one still carrying the truncated-preview marker, or one that is
-                       exactly the preview slice of this doc's own longer stored body. Without it
-                       such a write is refused (exit 2) and nothing is written; read the complete
-                       body with 'doc read <id> --body-out <path>' instead.
-  --strict             Accepted for compatibility: a Kind finding always rejects the write (exit 2)
-                       ('superbee kinds' lists what each Kind declares)
-                       A new or changed key the kind does not declare is only a warning unless
-                       the kind sets undeclared_fields: error
+                       link(s) never needs this flag; naming a target in prose does not keep its
+                       link, and a link's text may change. See 'link add'/'link show' to manage links.
+                       A TRUNCATED 'doc read' body preview — one still carrying the truncated-preview
+                       marker, or exactly the preview slice of this doc's own longer stored body —
+                       is always refused (exit 2); read the complete body with
+                       'doc read <id> --body-out <path>' instead.
   --actor <name>       Attribute this write using the bundle's compatible advisory field, used by
                        per-doc sync receipts and version history for a persisting backend.
                        OKF v0.2 and v0.3 bundles accept only an OKF actor: human:<id> for a person,
                        process:<id> for a job or role-specific agent session, or <producer>/<version>
                        for an agent or tool (e.g. openai/codex). Anything else is refused with the
-                       corrected spelling.
-                       Note doc write is a FULL replace:
-                       omitting both --actor and SUPERBEE_ACTOR on an
-                       overwrite drops any existing attribution field (reported in dropped_fields). Precedence:
+                       corrected spelling. An overwrite keeps the stored managed fields (timestamp
+                       on OKF 0.1 moves to the write's time). Precedence:
                        --actor > SUPERBEE_ACTOR > absent. A
                        present-but-blank flag or environment value is a USAGE error (exit 2).
 ${COMMON_OPTIONS}
@@ -153,12 +141,6 @@ const UPDATE_FIELD_OPTIONS = `  --title <t>            Replace the title
                          e.g. 2026-09-07T12:00:00Z. OKF 0.3 also accepts a date alone.
                          Omit to preserve the existing value.
   --body <s>             Replace the body inline`;
-
-const UPDATE_VALIDATION_OPTIONS = `  --keep-timestamp       Preserve an existing legacy compatibility timestamp. Current bundles use
-                         their standard generated.at clock automatically.
-  --strict               Accepted for compatibility: a Kind finding always rejects the write (exit 2)
-                         A new or changed key the kind does not declare is only a warning unless
-                         the kind sets undeclared_fields: error`;
 
 export const DOC_UPDATE_USAGE = `superbee doc update — patch given fields of an EXISTING concept document
 
@@ -189,15 +171,12 @@ ${UPDATE_FIELD_OPTIONS}
                          bundle; web links are not cross-links. Without it, such a replace is refused (exit 2, naming the dropped link(s));
                          a new body that still contains the same link(s), the ordinary read-edit-
                          update cycle, never needs this flag; naming a target in prose does not keep
-                         its link. SHORT-TERM guard: see 'link add'/'link show' to manage links.
-  --accept-truncated-body
-                         Required when a --body/--body-file/stdin replace would write a TRUNCATED
-                         'doc read' body preview — one still carrying the truncated-preview marker,
-                         or one that is exactly the preview slice of this doc's own longer stored
-                         body. Without it such a replace is refused (exit 2) and nothing is written.
-                         A preview is not a body: read the complete one with 'doc read <id>
+                         its link, and a link's text may change. See 'link add'/'link show' to
+                         manage links. A body that is a TRUNCATED 'doc read' preview — one still
+                         carrying the truncated-preview marker, or exactly the preview slice of this
+                         doc's own longer stored body — is always refused (exit 2) and nothing is
+                         written. A preview is not a body: read the complete one with 'doc read <id>
                          --body-out <path>', edit that file, then pass it back with --body-file.
-${UPDATE_VALIDATION_OPTIONS}
   --<field> <value>      Set a kind-declared field of the doc's type (e.g. --progress_status done).
                          The field
                          MUST be declared by the kind governing the doc's type — run 'superbee
@@ -248,11 +227,9 @@ Options:
 ${UPDATE_FIELD_OPTIONS}
   --body-file <path>     Replace the body from a file. Piped stdin supplies the body when no
                          other field or body is supplied. An empty pipe does not supply a body.
-  --replace-links       Allow a body replacement to remove existing outbound links.
-  --accept-truncated-body
-                         Allow a body replacement with a truncated preview. Use the JSON paging
-                         options of doc read to get the full body before editing it.
-${UPDATE_VALIDATION_OPTIONS}
+  --replace-links       Allow a body replacement to remove existing outbound links. A truncated
+                         preview is always refused: use the JSON paging options of doc read to get
+                         the full body before editing it.
   --<field> <value>      Set a scalar field declared by the document's Kind. A patch to a declared
                          field must satisfy the Kind. Collection assignments are refused.
   --actor <name>         Attribute a substantive change. The flag takes precedence over SUPERBEE_ACTOR.
@@ -282,8 +259,7 @@ kind-declared fields like progress_status/priority) and the whole body as 'body'
 'body_preview': the first page of the body plus a marker inside the value. The record then leads
 with a 'warning' line and body_truncated:true, carries body_chars and next_offset, and its help
 names --body-out (the complete body in a file) and the next page (--offset <next_offset>). A
-preview is not a body: writing it back through 'doc write'/'doc update' is refused (exit 2) unless
---accept-truncated-body is passed.
+preview is not a body: writing it back through 'doc write'/'doc update' is refused (exit 2).
 
 Options:
   --offset <n>         Page the record's body: 'body' is the page starting at character n (a

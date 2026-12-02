@@ -161,7 +161,7 @@ test("no single command completes a list with other fields or a type change: the
 test("an undeclared key's fix declares it, and the refused write then goes through", async (t) => {
   const f = await fixture(t);
   const file = await f.file("closed.md", "---\ntype: Closed\ntitle: T\ncolour: red\n---\n\nBody.\n");
-  const write = () => promote([file, "--doc-key", "misc/c.md", "--strict", "--dir", f.dir, "--json"], { stdout: () => {} });
+  const write = () => promote([file, "--doc-key", "misc/c.md", "--dir", f.dir, "--json"], { stdout: () => {} });
   let help = "";
   await assert.rejects(write(), (err: unknown) => {
     assert.ok(err instanceof CliError && err.code === "USAGE");
@@ -183,7 +183,7 @@ test("a stray progress_status key's fix sets the edition's progress field on the
   const { version } = await readDocVersioned(f.bundle, "misc/r");
   const file = await f.file("tracked.md", "---\ntype: Tracked\ntitle: T\nsuperbee_progress_status: open\nprogress_status: closed\n---\n\nBody.\n");
   let help = "";
-  await assert.rejects(promote([file, "--doc-key", "misc/r.md", "--expected-version", version, "--strict", "--dir", f.dir, "--json"], { stdout: () => {} }), (err: unknown) => {
+  await assert.rejects(promote([file, "--doc-key", "misc/r.md", "--expected-version", version, "--dir", f.dir, "--json"], { stdout: () => {} }), (err: unknown) => {
     assert.ok(err instanceof CliError && err.code === "USAGE");
     help = err.help!;
     return true;

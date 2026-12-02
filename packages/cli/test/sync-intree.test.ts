@@ -511,7 +511,7 @@ test("hook: a substantive doc write records the actor (in-tree AND branch mode);
 
     // A no-op patch (changed: false) with a DIFFERENT actor must not record it.
     await withHome(h, () =>
-      doc(["update", "tasks/attributed", "--title", "T", "--keep-timestamp", "--actor", "human:bob", "--dir", intree.a.board, "--json"], {
+      doc(["update", "tasks/attributed", "--title", "T", "--actor", "human:bob", "--dir", intree.a.board, "--json"], {
         stdout: () => {},
         readStdin: async () => undefined,
       }),

@@ -43,12 +43,10 @@ export function bodyReplaceCliError(
       ? "Read the complete body using JSON paging, then pass the edited body with --body-file and the observed head_version with --expected-version."
       : `Read the COMPLETE body first — '${byteReadHelp} --json' (its receipt carries the version), edit that ` +
         `file, then '${inv} doc update ${commandToken(existing.id)} --body-file <path-outside-bundle> --expected-version <version>'.`) +
-    ` Pass --accept-truncated-body to write this body deliberately.` +
     (storedCarriesNotice
       ? ` This document's stored body already carries the generated sentence, so a rewrite that keeps ` +
-        `that sentence but not the whole stored body is refused every time: append to it instead, ` +
-        `remove the quoted sentence from your rewrite, or pass --accept-truncated-body deliberately ` +
-        `for this document.`
+        `that sentence but not the whole stored body is refused every time: append to it instead, or ` +
+        `remove the quoted sentence from your rewrite.`
       : "");
 
   if (error.finding.reason === "preview_marker") {

@@ -1,6 +1,6 @@
 /**
- * CLI surface for kind conventions: `new`, `kinds`, `doc write`'s warn-by-default validation
- * (`--strict` upgrade), and `status`'s kind-fed freshness horizon sweep.
+ * CLI surface for kind conventions: `new`, `kinds`, `doc write`'s strict validation, and `status`'s
+ * kind-fed freshness horizon sweep.
  *
  * Runs command functions in-process (no subprocess) against a real temp filesystem bundle,
  * mirroring `link.test.ts`'s pattern.
@@ -1219,8 +1219,8 @@ test("doc write: a timestamp-less write of a governed type produces NO warnings 
     assert.equal("warnings" in result, false, `expected no warnings key, got ${JSON.stringify(result.warnings)}`);
     assert.ok(typeof result.timestamp === "string" && result.timestamp.length > 0);
 
-    // The --strict variant of the identical write must SUCCEED (exit 0), not reject — this is
-    // exactly the case F1 caused to wrongly fail under --strict.
+    // A second, identical write of a conforming doc must SUCCEED (exit 0), not reject — this is
+    // exactly the case F1 caused to wrongly fail.
     let strictOut = "";
     await doc(
       [
@@ -1232,7 +1232,6 @@ test("doc write: a timestamp-less write of a governed type produces NO warnings 
         "Fine",
         "--body",
         FULL_SECTIONS_BODY,
-        "--strict",
         "--dir",
         dir,
         "--json",
@@ -1247,12 +1246,12 @@ test("doc write: a timestamp-less write of a governed type produces NO warnings 
   }
 });
 
-test("doc write --strict: upgrades a non-empty warning set to a USAGE error (exit 2), does NOT write", async () => {
+test("doc write: a non-empty warning set is a USAGE error (exit 2), and nothing is written", async () => {
   const { dir, cleanup } = await makeSeededBundle();
   try {
     await assert.rejects(
       () =>
-        doc(["write", "context-notes/rejected", "--type", "Context Note", "--body", "x", "--strict", "--dir", dir, "--json"]),
+        doc(["write", "context-notes/rejected", "--type", "Context Note", "--body", "x", "--dir", dir, "--json"]),
       (err: unknown) => {
         assert.ok(err instanceof CliError);
         assert.equal(err.code, "USAGE");

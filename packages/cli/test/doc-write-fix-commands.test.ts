@@ -94,10 +94,10 @@ test("a Convention is not replaced whole; the suggested doc update and kind fiel
   assert.deepEqual(((await readDocVersioned(bundle, "conventions/task")).doc.frontmatter.fields as { optional: string[] }).optional, ["reviewer"]);
 });
 
-test("a body is not blanked without a body source; doc update keeps it, --blank-body blanks it", async (t) => {
+test("an existing doc is not written without a body source; doc update keeps the body, --body \"\" blanks it", async (t) => {
   const { dir, bundle, files } = await fixture(t);
   const error = await refused(dir, files, ["notes/n1", "--type", "Note", "--title", "N1 again"]);
-  assert.match(error.message, /refusing to silently blank it/);
+  assert.match(error.message, /no body source was given/);
   // The suggested `doc update <id>` names the command; alone it asks for a field, and that keeps the body.
   const bare = await doc([...words(error.help!).slice(1), "--dir", dir], quiet).then(() => undefined, (e: unknown) => e);
   assert.ok(bare instanceof CliError && bare.help);
@@ -105,8 +105,8 @@ test("a body is not blanked without a body source; doc update keeps it, --blank-
   const patched = (await readDocVersioned(bundle, "notes/n1")).doc;
   assert.equal(patched.frontmatter.title, "N1 again");
   assert.equal(patched.body, "Keep me.\n");
-  // "or pass --blank-body to blank it deliberately".
-  await run(dir, "superbee doc write notes/n1 --type Note --title N1 --blank-body");
+  // "pass --body \"\" to blank it".
+  await doc(["write", "notes/n1", "--type", "Note", "--title", "N1", "--body", "", "--dir", dir], quiet);
   assert.equal((await readDocVersioned(bundle, "notes/n1")).doc.body.trim(), "");
 });
 
@@ -200,13 +200,6 @@ test("an existing id under --create-only points to doc update, which edits it", 
   assert.ok(bare instanceof CliError && bare.help);
   await run(dir, bare.help, { "<t>": "Edited" });
   assert.equal((await readDocVersioned(bundle, "notes/n1")).doc.frontmatter.title, "Edited");
-});
-
-test("an unreadable --timestamp suggests one this edition reads, which writes", async (t) => {
-  const { dir, bundle, files } = await fixture(t, "0.1");
-  const error = await refused(dir, files, ["notes/new", "--type", "Note", "--timestamp", "yesterday", "--body", "x"]);
-  await run(dir, `${error.help!} --type Note --body x`, { "<iso>": "2026-07-03T12:00:00Z" });
-  assert.match(String((await readDocVersioned(bundle, "notes/new")).doc.frontmatter.timestamp), /^2026-07-03T12:00:00/);
 });
 
 test("a bundle file's name in another letter case is refused on every disk, with no fix to run", async (t) => {

@@ -66,9 +66,9 @@ import {
 } from "./kinds-change-field-contract.js";
 import { defineOperation } from "./operation.js";
 
-/** A Kind field change's ports: the document-write ports (the legacy `timestamp` is not the
- * door's to author here), and how the door's store says a read went past its bound. */
-export interface KindChangePorts extends Omit<DocumentWritePorts, "authoredTimestamp"> {
+/** A Kind field change's ports: the document-write ports, and how the door's store says a read
+ * went past its bound. */
+export interface KindChangePorts extends DocumentWritePorts {
   /** Whether `error` means a read went past the store's own bound. The check then answers
    * `instance_bound` instead of a failure. Absent: no error means that. */
   readonly readLimitExceeded?: (error: unknown) => boolean;
@@ -339,7 +339,6 @@ export const kindsChangeField = defineOperation<
       started: started(),
       registry,
       conflict: "version_conflict",
-      edition,
       inputError: (refused) => {
         if (refused instanceof KindFieldMutationConflict) return notApplied("version_conflict", {}, refused);
         if (!constructing) return undefined;

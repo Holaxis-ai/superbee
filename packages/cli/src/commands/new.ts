@@ -49,7 +49,6 @@ import { renderUsage } from "../output.js";
 // satisfies an explicitly required `actor` Kind field, with control semantics (blank-value guard,
 // trim).
 import { parseArgs } from "node:util";
-import { assertAuthoredLegacyTimestamp } from "../legacy-timestamp.js";
 import {
   loadKinds,
   kindFieldInputValue,
@@ -91,8 +90,8 @@ The kind must be declared by a kind convention doc under conventions/ — run 's
 to list what a bundle declares. Supply each of the kind's required fields via --<field> <value>
 (or --<field>=<value>); declared optional fields may be supplied the same way. Repeat a flag to
 set an array value (e.g. --tags a --tags b). Apart from the standard options below, any field not
-declared by the kind is a USAGE error. When timestamp is declared, explicit --timestamp in
-OKF v0.2 requires a real ISO-8601 date and time with an explicit UTC offset (Z or numeric).
+declared by the kind is a USAGE error. timestamp is managed: every write sets it, so
+--timestamp is refused even when the kind declares it.
 The kind's declared body 'sections' (if any) are scaffolded as empty '# Heading' blocks; its
 'path' prefix (if any) is prepended onto <id> unless <id> already carries it. Validation is
 STRICT: a missing required field, a disallowed enum value, or a value that does not match the
@@ -361,7 +360,7 @@ function renderKindHelp(
     `${pathLine}\n\n` +
     `Repeat a flag to set an array value (e.g. --tag a --tag b). Validation is STRICT; violations reject without creating a document.\n` +
     (req.includes("timestamp") || opt.includes("timestamp")
-      ? `In OKF v0.2, --timestamp requires a real ISO-8601 date and time with an explicit UTC offset (Z or numeric).\n`
+      ? `timestamp is managed: every write sets it, so --timestamp is refused.\n`
       : "") +
     `To ADD a field: ${inv} kind field ${commandToken(kind.governs)} add <name> [--required] [--values <a,b,c>].\n\n` +
     `Options:\n` +
@@ -521,6 +520,10 @@ export async function newCommand(argv: string[], deps: Partial<NewCliDeps> = {})
     accumulated.push(token.value);
     dynamicValues.set(token.name, accumulated);
   }
+  if (dynamicValues.has("timestamp"))
+    throw new CliError("USAGE", "timestamp is managed: every write sets it, so --timestamp cannot be set. Remove it and run the command again.", {
+      help: `${cliInvocation()} new --help`,
+    });
 
   const rawId = (positionals[1] as string | undefined)?.trim();
   if (!rawId) {
@@ -613,8 +616,7 @@ export async function newCommand(argv: string[], deps: Partial<NewCliDeps> = {})
   // write (exit 2) with nothing written. The Kind registry this command loaded is the one the
   // operation validates with. The operation adds the edition's managed frontmatter (the actor
   // flag or environment default is persisted as attribution, so it still satisfies a Kind that
-  // requires `actor`, and a Kind-required `timestamp` is defaulted before it is checked). A
-  // `timestamp` the caller set through a Kind field is authored: the write keeps it instead of its own.
+  // requires `actor`, and a Kind-required `timestamp` is defaulted before it is checked).
   if (route) await assertResolvedLocalRouteIdentity(route);
   let result: MutateResult;
   try {
@@ -624,10 +626,8 @@ export async function newCommand(argv: string[], deps: Partial<NewCliDeps> = {})
       registry,
       ...(actor === undefined ? {} : { actor }),
       mode: "create-only",
-      settings: Object.hasOwn(frontmatter, "timestamp") ? { authoredTimestamp: true } : {},
       document: (_existing, edition) => {
         assertStaleAfterEdition(staleAfter, edition);
-        assertAuthoredLegacyTimestamp(frontmatter.timestamp, edition);
         const preparedEdition = okfVersion ?? "0.1";
         if (edition !== preparedEdition) {
           throw new CliError(

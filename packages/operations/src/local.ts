@@ -24,9 +24,8 @@ import { bundlesGraph, type GraphPorts } from "./bundles-graph.js";
 import type { BundleCapabilities, PublicBundle } from "./bundles-inspect-contract.js";
 import { bundlesInspect, type InspectPorts } from "./bundles-inspect.js";
 import { bundlesModel } from "./bundles-model.js";
-import type { LinkChange } from "./document-writes.js";
 import { documentsCreate } from "./documents-create.js";
-import { LOCAL_WRITE_RULES } from "./write-rules.js";
+import type { WriteRule } from "./write-rules.js";
 import { documentsDelete, type DocumentDeleter } from "./documents-delete.js";
 import { documentsEdges } from "./documents-edges.js";
 import { documentsHistory, type HistoryReader, type HistoryVersion } from "./documents-history.js";
@@ -272,10 +271,8 @@ export function localSearchSource(store: StorageBackend, build: SearchSourceBuil
  * Core's in-memory edge source, one per operation, and `linksOf` gives the graph its links from the
  * same index. With `relationshipScope` (a bundle id naming this folder), a bundle too large for the
  * whole graph pages its relationships through the edge source, with cursors that name that scope.
- * `links` is what a replace
- * may do to links (`replace` unless the door says otherwise): a local bundle is the person's own
- * folder, and a replace names the exact version its caller read. An update keeps them. Writes run
- * Core's bundle rules (`LOCAL_WRITE_RULES`): nothing else checks the bundle's own documents here. */
+ * A write that drops a link is refused, as on every door that has not asked the person. Writes run
+ * `convention_schema`: nothing else checks a folder's Conventions. */
 export function localPorts(
   store: StorageBackend,
   options: {
@@ -287,9 +284,6 @@ export function localPorts(
     readonly relationshipScope?: string;
     readonly recipeSources?: readonly RecipeSource[];
     readonly actor?: string;
-    readonly links?: LinkChange;
-    /** How `bundles.inspect.v1` describes the bundle; from `docs/bundle` by default. */
-    readonly bundle?: PublicBundle;
     /** The operation ids this door offers, which `bundles.inspect.v1` lists as tools; every local
      * operation by default. */
     readonly operations?: readonly string[];
@@ -301,9 +295,8 @@ export function localPorts(
     store,
     recipeSources: options.recipeSources ?? [builtinRecipeSource()],
     ...(options.actor === undefined ? {} : { actor: options.actor }),
-    links: options.links ?? ("replace" as LinkChange),
-    // The person's own folder has no other check of the bundle's own documents.
-    rules: LOCAL_WRITE_RULES,
+    // A folder has no other check of its Conventions.
+    rules: ["convention_schema"] as readonly WriteRule[],
     deleteDocument: localDocumentDeleter(store),
     get edges(): EdgeSource {
       return edges();
@@ -315,7 +308,7 @@ export function localPorts(
     // Every id, whatever the maximum: the graph refuses a list longer than its own.
     listDocumentIds: () => store.list(),
     ...(options.linksOf === undefined ? {} : { linksOf: options.linksOf }),
-    describeBundle: async () => options.bundle ?? localBundleDescription(store),
+    describeBundle: async () => localBundleDescription(store),
     offeredTools: localToolLister(offered),
     capabilities: async () => localCapabilities(store),
     history: localHistoryReader(store),
@@ -359,12 +352,11 @@ export const localOperations: readonly LocalOperation[] = Object.freeze([
   local(documentsRelationships, (all) => all),
   local(documentsReplace, (all) => all),
   local(documentsSearch, (all) => all),
-  // A local replace may remove links; a local update keeps them, as it always has.
-  local(documentsUpdate, ({ links: _links, ...all }) => all),
+  local(documentsUpdate, (all) => all),
   // The verifier is the door's actor; without one the operation refuses.
   local(documentsVerify, (all) => all),
-  local(kindsChangeField, ({ links: _links, ...all }) => all),
-  local(linksAdd, ({ links: _links, ...all }) => all),
+  local(kindsChangeField, (all) => all),
+  local(linksAdd, (all) => all),
   local(recipesApplyEvolution, (all) => all),
   local(recipesApplyInstall, (all) => all),
   local(recipesPreviewEvolution, (all) => all),

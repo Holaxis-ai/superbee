@@ -386,19 +386,22 @@ test("built CLI new refuses as every write does, and its suggested commands run 
     assert.equal(existsSync(path.join(dir, "m/one.md")), false);
     assert.equal(runBuilt(dir, ["new", "Managed", "m/one"]).status, 0);
 
-    // OKF 0.1: an authored timestamp must be one the edition reads, as on every write.
+    // timestamp is managed on every write: `new` refuses --timestamp even when the Kind declares it,
+    // and the write stamps it.
     await initBundle(legacy, { okfVersion: "0.1" });
     await writeDoc({ root: legacy }, {
       id: "conventions/ctx",
       frontmatter: { type: CONVENTION_TYPE, governs: "Ctx", fields: { required: ["timestamp"], optional: [] }, timestamp: T },
       body: "",
     });
-    const junk = runBuilt(legacy, ["new", "Ctx", "c1", "--timestamp", "yesterday"]);
-    assert.equal(junk.status, 2, junk.text);
-    assert.match(String(junk.message), /Send timestamp as a date and time this bundle's OKF edition reads/);
-    assert.equal(existsSync(path.join(legacy, "c1.md")), false);
-    assert.equal(runBuilt(legacy, ["new", "Ctx", "c1", "--timestamp", "2026-10-01T00:00:00Z"]).status, 0);
-    assert.equal((await readDoc({ root: legacy }, "c1")).frontmatter.timestamp, "2026-10-01T00:00:00.000Z");
+    for (const value of ["yesterday", "2026-10-01T00:00:00Z"]) {
+      const refused = runBuilt(legacy, ["new", "Ctx", "c1", "--timestamp", value]);
+      assert.equal(refused.status, 2, refused.text);
+      assert.match(String(refused.message), /timestamp is managed/);
+      assert.equal(existsSync(path.join(legacy, "c1.md")), false);
+    }
+    assert.equal(runBuilt(legacy, ["new", "Ctx", "c1"]).status, 0);
+    assert.equal(typeof (await readDoc({ root: legacy }, "c1")).frontmatter.timestamp, "string");
   } finally {
     await rm(dir, { recursive: true, force: true });
     await rm(legacy, { recursive: true, force: true });

@@ -593,8 +593,8 @@ Across supported editions:
 - The same edition-aware clock parser decides v0.2 freshness and create seeding. A usable legacy
   `timestamp` must be an explicit ISO instant; raw imports retain ambiguous values. Normal creates
   with an unusable legacy value seed `generated.at` without rewriting that value. A Kind-required
-  legacy timestamp defaults only when absent in v0.2. Explicit CLI `--timestamp` authoring is checked
-  before normalization or no-op detection. `status` separately reports `invalid_legacy_timestamps`
+  legacy timestamp defaults only when absent in v0.2. The write operations manage `timestamp`: no CLI
+  write authors it, and a caller sending it is refused. `status` separately reports `invalid_legacy_timestamps`
   only when a present legacy timestamp is the effective clock; a selected `generated.at` takes
   precedence even when malformed. These are Superbee extension semantics, not new OKF requirements.
 - `status` reports invalid standard v0.2 timestamps with field paths under `invalid_timestamps`;

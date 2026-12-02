@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import { typedListPatchCliError } from "../../kind-write.js";
 import {
   assertTypedListPatch,
+  DocumentReplaceRefusedError,
   kindFieldInputValue,
   kindFieldsUndeclaredFinding,
   loadKinds,
@@ -33,7 +34,6 @@ import { render, resolveMode } from "../../output.js";
 import { cliInvocation } from "../../invocation.js";
 import { writeFindings, writeFindingsHelp } from "../../write-findings.js";
 import { firePostPersist, mutationCliError, runUpdate, type OperationWritten } from "../../mutate.js";
-import type { BodyReplacePosture } from "../../body-replace-guards.js";
 import { isLegacyPageDoc, LEGACY_PAGE_TYPE_HINT } from "../../legacy-page.js";
 import { boardPostPersistHook } from "../../board-attribution.js";
 import { resolveActor } from "../../actor.js";
@@ -68,7 +68,7 @@ function updateRecovery(boardOnly: boolean) {
   };
 }
 
-/** The `doc update` STANDARD patch fields; excludes control flags (--keep-timestamp/--strict/--dir/…). */
+/** The `doc update` STANDARD patch fields; excludes control flags (--replace-links/--dir/…). */
 const DOC_UPDATE_FIELD_FLAGS = ["title", "description", "type", "stale-after", "body", "body-file"] as const;
 
 /** `doc update` standard value flags that consume the next token (or `=value`) as a single string. */
@@ -86,11 +86,8 @@ const DOC_UPDATE_VALUE_FLAGS = new Set([
 ]);
 /** `doc update` standard boolean flags — no value; `--flag=value` on one of these is a USAGE error. */
 const DOC_UPDATE_BOOLEAN_FLAGS = new Set([
-  "keep-timestamp",
-  "strict",
   "json",
   "replace-links",
-  "accept-truncated-body",
 ]);
 
 interface ParsedDocUpdateArgs {
@@ -98,10 +95,7 @@ interface ParsedDocUpdateArgs {
   json: boolean;
   dir?: string;
   remote?: string;
-  keepTimestamp: boolean;
-  strict: boolean;
   replaceLinks: boolean;
-  acceptTruncatedBody: boolean;
   title?: string;
   description?: string;
   type?: string;
@@ -156,10 +150,7 @@ function parseDocUpdateArgs(argv: string[], boardOnly: boolean, recovery: Return
           dir: { type: "string" },
           "expected-version": { type: "string" },
           actor: { type: "string" },
-          "keep-timestamp": { type: "boolean" },
-          strict: { type: "boolean" },
           "replace-links": { type: "boolean" },
-          "accept-truncated-body": { type: "boolean" },
           json: { type: "boolean" },
           help: { type: "boolean", short: "h" },
         },
@@ -244,10 +235,7 @@ function parseDocUpdateArgs(argv: string[], boardOnly: boolean, recovery: Return
     json: Boolean(rawValues.json),
     dir: std.dir,
     remote: std.remote,
-    keepTimestamp: Boolean(rawValues["keep-timestamp"]),
-    strict: Boolean(rawValues.strict),
     replaceLinks: Boolean(rawValues["replace-links"]),
-    acceptTruncatedBody: Boolean(rawValues["accept-truncated-body"]),
     title: std.title,
     description: std.description,
     type: std.type,
@@ -341,7 +329,7 @@ export async function docUpdate(argv: string[], deps: Partial<DocCliDeps>): Prom
 
   // A patch verb with nothing to patch has no meaningful effect — reject rather than silently no-op,
   // so a caller who forgot a flag gets an actionable error instead of a doc that looks "updated" but
-  // changed nothing (control flags like --keep-timestamp/--strict do not count as a patch by themselves).
+  // changed nothing (control flags like --replace-links do not count as a patch by themselves).
   const anyFieldGiven =
     otherFieldGiven ||
     p.body !== undefined ||
@@ -366,8 +354,8 @@ export async function docUpdate(argv: string[], deps: Partial<DocCliDeps>): Prom
   const mode = resolveMode({ json: p.json });
 
   // Load the kind registry ONCE (it doesn't depend on this doc's version) — used below to validate
-  // the RESULT of the patch, mirroring `doc write`'s warn-by-default/--strict contract, AND to
-  // authorize any dynamic kind-field flags.
+  // the RESULT of the patch, as `doc write` validates it, AND to authorize any dynamic kind-field
+  // flags.
   const registry = await loadKinds(bundle);
 
   // The body this patch writes, in `doc update`'s precedence: --body, then a hosted checkout's
@@ -400,17 +388,16 @@ export async function docUpdate(argv: string[], deps: Partial<DocCliDeps>): Prom
         registry,
         actor,
         expectedVersion: p.expectedVersion?.trim(),
-        // The body-replace guards (truncated preview, link drop) are the seam's to enforce; this
-        // verb only declares its opt-outs. A field-only patch leaves the body unchanged and never
-        // trips either.
-        bodyReplace: { acceptTruncatedBody: p.acceptTruncatedBody, replaceLinks: p.replaceLinks },
+        // The body-replace guards (truncated preview, link drop) are the operation's to enforce;
+        // this verb only says whether the person approved dropping links. A field-only patch leaves
+        // the body unchanged and never trips either.
+        replaceLinks: p.replaceLinks,
         title: p.title,
         description: p.description,
         type: p.type,
         staleAfter,
         body,
         kindFields: p.kindFields,
-        refreshTimestamp: !p.keepTimestamp,
       });
     } catch (error) {
       throw await docUpdateCliError(error);
@@ -420,6 +407,10 @@ export async function docUpdate(argv: string[], deps: Partial<DocCliDeps>): Prom
   };
   /** `doc update`'s wording for what its run step threw. */
   const docUpdateCliError = async (error: unknown): Promise<CliError> => {
+    // The operation's Convention rule refuses with Core's whole-replace error behind it; an update
+    // words it as an update.
+    if (error instanceof DocumentReplaceRefusedError && error.refusal.reason === "convention_overwrite")
+      return new CliError("USAGE", `'${id}' is a Kind's Convention: 'doc update' keeps its type, governs and fields, and nothing was written. Change a field with '${cliInvocation()} kind field ${commandToken(error.refusal.governs ?? "<Kind>")} add/remove <name>'.`);
     if (error instanceof DocUpdateRefusedError) {
       const refusal = error.refusal;
       switch (refusal.reason) {
@@ -520,7 +511,8 @@ interface DocUpdateInput {
   registry: KindRegistry;
   actor?: string;
   expectedVersion?: string;
-  bodyReplace: BodyReplacePosture;
+  /** The person approved dropping links (`--replace-links`). */
+  replaceLinks: boolean;
   title?: string;
   description?: string;
   /** The result type, as given (trimmed when applied). */
@@ -530,8 +522,6 @@ interface DocUpdateInput {
   body?: { text: string } | { read: () => Promise<string> };
   /** Kind-declared fields by the name given, each with its one value as text. */
   kindFields: ReadonlyMap<string, string>;
-  /** Refresh v0.1's legacy meaningful-change clock (false for --keep-timestamp). */
-  refreshTimestamp: boolean;
 }
 
 /** A patch the current document, its Kind or the bundle's edition refuses; `doc update` words it. */
@@ -556,8 +546,8 @@ class DocUpdateRefusedError extends Error {
 /**
  * Patch the named fields of an existing document with `documents.update.v1`, decided over the
  * version read (the caller's, or retried on a concurrent change), checked strictly against the
- * resulting Kind. A type change is allowed; links may be relabeled, and dropped or replaced by a
- * truncated preview only with the verb's opt-outs. The prior document is the version this patch
+ * resulting Kind. A type change is allowed; a link's text may change, a link is dropped only with
+ * --replace-links, and a truncated preview is always refused. The prior document is the version this patch
  * replaced: findings are those it introduced. Words nothing: Core's errors and this command's
  * refusals reach the caller as thrown.
  */
@@ -569,13 +559,7 @@ async function updateDocument(bundle: Bundle, input: DocUpdateInput): Promise<Op
     registry: input.registry,
     ...(input.actor === undefined ? {} : { actor: input.actor }),
     ...(input.expectedVersion === undefined ? {} : { expectedVersion: input.expectedVersion as Version }),
-    settings: {
-      allowTypeChange: true,
-      links: input.bodyReplace.replaceLinks ? "replace" : "relabel",
-      allowTruncatedBody: input.bodyReplace.acceptTruncatedBody === true,
-      // --keep-timestamp, OKF 0.1's compatibility escape hatch: the stored clock stays as stored.
-      keepLegacyTimestamp: !input.refreshTimestamp,
-    },
+    ...(input.replaceLinks ? { links: "replace" as const } : {}),
     change: async (existing, okfVersion) => {
       const staleAfterRefusal = staleAfterEditionRefusal(staleAfter, okfVersion);
       if (staleAfterRefusal !== undefined) throw new DocUpdateRefusedError({ reason: "stale_after", refusal: staleAfterRefusal });
@@ -587,9 +571,8 @@ async function updateDocument(bundle: Bundle, input: DocUpdateInput): Promise<Op
       // Actor attribution is applied by the mutation only after this candidate has proven
       // substantive. The spread preserves the previous actor on a no-op; ambient attribution can
       // never turn an identical patch into a write.
-      // v0.1's legacy meaningful-change clock is refreshed by the operation unless --keep-timestamp
-      // (`keepLegacyTimestamp`); v0.2's `generated.at` clock is owned centrally by Core so every
-      // trusted write surface advances it identically.
+      // v0.1's legacy meaningful-change clock is refreshed by the operation; v0.2's `generated.at`
+      // clock is owned centrally by Core so every trusted write surface advances it identically.
 
       let nextBody = existing.body;
       if (input.body !== undefined) nextBody = "text" in input.body ? input.body.text : await input.body.read();
