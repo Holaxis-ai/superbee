@@ -225,7 +225,7 @@ test("the committed verdict gate allows only a newest genuine success", { skip: 
   }
 });
 
-test("finalizer fresh registry observations converge only on the exact package and channel", () => {
+test("finalizer waits for the exact package, channel and tarball to converge", () => {
   const start = finalize.indexOf("T=\"$T\" node --input-type=module <<'NODE'");
   assert.notEqual(start, -1);
   const scriptStart = finalize.indexOf("\n", start) + 1;
@@ -238,12 +238,19 @@ test("finalizer fresh registry observations converge only on the exact package a
   writeFileSync(mock, `
     import assert from "node:assert/strict";
     import { appendFileSync, readFileSync } from "node:fs";
+    import childProcess from "node:child_process";
     import timers from "node:timers/promises";
     import { syncBuiltinESMExports } from "node:module";
-    timers.setTimeout = async (ms) => { assert.equal(ms, 10_000); };
+    timers.setTimeout = async (ms) => { appendFileSync("waits", String(ms) + "\\n"); };
     syncBuiltinESMExports();
     const rows = JSON.parse(readFileSync(process.env.ROWS, "utf8"));
     let attempt = 0;
+    childProcess.execFileSync = (command, args) => {
+      assert.equal(command, "npm");
+      assert.deepEqual(args, ["pack", "superbee@" + process.env.V, "--ignore-scripts", "--pack-destination", "out"]);
+      if (rows[Math.min(attempt - 1, rows.length - 1)].archiveUnavailable) throw new Error("fixture archive 404");
+    };
+    syncBuiltinESMExports();
     const urls = new Set();
     globalThis.fetch = async (url, options) => {
       assert.equal(url.origin, "https://registry.npmjs.org");
@@ -280,7 +287,8 @@ test("finalizer fresh registry observations converge only on the exact package a
   const rows = [
     { name: "immediate", observations: [{ body: good }], allow: true, calls: 1 },
     { name: "delayed", observations: [{ body: { versions: {}, "dist-tags": { next: "old" } } }, { body: good }], allow: true, calls: 2 },
-    { name: "last-attempt", observations: [...Array(11).fill({ body: { versions: {}, "dist-tags": {} } }), { body: good }], allow: true, calls: 12 },
+    { name: "archive-after-metadata", observations: [...Array(13).fill({ body: good, archiveUnavailable: true }), { body: good }], allow: true, calls: 14 },
+    { name: "missing-archive", observations: [{ body: good, archiveUnavailable: true }], allow: false },
     { name: "stable", version: "1.0.0", tag: "latest", observations: [{ body: { versions: { "1.0.0": { name: "superbee", version: "1.0.0" } }, "dist-tags": { latest: "1.0.0" } } }], allow: true, calls: 1 },
     { name: "missing", observations: [{ body: { versions: {}, "dist-tags": { next: version } } }], allow: false },
     { name: "split-observations", observations: [{ body: { ...good, "dist-tags": { next: "old" } } }, { body: { versions: {}, "dist-tags": { next: version } } }], allow: false },
@@ -306,7 +314,12 @@ test("finalizer fresh registry observations converge only on the exact package a
       cwd, env: { ...process.env, V: row.version ?? version, T: row.tag ?? "next", ROWS: fixture }, encoding: "utf8",
     });
     assert.equal(result.status, row.allow ? 0 : 1, `${row.name}: ${result.stderr}`);
-    assert.equal(readFileSync(path.join(cwd, "calls"), "utf8").trim().split("\n").length, row.calls ?? 12, row.name);
+    const observations = row.calls ?? 14;
+    assert.equal(readFileSync(path.join(cwd, "calls"), "utf8").trim().split("\n").length, observations, row.name);
+    if (observations > 1) {
+      const delays = readFileSync(path.join(cwd, "waits"), "utf8").trim().split("\n").map(Number);
+      assert.deepEqual(delays, [5_000, 10_000, 20_000, 40_000, ...Array(9).fill(60_000)].slice(0, observations - 1), row.name);
+    }
     assert.doesNotMatch(result.stdout + result.stderr, /do-not-log|[\r\u001b]/);
     for (const line of result.stdout.trim().split("\n")) {
       assert.match(line, /^registry observation \d+(?::| unavailable:)/, `${row.name}: standalone provider line`);
@@ -314,7 +327,7 @@ test("finalizer fresh registry observations converge only on the exact package a
     }
     assert.ok(result.stderr.length < 1200, `${row.name}: bounded refusal diagnostic`);
     if (row.cancelled) {
-      assert.equal(readFileSync(path.join(cwd, "cancelled"), "utf8").trim().split("\n").length, 12);
+      assert.equal(readFileSync(path.join(cwd, "cancelled"), "utf8").trim().split("\n").length, 14);
       assert.match(result.stdout, /8 MiB decoded-byte limit/);
     }
     if (row.allow) {

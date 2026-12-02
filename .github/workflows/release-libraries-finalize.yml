@@ -20,7 +20,7 @@ jobs:
   finalize:
     name: verify both registry artifacts and attestations
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -31,31 +31,43 @@ jobs:
       - name: Prove npm serves both synchronized versions and dist-tags
         env:
           V: ${{ inputs.version }}
+          NPM_CONFIG_REGISTRY: "https://registry.npmjs.org/"
+          NPM_CONFIG_PREFER_ONLINE: "true"
+          NPM_CONFIG_FETCH_RETRIES: "0"
+          NPM_CONFIG_FETCH_TIMEOUT: "5000"
         run: |
           set -euo pipefail
           case "$V" in v*|libraries/*) echo "::error::pass the bare version"; exit 1 ;; esac
           case "$V" in *-*) T=next ;; *) T=latest ;; esac
-          for attempt in $(seq 1 12); do
+          mkdir -p out
+          packed=false
+          delay=5
+          for attempt in $(seq 1 14); do
             CORE="$(npm view "@superbee/core@$V" version 2>/dev/null || true)"
             SERVER="$(npm view "@superbee/server@$V" version 2>/dev/null || true)"
             CORE_TAG="$(npm view @superbee/core "dist-tags.$T" 2>/dev/null || true)"
             SERVER_TAG="$(npm view @superbee/server "dist-tags.$T" 2>/dev/null || true)"
-            [ "$CORE" = "$V" ] && [ "$SERVER" = "$V" ] && [ "$CORE_TAG" = "$V" ] && [ "$SERVER_TAG" = "$V" ] && break
-            echo "registry not settled yet (attempt $attempt)"; sleep 10
+            if [ "$CORE" = "$V" ] && [ "$SERVER" = "$V" ] && [ "$CORE_TAG" = "$V" ] && [ "$SERVER_TAG" = "$V" ] \
+              && npm pack "@superbee/core@$V" --ignore-scripts --json --pack-destination out > core-pack.json \
+              && npm pack "@superbee/server@$V" --ignore-scripts --json --pack-destination out > server-pack.json; then
+              packed=true
+              break
+            fi
+            echo "registry not settled yet (attempt $attempt)"
+            if [ "$attempt" -lt 14 ]; then
+              sleep "$delay"
+              delay=$((delay < 30 ? delay * 2 : 60))
+            fi
           done
           test "$CORE" = "$V" || { echo "::error::npm does not serve @superbee/core@$V"; exit 1; }
           test "$SERVER" = "$V" || { echo "::error::npm does not serve @superbee/server@$V"; exit 1; }
           test "$CORE_TAG" = "$V" || { echo "::error::@superbee/core $T points at $CORE_TAG, expected $V"; exit 1; }
           test "$SERVER_TAG" = "$V" || { echo "::error::@superbee/server $T points at $SERVER_TAG, expected $V"; exit 1; }
+          test "$packed" = true || { echo "::error::npm metadata settled but the release tarballs did not download"; exit 1; }
           echo "DIST_TAG=$T" >> "$GITHUB_ENV"
-      - name: Download the exact published bytes
-        env:
-          V: ${{ inputs.version }}
+      - name: Record the exact downloaded tarball paths
         run: |
           set -euo pipefail
-          mkdir -p out
-          npm pack "@superbee/core@$V" --ignore-scripts --json --pack-destination out > core-pack.json
-          npm pack "@superbee/server@$V" --ignore-scripts --json --pack-destination out > server-pack.json
           echo "CORE_TGZ=$(node -p 'require("./core-pack.json")[0].filename')" >> "$GITHUB_ENV"
           echo "SERVER_TGZ=$(node -p 'require("./server-pack.json")[0].filename')" >> "$GITHUB_ENV"
       - name: Verify both source-bound build attestations

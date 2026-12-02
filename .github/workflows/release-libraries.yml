@@ -2,11 +2,9 @@ name: Release runtime libraries (build once, publish separately)
 
 # `libraries/v<version>` is independent of the public CLI's `v<version>` release identity. The
 # credential-free job builds and packs both libraries once. Later jobs only move those exact bytes:
-# core, then server, each published through OIDC trusted publishing with npm provenance, then the
-# finalizer is dispatched automatically. The pair also retains GitHub build attestations, which
-# remain the registry finalizer's proof, verified against the dedicated source tag.
-# TRANSITIONAL: a failed publish falls back to `npm stage publish` and human `npm stage approve`
-# until every trusted publisher allows `npm publish`.
+# core, then server, through OIDC trusted publishing. Prereleases publish directly on next and
+# dispatch the finalizer. Stable releases stage on latest for human approval. GitHub build
+# attestations bind the registry artifacts to the dedicated source tag in both cases.
 on:
   push:
     tags: ["libraries/v*"]
@@ -28,7 +26,6 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       dist_tag: ${{ steps.meta.outputs.dist_tag }}
-      bootstrap: ${{ steps.meta.outputs.bootstrap }}
       core_tgz: ${{ steps.pack.outputs.core_tgz }}
       server_tgz: ${{ steps.pack.outputs.server_tgz }}
       core_sha256: ${{ steps.pack.outputs.core_sha256 }}
@@ -92,11 +89,9 @@ jobs:
               }
             }
           ' -- "$V" "${PRIOR_TAGS[@]}"
-          if [ "$V" = "0.1.0" ]; then BOOTSTRAP=true; else BOOTSTRAP=false; fi
           {
             echo "version=$V"
             echo "dist_tag=$T"
-            echo "bootstrap=$BOOTSTRAP"
           } >> "$GITHUB_OUTPUT"
       - name: Require the CI verdict already recorded on this exact commit
         env:
@@ -181,34 +176,9 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: out/${{ needs.build.outputs.server_tgz }}
-      - name: Print the one-time bootstrap gate
-        if: needs.build.outputs.bootstrap == 'true'
-        env:
-          V: ${{ needs.build.outputs.version }}
-          CORE_TGZ: ${{ needs.build.outputs.core_tgz }}
-          SERVER_TGZ: ${{ needs.build.outputs.server_tgz }}
-          CORE_SHA: ${{ needs.build.outputs.core_sha256 }}
-          SERVER_SHA: ${{ needs.build.outputs.server_sha256 }}
-          DIST_TAG: ${{ needs.build.outputs.dist_tag }}
-        run: |
-          {
-            echo "## Human bootstrap required for the first public library release"
-            echo ""
-            echo "npm trusted publishing cannot create a new package. Download this run's retained artifact, verify the two digests, then a human maintainer may publish core followed by server with interactive 2FA:"
-            echo ""
-            echo "- $CORE_TGZ: \`$CORE_SHA\`"
-            echo "- $SERVER_TGZ: \`$SERVER_SHA\`"
-            echo ""
-            echo '```sh'
-            echo "npm publish \"./$CORE_TGZ\" --access public --tag \"$DIST_TAG\" --ignore-scripts"
-            echo "npm publish \"./$SERVER_TGZ\" --access public --tag \"$DIST_TAG\" --ignore-scripts"
-            echo "gh workflow run release-libraries-finalize.yml -f version=$V"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
 
   publish_core:
     name: publish core on npm (OIDC)
-    if: needs.build.outputs.bootstrap != 'true'
     needs: [build, attest]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -255,14 +225,10 @@ jobs:
             test "$SERVED" = "$LOCAL" || { echo "::error::npm already serves $PKG@$V as $SERVED, not this run's tarball ($LOCAL)"; exit 1; }
             echo "$PKG@$V is already published with these exact bytes; nothing to publish"
             echo "mode=published" >> "$GITHUB_OUTPUT"
-          elif npm publish "./out/$TGZ" --tag "$DIST_TAG" --access public --provenance --ignore-scripts --loglevel verbose 2>&1 | tee publish.log; then
+          elif [ "$DIST_TAG" = next ]; then
+            npm publish "./out/$TGZ" --tag "$DIST_TAG" --access public --provenance --ignore-scripts --loglevel verbose
             echo "mode=published" >> "$GITHUB_OUTPUT"
-          else
-            # TRANSITIONAL: remove once every trusted publisher allows npm publish. Until then OIDC
-            # `npm publish` fails auth while `npm stage publish` is still allowed.
-            CODE="$(grep -oE '\bE[0-9]{3}\b|ENEEDAUTH|EOTP' publish.log 2>/dev/null | head -n 1 || true)"
-            echo "::warning::$PKG not published directly (${CODE:-no npm error code}); falling back to npm stage publish for human approval"
-            echo "- $PKG: not published directly (${CODE:-no npm error code}); staged for human approval instead" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$DIST_TAG" = latest ]; then
             npm stage publish "./out/$TGZ" --tag "$DIST_TAG" --access public --provenance=false --json --loglevel verbose > stage.json
             STAGE_ID="$(node -e '
               const value = JSON.parse(require("fs").readFileSync("stage.json", "utf8"));
@@ -270,11 +236,13 @@ jobs:
               const id = find(value); if (!id) process.exit(1); process.stdout.write(id);
             ')"
             { echo "mode=staged"; echo "stage_id=$STAGE_ID"; } >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::unexpected runtime-library dist-tag $DIST_TAG"
+            exit 1
           fi
 
   publish_server:
     name: publish server on npm (OIDC)
-    if: ${{ always() && needs.build.outputs.bootstrap != 'true' && needs.attest.result == 'success' && needs.publish_core.result == 'success' }}
     needs: [build, attest, publish_core]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -308,7 +276,6 @@ jobs:
           V: ${{ needs.build.outputs.version }}
           TGZ: ${{ needs.build.outputs.server_tgz }}
           DIST_TAG: ${{ needs.build.outputs.dist_tag }}
-          CORE_MODE: ${{ needs.publish_core.outputs.mode }}
         run: |
           set -euo pipefail
           # The leading ./ is load-bearing: npm parses a bare dir/file.tgz as github:owner/repo
@@ -318,20 +285,14 @@ jobs:
           # Re-run safety: a version npm already serves must be exactly these bytes; never publish twice.
           # Read anonymously: the registry-url user config carries setup-node's placeholder token.
           SERVED="$(NPM_CONFIG_USERCONFIG=/dev/null npm view "$PKG@$V" dist.integrity 2>/dev/null || true)"
-          # server pins core exactly: while core is only staged, server is staged too (never public first).
           if [ -n "$SERVED" ]; then
             test "$SERVED" = "$LOCAL" || { echo "::error::npm already serves $PKG@$V as $SERVED, not this run's tarball ($LOCAL)"; exit 1; }
             echo "$PKG@$V is already published with these exact bytes; nothing to publish"
             echo "mode=published" >> "$GITHUB_OUTPUT"
-          elif [ "$CORE_MODE" = published ] && npm publish "./out/$TGZ" --tag "$DIST_TAG" --access public --provenance --ignore-scripts --loglevel verbose 2>&1 | tee publish.log; then
+          elif [ "$DIST_TAG" = next ]; then
+            npm publish "./out/$TGZ" --tag "$DIST_TAG" --access public --provenance --ignore-scripts --loglevel verbose
             echo "mode=published" >> "$GITHUB_OUTPUT"
-          else
-            # TRANSITIONAL: remove once every trusted publisher allows npm publish. Until then OIDC
-            # `npm publish` fails auth while `npm stage publish` is still allowed.
-            CODE="$(grep -oE '\bE[0-9]{3}\b|ENEEDAUTH|EOTP' publish.log 2>/dev/null | head -n 1 || true)"
-            [ "$CORE_MODE" = published ] || CODE="core is only staged"
-            echo "::warning::$PKG not published directly (${CODE:-no npm error code}); falling back to npm stage publish for human approval"
-            echo "- $PKG: not published directly (${CODE:-no npm error code}); staged for human approval instead" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$DIST_TAG" = latest ]; then
             npm stage publish "./out/$TGZ" --tag "$DIST_TAG" --access public --provenance=false --json --loglevel verbose > stage.json
             STAGE_ID="$(node -e '
               const value = JSON.parse(require("fs").readFileSync("stage.json", "utf8"));
@@ -339,8 +300,10 @@ jobs:
               const id = find(value); if (!id) process.exit(1); process.stdout.write(id);
             ')"
             { echo "mode=staged"; echo "stage_id=$STAGE_ID"; } >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::unexpected runtime-library dist-tag $DIST_TAG"
+            exit 1
           fi
-      # TRANSITIONAL: remove once every trusted publisher allows npm publish.
       - name: Print the human npm gates
         if: needs.publish_core.outputs.mode == 'staged' || steps.publish.outputs.mode == 'staged'
         env:
@@ -351,7 +314,7 @@ jobs:
           SERVER_STAGE: ${{ steps.publish.outputs.stage_id }}
         run: |
           {
-            echo "## @superbee/core and @superbee/server need human npm approval (transitional fallback)"
+            echo "## @superbee/core and @superbee/server need human npm approval"
             echo ""
             echo "Inspect and approve core first, then server. Each approval requires the human's npm 2FA."
             echo ""
@@ -369,7 +332,7 @@ jobs:
     # (only one pending run per group); then re-dispatch it by hand with the printed version.
     name: dispatch the runtime libraries finalizer
     needs: [build, publish_core, publish_server]
-    if: needs.publish_core.outputs.mode == 'published' && needs.publish_server.outputs.mode == 'published'
+    if: needs.build.outputs.dist_tag == 'next' && needs.publish_core.outputs.mode == 'published' && needs.publish_server.outputs.mode == 'published'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

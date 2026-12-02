@@ -53,6 +53,11 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24.22.1
+      - name: Check CLI library Core and Server parity on a version bump
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        run: node scripts/cli-library-source-parity.mjs "$INTEGRATION_BASE_SHA"
+        env:
+          INTEGRATION_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
       - name: Verify native exact-source queue proof
         id: decision
         run: node scripts/ci-queue-proof.mjs decision >> "$GITHUB_OUTPUT"

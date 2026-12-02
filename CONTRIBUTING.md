@@ -465,8 +465,8 @@ from npm for any version after the first fails the run instead of skipping the p
 settings in step 1 are in place, only admins create `operations/v*` tags, nobody moves or deletes
 them, and only those tags reach the `release` environment.
 
-All three release workflows (`release.yml`, `release-cli-library.yml`, `release-libraries.yml`)
-publish without a human npm step. The gate is the reviewed merge to `main`, two separate tag
+The three release workflows (`release.yml`, `release-cli-library.yml`, `release-libraries.yml`)
+use npm trusted publishing. The gate is the reviewed merge to `main`, two separate tag
 rulesets on `v*`, `libraries/v*` and `cli/v*`, and the `release` environment's tag-pattern policy.
 A creation-only ruleset with a repository-admin bypass means only admins create release tags. The
 existing "release tags are immutable" ruleset blocks update and deletion for everyone with no
@@ -474,11 +474,13 @@ bypass; never add a bypass to it, since the finalizers rely on immutable tags. P
 publishes to npm. Agents push a release tag only when explicitly asked by a human with
 release authority. Each package's npm trusted publisher must name `Holaxis-ai/superbee`, its
 release workflow file and environment `release`, with `npm publish` allowed; npm entries cannot be
-edited, so a maintainer deletes and recreates an entry to allow it. Transitionally, a failed
-`npm publish` falls back to `npm stage publish` and the run summary prints the human
-`npm stage approve` and finalizer dispatch commands; only a direct publish dispatches the finalizer
-automatically. The fallback is removed once every trusted publisher allows `npm publish`. An
-auto-dispatched finalizer waits in its family's shared concurrency group; if another tag of the
+edited, so a maintainer deletes and recreates an entry to allow it. Core and Server prereleases
+publish directly to `next` and fail on publish errors. Stable Core and Server versions stage for Mike
+to approve Core first, then Server, before manually dispatching the finalizer. The executable and
+CLI library workflows can still fall back to staging on publish errors. Each staged run summary
+prints the approval and finalizer commands. The finalizers allow about ten minutes of backoff for
+npm to serve the requested version, channel, and tarball bytes. An auto-dispatched finalizer waits in its family's
+shared concurrency group; if another tag of the
 same family is pushed meanwhile, GitHub may cancel that pending run, so re-dispatch it by hand.
 
 ## OKF compatibility

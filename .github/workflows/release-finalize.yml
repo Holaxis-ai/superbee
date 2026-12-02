@@ -23,7 +23,7 @@ jobs:
   finalize:
     name: verify registry and create the GitHub release
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
@@ -35,6 +35,10 @@ jobs:
         id: registry
         env:
           V: ${{ inputs.version }}
+          NPM_CONFIG_REGISTRY: "https://registry.npmjs.org/"
+          NPM_CONFIG_PREFER_ONLINE: "true"
+          NPM_CONFIG_FETCH_RETRIES: "0"
+          NPM_CONFIG_FETCH_TIMEOUT: "5000"
         run: |
           set -euo pipefail
           case "$V" in v*) echo "::error::pass the bare version, not the tag"; exit 1 ;; esac
@@ -44,6 +48,7 @@ jobs:
           # distinct URL and revalidation hints reduce cached replay; provider convergence still
           # has a bounded wait and must fail closed before any GitHub release mutation.
           T="$T" node --input-type=module <<'NODE'
+          import { execFileSync } from "node:child_process";
           import { writeFile } from "node:fs/promises";
           import { setTimeout as sleep } from "node:timers/promises";
           const { V: version, T: tag } = process.env;
@@ -52,7 +57,9 @@ jobs:
           // Keep full metadata for the README/platform proof, with a decoded-byte budget.
           const maxBytes = 8 * 1024 * 1024;
           let accepted = false;
-          for (let attempt = 1; attempt <= 12; attempt++) {
+          const maxAttempts = 14;
+          let delay = 5_000;
+          for (let attempt = 1; attempt <= maxAttempts; attempt++) {
             const url = new URL("https://registry.npmjs.org/superbee");
             url.searchParams.set("observation", `${Date.now()}-${attempt}`);
             try {
@@ -78,6 +85,10 @@ jobs:
               const tags = document["dist-tags"];
               console.log(`registry observation ${attempt}: version=${display(registry?.version ?? "missing")} ${display(tag)}=${display(tags?.[tag] ?? "missing")}`);
               if (registry?.name === "superbee" && registry?.version === version && tags?.[tag] === version) {
+                // Metadata can be visible before the archive is available at the CDN.
+                execFileSync("npm", ["pack", `superbee@${version}`, "--ignore-scripts", "--pack-destination", "out"], {
+                  stdio: "ignore", timeout: 10_000,
+                });
                 await writeFile("out/registry-package.json", JSON.stringify(registry));
                 await writeFile("out/registry-tags.json", JSON.stringify(tags));
                 accepted = true;
@@ -86,22 +97,23 @@ jobs:
             } catch (error) {
               console.log(`registry observation ${attempt} unavailable: ${display(error.message)}`);
             }
-            if (attempt < 12) await sleep(10_000);
+            if (attempt < maxAttempts) {
+              await sleep(delay);
+              delay = Math.min(delay * 2, 60_000);
+            }
           }
           if (!accepted) {
-            console.error(`::error::npm did not serve superbee@${display(version)} on ${display(tag)} within 12 fresh observations; confirm publication or stage approval, then rerun this finalizer. No release was created.`);
+            console.error(`::error::npm did not serve the tarball for superbee@${display(version)} on ${display(tag)} within ${maxAttempts} fresh observations; confirm publication or stage approval, then rerun this finalizer. No release was created.`);
             process.exitCode = 1;
           }
           NODE
           echo "dist_tag=$T" >> "$GITHUB_OUTPUT"
-      - name: Download the exact published bytes from npm and verify the build attestation
+      - name: Verify the build attestation of the downloaded tarball
         env:
           V: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir -p out
-          npm pack "superbee@$V" --ignore-scripts --pack-destination out >/dev/null
           test -f "out/superbee-$V.tgz"
           # The attestation was made by release.yml's publish job on the tarball it handed to npm; a
           # match proves npm published exactly those bytes.

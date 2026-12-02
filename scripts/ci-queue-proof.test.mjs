@@ -135,6 +135,16 @@ test('aggregate fails every missing/extra/skipped/malformed current proof shape'
   await assert.rejects(evaluateQueueResults(current(true, proof), context, async () => { throw new Error('API outage at aggregate'); }));
 });
 
+test('PR and merge group CI fail when source qualification rejects otherwise successful lanes', async () => {
+  for (const event of ['pull_request', 'merge_group']) {
+    const results = current();
+    const integration = { ...context, event };
+    await evaluateQueueResults(results, integration);
+    results['source-decision'].result = 'failure';
+    await assert.rejects(evaluateQueueResults(results, integration), /source qualification failed/);
+  }
+});
+
 test('HTTP client refuses API failures, redirects, invalid JSON and response overflow', async () => {
   const route = `/repos/${p.repository}/actions/runs/10`;
   for (const response of [new Response('{}', { status: 403 }), new Response('{}', { status: 429 }), new Response('invalid'), new Response('x'.repeat(2 * 1024 * 1024 + 1))]) {
