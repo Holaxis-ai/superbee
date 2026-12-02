@@ -236,6 +236,12 @@ locally removed required field, section, terminal value or inbound expectation b
 blocks it (`RECIPE_EVOLUTION_REMOVAL_UNSUPPORTED`) until the recipe adopts it or it is removed by
 hand.
 
+`recipe add` refuses before any write when the bundle holds a different document at one of the
+recipe's targets that this recipe did not write at an older version (a hand edit, another recipe's
+document, or one no recipe wrote): `ALREADY_EXISTS` (exit 5), `details.blockers`
+(`["target_conflict"]`) and `details.conflicts` (the document ids), and a `help` saying to change
+or remove them. A convention this recipe wrote at an older version is kept for `recipe evolve`.
+
 `recipe add` gains a top-level `stamp` after `changed`: the worst of its conventions' stamps, and
 `commands.plan_evolution` whenever it is not `current`. With a bundle, `recipes` adds
 `installed_count`, `installed` (one row per stamped recipe: `state` of `installed`, `partial`,

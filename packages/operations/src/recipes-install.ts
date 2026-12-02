@@ -260,9 +260,12 @@ async function planInstall(
       const stored = await store.read(doc.id);
       const state = inspectRecipeInstallTarget(stored.doc, doc, prepared);
       // The same document as the recipe's is installed, whatever stamp it carries: Core's installer
-      // keeps it and reports a missing or another recipe's stamp. A different one is a conflict.
-      let installed = state.sameContent;
-      if (installed && entry) {
+      // keeps it and reports a missing or another recipe's stamp. So is a Convention or Connector
+      // this recipe wrote at an older version and nobody changed since: Core keeps it, and the
+      // evolve plan upgrades it. Anything else that differs is a conflict.
+      const ownOlder = (type === "Convention" || type === "Connector") && state.stamp === "stale" && state.stampIntegrity === "current";
+      let installed = state.sameContent || ownOlder;
+      if (state.sameContent && entry) {
         const blob = await store.readBlob(entry.path);
         installed = blob !== null && sameBytes(blob.bytes, encoder.encode(entry.html));
       }
@@ -271,7 +274,13 @@ async function planInstall(
     } else if (collides(`${doc.id}.md`) || files.has(`${doc.id}.md`)) action = "conflict";
     else if (deleted.has(doc.id)) action = "tombstoned";
     else if (entry && legacyPair(doc.id, entry.path)) action = "already_installed";
-    else if (entry && (files.has(entry.path) || collides(entry.path))) action = "conflict";
+    else if (entry && collides(entry.path)) action = "conflict";
+    // A View's entry already there with the recipe's bytes (an install that stopped part way) is
+    // written again as it is: the View is created.
+    else if (entry && files.has(entry.path)) {
+      const blob = await store.readBlob(entry.path);
+      if (blob === null || !sameBytes(blob.bytes, encoder.encode(entry.html))) action = "conflict";
+    }
     if (action === "create") creates.push(candidate);
     targets.push({ id: doc.id, type, title: String(doc.frontmatter.title ?? doc.id), action });
   }

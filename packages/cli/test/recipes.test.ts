@@ -150,7 +150,7 @@ async function rejectsAsConflict(argv: string[], conflicts: string[]): Promise<v
     assert.ok(error instanceof CliError, String(error));
     assert.equal(error.code, "ALREADY_EXISTS");
     assert.deepEqual(error.details, { blockers: ["target_conflict"], conflicts });
-    assert.match(String(error.help), /recipe evolve/);
+    assert.match(String(error.help), /change or remove those documents/);
     return true;
   });
 }
@@ -1160,7 +1160,7 @@ test("recipe add <path>: idempotent — second add of the SAME external recipe i
   }
 });
 
-test("recipe add <path>: a version bump with changed convention content stops and names the evolve plan", async () => {
+test("recipe add <path>: a version bump with changed convention content reports actionable source drift", async () => {
   const root = await tempDir();
   const bundleDir = path.join(root, "bundle");
   const recipeDir = path.join(root, "recipe");
@@ -1184,18 +1184,72 @@ test("recipe add <path>: a version bump with changed convention content stops an
     await writeFile(path.join(recipeDir, "recipe.md"), manifest("2.0.0"), "utf8");
     await writeFile(conventionPath, convention(true), "utf8");
 
-    await assert.rejects(recipe(["add", recipeDir, "--dir", bundleDir], { stdout: () => {} }), (error: unknown) => {
-      assert.ok(error instanceof CliError, String(error));
-      assert.equal(error.code, "ALREADY_EXISTS");
-      assert.deepEqual(error.details, { blockers: ["target_conflict"], conflicts: ["conventions/widget"] });
-      assert.equal(error.help, `plan the change with: ${cliInvocation()} recipe evolve ${shellArg(recipeDir)} --dir ${shellArg(bundleDir)}`);
-      return true;
+    const second = await runJson(recipe, ["add", recipeDir, "--dir", bundleDir]);
+    assert.equal(second.recipe, "source differs");
+    assert.equal(second.version, "2.0.0");
+    assert.equal(second.changed, false);
+    assert.deepEqual(second.counts, {
+      created: 0,
+      existing: 0,
+      legacy_present: 0,
+      migration_required: 0,
+      source_differs: 1,
+    });
+    assert.deepEqual(second.docs, [{
+      id: "conventions/widget",
+      changed: false,
+      source_differs: true,
+    }]);
+    const warnings = second.warnings as Array<Record<string, unknown>>;
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0]!.code, "RECIPE_SOURCE_DIFFERS");
+    assert.match(String(warnings[0]!.message), /conventions\/widget\.md/);
+    assert.match(String(warnings[0]!.message), /recipe evolve/);
+    assert.deepEqual(second.commands, {
+      plan_evolution: `${cliInvocation()} recipe evolve ${shellArg(recipeDir)} --dir ${shellArg(bundleDir)}`,
     });
 
     assert.equal(await readFile(installedPath, "utf8"), installedBefore);
     const widget = (await loadKinds({ root: bundleDir })).kinds.get("Widget");
     assert.ok(widget);
     assert.deepEqual(widget.fields.optional, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("recipe add <path>: a version that changes an installed convention and adds another installs the new one, then evolve is ready", async () => {
+  const root = await tempDir();
+  const bundleDir = path.join(root, "bundle");
+  const recipeDir = path.join(root, "recipe");
+  const manifest = (version: string) =>
+    `---\ntype: Recipe\nid: widget-workflow\ntitle: Widget workflow\nversion: "${version}"\nsummary: Widget definitions.\n---\n`;
+  const convention = (kind: string, optional: string) =>
+    `---\ntype: Convention\ntitle: ${kind}\ngoverns: ${kind}\npath: ${kind.toLowerCase()}s/\nfields:\n  required: [title]\n  optional: [${optional}]\n---\n# ${kind}\n`;
+  try {
+    await initBundle(bundleDir);
+    await mkdir(path.join(recipeDir, "conventions"), { recursive: true });
+    await writeFile(path.join(recipeDir, "recipe.md"), manifest("1"), "utf8");
+    await writeFile(path.join(recipeDir, "conventions", "widget.md"), convention("Widget", ""), "utf8");
+    await runJson(recipe, ["add", recipeDir, "--dir", bundleDir]);
+
+    await writeFile(path.join(recipeDir, "recipe.md"), manifest("2"), "utf8");
+    await writeFile(path.join(recipeDir, "conventions", "widget.md"), convention("Widget", "colour"), "utf8");
+    await writeFile(path.join(recipeDir, "conventions", "gadget.md"), convention("Gadget", ""), "utf8");
+    const added = await runJson(recipe, ["add", recipeDir, "--dir", bundleDir]);
+    assert.equal(added.changed, true);
+    const byId = new Map((added.docs as Array<Record<string, unknown>>).map((doc) => [doc.id, doc]));
+    assert.equal(byId.get("conventions/gadget")!.changed, true);
+    assert.deepEqual(byId.get("conventions/widget"), { id: "conventions/widget", changed: false, source_differs: true });
+    assert.deepEqual(added.commands, {
+      plan_evolution: `${cliInvocation()} recipe evolve ${shellArg(recipeDir)} --dir ${shellArg(bundleDir)}`,
+    });
+
+    const plan = await runJson(recipe, ["evolve", recipeDir, "--dir", bundleDir]);
+    assert.equal(plan.ready, true, JSON.stringify(plan.blockers ?? plan));
+    const applied = await runJson(recipe, ["evolve", recipeDir, "--dir", bundleDir, "--apply", String(plan.plan_token)]);
+    assert.equal(applied.changed, true);
+    assert.deepEqual((await loadKinds({ root: bundleDir })).kinds.get("Widget")!.fields.optional, ["colour"]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -2800,7 +2854,7 @@ test("REJECTION PIN: the legacy v1 recipe folder no longer installs — its Page
   }
 });
 
-test("legacy-alias awareness: recipe add onto a legacy v1 install stops at its older convention and writes nothing; recipe evolve is the way on", async () => {
+test("legacy-alias awareness: recipe add onto a legacy v1 install stops at its unstamped, different convention and writes nothing", async () => {
   const dir = await tempDir();
   try {
     await initBundle(dir);

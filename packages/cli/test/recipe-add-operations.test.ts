@@ -61,7 +61,7 @@ test("a target another writer creates between the preview and the apply plans ag
   await assert.rejects(installRecipeThroughOperations({ root: "/bundle", backend: racing }, widgets(), undefined), (error: unknown) => {
     assert.ok(error instanceof CliError);
     assert.equal(error.code, "ALREADY_EXISTS");
-    assert.match(error.message, /target_conflict.*conventions\/widget.*recipe evolve/);
+    assert.match(error.message, /different conventions\/widget .*nothing was written/);
     return true;
   });
   assert.ok(raced);

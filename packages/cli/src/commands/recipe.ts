@@ -65,10 +65,12 @@ rejected before any write. A Connector says what an integration is; adding one r
 Connector's sources must map onto a Kind the bundle declares (or the recipe brings), checked
 before anything is written.
 
-Idempotent: a doc that already matches the recipe's is left as it is (changed:false for that doc).
-If the bundle holds a different copy of a doc the recipe installs (an older version, or a
-bundle author's own hand-edit), nothing is written: the command stops with USAGE, details naming
-the conflicts, and help naming the 'recipe evolve' plan that changes them. See 'superbee recipes' to
+Idempotent: a doc that matches the recipe's, or that this recipe wrote at an older version and
+nobody changed since, is left untouched (changed:false for that doc). For an older version the
+receipt names the drift and the explicit 'recipe evolve' plan. If the bundle holds any other
+different doc at a target (a hand edit, another recipe's doc, or a doc no recipe wrote), nothing is
+written: the command exits 5 with ALREADY_EXISTS and details.conflicts naming those docs; change
+or remove them, then add again. See 'superbee recipes' to
 list built-ins and which are already applied, and 'superbee kinds' for the resulting live
 per-bundle registry.
 
@@ -383,7 +385,8 @@ async function recipeAdd(argv: string[], stdout: (s: string) => void, indexDeps:
             failed_recipe: entry.recipe.id,
             installed_before_failure: indexed.recipes.slice(0, position).map((done) => done.recipe.id),
           },
-          help: `${cliInvocation()} recipe add ${commandQuoted(ref)} --index ${commandQuoted(values.index!)} --cookbook${target}`,
+          // A conflict fails the same way on a rerun: keep its own help.
+          help: error.details?.conflicts !== undefined ? error.help : `${cliInvocation()} recipe add ${commandQuoted(ref)} --index ${commandQuoted(values.index!)} --cookbook${target}`,
         });
       }
       changed ||= receipt.changed === true;
@@ -495,8 +498,7 @@ async function verifiedFromIndex(raw: string, ref: string, cookbook: boolean, ta
 
 /**
  * Installs one parsed recipe and builds its receipt. `evolve` is the runnable plan command when the
- * recipe is addressable by `recipe evolve`; a refusal at a different copy of a recipe document names
- * it, or explains the upgrade route without one.
+ * recipe is addressable by `recipe evolve`; without one the receipt explains the upgrade route.
  */
 async function installReceipt(
   bundle: Awaited<ReturnType<typeof openBundle>>,
@@ -506,15 +508,7 @@ async function installReceipt(
 ): Promise<Record<string, unknown>> {
   // The install operations run Core's installer and hand back its whole result; a failure arrives
   // as the CliError Core's typed error has always mapped to.
-  let result: RecipeInstallResult;
-  try {
-    result = await installRecipeThroughOperations(bundle, recipe, actor);
-  } catch (error) {
-    // The bundle holds a different copy of a recipe document: the evolve plan is how it changes.
-    if (error instanceof CliError && error.details?.conflicts !== undefined)
-      throw new CliError(error.code, error.message, { details: error.details, help: evolve ? `plan the change with: ${evolve}` : INDEX_EVOLUTION_HELP });
-    throw error;
-  }
+  const result: RecipeInstallResult = await installRecipeThroughOperations(bundle, recipe, actor);
 
   // Duplicate-`governs` against the TARGET bundle (approved §B decision 8(ii)) is surfaced via the
   // EXISTING `loadKinds` machinery, post-apply — no new conflict machinery. A doc that lost its
@@ -523,10 +517,14 @@ async function installReceipt(
   const dupWarnings = registry.warnings.filter((w) => w.code === "KIND_DUPLICATE_GOVERNS");
   const warnings = [...result.warnings, ...dupWarnings];
 
+  const sourceDiffers = result.counts.source_differs ?? 0;
+  const recipeStatus = sourceDiffers > 0
+    ? (result.changed ? "partially applied" : "source differs")
+    : (result.changed ? "added" : "already applied");
   const receipt: Record<string, unknown> = {
     // Reflect the aggregate no-op: an already-applied recipe re-add reports "already applied" rather
     // than a misleading "added" over its own `changed:false` (idempotency signalling, AXI P6).
-    recipe: result.changed ? "added" : "already applied",
+    recipe: recipeStatus,
     id: result.id,
     version: result.version,
     source: result.source,
@@ -542,9 +540,9 @@ async function installReceipt(
   // by the migration script, never duplicated).
   receipt.counts = result.counts;
   if (warnings.length > 0) receipt.warnings = warnings;
-  // Install never rewrites an existing convention, so a missing or stale stamp is converged by the
-  // explicit evolve plan. A foreign stamp stays with its recipe, so no plan changes it; the receipt
-  // names those conventions instead.
+  // Install never rewrites an existing convention, so a stale or missing stamp (or a differing
+  // source) is converged by the explicit evolve plan. A foreign stamp stays with its recipe, so no
+  // plan changes it; the receipt names those conventions instead.
   if (result.foreign_ids.length > 0) {
     receipt.foreign_ids = result.foreign_ids;
     receipt.foreign_help =
@@ -553,7 +551,7 @@ async function installReceipt(
         ? "; a Connector another recipe's stamp owns is never taken over: this recipe's evolve plan blocks on it until it is removed by hand"
         : "");
   }
-  if (result.restamp_ids.length > 0) {
+  if (sourceDiffers > 0 || result.restamp_ids.length > 0) {
     if (evolve) receipt.commands = { plan_evolution: evolve };
     else receipt.evolution_help = INDEX_EVOLUTION_HELP;
   }

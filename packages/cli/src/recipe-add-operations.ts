@@ -7,9 +7,9 @@
 // operations doors (`localBundlePorts`, the tools, `op run`) never get this source: they name
 // recipes through `operationsDoorRecipeSources()`.
 //
-// The door installs as every door does: a target the bundle holds as a different document (an
-// older or edited copy of the recipe's own) stops the install, and `recipe evolve` is how that copy
-// changes. Core's result comes back through `onInstalled`. A refusal keeps Core's failure (or the
+// The door installs as every door does: a document this recipe wrote at an older version is kept
+// for `recipe evolve`, and any other different document at a target stops the install before it
+// writes. Core's result comes back through `onInstalled`. A refusal keeps Core's failure (or the
 // checkout guard's) as its cause, so its CLI code and message stay the ones `classifyBundleError`
 // gives.
 import type { Bundle } from "@superbee/core";
@@ -88,9 +88,17 @@ export async function installRecipeThroughOperations(
     }
     if (plan.status === "blocked") {
       const conflicts = plan.targets.filter(({ action }) => action === "conflict").map(({ id }) => id);
-      const evolve = conflicts.length > 0 ? `; the bundle holds a different ${conflicts.join(", ")}: run 'recipe evolve' to change it` : "";
-      throw new CliError(conflicts.length > 0 ? "ALREADY_EXISTS" : "USAGE", `recipe '${recipe.id}' cannot be installed in this bundle (${plan.blockers.join(", ")}); nothing was written${evolve}`, {
-        details: { blockers: plan.blockers, ...(conflicts.length > 0 ? { conflicts } : {}) },
+      if (conflicts.length > 0)
+        throw new CliError(
+          "ALREADY_EXISTS",
+          `recipe '${recipe.id}' cannot be installed: the bundle holds a different ${conflicts.join(", ")} (changed by hand, written by another recipe, or written by none); nothing was written`,
+          {
+            details: { blockers: plan.blockers, conflicts },
+            help: "change or remove those documents so they match the recipe or are gone, then add the recipe again",
+          },
+        );
+      throw new CliError("USAGE", `recipe '${recipe.id}' cannot be installed in this bundle (${plan.blockers.join(", ")}); nothing was written`, {
+        details: { blockers: plan.blockers },
       });
     }
     try {

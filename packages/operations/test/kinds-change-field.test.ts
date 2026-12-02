@@ -240,7 +240,7 @@ test("a stale version is version_conflict; the model's own Kinds are definition_
   const view = (await run(store, { kind: "View", field: "x", action: "add" })) as { error: any };
   assert.equal(view.error.code, "definition_incompatible");
   assert.deepEqual(view.error.definitionDetails.findings, [
-    { rule: "definition_invalid", conventionId: "conventions/view", type: "View", field: "governs" },
+    { rule: "definition_invalid", conventionId: "conventions/view", type: "View", field: "governs", detail: "This Kind is the model's own and changes only through recipe evolve." },
   ]);
 });
 

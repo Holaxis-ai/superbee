@@ -264,7 +264,7 @@ export const kindsChangeField = defineOperation<
     const target = registry.kinds.get(governs);
     if (!target) throw invalidInput("kind", "No Kind governs this type. inspect_bundle_model lists the Kinds this bundle declares.");
     if (RESERVED_GOVERNED_TYPES.has(governs))
-      throw incompatible([{ rule: "definition_invalid", conventionId: target.id, type: governs, field: "governs" }]);
+      throw incompatible([{ rule: "definition_invalid", conventionId: target.id, type: governs, field: "governs", detail: "This Kind is the model's own and changes only through recipe evolve." }]);
     if (!isAuthoringEdition(edition))
       throw incompatible([{ rule: "definition_invalid", conventionId: target.id, detail: "Kind field changes are not made on this bundle's OKF edition." }]);
     const okfVersion = edition;

@@ -507,6 +507,58 @@ test("the recipe's own document without its stamp is installed already; a change
   assert.deepEqual((await preview(store)).data!.blockers, ["target_conflict"]);
 });
 
+test("a newer version keeps what this recipe wrote at an older version, unchanged since, and creates the rest", async () => {
+  const store = await bundle();
+  await apply(store, await ready(store));
+  const files = (version: string, extra: { path: string; bytes: string }[]) =>
+    parseRecipeFiles(
+      [
+        { path: "recipe.md", bytes: manifest.replace('version: "1"', `version: "${version}"`) },
+        { path: "conventions/gadget.md", bytes: convention("Gadget") },
+        { path: "conventions/widget.md", bytes: convention("Widget", "  values:\n    size: [s, m]\n") },
+        ...extra,
+      ],
+      "builtin:widget-workflow",
+      { okfVersion: "0.2" },
+    );
+  const loaded = files("2", [{ path: "conventions/doohickey.md", bytes: convention("Doohickey") }]);
+  assert.ok(loaded.ok);
+  const v2 = loaded.recipe;
+  const plan = await preview(store, {}, v2);
+  assert.equal(plan.data!.status, "ready", JSON.stringify(plan));
+  assert.deepEqual(plan.data!.targets.map((row: { id: string; action: string }) => [row.id, row.action]), [
+    ["conventions/gadget", "already_installed"],
+    ["conventions/widget", "already_installed"],
+    ["conventions/doohickey", "create"],
+  ]);
+  const widget = (await store.read("conventions/widget")).version;
+  const answer = await apply(store, plan.data as { preparedAt: string; planToken: string }, {}, v2);
+  assert.equal(answer.ok, true, JSON.stringify(answer));
+  assert.deepEqual(answer.data!.documents.map((row: { id: string }) => row.id), ["conventions/doohickey"]);
+  assert.equal((await store.read("conventions/widget")).version, widget);
+
+  // The same older document changed by hand since is a conflict.
+  const edited = await bundle();
+  await apply(edited, await ready(edited));
+  const stored = await edited.read("conventions/widget");
+  await edited.write("conventions/widget", { ...stored.doc, body: "# Mine\n" });
+  assert.deepEqual((await preview(edited, {}, v2)).data!.blockers, ["target_conflict"]);
+});
+
+test("a View whose entry is there with the recipe's bytes but whose registry is missing is created again", async () => {
+  const store = await bundle();
+  await store.writeBlob("views/gallery/index.html", new TextEncoder().encode(GALLERY.pages[0]!.html));
+  const plan = await preview(store, {}, GALLERY);
+  assert.deepEqual(plan.data!.targets.map((row: { action: string }) => row.action), ["create", "create"]);
+  const answer = await apply(store, plan.data as { preparedAt: string; planToken: string }, {}, GALLERY);
+  assert.equal(answer.ok, true, JSON.stringify(answer));
+  assert.ok(await store.exists("views-registry/gallery"));
+  // Different bytes there are a conflict.
+  const other = await bundle();
+  await other.writeBlob("views/gallery/index.html", new TextEncoder().encode("<p>mine</p>\n"));
+  assert.deepEqual((await preview(other, {}, GALLERY)).data!.blockers, ["target_conflict"]);
+});
+
 test("a View whose legacy pair the bundle holds is installed already, as Core's installer counts it", async () => {
   const store = await bundle();
   await store.write("pages-registry/gallery", {
