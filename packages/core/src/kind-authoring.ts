@@ -557,7 +557,18 @@ export async function prepareKindDraft(bundle: Bundle, type: string, text: KindA
 }
 
 
-export interface KindAuthoringWriteOptions { actor?: string; now?: () => string }
+export interface KindAuthoringWriteOptions {
+  actor?: string;
+  /**
+   * The content producer a door records as `generated.by` (OKF v0.2+), as every other write
+   * records it; the actor stays the updater. A drafted definition is the producer's content, so
+   * its create records the producer with a generation clock. A built-in recipe's definition adopted
+   * verbatim is the recipe's content and is written as recipe install writes it: no producer is
+   * added. Without a producer the actor is recorded, as a plain create records it.
+   */
+  producer?: string;
+  now?: () => string;
+}
 export interface PreparedKindDraftMutation {
   options: MutateDocumentOptions;
   /** Updated from the deciding, version-checked read. */
@@ -573,10 +584,11 @@ export function prepareKindDraftMutation(bundle: Bundle, plan: KindDraftPlan, ex
   const prepared: PreparedKindDraftMutation = {
     droppedLinks: [],
     options: {
-      seedGenerationClock: false, bundle, id: plan.candidateDoc.id,
+      seedGenerationClock: !plan.catalog, bundle, id: plan.candidateDoc.id,
       mode: plan.redraftOver ? "replace-document" : "create-only",
       expectedVersion: plan.redraftVersion,
       registry: plan.registry, strict: false, actor: options.actor, now: options.now,
+      ...(options.producer === undefined ? {} : { producer: options.producer }),
       // An accepted redraft replaces the decline prose; report any removed links explicitly.
       bodyReplace: { replaceLinks: true },
       buildCandidate: (existing, context) => {

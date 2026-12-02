@@ -50,8 +50,38 @@ test("backend-independent built-in install, Kind draft/apply and typed strict in
     const instance = kindInstanceCandidate(kind, { title: "B", state: "active" });
     await mutateDocument({ bundle, id: "notes/b", mode: "create-only", registry, strict: true, buildCandidate: () => instance });
     assert.equal((await backend.read("notes/b")).doc.body, "# Summary\n");
-    assert.equal((await backend.read(plan.candidateDoc.id)).doc.frontmatter.generated, undefined);
+    assert.equal(((await backend.read(plan.candidateDoc.id)).doc.frontmatter.generated as { by?: string } | undefined)?.by, edition === "0.1" ? undefined : "process:author");
   }
+});
+
+test("a drafted Kind records the door's producer as generated.by; an adopted builtin definition is written as recipe install writes it", async () => {
+  const now = () => "2026-12-02T12:00:00.000Z";
+  for (const edition of ["0.2", "0.3"]) {
+    const { bundle, backend } = await fixture(undefined, edition);
+    const plan = await prepareKindDraft(bundle, "Research");
+    await applyKindDraft(bundle, "Research", plan.token, { actor: "human:pat", producer: "claude-ai/0.1.0", now });
+    const drafted = (await backend.read(plan.candidateDoc.id)).doc.frontmatter;
+    assert.deepEqual(drafted.generated, { by: "claude-ai/0.1.0", at: now() }, edition);
+    assert.equal(drafted.superbee_updated_by, "human:pat", edition);
+
+    await backend.write("tasks/a", { id: "tasks/a", frontmatter: { type: "Task", title: "A" }, body: "" });
+    const adopted = await prepareKindDraft(bundle, "Task");
+    assert.ok(adopted.catalog, edition);
+    await applyKindDraft(bundle, "Task", adopted.token, { actor: "human:pat", producer: "claude-ai/0.1.0", now });
+    const installed = new MemoryBackend();
+    const builtin = loadBuiltinRecipe("work-tracking"); assert.ok(builtin?.ok);
+    await installRecipe((await fixture(installed, edition)).bundle, builtin.recipe, { actor: "human:pat" });
+    const viaDraft = (await backend.read(adopted.candidateDoc.id)).doc.frontmatter;
+    const viaInstall = (await installed.read(adopted.candidateDoc.id)).doc.frontmatter;
+    assert.deepEqual(viaDraft.generated, viaInstall.generated, edition);
+    assert.equal(viaDraft.superbee_updated_by, "human:pat", edition);
+  }
+  const { bundle, backend } = await fixture(undefined, "0.1");
+  const plan = await prepareKindDraft(bundle, "Research");
+  await applyKindDraft(bundle, "Research", plan.token, { actor: "human:pat", producer: "claude-ai/0.1.0", now });
+  const legacy = (await backend.read(plan.candidateDoc.id)).doc.frontmatter;
+  assert.equal(legacy.generated, undefined, "v0.1 records no content producer");
+  assert.equal(legacy.actor, "human:pat");
 });
 
 test("plan token remains exact sha256 of the inspected bytes and forecast", async () => {
