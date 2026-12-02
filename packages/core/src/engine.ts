@@ -264,9 +264,8 @@ async function readRelationshipSources(backend: StorageBackend, options: QueryOp
   return resolveRelationshipSources(docs.map(doc => relationshipSource(doc, edition)), edition);
 }
 
-function relationshipTitle(doc: OkfDocument): string | null {
-  const title = doc.frontmatter.title;
-  return typeof title === "string" && title.trim() ? title.trim() : null;
+function trimmedString(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
 /** Derive unfiltered relationships from a document using its admitted root edition. */
@@ -276,7 +275,7 @@ export function relationshipSource(doc: OkfDocument, okfVersion?: string): Relat
 
 /** Derive occurrences using the same semantics identified by the persisted projection key. */
 export function deriveRelationshipSource(doc: OkfDocument, projection: RelationshipProjection | null): RelationshipSource {
-  const source = { id: doc.id, title: relationshipTitle(doc) };
+  const source = { id: doc.id, title: trimmedString(doc.frontmatter.title), type: trimmedString(doc.frontmatter.type) };
   if (!projection?.conceptsOnly) return { ...source, links: parseRelationshipBodyLinks(doc, projection) };
   const type = doc.frontmatter.type;
   if (typeof type !== "string" || type.trim() === "") return { ...source, concept: false, links: [] };

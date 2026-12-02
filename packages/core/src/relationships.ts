@@ -84,6 +84,8 @@ export function groupRelationshipOccurrences(
 export interface RelationshipSource {
   id: ConceptId;
   title: string | null;
+  /** The trimmed `type`, or null; absent only from a producer that does not classify. */
+  type?: string | null;
   links: Link[];
   /** Required when the producer classified an OKF 0.3 source. */
   concept?: boolean;

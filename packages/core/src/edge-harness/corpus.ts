@@ -40,6 +40,22 @@ const DOCUMENTS: Readonly<Record<string, string>> = {
     "[r]: /tasks/b.md",
     "",
   ].join("\n"),
+  // More than nine links, so written order is not text order of a position. Link texts that differ
+  // only by case, a trailing space, or NFC against NFD. Targets whose ids an SQL `LIKE` would
+  // confuse: `_` is a wildcard there, and its ASCII matching ignores case. Ids that differ only by
+  // case cannot both be files on a case-insensitive host, so that pair is link targets only.
+  "notes/long.md": [
+    "---",
+    "type: Note",
+    "title: Long",
+    "---",
+    "[contains](../tasks/b.md) [Contains](../tasks/b.md) [contains ](../tasks/b.md) [\u00e9](../tasks/a.md)",
+    "[e\u0301](../tasks/a.md) [k](../my_notes/a.md) [j](../myXnotes/b.md) [i](../MY_NOTES/a.md)",
+    "[h](../tasks/a.md) [g](../tasks/b.md) [f](../tasks/a.md) [contains](../tasks/b.md) [b](../tasks/a.md)",
+    "",
+  ].join("\n"),
+  "my_notes/a.md": "---\ntype: Note\ntitle: Under score\n---\n[n](../notes/long.md)\n",
+  "myXnotes/b.md": "---\ntype: Note\ntitle: Not under score\n---\n[n](../notes/long.md)\n",
 };
 
 /** The folder's files under `edition`, root `index.md` included. */

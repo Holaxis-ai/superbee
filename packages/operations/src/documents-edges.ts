@@ -30,7 +30,7 @@ function readerSource(read: EdgeReader): EdgeSource {
       const result = await read(selection, limit);
       if (result.status !== "ready")
         return result.status === "too_large" ? { status: "ready", edges: [], more: true } : { status: result.status };
-      // An index row is answered as it is, href or not: a row the schema does not admit fails the seal.
+      // The index's rows as they are; the operation passes them through unchanged.
       return { status: "ready", edges: result.edges as readonly Link[], more: false };
     },
     async heads() {
@@ -51,12 +51,10 @@ export const documentsEdges = defineOperation(documentsEdgesContract, async (por
       "result_too_large",
       `More than ${EDGES_MAX_ROWS} links match, or their text is too large. Narrow the selectors.`,
     );
-  // Core's rows carry the written href, which this answer leaves out.
-  return {
-    edges: result.edges.map((edge) => ("href" in edge ? { from: edge.from, to: edge.to, text: edge.text } : edge)) as Array<{
-      from: string;
-      to: string;
-      text: string;
-    }>,
-  };
+  type Row = { from: string; to: string; text: string };
+  // Core's rows carry the written href, which this answer leaves out. A door's rows are answered as
+  // they are, so a row the schema does not admit (an extra field included) fails the seal.
+  const edges =
+    "edges" in ports ? result.edges.map(({ from, to, text }): Row => ({ from, to, text })) : (result.edges as unknown as Row[]);
+  return { edges };
 });

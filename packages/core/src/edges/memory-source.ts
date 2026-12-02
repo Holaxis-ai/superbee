@@ -25,10 +25,10 @@ export function memoryEdgeSource(sources: readonly RelationshipSource[]): EdgeSo
   const rows: Link[] = [];
   const bySource = new Map<string, readonly [number, number]>();
   const heads = new Map<string, EdgeHeadV1>();
-  for (const { id, title, links } of ordered) {
+  for (const { id, title, type, links } of ordered) {
     bySource.set(id, [rows.length, rows.length + links.length]);
     rows.push(...links);
-    heads.set(id, Object.freeze({ id, title }));
+    heads.set(id, Object.freeze({ id, title, type: type ?? null }));
   }
   let byTarget: Map<string, number[]> | undefined;
   const targets = () => {

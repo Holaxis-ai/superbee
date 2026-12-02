@@ -1,8 +1,12 @@
 /**
- * The seam a store implements so link reads can be answered from it. A source seeks authored link
- * occurrences by their source, their target and their text, and names the documents that are graph
- * nodes; the reads built on it (Core's `findEdges` and `relationshipPage`, the graph) are written
- * once, so two sources that answer the same rows for the same folder give byte-identical results.
+ * The seam a store implements so link reads can be answered from it. One source is one bundle at
+ * one snapshot for its whole life: reads written on it (a relationship page makes several calls)
+ * rely on every call answering from the same state.
+ *
+ * A source seeks authored link occurrences by their source, their target and their text, and names
+ * the documents that are graph nodes. The reads built on it (Core's `findEdges` and
+ * `relationshipPage`, the graph) are written once, so two sources that answer the same rows for
+ * the same folder give byte-identical results.
  * `@superbee/core/edge-harness` holds the rows every source must answer.
  */
 import type { Link } from "../types.js";
@@ -24,7 +28,7 @@ export interface EdgeSelectionV1 {
 /**
  * A source's answer. `ready`: the matching occurrences, grouped by `from` in code point order (UTF-8
  * byte order, an index's sort order) and in written order within one document; `more` when over
- * `limit` rows match, and then `edges` holds at most `limit` of them. `pending`: the source does not
+ * `limit` rows match, and then `edges` is exactly the first `limit` of them in that order. `pending`: the source does not
  * yet cover the bundle; `uninstalled`: the bundle has no link index. Never a partial answer.
  */
 export type EdgeReadV1 =
@@ -36,6 +40,8 @@ export interface EdgeHeadV1 {
   readonly id: string;
   /** The trimmed `title`, or null when the document has none. */
   readonly title: string | null;
+  /** The trimmed `type`, or null when the document has none. */
+  readonly type: string | null;
 }
 
 export type EdgeHeadsReadV1 =

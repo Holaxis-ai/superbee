@@ -37,15 +37,27 @@ export interface EdgeSourceContractOptions {
 
 type Row = readonly [from: string, to: string, text: string, href: string];
 
-const A = "people/\u{1D49C}";
-const FW = "people/～";
-
 const LEGACY_ROWS: readonly Row[] = [
   ["metrics/m", "tasks/a", "z", "/tasks/a.md"],
-  [FW, "tasks/a", "t", "../tasks/a.md"],
-  [FW, "tasks/a", "t", "../tasks/a.md"],
-  [A, "tasks/a", "t", "../tasks/a.md"],
-  [A, FW, "contains", "～.md"],
+  ["myXnotes/b", "notes/long", "n", "../notes/long.md"],
+  ["my_notes/a", "notes/long", "n", "../notes/long.md"],
+  ["notes/long", "tasks/b", "contains", "../tasks/b.md"],
+  ["notes/long", "tasks/b", "Contains", "../tasks/b.md"],
+  ["notes/long", "tasks/b", "contains ", "../tasks/b.md"],
+  ["notes/long", "tasks/a", "\u{E9}", "../tasks/a.md"],
+  ["notes/long", "tasks/a", "e\u{301}", "../tasks/a.md"],
+  ["notes/long", "my_notes/a", "k", "../my_notes/a.md"],
+  ["notes/long", "myXnotes/b", "j", "../myXnotes/b.md"],
+  ["notes/long", "MY_NOTES/a", "i", "../MY_NOTES/a.md"],
+  ["notes/long", "tasks/a", "h", "../tasks/a.md"],
+  ["notes/long", "tasks/b", "g", "../tasks/b.md"],
+  ["notes/long", "tasks/a", "f", "../tasks/a.md"],
+  ["notes/long", "tasks/b", "contains", "../tasks/b.md"],
+  ["notes/long", "tasks/a", "b", "../tasks/a.md"],
+  ["people/\u{FF5E}", "tasks/a", "t", "../tasks/a.md"],
+  ["people/\u{FF5E}", "tasks/a", "t", "../tasks/a.md"],
+  ["people/\u{1D49C}", "tasks/a", "t", "../tasks/a.md"],
+  ["people/\u{1D49C}", "people/\u{FF5E}", "contains", "\u{FF5E}.md"],
   ["roadmap-items/x", "tasks/a", "contains", "/tasks/a.md"],
   ["roadmap-items/x", "tasks/b", "supersedes", "/tasks/b.md"],
   ["tasks/a", "tasks/b", "b", "b.md"],
@@ -55,9 +67,9 @@ const LEGACY_ROWS: readonly Row[] = [
   ["tasks/a", "tasks/b", "other b", "/tasks/b.md"],
   ["tasks/a", "tasks/okf:b", "bad", "okf:b.md"],
   ["tasks/a", "tasks/b", "code", "b.md"],
-  ["tasks/a", FW, "Ünïcödé", "../people/～.md"],
+  ["tasks/a", "people/\u{FF5E}", "\u{DC}n\u{EF}c\u{F6}d\u{E9}", "../people/\u{FF5E}.md"],
   ["tasks/b", "tasks/a", "also a", "a.md"],
-  ["tasks/b", A, "Ünïcödé", "../people/\u{1D49C}.md"],
+  ["tasks/b", "people/\u{1D49C}", "\u{DC}n\u{EF}c\u{F6}d\u{E9}", "../people/\u{1D49C}.md"],
 ];
 
 /** Every row each edition answers, in the order a source answers them: by source in code point
@@ -70,8 +82,22 @@ const ROWS: Readonly<Record<EdgeEdition, readonly Row[]>> = {
     ["metrics/m", "tasks/a", "z", "/tasks/a.md"],
     ["metrics/m", "tasks/a", "resource", "../tasks/a.md"],
     ["metrics/m", "tasks/b", "sources.resource", "/tasks/b.md"],
-    [FW, "tasks/a", "t", "../tasks/a.md"],
-    [FW, "tasks/a", "t", "../tasks/a.md"],
+    ["myXnotes/b", "notes/long", "n", "../notes/long.md"],
+    ["my_notes/a", "notes/long", "n", "../notes/long.md"],
+    ["notes/long", "tasks/b", "contains", "../tasks/b.md"],
+    ["notes/long", "tasks/b", "Contains", "../tasks/b.md"],
+    ["notes/long", "tasks/b", "contains ", "../tasks/b.md"],
+    ["notes/long", "tasks/a", "\u{E9}", "../tasks/a.md"],
+    ["notes/long", "tasks/a", "e\u{301}", "../tasks/a.md"],
+    ["notes/long", "my_notes/a", "k", "../my_notes/a.md"],
+    ["notes/long", "myXnotes/b", "j", "../myXnotes/b.md"],
+    ["notes/long", "tasks/a", "h", "../tasks/a.md"],
+    ["notes/long", "tasks/b", "g", "../tasks/b.md"],
+    ["notes/long", "tasks/a", "f", "../tasks/a.md"],
+    ["notes/long", "tasks/b", "contains", "../tasks/b.md"],
+    ["notes/long", "tasks/a", "b", "../tasks/a.md"],
+    ["people/\u{FF5E}", "tasks/a", "t", "../tasks/a.md"],
+    ["people/\u{FF5E}", "tasks/a", "t", "../tasks/a.md"],
     ["roadmap-items/x", "tasks/a", "contains", "/tasks/a.md"],
     ["roadmap-items/x", "tasks/b", "supersedes", "/tasks/b.md"],
     ["roadmap-items/x", "tasks/b", "resource", "/tasks/b.md"],
@@ -84,12 +110,32 @@ const ROWS: Readonly<Record<EdgeEdition, readonly Row[]>> = {
   ],
 };
 
-const LEGACY_HEADS = { "tasks/a": "A", "tasks/b": "B", [FW]: null, [A]: "Script A", "roadmap-items/x": "X", "metrics/m": "M" };
-/** The nodes and their titles; in OKF 0.3 the untyped document is none. */
-const HEADS: Readonly<Record<EdgeEdition, Readonly<Record<string, string | null>>>> = {
+type Head = readonly [title: string | null, type: string | null];
+const LEGACY_HEADS: Readonly<Record<string, Head>> = {
+  "tasks/a": ["A", "Task"],
+  "tasks/b": ["B", "Task"],
+  "people/\u{FF5E}": [null, "Person"],
+  "people/\u{1D49C}": ["Script A", null],
+  "roadmap-items/x": ["X", "Roadmap Item"],
+  "metrics/m": ["M", "Metric"],
+  "notes/long": ["Long", "Note"],
+  "my_notes/a": ["Under score", "Note"],
+  "myXnotes/b": ["Not under score", "Note"],
+};
+/** The nodes with their trimmed titles and types; in OKF 0.3 the untyped document is none. */
+const HEADS: Readonly<Record<EdgeEdition, Readonly<Record<string, Head>>>> = {
   "0.1": LEGACY_HEADS,
   "0.2": LEGACY_HEADS,
-  "0.3": { "tasks/a": "A", "tasks/b": "B", [FW]: null, "roadmap-items/x": "X", "metrics/m": "M" },
+  "0.3": {
+    "tasks/a": ["A", "Task"],
+    "tasks/b": ["B", "Task"],
+    "people/\u{FF5E}": [null, "Person"],
+    "roadmap-items/x": ["X", "Roadmap Item"],
+    "metrics/m": ["M", "Metric"],
+    "notes/long": ["Long", "Note"],
+    "my_notes/a": ["Under score", "Note"],
+    "myXnotes/b": ["Not under score", "Note"],
+  },
 };
 
 const facet = (...values: string[]) => ({
@@ -111,13 +157,25 @@ const SELECTIONS: readonly EdgeSelectionV1[] = [
   { to: facet("tasks/a"), text: "t" },
   { from: facet("metrics/m") },
   { from: facet("roadmap-items/x"), text: "resource" },
-  { to: facet(A) },
+  { to: facet("people/\u{1D49C}") },
   { to: facet("tasks/okf:b") },
   { from: facet("people/") },
   { from: facet("tasks/a"), to: facet("tasks/a") },
   { to: facet("nope/") },
   { from: facet("task") },
   { text: "" },
+  // `_` and ASCII case are literal: an SQL `LIKE` would match each of these more widely.
+  { from: facet("my_notes/") },
+  { to: facet("my_notes/") },
+  { to: facet("MY_NOTES/") },
+  { to: facet("my_notes/a") },
+  // Text is exact: no case folding, no trimming, no Unicode normalization.
+  { text: "contains" },
+  { text: "Contains" },
+  { text: "contains " },
+  { text: "\u00E9" },
+  { text: "e\u0301" },
+  { from: facet("notes/long") },
 ];
 
 function selects(selection: EdgeSelectionV1, [from, to, text]: Row): boolean {
@@ -130,39 +188,74 @@ type PageRow = readonly [direction: "incoming" | "outgoing", documentId: string,
 const LEGACY_PAGES: Readonly<Record<string, readonly PageRow[] | "not_found">> = {
   "tasks/a": [
     ["incoming", "metrics/m", "z", "M"],
-    ["incoming", FW, "t", null],
-    ["incoming", A, "t", "Script A"],
+    ["incoming", "notes/long", "f", "Long"],
+    ["incoming", "notes/long", "b", "Long"],
+    ["incoming", "notes/long", "\u{E9}", "Long"],
+    ["incoming", "notes/long", "h", "Long"],
+    ["incoming", "notes/long", "e\u{301}", "Long"],
+    ["incoming", "people/\u{FF5E}", "t", null],
+    ["incoming", "people/\u{1D49C}", "t", "Script A"],
     ["incoming", "roadmap-items/x", "contains", "X"],
     ["incoming", "tasks/b", "also a", "B"],
-    ["outgoing", FW, "Ünïcödé", null],
+    ["outgoing", "people/\u{FF5E}", "\u{DC}n\u{EF}c\u{F6}d\u{E9}", null],
     ["outgoing", "tasks/b", "b", "B"],
     ["outgoing", "tasks/b", "code", "B"],
     ["outgoing", "tasks/b", "other b", "B"],
   ],
   "tasks/b": [
+    ["incoming", "notes/long", "Contains", "Long"],
+    ["incoming", "notes/long", "contains ", "Long"],
+    ["incoming", "notes/long", "contains", "Long"],
+    ["incoming", "notes/long", "g", "Long"],
     ["incoming", "roadmap-items/x", "supersedes", "X"],
     ["incoming", "tasks/a", "b", "A"],
     ["incoming", "tasks/a", "code", "A"],
     ["incoming", "tasks/a", "other b", "A"],
-    ["outgoing", A, "Ünïcödé", "Script A"],
+    ["outgoing", "people/\u{1D49C}", "\u{DC}n\u{EF}c\u{F6}d\u{E9}", "Script A"],
     ["outgoing", "tasks/a", "also a", "A"],
   ],
-  [FW]: [
-    ["incoming", A, "contains", "Script A"],
-    ["incoming", "tasks/a", "Ünïcödé", "A"],
+  "people/\u{FF5E}": [
+    ["incoming", "people/\u{1D49C}", "contains", "Script A"],
+    ["incoming", "tasks/a", "\u{DC}n\u{EF}c\u{F6}d\u{E9}", "A"],
     ["outgoing", "tasks/a", "t", "A"],
   ],
-  [A]: [
-    ["incoming", "tasks/b", "Ünïcödé", "B"],
-    ["outgoing", FW, "contains", null],
+  "people/\u{1D49C}": [
+    ["incoming", "tasks/b", "\u{DC}n\u{EF}c\u{F6}d\u{E9}", "B"],
+    ["outgoing", "people/\u{FF5E}", "contains", null],
     ["outgoing", "tasks/a", "t", "A"],
   ],
-  ghost: "not_found",
-  "metrics/m": [["outgoing", "tasks/a", "z", "A"]],
   "roadmap-items/x": [
     ["outgoing", "tasks/a", "contains", "A"],
     ["outgoing", "tasks/b", "supersedes", "B"],
   ],
+  "metrics/m": [
+    ["outgoing", "tasks/a", "z", "A"],
+  ],
+  "notes/long": [
+    ["incoming", "myXnotes/b", "n", "Not under score"],
+    ["incoming", "my_notes/a", "n", "Under score"],
+    ["outgoing", "myXnotes/b", "j", "Not under score"],
+    ["outgoing", "my_notes/a", "k", "Under score"],
+    ["outgoing", "tasks/a", "f", "A"],
+    ["outgoing", "tasks/a", "b", "A"],
+    ["outgoing", "tasks/a", "\u{E9}", "A"],
+    ["outgoing", "tasks/a", "h", "A"],
+    ["outgoing", "tasks/a", "e\u{301}", "A"],
+    ["outgoing", "tasks/b", "Contains", "B"],
+    ["outgoing", "tasks/b", "contains ", "B"],
+    ["outgoing", "tasks/b", "contains", "B"],
+    ["outgoing", "tasks/b", "g", "B"],
+  ],
+  "my_notes/a": [
+    ["incoming", "notes/long", "k", "Long"],
+    ["outgoing", "notes/long", "n", "Long"],
+  ],
+  "myXnotes/b": [
+    ["incoming", "notes/long", "j", "Long"],
+    ["outgoing", "notes/long", "n", "Long"],
+  ],
+  "MY_NOTES/a": "not_found",
+  "ghost": "not_found",
 };
 /** Each document's whole relationship page: one row per direction, neighbor and label, sorted by
  * direction, neighbor in code points, then the label's key; no self links, no non-nodes. */
@@ -173,7 +266,12 @@ const PAGES: Readonly<Record<EdgeEdition, Readonly<Record<string, readonly PageR
     "tasks/a": [
       ["incoming", "metrics/m", "z", "M"],
       ["incoming", "metrics/m", "resource", "M"],
-      ["incoming", FW, "t", null],
+      ["incoming", "notes/long", "f", "Long"],
+      ["incoming", "notes/long", "b", "Long"],
+      ["incoming", "notes/long", "\u{E9}", "Long"],
+      ["incoming", "notes/long", "h", "Long"],
+      ["incoming", "notes/long", "e\u{301}", "Long"],
+      ["incoming", "people/\u{FF5E}", "t", null],
       ["incoming", "roadmap-items/x", "contains", "X"],
       ["incoming", "tasks/b", "also a", "B"],
       ["incoming", "tasks/b", "a", "B"],
@@ -183,6 +281,10 @@ const PAGES: Readonly<Record<EdgeEdition, Readonly<Record<string, readonly PageR
     "tasks/b": [
       ["incoming", "metrics/m", "ref", "M"],
       ["incoming", "metrics/m", "sources.resource", "M"],
+      ["incoming", "notes/long", "Contains", "Long"],
+      ["incoming", "notes/long", "contains ", "Long"],
+      ["incoming", "notes/long", "contains", "Long"],
+      ["incoming", "notes/long", "g", "Long"],
       ["incoming", "roadmap-items/x", "resource", "X"],
       ["incoming", "roadmap-items/x", "supersedes", "X"],
       ["incoming", "tasks/a", "b", "A"],
@@ -190,20 +292,46 @@ const PAGES: Readonly<Record<EdgeEdition, Readonly<Record<string, readonly PageR
       ["outgoing", "tasks/a", "also a", "A"],
       ["outgoing", "tasks/a", "a", "A"],
     ],
-    [FW]: [["outgoing", "tasks/a", "t", "A"]],
-    [A]: "not_found",
-    ghost: "not_found",
+    "people/\u{FF5E}": [
+      ["outgoing", "tasks/a", "t", "A"],
+    ],
+    "people/\u{1D49C}": "not_found",
+    "roadmap-items/x": [
+      ["outgoing", "tasks/a", "contains", "A"],
+      ["outgoing", "tasks/b", "resource", "B"],
+      ["outgoing", "tasks/b", "supersedes", "B"],
+    ],
     "metrics/m": [
       ["outgoing", "tasks/a", "z", "A"],
       ["outgoing", "tasks/a", "resource", "A"],
       ["outgoing", "tasks/b", "ref", "B"],
       ["outgoing", "tasks/b", "sources.resource", "B"],
     ],
-    "roadmap-items/x": [
-      ["outgoing", "tasks/a", "contains", "A"],
-      ["outgoing", "tasks/b", "resource", "B"],
-      ["outgoing", "tasks/b", "supersedes", "B"],
+    "notes/long": [
+      ["incoming", "myXnotes/b", "n", "Not under score"],
+      ["incoming", "my_notes/a", "n", "Under score"],
+      ["outgoing", "myXnotes/b", "j", "Not under score"],
+      ["outgoing", "my_notes/a", "k", "Under score"],
+      ["outgoing", "tasks/a", "f", "A"],
+      ["outgoing", "tasks/a", "b", "A"],
+      ["outgoing", "tasks/a", "\u{E9}", "A"],
+      ["outgoing", "tasks/a", "h", "A"],
+      ["outgoing", "tasks/a", "e\u{301}", "A"],
+      ["outgoing", "tasks/b", "Contains", "B"],
+      ["outgoing", "tasks/b", "contains ", "B"],
+      ["outgoing", "tasks/b", "contains", "B"],
+      ["outgoing", "tasks/b", "g", "B"],
     ],
+    "my_notes/a": [
+      ["incoming", "notes/long", "k", "Long"],
+      ["outgoing", "notes/long", "n", "Long"],
+    ],
+    "myXnotes/b": [
+      ["incoming", "notes/long", "j", "Long"],
+      ["outgoing", "notes/long", "n", "Long"],
+    ],
+    "MY_NOTES/a": "not_found",
+    "ghost": "not_found",
   },
 };
 
@@ -243,26 +371,34 @@ export function registerEdgeSourceContract(options: EdgeSourceContractOptions): 
           );
       }));
 
-    test(`${options.name}, OKF ${edition}: over the limit is more, never a longer answer`, () =>
+    test(`${options.name}, OKF ${edition}: over the limit is more, with exactly the first rows in order`, () =>
       withSource(async (source) => {
-        for (const limit of [0, 1, all.length - 1, all.length, all.length + 1]) {
-          const { rows, more } = await rowsOf(source, {}, limit);
-          assert.equal(more, all.length > limit, `limit ${limit}`);
-          assert.ok(rows.length <= limit, `limit ${limit}`);
-          if (!more) assert.deepEqual(rows, all, `limit ${limit}`);
+        for (const limit of [0, 1, 11, all.length - 1, all.length, all.length + 1])
+          assert.deepEqual(
+            await rowsOf(source, {}, limit),
+            { rows: all.slice(0, limit), more: all.length > limit },
+            `limit ${limit}`,
+          );
+        for (const selection of SELECTIONS) {
+          const selected = all.filter((row) => selects(selection, row));
+          for (const limit of [1, 2, 10])
+            assert.deepEqual(
+              await rowsOf(source, selection, limit),
+              { rows: selected.slice(0, limit), more: selected.length > limit },
+              `${JSON.stringify(selection)}, limit ${limit}`,
+            );
         }
-        const { rows, more } = await rowsOf(source, { to: facet("tasks/b") }, 2);
-        assert.equal(more, true);
-        assert.ok(rows.length <= 2);
       }));
 
-    test(`${options.name}, OKF ${edition}: heads name the nodes and their trimmed titles, nothing else`, () =>
+    test(`${options.name}, OKF ${edition}: heads name the nodes with their trimmed titles and types, nothing else`, () =>
       withSource(async (source) => {
-        const asked = [...Object.keys(LEGACY_HEADS), "ghost", "tasks/okf:b", "tasks/", ""];
+        const asked = [...Object.keys(LEGACY_HEADS), "MY_NOTES/a", "ghost", "tasks/okf:b", "tasks/", ""];
         const read = await source.heads(asked);
         assert.equal(read.status, "ready");
         if (read.status !== "ready") return;
-        const named = Object.fromEntries([...read.heads].map(([id, head]) => (assert.equal(head.id, id), [id, head.title])));
+        const named = Object.fromEntries(
+          [...read.heads].map(([id, head]) => (assert.equal(head.id, id), [id, [head.title, head.type]])),
+        );
         assert.deepEqual(named, HEADS[edition]);
       }));
 
