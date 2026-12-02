@@ -2,8 +2,7 @@
  * `documents.verify.v1`: append one OKF verification event to a stored document with Core's
  * `verify` mutation, at the version the caller read.
  *
- * The verifier is the door's `actor`, the identity it admitted; the instant is the door's: its
- * `verifiedAt` when its own caller stated one (the local CLI's `--at`), else the write's clock.
+ * The verifier is the door's `actor`, the identity it admitted; the instant is the door's clock.
  * Neither is input. Core appends `{ by, at }` (an event already recorded, same verifier and same
  * instant, answers `changed: false`), keeps the body and every other field, and refuses a stored
  * `verified` that is not a list of events rather than replace it. The result is validated strictly
@@ -38,15 +37,9 @@ import {
 import { documentsVerifyContract } from "./documents-verify-contract.js";
 import { defineOperation } from "./operation.js";
 
-/** A verification's ports: the document-write ports (its `actor` is the verifier), the door's
- * candidate check, and the instant its own caller stated. */
-export interface VerifyPorts extends DocumentWritePorts, CandidateCheckPorts {
-  /** The instant the verification records, as the door's own caller stated it (the local CLI's
-   * `--at`), kept as stated where the bundle's edition reads it. Never input: a door whose caller
-   * is not the bundle's owner leaves it out. Absent: the write's clock (`clock`, else the request's
-   * `now`). */
-  readonly verifiedAt?: string;
-}
+/** A verification's ports: the document-write ports (its `actor` is the verifier, its `clock` the
+ * instant recorded) and the door's candidate check. */
+export interface VerifyPorts extends DocumentWritePorts, CandidateCheckPorts {}
 
 type VerifyData = z.output<typeof documentsVerifyContract.data>;
 
@@ -76,7 +69,7 @@ export const documentsVerify = defineOperation<
     registry = await writeKinds(ports, backend);
     stillActive(context);
     const now = writeClock(ports, context);
-    const at = ports.verifiedAt ?? now();
+    const at = now();
     const result = await mutateDocument({
       bundle: { root: "/", backend },
       id,

@@ -100,7 +100,6 @@ const verify = async (bundle: Bundle, expectedVersion?: string) =>
     registry: await loadKinds(bundle),
     actor: "human:ada",
     ...(expectedVersion === undefined ? {} : { expectedVersion: expectedVersion as `sha256:${string}` }),
-    settings: {},
   });
 
 test("a hosted checkout's guard refusal reaches the command as the guard's error, nothing written", async () => {
@@ -158,5 +157,24 @@ test("without a version a concurrent change is retried and the verification save
     await assert.rejects(verify(bundleOf(root, contended(root, 1)), version), (error) => error instanceof VersionConflict);
   } finally {
     await cleanup();
+  }
+});
+
+test("--at is the door's clock: stored as an ISO UTC instant on every edition; a value Core cannot read is refused", async () => {
+  for (const edition of ["0.2", "0.3"]) {
+    const { root, cleanup } = await folder(edition);
+    try {
+      const offset = await run(["verify", "tasks/good", "--actor", "human:ada", "--at", "2026-11-20T12:00:00+02:00", "--dir", root]);
+      assert.deepEqual(offset.verified, { count: 1, latest_at: "2026-11-20T10:00:00.000Z" }, edition);
+      const date = await refusal(run(["verify", "tasks/good", "--actor", "human:ada", "--at", "2026-02-30", "--dir", root]));
+      assert.equal(date.code, "USAGE");
+      for (const bad of ["junk", "2026-11-20T10:00:00"]) {
+        const refused = await refusal(run(["verify", "tasks/good", "--actor", "human:ada", "--at", bad, "--dir", root]));
+        assert.equal(refused.code, "USAGE", `${edition} ${bad}`);
+      }
+      assert.equal(((await readDoc({ root }, "tasks/good")).frontmatter.verified as unknown[]).length, 1);
+    } finally {
+      await cleanup();
+    }
   }
 });

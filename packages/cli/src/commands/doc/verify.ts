@@ -9,7 +9,7 @@ import { renderUsage } from "../../output.js";
 // wrote the revision, exactly as `doc update` does.
 //
 // The write runs `documents.verify.v1` (`runVerify`): the resolved actor is this door's identity
-// and `--at` its stated instant, never operation input. Like every write, the result must satisfy
+// and `--at` its clock, never operation input. Like every write, the result must satisfy
 // its Kind, or nothing is written.
 import { parseArgs } from "node:util";
 import {
@@ -33,7 +33,6 @@ import { CliError } from "../../errors.js";
 import { render, resolveMode } from "../../output.js";
 import { cliInvocation } from "../../invocation.js";
 import { firePostPersist, mutationCliError, runVerify, type MutateResult } from "../../mutate.js";
-import { OperationRefusal } from "@superbee/operations";
 import { boardPostPersistHook } from "../../board-attribution.js";
 import { resolveActor } from "../../actor.js";
 import { actorRefusal } from "../../actor-guidance.js";
@@ -123,22 +122,23 @@ export async function docVerify(argv: string[], deps: Partial<DocCliDeps>): Prom
     });
   }
 
-  let at = values.at?.trim() ?? new Date().toISOString();
-  if (okfVersion === "0.2" && values.at !== undefined) {
-    // An instant, not a wall-clock reading: without a zone designator the same command would record
-    // a different instant on every host (and defeat the identical-event no-op), so `Z` or an
-    // explicit offset is required and the value is normalized to UTC.
-    // Core's strict parser, not Date.parse: an impossible calendar date (2026-02-30) must be
-    // refused, never rolled forward into an instant the caller did not supply.
-    const ms = parseIsoInstant(at);
+  // `--at` is the instant this door's clock gives the operation, stored as an ISO UTC instant. OKF 0.3
+  // also takes a calendar date, read as UTC midnight. Core's strict parser, not Date.parse: a value
+  // without a zone, or an impossible calendar date (2026-02-30), is refused, never guessed.
+  let clock: Date | undefined;
+  if (values.at !== undefined) {
+    const raw = values.at.trim();
+    const ms = parseIsoInstant(okfVersion === "0.3" && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00Z` : raw);
     if (ms === null) {
       throw new CliError(
         "USAGE",
-        "--at must be a real ISO-8601 date-time WITH a timezone designator (e.g. 2026-09-07T12:00:00Z or 2026-09-07T14:00:00+02:00); a date-only, zone-less, or impossible calendar value is refused",
+        okfVersion === "0.3"
+          ? "--at must be a real calendar date (2026-09-07) or ISO-8601 date-time WITH a timezone designator (e.g. 2026-09-07T12:00:00Z or 2026-09-07T14:00:00+02:00); a zone-less or impossible value is refused"
+          : "--at must be a real ISO-8601 date-time WITH a timezone designator (e.g. 2026-09-07T12:00:00Z or 2026-09-07T14:00:00+02:00); a date-only, zone-less, or impossible calendar value is refused",
         { help: `${cliInvocation()} doc verify ${commandToken(id)} --actor ${commandToken(actor)} --at <iso-8601>` },
       );
     }
-    at = new Date(ms).toISOString();
+    clock = new Date(ms);
   }
 
   const registry = await loadKinds(bundle);
@@ -151,17 +151,7 @@ export async function docVerify(argv: string[], deps: Partial<DocCliDeps>): Prom
       registry,
       actor,
       ...(expectedVersion === undefined ? {} : { expectedVersion: expectedVersion.trim() as Version }),
-      settings: {
-        // Without --at, the request's clock: the same instant on every attempt.
-        ...(values.at === undefined ? {} : { verifiedAt: at }),
-        // The edition the flags were checked against must still be the bundle's.
-        checkCandidate: async () => {
-          if (((await readBundleOkfVersion(bundle)) ?? "0.1") !== okfVersion)
-            throw new OperationRefusal("invalid_input", undefined, {}, {
-              cause: new CliError("STALE_HEAD", "The bundle edition changed. Retry against the current edition."),
-            });
-        },
-      },
+      ...(clock === undefined ? {} : { clock }),
     }));
   } catch (error) {
     throw await mutationCliError(error, {

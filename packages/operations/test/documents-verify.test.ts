@@ -93,16 +93,6 @@ test("the same verifier at the same instant again changes nothing; another verif
   assert.deepEqual(later.verified, { count: 3, latestAt: "2026-12-02T00:00:00.000Z" });
 });
 
-test("a door's verifiedAt is recorded as stated where the edition reads it, and refused where it does not", async () => {
-  const v03 = await bundle("0.3");
-  const dated = data(await run(v03.store, { documentId: "tasks/a" }, { verifiedAt: "2026-11-15" }));
-  assert.deepEqual(dated.verified, { count: 1, latestAt: "2026-11-15" });
-  assert.deepEqual((await v03.store.read("tasks/a")).doc.frontmatter.verified, [{ by: "human:ada", at: "2026-11-15" }]);
-  const v02 = await bundle("0.2");
-  assert.deepEqual(await run(v02.store, { documentId: "tasks/a" }, { verifiedAt: "2026-11-15" }), refused("validation_failed"));
-  assert.equal((await v02.store.read("tasks/a")).version, v02.version);
-});
-
 test("a stale expectedVersion is a conflict naming the current version; without one, each attempt saves at its read", async () => {
   const { store, version } = await bundle();
   const moved = await store.write("tasks/a", { id: "tasks/a", frontmatter: { type: "Task", title: "B", stage: "open", generated: GENERATED }, body: "Body.\n" }, { expectedVersion: version });

@@ -65,7 +65,6 @@ import {
   type DocumentWritePorts,
   type ReplacePorts,
   type SavedWrite,
-  type VerifyPorts,
 } from "@superbee/operations";
 import { CliError, classifyBundleError } from "./errors.js";
 import { cliOperationContext, guardedForWrites, localBundlePorts, operationFailure } from "./local-operations.js";
@@ -354,28 +353,24 @@ export interface VerifyRun {
   actor: string;
   /** The caller's version. Absent: each attempt verifies the version it read, retried on a conflict. */
   expectedVersion?: Version;
-  /** The instant the caller stated (`--at`); absent, the request's clock. And the command's own
-   * check of each candidate. */
-  settings: Pick<VerifyPorts, "verifiedAt" | "checkCandidate">;
+  /** The instant recorded (`--at`); absent, the request's clock. */
+  clock?: Date;
 }
 
 /**
  * Records `actor` as a verifier of a stored document with `documents.verify.v1`, the actor as the
- * door's identity, never as input. Core's read runs first, in its words; then Core's mutation runs
- * inside the operation as it ran for `doc verify`: the edition gate, the read, the caller's
- * version (without one, the operation retries a concurrent change), the append. Words nothing: the failure behind a
- * refusal (Core's error, the checkout guard's, or the command's own from `checkCandidate`) reaches
- * the caller as thrown.
+ * door's identity, never as input. Core's mutation runs inside the operation: the edition gate,
+ * the read, the caller's version (without one, the operation retries a concurrent change), the
+ * append. Words nothing: the failure behind a
+ * refusal (Core's error, or the checkout guard's) reaches the caller as thrown.
  */
 export async function runVerify(run: VerifyRun): Promise<OperationWritten> {
   const { bundle, id, registry, actor, expectedVersion } = run;
-  // Core's read first, so an id it refuses (a bundle's own file, an unsafe or absent one) answers
-  // in its words, as its mutation's read did.
-  await readStored(bundle, id);
   const { ports, written } = writePorts(bundle, registry, actor, {});
   try {
     const input = { documentId: id, ...(expectedVersion === undefined ? {} : { expectedVersion }) };
-    await runParsed(documentsVerify, { ...ports, ...run.settings }, input, cliOperationContext());
+    const clock = run.clock;
+    await runParsed(documentsVerify, { ...ports, ...(clock === undefined ? {} : { clock: () => clock }) }, input, cliOperationContext());
     return written();
   } catch (error) {
     throw operationFailure(error);
