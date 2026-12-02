@@ -66,17 +66,18 @@ export function causeOf<T>(error: unknown, type: abstract new (...args: never[])
 }
 
 /**
- * The door's commit, stopping the request at its deadline or cancellation before it saves, and
- * reading the bundle afterwards under the same watch. Only a lost race (`VersionConflict`) or the
+ * The door's commit, with whatever else its set carries (an install's View files), stopping the
+ * request at its deadline or cancellation before it saves, and reading the bundle afterwards under
+ * the same watch. Only a lost race (`VersionConflict`) or the
  * door's own refusal says nothing was saved; any other failure, whatever its type, may have saved
  * the set and answers `write_outcome_unknown`, with `unknown(writes)` after its `writeState`.
  */
-export function guardedCommit(
-  commitSet: DocumentSetCommit,
+export function guardedCommit<Rest extends unknown[] = []>(
+  commitSet: (writes: readonly DocumentSetWrite[], ...rest: Rest) => ReturnType<DocumentSetCommit>,
   context: OperationContext,
   unknown: (writes: readonly DocumentSetWrite[]) => Record<string, unknown> = () => ({}),
-): DocumentSetCommit {
-  return async (writes) => {
+): (writes: readonly DocumentSetWrite[], ...rest: Rest) => ReturnType<DocumentSetCommit> {
+  return async (writes, ...rest) => {
     try {
       checkActive(context);
     } catch (error) {
@@ -84,7 +85,7 @@ export function guardedCommit(
     }
     let committed: Awaited<ReturnType<DocumentSetCommit>>;
     try {
-      committed = await commitSet(writes);
+      committed = await commitSet(writes, ...rest);
     } catch (error) {
       if (error instanceof VersionConflict || error instanceof OperationRefusal) throw error;
       throw new OperationRefusal("write_outcome_unknown", undefined, { writeState: "unknown", ...unknown(writes) }, { cause: error });

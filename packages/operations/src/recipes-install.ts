@@ -7,10 +7,11 @@
  * refuses a plan that no longer matches, and runs Core's `installRecipe`, which creates each
  * document expected absent. A door that commits a set of writes at once passes `commitSet`: Core
  * then prepares every document first and the door saves them together, so the bundle never holds
- * half a recipe. This module says on the wire what an apply did and did not write, and keeps each
+ * half a recipe. A View's HTML file travels in the same set as the documents (`files`), so its
+ * registry and its file are saved together or not at all. This module says on the wire what an apply did and did not write, and keeps each
  * failure as the refusal's `cause` for a door that presents its own errors.
  *
- * What a door limits is a port, never wire input: whether it takes Connectors or Views, the size
+ * What a door limits is a port, never wire input: whether it takes Connectors, the size
  * of a set it commits, how it reads what holds the targets (deleted documents included), its own
  * check of new Kind definitions, and whether it would admit the apply. Every door installs into
  * every edition Core writes, refuses a target the bundle holds as a different document
@@ -19,7 +20,7 @@
  * whole result through `onInstalled`.
  */
 import { readBundleOkfVersion } from "@superbee/core/bundle-ops";
-import { stringifyDoc } from "@superbee/core/document-codec";
+import { resolveContentType, stringifyDoc } from "@superbee/core/document-codec";
 import { relationshipSource } from "@superbee/core/engine";
 import { buildKindRegistry } from "@superbee/core/kinds";
 import { SUPPORTED_OKF_AUTHORING_VERSIONS } from "@superbee/core/okf-authoring";
@@ -37,6 +38,7 @@ import {
   prepareRecipeInstall,
   RecipeLifecycleError,
   type DocumentSetCommit,
+  type DocumentSetWrite,
   type RecipeInstallResult,
 } from "@superbee/core/recipe-lifecycle";
 import type { LoadedRecipe } from "@superbee/core/recipes";
@@ -72,12 +74,22 @@ export interface InstallSetLimits {
   readonly totalBytes: number;
 }
 
+/** A View's HTML file an install creates: its path (the View's `entry`) and its bytes. */
+export interface ViewFile {
+  readonly path: string;
+  readonly bytes: Uint8Array;
+}
+
+/** A door's set commit for an install: Core's `DocumentSetCommit`, with the View files the set
+ * also creates. */
+export type InstallSetCommit = (
+  writes: readonly DocumentSetWrite[],
+  files: readonly ViewFile[],
+) => ReturnType<DocumentSetCommit>;
+
 export interface RecipeInstallPorts extends RecipePorts {
   /** False where the door does not install Connectors (`unsupported_connectors`). Absent: true. */
   readonly connectors?: boolean;
-  /** False where the door does not install Views (`unsupported_views`). Absent: true, unless the
-   * door gives `commitSet`. */
-  readonly views?: boolean;
   /** The largest set the door commits. Absent: no bound beyond the request's own. */
   readonly setLimits?: InstallSetLimits;
   /** Reads what holds the targets, by their ids. Absent: the store's document ids and blob keys,
@@ -98,11 +110,12 @@ export interface RecipeInstallPorts extends RecipePorts {
    * (`expectedVersion: null`). It answers each new version, in order. A `VersionConflict` says a
    * target is no longer absent; an `OperationRefusal` passes to the caller as it is, `not_applied`
    * unless it names its own `writeState`; any other failure, whatever its type, is an unknown
-   * outcome. The writes name no writer. Absent: each document is written through `store` in turn.
-   * Only the apply calls it; where it is given, a View's entry is a blob a set does not carry, so
-   * both operations block a recipe with Views as `unsupported_views`.
+   * outcome. The writes name no writer. `files` are the View files the install creates, each
+   * expected absent (a file there is a `VersionConflict`), saved in the same set; the content type
+   * is the one Core resolves from the path (`text/html; charset=utf-8`). Absent: each document and
+   * file is written through `store` in turn. Only the apply calls it.
    */
-  readonly commitSet?: DocumentSetCommit;
+  readonly commitSet?: InstallSetCommit;
   /**
    * Receives Core's whole install result (`RecipeInstallResult`), for a door that shows more than
    * the answer carries. The apply hands it what Core installed, after the install. The preview
@@ -205,7 +218,6 @@ async function planInstall(
 
   const blockers: Blocker[] = [];
   if (prepared.connectors.length > 0 && ports.connectors === false) blockers.push("unsupported_connectors");
-  if (prepared.pages.length > 0 && (ports.views === false || ports.commitSet !== undefined)) blockers.push("unsupported_views");
   if (candidates.some(({ doc }) => exceedsRelationshipBounds(doc, edition))) blockers.push("result_too_large");
   const limits = ports.setLimits;
   if (limits) {
@@ -250,6 +262,12 @@ async function planInstall(
     return registry !== null && page !== null && present.has(registry) && files.has(page);
   };
 
+  /** Whether the bundle holds a View's entry as Core's installer would keep it: the recipe's bytes
+   * and the content type Core resolves from the path. */
+  const holdsEntry = async (entry: { readonly path: string; readonly html: string }) => {
+    const blob = await store.readBlob(entry.path);
+    return blob !== null && sameBytes(blob.bytes, encoder.encode(entry.html)) && blob.contentType === resolveContentType(entry.path);
+  };
   const targets: Target[] = [];
   const creates: Candidate[] = [];
   const matching: { id: string; version: string }[] = [];
@@ -265,10 +283,7 @@ async function planInstall(
       // evolve plan upgrades it. Anything else that differs is a conflict.
       const ownOlder = (type === "Convention" || type === "Connector") && state.stamp === "stale" && state.stampIntegrity === "current";
       let installed = state.sameContent || ownOlder;
-      if (state.sameContent && entry) {
-        const blob = await store.readBlob(entry.path);
-        installed = blob !== null && sameBytes(blob.bytes, encoder.encode(entry.html));
-      }
+      if (state.sameContent && entry) installed = await holdsEntry(entry);
       action = installed ? "already_installed" : "conflict";
       if (installed) matching.push({ id: doc.id, version: stored.version });
     } else if (collides(`${doc.id}.md`) || files.has(`${doc.id}.md`)) action = "conflict";
@@ -277,10 +292,7 @@ async function planInstall(
     else if (entry && collides(entry.path)) action = "conflict";
     // A View's entry already there with the recipe's bytes (an install that stopped part way) is
     // written again as it is: the View is created.
-    else if (entry && files.has(entry.path)) {
-      const blob = await store.readBlob(entry.path);
-      if (blob === null || !sameBytes(blob.bytes, encoder.encode(entry.html))) action = "conflict";
-    }
+    else if (entry && files.has(entry.path) && !(await holdsEntry(entry))) action = "conflict";
     if (action === "create") creates.push(candidate);
     targets.push({ id: doc.id, type, title: String(doc.frontmatter.title ?? doc.id), action });
   }
@@ -318,6 +330,26 @@ async function planInstall(
   );
   const missingKinds = missing.size > 0 ? { missingKinds: [...missing].sort() } : {};
   return { data: { ...base, status: "ready", planToken, targets, blockers, ...missingKinds }, creates: creates.map(({ doc }) => doc.id) };
+}
+
+/** The store, holding each View file Core's installer creates for the door's set instead of
+ * saving it. A file already at that path is a `VersionConflict`, as the store would answer, so Core
+ * keeps one that holds the recipe's bytes and content type and refuses any other. */
+function heldForSet(store: StorageBackend, files: ViewFile[]): StorageBackend {
+  return new Proxy(store, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target);
+      if (property !== "writeBlob") return typeof value === "function" ? value.bind(target) : value;
+      return async (path: string, bytes: Uint8Array, _type?: string, options?: { expectedVersion?: string | null }) => {
+        // Core's installer creates a View's file and never replaces one.
+        if (options?.expectedVersion !== null) throw new TypeError("a recipe install only creates a View's file");
+        const there = await target.readBlob(path);
+        if (there !== null) throw new VersionConflict(path, null, there.version);
+        files.push({ path, bytes: new Uint8Array(bytes) });
+        return "";
+      };
+    },
+  });
 }
 
 /** The store, recording each write it saves (a View's entry by its path) and whether one is under
@@ -398,8 +430,8 @@ export const recipesApplyInstall = defineOperation(
       throw beforeWriting(error, APPLY_REFUSALS, readLimitExceeded);
     }
 
-    // With a set commit: exactly the planned documents, once. Core stages them through the store
-    // without writing; only the commit saves.
+    // With a set commit: exactly the planned documents, once, with the View files they create.
+    // Core stages the documents and the files are held; only the commit saves.
     let committed: { id: string; version: string }[] | undefined;
     let result: RecipeInstallResult;
     const guardedSet = commitSet && guardedCommit(commitSet, context);
@@ -409,14 +441,16 @@ export const recipesApplyInstall = defineOperation(
         const staged = writes.map((write) => write.doc.id);
         if (staged.length !== plan.creates.length || staged.some((id, index) => id !== plan.creates[index]))
           throw new OperationRefusal("version_conflict", RACE, { writeState: "not_applied" });
-        const answer = await guardedSet(writes);
+        const answer = await guardedSet(writes, files);
         committed = staged.map((id, index) => ({ id, version: answer.versions[index]! }));
         return answer;
       });
-    // Without one: each document written through the store in turn, recorded as it saves.
+    // Without one: each document and View file written through the store in turn, recorded as it
+    // saves.
+    const files: ViewFile[] = [];
     const written: { id: string; version: string }[] = [];
     const underWay = { writes: 0 };
-    const backend = recording(guarded(store, context), written, underWay);
+    const backend = commitSet ? heldForSet(guarded(store, context), files) : recording(guarded(store, context), written, underWay);
     const progress = () => {
       const done = new Set(written.map(({ id }) => id));
       return { completed: [...written], pending: plan.creates.filter((id) => !done.has(id)) };
@@ -501,8 +535,8 @@ async function reportInstalled(ports: RecipeInstallPorts, recipe: LoadedRecipe, 
 
 /**
  * The refusal for a failure of the install, saying what was written. With a set commit nothing is
- * saved until the commit: a failure before it wrote nothing, the commit's own failure says what it
- * knows, and a failure after it cannot say nothing was saved. Without one, the recorded writes say
+ * saved until the commit, View files included: a failure before it wrote nothing, the commit's own
+ * failure says what it knows, and a failure after it cannot say nothing was saved. Without one, the recorded writes say
  * what was saved: a failure with no write under way, or a refused write, left the rest unwritten;
  * any other failure of a write may have saved it.
  */

@@ -261,6 +261,12 @@ test("the staging backend refuses a write that must find nothing when the docume
   assert.deepEqual(writes, []);
   assert.equal(await store.existsBlob("views/a.html"), false);
   assert.equal(await store.exists("notes/a"), true);
+  // With files, a file is saved at once; documents are still only staged.
+  const withFiles = stagingBackend(store, writes, { files: true });
+  await withFiles.writeBlob("views/a.html", new Uint8Array([1]), undefined, { expectedVersion: null });
+  assert.equal(await store.existsBlob("views/a.html"), true);
+  await assert.rejects(withFiles.delete("notes/a"), TypeError);
+  assert.deepEqual(writes, []);
 });
 
 test("an install with a set commit creates in one call the same documents it writes one by one, and nothing when the commit fails", async () => {
@@ -305,13 +311,31 @@ test("an install with a set commit creates in one call the same documents it wri
   const again = await installRecipe(committed, withReference, { now: NOW, commit: async () => { throw failure; } });
   assert.equal(again.changed, false);
 
-  // A View's entry cannot travel in a set: refused before anything is prepared.
-  const gallery = await v02Bundle("install-set-view");
-  await assert.rejects(
-    installRecipe(gallery, galleryRecipe("1"), { now: NOW, commit: async () => { throw failure; } }),
-    RecipeInputError,
-  );
-  assert.equal(await gallery.backend!.exists("conventions/exhibit"), false);
+  // A View's entry is a file, not a document: it is written first, then the set carries its
+  // registry. A failed set leaves the file alone, and an install run again keeps it.
+  const galleryStore = new MemoryBackend();
+  const gallery = await v02Bundle("install-set-view", galleryStore);
+  await assert.rejects(installRecipe(gallery, galleryRecipe("1"), { now: NOW, commit: async () => { throw failure; } }), (error) => error === failure);
+  assert.equal(await galleryStore.exists("conventions/exhibit"), false);
+  assert.equal(await galleryStore.exists("views-registry/gallery"), false);
+  assert.equal(new TextDecoder().decode((await galleryStore.readBlob("views/gallery/index.html"))!.bytes), VIEW_HTML);
+  const staged: DocumentSetWrite[][] = [];
+  const healed = await installRecipe(gallery, galleryRecipe("1"), {
+    now: NOW,
+    commit: async (writes) => {
+      staged.push([...writes]);
+      const versions = [];
+      for (const write of writes) versions.push(await galleryStore.write(write.doc.id, write.doc, { expectedVersion: write.expectedVersion }));
+      return { versions, after: galleryStore };
+    },
+  });
+  assert.deepEqual(staged[0]!.map((write) => write.doc.id), ["conventions/exhibit", "views-registry/gallery"]);
+  assert.deepEqual(healed.pages, [
+    { registry_id: "views-registry/gallery", entry: "views/gallery/index.html", registry_changed: true, entry_changed: false, changed: true },
+  ]);
+  const direct = await v02Bundle("install-loop-view");
+  await installRecipe(direct, galleryRecipe("1"), { now: NOW });
+  assert.deepEqual((await galleryStore.read("views-registry/gallery")).doc, await readDoc(direct, "views-registry/gallery"));
 });
 
 test("the plan token does not depend on where the recipe was found, only on what it declares", async (t) => {

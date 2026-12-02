@@ -30,11 +30,13 @@ const UNSTAGED_WRITES = new Set<PropertyKey>(["writeBlob", "writeReserved", "del
  * saving it. A write that must find the document absent (`expectedVersion: null`) is refused here,
  * as the commit would refuse it, when `backend` already holds it, so an installer that treats an
  * existing document as already installed decides the same way it would writing directly. Any other
- * kind of write throws: nothing reaches `backend`.
+ * kind of write throws: nothing reaches `backend`, except, with `files`, a file (`writeBlob`),
+ * which goes to `backend` as it is; that backend may hold it for the caller's set.
  */
-export function stagingBackend(backend: StorageBackend, writes: DocumentSetWrite[]): StorageBackend {
+export function stagingBackend(backend: StorageBackend, writes: DocumentSetWrite[], options: { files?: boolean } = {}): StorageBackend {
   return new Proxy(backend, {
     get(target, property) {
+      if (property === "writeBlob" && options.files) return target.writeBlob.bind(target);
       if (property === "write") {
         return async (id: ConceptId, doc: OkfDocument, options?: { expectedVersion?: Version | null }) => {
           const expected = options?.expectedVersion;

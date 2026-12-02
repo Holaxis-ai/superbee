@@ -15,8 +15,10 @@ import {
   refusalFor,
   runOperation,
   type OperationContext,
+  type InstallSetCommit,
   type RecipeInstallApplyPorts,
   type RecipeInstallPreviewPorts,
+  type ViewFile,
 } from "../dist/index.js";
 import { localOperations, localPorts } from "../dist/local.js";
 import { operationTool } from "../dist/tools.js";
@@ -125,10 +127,12 @@ function withWriteHook(store: MemoryBackend, hook: (id: string) => Promise<void>
   }) as StorageBackend;
 }
 
-/** A door's set commit over `store`: each write expected absent, in one call. */
-function commitOver(store: MemoryBackend, calls: DocumentSetWrite[][]): DocumentSetCommit {
-  return async (writes) => {
+/** A door's set commit over `store`: each write and View file expected absent, in one call. */
+function commitOver(store: MemoryBackend, calls: DocumentSetWrite[][], fileCalls: ViewFile[][] = []): InstallSetCommit {
+  return async (writes, files) => {
     calls.push([...writes]);
+    fileCalls.push([...files]);
+    for (const file of files) await store.writeBlob(file.path, file.bytes, undefined, { expectedVersion: null });
     const versions = [];
     for (const write of writes) versions.push(await store.write(write.doc.id, write.doc, { expectedVersion: write.expectedVersion }));
     return { versions, after: store };
@@ -226,11 +230,12 @@ test("a target something else holds, under any spelling, or a deleted document h
   assert.deepEqual(deleted.data!.targets.map((row: { action: string }) => row.action), ["tombstoned", "create"]);
 });
 
-test("a door's limits are ports: Views, Connectors and the size of a set block the plan", async () => {
+test("a door's limits are ports: the size of a set blocks the plan, and Views never do", async () => {
   const blockersOf = async (store: StorageBackend, extra: Partial<RecipeInstallPreviewPorts>, offered = WIDGETS) =>
     (await preview(store, extra, offered)).data!.blockers;
-  assert.deepEqual(await blockersOf(await bundle(), { views: false }, GALLERY), ["unsupported_views"]);
   assert.deepEqual(await blockersOf(await bundle(), {}, GALLERY), []);
+  const store = await bundle();
+  assert.deepEqual(await blockersOf(store, { commitSet: commitOver(store, []) }, GALLERY), []);
   assert.deepEqual(await blockersOf(await bundle(), { setLimits: { documents: 1, documentBytes: 65536, totalBytes: 262144 } }), [
     "result_too_large",
   ]);
@@ -319,16 +324,80 @@ test("a door's set commit gets every planned document in one call, expected abse
   for (const id of ["conventions/gadget", "conventions/widget"]) assert.deepEqual(await store.read(id), await looped.read(id));
 });
 
-test("where a door gives a set commit, a recipe with Views is blocked on preview and apply alike", async () => {
+test("where a door gives a set commit, a View's file travels in the set with its registry, and nothing goes through the store", async () => {
   const store = await bundle();
-  const commitSet = commitOver(store, []);
-  const blocked = await preview(store, { commitSet }, GALLERY);
-  assert.deepEqual([blocked.data!.status, blocked.data!.blockers, blocked.data!.applyAllowed], ["blocked", ["unsupported_views"], false]);
-  // A token from a door without a set commit does not apply through one: nothing is prepared.
-  const plan = await ready(store, {}, GALLERY);
-  const answer = await apply(store, plan, { commitSet }, GALLERY);
-  assert.deepEqual([answer.error!.code, answer.error!.writeState], ["version_conflict", "not_applied"]);
-  assert.deepEqual(await store.list(), []);
+  const plan = await ready(store, { commitSet: commitOver(store, []) }, GALLERY);
+  const calls: DocumentSetWrite[][] = [];
+  const fileCalls: ViewFile[][] = [];
+  const answer = await apply(store, plan, { commitSet: commitOver(store, calls, fileCalls) }, GALLERY);
+  assert.equal(answer.ok, true, JSON.stringify(answer));
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0]!.map((write) => [write.doc.id, write.expectedVersion]), [
+    ["conventions/exhibit", null],
+    ["views-registry/gallery", null],
+  ]);
+  assert.deepEqual(fileCalls[0]!.map((file) => [file.path, new TextDecoder().decode(file.bytes)]), [
+    ["views/gallery/index.html", GALLERY.pages[0]!.html],
+  ]);
+  assert.deepEqual(answer.data!.documents.map((row: { id: string }) => row.id), ["conventions/exhibit", "views-registry/gallery"]);
+  // What the set saved is what a folder install saves from the same plan, byte for byte.
+  const looped = await bundle();
+  assert.equal((await apply(looped, plan, {}, GALLERY)).ok, true);
+  for (const id of ["conventions/exhibit", "views-registry/gallery"]) assert.deepEqual(await store.read(id), await looped.read(id));
+  assert.deepEqual(await store.readBlob("views/gallery/index.html"), await looped.readBlob("views/gallery/index.html"));
+  assert.equal((await preview(store, { commitSet: commitOver(store, []) }, GALLERY)).data!.status, "already_installed");
+});
+
+test("a set with a View that fails saves nothing, the View file included, and says not_applied or unknown", async () => {
+  const cases: [string, InstallSetCommit, string, string][] = [
+    ["race", async () => { throw new VersionConflict("views/gallery/index.html", null, null); }, "version_conflict", "not_applied"],
+    ["refused", async () => { throw new OperationRefusal("result_too_large", undefined, { writeState: "not_applied" }); }, "result_too_large", "not_applied"],
+    ["unknown", async () => { throw new Error("connection reset"); }, "write_outcome_unknown", "unknown"],
+  ];
+  for (const [name, commitSet, code, writeState] of cases) {
+    const store = await bundle();
+    const plan = await ready(store, {}, GALLERY);
+    const answer = await apply(store, plan, { commitSet }, GALLERY);
+    assert.deepEqual([answer.error!.code, answer.error!.writeState], [code, writeState], name);
+    assert.equal(answer.error!.completed, undefined, name);
+    assert.deepEqual([await store.list(), await store.listBlobs()], [[], []], name);
+    // Nothing was left behind: the same plan installs on a second try.
+    const again = await apply(store, await ready(store, {}, GALLERY), { commitSet: commitOver(store, []) }, GALLERY);
+    assert.equal(again.ok, true, `${name}: ${JSON.stringify(again)}`);
+  }
+});
+
+test("a View file there with the recipe's bytes is kept out of the set, and other bytes there stop the install before the set", async () => {
+  {
+    // An install that stopped after its file, on a door that writes one by one: the set creates the rest.
+    const store = await bundle();
+    await store.writeBlob("views/gallery/index.html", new TextEncoder().encode(GALLERY.pages[0]!.html));
+    const plan = await ready(store, {}, GALLERY);
+    const calls: DocumentSetWrite[][] = [];
+    const fileCalls: ViewFile[][] = [];
+    const answer = await apply(store, plan, { commitSet: commitOver(store, calls, fileCalls) }, GALLERY);
+    assert.equal(answer.ok, true, JSON.stringify(answer));
+    assert.deepEqual(calls[0]!.map((write) => write.doc.id), ["conventions/exhibit", "views-registry/gallery"]);
+    assert.deepEqual(fileCalls, [[]]);
+  }
+  {
+    // Another writer put different bytes at the View's path after the preview.
+    const store = await bundle();
+    const plan = await ready(store, {}, GALLERY);
+    await store.writeBlob("views/gallery/index.html", new TextEncoder().encode("<p>mine</p>\n"));
+    let committed = false;
+    const answer = await apply(store, plan, {
+      commitSet: async () => { committed = true; return { versions: [], after: store }; },
+    }, GALLERY);
+    assert.deepEqual([answer.error!.code, answer.error!.writeState, committed], ["version_conflict", "not_applied", false]);
+    assert.deepEqual(await store.list(), []);
+  }
+  {
+    // The same bytes under another content type are not the recipe's file: a conflict, as Core counts it.
+    const store = await bundle();
+    await store.writeBlob("views/gallery/index.html", new TextEncoder().encode(GALLERY.pages[0]!.html), "text/plain");
+    assert.deepEqual((await preview(store, {}, GALLERY)).data!.blockers, ["target_conflict"]);
+  }
 });
 
 test("a set commit that loses its race, is refused, fails unknowably or is not reached says so", async () => {
