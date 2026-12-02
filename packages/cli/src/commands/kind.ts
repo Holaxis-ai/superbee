@@ -22,7 +22,6 @@ import {
   projectKindForAuthoring,
   readBundleOkfVersion,
   RESERVED_KIND_FIELD_NAMES,
-  SUPPORTED_OKF_AUTHORING_VERSIONS,
   type Bundle,
   type ConceptId,
   type KindConvention,
@@ -339,8 +338,8 @@ interface KindChange {
 /**
  * Apply one field change to a Kind's governing convention with `kinds.change-field.v1`: Core
  * reapplies the schema change to each fresh compare-and-swap head and asserts its governs and
- * edition, and a change that narrows the Kind is first checked against every instance. The command
- * edits the schema itself, on its own folder: every edition and every Kind it can declare. Words
+ * edition, and a change that narrows the Kind is first checked against every instance. A Kind that
+ * governs Convention, Connector, Site or View is refused: those change through recipe evolution. Words
  * nothing: the failure behind a refusal (Core's error, or the checkout guard's) reaches the caller
  * as thrown; a refusal over existing instances is the operation's `definition_incompatible`.
  */
@@ -353,8 +352,6 @@ async function changeKindField(
     store: backendFor(guardedForWrites(bundle)),
     kinds: input.registry,
     ...(input.actor ? { actor: input.actor } : {}),
-    editions: SUPPORTED_OKF_AUTHORING_VERSIONS,
-    allowReservedKinds: true,
     onSaved: (write) => void (saved = write),
   };
   const { required, values, type, ...change } = input.change;

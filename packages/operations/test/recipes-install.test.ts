@@ -226,10 +226,9 @@ test("a target something else holds, under any spelling, or a deleted document h
   assert.deepEqual(deleted.data!.targets.map((row: { action: string }) => row.action), ["tombstoned", "create"]);
 });
 
-test("a door's limits are ports: editions, Views, Connectors and the size of a set block the plan", async () => {
+test("a door's limits are ports: Views, Connectors and the size of a set block the plan", async () => {
   const blockersOf = async (store: StorageBackend, extra: Partial<RecipeInstallPreviewPorts>, offered = WIDGETS) =>
     (await preview(store, extra, offered)).data!.blockers;
-  assert.deepEqual(await blockersOf(await bundle(), { editions: ["0.1"] }), ["unsupported_edition"]);
   assert.deepEqual(await blockersOf(await bundle(), { views: false }, GALLERY), ["unsupported_views"]);
   assert.deepEqual(await blockersOf(await bundle(), {}, GALLERY), []);
   assert.deepEqual(await blockersOf(await bundle(), { setLimits: { documents: 1, documentBytes: 65536, totalBytes: 262144 } }), [
@@ -241,11 +240,18 @@ test("a door's limits are ports: editions, Views, Connectors and the size of a s
   assert.deepEqual(await blockersOf(await bundle(), { setLimits: { documents: 8, documentBytes: 65536, totalBytes: 262144 } }), []);
 });
 
-test("a Kind whose links point to a Kind the bundle would not hold is blocked as missing", async () => {
+test("a Kind whose links point to a Kind the bundle lacks installs, as Core does, and the plan lists it", async () => {
   const linked = recipe("links:\n  maker: Maker\n");
-  const answer = await preview(await bundle(), {}, linked);
+  const store = await bundle();
+  const plan = await preview(store, {}, linked);
+  assert.equal(plan.ok, true, JSON.stringify(plan));
+  assert.deepEqual([plan.data!.status, plan.data!.blockers, plan.data!.missingKinds], ["ready", [], ["Maker"]]);
+  const results: any[] = [];
+  const answer = await apply(store, plan.data as { preparedAt: string; planToken: string }, { onInstalled: (result) => void results.push(result) }, linked);
   assert.equal(answer.ok, true, JSON.stringify(answer));
-  assert.deepEqual([answer.data!.status, answer.data!.blockers, answer.data!.missingKinds], ["blocked", ["missing_kinds"], ["Maker"]]);
+  // onInstalled gets Core's whole install result.
+  assert.equal(results.length, 1);
+  assert.equal(results[0].counts.created, 2);
 });
 
 test("the door's definition check refuses the plan, and what it read binds the token", async () => {
@@ -461,41 +467,6 @@ test("a View installs with its entry where the door writes document by document"
   assert.equal((await preview(store, {}, GALLERY)).data!.status, "already_installed");
 });
 
-test("existing: keep leaves a target the bundle holds to Core, and onInstalled gets Core's whole result", async () => {
-  const store = await bundle();
-  // A convention a person edited by hand: blocked by default, left in place under keep.
-  const edited = { id: "conventions/widget", frontmatter: { type: "Convention", title: "Widget", governs: "Widget", path: "widgets/" }, body: "# Mine\n" };
-  await store.write("conventions/widget", edited);
-  const before = await store.read("conventions/widget");
-  assert.deepEqual((await preview(store)).data!.blockers, ["target_conflict"]);
-  const keep = { existing: "keep" as const };
-  const plan = await preview(store, keep);
-  assert.equal(plan.data!.status, "ready", JSON.stringify(plan));
-  assert.deepEqual(plan.data!.targets.map((row: { action: string }) => row.action), ["create", "already_installed"]);
-
-  const results: any[] = [];
-  const answer = await apply(store, plan.data as { preparedAt: string; planToken: string }, { ...keep, onInstalled: (result) => void results.push(result) });
-  assert.equal(answer.ok, true, JSON.stringify(answer));
-  assert.deepEqual(answer.data!.documents.map((row: { id: string }) => row.id), ["conventions/gadget"]);
-  assert.equal((await store.read("conventions/widget")).version, before.version);
-  assert.equal(results.length, 1);
-  assert.deepEqual(results[0].docs, [{ id: "conventions/gadget", changed: true }, { id: "conventions/widget", changed: false, source_differs: true }]);
-  assert.deepEqual(results[0].counts, { created: 1, existing: 0, legacy_present: 0, migration_required: 0, source_differs: 1 });
-  assert.deepEqual(results[0].restamp_ids, ["conventions/widget"]);
-  assert.ok(results[0].warnings.some((warning: { code: string }) => warning.code === "RECIPE_SOURCE_DIFFERS"));
-
-  // A token from a keep preview does not apply where the door blocks.
-  const again = await preview(await bundleWith(edited), keep);
-  const blocked = await apply(await bundleWith(edited), again.data as { preparedAt: string; planToken: string });
-  assert.deepEqual([blocked.error!.code, blocked.error!.writeState], ["version_conflict", "not_applied"]);
-  // An edit to a kept target after the preview moves the plan.
-  const moving = await bundleWith(edited);
-  const moved = await preview(moving, keep);
-  await moving.write("conventions/widget", { ...edited, body: "# Mine, again\n" });
-  const late = await apply(moving, moved.data as { preparedAt: string; planToken: string }, keep);
-  assert.deepEqual([late.error!.code, late.error!.writeState], ["version_conflict", "not_applied"]);
-});
-
 async function bundleWith(...docs: OkfDocument[]): Promise<MemoryBackend> {
   const store = await bundle();
   for (const doc of docs) await store.write(doc.id, doc);
@@ -507,34 +478,36 @@ test("with nothing to create, the preview hands onInstalled what Core's installe
   await apply(store, await ready(store));
   const versions = await Promise.all((await store.list()).map(async (id) => (await store.read(id)).version));
   const results: any[] = [];
-  const answer = await preview(store, { existing: "keep", onInstalled: (result) => void results.push(result) });
+  const answer = await preview(store, { onInstalled: (result) => void results.push(result) });
   assert.equal(answer.data!.status, "already_installed");
   assert.equal(results.length, 1);
   assert.equal(results[0].changed, false);
   assert.deepEqual(results[0].counts, { created: 0, existing: 2, legacy_present: 0, migration_required: 0 });
   assert.deepEqual(await Promise.all((await store.list()).map(async (id) => (await store.read(id)).version)), versions);
   // Without the port, the answer is the same.
-  const plain = await preview(store, { existing: "keep" });
+  const plain = await preview(store);
   assert.deepEqual({ ...plain.data, preparedAt: null }, { ...answer.data, preparedAt: null });
 
-  // A View installed, then its entry changed by hand: Core refuses, and the preview says so with Core's error.
+  // A View installed, then its entry changed by hand: the plan is blocked, and Core is not asked.
   const views = await bundle();
   await apply(views, await ready(views, {}, GALLERY), {}, GALLERY);
   await views.writeBlob("views/gallery/index.html", new TextEncoder().encode("<p>mine</p>\n"));
-  const refused = await runOperation(
-    recipesPreviewInstall,
-    { recipe: GALLERY.id },
-    { store: views, recipeSources: offering(GALLERY), existing: "keep", onInstalled: () => assert.fail("not installed") },
-    context(),
-  ).catch((error: unknown) => error);
-  const viaRun = await recipesPreviewInstall
-    .run({ store: views, recipeSources: offering(GALLERY), existing: "keep", onInstalled: () => assert.fail("not installed") }, { recipe: GALLERY.id }, context())
-    .catch((error: unknown) => error);
-  assert.equal((refused as Answer).error!.code, "recipe_invalid");
-  assert.ok(viaRun instanceof OperationRefusal && viaRun.cause instanceof Error && viaRun.cause.name === "RecipeAssetConflict", String(viaRun));
+  const changed = await preview(views, { onInstalled: () => assert.fail("not installed") }, GALLERY);
+  assert.deepEqual([changed.data!.status, changed.data!.blockers], ["blocked", ["target_conflict"]]);
 });
 
-test("existing: keep skips a View whose legacy pair the bundle holds, as Core's installer does", async () => {
+test("the recipe's own document without its stamp is installed already; a changed one is a conflict", async () => {
+  const store = await bundle();
+  await apply(store, await ready(store));
+  const stored = await store.read("conventions/widget");
+  const { x_recipe: _stamp, ...unstamped } = stored.doc.frontmatter as Record<string, unknown>;
+  await store.write("conventions/widget", { ...stored.doc, frontmatter: unstamped as OkfDocument["frontmatter"] });
+  assert.equal((await preview(store)).data!.status, "already_installed");
+  await store.write("conventions/widget", { ...stored.doc, body: "# Mine\n" });
+  assert.deepEqual((await preview(store)).data!.blockers, ["target_conflict"]);
+});
+
+test("a View whose legacy pair the bundle holds is installed already, as Core's installer counts it", async () => {
   const store = await bundle();
   await store.write("pages-registry/gallery", {
     id: "pages-registry/gallery",
@@ -542,30 +515,14 @@ test("existing: keep skips a View whose legacy pair the bundle holds, as Core's 
     body: "Every exhibit.\n",
   });
   await store.writeBlob("pages/gallery/index.html", new TextEncoder().encode("<p>legacy</p>\n"));
-  const plan = await preview(store, { existing: "keep" }, GALLERY);
+  const plan = await preview(store, {}, GALLERY);
   assert.deepEqual(plan.data!.targets.map((row: { action: string }) => row.action), ["create", "already_installed"]);
   const results: any[] = [];
-  const answer = await apply(store, plan.data as { preparedAt: string; planToken: string }, { existing: "keep", onInstalled: (result) => void results.push(result) }, GALLERY);
+  const answer = await apply(store, plan.data as { preparedAt: string; planToken: string }, { onInstalled: (result) => void results.push(result) }, GALLERY);
   assert.equal(answer.ok, true, JSON.stringify(answer));
   assert.deepEqual(answer.data!.documents.map((row: { id: string }) => row.id), ["conventions/exhibit"]);
   assert.deepEqual(results[0].pages[0].legacy_present, { registry: "pages-registry/gallery", entry: "pages/gallery/index.html" });
   assert.equal(await store.exists("views-registry/gallery"), false);
-  // By default the plan does not model the pair: it plans the View as new.
-  assert.deepEqual((await preview(store, {}, GALLERY)).data!.targets.map((row: { action: string }) => row.action), ["already_installed", "create"]);
-});
-
-test("missingKinds: allow installs a Kind whose links point to a Kind the bundle lacks, as Core does", async () => {
-  const linked = recipe("links:\n  maker: Maker\n");
-  const store = await bundle();
-  const plan = await preview(store, { missingKinds: "allow" }, linked);
-  assert.equal(plan.data!.status, "ready", JSON.stringify(plan));
-  const answer = await apply(store, plan.data as { preparedAt: string; planToken: string }, { missingKinds: "allow" }, linked);
-  assert.equal(answer.ok, true, JSON.stringify(answer));
-  // A door that blocks does not apply a token its own preview would not give.
-  const other = await bundle();
-  const token = (await preview(other, { missingKinds: "allow" }, linked)).data as { preparedAt: string; planToken: string };
-  const refused = await apply(other, token, {}, linked);
-  assert.deepEqual([refused.error!.code, refused.error!.writeState], ["version_conflict", "not_applied"]);
 });
 
 test("a read past the door's bound answers result_too_large on preview and apply", async () => {

@@ -24,7 +24,6 @@ export const RECIPE_INSTALL_BLOCKERS = [
   "invalid_artifact",
   "target_conflict",
   "target_deleted",
-  "missing_kinds",
 ] as const;
 
 const recipeReference = recipeReferenceSchema("install");
@@ -58,7 +57,8 @@ export const recipesPreviewInstallContract = defineContract({
       planToken: versionSchema.optional(),
       targets: z.array(target),
       blockers: z.array(z.enum(RECIPE_INSTALL_BLOCKERS)),
-      /** On `missing_kinds`: the Kinds the recipe's links point to that the bundle would not hold. */
+      /** When ready: the Kinds the recipe's new Kinds link to that the bundle would not hold. The
+       * install goes ahead, as Core's installer does; those links resolve once the Kinds exist. */
       missingKinds: z.array(z.string()).optional(),
       /** The plan is ready and this door would admit this caller's apply. */
       applyAllowed: z.boolean(),

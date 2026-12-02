@@ -402,8 +402,8 @@ test("probe (built CLI): recipe add <path> over a different existing View blob e
     const { status, stdout } = runBuiltCli(["recipe", "add", REVIEW_WORKFLOW_RECIPE, "--dir", bundle]);
     assert.equal(status, EXIT.CONFLICT, stdout);
     assert.match(stdout, /^  code: ALREADY_EXISTS$/m);
-    assert.match(stdout, /existing bundle content was left untouched/);
-    assert.match(stdout, /^    key: views\/review-workflow\/reviews\.html$/m);
+    assert.match(stdout, /nothing was written/);
+    assert.match(stdout, /^    conflicts\[1\]: views-registry\/review-workflow-reviews$/m);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

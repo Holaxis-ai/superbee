@@ -7,11 +7,11 @@
 // operations doors (`localBundlePorts`, the tools, `op run`) never get this source: they name
 // recipes through `operationsDoorRecipeSources()`.
 //
-// The door installs as Core's installer does on a local folder: what the bundle already holds is
-// left to Core (`existing: "keep"`), a Kind may link to a Kind the bundle lacks
-// (`missingKinds: "allow"`), and Core's result comes back through `onInstalled`. A refusal keeps
-// Core's failure (or the checkout guard's) as its cause, so every CLI code and message stays the
-// one `classifyBundleError` has always given.
+// The door installs as every door does: a target the bundle holds as a different document (an
+// older or edited copy of the recipe's own) stops the install, and `recipe evolve` is how that copy
+// changes. Core's result comes back through `onInstalled`. A refusal keeps Core's failure (or the
+// checkout guard's) as its cause, so its CLI code and message stay the ones `classifyBundleError`
+// gives.
 import type { Bundle } from "@superbee/core";
 import { backendFor, readBundleOkfVersion } from "@superbee/core/bundle-ops";
 import { resolveOkfAuthoringVersion } from "@superbee/core/okf-authoring";
@@ -68,8 +68,6 @@ export async function installRecipeThroughOperations(
   const ports: RecipeInstallApplyPorts = {
     store: backendFor(guardedForWrites(bundle)),
     recipeSources: [{ kind: "files", resolve: async (ref) => (ref === reference ? { ok: true, recipe } : null) }],
-    existing: "keep",
-    missingKinds: "allow",
     onInstalled: (installed) => {
       result = installed;
     },
@@ -89,8 +87,10 @@ export async function installRecipeThroughOperations(
       continue;
     }
     if (plan.status === "blocked") {
-      throw new CliError("USAGE", `recipe '${recipe.id}' cannot be installed in this bundle (${plan.blockers.join(", ")}); nothing was written`, {
-        details: { blockers: plan.blockers },
+      const conflicts = plan.targets.filter(({ action }) => action === "conflict").map(({ id }) => id);
+      const evolve = conflicts.length > 0 ? `; the bundle holds a different ${conflicts.join(", ")}: run 'recipe evolve' to change it` : "";
+      throw new CliError(conflicts.length > 0 ? "ALREADY_EXISTS" : "USAGE", `recipe '${recipe.id}' cannot be installed in this bundle (${plan.blockers.join(", ")}); nothing was written${evolve}`, {
+        details: { blockers: plan.blockers, ...(conflicts.length > 0 ? { conflicts } : {}) },
       });
     }
     try {

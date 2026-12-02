@@ -617,7 +617,7 @@ async function runInstalledProof(spec) {
       const cwd = options.cwd ?? scratch;
       const env = { ...commandEnv, ...(options.env ?? {}) };
       assert.ok(manifest.bin[command], "installed proof command must be declared by the package");
-      return runProcess(process.execPath, ["--import", path.join(repoRoot, "packages/package-verification/src/no-network.mjs"), path.join(installedRoot, manifest.bin[command]), ...args], { cwd, env });
+      return runProcess(process.execPath, ["--import", path.join(repoRoot, "packages/package-verification/src/no-network.mjs"), path.join(installedRoot, manifest.bin[command]), ...args], { cwd, env, expected: options.expected ?? 0 });
     };
 
     // Every command declared by the selected release target agrees with the immutable build
@@ -988,18 +988,15 @@ async function runInstalledProof(spec) {
     );
 
     await writeOfflineRecipe(externalRecipe, "2.0.0", true);
-    const drift = parseJson(
-      (
-        await runCli(target.preferred_command, [
-          "recipe", "add", externalRecipe, "--dir", bundle, "--json",
-        ])
-      ).stdout,
-      "external recipe drift",
-    );
-    assert.equal(drift.recipe, "source differs");
-    assert.equal(drift.changed, false, "recipe add must never overwrite a drifted installed definition");
-    assert.equal(drift.counts.source_differs, 1);
-    assert.match(String(drift.commands.plan_evolution), /recipe evolve/);
+    // A refusal prints its error envelope, not the --json receipt.
+    const drift = (
+      await runCli(target.preferred_command, [
+        "recipe", "add", externalRecipe, "--dir", bundle, "--json",
+      ], { expected: 5 })
+    ).stdout;
+    assert.match(drift, /^  code: ALREADY_EXISTS$/m, "recipe add must never overwrite a changed installed definition");
+    assert.match(drift, /^    blockers\[1\]: target_conflict$/m);
+    assert.match(drift, /recipe evolve/);
 
     const evolutionPlan = parseJson(
       (

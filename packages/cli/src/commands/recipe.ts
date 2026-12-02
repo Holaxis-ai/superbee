@@ -65,10 +65,10 @@ rejected before any write. A Connector says what an integration is; adding one r
 Connector's sources must map onto a Kind the bundle declares (or the recipe brings), checked
 before anything is written.
 
-Idempotent: a doc the recipe would install that already exists is left untouched (changed:false
-for that doc) rather than overwritten. If its definition differs from the recipe source, the
-receipt names that drift and the explicit 'recipe evolve' plan; the command never claims the
-recipe is fully applied or clobbers a bundle author's own hand-edit. See 'superbee recipes' to
+Idempotent: a doc that already matches the recipe's is left as it is (changed:false for that doc).
+If the bundle holds a different copy of a doc the recipe installs (an older version, or a
+bundle author's own hand-edit), nothing is written: the command stops with USAGE, details naming
+the conflicts, and help naming the 'recipe evolve' plan that changes them. See 'superbee recipes' to
 list built-ins and which are already applied, and 'superbee kinds' for the resulting live
 per-bundle registry.
 
@@ -495,7 +495,8 @@ async function verifiedFromIndex(raw: string, ref: string, cookbook: boolean, ta
 
 /**
  * Installs one parsed recipe and builds its receipt. `evolve` is the runnable plan command when the
- * recipe is addressable by `recipe evolve`; without one the receipt explains the upgrade route.
+ * recipe is addressable by `recipe evolve`; a refusal at a different copy of a recipe document names
+ * it, or explains the upgrade route without one.
  */
 async function installReceipt(
   bundle: Awaited<ReturnType<typeof openBundle>>,
@@ -505,7 +506,15 @@ async function installReceipt(
 ): Promise<Record<string, unknown>> {
   // The install operations run Core's installer and hand back its whole result; a failure arrives
   // as the CliError Core's typed error has always mapped to.
-  const result: RecipeInstallResult = await installRecipeThroughOperations(bundle, recipe, actor);
+  let result: RecipeInstallResult;
+  try {
+    result = await installRecipeThroughOperations(bundle, recipe, actor);
+  } catch (error) {
+    // The bundle holds a different copy of a recipe document: the evolve plan is how it changes.
+    if (error instanceof CliError && error.details?.conflicts !== undefined)
+      throw new CliError(error.code, error.message, { details: error.details, help: evolve ? `plan the change with: ${evolve}` : INDEX_EVOLUTION_HELP });
+    throw error;
+  }
 
   // Duplicate-`governs` against the TARGET bundle (approved §B decision 8(ii)) is surfaced via the
   // EXISTING `loadKinds` machinery, post-apply — no new conflict machinery. A doc that lost its
@@ -514,14 +523,10 @@ async function installReceipt(
   const dupWarnings = registry.warnings.filter((w) => w.code === "KIND_DUPLICATE_GOVERNS");
   const warnings = [...result.warnings, ...dupWarnings];
 
-  const sourceDiffers = result.counts.source_differs ?? 0;
-  const recipeStatus = sourceDiffers > 0
-    ? (result.changed ? "partially applied" : "source differs")
-    : (result.changed ? "added" : "already applied");
   const receipt: Record<string, unknown> = {
     // Reflect the aggregate no-op: an already-applied recipe re-add reports "already applied" rather
     // than a misleading "added" over its own `changed:false` (idempotency signalling, AXI P6).
-    recipe: recipeStatus,
+    recipe: result.changed ? "added" : "already applied",
     id: result.id,
     version: result.version,
     source: result.source,
@@ -537,9 +542,9 @@ async function installReceipt(
   // by the migration script, never duplicated).
   receipt.counts = result.counts;
   if (warnings.length > 0) receipt.warnings = warnings;
-  // Install never rewrites an existing convention, so a stale or missing stamp (or a differing
-  // source) is converged by the explicit evolve plan. A foreign stamp stays with its recipe, so no
-  // plan changes it; the receipt names those conventions instead.
+  // Install never rewrites an existing convention, so a missing or stale stamp is converged by the
+  // explicit evolve plan. A foreign stamp stays with its recipe, so no plan changes it; the receipt
+  // names those conventions instead.
   if (result.foreign_ids.length > 0) {
     receipt.foreign_ids = result.foreign_ids;
     receipt.foreign_help =
@@ -548,7 +553,7 @@ async function installReceipt(
         ? "; a Connector another recipe's stamp owns is never taken over: this recipe's evolve plan blocks on it until it is removed by hand"
         : "");
   }
-  if (sourceDiffers > 0 || result.restamp_ids.length > 0) {
+  if (result.restamp_ids.length > 0) {
     if (evolve) receipt.commands = { plan_evolution: evolve };
     else receipt.evolution_help = INDEX_EVOLUTION_HELP;
   }

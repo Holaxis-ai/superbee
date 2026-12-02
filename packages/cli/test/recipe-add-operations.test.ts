@@ -50,7 +50,7 @@ function hooked(backend: MemoryBackend, before: (id: string) => Promise<void>): 
   }) as StorageBackend;
 }
 
-test("a target another writer creates between the preview and the apply plans again, and Core's result is answered", async () => {
+test("a target another writer creates between the preview and the apply plans again, and then stops at their copy", async () => {
   const backend = await store();
   let raced = false;
   const racing = hooked(backend, async (id) => {
@@ -58,15 +58,25 @@ test("a target another writer creates between the preview and the apply plans ag
     raced = true;
     await backend.write(id, { id, frontmatter: { type: "Convention", title: "Widget", governs: "Widget" }, body: "# Theirs\n" });
   });
-  const result = await installRecipeThroughOperations({ root: "/bundle", backend: racing }, widgets(), undefined);
+  await assert.rejects(installRecipeThroughOperations({ root: "/bundle", backend: racing }, widgets(), undefined), (error: unknown) => {
+    assert.ok(error instanceof CliError);
+    assert.equal(error.code, "ALREADY_EXISTS");
+    assert.match(error.message, /target_conflict.*conventions\/widget.*recipe evolve/);
+    return true;
+  });
   assert.ok(raced);
-  // The second attempt finds both documents there: the one this command wrote, and theirs, left as it is.
+  assert.equal((await backend.read("conventions/widget")).doc.body, "# Theirs\n");
+});
+
+test("a target the bundle already installed is answered as Core's result, writing nothing", async () => {
+  const backend = await store();
+  await installRecipeThroughOperations({ root: "/bundle", backend }, widgets(), undefined);
+  const result = await installRecipeThroughOperations({ root: "/bundle", backend }, widgets(), undefined);
   assert.equal(result.changed, false);
   assert.deepEqual(result.docs, [
     { id: "conventions/gadget", changed: false },
-    { id: "conventions/widget", changed: false, source_differs: true },
+    { id: "conventions/widget", changed: false },
   ]);
-  assert.equal((await backend.read("conventions/widget")).doc.body, "# Theirs\n");
 });
 
 test("a write the checkout guard holds is the guard's own error, and nothing is written", async () => {
