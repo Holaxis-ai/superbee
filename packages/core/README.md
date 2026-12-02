@@ -1259,10 +1259,9 @@ the draft's declarations, including unrecognized keys inside `fields`. `plan.rep
 description or body it overwrites and `plan.replacesFields` each other existing value it changes
 (current and proposed). The token binds the merged candidate and those current values, and apply
 reports dropped links. `dismissKind` records no schema
-obligations, refuses a real schema, and is idempotent. Definition writes retain recipe
-installation's generation-clock opt-out, except that a `producer` passed to `applyKindDraft` is
-recorded as `generated.by` (OKF v0.2+) on a drafted definition, as every other write records it; an
-adopted catalog definition is written as recipe installation writes it. `KindAuthoringError.reason` identifies domain refusals;
+obligations, refuses a real schema, and is idempotent. A drafted definition records
+`generated.by` (OKF v0.2+) as every other write does: the `producer` passed to `applyKindDraft`, or
+the actor without one. An adopted catalog definition is written as recipe installation writes it. `KindAuthoringError.reason` identifies domain refusals;
 normal mutation/storage errors retain their types.
 
 Presentations with an established mutation adapter may pass the options from

@@ -564,7 +564,7 @@ export interface KindAuthoringWriteOptions {
    * records it; the actor stays the updater. A drafted definition is the producer's content, so
    * its create records the producer with a generation clock. A built-in recipe's definition adopted
    * verbatim is the recipe's content and is written as recipe install writes it: no producer is
-   * added. Without a producer nothing is added either. A dismissal ignores it.
+   * added. Without a producer the actor is recorded, as a plain create records it.
    */
   producer?: string;
   now?: () => string;
@@ -584,7 +584,7 @@ export function prepareKindDraftMutation(bundle: Bundle, plan: KindDraftPlan, ex
   const prepared: PreparedKindDraftMutation = {
     droppedLinks: [],
     options: {
-      seedGenerationClock: options.producer !== undefined && !plan.catalog, bundle, id: plan.candidateDoc.id,
+      seedGenerationClock: !plan.catalog, bundle, id: plan.candidateDoc.id,
       mode: plan.redraftOver ? "replace-document" : "create-only",
       expectedVersion: plan.redraftVersion,
       registry: plan.registry, strict: false, actor: options.actor, now: options.now,

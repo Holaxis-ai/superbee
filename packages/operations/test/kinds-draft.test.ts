@@ -326,9 +326,9 @@ test("apply stores the door's producer as generated.by and the actor as the upda
   for (const edition of ["0.2", "0.3"]) {
     const produced = await stored(edition, { producer: "claude-ai/0.1.0" });
     assert.deepEqual([produced.generated, produced.superbee_updated_by], [{ by: "claude-ai/0.1.0", at }, "human:pat"], edition);
-    // Without a producer the draft is written as before: no content producer, the actor as updater.
+    // Without a producer the actor is the content producer, as a plain create records it.
     const plain = await stored(edition, {});
-    assert.deepEqual([plain.generated, plain.superbee_updated_by], [undefined, "human:pat"], edition);
+    assert.deepEqual([plain.generated, plain.superbee_updated_by], [{ by: "human:pat", at }, "human:pat"], edition);
   }
   // OKF v0.1 has no generated block: the producer changes nothing.
   const legacy = await stored("0.1", { producer: "claude-ai/0.1.0" });

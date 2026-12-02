@@ -50,7 +50,7 @@ test("backend-independent built-in install, Kind draft/apply and typed strict in
     const instance = kindInstanceCandidate(kind, { title: "B", state: "active" });
     await mutateDocument({ bundle, id: "notes/b", mode: "create-only", registry, strict: true, buildCandidate: () => instance });
     assert.equal((await backend.read("notes/b")).doc.body, "# Summary\n");
-    assert.equal((await backend.read(plan.candidateDoc.id)).doc.frontmatter.generated, undefined);
+    assert.equal(((await backend.read(plan.candidateDoc.id)).doc.frontmatter.generated as { by?: string } | undefined)?.by, edition === "0.1" ? undefined : "process:author");
   }
 });
 
