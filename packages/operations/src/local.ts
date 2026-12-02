@@ -7,7 +7,7 @@
  */
 import { builtinRecipeSource } from "@superbee/core/builtin-recipes";
 import { BUNDLE_NAME_DOC_ID, BUNDLE_NAME_DOC_TYPE, declaredBundleId } from "@superbee/core/dependencies";
-import { edgeSelection, findEdges, type EdgeSource } from "@superbee/core/edges";
+import type { EdgeSource } from "@superbee/core/edges";
 import { docVersions, edgeSourceFromBackend, queryHeads } from "@superbee/core/engine";
 import { stringifyDoc, type Frontmatter } from "@superbee/core/document-codec";
 import { FilesystemBackend } from "@superbee/core/filesystem";
@@ -28,7 +28,7 @@ import type { LinkChange } from "./document-writes.js";
 import { documentsCreate } from "./documents-create.js";
 import { LOCAL_WRITE_RULES } from "./write-rules.js";
 import { documentsDelete, type DocumentDeleter } from "./documents-delete.js";
-import { documentsEdges, type EdgeReader, type EdgeSelection } from "./documents-edges.js";
+import { documentsEdges } from "./documents-edges.js";
 import { documentsHistory, type HistoryReader, type HistoryVersion } from "./documents-history.js";
 import { documentsQuery } from "./documents-query.js";
 import { documentsRead } from "./documents-read.js";
@@ -69,19 +69,6 @@ export function localEdgeSource(store: StorageBackend): EdgeSource {
   return {
     edges: async (selection, limit) => (await source()).edges(selection, limit),
     heads: async (ids) => (await source()).heads(ids),
-  };
-}
-
-/** `documents.edges.v1`'s older port over the same source: at most `limit` rows with only `from`,
- * `to` and `text`, or `too_large`. */
-export function localEdgeReader(store: StorageBackend): EdgeReader {
-  return async (selection, limit) => {
-    const list = (facet: EdgeSelection["from"]) => (facet === undefined ? undefined : [...facet.ids, ...facet.prefixes]);
-    const filter = { from: list(selection.from), to: list(selection.to), text: selection.text };
-    const read = await findEdges(localEdgeSource(store), edgeSelection(filter), limit);
-    if (read.status !== "ready") return read;
-    if (read.more) return { status: "too_large" };
-    return { status: "ready", edges: read.edges.map(({ from, to, text }) => ({ from, to, text })) };
   };
 }
 

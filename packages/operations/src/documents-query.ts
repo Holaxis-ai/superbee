@@ -38,11 +38,10 @@ export class QueryHeadTooLargeError extends ResultTooLargeError {
   }
 }
 
+/** The store. The operation reads the bundle's edition from its root `index.md` when an answer
+ * depends on it. */
 export interface QueryPorts {
   readonly store: StorageBackend;
-  /** The bundle's declared OKF edition, when the door has already read it (`null`: it declares
-   * none). Absent, `order: "newest"` reads the root `index.md` through the store. */
-  readonly okfVersion?: string | null;
 }
 
 /** The storage filter in a parsed query input. */
@@ -61,7 +60,6 @@ type Selection = Pick<z.output<typeof documentsQueryContract.input>, "fieldsAnyO
  */
 async function selectionOf(
   store: StorageBackend,
-  okfVersion: string | null | undefined,
   { fieldsAnyOf = {}, open }: Selection,
 ): Promise<((heads: HeadResult[]) => HeadResult[]) | undefined> {
   // One Core call per field, in Core's grammar (`key=a,b`); the contract keeps commas out of the
@@ -79,7 +77,7 @@ async function selectionOf(
     kinds = [...(await loadKinds(bundle)).kinds.values()];
     // The logical field's storage name depends on the edition, so an unreadable root fails the
     // query rather than matching under a guessed one.
-    if (logical) edition = okfVersion === undefined ? await readBundleOkfVersion(bundle) : (okfVersion ?? undefined);
+    if (logical) edition = await readBundleOkfVersion(bundle);
   }
   return (heads) =>
     steps.reduce(
@@ -90,11 +88,11 @@ async function selectionOf(
 
 export const documentsQuery = defineOperation(
   documentsQueryContract,
-  async ({ store, okfVersion }: QueryPorts, input, context) => {
+  async ({ store }: QueryPorts, input, context) => {
     // Keyset paging is defined in id order only.
     if (input.after !== undefined && input.order === "newest") throw new OperationRefusal("invalid_input");
     const skipped = new Map<string, string>();
-    const select = await selectionOf(store, okfVersion, input);
+    const select = await selectionOf(store, input);
     checkActive(context);
     const counting = input.count === true;
     const selected = await queryLimitedHeads(
@@ -108,7 +106,6 @@ export const documentsQuery = defineOperation(
       },
       {
         ...(input.after === undefined ? {} : { after: input.after }),
-        ...(okfVersion === undefined ? {} : { okfVersion }),
         ...(select === undefined ? {} : { select }),
         ...(counting ? { every: true } : {}),
       },

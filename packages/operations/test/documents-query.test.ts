@@ -81,21 +81,6 @@ test("newest order sorts by the meaningful change before the limit", async () =>
   ]);
 });
 
-test("a door that already read the edition hands it in, and newest order does not read the root", async () => {
-  const store = await storeWith(BUNDLE.filter(([id]) => id.startsWith("tasks/")));
-  const noRoot = new Proxy(store, {
-    get(target, property) {
-      if (property === "readReserved") return async () => Promise.reject(new Error("the root must not be read"));
-      const value = Reflect.get(target, property, target);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
-  assert.deepEqual(
-    await runOperation(documentsQuery, { order: "newest" }, { store: noRoot, okfVersion: "0.2" }, context()).then(ids),
-    ["tasks/c", "tasks/b", "tasks/a"],
-  );
-});
-
 test("keyset paging walks id order from after: '' without gaps or repeats", async () => {
   const store = await storeWith(BUNDLE);
   const seen: string[] = [];

@@ -10,7 +10,7 @@ import { searchDocuments, searchSourceFromBackend } from "@superbee/core/search"
 import type { StorageBackend } from "@superbee/core/storage";
 import { type OperationContext } from "../dist/index.js";
 import {
-  localEdgeReader,
+  localEdgeSource,
   localFolderLister,
   localHistoryReader,
   localOperations,
@@ -111,12 +111,14 @@ test("edges: Core's rows for the selectors, in Core's order, with only from, to 
   ]);
 });
 
-test("edges: more rows than the limit is too_large, never a cut page", async () => {
+test("edges: the local source answers more over the limit, and every row within it", async () => {
   const store = new MemoryBackend();
   await store.write("a", { id: "a", frontmatter: {}, body: "[b](b.md) [c](c.md)\n" });
-  const readEdges = localEdgeReader(store);
-  assert.deepEqual(await readEdges({}, 1), { status: "too_large" });
-  assert.equal(((await readEdges({}, 2)) as { edges: unknown[] }).edges.length, 2);
+  const edges = localEdgeSource(store);
+  const over = await edges.edges({}, 1);
+  assert.equal(over.status === "ready" && over.more, true);
+  const within = await edges.edges({}, 2);
+  assert.equal(within.status === "ready" && !within.more && within.edges.length, 2);
 });
 
 test("folder: direct children in id order, folders where their first id sorts, paged after a document or past a folder", async (t) => {
