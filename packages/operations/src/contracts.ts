@@ -109,6 +109,12 @@ export {
   kindsChangeFieldContract,
   type DefinitionDetails,
 } from "./kinds-change-field-contract.js";
+export {
+  KIND_DRAFT_MAX_INSTANCES,
+  KIND_DRAFT_MAX_OUTPUT_BYTES,
+  kindsApplyDraftContract,
+  kindsPreviewDraftContract,
+} from "./kinds-draft-contract.js";
 export { LINK_ADD_INPUT_BYTES, LINK_ADD_WARNING_CODES, linksAddContract } from "./links-add-contract.js";
 export {
   GRAPH_MAX_DOCUMENTS,

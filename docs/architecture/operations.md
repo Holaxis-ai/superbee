@@ -33,7 +33,7 @@ every door that offers it gives the same answer.
 ## The operations
 
 All are reads except the four document writes (`documents.create.v1`, `documents.update.v1`,
-`documents.replace.v1`, `documents.delete.v1`), `documents.verify.v1`, `recipes.apply-evolution.v1` and `recipes.apply-install.v1`. Each is a contract in `@superbee/operations/contracts` and an operation in
+`documents.replace.v1`, `documents.delete.v1`), `documents.verify.v1`, `kinds.change-field.v1`, `kinds.apply-draft.v1`, `links.add.v1`, `recipes.apply-evolution.v1` and `recipes.apply-install.v1`. Each is a contract in `@superbee/operations/contracts` and an operation in
 `@superbee/operations`, with the id and schemas a door already serves.
 
 | Operation | What it answers | Ports |
@@ -55,6 +55,10 @@ All are reads except the four document writes (`documents.create.v1`, `documents
 | `documents.replace.v1` | Replaces a stored document's whole authored frontmatter and body with Core's replace-document mutation at the version read, keeping its stored managed frontmatter as stored; never creates; the type may change and links follow the update's rules | `store`; optional `actor`, `producer`, `links: "replace"`, `rules` and `checkCandidate` |
 | `documents.delete.v1` | Removes a stored document at the version read; links to it are neither checked nor changed; the receipt's `version` names the removal | `store`; `deleteDocument` (`DocumentDeleter`): the removal, with its own compare-and-swap |
 | `documents.verify.v1` | Appends one OKF verification event `{ by, at }` with Core's verify mutation at the version read, checked strictly against the Kind; `by` is the door's `actor` and `at` its clock, never input; refuses OKF 0.1 (`verification_unsupported`), a door with no actor the edition can record, and a door whose `producer` is not its actor (`verifier_refused`) | `store`; `actor`; optional `producer`, `clock` and `checkCandidate` |
+| `kinds.change-field.v1` | Adds or removes one field on a Kind, as a patch of its definition; a narrowing change is checked against the documents of that type first (`definition_incompatible` names those it would make invalid, nothing saved) and again after the save, best effort (`data.warnings`) | `store`; optional `actor`, `producer`, `kinds`, `clock`, `onSaved` and `readLimitExceeded` (the store's own read bound, answered as `instance_bound`) |
+| `kinds.preview-draft.v1` | Core's draft of a Kind for a type no Kind declares anything for: inferred from the documents of that type (at most 5,000), or a built-in recipe's definition of it; the findings the documents would have under it, the declarations it leaves out with their cost, and the token an apply sends back | `store`; optional `readLimitExceeded` |
+| `kinds.apply-draft.v1` | Makes the draft again and saves it only if the token matches (else `version_conflict`): creates the definition, or rewrites a declined one in place at the version read; checks the documents again after the save, best effort, warning on any that fail beyond what the preview measured | `store`; optional `actor`, `producer`, `clock`, `onSaved` and `readLimitExceeded` |
+| `links.add.v1` | Appends one link to a stored document's body; the same target and text again changes nothing; Core's link findings come back as warnings and never block it | `store`; optional `actor`, `producer`, `kinds`, `clock`, `onSaved` and `checkCandidate` |
 | `recipes.preview-evolution.v1` | Core's plan to upgrade what a recipe installed, with the token an apply sends back; at most 100 blockers, all counted | `store`; `recipeSources` (Core's `RecipeSource` list) |
 | `recipes.apply-evolution.v1` | Applies exactly the previewed plan, or refuses saying what was written | `store`; `recipeSources`; optional `actor` |
 | `recipes.preview-install.v1` | The documents a recipe would create at a retained time (`preparedAt`), each target's action, what blocks the plan, and the token an apply sends back | `store`; `recipeSources`; a door's limits, each optional: `connectors`, `setLimits`, `readTargets`, `checkDefinitions`, `mayApply`; and `onInstalled` (Core's result). Every door installs into every edition Core writes, keeps a document that matches the recipe's or that this recipe wrote at an older version, blocks any other different target (`target_conflict`), and installs Kinds that link to a Kind the bundle lacks (listed as `missingKinds`) |
@@ -82,7 +86,7 @@ The CLI runs its local reads through these: `doc read` (`documents.read.v1`), `l
 (`documents.query.v1`, every page in id order; the comma sets, logical `progress_status`, `--open`,
 newest-first order and the total count are the command's own, over those pages, with the folder
 listed once per command; a head the operation cannot answer is skipped and named), `search` (`documents.search.v1` over the local search index) and `doc
-history` (`documents.history.v1`, paged), and `link connected` runs `documents.connected.v1`. The local MCP app reaches every local operation through
+history` (`documents.history.v1`, paged), and `link connected` runs `documents.connected.v1`. Its `kind field` runs `kinds.change-field.v1`, and `kind draft` runs `kinds.preview-draft.v1` (without `--apply`) and `kinds.apply-draft.v1` (with it); `kind dismiss` creates the decline record with `documents.create.v1`. The local MCP app reaches every local operation through
 the CLI's `view-workspace/v1`: a workspace's `runOperation` runs it on the folder (a hosted
 checkout's folder too, with its writes held to what sync can send), and the catalog runs a local
 or Git workspace's operations by id.

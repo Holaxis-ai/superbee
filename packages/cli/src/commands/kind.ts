@@ -71,7 +71,12 @@ every instance; H1 sections at 100% only; a builtin recipe's definition is adopt
 one governs the type), MEASURES the post-apply warning count by validating every instance, prices
 each optional-field/section promotion, and prints one exact apply command bound to a plan token.
 Applying requires that token; any instance write, edition change, or schema change in between
-refuses with STALE_HEAD and the fresh-draft command. Apply only after the human accepts.
+refuses with STALE_HEAD and the fresh-draft command. Apply only after the human accepts. After
+the save the instances are checked once more; any written meanwhile that fail the saved Kind are
+named under instance_warnings.
+A type with more than 5,000 instances is not drafted, nor is a type a Kind governs under a
+near-miss spelling (case, spaces, hyphens, underscores), nor Convention, Connector, View or Site,
+the model's own types.
 When a governs-only convention already names the type (a dismissal or a hand-authored record),
 draft redrafts it in place: the id, title and every frontmatter key the draft does not own are
 kept; any description or body it would replace is listed under replaces_prose, and any other
@@ -80,6 +85,8 @@ existing value it changes under replaces_fields, with current and proposed value
 'kind dismiss' records a deliberate human decline as a declaration-free convention (governs only,
 zero validation obligations) so no future session re-proposes a Kind for that type — on any
 machine, once the bundle syncs. Reopen later with 'kind draft' (a dismissal is redraftable).
+A type already declined, governed (under any near-miss spelling) or one of the model's own types
+is refused, and nothing is written.
 
 Options:
   --required            Add the field as REQUIRED (default: optional; 'field add' only)

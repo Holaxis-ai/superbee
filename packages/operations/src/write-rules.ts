@@ -22,6 +22,7 @@ import {
 } from "@superbee/core/dependencies";
 import { DocumentReplaceRefusedError } from "@superbee/core/document-replace-rules";
 import { kindTypeKey } from "@superbee/core/kind-undeclared-fields";
+import type { KindConvention, KindRegistry } from "@superbee/core/kinds";
 import { loadKinds } from "@superbee/core/kinds-load";
 import type { OkfDocument, StorageBackend } from "@superbee/core/storage";
 import { canonicalJson } from "./canonical-json.js";
@@ -127,13 +128,29 @@ function assertConventionSchema(stored: OkfDocument, candidate: OkfDocument, at:
   throw refused(WRITE_RULE_MESSAGES.convention_schema, `${at}.${changed}`, cause);
 }
 
+/** The types whose Kind is the model's own: never changed by a Kind field change, drafted or
+ * declined. */
+export const RESERVED_GOVERNED_TYPES: ReadonlySet<string> = new Set(["Convention", "Connector", "View", "Site"]);
+const RESERVED_KEYS: ReadonlySet<string> = new Set([...RESERVED_GOVERNED_TYPES].map(kindTypeKey));
+
+/** Whether `type` is one of {@link RESERVED_GOVERNED_TYPES}, in any spelling the registry's
+ * near-miss check treats as the same type. */
+export const isReservedGovernedType = (type: string): boolean => RESERVED_KEYS.has(kindTypeKey(type));
+
+/** The Kind of `registry` that governs `type` or a near-miss spelling of it (case, spacing,
+ * hyphens and underscores ignored, as the registry's near-miss check reads a type), if any. */
+export function kindGoverning(registry: KindRegistry, type: string): KindConvention | undefined {
+  return [...registry.kinds.values()].find((kind) => kindTypeKey(kind.governs) === kindTypeKey(type));
+}
+
 /** A new Convention governs only a type no stored Convention governs, in any spelling the
- * registry's near-miss check treats as the same type. */
+ * registry's near-miss check treats as the same type. A Convention for one of the model's own types
+ * (`RESERVED_GOVERNED_TYPES`) may still be created here: no recipe defines the View Kind, so a
+ * hand-authored one is how a folder declares it. */
 async function assertNewConvention(store: StorageBackend, candidate: OkfDocument, at: string): Promise<void> {
   const governs = candidate.frontmatter.governs;
   if (!candidate.id.startsWith("conventions/") || candidate.frontmatter.type !== "Convention" || typeof governs !== "string") return;
-  const registry = await loadKinds({ root: "/", backend: store });
-  const existing = [...registry.kinds.values()].find((kind) => kindTypeKey(kind.governs) === kindTypeKey(governs));
+  const existing = kindGoverning(await loadKinds({ root: "/", backend: store }), governs);
   if (existing === undefined) return;
   const cause = new DocumentReplaceRefusedError({ reason: "convention_overwrite", id: existing.id, governs: existing.governs });
   throw refused(WRITE_RULE_MESSAGES.convention_governed, `${at}.governs`, cause);
