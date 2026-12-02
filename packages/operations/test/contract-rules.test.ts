@@ -9,6 +9,7 @@ import { isHostedBundleId } from "@superbee/core/dependencies";
 import { assertSafeConceptId } from "@superbee/core/storage";
 import { SEARCH_FACETS, SEARCH_LIMITS, SEARCH_MATCHES, SEARCH_MATCH_FIELDS } from "@superbee/core/search";
 import { BUNDLE_SECTIONS } from "@superbee/core/system-documents";
+import { TRUST_TIERS } from "@superbee/core/verification";
 import * as copies from "../dist/contract-rules.js";
 
 test("the copied constants equal Core's", () => {
@@ -17,6 +18,7 @@ test("the copied constants equal Core's", () => {
   assert.deepEqual(copies.SEARCH_MATCHES, SEARCH_MATCHES);
   assert.deepEqual(copies.SEARCH_FACETS, SEARCH_FACETS);
   assert.deepEqual(copies.SEARCH_MATCH_FIELDS, SEARCH_MATCH_FIELDS);
+  assert.deepEqual(copies.TRUST_TIERS, TRUST_TIERS);
 });
 
 const core = (id: unknown) => {

@@ -5,8 +5,9 @@
  * module owns CLI presentation — verb-specific error wording, remote error hints,
  * help text, and the best-effort board attribution hook. Core enforces body-replace
  * guards on every fresh candidate. `doc field` and `doc update` run `documents.update.v1`
- * (`runUpdate`) and a delete runs `documents.delete.v1` (`runDelete`): the operations hosted and the
- * local app run too. A command's run step calls `runMutation`, `runUpdate` or `runDelete`, which
+ * (`runUpdate`), `doc verify` runs `documents.verify.v1` (`runVerify`) and a delete runs
+ * `documents.delete.v1` (`runDelete`): the operations hosted and the local app run too. A
+ * command's run step calls `runMutation`, `runUpdate`, `runVerify` or `runDelete`, which
  * word nothing; its print step words their failures with `mutationCliError` or `deleteCliError`.
  * `mutateDoc` and `deleteMutatedDoc` do both at once. The mutation-seam boundary test pins that
  * every other CLI writer reaches core's `mutateDocument` only through this module or as a
@@ -57,6 +58,7 @@ import {
   documentsDelete,
   documentsReplace,
   documentsUpdate,
+  documentsVerify,
   OperationRefusal,
   runParsed,
   type ChangePorts,
@@ -340,6 +342,38 @@ export async function runUpdate(run: UpdateRun): Promise<OperationWritten> {
       if (retriesConflict(error, ["version_conflict"], expectedVersion, attempt)) continue;
       throw operationFailure(error);
     }
+  }
+}
+
+export interface VerifyRun {
+  bundle: Bundle;
+  id: ConceptId;
+  registry: KindRegistry;
+  /** The verifier: the command's resolved actor. */
+  actor: string;
+  /** The caller's version. Absent: each attempt verifies the version it read, retried on a conflict. */
+  expectedVersion?: Version;
+  /** The instant recorded (`--at`); absent, the request's clock. */
+  clock?: Date;
+}
+
+/**
+ * Records `actor` as a verifier of a stored document with `documents.verify.v1`, the actor as the
+ * door's identity, never as input. Core's mutation runs inside the operation: the edition gate,
+ * the read, the caller's version (without one, the operation retries a concurrent change), the
+ * append. Words nothing: the failure behind a
+ * refusal (Core's error, or the checkout guard's) reaches the caller as thrown.
+ */
+export async function runVerify(run: VerifyRun): Promise<OperationWritten> {
+  const { bundle, id, registry, actor, expectedVersion } = run;
+  const { ports, written } = writePorts(bundle, registry, actor, {});
+  try {
+    const input = { documentId: id, ...(expectedVersion === undefined ? {} : { expectedVersion }) };
+    const clock = run.clock;
+    await runParsed(documentsVerify, { ...ports, ...(clock === undefined ? {} : { clock: () => clock }) }, input, cliOperationContext());
+    return written();
+  } catch (error) {
+    throw operationFailure(error);
   }
 }
 

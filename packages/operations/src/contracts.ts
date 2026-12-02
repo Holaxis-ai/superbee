@@ -41,6 +41,8 @@ export {
 } from "./documents-update-contract.js";
 export { documentsReplaceContract } from "./documents-replace-contract.js";
 export { DOCUMENT_DELETE_INPUT_BYTES, documentsDeleteContract } from "./documents-delete-contract.js";
+export { documentsVerifyContract } from "./documents-verify-contract.js";
+export { TRUST_TIERS } from "./contract-rules.js";
 export {
   BODY_DIAGNOSTIC_MESSAGES,
   DOCUMENT_WRITE_MESSAGES,

@@ -401,6 +401,19 @@ test("an operation run on a checkout's folder is held to what sync can send: a h
   assert.equal(c.host.requests.length, 0, "nothing reaches the host");
 });
 
+test("a verification run on a checkout's folder is held as doc verify is: invalid_input, not applied, nothing sent", async () => {
+  const c = await hostedCheckout();
+  const { bundle } = await createCatalogWorkspaceResolver({ home: c.home }).open(BUNDLE);
+  const before = await readFile(path.join(c.folder, "notes", "alpha.md"), "utf8");
+  const held = await runLocalOperation(bundle, "documents.verify.v1", { documentId: "notes/alpha" }, { actor: "human:ada" });
+  assert.equal(held.ok, false);
+  const error = (held as { error: Record<string, unknown> }).error;
+  assert.deepEqual([error.code, error.writeState, error.retryable], ["invalid_input", "not_applied", false]);
+  assert.match(String(error.message), /verification is a managed field the host records/);
+  assert.equal(await readFile(path.join(c.folder, "notes", "alpha.md"), "utf8"), before);
+  assert.equal(c.host.requests.length, 0, "nothing reaches the host");
+});
+
 test("history with content answers on a checkout's folder and on an unbound copy, through the guard", async () => {
   const c = await hostedCheckout();
   await cp(c.folder, path.join(c.cwd, "copy"), { recursive: true });

@@ -373,7 +373,8 @@ is current if it was recorded at or after the last meaningful content change. Ea
 remain in the document's history. Current human verifications yield 'human-reviewed'.
 Other current verifications yield 'machine-confirmed'. Without a current event, the tier is 'unverified'.
 
-Requires an OKF 0.2 or 0.3 bundle and an explicit verifier.
+Requires an OKF 0.2 or 0.3 bundle and an explicit verifier. Like every write, the document must
+satisfy its Kind, or nothing is written.
 
 Options:
   --actor <actor>        The verifier (also read from SUPERBEE_ACTOR). Must be an OKF actor:
@@ -381,6 +382,7 @@ Options:
                          <producer>/<version> for an agent or tool (e.g. openai/codex).
   --at <iso-8601>        The confirmation instant (default: now). Include the timezone offset.
                          OKF 0.3 also accepts a calendar date, interpreted as UTC midnight.
+                         Stored as an ISO UTC instant.
   --expected-version <v> Optimistic compare-and-swap: append ONLY if the doc still matches this token
                          (from a prior read/write receipt or 'doc history'); a moved head is
                          STALE_HEAD (exit 5). Omit for a normal, bounded-retry verification.

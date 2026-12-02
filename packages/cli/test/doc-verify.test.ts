@@ -95,7 +95,8 @@ test("local OKF 0.3 CLI writes, repairs a link, and records a date verification 
     generated: { by: actor, at: "2025-01-01", import_context: "fixture" }, retained: { key: "value" } } });
   const reviewed = await run(["verify", id, "--at", "2025-02-01"], "human:reviewer");
   assert.equal(reviewed.trust, "human-reviewed");
-  assert.deepEqual(reviewed.verified, { count: 1, latest_at: "2025-02-01" });
+  // A calendar date is read as UTC midnight and stored as that instant.
+  assert.deepEqual(reviewed.verified, { count: 1, latest_at: "2025-02-01T00:00:00.000Z" });
 
   const formatted = "Read  the [source][ref].\n\n[ref]: ./the-source.md\n";
   const format = await run(["update", id, "--body", formatted, "--expected-version", String(reviewed.version)]);
@@ -114,7 +115,7 @@ test("local OKF 0.3 CLI writes, repairs a link, and records a date verification 
   assert.equal(persisted.body, formatted);
   assert.deepEqual(persisted.frontmatter.retained, { key: "value" });
   assert.equal((persisted.frontmatter.generated as { import_context: string }).import_context, "fixture");
-  assert.deepEqual(persisted.frontmatter.verified, [{ by: "human:reviewer", at: "2025-02-01" }]);
+  assert.deepEqual(persisted.frontmatter.verified, [{ by: "human:reviewer", at: "2025-02-01T00:00:00.000Z" }]);
 
   await expectCliError(run(["delete", id]), "USAGE", /require expectedVersion/);
   await expectCliError(run(["delete", id, "--expected-version", String(format.version)]), "STALE_HEAD");

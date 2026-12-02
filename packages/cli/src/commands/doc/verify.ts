@@ -7,6 +7,10 @@ import { renderUsage } from "../../output.js";
 // meaningful-change comparator already excludes `verified` from that judgment; this verb relies on
 // it rather than re-deriving it. Storage attribution (`superbee_updated_by`) still records who
 // wrote the revision, exactly as `doc update` does.
+//
+// The write runs `documents.verify.v1` (`runVerify`): the resolved actor is this door's identity
+// and `--at` its clock, never operation input. Like every write, the result must satisfy
+// its Kind, or nothing is written.
 import { parseArgs } from "node:util";
 import {
   isOkfActor,
@@ -16,6 +20,7 @@ import {
   loadKinds,
   trustTier,
   verificationEvents,
+  type Version,
 } from "@superbee/core";
 import {
   assertResolvedLocalRouteIdentity,
@@ -27,7 +32,7 @@ import { CLI_LEAVES } from "../../command-spec.js";
 import { CliError } from "../../errors.js";
 import { render, resolveMode } from "../../output.js";
 import { cliInvocation } from "../../invocation.js";
-import { mutateDoc } from "../../mutate.js";
+import { firePostPersist, mutationCliError, runVerify, type MutateResult } from "../../mutate.js";
 import { boardPostPersistHook } from "../../board-attribution.js";
 import { resolveActor } from "../../actor.js";
 import { actorRefusal } from "../../actor-guidance.js";
@@ -117,55 +122,59 @@ export async function docVerify(argv: string[], deps: Partial<DocCliDeps>): Prom
     });
   }
 
-  let at = values.at?.trim() ?? new Date().toISOString();
-  if (okfVersion === "0.2" && values.at !== undefined) {
-    // An instant, not a wall-clock reading: without a zone designator the same command would record
-    // a different instant on every host (and defeat the identical-event no-op), so `Z` or an
-    // explicit offset is required and the value is normalized to UTC.
-    // Core's strict parser, not Date.parse: an impossible calendar date (2026-02-30) must be
-    // refused, never rolled forward into an instant the caller did not supply.
-    const ms = parseIsoInstant(at);
+  // `--at` is the instant this door's clock gives the operation, stored as an ISO UTC instant. OKF 0.3
+  // also takes a calendar date, read as UTC midnight. Core's strict parser, not Date.parse: a value
+  // without a zone, or an impossible calendar date (2026-02-30), is refused, never guessed.
+  let clock: Date | undefined;
+  if (values.at !== undefined) {
+    const raw = values.at.trim();
+    const ms = parseIsoInstant(okfVersion === "0.3" && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00Z` : raw);
     if (ms === null) {
       throw new CliError(
         "USAGE",
-        "--at must be a real ISO-8601 date-time WITH a timezone designator (e.g. 2026-09-07T12:00:00Z or 2026-09-07T14:00:00+02:00); a date-only, zone-less, or impossible calendar value is refused",
+        okfVersion === "0.3"
+          ? "--at must be a real calendar date (2026-09-07) or ISO-8601 date-time WITH a timezone designator (e.g. 2026-09-07T12:00:00Z or 2026-09-07T14:00:00+02:00); a zone-less or impossible value is refused"
+          : "--at must be a real ISO-8601 date-time WITH a timezone designator (e.g. 2026-09-07T12:00:00Z or 2026-09-07T14:00:00+02:00); a date-only, zone-less, or impossible calendar value is refused",
         { help: `${cliInvocation()} doc verify ${commandToken(id)} --actor ${commandToken(actor)} --at <iso-8601>` },
       );
     }
-    at = new Date(ms).toISOString();
+    clock = new Date(ms);
   }
 
   const registry = await loadKinds(bundle);
   if (route) await assertResolvedLocalRouteIdentity(route);
-  const result = await mutateDoc({
-    bundle,
-    id,
-    mode: "patch",
-    onAbsent: "fail",
-    registry,
-    strict: false,
-    helpOnKindReject: `${cliInvocation()} kinds`,
-    actor,
-    persistActor: true,
-    expectedVersion: expectedVersion?.trim(),
-    // No body-replace posture: the body is handed back untouched on every attempt.
-    onPersisted: boardPostPersistHook(route ? boardAttributionForRoute(route) : { kind: "none" }, actor),
-    input: (_existing, context) => {
-      if (context.okfVersion !== okfVersion) throw new CliError("STALE_HEAD", "The bundle edition changed. Retry against the current edition.");
-      return { kind: "verify", event: { by: actor, at } };
-    },
-    errors: {
-      notFound: () =>
-        new CliError("NOT_FOUND", `no concept document at id '${id}'`, { help: `${cliInvocation()} list` }),
-      staleHead: (err) =>
-        new CliError(
-          "STALE_HEAD",
-          `'${id}' has moved since --expected-version ${commandToken(String(err.expected))} was read (current: ` +
-            `${err.actual ?? "absent"}) — re-read and retry with the current version.`,
-          { help: `${cliInvocation()} doc read ${commandToken(id)}`, details: { expected: err.expected, actual: err.actual } },
-        ),
-    },
-  });
+  let result: MutateResult;
+  try {
+    ({ result } = await runVerify({
+      bundle,
+      id,
+      registry,
+      actor,
+      ...(expectedVersion === undefined ? {} : { expectedVersion: expectedVersion.trim() as Version }),
+      ...(clock === undefined ? {} : { clock }),
+    }));
+  } catch (error) {
+    throw await mutationCliError(error, {
+      bundle,
+      id,
+      mode: "patch",
+      registry,
+      helpOnKindReject: `${cliInvocation()} kinds`,
+      strictWrite: true,
+      errors: {
+        notFound: () =>
+          new CliError("NOT_FOUND", `no concept document at id '${id}'`, { help: `${cliInvocation()} list` }),
+        staleHead: (err) =>
+          new CliError(
+            "STALE_HEAD",
+            `'${id}' has moved since --expected-version ${commandToken(String(err.expected))} was read (current: ` +
+              `${err.actual ?? "absent"}) — re-read and retry with the current version.`,
+            { help: `${cliInvocation()} doc read ${commandToken(id)}`, details: { expected: err.expected, actual: err.actual } },
+          ),
+      },
+    });
+  }
+  if (result.changed) await firePostPersist(boardPostPersistHook(route ? boardAttributionForRoute(route) : { kind: "none" }, actor));
 
   const events = verificationEvents(result.doc.frontmatter);
   const latest = latestVerifiedAt(events, okfVersion);
