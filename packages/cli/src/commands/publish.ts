@@ -74,8 +74,10 @@ plan, and what will happen to the folder.
 
 Each document's provenance (generated, timestamp, actor, okf_version, superbee_updated_by,
 verified) travels as its file states it, a claim rather than a verification, so the bundle reads
-on the host as it does here. The host still records the creation as yours, and stamps the writer
-itself on every later edit. The preview and the receipt count each field.
+on the host as it does here. Attribution spelled like an identity only the host assigns (person:,
+app:, mcp/ and the like) stays behind: such an updater is dropped and such a producer becomes the
+host's. The host still records the creation as yours, and stamps the writer itself on every later
+edit. The preview and the receipt count each field.
 
 A bundle within one request's bounds (at most 1,000 documents, 100 other files of 1 MB each,
 1,000 earlier versions, 1,500 objects in all, 3 MiB) is sent in one request. A larger one is sent
@@ -280,7 +282,7 @@ function provenanceOf(plan: PublishPlan): Record<string, unknown> {
   return {
     carried: plan.provenance.carried,
     dropped: plan.provenance.dropped,
-    note: "provenance travels as each file states it (a claim, not a verification), so documents read on the host as they do here; the host records the creation as yours and stamps the writer itself on every later edit",
+    note: "provenance travels as each file states it (a claim, not a verification), except attribution spelled like an identity only the host assigns, so documents read on the host as they do here; the host records the creation as yours and stamps the writer itself on every later edit",
   };
 }
 

@@ -164,7 +164,7 @@ test("a staged creation carries provenance as authored, attribution and verifica
   await writeFile(path.join(folder, "index.md"), ROOT);
   await writeFile(
     path.join(folder, "a.md"),
-    "---\ntype: Note\ngenerated:\n  by: agent:writer\n  at: 2026-09-01T00:00:00.000Z\nverified:\n  - by: person:ada\n    at: 2026-09-02T00:00:00.000Z\nsuperbee_updated_by: person:ada\ntimestamp: 2026-09-03T00:00:00Z\nactor: person:ada\n---\nA\n",
+    "---\ntype: Note\ngenerated:\n  by: agent:writer\n  at: 2026-09-01T00:00:00.000Z\nverified:\n  - by: person:ada\n    at: 2026-09-02T00:00:00.000Z\nsuperbee_updated_by: human:ada\ntimestamp: 2026-09-03T00:00:00Z\nactor: person:ada\n---\nA\n",
   );
   await writeFile(path.join(folder, "big.bin"), Buffer.alloc(BIG_FILE, 1));
   const fake = new FakeCreateHost();
@@ -179,12 +179,37 @@ test("a staged creation carries provenance as authored, attribution and verifica
     type: "Note",
     generated: { by: "agent:writer", at: "2026-09-01T00:00:00.000Z" },
     verified: [{ by: "person:ada", at: "2026-09-02T00:00:00.000Z" }],
-    superbee_updated_by: "person:ada",
+    superbee_updated_by: "human:ada",
     // An OKF 0.2 legacy timestamp is kept as the file spells it, as a local engine reads it.
     timestamp: "2026-09-03T00:00:00Z",
     actor: "person:ada",
   });
   assert.deepEqual(receipt.checkout, { matched: 1, placed: 0, conflicts: 0, local_only: 0 });
+  await assertCheckout(h, folder);
+});
+
+test("a staged creation does not carry attribution spelled like an identity only the host assigns", async () => {
+  const h = await harness();
+  const folder = path.join(h.cwd, "staged-host-attribution");
+  await mkdir(folder, { recursive: true });
+  await writeFile(path.join(folder, "index.md"), ROOT);
+  await writeFile(path.join(folder, "a.md"), "---\ntype: Note\ngenerated:\n  by: mcp/unverified-client\n  at: 2026-09-01T00:00:00.000Z\nsuperbee_updated_by: person:ada\n---\nA\n");
+  await writeFile(path.join(folder, "b.md"), "---\ntype: Note\ngenerated:\n  by: anthropic/claude\n  at: 2026-09-01T00:00:00.000Z\nsuperbee_updated_by: Ada Lovelace\n---\nB\n");
+  await writeFile(path.join(folder, "big.bin"), Buffer.alloc(BIG_FILE, 1));
+  const fake = new FakeCreateHost();
+  const receipt = await run(h, ["--to", "hosted", "--dir", folder, "--host", HOST, "--yes"], fake);
+  assert.deepEqual((receipt.sent as Record<string, unknown>).provenance, {
+    carried: { generated: 2, timestamp: 0, actor: 0, okf_version: 0, superbee_updated_by: 1, verified: 0 },
+    dropped: { superbee_updated_by: 1 },
+  });
+  const staged = stageBodies(fake).flatMap((body) => body.documents as { id: string; frontmatter: Record<string, unknown> }[]);
+  // As the host's one-shot creation stores it: the updater dropped, the producer the host's own.
+  assert.deepEqual(staged.find((doc) => doc.id === "a")?.frontmatter, { type: "Note", generated: { by: "process:superbee-hosted", at: "2026-09-01T00:00:00.000Z" } });
+  // A local agent's name and free text stay the folder's claim.
+  assert.deepEqual(staged.find((doc) => doc.id === "b")?.frontmatter, { type: "Note", generated: { by: "anthropic/claude", at: "2026-09-01T00:00:00.000Z" }, superbee_updated_by: "Ada Lovelace" });
+  // The local file is left as it was, and the checkout matches: only managed fields differ.
+  assert.match(await readFile(path.join(folder, "a.md"), "utf8"), /superbee_updated_by: person:ada/);
+  assert.deepEqual(receipt.checkout, { matched: 2, placed: 0, conflicts: 0, local_only: 0 });
   await assertCheckout(h, folder);
 });
 
