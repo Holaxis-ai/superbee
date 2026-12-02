@@ -653,6 +653,8 @@ async function requeueRefused(store: JournaledBackend, eligible: (row: IntentRec
         createdAt: new Date().toISOString(),
         ...(row.after !== undefined ? { after: row.after } : {}),
         ...(row.recreates !== undefined ? { recreates: row.recreates } : {}),
+        // The same bytes under a fresh identity: the producer the refused intent recorded.
+        ...(row.producer !== undefined ? { producer: row.producer } : {}),
       },
       supersede,
     });

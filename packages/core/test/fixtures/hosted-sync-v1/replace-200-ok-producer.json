@@ -1,0 +1,27 @@
+{
+  "name": "replace-200-ok-producer",
+  "description": "A replace with a content change naming its producer: it commits, generated.by as named.",
+  "route": "/sync/v1/replace",
+  "rows": [
+    "200 ok"
+  ],
+  "request": {
+    "method": "POST",
+    "headers": {
+      "content-type": "application/json",
+      "x-superbee-write-request": "4a2f9c1e-8b3d-4e6f-9a1b-000000000021",
+      "x-superbee-checkout": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "x-superbee-producer": "anthropic/claude"
+    },
+    "body": "{\"bundleId\":\"notes.a\",\"documentId\":\"notes/producer\",\"expectedVersion\":\"sha256:9bd5afd61076e3127bcbb3c58f700ab41d96d3f1fe39c68ad707159800e10a61\",\"frontmatter\":{\"type\":\"Note\"},\"body\":\"producer edited\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-superbee-write-settled": "4a2f9c1e-8b3d-4e6f-9a1b-000000000021"
+    },
+    "body": "{\"ok\":true,\"operationId\":\"documents.replace.v1\",\"data\":{\"bundleId\":\"notes.a\",\"documentId\":\"notes/producer\",\"version\":\"sha256:013c0a189a6ed5c9df1bd38a544ed644cab5107b76cb0eefeea13d616362af98\",\"changed\":true,\"links\":{\"count\":0,\"targets\":[],\"truncated\":false}}}",
+    "truncated": false
+  }
+}

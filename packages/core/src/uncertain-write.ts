@@ -52,6 +52,13 @@ export interface OperationIntent {
    * conflict.
    */
   recreates?: Version;
+  /**
+   * The content producer a whole-document write names to the authority (a hosted push's
+   * `X-Superbee-Producer`): recorded with the intent when it is queued and sent as recorded on
+   * every submission and lookup, never recomputed from `content`, so a lookup names what its
+   * write named. Absent: the authority records its own producer.
+   */
+  producer?: string;
   /** The shared version the local edit was made against, or `null` for a create. */
   base: Version | null;
   /** The content-addressed version of `content`. */

@@ -1,0 +1,27 @@
+{
+  "name": "create-200-ok-producer",
+  "description": "A create naming the content producer the pushed document names (X-Superbee-Producer): it commits, and the host stores it as generated.by with the person as superbee_updated_by.",
+  "route": "/sync/v1/create",
+  "rows": [
+    "200 ok"
+  ],
+  "request": {
+    "method": "POST",
+    "headers": {
+      "content-type": "application/json",
+      "x-superbee-write-request": "4a2f9c1e-8b3d-4e6f-9a1b-000000000020",
+      "x-superbee-checkout": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "x-superbee-producer": "anthropic/claude"
+    },
+    "body": "{\"bundleId\":\"notes.a\",\"documentId\":\"notes/producer\",\"expectAbsent\":true,\"frontmatter\":{\"type\":\"Note\"},\"body\":\"producer\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-superbee-write-settled": "4a2f9c1e-8b3d-4e6f-9a1b-000000000020"
+    },
+    "body": "{\"ok\":true,\"operationId\":\"documents.create.v1\",\"data\":{\"bundleId\":\"notes.a\",\"documentId\":\"notes/producer\",\"version\":\"sha256:9bd5afd61076e3127bcbb3c58f700ab41d96d3f1fe39c68ad707159800e10a61\",\"changed\":true,\"links\":{\"count\":0,\"targets\":[],\"truncated\":false}}}",
+    "truncated": false
+  }
+}

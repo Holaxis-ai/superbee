@@ -238,6 +238,43 @@ test("writes name the agent the sync runs under (X-Superbee-Via), and a token th
   }
 });
 
+test("a push names the content producer a tool stamped on the file (X-Superbee-Producer); a hand edit names none", async () => {
+  const h = await harness();
+  const agent = (by: string) => (doc: { frontmatter: Record<string, unknown>; body: string }) => {
+    doc.frontmatter.generated = { by, at: "2030-02-01T00:00:00.000Z" };
+    doc.body = `Written by ${by}.\n`;
+  };
+  // An agent's CLI write stamps generated: the push names its producer, and the host records it
+  // with the person as the updater. Its lost answer is looked up naming the same producer.
+  await edit(h, "notes/alpha", agent("anthropic/claude"));
+  let dropped = false;
+  h.host.hook = (call) => (call.route === "replace" && !dropped ? ((dropped = true), { kind: "apply-then-drop" }) : undefined);
+  const first = await runSync(h);
+  h.host.hook = undefined;
+  assert.equal(rowFor(first, "notes/alpha")?.state, "committed");
+  assert.deepEqual(h.host.writes.map((call) => [call.route, call.producer]), [["replace", "anthropic/claude"], ["outcome", "anthropic/claude"]]);
+  const stored = hostDoc(h, "notes/alpha").frontmatter;
+  assert.equal((stored.generated as { by: string }).by, "anthropic/claude");
+  assert.equal(stored.superbee_updated_by, h.host.principal);
+  assert.ok(!("generated" in (h.host.writes[0]!.body.frontmatter as object)), "the producer travels as a header, never as frontmatter");
+  // A hand edit of the folder's copy leaves generated as the host stored it: no producer.
+  h.host.writes.length = 0;
+  await edit(h, "notes/alpha", (doc) => void (doc.body = "Typed by hand.\n"));
+  await runSync(h);
+  assert.deepEqual(h.host.writes.map((call) => [call.route, call.producer]), [["replace", null]]);
+  // A new file an agent wrote names it too; a producer a push may not name is never sent.
+  h.host.writes.length = 0;
+  await writeFile(path.join(h.folder, "notes/new.md"), "---\ntype: Note\ngenerated:\n  by: openai/codex\n  at: '2030-02-01T00:00:00.000Z'\n---\nNew.\n");
+  await writeFile(path.join(h.folder, "notes/hosted.md"), "---\ntype: Note\ngenerated:\n  by: mcp/unverified-client\n  at: '2030-02-01T00:00:00.000Z'\n---\nClaimed.\n");
+  await writeFile(path.join(h.folder, "notes/process.md"), "---\ntype: Note\ngenerated:\n  by: process:superbee\n  at: '2030-02-01T00:00:00.000Z'\n---\nProcess.\n");
+  await runSync(h);
+  assert.deepEqual(
+    Object.fromEntries(h.host.writes.map((call) => [call.body.documentId, call.producer])),
+    { "notes/new": "openai/codex", "notes/hosted": null, "notes/process": null },
+  );
+  assert.equal((hostDoc(h, "notes/new").frontmatter.generated as { by: string }).by, "openai/codex");
+});
+
 test("a new file is created against absence, and creates are sent before replaces", async () => {
   const h = await harness();
   await edit(h, "notes/alpha", (doc) => void (doc.body = "Links to [Gamma](gamma.md).\n"));

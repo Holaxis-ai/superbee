@@ -1,0 +1,26 @@
+{
+  "name": "outcome-200-committed-create-producer",
+  "description": "The committed create that named its producer, looked up by identity with the same producer: the committed bytes, generated.by as named.",
+  "route": "/sync/v1/outcome",
+  "rows": [
+    "200 committed"
+  ],
+  "request": {
+    "method": "POST",
+    "headers": {
+      "content-type": "application/json",
+      "x-superbee-write-request": "4a2f9c1e-8b3d-4e6f-9a1b-000000000020",
+      "x-superbee-checkout": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "x-superbee-producer": "anthropic/claude"
+    },
+    "body": "{\"bundleId\":\"notes.a\",\"documentId\":\"notes/producer\",\"expectAbsent\":true,\"frontmatter\":{\"type\":\"Note\"},\"body\":\"producer\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8"
+    },
+    "body": "{\"schemaVersion\":1,\"requestId\":\"4a2f9c1e-8b3d-4e6f-9a1b-000000000020\",\"binding\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"status\":\"committed\",\"result\":{\"ok\":true,\"operationId\":\"documents.create.v1\",\"data\":{\"bundleId\":\"notes.a\",\"documentId\":\"notes/producer\",\"version\":\"sha256:9bd5afd61076e3127bcbb3c58f700ab41d96d3f1fe39c68ad707159800e10a61\",\"changed\":true,\"links\":{\"count\":0,\"targets\":[],\"truncated\":false}}},\"content\":{\"encoding\":\"base64\",\"version\":\"sha256:9bd5afd61076e3127bcbb3c58f700ab41d96d3f1fe39c68ad707159800e10a61\",\"bytes\":\"LS0tCnR5cGU6IE5vdGUKZ2VuZXJhdGVkOgogIGJ5OiBhbnRocm9waWMvY2xhdWRlCiAgYXQ6ICcyMDMwLTAxLTAxVDAwOjAwOjAwLjAwMFonCnN1cGVyYmVlX3VwZGF0ZWRfYnk6ICdwZXJzb246Ym90aCcKLS0tCnByb2R1Y2VyCg==\"}}",
+    "truncated": false
+  }
+}

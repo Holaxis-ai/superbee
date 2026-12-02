@@ -5,6 +5,7 @@
  * whole-document write transport are the same for every client. Hosted Superbee serves the
  * `/sync/v1` routes it targets; `@superbee/core/hosted-client` is the headless client built on it.
  */
+export * from "./attribution.js";
 export * from "./carrier.js";
 export * from "./answer-rows.js";
 export * from "./read-adapter.js";

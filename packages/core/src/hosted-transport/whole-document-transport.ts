@@ -51,6 +51,7 @@ import {
   type WriteResult,
 } from "./answer-rows.js";
 import { DELETE_OPERATION_ID } from "./answer-rows.js";
+import { HOSTED_PRODUCER, isHostAssignedAttribution, isPushableProducer } from "./attribution.js";
 import { HostedCarrierError, isAcceptedDeletionCount, isAgentLabelVia, type HostedAnswer, type HostedCarrier, type HostedRequestOptions } from "./carrier.js";
 import { isContentVersion } from "../version-transport.js";
 import { OPERATIONS_RETENTION_SKEW_MS, type HostedReadAdapter } from "./read-adapter.js";
@@ -73,21 +74,6 @@ export const HOSTED_MANAGED_FIELDS: ReadonlySet<string> = new Set(["actor", "sup
 export const IMPORT_CARRIED_FIELDS: readonly string[] = Object.freeze(["generated", "timestamp", "actor", "okf_version", "superbee_updated_by", "verified"]);
 /** The managed fields a creation drops: none today; a managed field added later stays behind until it is named above. */
 export const IMPORT_DROPPED_FIELDS: readonly string[] = Object.freeze([...HOSTED_MANAGED_FIELDS].filter((field) => !IMPORT_CARRIED_FIELDS.includes(field)));
-
-/** The producer a hosted write records (superbee-hosted `HOSTED_KIND_WRITE.producer`). */
-export const HOSTED_PRODUCER = "process:superbee-hosted";
-
-/**
- * Attribution spellings only the host assigns: its principals (`person:`, `app:`, `connection:`,
- * `workload:`) and the producers it records for its doors (`agent/`, `app/`, `connection/`, `mcp/`,
- * `superbee/`). The same rule as the host's one-shot creation (superbee-hosted
- * `HOST_ASSIGNED_ATTRIBUTION`). A local agent's own name (`anthropic/claude`) and `process:` values
- * are not among them.
- */
-export const HOST_ASSIGNED_ATTRIBUTION = /^(?:(?:person|app|connection|workload):|(?:agent|app|connection|mcp|superbee)\/)/i;
-
-/** Whether a carried attribution value is spelled like one only the host assigns. */
-export const isHostAssignedAttribution = (value: unknown): boolean => typeof value === "string" && HOST_ASSIGNED_ATTRIBUTION.test(value.trim());
 
 /** The most frontmatter fields the kernel accepts on a create or replace. */
 export const FRONTMATTER_KEY_LIMIT = 32;
@@ -142,10 +128,12 @@ export type WholeDocumentRequest =
       operationId: "documents.create.v1";
       payload: { bundleId: string; documentId: string; expectAbsent: true; frontmatter: Frontmatter; body: string };
       recreates?: Version;
+      /** The content producer the intent names (`X-Superbee-Producer`), never in the body. */
+      producer?: string;
       /** An `import` request only: the managed fields the document held, carried and dropped. */
       provenance?: { carried: string[]; dropped: string[] };
     }
-  | { kind: "replace"; operationId: "documents.replace.v1"; payload: { bundleId: string; documentId: string; expectedVersion: Version; frontmatter: Frontmatter; body: string } }
+  | { kind: "replace"; operationId: "documents.replace.v1"; payload: { bundleId: string; documentId: string; expectedVersion: Version; frontmatter: Frontmatter; body: string }; producer?: string }
   | { kind: "delete"; operationId: typeof DELETE_OPERATION_ID; payload: { bundleId: string; documentId: string; expectedVersion: Version } };
 
 /**
@@ -231,7 +219,7 @@ export interface WholeDocumentRequestOptions {
  */
 export function wholeDocumentRequest(
   bundleId: string,
-  intent: Pick<OperationIntent, "kind" | "target" | "base" | "content" | "recreates">,
+  intent: Pick<OperationIntent, "kind" | "target" | "base" | "content" | "recreates" | "producer">,
   okfVersion?: string,
   options: WholeDocumentRequestOptions = {},
 ): WholeDocumentRequest {
@@ -240,6 +228,8 @@ export function wholeDocumentRequest(
   if (importing && operation !== "create") throw new WholeDocumentInputError(`'${intent.target}' is a ${operation}, and only a create may carry imported provenance`, "unsupported_operation");
   // A delete names the version that leaves and nothing else: its content is never read or sent.
   if (operation === "delete") return { kind: "delete", operationId: OPERATION_IDS.delete, payload: { bundleId, documentId: intent.target, expectedVersion: intent.base! } };
+  // A recorded producer the host would refuse is refused here, before anything leaves.
+  if (intent.producer !== undefined && !isPushableProducer(intent.producer)) throw new WholeDocumentInputError(`'${intent.target}' names a content producer a push cannot name`);
   let parsed: { frontmatter: Frontmatter; body: string };
   try {
     parsed = parseMarkdown(intent.content, intent.target, { okfVersion });
@@ -273,9 +263,10 @@ export function wholeDocumentRequest(
         operationId: OPERATION_IDS.create,
         payload: { bundleId, documentId: intent.target, expectAbsent: true, frontmatter, body: parsed.body },
         ...(intent.recreates !== undefined ? { recreates: intent.recreates } : {}),
+        ...(intent.producer !== undefined ? { producer: intent.producer } : {}),
         ...(importing ? { provenance: { carried, dropped } } : {}),
       }
-    : { kind: "replace", operationId: OPERATION_IDS.replace, payload: { ...common, expectedVersion: intent.base } };
+    : { kind: "replace", operationId: OPERATION_IDS.replace, payload: { ...common, expectedVersion: intent.base }, ...(intent.producer !== undefined ? { producer: intent.producer } : {}) };
 }
 
 export interface WholeDocumentTransportOptions {
@@ -419,7 +410,7 @@ export function createWholeDocumentTransport(options: WholeDocumentTransportOpti
 
   /**
    * The identity headers of a write and of its lookup: the same, including a create's
-   * acknowledgement. `via` rides along but is not identity: the host ignores it on a lookup.
+   * acknowledgement and the producer the intent recorded. `via` rides along but is not identity: the host ignores it on a lookup.
    */
   function identity(intent: OperationIntent, request: WholeDocumentRequest, maximum: number, write = false): HostedRequestOptions {
     return {
@@ -428,6 +419,8 @@ export function createWholeDocumentTransport(options: WholeDocumentTransportOpti
       binding,
       ...(request.kind === "create" && request.recreates !== undefined ? { recreate: request.recreates } : {}),
       ...(via !== undefined ? { via } : {}),
+      // Identity, as `recreate` is: the write and its lookup name the producer the intent recorded.
+      ...(request.kind !== "delete" && request.producer !== undefined ? { producer: request.producer } : {}),
       // Admission only. A lookup must still find a receipt from a client that omitted it.
       ...(write && request.kind !== "create" && options.okfVersion === "0.3" ? { expectedOkfVersion: "0.3" as const } : {}),
       // Admission only, never identity: a delete write carries it, its lookup never needs it.

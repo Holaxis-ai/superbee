@@ -86,7 +86,7 @@ import { fileURLToPath } from "node:url";
 
 import { buildKindRegistry, CONVENTION_TYPE, headsDigest, inspectDocumentLinks, isConventionId, stringifyDoc, validateAgainstKind, type OkfDocument } from "@superbee/core";
 import { versionOfBytes } from "@superbee/core/versioning";
-import { isAcceptedDeletionCount, isAgentLabelVia } from "@superbee/core/hosted-transport";
+import { isAcceptedDeletionCount, isAgentLabelVia, isPushableProducer } from "@superbee/core/hosted-transport";
 import { deletionHold } from "../../src/hosted/sync-scan.js";
 
 import { exportArchive, exportInventorySize, type ExportState } from "./fake-export-archive.js";
@@ -136,6 +136,8 @@ export interface WriteCall {
   recreate: string | null;
   /** The `X-Superbee-Via` header, when sent. */
   via: string | null;
+  /** The `X-Superbee-Producer` header, when sent. */
+  producer: string | null;
   /** The `X-Superbee-Accept-Deletes` header, when sent. */
   acceptDeletes: string | null;
   expectedOkfVersion: string | null;
@@ -831,9 +833,10 @@ export class FakeHost {
     const binding = headers.get("x-superbee-checkout");
     const recreate = headers.get("x-superbee-recreate");
     const via = headers.get("x-superbee-via");
+    const producer = headers.get("x-superbee-producer");
     const acceptDeletes = headers.get("x-superbee-accept-deletes");
     const expectedOkfVersion = headers.get("x-superbee-expected-okf-version");
-    const call: WriteCall = { route, requestId, binding, recreate, via, acceptDeletes, expectedOkfVersion, body };
+    const call: WriteCall = { route, requestId, binding, recreate, via, producer, acceptDeletes, expectedOkfVersion, body };
     this.writes.push(call);
     if (!requestId || !WRITE_REQUEST.test(requestId) || !binding || !BINDING.test(binding) || !onlyKeys(body, WRITE_BODY_KEYS[route === "outcome" ? outcomeOf(body) : route])) {
       return Response.json({ error: { code: "invalid_input" } }, { status: 400 });
@@ -843,6 +846,10 @@ export class FakeHost {
     if (recreate !== null && (!creates || !BINDING.test(recreate))) return Response.json({ error: { code: "invalid_input" } }, { status: 400 });
     // The agent a client names is attribution only: checked like the host checks it, never authority.
     if (via !== null && !isAgentLabelVia(via)) return Response.json({ error: { code: "invalid_input" } }, { status: 400 });
+    // The content producer a push names: a create's or replace's (and its outcome's) alone, checked
+    // with the host's own rule. The host records it as `generated.by`; the person stays the updater.
+    const deleting = route === "delete" || (route === "outcome" && outcomeOf(body) === "delete");
+    if (producer !== null && (deleting || !isPushableProducer(producer))) return Response.json({ error: { code: "invalid_input" } }, { status: 400 });
     // The hold's acknowledgment is a delete's (and its outcome's) alone: 1 to 100,000.
     const deletes = route === "delete" || (route === "outcome" && outcomeOf(body) === "delete");
     if (acceptDeletes !== null && (!deletes || !/^[1-9][0-9]*$/.test(acceptDeletes) || !isAcceptedDeletionCount(Number(acceptDeletes)))) return Response.json({ error: { code: "invalid_input" } }, { status: 400 });
@@ -870,7 +877,7 @@ export class FakeHost {
     }
     if (!recorded) {
       const model = hooked?.kind === "record" ? null : this.modelRefusal(route, operationId, body);
-      recorded = hooked?.kind === "record" ? { result: failure(operationId, hooked.code) } : model ? { result: model } : route === "delete" ? this.applyDelete(body) : this.apply(route, operationId, body, recreate, via);
+      recorded = hooked?.kind === "record" ? { result: failure(operationId, hooked.code) } : model ? { result: model } : route === "delete" ? this.applyDelete(body) : this.apply(route, operationId, body, recreate, via, producer);
       this.recorded.set(requestId, recorded);
     }
     if (hooked?.kind === "apply-then-drop") throw new TypeError("fetch failed");
@@ -992,7 +999,7 @@ export class FakeHost {
     return { result: failure(operationId, "document_not_found") };
   }
 
-  private apply(route: "create" | "replace", operationId: string, body: Record<string, unknown>, recreate: string | null = null, via: string | null = null): Recorded {
+  private apply(route: "create" | "replace", operationId: string, body: Record<string, unknown>, recreate: string | null = null, via: string | null = null, producer: string | null = null): Recorded {
     const id = String(body.documentId);
     const existing = this.docs.get(id);
     if (route === "create" && existing) return { result: failure(operationId, "document_exists", existing.version) };
@@ -1003,7 +1010,11 @@ export class FakeHost {
     }
     if (route === "replace" && !existing) return { result: failure(operationId, "document_not_found") };
     if (route === "replace" && existing!.version !== body.expectedVersion) return { result: failure(operationId, "version_conflict", existing!.version) };
-    const frontmatter = { ...(body.frontmatter as Record<string, unknown>), superbee_updated_by: this.principal };
+    const frontmatter = {
+      ...(body.frontmatter as Record<string, unknown>),
+      ...(producer === null ? {} : { generated: { by: producer, at: this.historyNow().toISOString() } }),
+      superbee_updated_by: this.principal,
+    };
     const raw = stringifyDoc(frontmatter as never, String(body.body));
     const version = versionOfBytes(raw);
     this.docs.set(id, { frontmatter, body: String(body.body), version, raw });

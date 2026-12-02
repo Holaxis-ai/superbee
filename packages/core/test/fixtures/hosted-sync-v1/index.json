@@ -921,6 +921,42 @@
         "blob delete 428 deletions_held"
       ],
       "status": 428
+    },
+    {
+      "name": "create-200-ok-producer",
+      "file": "create-200-ok-producer.json",
+      "route": "/sync/v1/create",
+      "rows": [
+        "200 ok"
+      ],
+      "status": 200
+    },
+    {
+      "name": "outcome-200-committed-create-producer",
+      "file": "outcome-200-committed-create-producer.json",
+      "route": "/sync/v1/outcome",
+      "rows": [
+        "200 committed"
+      ],
+      "status": 200
+    },
+    {
+      "name": "replace-200-ok-producer",
+      "file": "replace-200-ok-producer.json",
+      "route": "/sync/v1/replace",
+      "rows": [
+        "200 ok"
+      ],
+      "status": 200
+    },
+    {
+      "name": "write-400-invalid-producer",
+      "file": "write-400-invalid-producer.json",
+      "route": "/sync/v1/create",
+      "rows": [
+        "400"
+      ],
+      "status": 400
     }
   ]
 }

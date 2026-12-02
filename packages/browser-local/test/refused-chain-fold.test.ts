@@ -327,4 +327,28 @@ for (const adapter of ["indexeddb", "memory"] as const) {
       assert.equal((await remote.authority.read(id)).doc.body, "fixed\n");
     } finally { local.close(); }
   });
+
+  test(`${adapter}: an intent records the producer its write names; a superseding edit names its own, and a fold carries the successor's`, async () => {
+    const { remote, local } = await synced();
+    try {
+      // Recorded at enqueue with the intent, delivered as recorded.
+      const named = (await commitLocal(local, id, { ...edit("by an agent\n"), intentProducer: "anthropic/claude" })).intent!;
+      assert.equal(named.producer, "anthropic/claude");
+      assert.equal((await local.backend.readIntent(named.requestId))?.producer, "anthropic/claude");
+      // A later never-sent edit supersedes it with its own producer, or none.
+      const superseding = (await commitLocal(local, id, edit("by hand\n"))).intent!;
+      assert.equal(superseding.producer, undefined, "a superseded intent's producer never carries over");
+      // The fold of a refused chain names the successor's producer.
+      const p = (await commitLocal(local, id, { ...edit("p\n"), intentProducer: "openai/codex" })).intent!;
+      await inFlight(local.backend, p.requestId);
+      const s = (await commitLocal(local, id, { ...edit("s\n"), intentProducer: "anthropic/claude" })).intent!;
+      assert.equal(s.after, p.requestId);
+      await local.backend.updateIntent(p.requestId, "in_flight", { state: "refused", refusal: { code: CONTENT.code, message: CONTENT.message } });
+      const seen: (string | undefined)[] = [];
+      const transport = scripted((intent) => { seen.push(intent.producer); return { kind: "committed", version: intent.local }; });
+      const report = await push(local, transport, { remote: remote.remote, write: immediate });
+      assert.equal(report.rebased?.length, 1);
+      assert.deepEqual(seen, ["anthropic/claude"]);
+    } finally { local.close(); }
+  });
 }

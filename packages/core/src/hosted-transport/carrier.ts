@@ -1,4 +1,5 @@
 import { isAgentLabelVia, isWriteRequestId, isWriteBinding } from "../write-identity.js";
+import { isPushableProducer } from "./attribution.js";
 /**
  * The carrier seam: how a hosted request leaves and what comes back, with the credential kept on
  * the carrier's side. The browser's carrier sends the session cookie and CSRF token; the CLI's
@@ -39,6 +40,14 @@ export interface HostedRequestOptions {
    * and only a token {@link isAgentLabelVia} admits is ever sent.
    */
   via?: string;
+  /**
+   * The content producer the pushed document names (`X-Superbee-Producer`), such as
+   * `anthropic/claude`: the host records it as the document's `generated.by`, the person staying
+   * its updater. Attribution only, never authority. On a create or replace and its outcome lookup
+   * only, and part of the request identity on the host, so a lookup carries exactly what the write
+   * carried. Only a value {@link isPushableProducer} admits is ever sent.
+   */
+  producer?: string;
   /**
    * A person's typed acknowledgment of the host's mass-delete hold (`X-Superbee-Accept-Deletes`):
    * the deletions they confirmed the bundle's 24-hour window may hold, from 1 to 100,000. Sent on
@@ -84,6 +93,9 @@ export const RECREATE_HEADER = "X-Superbee-Recreate";
 
 /** The header that carries {@link HostedRequestOptions.via}. */
 export const VIA_HEADER = "X-Superbee-Via";
+
+/** The header that carries {@link HostedRequestOptions.producer}. */
+export const PRODUCER_HEADER = "X-Superbee-Producer";
 
 /**
  * Whether `value` is a `via` token the host admits: 1 to 32 characters of `[a-z0-9._-]`, never
@@ -279,18 +291,19 @@ export function createFetchCarrier(options: FetchCarrierOptions): HostedCarrier 
 
   const jsonBody = (input: unknown) => ({ type: "application/json", content: JSON.stringify(input) });
   // Headers the carrier sets itself, which a route's own fields never name.
-  const owned = new Set(["x-superbee-write-request", bindingHeader.toLowerCase(), RECREATE_HEADER.toLowerCase(), VIA_HEADER.toLowerCase(), ACCEPT_DELETES_HEADER.toLowerCase(), EXPECTED_OKF_VERSION_HEADER.toLowerCase(), WORKSPACE_HEADER.toLowerCase()]);
+  const owned = new Set(["x-superbee-write-request", bindingHeader.toLowerCase(), RECREATE_HEADER.toLowerCase(), VIA_HEADER.toLowerCase(), PRODUCER_HEADER.toLowerCase(), ACCEPT_DELETES_HEADER.toLowerCase(), EXPECTED_OKF_VERSION_HEADER.toLowerCase(), WORKSPACE_HEADER.toLowerCase()]);
 
   /**
    * The headers the carrier owns for one request, each refused before sending when malformed. The
    * one place a JSON and a raw request derive their identity, binding, `recreate`, `via` and
    * deletion acknowledgment headers.
    */
-  function carrierHeaders(request: Pick<HostedRequestOptions, "writeRequest" | "binding" | "recreate" | "via" | "acceptDeletes" | "expectedOkfVersion" | "workspace">): Record<string, string> {
+  function carrierHeaders(request: Pick<HostedRequestOptions, "writeRequest" | "binding" | "recreate" | "via" | "producer" | "acceptDeletes" | "expectedOkfVersion" | "workspace">): Record<string, string> {
     if (request.writeRequest !== undefined && !isWriteRequestId(request.writeRequest)) throw new HostedCarrierError("denied");
     if (request.binding !== undefined && !isWriteBinding(request.binding)) throw new HostedCarrierError("denied");
     if (request.recreate !== undefined && !isWriteBinding(request.recreate)) throw new HostedCarrierError("denied");
     if (request.via !== undefined && !isAgentLabelVia(request.via)) throw new HostedCarrierError("denied");
+    if (request.producer !== undefined && !isPushableProducer(request.producer)) throw new HostedCarrierError("denied");
     if (request.acceptDeletes !== undefined && !isAcceptedDeletionCount(request.acceptDeletes)) throw new HostedCarrierError("denied");
     if (request.expectedOkfVersion !== undefined && request.expectedOkfVersion !== "0.3") throw new HostedCarrierError("denied");
     if (request.workspace !== undefined && !isWorkspaceTenantId(request.workspace)) throw new HostedCarrierError("denied");
@@ -299,6 +312,7 @@ export function createFetchCarrier(options: FetchCarrierOptions): HostedCarrier 
     if (request.binding !== undefined) headers[bindingHeader] = request.binding;
     if (request.recreate !== undefined) headers[RECREATE_HEADER] = request.recreate;
     if (request.via !== undefined) headers[VIA_HEADER] = request.via;
+    if (request.producer !== undefined) headers[PRODUCER_HEADER] = request.producer;
     if (request.acceptDeletes !== undefined) headers[ACCEPT_DELETES_HEADER] = String(request.acceptDeletes);
     if (request.expectedOkfVersion !== undefined) headers[EXPECTED_OKF_VERSION_HEADER] = request.expectedOkfVersion;
     if (request.workspace !== undefined) headers[WORKSPACE_HEADER] = request.workspace;

@@ -824,6 +824,12 @@ export type LocalMutation = Omit<MutateDocumentOptions, "bundle" | "id" | "mode"
   mode?: DocumentMutationMode;
   registry?: KindRegistry;
   strict?: boolean;
+  /**
+   * The content producer the journaled intent names to the authority
+   * ({@link IntentRecord.producer}), recorded with the intent and never recomputed. Unrelated
+   * to `producer`, which the engine stamps into the document. Absent: the intent names none.
+   */
+  intentProducer?: string;
 };
 
 export interface CommitResult extends DocumentMutationResult {
@@ -958,7 +964,7 @@ const COMPOSE_ATTEMPTS = 3;
  * which journals the intent in the same transaction as the record. The engine keeps every
  * policy it has (kinds, clocks, no-op detection, CAS retry); only persistence is redirected.
  */
-function journalingBackend(backend: JournaledBackend, id: ConceptId, recorded: { intent: IntentRecord | null }): StorageBackend {
+function journalingBackend(backend: JournaledBackend, id: ConceptId, recorded: { intent: IntentRecord | null }, intentProducer?: string): StorageBackend {
   const write = async (target: ConceptId, doc: OkfDocument, options: WriteOptions = {}): Promise<Version> => {
     if (target !== id) throw new Error(`commitLocal for '${id}' cannot write '${target}'`);
     const declaredPosture = captureBodyReplacePosture(options.bodyReplace);
@@ -966,6 +972,8 @@ function journalingBackend(backend: JournaledBackend, id: ConceptId, recorded: {
       const composed = await composeIntent(backend, id, new Date().toISOString());
       const posture = composedBodyReplace(composed.intent.bodyReplace, declaredPosture);
       if (posture !== undefined) composed.intent = { ...composed.intent, bodyReplace: posture };
+      // The producer names this write's content, so a superseded intent's never carries over.
+      if (intentProducer !== undefined) composed.intent = { ...composed.intent, producer: intentProducer };
       try {
         const written = await backend.writeJournaled(id, doc, { ...options, ...composed });
         recorded.intent = written.intent;
@@ -996,10 +1004,10 @@ export async function commitLocal(local: LocalTarget, id: ConceptId, mutation: L
   const backend = backendOf(local);
   if (await admitBodyMode(backend)) throw new BodyRuntimeError("Use the explicit body commit for this working copy.");
   const recorded: { intent: IntentRecord | null } = { intent: null };
-  const { mode, registry, strict, ...rest } = mutation;
+  const { mode, registry, strict, intentProducer, ...rest } = mutation;
   const result = await mutateDocument({
     ...rest,
-    bundle: { root: bundleOf(local).root, backend: journalingBackend(backend, id, recorded) },
+    bundle: { root: bundleOf(local).root, backend: journalingBackend(backend, id, recorded, intentProducer) },
     id,
     mode: mode ?? "patch",
     registry: registry ?? EMPTY_REGISTRY,
@@ -1836,6 +1844,8 @@ async function foldRefusedChain(backend: JournaledBackend, listed: IntentRecord)
   if (!deleting && intent) {
     const posture = composedBodyReplace(intent.bodyReplace, successor.bodyReplace);
     if (posture !== undefined) intent = { ...intent, bodyReplace: posture };
+    // The fresh intent carries the successor's content, so it names the successor's producer.
+    if (successor.producer !== undefined) intent = { ...intent, producer: successor.producer };
   }
   const resolveIntents = { expected: chain };
   try {
