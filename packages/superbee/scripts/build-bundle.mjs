@@ -141,6 +141,9 @@ export async function buildPublicationBundle(outfile, surface = "full", options)
     format: "esm",
     target: surface === "site-manifest" ? "es2022" : "node22",
     alias: {
+      // The bridge runs the operations, which reach Core through subpaths; the CLI's aliases send
+      // every one of them to source, so the bundle carries one copy of Core.
+      ...workspaceAliases,
       "@superbee/core/site-manifest": r("../core/src/site-manifest.ts"),
       "@superbee/core/document-field-actions": r("../core/src/document-field-actions.ts"),
       "@superbee/core/okf-authoring": r("../core/src/okf-authoring.ts"),

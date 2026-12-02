@@ -3,8 +3,9 @@
  * missing-file rules; this reads only enough documents to satisfy the limit.
  *
  * A store with a native head projection (`queryHeads`) keeps it. Any other store is read in
- * code-unit id order, 32 documents at a time, under the cancellation and deadline checks, until the
- * limit is met. Errors past a satisfied limit are not read: this is a query, not a health scan.
+ * code-unit id order, in growing batches under the cancellation and deadline checks, until the
+ * limit is met. The first batch is exactly what the limit needs, so a page of matching documents
+ * reads nothing past itself: this is a query, not a health scan.
  *
  * `order: "id"` (the default) answers the first `limit` matching ids; with `after`, only ids greater
  * than `after` in code-unit order, which every host computes identically, so a walk that starts at
@@ -34,12 +35,15 @@ export interface QueryPaging {
   /** Only rows whose id sorts after this string, in code-unit order ("" starts a walk). Id order only. */
   readonly after?: string;
   /** Keeps the heads, of those that pass the filter, that the query selects. */
-  readonly select?: (heads: HeadResult[]) => HeadResult[];
+  readonly select?: (heads: HeadResult[]) => HeadResult[] | Promise<HeadResult[]>;
   /** Every matching head, the limit ignored, in no promised order. */
   readonly every?: boolean;
 }
 
 const sortById = (a: HeadResult, b: HeadResult) => compareCodeUnits(a.id, b.id);
+/** The first batch of a walk for every match, and the most one batch reads (and holds) at once. */
+const FIRST_BATCH = 32;
+const MAX_BATCH = 512;
 
 export async function queryLimitedHeads(
   backend: StorageBackend,
@@ -77,7 +81,7 @@ export async function queryLimitedHeads(
     try {
       const heads = await queryHeads(backend, filter, options);
       checkActive();
-      return ordered(select(heads.filter(inSection)));
+      return ordered(await select(heads.filter(inSection)));
     } catch (error) {
       // A native head projection fails as a whole on one unparsable document. With a skip sink,
       // fall back to the bounded per-document scan, which names that document and reads the rest.
@@ -91,9 +95,24 @@ export async function queryLimitedHeads(
   checkActive();
   const wanted = order === "newest" || paging.every ? Infinity : limit;
   const selected: HeadResult[] = [];
+  // Each batch is one Core read pass, and a pass has a fixed cost (the store's edition and its
+  // directory observation), so a walk reads few batches, and reads little past its limit, because a
+  // document read past it is read again by the next page. The first batch reads exactly what the
+  // limit still needs, so a page of matching ids reads nothing past itself. Each later one reads
+  // what the rest of the limit needs at the share of the last batch that matched, or double the
+  // last batch when none of it did. A walk that needs every match reads nothing past its end, so
+  // it doubles from FIRST_BATCH. No batch reads more than MAX_BATCH.
+  let size = 0;
+  let matched = 0;
   for (let offset = 0; offset < ids.length && selected.length < wanted; ) {
     checkActive();
-    const batch = ids.slice(offset, offset + Math.min(32, wanted - selected.length));
+    const needed = wanted - selected.length;
+    if (wanted === Infinity) size = size === 0 ? FIRST_BATCH : Math.min(MAX_BATCH, size * 2);
+    else if (size === 0) size = Math.min(MAX_BATCH, needed);
+    // A batch with no match says little about where matches start: double.
+    else if (matched === 0) size = Math.min(MAX_BATCH, size * 2);
+    else size = Math.min(MAX_BATCH, Math.max(needed, Math.ceil((needed * size) / matched)));
+    const batch = ids.slice(offset, offset + size);
     offset += batch.length;
     // Keep prototype methods and their original receiver (private-field stores and proxies). Only
     // Core's candidate list is bounded; its parser, predicate, sorting and missing-file rules stay.
@@ -127,7 +146,9 @@ export async function queryLimitedHeads(
     });
     const heads = await queryHeads(slice, filter, options);
     checkActive();
-    selected.push(...select(heads.filter(inSection)));
+    const kept = await select(heads.filter(inSection));
+    matched = kept.length;
+    selected.push(...kept);
   }
   return ordered(selected);
 }

@@ -17,6 +17,7 @@ import {
   SessionViewAuthorizationStore,
 } from "../dist/index.js";
 import {
+  compareCodeUnits,
   FilesystemBackend,
   MemoryBackend,
   queryEdges,
@@ -279,6 +280,9 @@ test("BridgeService query, edges, graph and subscribe name malformed documents i
     assert.deepEqual(query.reply.result.rows.map((row) => row.id), ["tasks/good"]);
     const subscribed = await bridge.handle("launch", { bridge: "v0", type: "subscribe", id: "s" });
     assert.equal(subscribed.reply?.type, "subscribe:result", JSON.stringify(subscribed.reply?.error));
+    // Reading the malformed document itself is a storage failure, not a malformed request.
+    const read = await bridge.handle("launch", { bridge: "v0", type: "read", id: "r", docId: badIds[0] });
+    assert.deepEqual(read.reply.error, { code: "RUNTIME", message: "the View request failed" });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -1327,7 +1331,8 @@ test("read and read-versioned of a missing document answer NOT_FOUND", async () 
       bridge: bridgeVersion,
       id: "m",
       type: "error",
-      error: { code: "NOT_FOUND", message: "Document 'docs/missing' is not available" },
+      // The operation's own refusal message: `documents.read.v1` answers every read.
+      error: { code: "NOT_FOUND", message: "The document was not found." },
     }, type);
   }
 });
@@ -1345,6 +1350,126 @@ test("a query reply cut short by its cap says more: true, and a whole reply carr
     assert.equal(Object.hasOwn(await query(params), "more"), false, JSON.stringify(params));
   }
   assert.equal((await query({ order: "newest", limit: 1 })).more, true);
+});
+
+/** A bundle of `n` Tasks, `tasks/0000`..., whose status cycles todo, blocked, done (done is terminal). */
+async function taskBundle(root, n) {
+  const bundle = { root, backend: new MemoryBackend() };
+  await bundle.backend.writeReserved("", "index.md", "---\nokf_version: '0.1'\n---\n# Bundle\n");
+  await writeDoc(bundle, {
+    id: "conventions/task",
+    frontmatter: {
+      type: "Convention",
+      governs: "Task",
+      fields: { required: ["title", "status"], optional: [], values: { status: ["todo", "blocked", "done"] }, terminal: { status: ["done"] } },
+    },
+    body: "",
+  });
+  const statuses = ["todo", "blocked", "done"];
+  for (let n_ = 0; n_ < n; n_++) {
+    const id = `tasks/${String(n_).padStart(4, "0")}`;
+    const timestamp = new Date(Date.UTC(2026, 0, 1) + n_ * 60_000).toISOString();
+    await writeDoc(bundle, { id, frontmatter: { type: "Task", title: id, status: statuses[n_ % 3], timestamp }, body: "" });
+  }
+  return bundle;
+}
+
+function sendQuery(bridge) {
+  return async (params) => (await bridge.handle("launch", { bridge: "v0", type: "query", id: "q", params })).reply;
+}
+
+test("a query pages documents.query.v1 up to limits.query (500), with an exact count past it", async () => {
+  const send = sendQuery(newestBridge(await taskBundle("mem://bridge-pages-600", 600)));
+  assert.equal(BRIDGE_SERVICE_LIMITS.query, 500);
+  for (const params of [{ type: "Task" }, { type: "Task", limit: 0 }, { type: "Task", limit: 500 }]) {
+    const { result } = await send(params);
+    assert.equal(result.rows.length, 500, JSON.stringify(params));
+    assert.equal(new Set(result.rows.map((row) => row.id)).size, 500, "no row twice");
+    assert.deepEqual(result.rows.map((row) => row.id), result.rows.map((row) => row.id).sort(compareCodeUnits));
+    assert.equal(result.rows[499].id, "tasks/0499");
+    assert.equal(result.count, 600, "count is every match, past the cap");
+    assert.equal(result.more, true);
+  }
+  const some = (await send({ type: "Task", limit: 250 })).result;
+  assert.deepEqual([some.rows.length, some.count, some.more], [250, 600, true]);
+  assert.equal((await send({ type: "Task", limit: 501 })).error.code, "USAGE", "above limits.query is malformed");
+  // open drops the terminal third: 400 open of 600, across five pages.
+  const open = (await send({ type: "Task", open: true })).result;
+  assert.deepEqual([open.rows.length, open.count, open.more], [400, 400, undefined]);
+  assert.equal(open.rows.some((row) => row.frontmatter.status === "done"), false);
+  // Field OR across pages, on the logical progress_status.
+  const either = (await send({ type: "Task", field: "progress_status=todo,done" })).result;
+  assert.deepEqual([either.rows.length, either.count, either.more], [400, 400, undefined]);
+  // Newest first is one page of the operation: 100 rows, the newest, with the count past them.
+  const newest = (await send({ type: "Task", order: "newest" })).result;
+  assert.deepEqual([newest.rows.length, newest.count, newest.more], [100, 600, true]);
+  assert.equal(newest.rows[0].id, "tasks/0599");
+});
+
+test("between 101 and 499 matches answer every row with no more key", async () => {
+  const send = sendQuery(newestBridge(await taskBundle("mem://bridge-pages-250", 250)));
+  const all = (await send({ type: "Task" })).result;
+  assert.deepEqual([all.rows.length, all.count, Object.hasOwn(all, "more")], [250, 250, false]);
+  const open = (await send({ type: "Task", open: true, limit: 0 })).result;
+  assert.deepEqual([open.rows.length, open.count, Object.hasOwn(open, "more")], [167, 167, false]);
+  const exact = (await send({ type: "Task", limit: 250 })).result;
+  assert.deepEqual([exact.rows.length, exact.count, Object.hasOwn(exact, "more")], [250, 250, false]);
+});
+
+test("a write between pages never answers a row twice: a row may be missed or read at its later version", async () => {
+  const bundle = await taskBundle("mem://bridge-pages-write", 250);
+  const backend = bundle.backend;
+  let pages = 0;
+  const watched = new Proxy(backend, {
+    get(target, property) {
+      if (property === "list") {
+        return async (prefix) => {
+          // The second page's read: one document lands before the walk's cursor, one after it, and
+          // one already answered changes.
+          if (++pages === 3) {
+            await writeDoc(bundle, { id: "tasks/0000a", frontmatter: { type: "Task", title: "early", status: "todo" }, body: "" });
+            await writeDoc(bundle, { id: "tasks/0200a", frontmatter: { type: "Task", title: "late", status: "todo" }, body: "" });
+            await writeDoc(bundle, { id: "tasks/0001", frontmatter: { type: "Task", title: "changed", status: "todo" }, body: "" });
+          }
+          return target.list(prefix);
+        };
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const send = sendQuery(newestBridge({ root: bundle.root, backend: watched }));
+  const { result } = await send({ type: "Task" });
+  const ids = result.rows.map((row) => row.id);
+  assert.equal(new Set(ids).size, ids.length, "no row twice");
+  assert.ok(ids.includes("tasks/0200a"), "a document written past the cursor is answered");
+  assert.ok(pages >= 3, "the walk read more than one page");
+  assert.equal(result.count, ids.length);
+});
+
+test("an operation input rule answers USAGE with the issue it names", async () => {
+  const send = sendQuery(newestBridge(await taskBundle("mem://bridge-operation-usage", 1)));
+  const prefix = await send({ prefix: "../docs" });
+  assert.equal(prefix.error.code, "USAGE");
+  assert.match(prefix.error.message, /prefix/);
+  const values = Array.from({ length: 33 }, (_, n) => `v${n}`).join(",");
+  assert.equal((await send({ field: `title=${values}` })).error.code, "USAGE", "at most 32 values per field");
+});
+
+test("a document whose frontmatter is over 16 KiB is skipped and named, and the query answers", async () => {
+  const bundle = await taskBundle("mem://bridge-oversized", 3);
+  await writeDoc(bundle, { id: "tasks/0001", frontmatter: { type: "Task", title: "big", status: "todo", note: "x".repeat(17_000) }, body: "" });
+  const { result } = await sendQuery(newestBridge(bundle))({ type: "Task" });
+  assert.deepEqual(result.rows.map((row) => row.id), ["tasks/0000", "tasks/0002"]);
+  assert.deepEqual(result.skipped.map((row) => row.id), ["tasks/0001"]);
+  assert.match(result.skipped[0].reason, /16 KiB/);
+});
+
+test("read answers documents.read.v1's refusals: a non-canonical id is USAGE", async () => {
+  const bundle = { root: "mem://bridge-read-usage", backend: new MemoryBackend() };
+  const bridge = newestBridge(bundle);
+  const reply = (await bridge.handle("launch", { bridge: "v0", type: "read", id: "r", docId: "../outside" })).reply;
+  assert.equal(reply.error.code, "USAGE");
 });
 
 for (const row of NEWEST_FIXTURE.cases) {

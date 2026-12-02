@@ -24,7 +24,13 @@ export { RESERVED_GOVERNED_TYPES, WRITE_RULE_MESSAGES, isReservedGovernedType, t
 export { documentsVerify, type VerifyPorts } from "./documents-verify.js";
 export { documentsDelete, type DeletePorts, type DocumentDeleter, type DocumentRemoval } from "./documents-delete.js";
 export { documentsSearch, runSearch, type SearchPorts } from "./documents-search.js";
-export { QUERY_MAX_FRONTMATTER_BYTES, QueryHeadTooLargeError, documentsQuery, type QueryPorts } from "./documents-query.js";
+export {
+  QUERY_MAX_FRONTMATTER_BYTES,
+  QUERY_OVERSIZED_HEAD_REASON,
+  QUERY_UNENCODABLE_HEAD_REASON,
+  documentsQuery,
+  type QueryPorts,
+} from "./documents-query.js";
 export { documentsEdges, type EdgesPorts } from "./documents-edges.js";
 export { documentsConnected, type ConnectedPorts } from "./documents-connected.js";
 export { bundlesModel } from "./bundles-model.js";
