@@ -380,7 +380,10 @@ async function classifyCaptureError(
   rootIdentity: PublicationRootIdentity,
 ): Promise<PublicationError> {
   const mapped = mapCaptureError(error);
-  if (mapped.code !== "IO_ERROR") return mapped;
+  // A raw filesystem failure (EPERM, ELOOP, ...) can be a symptom of the root being substituted
+  // while the inventory listings run in parallel; whichever listing fails first must not decide
+  // the answer, so any raw failure re-checks the root before it is reported.
+  if (mapped.code !== "IO_ERROR" && error instanceof PublicationError) return mapped;
 
   try {
     await assertPublicationRoot(rootIdentity);

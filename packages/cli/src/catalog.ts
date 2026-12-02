@@ -255,9 +255,10 @@ async function acquireCatalogLock(options: CatalogOptions): Promise<() => Promis
   const waitMs = options.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS;
   const pollMs = options.lockPollMs ?? DEFAULT_LOCK_POLL_MS;
   const token = randomUUID();
-  const started = now();
 
+  // The state root has its own bounded lock; time queued there is not charged to this wait.
   await ensureUserStateRoot(home);
+  const started = now();
 
   while (true) {
     try {

@@ -279,36 +279,57 @@ test("an unchanged authorized root that becomes inaccessible remains an IO_ERROR
 });
 
 test("entry-level symlink substitution remains SOURCE_CHANGED when realpath would fail", async () => {
-  const { root } = await fixture();
-  const authorized = `${root}-authorized`;
-  const original = FilesystemBackend.prototype.list;
-  let injected = false;
-  FilesystemBackend.prototype.list = async function (...args) {
-    if (!injected) {
-      injected = true;
-      await rename(root, authorized);
-      await symlink(root, root);
-      const error = new Error("simulated inventory failure after symlink-loop substitution");
-      error.code = "EPERM";
-      throw error;
+  // The inventory listings run in parallel, so either the injected EPERM or a sibling listing's
+  // ELOOP on the substituted loop can reject first. Both orderings are pinned here.
+  for (const firstFailure of ["injected EPERM", "sibling ELOOP"]) {
+    const { root } = await fixture();
+    const authorized = `${root}-authorized`;
+    const original = FilesystemBackend.prototype.list;
+    const originalBlobs = FilesystemBackend.prototype.listBlobs;
+    let substituted;
+    const substitution = new Promise((resolve) => { substituted = resolve; });
+    let siblingSettled;
+    const sibling = new Promise((resolve) => { siblingSettled = resolve; });
+    let injected = false;
+    FilesystemBackend.prototype.list = async function (...args) {
+      if (!injected) {
+        injected = true;
+        await rename(root, authorized);
+        await symlink(root, root);
+        substituted();
+        if (firstFailure === "sibling ELOOP") await sibling;
+        const error = new Error("simulated inventory failure after symlink-loop substitution");
+        error.code = "EPERM";
+        throw error;
+      }
+      return original.apply(this, args);
+    };
+    FilesystemBackend.prototype.listBlobs = async function (...args) {
+      if (!injected) return originalBlobs.apply(this, args);
+      await substitution;
+      try {
+        return await originalBlobs.apply(this, args);
+      } finally {
+        siblingSettled();
+      }
+    };
+    try {
+      await assert.rejects(() => capturePublicationSnapshot({
+        schema: PUBLICATION_SNAPSHOT_V1,
+        source: { kind: "filesystem", root },
+        maxAttempts: 1,
+      }), (error) => {
+        assert.ok(error instanceof PublicationError, firstFailure);
+        assert.equal(error.code, "SOURCE_CHANGED", firstFailure);
+        assert.equal(error.retryable, true, firstFailure);
+        return true;
+      });
+    } finally {
+      FilesystemBackend.prototype.list = original;
+      FilesystemBackend.prototype.listBlobs = originalBlobs;
+      await rm(root, { recursive: true, force: true });
+      await rm(authorized, { recursive: true, force: true });
     }
-    return original.apply(this, args);
-  };
-  try {
-    await assert.rejects(() => capturePublicationSnapshot({
-      schema: PUBLICATION_SNAPSHOT_V1,
-      source: { kind: "filesystem", root },
-      maxAttempts: 1,
-    }), (error) => {
-      assert.ok(error instanceof PublicationError);
-      assert.equal(error.code, "SOURCE_CHANGED");
-      assert.equal(error.retryable, true);
-      return true;
-    });
-  } finally {
-    FilesystemBackend.prototype.list = original;
-    await rm(root, { recursive: true, force: true });
-    await rm(authorized, { recursive: true, force: true });
   }
 });
 

@@ -19,11 +19,12 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, rm, chmod, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  FilesystemMutationLockError,
   initBundle,
   writeDoc,
   InvalidInputError,
@@ -58,6 +59,19 @@ function errnoError(code: string, message: string): NodeJS.ErrnoException {
   const err = new Error(message) as NodeJS.ErrnoException;
   err.code = code;
   return err;
+}
+
+function lockError(options: { timedOut: boolean; owner?: null; malformed?: boolean; stale?: boolean; hostname?: string }): FilesystemMutationLockError {
+  const owner = options.owner === null
+    ? null
+    : { pid: 4242, hostname: options.hostname ?? hostname(), created_at_ms: 0, token: "t", target: "/target" };
+  return new FilesystemMutationLockError("lock", {
+    lockPath: "/locks/x.lock",
+    owner,
+    stale: options.stale ?? false,
+    malformed: options.malformed ?? false,
+    timedOut: options.timedOut,
+  });
 }
 
 /** One row of the public matrix: a thrown value and the code/exit the boundary must produce. */
@@ -102,6 +116,13 @@ const MATRIX: MatrixRow[] = [
   { name: "MalformedDocumentError -> RUNTIME", make: () => new MalformedDocumentError("a.md", "unparseable YAML"), code: "RUNTIME", exit: 1 },
   { name: "FrontmatterRefusedError -> USAGE", make: () => new FrontmatterRefusedError("FRONTMATTER_TOO_LARGE", "too large"), code: "USAGE", exit: 2 },
   { name: "MalformedDocumentError from a frontmatter limit -> RUNTIME", make: () => new MalformedDocumentError("a.md", new FrontmatterLimitError("FRONTMATTER_ALIAS_LIMIT", "limit")), code: "RUNTIME", exit: 1 },
+  // A filesystem mutation lock wait that ran out on a live holder on this host changed nothing:
+  // TRANSIENT, retryable. Malformed, stale, other-host and non-timeout lock failures stay RUNTIME.
+  { name: "lock wait timed out on a live same-host holder -> TRANSIENT", make: () => lockError({ timedOut: true }), code: "TRANSIENT", exit: 1 },
+  { name: "lock wait timed out on a malformed lock -> RUNTIME", make: () => lockError({ timedOut: true, owner: null, malformed: true }), code: "RUNTIME", exit: 1 },
+  { name: "lock wait timed out on a stale lock -> RUNTIME", make: () => lockError({ timedOut: true, stale: true }), code: "RUNTIME", exit: 1 },
+  { name: "lock wait timed out on another host's lock -> RUNTIME", make: () => lockError({ timedOut: true, hostname: "elsewhere.invalid" }), code: "RUNTIME", exit: 1 },
+  { name: "lock release failure after the mutation -> RUNTIME", make: () => lockError({ timedOut: false }), code: "RUNTIME", exit: 1 },
   // Local I/O failures and anything unexpected -> RUNTIME, exit 1 — never USAGE.
   { name: "ENOSPC -> RUNTIME", make: () => errnoError("ENOSPC", "ENOSPC: no space left on device"), code: "RUNTIME", exit: 1 },
   { name: "EACCES -> RUNTIME", make: () => errnoError("EACCES", "EACCES: permission denied"), code: "RUNTIME", exit: 1 },
@@ -138,6 +159,11 @@ for (const row of MATRIX) {
     assert.equal(exit.handled, false);
   });
 }
+
+test("a timed-out lock wait carries retryable: true and the lock path", () => {
+  const classified = classifyBundleError(lockError({ timedOut: true }));
+  assert.deepEqual(classified.details, { retryable: true, lock_path: "/locks/x.lock" });
+});
 
 test("error matrix: malformed frontmatter carries its stable code and document in details", () => {
   const limit = classifyBundleError(new MalformedDocumentError("notes/a", new FrontmatterLimitError("FRONTMATTER_ALIAS_LIMIT", "limit")));
