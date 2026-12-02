@@ -88,6 +88,7 @@ const INPUTS: Record<string, object> = {
   "documents.relationships.v1": { documentId: "people/bob" },
   "documents.search.v1": { query: "bees" },
   "kinds.preview-draft.v1": { kind: "Task" },
+  "views.list.v1": { limit: 10 },
 };
 
 test("op list on a local bundle names every packaged read with its inputs, and asks nothing of a host", async () => {
@@ -107,6 +108,11 @@ test("op list on a local bundle names every packaged read with its inputs, and a
     { id: "recipes.preview-evolution.v1", inputs: { required: ["recipe"], optional: [] }, read_only: true },
     { id: "recipes.preview-install.v1", inputs: { required: ["recipe"], optional: [] }, read_only: true },
   ]);
+  assert.deepEqual(record.operations.find(({ id }) => id === "views.list.v1"), {
+    id: "views.list.v1",
+    inputs: { required: [], optional: ["after", "limit"] },
+    read_only: true,
+  });
   const read = record.operations.find(({ id }) => id === "documents.read.v1")!;
   assert.deepEqual(read, { id: "documents.read.v1", inputs: { required: ["documentId"], optional: [] }, read_only: true });
 });
