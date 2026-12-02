@@ -69,6 +69,7 @@ export const workspaceAliases = {
       "@superbee/core/domain-model": r("../core/src/domain-model.ts"),
       "@superbee/core/kind-changes": r("../core/src/kind-changes.ts"),
       "@superbee/core/kinds-load": r("../core/src/kinds-load.ts"),
+      "@superbee/core/kind-undeclared-fields": r("../core/src/kind-undeclared-fields.ts"),
       "@superbee/core/link-add": r("../core/src/link-add.ts"),
       "@superbee/core/link-findings": r("../core/src/link-findings.ts"),
       "@superbee/core/path-fold": r("../core/src/path-fold.ts"),

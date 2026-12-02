@@ -139,6 +139,10 @@ export interface KindTypeUndeclaredFinding extends ValidationWarning {
 }
 
 /** A type's spelling with case, spacing, hyphens and underscores ignored: `ContextNote`, `context-note` and `Context Note` agree. */
+export function kindTypeKey(type: string): string {
+  return typeKey(type);
+}
+
 function typeKey(type: string): string {
   return type.replace(/[\s_-]+/g, "").toLowerCase();
 }

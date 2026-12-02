@@ -22,6 +22,8 @@ import {
   type DependencyProblemCode,
 } from "@superbee/core/dependencies";
 import { DocumentReplaceRefusedError, assertWholeDocumentReplace } from "@superbee/core/document-replace-rules";
+import { kindTypeKey } from "@superbee/core/kind-undeclared-fields";
+import { loadKinds } from "@superbee/core/kinds-load";
 import type { OkfDocument, StorageBackend } from "@superbee/core/storage";
 import { canonicalJson } from "./canonical-json.js";
 import { issuePath } from "./document-writes.js";
@@ -31,10 +33,13 @@ import { OperationRefusal } from "./operation.js";
  * A rule a door may ask a write to run:
  * - `convention_overwrite` (replace): a Kind's Convention is never replaced whole (Core's
  *   whole-replace rule), for a door whose caller cannot send its schema (`doc write`).
- * - `convention_schema` (update, replace): a Kind's Convention stays a Convention, and keeps what
- *   it `governs` and its field declarations (`fields`: required, optional, values, types...), which
- *   change only through `kinds.change-field.v1`, which checks the documents of that Kind. Anything
- *   else about it (title, body, links, nested settings such as `links` or `claim`) may change.
+ * - `convention_schema` (create, update, replace): a Kind's Convention stays a Convention, and keeps
+ *   what it `governs` and its field declarations (`fields`: required, optional, values, types...),
+ *   which change only through `kinds.change-field.v1`, which checks the documents of that Kind; and
+ *   a new Convention never governs a type a stored Convention already governs (compared with case,
+ *   spacing, hyphens and underscores ignored, as the registry's near-miss check reads a type).
+ *   Anything else about a Convention (title, body, links, nested settings such as `links` or
+ *   `claim`) may change.
  * - `body_would_blank` (replace): an empty body never blanks a non-empty stored one, for a door
  *   whose empty body means its caller gave none.
  * - `bundle_id` (update, replace): the bundle's declared `bundle_id` in `docs/bundle` never changes
@@ -61,6 +66,8 @@ export const WRITE_RULE_MESSAGES = Object.freeze({
     "A Kind's Convention is not replaced whole here: nothing was saved. Change its title or body with update_document, and its fields with change_kind_field.",
   convention_schema:
     "A Kind's Convention keeps its type, what it governs and its field declarations through a document write: nothing was saved. Change a field with change_kind_field, which checks the documents of that Kind; send type, governs and fields as read.",
+  convention_governed:
+    "A Kind this bundle already governs keeps its one Convention: nothing was saved. Change that Kind's fields with change_kind_field; a new Convention may govern only a type no Kind governs yet.",
   body_would_blank: "This write gave no body, and the stored body is not blanked: nothing was saved. Send the body.",
   bundle_id:
     "docs/bundle keeps its declared bundle_id, which links from other bundles resolve against: nothing was saved. A document write cannot change or remove it; send it as read.",
@@ -116,6 +123,7 @@ export async function assertBundleRules(
 ): Promise<void> {
   const rules = ports.rules ?? [];
   if (rules.includes("convention_schema") && stored) assertConventionSchema(stored, candidate, at);
+  if (rules.includes("convention_schema") && !stored) await assertNewConvention(store, candidate, at);
   if (rules.includes("bundle_id") && candidate.id === BUNDLE_NAME_DOC_ID && stored) {
     try {
       assertBundleId(stored, candidate);
@@ -148,6 +156,18 @@ function assertConventionSchema(stored: OkfDocument, candidate: OkfDocument, at:
     governs: typeof stored.frontmatter.governs === "string" ? stored.frontmatter.governs : undefined,
   });
   throw refused(WRITE_RULE_MESSAGES.convention_schema, `${at}.${changed}`, cause);
+}
+
+/** A new Convention governs only a type no stored Convention governs, in any spelling the
+ * registry's near-miss check treats as the same type. */
+async function assertNewConvention(store: StorageBackend, candidate: OkfDocument, at: string): Promise<void> {
+  const governs = candidate.frontmatter.governs;
+  if (!candidate.id.startsWith("conventions/") || candidate.frontmatter.type !== "Convention" || typeof governs !== "string") return;
+  const registry = await loadKinds({ root: "/", backend: store });
+  const existing = [...registry.kinds.values()].find((kind) => kindTypeKey(kind.governs) === kindTypeKey(governs));
+  if (existing === undefined) return;
+  const cause = new DocumentReplaceRefusedError({ reason: "convention_overwrite", id: existing.id, governs: existing.governs });
+  throw refused(WRITE_RULE_MESSAGES.convention_governed, `${at}.governs`, cause);
 }
 
 /** A dependency refusal in a fixed message per reason, at the entry it is about. */

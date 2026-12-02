@@ -218,3 +218,33 @@ test("a dependency refusal on create says what the declaration needs, at the ent
     await assert.rejects(backend.read("docs/dependencies"));
   }
 });
+
+test("through the local tools door, a second Convention for a governed Kind is refused in any spelling; one for a new Kind is created", async () => {
+  const { backend } = await store("0.2");
+  const ports = localPorts(backend);
+  const create = localOperations.find(({ contract }) => contract.id === "documents.create.v1")!;
+  const answer = (documentId: string, governs: string) =>
+    create.answer(
+      {
+        documentId,
+        expectAbsent: true,
+        frontmatter: { type: "Convention", title: governs, governs, fields: { required: ["title", "owner"], optional: [] } },
+        body: "",
+      },
+      ports,
+      context(),
+    ) as Promise<{ ok: boolean; error?: { code: string; message: string; writeState?: string; inputIssues?: { path: string }[] } }>;
+  // `conventions/a-note` sorts before `conventions/note` and would become the Note definition.
+  for (const [id, governs] of [["conventions/a-note", "Note"], ["conventions/b-note", "n_O-te"]] as const) {
+    const refused = await answer(id, governs);
+    assert.equal(refused.error?.code, "invalid_input", governs);
+    assert.equal(refused.error?.writeState, "not_applied");
+    assert.equal(refused.error?.message, WRITE_RULE_MESSAGES.convention_governed);
+    assert.doesNotMatch(refused.error!.message, /Note|n_O-te/, "the message quotes no value");
+    assert.equal(refused.error?.inputIssues?.[0]?.path, "frontmatter.governs");
+    await assert.rejects(backend.read(id), `${id}: nothing saved`);
+  }
+  const fresh = await answer("conventions/memo", "Memo");
+  assert.equal(fresh.ok, true);
+  assert.equal((await backend.read("conventions/memo")).doc.frontmatter.governs, "Memo");
+});
