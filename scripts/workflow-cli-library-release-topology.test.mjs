@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -297,7 +297,10 @@ test('literal finalizer inspects packed metadata and verifies exact signer, sour
       writeFileSync(path.join(dir,'fixture/package/package.json'),JSON.stringify(manifest));
       writeFileSync(path.join(dir,'fixture/package/dist/embedded-engine.json'),JSON.stringify(candidate));
       assert.equal(spawnSync('tar',['-czf',path.join(dir,'fixture.tgz'),'-C',path.join(dir,'fixture'),'package']).status,0);
-      const result=literal(finalize,'Download and inspect the exact published bytes',{cwd:dir,env:{V:pkg.version,FIXTURE:path.join(dir,'fixture.tgz')},prefix:'npm() { cp "$FIXTURE" out/from-registry.tgz; echo \'[{"filename":"from-registry.tgz"}]\'; }'});
+      mkdirSync(path.join(dir,'out'),{recursive:true});
+      copyFileSync(path.join(dir,'fixture.tgz'),path.join(dir,'out/from-registry.tgz'));
+      writeFileSync(path.join(dir,'out/cli-pack.json'),JSON.stringify([{filename:'from-registry.tgz'}]));
+      const result=literal(finalize,'Inspect the exact downloaded bytes',{cwd:dir,env:{V:pkg.version}});
       assert.equal(result.status===0,attack==='none',`${attack}: ${result.stderr}`);
     }
     for (const failure of ['0','1']) {

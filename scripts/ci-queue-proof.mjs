@@ -169,6 +169,9 @@ export async function decide(api, context) {
 export async function evaluateQueueResults(results, context, api) {
   requireProof(record(results), 'missing current results');
   requireProof(JSON.stringify(Object.keys(results).sort()) === JSON.stringify([...manifest.required_jobs, policy.decision_job].sort()), 'current job topology mismatch');
+  if (context.event === 'pull_request' || context.event === 'merge_group') {
+    requireProof(results[policy.decision_job]?.result === 'success', 'PR or merge queue source qualification failed');
+  }
   const lanes = Object.fromEntries(manifest.required_jobs.map(name => [name, results[name]]));
   const full = evaluateResults(lanes, manifest.required_jobs.map(job => ({ job, required: true })));
   if (full.ok) return;

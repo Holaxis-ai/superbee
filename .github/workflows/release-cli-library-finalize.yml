@@ -20,7 +20,7 @@ jobs:
   finalize:
     name: verify registry artifact and source-bound attestation
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -31,6 +31,10 @@ jobs:
       - name: Validate the version and prove the registry channel
         env:
           V: ${{ inputs.version }}
+          NPM_CONFIG_REGISTRY: "https://registry.npmjs.org/"
+          NPM_CONFIG_PREFER_ONLINE: "true"
+          NPM_CONFIG_FETCH_RETRIES: "0"
+          NPM_CONFIG_FETCH_TIMEOUT: "5000"
         run: |
           set -euo pipefail
           T="$(node --input-type=module <<'NODE'
@@ -41,22 +45,32 @@ jobs:
           process.stdout.write(match[4] ? 'next' : 'latest');
           NODE
           )"
-          for attempt in $(seq 1 12); do
-            VERSION="$(npm view "@superbee/cli@$V" version --registry https://registry.npmjs.org/ 2>/dev/null || true)"
-            TAG="$(npm view @superbee/cli "dist-tags.$T" --registry https://registry.npmjs.org/ 2>/dev/null || true)"
-            [ "$VERSION" = "$V" ] && [ "$TAG" = "$V" ] && break
-            echo "registry not settled yet (attempt $attempt)"; sleep 10
+          mkdir -p out
+          packed=false
+          delay=5
+          for attempt in $(seq 1 14); do
+            VERSION="$(npm view "@superbee/cli@$V" version 2>/dev/null || true)"
+            TAG="$(npm view @superbee/cli "dist-tags.$T" 2>/dev/null || true)"
+            if [ "$VERSION" = "$V" ] && [ "$TAG" = "$V" ] \
+              && npm pack "@superbee/cli@$V" --ignore-scripts --json --pack-destination out > out/cli-pack.json; then
+              packed=true
+              break
+            fi
+            echo "registry not settled yet (attempt $attempt)"
+            if [ "$attempt" -lt 14 ]; then
+              sleep "$delay"
+              delay=$((delay < 30 ? delay * 2 : 60))
+            fi
           done
           test "$VERSION" = "$V" || { echo "::error::npm does not serve @superbee/cli@$V"; exit 1; }
           test "$TAG" = "$V" || { echo "::error::@superbee/cli $T points at $TAG, expected $V"; exit 1; }
+          test "$packed" = true || { echo "::error::npm metadata settled but the release tarballs did not download"; exit 1; }
           echo "DIST_TAG=$T" >> "$GITHUB_ENV"
-      - name: Download and inspect the exact published bytes
+      - name: Inspect the exact downloaded bytes
         env:
           V: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          mkdir -p out
-          npm pack "@superbee/cli@$V" --ignore-scripts --registry https://registry.npmjs.org/ --json --pack-destination out > out/cli-pack.json
           PACKED="$(node -e '
             const rows = JSON.parse(require("fs").readFileSync("out/cli-pack.json", "utf8"));
             if (rows.length !== 1 || !/^[A-Za-z0-9._-]+\.tgz$/.test(rows[0].filename)) process.exit(1);

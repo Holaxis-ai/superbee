@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { verifyReleaseSource } from './verify-cli-library.mjs';
+import { verifyCliVersionBump } from './cli-library-source-parity.mjs';
 import { validateCliTarEntries, withRetainedTarball, assertClosedCliImports } from './cli-library-proof.mjs';
 import ts from 'typescript';
 
@@ -16,7 +17,9 @@ function fixture() {
   for (const name of ['core', 'server']) {
     mkdirSync(path.join(root, 'packages', name, 'src'), { recursive: true });
     mkdirSync(path.join(root, 'packages', name, 'test', 'fixtures'), { recursive: true });
-    const manifest = { name: `@superbee/${name}`, version: '1.2.3' }; manifests.set(name, manifest);
+    const manifest = { name: `@superbee/${name}`, version: '1.2.3' };
+    if (name === 'server') manifest.dependencies = { '@superbee/core': manifest.version };
+    manifests.set(name, manifest);
     writeFileSync(path.join(root, 'packages', name, 'package.json'), JSON.stringify(manifest));
     writeFileSync(path.join(root, 'packages', name, 'README.md'), 'documentation');
     writeFileSync(path.join(root, 'packages', name, 'src', 'index.ts'), 'export {};');
@@ -25,6 +28,8 @@ function fixture() {
     writeFileSync(path.join(root, 'packages', name, 'test', 'fixtures', 'sample.md'), 'test fixture');
   }
   const commit = () => { git('add', '.'); git('commit', '-qm', 'fixture'); return git('rev-parse', 'HEAD'); };
+  mkdirSync(path.join(root, 'packages', 'cli'));
+  writeFileSync(path.join(root, 'packages', 'cli', 'package.json'), JSON.stringify({ version: '2.0.0' }));
   const sha = commit(); git('tag', 'libraries/v1.2.3');
   const record = { source: { commit: sha, dirty: false }, packages: [...manifests.values()].map(row => ({ ...row, release_tag: 'libraries/v1.2.3' })) };
   const verify = candidate => verifyReleaseSource(candidate ?? record, { root, githubSha: git('rev-parse', 'HEAD'), manifestOf: name => manifests.get(name) });
@@ -302,4 +307,42 @@ test('local operation imports require the serialized child and accepted-entry de
     ['descriptor authorization weakened',replace(/canonicalJson\d*\(descriptors\d*\) !== canonicalJson\d*\(selection\d*\.capabilities\)/,'false')],
     ['no deferred execute',replace(/child\d*\.send\(\{ type: "execute" \}\);/,'child.send({ type: "other" });')],
   ]) await assert.rejects(assertClosedCliImports(candidate),undefined,label);
+});
+
+test('a CLI bump checks tagged inputs and permits a coordinated runtime version advance', () => {
+  const f = fixture();
+  const root = f.root;
+  const baseSha = f.record.source.commit;
+  // The git transport still resolves the exact protected ref, without any network dependency.
+  f.git('remote', 'add', 'origin', root);
+  const verify = () => verifyCliVersionBump({ root, baseSha });
+  const changeManifest = (directory, changes) => {
+    const file = path.join(root, 'packages', directory, 'package.json');
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), ...changes }));
+  };
+  try {
+    assert.equal(verify(), 'unchanged');
+    changeManifest('cli', { version: '2.0.1' });
+    f.commit();
+    assert.equal(verify(), 'tagged-inputs-match');
+
+    writeFileSync(path.join(root, 'packages', 'core', 'src', 'index.ts'), 'export const drift = true;');
+    f.commit();
+    assert.throws(verify, /packages\/core differs from libraries\/v1\.2\.3/);
+
+    changeManifest('core', { version: '1.2.4' });
+    f.commit();
+    assert.throws(verify, /Core and Server versions must match/);
+    changeManifest('server', { version: '1.2.4', dependencies: { '@superbee/core': '1.2.4' } });
+    const combined = f.commit();
+    assert.equal(verify(), 'coordinated-release');
+
+    changeManifest('cli', { version: '2.0.2' });
+    f.commit();
+    assert.throws(() => verifyCliVersionBump({ root, baseSha: combined }), /bump Core and Server together or release them first/);
+    f.git('tag', 'libraries/v1.2.4', combined);
+    assert.equal(verify(), 'tagged-inputs-match');
+    f.git('remote', 'set-url', 'origin', path.join(root, 'unreachable'));
+    assert.throws(verify, /cannot resolve libraries\/v1\.2\.4/);
+  } finally { f.close(); }
 });

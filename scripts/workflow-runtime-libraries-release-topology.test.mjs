@@ -11,6 +11,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (file) => readFileSync(path.join(root, file), "utf8");
 const release = read(".github/workflows/release-libraries.yml");
 const finalize = read(".github/workflows/release-libraries-finalize.yml");
+const cliFinalize = read(".github/workflows/release-cli-library-finalize.yml");
 const cliRelease = read(".github/workflows/release.yml");
 const verifier = read("scripts/verify-runtime-libraries.mjs");
 
@@ -165,8 +166,8 @@ test("payload code builds once before a literal two-tarball verification", () =>
   assert.equal((attest.match(/actions\/attest-build-provenance/g) ?? []).length, 2);
 });
 
-test("release source and first-version boundaries fail closed", () => {
-  const { build, attest, publish_core: core, publish_server: server } = jobs(release);
+test("the release source and CI boundaries fail closed", () => {
+  const { build } = jobs(release);
   assert.match(build, /git\/ref\/heads\/main/);
   assert.match(build, /test "\$GITHUB_SHA" = "\$MAIN_SHA"/);
   assert.match(build, /git fetch --force --no-tags origin '\+refs\/tags\/libraries\/v\*:refs\/tags\/libraries\/v\*'/);
@@ -180,11 +181,6 @@ test("release source and first-version boundaries fail closed", () => {
     runBody(cliRelease, "Require the CI verdict already recorded on this exact commit"),
     "the runtime-library release inherits the empirically tested CLI verdict gate verbatim",
   );
-  assert.match(build, /if \[ "\$V" = "0\.1\.0" \]; then BOOTSTRAP=true/);
-  assert.match(core, /if: needs\.build\.outputs\.bootstrap != 'true'/);
-  assert.match(server, /needs\.build\.outputs\.bootstrap != 'true'/);
-  assert.match(attest, /npm publish \\\"\.\/\$CORE_TGZ\\\" --access public --tag \\\"\$DIST_TAG\\\" --ignore-scripts/);
-  assert.match(attest, /npm publish \\\"\.\/\$SERVER_TGZ\\\" --access public --tag \\\"\$DIST_TAG\\\" --ignore-scripts/);
 });
 
 test("the exact source guard allows only current-main channel advancement", () => {
@@ -232,34 +228,7 @@ test("full ancestry is load-bearing because a depth-1 tag-only fetch hides the p
   assert.match(restored.stderr + restored.stdout, /would not advance latest/);
 });
 
-test("the bootstrap instructions override an ambient npm tag", () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "runtime-library-bootstrap-"));
-  const step = path.join(dir, "bootstrap-step.sh");
-  const summary = path.join(dir, "summary");
-  writeFileSync(step, runBody(release, "Print the one-time bootstrap gate"));
-  const result = spawnSync("bash", [step], {
-    cwd: dir,
-    encoding: "utf8",
-    env: {
-      ...process.env,
-      V: "0.1.0",
-      CORE_TGZ: "superbee-core-0.1.0.tgz",
-      SERVER_TGZ: "superbee-server-0.1.0.tgz",
-      CORE_SHA: "core-sha",
-      SERVER_SHA: "server-sha",
-      DIST_TAG: "latest",
-      GITHUB_STEP_SUMMARY: summary,
-      npm_config_tag: "ambient-danger",
-    },
-  });
-  assert.equal(result.status, 0, result.stderr);
-  const text = readFileSync(summary, "utf8");
-  assert.equal((text.match(/--tag "latest"/g) ?? []).length, 2);
-  assert.doesNotMatch(text, /ambient-danger/);
-  rmSync(dir, { recursive: true, force: true });
-});
-
-test("later releases publish core then server separately behind the existing environment", () => {
+test("core and server publish separately behind the release environment", () => {
   const { publish_core: core, publish_server: server, finalize: dispatch } = jobs(release);
   assert.deepEqual(Object.keys(jobs(release)), ["build", "attest", "publish_core", "publish_server", "finalize"]);
   for (const job of [core, server]) {
@@ -268,7 +237,6 @@ test("later releases publish core then server separately behind the existing env
     assert.match(job, /registry-url: "https:\/\/registry.npmjs.org"/);
     assert.match(job, /npm publish "\.\/out\/\$TGZ" --tag "\$DIST_TAG" --access public --provenance --ignore-scripts --loglevel verbose/);
     assert.match(job, /npm stage publish "\.\/out\/\$TGZ" --tag "\$DIST_TAG" --access public --provenance=false --json/);
-    assert.match(job, /# TRANSITIONAL: remove once every trusted publisher allows npm publish\./);
     assert.match(job, /^ {6}mode: \$\{\{ steps\.publish\.outputs\.mode \}\}$/m);
     assert.doesNotMatch(job, /npm dist-tag/);
   }
@@ -276,10 +244,9 @@ test("later releases publish core then server separately behind the existing env
   assert.match(server, /sha256sum "out\/\$\{\{ needs\.build\.outputs\.server_tgz \}\}"[\s\S]*needs\.build\.outputs\.server_sha256/);
   assert.match(server, /needs: \[build, attest, publish_core\]/);
   assert.match(server, /CORE_MODE: \$\{\{ needs\.publish_core\.outputs\.mode \}\}/);
-  assert.match(server, /elif \[ "\$CORE_MODE" = published \] && npm publish/, "server never goes public while core is only staged");
   assert.match(server, /if \[ "\$CORE_MODE" = staged \]; then echo "npm stage approve \$CORE_STAGE"; fi/);
   assert.match(server, /if \[ "\$SERVER_MODE" = staged \]; then echo "npm stage approve \$SERVER_STAGE"; fi/);
-  assert.match(dispatch, /^ {4}needs: \[build, publish_core, publish_server\]\n {4}if: needs\.publish_core\.outputs\.mode == 'published' && needs\.publish_server\.outputs\.mode == 'published'$/m);
+  assert.match(dispatch, /^ {4}needs: \[build, publish_core, publish_server\]\n {4}if: needs\.build\.outputs\.dist_tag == 'next' && needs\.publish_core\.outputs\.mode == 'published' && needs\.publish_server\.outputs\.mode == 'published'$/m);
   assert.match(dispatch, /^ {4}permissions:\n {6}actions: write$/m);
   assert.doesNotMatch(dispatch, /id-token|environment:|uses:|npm /);
   assert.match(dispatch, /gh workflow run release-libraries-finalize\.yml -R "\$GITHUB_REPOSITORY" --ref main -f version="\$V"/);
@@ -287,7 +254,7 @@ test("later releases publish core then server separately behind the existing env
   assert.match(finalize, /^on:\n {2}workflow_dispatch:/m);
 });
 
-test("both literal publish steps publish with provenance, skip identical re-runs, and fall back", () => {
+test("both publish steps stage stable releases, directly publish prereleases, and protect exact bytes", () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "runtime-library-publish-options-"));
   try {
     mkdirSync(path.join(dir, "out"));
@@ -296,31 +263,29 @@ test("both literal publish steps publish with provenance, skip identical re-runs
       const integrity = `sha512-${createHash("sha512").update(`${name} bytes`).digest("base64")}`;
       const step = path.join(dir, "publish-step.sh");
       writeFileSync(step, runBody(release, `Publish the exact ${name} tarball`));
-      const run = ({ served = "", publishStatus = 0, coreMode = "published" } = {}) => {
+      const run = ({ served = "", publishStatus = 0, tag = "next" } = {}) => {
         const argsFile = path.join(dir, "args");
         const outputFile = path.join(dir, "output");
-        const summaryFile = path.join(dir, "summary");
         writeFileSync(argsFile, "");
         writeFileSync(outputFile, "");
-        writeFileSync(summaryFile, "");
         const result = spawnSync("bash", ["-c", [
-          'npm() { printf "%s\\n" "$*" >> "$ARGS_OUT"; case "$1" in view) printf "%s" "$SERVED" ;; publish) [ "$PUBLISH_STATUS" = 0 ] || echo "npm error code ENEEDAUTH"; return "$PUBLISH_STATUS" ;; stage) printf \'{"stageId":"test-stage"}\\n\' ;; esac; }',
+          'npm() { printf "%s\\n" "$*" >> "$ARGS_OUT"; case "$1" in view) printf "%s" "$SERVED" ;; publish) [ "$PUBLISH_STATUS" = 0 ] || echo "npm error code E403"; return "$PUBLISH_STATUS" ;; stage) printf \'{"stageId":"test-stage"}\\n\' ;; esac; }',
           'source "$SOURCE_STEP"',
         ].join("\n")], {
           cwd: dir,
           encoding: "utf8",
-          env: { ...process.env, SOURCE_STEP: step, ARGS_OUT: argsFile, GITHUB_OUTPUT: outputFile, GITHUB_STEP_SUMMARY: summaryFile,
-            PKG: `@superbee/${name}`, V: "1.2.3", TGZ: `superbee-${name}.tgz`, DIST_TAG: "latest",
-            SERVED: served, PUBLISH_STATUS: String(publishStatus), CORE_MODE: coreMode,
+          env: { ...process.env, SOURCE_STEP: step, ARGS_OUT: argsFile, GITHUB_OUTPUT: outputFile,
+            PKG: `@superbee/${name}`, V: "1.2.3", TGZ: `superbee-${name}.tgz`, DIST_TAG: tag,
+            SERVED: served, PUBLISH_STATUS: String(publishStatus),
             npm_config_access: "restricted", npm_config_provenance: "false" },
         });
-        return { status: result.status, stderr: result.stderr, calls: readFileSync(argsFile, "utf8").trim().split("\n"), output: readFileSync(outputFile, "utf8"), summary: readFileSync(summaryFile, "utf8") };
+        return { status: result.status, stderr: result.stderr, calls: readFileSync(argsFile, "utf8").trim().split("\n"), output: readFileSync(outputFile, "utf8") };
       };
       let result = run();
       assert.equal(result.status, 0, result.stderr);
       assert.deepEqual(result.calls, [
         `view @superbee/${name}@1.2.3 dist.integrity`,
-        `publish ./out/superbee-${name}.tgz --tag latest --access public --provenance --ignore-scripts --loglevel verbose`,
+        `publish ./out/superbee-${name}.tgz --tag next --access public --provenance --ignore-scripts --loglevel verbose`,
       ]);
       assert.equal(result.output, "mode=published\n");
       result = run({ served: integrity });
@@ -331,17 +296,40 @@ test("both literal publish steps publish with provenance, skip identical re-runs
       assert.notEqual(result.status, 0);
       assert.equal(result.calls.length, 1);
       result = run({ publishStatus: 1 });
+      assert.notEqual(result.status, 0, "prerelease publication errors must fail the job");
+      assert.equal(result.calls.length, 2);
+      assert.match(result.calls.at(-1), /^publish /);
+      assert.equal(result.output, "");
+      result = run({ tag: "latest" });
       assert.equal(result.status, 0, result.stderr);
-      assert.equal(result.calls.at(-1), `stage publish ./out/superbee-${name}.tgz --tag latest --access public --provenance=false --json --loglevel verbose`);
+      assert.deepEqual(result.calls, [
+        `view @superbee/${name}@1.2.3 dist.integrity`,
+        `stage publish ./out/superbee-${name}.tgz --tag latest --access public --provenance=false --json --loglevel verbose`,
+      ]);
       assert.equal(result.output, "mode=staged\nstage_id=test-stage\n");
-      assert.match(result.summary, new RegExp(`@superbee/${name}: not published directly \\(ENEEDAUTH\\)`));
-      if (name === "server") {
-        result = run({ coreMode: "staged" });
-        assert.equal(result.status, 0, result.stderr);
-        assert.doesNotMatch(result.calls.join("\n"), /^publish /m, "server is never published while core is only staged");
-        assert.equal(result.output, "mode=staged\nstage_id=test-stage\n");
-        assert.match(result.summary, /not published directly \(core is only staged\)/);
-      }
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("library finalizers wait for archives that become visible after registry metadata", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "library-registry-backoff-"));
+  try {
+    const waits = path.join(dir, "waits");
+    const output = path.join(dir, "output");
+    for (const [workflow, step] of [
+      [finalize, "Prove npm serves both synchronized versions and dist-tags"],
+      [cliFinalize, "Validate the version and prove the registry channel"],
+    ]) {
+      writeFileSync(waits, "");
+      writeFileSync(output, "");
+      const result = spawnSync("bash", ["-c", [
+        'sleep() { echo "$1" >> "$WAITS"; }',
+        'npm() { if [ "$1" = view ]; then echo "$V"; else [ "$(wc -l < "$WAITS")" -eq 13 ]; fi; }',
+        runBody(workflow, step),
+      ].join("\n")], { cwd: dir, encoding: "utf8", env: { ...process.env, V: "1.2.3-pre.1", WAITS: waits, GITHUB_ENV: output } });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(readFileSync(output, "utf8"), "DIST_TAG=next\n");
+      assert.deepEqual(readFileSync(waits, "utf8").trim().split("\n").map(Number), [5, 10, 20, 40, ...Array(9).fill(60)]);
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

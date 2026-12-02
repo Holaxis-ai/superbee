@@ -555,6 +555,11 @@ function validateCiTopology(
     'runs-on': 'ubuntu-latest', 'timeout-minutes': 5,
     outputs: { reuse: '${{ steps.decision.outputs.reuse }}', proof: '${{ steps.decision.outputs.proof }}' },
     steps: [parsed.jobs['source-decision'].steps[0], parsed.jobs['source-decision'].steps[1], {
+    name: 'Check CLI library Core and Server parity on a version bump',
+    if: "github.event_name == 'pull_request' || github.event_name == 'merge_group'",
+    run: 'node scripts/cli-library-source-parity.mjs "$INTEGRATION_BASE_SHA"',
+    env: { INTEGRATION_BASE_SHA: '${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}' },
+    }, {
       name: 'Verify native exact-source queue proof', id: 'decision', run: 'node scripts/ci-queue-proof.mjs decision >> "$GITHUB_OUTPUT"', env: { GITHUB_TOKEN: '${{ github.token }}' },
     }],
   });

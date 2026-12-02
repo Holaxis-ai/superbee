@@ -190,8 +190,12 @@ entries. The finalizer binds registry bytes to workflow, tag and packed commit w
 Release. CONTRIBUTING.md owns
 prerequisites, the rehearsal, and Mike's one-time npmjs.com setup: per package, trusted publisher
 `Holaxis-ai/superbee`, its workflow file, environment `release`, with `npm publish` allowed.
-Transitionally, a failed publish falls back to `npm stage publish` and prints the human
-`npm stage approve` and finalizer commands; that fallback goes once every publisher allows it.
+Core and Server prereleases publish directly. Stable Core and Server versions always stage for
+Mike to approve Core first, then Server, before dispatching the finalizer. The executable and CLI
+library workflows can still fall back to staging and print the human approval and finalizer commands.
+PR and merge-queue CI check Core and Server parity when the reusable CLI version changes. A coordinated version
+PR can advance both library versions together before their release tag exists. The CLI library
+release itself requires that immutable tag.
 
 Agents may prepare a version-bump PR and push a release tag only when explicitly asked by a human
 with release authority. Agents never run `npm publish`, `npm stage approve`, `npm dist-tag`, or any other
@@ -200,8 +204,8 @@ human user with release authority; the release workflows are the only publishers
 publish on `next`, stable versions on `latest`, chosen at build time.
 
 Record each release as one `Release` document in the project bundle (`releases/superbee-<version>`)
-with pointers to the workflow run, tarball digest, finalizer run, GitHub release, stage id (only
-for a staged fallback), current `progress_status`, and `next_action`. The bundle is memory, never
+with pointers to the workflow run, tarball digest, finalizer run, GitHub release, stage id (for a
+staged publication), current `progress_status`, and `next_action`. The bundle is memory, never
 release authority; the registry and the GitHub release are the facts.
 
 ### Frozen scope
