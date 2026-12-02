@@ -127,6 +127,26 @@ test("a field action edit or replace-all without a version is refused, saying wh
   assert.deepEqual((await store.read("notes/one")).doc.frontmatter.tags, ["a", "b"]);
 });
 
+test("a whole new body without a version is refused, saying why, and saves nothing; a bodyEdit or field change is not", async () => {
+  const { store, version } = await bundle();
+  for (const input of [{ body: "Mine.\n" }, { body: "Mine.\n", setFields: { owner: "x" } }]) {
+    const answer = (await update({ store }, { documentId: "notes/one", ...input })) as {
+      error: { code: string; writeState: string; inputIssues: unknown };
+    };
+    assert.equal(answer.error.code, "invalid_input");
+    assert.equal(answer.error.writeState, "not_applied");
+    assert.deepEqual(answer.error.inputIssues, [
+      { path: "expectedVersion", message: "A whole new body needs expectedVersion, the version you read." },
+    ]);
+  }
+  assert.equal((await store.read("notes/one")).version, version);
+  const withVersion = (await update({ store }, { documentId: "notes/one", expectedVersion: version, body: "Mine.\n" })) as { ok: boolean };
+  assert.equal(withVersion.ok, true);
+  const edited = (await update({ store }, { documentId: "notes/one", bodyEdit: { oldText: "Mine.", newText: "Ours." } })) as { ok: boolean };
+  assert.equal(edited.ok, true);
+  assert.equal((await store.read("notes/one")).doc.body, "Ours.\n");
+});
+
 test("an update without a version of a document that is not there is document_not_found", async () => {
   const { store } = await bundle();
   const answer = (await update({ store }, { documentId: "notes/none", setFields: { owner: "x" } })) as {
