@@ -279,6 +279,9 @@ test("BridgeService query, edges, graph and subscribe name malformed documents i
     assert.deepEqual(query.reply.result.rows.map((row) => row.id), ["tasks/good"]);
     const subscribed = await bridge.handle("launch", { bridge: "v0", type: "subscribe", id: "s" });
     assert.equal(subscribed.reply?.type, "subscribe:result", JSON.stringify(subscribed.reply?.error));
+    // Reading the malformed document itself is a storage failure, not a malformed request.
+    const read = await bridge.handle("launch", { bridge: "v0", type: "read", id: "r", docId: badIds[0] });
+    assert.deepEqual(read.reply.error, { code: "RUNTIME", message: "the View request failed" });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -557,7 +560,7 @@ test("hello declares the host descriptor and the reserved host request is refuse
   assert.deepEqual(hello.reply.result.host, {
     kind: "oss",
     capabilities: [...TEST_HOST.capabilities].sort(),
-    limits: { query: 500, edges: 1000, graphDocuments: 1000, graphRelationships: 10_000, replyBytes: 2 * 1024 * 1024 },
+    limits: { query: 100, edges: 1000, graphDocuments: 1000, graphRelationships: 10_000, replyBytes: 2 * 1024 * 1024 },
   });
   assert.equal(hello.reply.result.grant, "read");
   assert.equal(hello.reply.result.actionProtocol, undefined);
@@ -1327,7 +1330,8 @@ test("read and read-versioned of a missing document answer NOT_FOUND", async () 
       bridge: bridgeVersion,
       id: "m",
       type: "error",
-      error: { code: "NOT_FOUND", message: "Document 'docs/missing' is not available" },
+      // The operation's own refusal message: `documents.read.v1` answers every read.
+      error: { code: "NOT_FOUND", message: "The document was not found." },
     }, type);
   }
 });
@@ -1345,6 +1349,38 @@ test("a query reply cut short by its cap says more: true, and a whole reply carr
     assert.equal(Object.hasOwn(await query(params), "more"), false, JSON.stringify(params));
   }
   assert.equal((await query({ order: "newest", limit: 1 })).more, true);
+});
+
+test("a query is documents.query.v1's: its 100-row cap, an exact count past it, and its refusals", async () => {
+  const bundle = { root: "mem://bridge-operation-cap", backend: new MemoryBackend() };
+  for (let n = 0; n < 103; n++) {
+    const id = `docs/${String(n).padStart(3, "0")}`;
+    await writeDoc(bundle, { id, frontmatter: { type: "Note", title: id }, body: "" });
+  }
+  const bridge = newestBridge(bundle);
+  const send = async (params) => (await bridge.handle("launch", { bridge: "v0", type: "query", id: "q", params })).reply;
+  assert.equal(BRIDGE_SERVICE_LIMITS.query, 100);
+  for (const params of [{}, { limit: 0 }, { limit: 100 }]) {
+    const { result } = await send(params);
+    assert.equal(result.rows.length, 100, JSON.stringify(params));
+    assert.equal(result.rows[99].id, "docs/099");
+    assert.equal(result.count, 103, "count is every match, past the cap");
+    assert.equal(result.more, true);
+  }
+  assert.equal((await send({ limit: 101 })).error.code, "USAGE", "above limits.query is malformed");
+  // The operation's own input rules, with the issue it names.
+  const prefix = await send({ prefix: "../docs" });
+  assert.equal(prefix.error.code, "USAGE");
+  assert.match(prefix.error.message, /prefix/);
+  const values = Array.from({ length: 33 }, (_, n) => `v${n}`).join(",");
+  assert.equal((await send({ field: `title=${values}` })).error.code, "USAGE", "at most 32 values per field");
+});
+
+test("read answers documents.read.v1's refusals: a non-canonical id is USAGE", async () => {
+  const bundle = { root: "mem://bridge-read-usage", backend: new MemoryBackend() };
+  const bridge = newestBridge(bundle);
+  const reply = (await bridge.handle("launch", { bridge: "v0", type: "read", id: "r", docId: "../outside" })).reply;
+  assert.equal(reply.error.code, "USAGE");
 });
 
 for (const row of NEWEST_FIXTURE.cases) {

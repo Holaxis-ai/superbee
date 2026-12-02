@@ -434,7 +434,8 @@
 
   // ---- boot + live ----
   function refresh(changedIds) {
-    return Bridge.query({ limit: 200 }).then(function (res) {
+    // The newest rows up to the host's cap (`limits.query`); the feed sorts them by time below.
+    return Bridge.query({ order: "newest" }).then(function (res) {
       docs = res.rows || [];
       if (changedIds) { changedIds.forEach(function (id) { freshIds.add(id); }); setTimeout(function () { changedIds.forEach(function (id) { freshIds.delete(id); }); renderFeed(); }, 1800); }
       renderAll();

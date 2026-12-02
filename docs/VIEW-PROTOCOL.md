@@ -67,7 +67,7 @@ that performs no writes answers `"read"` regardless of the declaration.
 {
   "kind": "oss",
   "capabilities": ["edges", "graph", "open-page", "query.count", "query.field-or", "query.kind-projection", "query.newest", "query.open", "render-document", "subscribe-deltas"],
-  "limits": { "query": 500, "edges": 1000, "graphDocuments": 1000, "graphRelationships": 10000, "replyBytes": 2097152 }
+  "limits": { "query": 100, "edges": 1000, "graphDocuments": 1000, "graphRelationships": 10000, "replyBytes": 2097152 }
 }
 ```
 
@@ -416,8 +416,9 @@ the rows returned. A View reads `hello` for those two. A host without `edges`, `
 ## Conformance levels
 
 A host states which query features it honors by listing the five `query.*` capabilities, and its
-default and maximum limit through `limits.query`. OSS declares all five with a maximum of 500 rows
-and `0` or absence meaning 500. A host may declare a subset and refuses what it leaves out (see
+default and maximum limit through `limits.query`. OSS declares all five with a maximum of 100 rows
+and `0` or absence meaning 100: every OSS host answers `query` and `read` by running the shared
+operations (`documents.query.v1`, `documents.read.v1`), so the row cap is the operation's. A host may declare a subset and refuses what it leaves out (see
 above); the conformance fixture View judges each row against the declaration, so a host that
 declares a feature it does not honor, or ignores one it does not declare, fails a row.
 
@@ -428,7 +429,7 @@ declares a feature it does not honor, or ignores one it does not declare, fails 
 | `query.open` | yes | yes | yes | its `hello` says |
 | `query.count` | yes | yes | yes | its `hello` says |
 | `query.newest` | yes | yes | yes | its `hello` says |
-| `limits.query` | 500 | 500 | 500 | its `hello` says |
+| `limits.query` | 100 | 100 | 100 | its `hello` says |
 | `edges` | yes | yes | yes | its `hello` says |
 | `graph` | yes, without `model` | yes, without `model` | yes, through the shared service | its `hello` says |
 | `relationships` | yes | yes | no | its `hello` says |
@@ -449,7 +450,7 @@ author, host by host:
 | `USAGE` | the request is malformed: wrong keys, bounds or value shapes, or a query feature the host does not declare | before any bundle work; `id` echoed only when it was a bounded string | same | `invalid_input` from the parent |
 | `FORBIDDEN` | not offered here: no grant, an unknown launch, a write on a read-only host, a request type or capability the host does not offer | `access: none` data requests; unknown or expired launch; unsupported types | every write; unsupported types; undeclared extensions | `unsupported_operation`; anything outside the slot allowlist |
 | `REVOKED` | the View changed while the request ran; reload | entry bytes or registration changed mid-request | never (immutable snapshot) | `denied` from the parent (grant lost, binding changed) |
-| `TOO_LARGE` | the answer exceeded a declared limit; narrow the request (never a cut answer) | reply above `limits.replyBytes`, body above 1 MiB, edges above `limits.edges`, a graph above `limits.graphDocuments` or `limits.graphRelationships` | same | size errors from the parent |
+| `TOO_LARGE` | the answer exceeded a declared limit; narrow the request (never a cut answer) | reply above `limits.replyBytes`, body above 1 MiB, edges above `limits.edges`, a graph above `limits.graphDocuments` or `limits.graphRelationships`; a `query` whose rows `documents.query.v1` cannot carry (one row's frontmatter above 16 KiB, or the page above 512 KiB) or a `read` above `documents.read.v1`'s 1 MiB answer | same | size errors from the parent |
 | `RUNTIME` | the host failed; retry later or show "unavailable" | storage or renderer failure | same | `unavailable` from the parent |
 | `NOT_FOUND` | the named document or View target does not exist | `read`, `read-versioned`, `render-document`, `relationships`, `open-page` | same | `document_not_found`; `record.open` on a missing document |
 
@@ -493,7 +494,7 @@ Startup messages are optional: a View may stay quiet until human input and never
 | --- | --- | --- |
 | request `id` | 128 bytes | fixed |
 | `docId` | 1024 bytes | fixed |
-| `query` rows | 500 | `limits.query` |
+| `query` rows | 100 | `limits.query` |
 | `edges` rows | 1000 | `limits.edges` |
 | `graph` documents | 1000 | `limits.graphDocuments` |
 | `graph` relationships | 10000 | `limits.graphRelationships` |

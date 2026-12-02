@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import {
   compareCodeUnits,
   assertSafeConceptId,
@@ -5,7 +7,6 @@ import {
   MAX_RELATIONSHIP_PAGE_ROWS,
   readRelationshipPage,
   type RelationshipPosition,
-  applyQuerySelectionFilters,
   loadKinds,
   projectLogicalKindFields,
   queryEdges,
@@ -14,12 +15,11 @@ import {
   readDocVersioned,
   type Bundle,
   type Frontmatter,
-  type HeadResult,
-  type KindConvention,
-  type QuerySelectionParams,
+  type OkfDocument,
 } from "@superbee/core";
+import { backendFor } from "@superbee/core/bundle-ops";
 import { isAnyRegistryId, parseRegistration, type BridgeCapability } from "@superbee/core/page";
-import { sortByMeaningfulChange } from "@superbee/core/query-order";
+import { documentsQuery, documentsRead, runOperation, QUERY_MAX_DOCUMENTS } from "@superbee/operations";
 
 import type { BridgeHostKind } from "./bridge-host-kind.js";
 
@@ -30,7 +30,10 @@ const MAX_REQUEST_ID_BYTES = 128;
 const MAX_DOC_ID_BYTES = 1024;
 const MAX_SELECTOR_BYTES = 1024;
 const MAX_SELECTOR_VALUES = 32;
-const MAX_QUERY_ROWS = 500;
+/** A query's row cap is `documents.query.v1`'s, the one every host that runs the operation has. */
+const MAX_QUERY_ROWS = QUERY_MAX_DOCUMENTS;
+/** The most skipped documents a whole-bundle reply names, and the most rows a change event lists. */
+const MAX_LISTED_ROWS = 500;
 const MAX_EDGE_ROWS = 1_000;
 const MAX_DOCUMENT_BODY_BYTES = 1024 * 1024;
 /** Every bridge reply, `graph` included, is refused with `TOO_LARGE` above this serialized size. */
@@ -204,7 +207,12 @@ interface HelloRequest extends BaseRequest {
 export type BridgeQueryOrder = "id" | "newest";
 export const BRIDGE_QUERY_ORDERS: readonly BridgeQueryOrder[] = Object.freeze(["id", "newest"]);
 
-export interface BridgeQueryParams extends QuerySelectionParams {
+export interface BridgeQueryParams {
+  type?: string;
+  prefix?: string;
+  field?: string;
+  open?: boolean;
+  limit?: number;
   order?: BridgeQueryOrder;
 }
 
@@ -548,40 +556,72 @@ interface SkippedDocument {
  */
 function skippedReply(skipped: SkippedDocument[]): { skipped?: SkippedDocument[] } {
   if (skipped.length === 0) return {};
-  return { skipped: [...skipped].sort((a, b) => compareCodeUnits(a.id, b.id)).slice(0, MAX_QUERY_ROWS) };
-}
-
-/** A read of a document that does not exist: the backend's ENOENT-shaped rejection. */
-function isMissingDocument(error: unknown): boolean {
-  return (error as NodeJS.ErrnoException)?.code === "ENOENT";
+  return { skipped: [...skipped].sort((a, b) => compareCodeUnits(a.id, b.id)).slice(0, MAX_LISTED_ROWS) };
 }
 
 /**
- * True when a `field` filter names more than one value, by the grammar `applyQuerySelectionFilters`
- * applies: split at the first `=`, a nonempty key, then more than one nonempty trimmed value.
+ * A `field` filter in the protocol's grammar: split at the first `=`; no `=` or an empty key is no
+ * filter (`undefined`); the values are the text after it split on `,`, trimmed, empties dropped,
+ * and an empty list matches nothing (`null`).
  */
-function isMultiValueField(field: string): boolean {
+function fieldSelection(field: string): { key: string; values: string[] } | null | undefined {
   const at = field.indexOf("=");
-  if (at < 0 || field.slice(0, at).trim() === "") return false;
-  return field.slice(at + 1).split(",").filter((value) => value.trim() !== "").length > 1;
+  const key = at < 0 ? "" : field.slice(0, at).trim();
+  if (key === "") return undefined;
+  const values = field.slice(at + 1).split(",").map((value) => value.trim()).filter((value) => value !== "");
+  return values.length === 0 ? null : { key, values };
 }
 
-function boundedRows(rows: HeadResult[], params: BridgeQueryParams, kinds: KindConvention[]): {
-  rows: HeadResult[];
-  count: number;
-} {
-  const requested = params.limit === 0 || params.limit === undefined
-    ? MAX_QUERY_ROWS
-    : Math.min(params.limit, MAX_QUERY_ROWS);
-  const { order, ...selection } = params;
-  if (order !== "newest") return applyQuerySelectionFilters(rows, { ...selection, limit: requested }, kinds);
-  // Order every matching row before the cap so the page is the newest `limit`, not a sorted
-  // slice of the ID-ordered head.
-  const matched = applyQuerySelectionFilters(rows, { ...selection, limit: undefined }, kinds);
-  return {
-    rows: sortByMeaningfulChange(matched.rows, selection.okfVersion).slice(0, requested),
-    count: matched.count,
-  };
+/** An operation's refusal, as the bridge error a View receives. */
+class BridgeRefusal extends Error {
+  constructor(readonly code: BridgeErrorCode, message: string) {
+    super(message);
+  }
+}
+
+/** The bridge code for an operation's refusal. `validation_failed` on a read is stored content that
+ * does not parse, a storage failure (`RUNTIME`), not a malformed request. */
+function refusalCode(code: string): BridgeErrorCode {
+  switch (code) {
+    case "document_not_found":
+      return "NOT_FOUND";
+    case "invalid_input":
+      return "USAGE";
+    case "result_too_large":
+      return "TOO_LARGE";
+    default:
+      return "RUNTIME";
+  }
+}
+
+/** The refusal's message, with each input issue the operation named. */
+function refusalMessage(error: { message: string; inputIssues?: readonly { path: string; message: string }[] }): string {
+  const issues = error.inputIssues ?? [];
+  if (issues.length === 0) return error.message;
+  return `${error.message} (${issues.map(({ path, message }) => (path ? `${path}: ${message}` : message)).join("; ")})`;
+}
+
+/** Runs one read operation over the bundle's store; a refusal throws as the View's bridge error. */
+async function runRead<Data>(
+  operation: typeof documentsQuery | typeof documentsRead,
+  bundle: Bundle,
+  input: Record<string, unknown>,
+): Promise<Data> {
+  const answer = await runOperation(operation as typeof documentsQuery, input, { store: backendFor(bundle) }, {
+    requestId: randomUUID(),
+    now: new Date(),
+    deadline: new Date(8.64e15),
+    signal: new AbortController().signal,
+  });
+  if (answer.ok) return answer.data as Data;
+  const code = refusalCode(answer.error.code);
+  throw new BridgeRefusal(code, code === "RUNTIME" ? "the View request failed" : refusalMessage(answer.error));
+}
+
+interface QueryData {
+  documents: { id: string; frontmatter: Frontmatter; version: string }[];
+  skipped?: SkippedDocument[];
+  count?: number;
 }
 
 export interface BridgeServiceOptions {
@@ -661,15 +701,10 @@ export class BridgeService {
     let outcome: BridgeOutcome;
     try {
       outcome = await this.execute(before, request);
-    } catch {
-      outcome = {
-        reply: fail(
-          request.id,
-          request.bridge,
-          "RUNTIME",
-          "the View request failed",
-        ),
-      };
+    } catch (error) {
+      outcome = error instanceof BridgeRefusal
+        ? { reply: fail(request.id, request.bridge, error.code, error.message) }
+        : { reply: fail(request.id, request.bridge, "RUNTIME", "the View request failed") };
     }
 
     if (
@@ -932,7 +967,8 @@ export class BridgeService {
         return { reply: fail(request.id, request.bridge, "USAGE", "invalid or unsupported bridge request") };
       }
       // Refuse, never degrade: a query feature the host does not declare is refused like `order`.
-      if (request.params.field !== undefined && isMultiValueField(request.params.field)
+      const field = request.params.field === undefined ? undefined : fieldSelection(request.params.field);
+      if (field && field.values.length > 1
         && !this.options.host.capabilities.includes(BRIDGE_HOST_CAPABILITIES.queryFieldOr)) {
         return { reply: fail(request.id, request.bridge, "USAGE", "this host does not offer multi-value field filters") };
       }
@@ -940,11 +976,29 @@ export class BridgeService {
         && !this.options.host.capabilities.includes(BRIDGE_HOST_CAPABILITIES.queryOpen)) {
         return { reply: fail(request.id, request.bridge, "USAGE", "this host does not offer open filtering") };
       }
-      const skipped: SkippedDocument[] = [];
-      const rows = await queryHeads(this.options.bundle, {
+      // A field with no values matches nothing; no operation runs.
+      if (field === null) return { reply: ok(request.id, request.bridge, request.type, { rows: [], count: 0 }) };
+      const limit = request.params.limit ? request.params.limit : MAX_QUERY_ROWS;
+      // `documents.query.v1` decides every row: the filters, the field OR (the logical
+      // `progress_status` included), `open`, the order and the cap.
+      const input: Record<string, unknown> = {
+        limit,
         ...(request.params.type ? { type: request.params.type } : {}),
         ...(request.params.prefix ? { prefix: request.params.prefix } : {}),
-      }, { onSkip: (skip) => skipped.push({ id: skip.id, reason: skip.reason }) });
+        ...(field ? { fieldsAnyOf: { [field.key]: field.values } } : {}),
+        ...(request.params.open ? { open: true } : {}),
+        ...(request.params.order === "newest" ? { order: "newest" } : {}),
+      };
+      const page = await runRead<QueryData>(documentsQuery, this.options.bundle, input);
+      const skipped = new Map((page.skipped ?? []).map(({ id, reason }) => [id, reason]));
+      // A page short of the cap holds every match; a full one asks the operation how many match.
+      let count = page.documents.length;
+      if (page.documents.length === limit) {
+        const total = await runRead<QueryData>(documentsQuery, this.options.bundle, { ...input, count: true });
+        for (const { id, reason } of total.skipped ?? []) if (!skipped.has(id)) skipped.set(id, reason);
+        // The two reads are not one snapshot; a count never reads below the rows it came with.
+        count = Math.max(total.count ?? 0, page.documents.length);
+      }
       // Every View query is a product-facing projection, including untyped feeds such as Pulse.
       // Resolve logical Kind fields here once so durable web and MCP Views never need to know the
       // physical coordinate selected by a bundle edition.
@@ -952,78 +1006,56 @@ export class BridgeService {
         loadKinds(this.options.bundle),
         readBundleOkfVersion(this.options.bundle),
       ]);
-      const result = boundedRows(
-        rows,
-        { ...request.params, okfVersion },
-        [...registry.kinds.values()],
-      );
-      result.rows = result.rows.map((row) => {
-        const kind = registry.kinds.get(String(row.frontmatter.type ?? ""));
-        return kind
-          ? { ...row, frontmatter: projectLogicalKindFields(okfVersion, kind, row.frontmatter) }
-          : row;
+      const rows = page.documents.map(({ id, frontmatter, version }) => {
+        const kind = registry.kinds.get(String(frontmatter.type ?? ""));
+        return { id, frontmatter: kind ? projectLogicalKindFields(okfVersion, kind, frontmatter) : frontmatter, version };
       });
       // `more` is present only when the cap cut matching rows; `count` says how many matched.
-      const more = result.count > result.rows.length ? { more: true as const } : {};
-      return { reply: ok(request.id, request.bridge, request.type, { ...result, ...more, ...skippedReply(skipped) }) };
+      const more = count > rows.length ? { more: true as const } : {};
+      return {
+        reply: ok(request.id, request.bridge, request.type, {
+          rows,
+          count,
+          ...more,
+          ...skippedReply([...skipped].map(([id, reason]) => ({ id, reason }))),
+        }),
+      };
     }
-    if (request.type === "read" || request.type === "read-versioned") {
-      let result;
-      try {
-        result = await readDocVersioned(this.options.bundle, request.docId);
-      } catch (error) {
-        if (isMissingDocument(error)) {
-          return { reply: fail(request.id, request.bridge, "NOT_FOUND", `Document '${request.docId}' is not available`) };
-        }
-        throw error;
+    if (request.type === "read" || request.type === "read-versioned" || request.type === "render-document") {
+      const result = await runRead<{ document: OkfDocument; version: string }>(
+        documentsRead,
+        this.options.bundle,
+        { documentId: request.docId },
+      );
+      const doc = { id: result.document.id, frontmatter: result.document.frontmatter, body: result.document.body };
+      if (Buffer.byteLength(doc.body, "utf8") > MAX_DOCUMENT_BODY_BYTES) {
+        return { reply: fail(request.id, request.bridge, "TOO_LARGE", "the document body exceeded the 1 MiB View limit") };
+      }
+      if (request.type === "render-document") {
+        const rendered = this.options.renderDocument({ id: doc.id, body: doc.body });
+        return {
+          reply: ok(request.id, request.bridge, request.type, {
+            document: { id: doc.id, version: result.version },
+            html: rendered.html,
+            bounded: rendered.bounded,
+          }),
+        };
       }
       const [registry, okfVersion] = await Promise.all([
         loadKinds(this.options.bundle),
         readBundleOkfVersion(this.options.bundle),
       ]);
-      if (Buffer.byteLength(result.doc.body, "utf8") > MAX_DOCUMENT_BODY_BYTES) {
-        return { reply: fail(request.id, request.bridge, "TOO_LARGE", "the document body exceeded the 1 MiB View limit") };
-      }
-      const kind = registry.kinds.get(String(result.doc.frontmatter.type ?? ""));
+      const kind = registry.kinds.get(String(doc.frontmatter.type ?? ""));
       const projectedDoc = kind
-        ? { ...result.doc, frontmatter: projectLogicalKindFields(okfVersion, kind, result.doc.frontmatter) }
-        : result.doc;
+        ? { ...doc, frontmatter: projectLogicalKindFields(okfVersion, kind, doc.frontmatter) }
+        : doc;
       return {
         reply: ok(
           request.id,
           request.bridge,
           request.type,
-          request.type === "read" ? projectedDoc : { ...result, doc: projectedDoc },
+          request.type === "read" ? projectedDoc : { doc: projectedDoc, version: result.version },
         ),
-      };
-    }
-    if (request.type === "render-document") {
-      let result;
-      try {
-        result = await readDocVersioned(this.options.bundle, request.docId);
-      } catch (error) {
-        if (isMissingDocument(error)) {
-          return {
-            reply: fail(
-              request.id,
-              request.bridge,
-              "NOT_FOUND",
-              `Document '${request.docId}' is not available`,
-            ),
-          };
-        }
-        throw error;
-      }
-      if (Buffer.byteLength(result.doc.body, "utf8") > MAX_DOCUMENT_BODY_BYTES) {
-        return { reply: fail(request.id, request.bridge, "TOO_LARGE", "the document body exceeded the 1 MiB View limit") };
-      }
-      const rendered = this.options.renderDocument({ id: result.doc.id, body: result.doc.body });
-      return {
-        reply: ok(request.id, request.bridge, request.type, {
-          document: { id: result.doc.id, version: result.version },
-          html: rendered.html,
-          bounded: rendered.bounded,
-        }),
       };
     }
     if (request.type === "edges") {
@@ -1060,8 +1092,8 @@ export function changeMessage(
   changes: { id: string; version: string }[],
   removed: string[],
 ): Record<string, unknown> {
-  const boundedChanges = changes.slice(0, MAX_QUERY_ROWS);
-  const boundedRemoved = removed.slice(0, MAX_QUERY_ROWS);
+  const boundedChanges = changes.slice(0, MAX_LISTED_ROWS);
+  const boundedRemoved = removed.slice(0, MAX_LISTED_ROWS);
   return {
     bridge: BRIDGE_PROTOCOL,
     type: "change",
