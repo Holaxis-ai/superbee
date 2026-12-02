@@ -283,7 +283,7 @@ test("the conformance View exercises every request type against the OSS service 
 
   const byRequest = Object.fromEntries(rows.map((row) => [row.request, row]));
   assert.equal(byRequest.hello.status, "answered");
-  assert.match(byRequest.hello.summary, /^kind=oss grant=read limits\.query=100 capabilities=edges,graph,open-page,query\.count,query\.field-or,query\.kind-projection,query\.newest,query\.open,relationships,render-document,subscribe-deltas$/);
+  assert.match(byRequest.hello.summary, /^kind=oss grant=read limits\.query=500 capabilities=edges,graph,open-page,query\.count,query\.field-or,query\.kind-projection,query\.newest,query\.open,relationships,render-document,subscribe-deltas$/);
   assert.equal(byRequest.query.status, "answered");
   assert.equal(byRequest.query.summary, "rows=5 count=14");
   assert.equal(byRequest["query-newest"].status, "answered");
@@ -325,7 +325,7 @@ test("the conformance View exercises every request type against the OSS service 
   assert.equal(byRequest.relationships.status, "answered");
   assert.equal(byRequest.relationships.summary, `documentId=${firstDoc} rows=0 cursor=absent`);
   assert.equal(byRequest["query-over-limit"].status, "refused");
-  assert.match(byRequest["query-over-limit"].summary, /^USAGE: .* for limit=101 above limits\.query=100 \(expected\)$/);
+  assert.match(byRequest["query-over-limit"].summary, /^USAGE: .* for limit=501 above limits\.query=500 \(expected\)$/);
   assert.equal(byRequest["query-field-or"].status, "answered");
   assert.equal(byRequest["query-field-or"].summary,
     "field=type=conformance-missing-type,Convention matched=1 type=Convention matched=1 other-type rows=0", "the second value is honored");

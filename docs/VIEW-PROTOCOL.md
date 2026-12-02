@@ -53,8 +53,9 @@ messages from the exact current frame and validates every request before touchin
 | `action.propose` | v1 | `{ requestId, action }` | `action.result` from the shell, or an error reply |
 
 `DocHead` is `{ id, version, frontmatter }`: the head projection CLI `list` uses, never a body.
-`docId` is at most 1024 UTF-8 bytes; concept-id safety is the backend's authority, the bridge only
-bounds transport.
+`docId` is one canonical bundle-relative document id (no leading slash, no backslash, no empty,
+`.` or `..` segment) of at most 512 UTF-8 bytes, the operations' rule for a document id; any other
+answers `USAGE`.
 
 ### `hello`
 
@@ -67,7 +68,7 @@ that performs no writes answers `"read"` regardless of the declaration.
 {
   "kind": "oss",
   "capabilities": ["edges", "graph", "open-page", "query.count", "query.field-or", "query.kind-projection", "query.newest", "query.open", "render-document", "subscribe-deltas"],
-  "limits": { "query": 100, "edges": 1000, "graphDocuments": 1000, "graphRelationships": 10000, "replyBytes": 2097152 }
+  "limits": { "query": 500, "edges": 1000, "graphDocuments": 1000, "graphRelationships": 10000, "replyBytes": 2097152 }
 }
 ```
 
@@ -105,9 +106,10 @@ name the shell shows, never an internal identifier. `mode` is host-specific (`di
 without `query.field-or`, and `open: true` on a host without `query.open`. A host never answers
 such a query by ignoring the feature.
 
-- `type` (string, at most 256 bytes, trimmed, nonempty) and `prefix` (string, at most 1024 bytes,
-  trimmed, nonempty) are storage-side facets: an exact frontmatter `type` and a bundle-relative id
-  prefix.
+- `type` (string, at most 256 bytes, trimmed, nonempty) and `prefix` (string, at most 512 bytes,
+  trimmed, nonempty) are storage-side facets: an exact frontmatter `type` and a canonical
+  bundle-relative id prefix (a canonical id, optionally followed by `/`). A prefix that is not
+  canonical answers `USAGE`.
 - `limit` is a safe integer from `0` to the host's `limits.query`; `0` or absence means the host's
   maximum, and a larger value answers `USAGE`. `count` is the number of rows that matched after
   `field` and `open` filtering and before the cap, matching CLI `list`. A host without
@@ -118,8 +120,9 @@ such a query by ignoring the feature.
   `query.count` cannot give a total, so it sets it whenever it returned as many rows as the cap
   allowed. A View shows a visible "showing the first N" note when `more` is true or `count` is above
   the rows it got.
-- `field` is one filter string, at most 1024 bytes, trimmed, nonempty. Its exact grammar is the one
-  `applyQuerySelectionFilters` in `@superbee/core` applies:
+- `field` is one filter string, at most 1024 bytes, trimmed, nonempty; its key and each value are
+  at most 256 bytes, with at most 32 values, or the query answers `USAGE`. Its exact grammar is
+  the one `applyQuerySelectionFilters` in `@superbee/core` applies:
   1. Split at the first `=`. If there is no `=`, or the key before it is empty, the filter is
      ignored and no rows are removed.
   2. `key` is the text before `=`, trimmed. `values` is the text after `=`, split on `,`, each
@@ -153,7 +156,18 @@ such a query by ignoring the feature.
     keeps its meaning. `compareByMeaningfulChange` in `@superbee/core/query-order` is the one
     comparator; `packages/view-runtime/test/fixtures/query-newest-order.json` is the shared row
     table every host checks its order against. There is no cursor: a View that needs more than
-    `limits.query` rows narrows the query instead.
+    `limits.query` rows narrows the query instead. On OSS hosts a `newest` reply holds at most
+    100 rows, one page of `documents.query.v1`, which pages only in id order: past 100 matches it
+    answers the newest 100 with `count` and `more: true`, whatever the `limit`.
+
+On OSS hosts every `query` runs `documents.query.v1`. In id order the host reads it a page of at
+most 100 rows at a time, each page starting after the last id of the one before, until it has
+`limit` rows or a page comes back short. The pages are separate reads, not one snapshot: a document
+written while the pages are read is answered at whichever version its page read, or missed when
+its id sorts before a page already read, and never answered twice. `count` past `limit` is one more
+read, never below the rows answered. A document the operation cannot carry (frontmatter that does
+not parse, or is over 16 KiB as JSON) is named in `skipped` with its reason and left out of the
+rows and the count; `skipped` names at most 20 per page.
 
 Rows carry full frontmatter. A host with `query.kind-projection` also projects logical Kind fields
 (such as `progress_status`) beside the raw coordinate, so a View never needs to know the physical
@@ -416,9 +430,10 @@ the rows returned. A View reads `hello` for those two. A host without `edges`, `
 ## Conformance levels
 
 A host states which query features it honors by listing the five `query.*` capabilities, and its
-default and maximum limit through `limits.query`. OSS declares all five with a maximum of 100 rows
-and `0` or absence meaning 100: every OSS host answers `query` and `read` by running the shared
-operations (`documents.query.v1`, `documents.read.v1`), so the row cap is the operation's. A host may declare a subset and refuses what it leaves out (see
+default and maximum limit through `limits.query`. OSS declares all five with a maximum of 500 rows
+and `0` or absence meaning 500. Every OSS host answers `query` and `read` by running the shared
+operations (`documents.query.v1`, `documents.read.v1`), reading `query` a page at a time (see
+`query`). A host may declare a subset and refuses what it leaves out (see
 above); the conformance fixture View judges each row against the declaration, so a host that
 declares a feature it does not honor, or ignores one it does not declare, fails a row.
 
@@ -429,7 +444,7 @@ declares a feature it does not honor, or ignores one it does not declare, fails 
 | `query.open` | yes | yes | yes | its `hello` says |
 | `query.count` | yes | yes | yes | its `hello` says |
 | `query.newest` | yes | yes | yes | its `hello` says |
-| `limits.query` | 100 | 100 | 100 | its `hello` says |
+| `limits.query` | 500 | 500 | 500 | its `hello` says |
 | `edges` | yes | yes | yes | its `hello` says |
 | `graph` | yes, without `model` | yes, without `model` | yes, through the shared service | its `hello` says |
 | `relationships` | yes | yes | no | its `hello` says |
@@ -450,7 +465,7 @@ author, host by host:
 | `USAGE` | the request is malformed: wrong keys, bounds or value shapes, or a query feature the host does not declare | before any bundle work; `id` echoed only when it was a bounded string | same | `invalid_input` from the parent |
 | `FORBIDDEN` | not offered here: no grant, an unknown launch, a write on a read-only host, a request type or capability the host does not offer | `access: none` data requests; unknown or expired launch; unsupported types | every write; unsupported types; undeclared extensions | `unsupported_operation`; anything outside the slot allowlist |
 | `REVOKED` | the View changed while the request ran; reload | entry bytes or registration changed mid-request | never (immutable snapshot) | `denied` from the parent (grant lost, binding changed) |
-| `TOO_LARGE` | the answer exceeded a declared limit; narrow the request (never a cut answer) | reply above `limits.replyBytes`, body above 1 MiB, edges above `limits.edges`, a graph above `limits.graphDocuments` or `limits.graphRelationships`; a `query` whose rows `documents.query.v1` cannot carry (one row's frontmatter above 16 KiB, or the page above 512 KiB) or a `read` above `documents.read.v1`'s 1 MiB answer | same | size errors from the parent |
+| `TOO_LARGE` | the answer exceeded a declared limit; narrow the request (never a cut answer) | reply above `limits.replyBytes`, body above 1 MiB, edges above `limits.edges`, a graph above `limits.graphDocuments` or `limits.graphRelationships`; a `query` page of `documents.query.v1` above 512 KiB, or a `read` above `documents.read.v1`'s 1 MiB answer | same | size errors from the parent |
 | `RUNTIME` | the host failed; retry later or show "unavailable" | storage or renderer failure | same | `unavailable` from the parent |
 | `NOT_FOUND` | the named document or View target does not exist | `read`, `read-versioned`, `render-document`, `relationships`, `open-page` | same | `document_not_found`; `record.open` on a missing document |
 
@@ -493,8 +508,8 @@ Startup messages are optional: a View may stay quiet until human input and never
 | limit | OSS value | declared in |
 | --- | --- | --- |
 | request `id` | 128 bytes | fixed |
-| `docId` | 1024 bytes | fixed |
-| `query` rows | 100 | `limits.query` |
+| `docId` | 512 bytes, canonical | fixed |
+| `query` rows | 500 (`newest`: 100) | `limits.query` |
 | `edges` rows | 1000 | `limits.edges` |
 | `graph` documents | 1000 | `limits.graphDocuments` |
 | `graph` relationships | 10000 | `limits.graphRelationships` |

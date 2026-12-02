@@ -27,11 +27,12 @@ export const BRIDGE_PROTOCOL = "v0";
 export const ACTION_BRIDGE_PROTOCOL = "v1";
 
 const MAX_REQUEST_ID_BYTES = 128;
-const MAX_DOC_ID_BYTES = 1024;
+/** A document id and a query prefix: the operations' bound on a canonical id, in UTF-8 bytes. */
+const MAX_DOC_ID_BYTES = 512;
 const MAX_SELECTOR_BYTES = 1024;
 const MAX_SELECTOR_VALUES = 32;
-/** A query's row cap is `documents.query.v1`'s, the one every host that runs the operation has. */
-const MAX_QUERY_ROWS = QUERY_MAX_DOCUMENTS;
+/** A query's row cap. The bridge reads it from `documents.query.v1` a page at a time. */
+const MAX_QUERY_ROWS = 500;
 /** The most skipped documents a whole-bundle reply names, and the most rows a change event lists. */
 const MAX_LISTED_ROWS = 500;
 const MAX_EDGE_ROWS = 1_000;
@@ -333,7 +334,7 @@ function normalizeQueryParams(raw: unknown): BridgeQueryParams | null {
     out.type = value;
   }
   if (raw.prefix !== undefined) {
-    const value = boundedString(raw.prefix, 1024)?.trim();
+    const value = boundedString(raw.prefix, MAX_DOC_ID_BYTES)?.trim();
     if (!value) return null;
     out.prefix = value;
   }
@@ -905,6 +906,39 @@ export class BridgeService {
     }) };
   }
 
+  /**
+   * Up to `limit` rows of `documents.query.v1`. In id order the walk pages the operation with
+   * `after`, at most its maximum a page, from the start until a page comes back short or `limit`
+   * rows are in. The pages are separate reads: a document written during the walk is answered at
+   * whichever version its page read, or missed if it sorts before the page already read, never
+   * twice. Newest-first is one page, because the operation pages only in id order. `filled` says
+   * the walk stopped at what it asked for, so more may match.
+   */
+  private async queryPages(input: Record<string, unknown>, limit: number): Promise<{
+    rows: QueryData["documents"];
+    skipped: Map<string, string>;
+    filled: boolean;
+  }> {
+    const rows = new Map<string, QueryData["documents"][number]>();
+    const skipped = new Map<string, string>();
+    const newest = input.order === "newest";
+    let after = "";
+    for (;;) {
+      const want = Math.min(QUERY_MAX_DOCUMENTS, limit - rows.size);
+      const page = await runRead<QueryData>(documentsQuery, this.options.bundle, {
+        ...input,
+        limit: want,
+        ...(newest ? {} : { after }),
+      });
+      for (const { id, reason } of page.skipped ?? []) if (!skipped.has(id)) skipped.set(id, reason);
+      for (const row of page.documents) if (!rows.has(row.id)) rows.set(row.id, row);
+      const last = page.documents.at(-1);
+      const full = page.documents.length === want;
+      if (!full || newest || last === undefined || rows.size >= limit) return { rows: [...rows.values()], skipped, filled: full };
+      after = last.id;
+    }
+  }
+
   private hostDescriptor(): BridgeHostDescriptor {
     const declared = new Set<string>(this.options.host.capabilities);
     for (const name of Object.keys(this.options.hostHandlers ?? {})) declared.add(name);
@@ -980,24 +1014,25 @@ export class BridgeService {
       if (field === null) return { reply: ok(request.id, request.bridge, request.type, { rows: [], count: 0 }) };
       const limit = request.params.limit ? request.params.limit : MAX_QUERY_ROWS;
       // `documents.query.v1` decides every row: the filters, the field OR (the logical
-      // `progress_status` included), `open`, the order and the cap.
+      // `progress_status` included), `open`, the order and each page.
       const input: Record<string, unknown> = {
-        limit,
         ...(request.params.type ? { type: request.params.type } : {}),
         ...(request.params.prefix ? { prefix: request.params.prefix } : {}),
         ...(field ? { fieldsAnyOf: { [field.key]: field.values } } : {}),
         ...(request.params.open ? { open: true } : {}),
         ...(request.params.order === "newest" ? { order: "newest" } : {}),
       };
-      const page = await runRead<QueryData>(documentsQuery, this.options.bundle, input);
-      const skipped = new Map((page.skipped ?? []).map(({ id, reason }) => [id, reason]));
-      // A page short of the cap holds every match; a full one asks the operation how many match.
-      let count = page.documents.length;
-      if (page.documents.length === limit) {
-        const total = await runRead<QueryData>(documentsQuery, this.options.bundle, { ...input, count: true });
+      const { rows: documents, skipped, filled } = await this.queryPages(input, limit);
+      // A walk short of what it asked for holds every match; a full one asks how many match.
+      let count = documents.length;
+      if (filled) {
+        // In id order only the matches past the last row answered are left to count.
+        const last = documents.at(-1);
+        const rest = input.order === "newest" || last === undefined ? {} : { after: last.id };
+        const total = await runRead<QueryData>(documentsQuery, this.options.bundle, { ...input, ...rest, count: true });
         for (const { id, reason } of total.skipped ?? []) if (!skipped.has(id)) skipped.set(id, reason);
-        // The two reads are not one snapshot; a count never reads below the rows it came with.
-        count = Math.max(total.count ?? 0, page.documents.length);
+        // The reads are not one snapshot; a count never reads below the rows it came with.
+        count = "after" in rest ? documents.length + (total.count ?? 0) : Math.max(total.count ?? 0, documents.length);
       }
       // Every View query is a product-facing projection, including untyped feeds such as Pulse.
       // Resolve logical Kind fields here once so durable web and MCP Views never need to know the
@@ -1006,7 +1041,7 @@ export class BridgeService {
         loadKinds(this.options.bundle),
         readBundleOkfVersion(this.options.bundle),
       ]);
-      const rows = page.documents.map(({ id, frontmatter, version }) => {
+      const rows = documents.map(({ id, frontmatter, version }) => {
         const kind = registry.kinds.get(String(frontmatter.type ?? ""));
         return { id, frontmatter: kind ? projectLogicalKindFields(okfVersion, kind, frontmatter) : frontmatter, version };
       });

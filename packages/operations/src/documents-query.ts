@@ -22,20 +22,23 @@ import { checkActive } from "./run.js";
 /** The most frontmatter one head may carry, in UTF-8 bytes of canonical JSON. */
 export const QUERY_MAX_FRONTMATTER_BYTES = 16 * 1024;
 
-/** The `result_too_large` failure for the first head in row order whose frontmatter the answer
- * cannot carry: over {@link QUERY_MAX_FRONTMATTER_BYTES} (`unencodable` false), or holding what
- * canonical JSON does not encode, such as a non-finite number or nesting past its depth
- * (`unencodable` true). It keeps the unparsable documents the query had named by then. A door in
- * the same process may name them; the answer never does. */
-export class QueryHeadTooLargeError extends ResultTooLargeError {
-  constructor(
-    readonly documentId: string,
-    readonly skipped: readonly { readonly id: string; readonly reason: string }[] = [],
-    readonly unencodable = false,
-  ) {
-    super();
-    this.name = "QueryHeadTooLargeError";
+/** The `skipped` reason for a head whose frontmatter is over {@link QUERY_MAX_FRONTMATTER_BYTES}. */
+export const QUERY_OVERSIZED_HEAD_REASON = "frontmatter too large to list (over 16 KiB as JSON)";
+/** The `skipped` reason for a head whose frontmatter holds what canonical JSON does not encode,
+ * such as a non-finite number or nesting past its depth. */
+export const QUERY_UNENCODABLE_HEAD_REASON =
+  "frontmatter cannot be listed (a value JSON cannot hold, such as .inf or .nan, or nesting deeper than 16 levels)";
+
+/** Why a head cannot travel in an answer, or undefined when it can. */
+function uncarriedReason(head: HeadResult): string | undefined {
+  let bytes: number;
+  try {
+    bytes = canonicalJsonByteLength(head.frontmatter);
+  } catch (error) {
+    if (error instanceof ResultTooLargeError) return QUERY_UNENCODABLE_HEAD_REASON;
+    throw error;
   }
+  return bytes > QUERY_MAX_FRONTMATTER_BYTES ? QUERY_OVERSIZED_HEAD_REASON : undefined;
 }
 
 /** The store. The operation reads the bundle's edition from its root `index.md` when an answer
@@ -92,7 +95,18 @@ export const documentsQuery = defineOperation(
     // Keyset paging is defined in id order only.
     if (input.after !== undefined && input.order === "newest") throw new OperationRefusal("invalid_input");
     const skipped = new Map<string, string>();
-    const select = await selectionOf(store, input);
+    const name = (id: string, reason: string) => {
+      if (!skipped.has(id)) skipped.set(id, reason.slice(0, QUERY_SKIPPED_REASON_CHARS));
+    };
+    const chosen = await selectionOf(store, input);
+    // A head the answer cannot carry is named and left out before the limit, like an unparsable
+    // document: one such document never fails the query, and a page is still full when more match.
+    const select = (heads: HeadResult[]) =>
+      (chosen === undefined ? heads : chosen(heads)).filter((head) => {
+        const reason = uncarriedReason(head);
+        if (reason !== undefined) name(head.id, reason);
+        return reason === undefined;
+      });
     checkActive(context);
     const counting = input.count === true;
     const selected = await queryLimitedHeads(
@@ -101,17 +115,15 @@ export const documentsQuery = defineOperation(
       input.limit,
       () => checkActive(context),
       input.order ?? "id",
-      ({ id, reason }) => {
-        if (!skipped.has(id)) skipped.set(id, reason.slice(0, QUERY_SKIPPED_REASON_CHARS));
-      },
+      ({ id, reason }) => name(id, reason),
       {
         ...(input.after === undefined ? {} : { after: input.after }),
-        ...(select === undefined ? {} : { select }),
+        select,
         ...(counting ? { every: true } : {}),
       },
     );
     checkActive(context);
-    // One malformed document is named, never a failed query for the whole bundle.
+    // One malformed or uncarried document is named, never a failed query for the whole bundle.
     const named = [...skipped]
       .sort(([a], [b]) => a.localeCompare(b))
       .slice(0, QUERY_MAX_SKIPPED)
@@ -125,14 +137,6 @@ export const documentsQuery = defineOperation(
         // This id came from the store, so a reserved name is the store's failure, not the caller's.
         throw new Error("Stored head has an unreadable document ID", { cause: error });
       }
-      let bytes: number;
-      try {
-        bytes = canonicalJsonByteLength(head.frontmatter);
-      } catch (error) {
-        if (error instanceof ResultTooLargeError) throw new QueryHeadTooLargeError(head.id, named, true);
-        throw error;
-      }
-      if (bytes > QUERY_MAX_FRONTMATTER_BYTES) throw new QueryHeadTooLargeError(head.id, named);
     }
     return {
       documents: selected,

@@ -52,7 +52,15 @@ import {
   type QueryFilter,
   isPermissionDeniedSkip,
 } from "@superbee/core";
-import { QUERY_MAX_DOCUMENTS, QUERY_MAX_SKIPPED, QueryHeadTooLargeError, documentsQuery, documentsRead, runParsed } from "@superbee/operations";
+import {
+  QUERY_MAX_DOCUMENTS,
+  QUERY_MAX_SKIPPED,
+  QUERY_OVERSIZED_HEAD_REASON,
+  QUERY_UNENCODABLE_HEAD_REASON,
+  documentsQuery,
+  documentsRead,
+  runParsed,
+} from "@superbee/operations";
 import { backendFor } from "@superbee/core/bundle-ops";
 import { cliOperationContext } from "../local-operations.js";
 import { openReadBundle } from "../read-bundle.js";
@@ -491,11 +499,6 @@ export async function list(argv: string[], deps: Partial<ListCliDeps> = {}): Pro
   stdout(render(out, resolveMode(values)));
 }
 
-/** The reasons a head the query operation cannot answer is skipped with. */
-const OVERSIZED_HEAD_REASON = "frontmatter too large to list (over 16 KiB as JSON)";
-const UNENCODABLE_HEAD_REASON =
-  "frontmatter cannot be listed (a value JSON cannot hold, such as .inf or .nan, or nesting deeper than 16 levels)";
-
 interface QueriedHeads {
   readonly heads: HeadResult[];
   /** Heads over the operation's frontmatter bound, skipped and named. */
@@ -509,11 +512,9 @@ interface QueriedHeads {
 
 /**
  * Every head matching `filter`, in id order, through `documents.query.v1` one page of at most its
- * maximum at a time. Documents the operation leaves out as unparsable are added to `skipped`. A
- * page that fails on a head the operation cannot answer (over its frontmatter bound, or not
- * encodable as JSON), or that names as many unparsable documents as the operation names, is read
- * again in smaller pages; such a head alone on its page is then skipped and named, with which of
- * the two it is, instead of failing the listing.
+ * maximum at a time. Documents the operation leaves out (unparsable, over its frontmatter bound, or
+ * not encodable as JSON) are added to `skipped` with its reason. A page that names as many as the
+ * operation names is read again in smaller pages, so the rest are named too.
  */
 export async function queryEveryHead(
   bundle: Bundle,
@@ -543,38 +544,22 @@ export async function queryEveryHead(
   const context = cliOperationContext();
   const heads: HeadResult[] = [];
   const named = new Set<string>();
+  let oversized = 0;
+  let unencodable = 0;
   const name = (skips: readonly { id: string; reason: string }[] = []) => {
     for (const skip of skips) {
       if (named.has(skip.id)) continue;
       named.add(skip.id);
       skipped.push({ id: skip.id, reason: skip.reason });
+      if (skip.reason === QUERY_OVERSIZED_HEAD_REASON) oversized++;
+      else if (skip.reason === QUERY_UNENCODABLE_HEAD_REASON) unencodable++;
     }
   };
-  let oversized = 0;
-  let unencodable = 0;
   let unnamed = false;
   let after = "";
   let limit = QUERY_MAX_DOCUMENTS;
   for (;;) {
-    let page;
-    try {
-      page = await runParsed(documentsQuery, { store }, { ...filter, order: "id", after, limit }, context);
-    } catch (error) {
-      if (!(error instanceof QueryHeadTooLargeError)) throw error;
-      if (limit > 1) {
-        // Narrow to the rows before the too-large head; a page of one then holds only that head.
-        limit = Math.ceil(limit / 2);
-        continue;
-      }
-      if (error.skipped.length >= QUERY_MAX_SKIPPED) unnamed = true;
-      name(error.skipped);
-      name([{ id: error.documentId, reason: error.unencodable ? UNENCODABLE_HEAD_REASON : OVERSIZED_HEAD_REASON }]);
-      if (error.unencodable) unencodable++;
-      else oversized++;
-      after = error.documentId;
-      limit = QUERY_MAX_DOCUMENTS;
-      continue;
-    }
+    const page = await runParsed(documentsQuery, { store }, { ...filter, order: "id", after, limit }, context);
     if ((page.skipped?.length ?? 0) >= QUERY_MAX_SKIPPED) {
       if (limit > 1) {
         // The operation names a bounded number; a smaller page names the rest.

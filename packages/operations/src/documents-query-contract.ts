@@ -1,6 +1,8 @@
 /** `documents.query.v1`'s contract: document heads matching exact filters and Core's selection
  * options, in id order or newest first, up to 100 at a time, with keyset paging in id order, or
- * only how many match. */
+ * only how many match. A head the answer cannot carry (frontmatter that does not parse, or over
+ * 16 KiB) is named in `skipped` and left out, never a failed query; a page over 512 KiB is
+ * `result_too_large`. */
 import { z } from "zod";
 import { isSafeConceptId } from "./contract-rules.js";
 import { documentIdSchema, frontmatterSchema, versionSchema } from "./document-schemas.js";
@@ -100,7 +102,9 @@ export const documentsQueryContract = defineContract({
       documents: z
         .array(z.object({ id: z.string(), frontmatter: frontmatterSchema, version: versionSchema }).strict())
         .max(QUERY_MAX_DOCUMENTS),
-      /** Documents left out because their frontmatter does not parse; absent when none were. */
+      /** Documents left out, each with its reason: frontmatter that does not parse, is over 16 KiB as
+       * canonical JSON, or holds what canonical JSON does not encode. Left out before `limit`, so a
+       * full page still means more may match; absent when none were. */
       skipped: z
         .array(z.object({ id: documentIdSchema, reason: z.string().max(QUERY_SKIPPED_REASON_CHARS) }).strict())
         .max(QUERY_MAX_SKIPPED)
