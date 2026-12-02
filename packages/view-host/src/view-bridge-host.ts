@@ -33,6 +33,7 @@ import { ACTION_BRIDGE_PROTOCOL, parseActionBridgeMessage, actionReply, type Doc
 import { assertSafeConceptId } from "@superbee/core/storage";
 import { isAnyRegistryId } from "@superbee/core/page";
 import { compareCodeUnits } from "@superbee/core/code-unit-order";
+import { sortEdges } from "@superbee/core/edges";
 // Nothing on this path loads a schema library: the host maps messages onto operations with plain
 // checks, and the operation's own input schema, where `execute` runs it, is the validator.
 import { ReadAdapterError } from "./read-adapter-error.js";
@@ -568,11 +569,12 @@ function translate(
       };
     }
     case "edges": {
-      // The operation's rows and order, as they are. One page is every row only when it names no
-      // next; past one page the bridge refuses (as it refuses `result_too_large`), never a cut list.
+      // One page is every row only when it names no next; past one page the bridge refuses (as it
+      // refuses `result_too_large`), never a cut list. The operation answers in written order; the
+      // protocol promises from, to, text in code points.
       const page = data as { edges: { from: string; to: string; text: string }[]; next?: string };
       if (page.next !== undefined) throw new BridgeFailure("TOO_LARGE", `more than ${MAX_EDGE_ROWS} links match`);
-      const edges = page.edges.map(({ from, to, text }) => ({ from, to, text }));
+      const edges = sortEdges(page.edges.map(({ from, to, text }) => ({ from, to, text })));
       return { edges, count: edges.length };
     }
     case "graph": {

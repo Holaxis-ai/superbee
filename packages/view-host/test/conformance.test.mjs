@@ -12,7 +12,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import {
-  assertSafeConceptId,
   MemoryBackend,
   parseMarkdown,
   queryEdges,
@@ -24,7 +23,8 @@ import {
   writeDoc,
 } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
-import { documentsQuery, runOperation } from "@superbee/operations";
+import { edgeSourceFromBackend } from "@superbee/core/engine";
+import { documentsEdges, documentsQuery, runOperation } from "@superbee/operations";
 import { renderDocumentToStaticHtml } from "@superbee/markdown-renderer/static";
 import { createViewBridgeHost } from "../dist/view-bridge-host.js";
 
@@ -79,27 +79,7 @@ async function fixtureBundle() {
 
 const ok = (data) => ({ ok: true, data });
 const refuse = (code, message) => ({ ok: false, error: { code, message } });
-const encoder = new TextEncoder();
-const EDGE_ROWS = 1000;
 const RELATIONSHIP_ROWS = 30;
-
-/** One edge selector as the operation accepts it: a canonical id, or one followed by `/`. */
-function selector(value) {
-  if (typeof value !== "string" || !value.trim() || encoder.encode(value).length > 1024) return null;
-  try {
-    assertSafeConceptId(value.endsWith("/") ? value.slice(0, -1) : value);
-    return value;
-  } catch {
-    return null;
-  }
-}
-function selectors(value) {
-  if (value === undefined) return undefined;
-  if (typeof value === "string") return selector(value);
-  if (!Array.isArray(value) || value.length < 1 || value.length > 32) return null;
-  const out = value.map(selector);
-  return out.includes(null) ? null : out;
-}
 
 /** The read operations over one Core bundle, answered in the operation result envelope. */
 function coreOperations(bundle, bundleId) {
@@ -137,17 +117,15 @@ function coreOperations(bundle, bundleId) {
         });
       }
       case "documents.edges.v1": {
-        const from = selectors(input.from);
-        const to = selectors(input.to);
-        if (from === null || to === null || (input.text !== undefined && (typeof input.text !== "string" || !input.text.trim())))
-          return refuse("invalid_input", "invalid edge selector");
-        const edges = await queryEdges(bundle, {
-          ...(from === undefined ? {} : { from }),
-          ...(to === undefined ? {} : { to }),
-          ...(input.text === undefined ? {} : { text: input.text }),
+        // The real operation, which answers in written order: the host sorts.
+        const { bundleId: _bundleId, ...selection } = input;
+        const answer = await runOperation(documentsEdges, selection, { edges: await edgeSourceFromBackend(backendFor(bundle)) }, {
+          requestId: `conformance-${calls.length}`,
+          now: new Date(),
+          deadline: new Date(8.64e15),
+          signal: new AbortController().signal,
         });
-        if (edges.length > EDGE_ROWS) return refuse("result_too_large", `the edge query exceeded ${EDGE_ROWS} rows`);
-        return ok({ edges: edges.map(({ from, to, text }) => ({ from, to, text })) });
+        return answer.ok ? ok(answer.data) : refuse(answer.error.code, answer.error.message);
       }
       case "bundles.graph.v1": {
         const heads = await queryHeads(bundle, {});

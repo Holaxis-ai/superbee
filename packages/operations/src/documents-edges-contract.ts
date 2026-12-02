@@ -29,7 +29,9 @@ const selector = bounded.superRefine((value, ctx) => {
 const selectors = z.union([selector, z.array(selector).min(1).max(MAX_SELECTOR_VALUES)]);
 
 /** A page's `next`, handed back unchanged as `after`: the written position of the page's last
- * row. Its form, `<ordinal>:<document id>`, is the operation's own; a caller does not build one. */
+ * row. Its form, `<ordinal>:<document id>`, is the operation's own; a caller does not build one.
+ * Paging binds no snapshot: a write between pages that adds or removes links before the cursor in
+ * its document repeats or skips that many unchanged links; other documents are unaffected. */
 const CURSOR = /^(0|[1-9][0-9]{0,15}):(.+)$/su;
 export function decodeEdgesCursor(cursor: string): { from: string; ordinal: number } | undefined {
   const match = CURSOR.exec(cursor);
@@ -60,7 +62,8 @@ export const documentsEdgesContract = defineContract({
       to: selectors.optional(),
       /** The link's text, exactly: no trimming, no case folding. */
       text: bounded.optional(),
-      /** The last page's `next`, with the same selectors: the rows after that page. */
+      /** The last page's `next`, with the same selectors: the rows after that page. A write between
+       * pages that adds or removes links before it in its document repeats or skips that many. */
       after: cursor.optional(),
     })
     .strict(),
