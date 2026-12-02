@@ -87,7 +87,10 @@ function spawnLinkChild(root: string, target: string): ChildHarness {
   return { child, attempting, result, hasResult: () => resultSeen };
 }
 
-async function eventually<T>(promise: Promise<T>, timeoutMs = 5_000): Promise<T> {
+// A hang guard, not a latency claim: each child starts Node with the TypeScript loader and then
+// waits on a bounded lock, so it always answers; on a loaded machine that start alone can take
+// several seconds.
+async function eventually<T>(promise: Promise<T>, timeoutMs = 60_000): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([
