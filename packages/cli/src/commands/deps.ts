@@ -1,7 +1,12 @@
 // `superbee deps add|remove|list` — the bundles this bundle links into, declared in ONE document,
 // `docs/dependencies` (type `Bundle Dependencies`). Every write is checked by core's
 // `parseDependencies`, the same parser `status` and the resolver read the document with, so a
-// declaration this command accepts is one they accept.
+// declaration this command accepts is one they accept. `add` and `remove` are a composition of the
+// write operations: the stored document is read, the entry changed in it, and the whole document
+// saved with `documents.replace.v1` at the version read, or created with `documents.create.v1` when
+// there is none. Each write operation runs the same dependency rules again, on every door. An entry's
+// unknown keys may hold lists, which `documents.update.v1` does not take, so the save is a replace.
+// `list`, and the reads `add` and `remove` decide with, run `documents.read.v1`.
 import { parseArgs } from "node:util";
 import {
   addDependencyDeclaration,
@@ -13,13 +18,13 @@ import {
   declaredBundleId,
   loadKinds,
   parseDependencies,
+  DocumentNotFoundError,
   readBundleOkfVersion,
-  readDoc,
-  readDocVersioned,
   removeDependencyDeclaration,
   type Bundle,
   type DependencyDeclarationRefusal,
   type DependencyProblem,
+  type Frontmatter,
   type OkfDocument,
   type ValidationWarning,
 } from "@superbee/core";
@@ -39,7 +44,10 @@ import {
 } from "../declaration-writes.js";
 import { CliError, classifyBundleError } from "../errors.js";
 import { cliInvocation } from "../invocation.js";
-import { mutateDoc } from "../mutate.js";
+import { firePostPersist, mutationCliError, runWholeWrite, type MutateResult } from "../mutate.js";
+import { backendFor } from "@superbee/core/bundle-ops";
+import { MANAGED_FIELDS, documentsRead, runParsed } from "@superbee/operations";
+import { cliOperationContext } from "../local-operations.js";
 import { render, renderUsage, resolveMode } from "../output.js";
 
 const READ_OPTIONS = `  --dir <path>         Bundle directory (default: discovered from the cwd)
@@ -201,13 +209,21 @@ function problemRows(problems: readonly DependencyProblem[]): Record<string, unk
   return problems.map((p) => ({ code: p.code, alias: p.alias ?? null, detail: p.detail }));
 }
 
-async function selfBundleId(bundle: Bundle): Promise<string | undefined> {
+/** A declaration document and its version, read with `documents.read.v1`; `undefined` when absent. */
+async function readDeclaration(bundle: Bundle, id: string): Promise<{ doc: OkfDocument; version: string } | undefined> {
   try {
-    return declaredBundleId(await readDoc(bundle, BUNDLE_NAME_DOC_ID));
+    const { document, version } = await runParsed(documentsRead, { store: backendFor(bundle) }, { documentId: id }, cliOperationContext());
+    return { doc: document as OkfDocument, version };
   } catch (err) {
+    // `runParsed` hands Core's failure through: an absent file is its ENOENT.
     if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return undefined;
     throw classifyBundleError(err);
   }
+}
+
+async function selfBundleId(bundle: Bundle): Promise<string | undefined> {
+  const stored = await readDeclaration(bundle, BUNDLE_NAME_DOC_ID);
+  return stored === undefined ? undefined : declaredBundleId(stored.doc);
 }
 
 export interface DepsAddFlags {
@@ -238,12 +254,25 @@ export function depsAddRerun(alias: string, values: DepsAddFlags): { base: strin
 }
 
 async function dependencyHead(bundle: Bundle): Promise<string | undefined> {
-  try {
-    return (await readDocVersioned(bundle, DEPENDENCIES_DOC_ID)).version;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return undefined;
-    throw classifyBundleError(error);
-  }
+  return (await readDeclaration(bundle, DEPENDENCIES_DOC_ID))?.version;
+}
+
+/** The document a declaration saves, without its managed frontmatter: the write keeps the stored
+ * clocks and attribution, and records this write's actor. */
+function authored(doc: { frontmatter: Frontmatter; body: string }): { frontmatter: Frontmatter; body: string } {
+  return { frontmatter: Object.fromEntries(Object.entries(doc.frontmatter).filter(([field]) => !MANAGED_FIELDS.has(field))) as Frontmatter, body: doc.body };
+}
+
+/** `docs/dependencies` is absent: under --expected-version there is no version to match; without
+ * one it was deleted while the command ran, and a re-run sees what is there now. */
+function missingAtVersion(expectedVersion: string | undefined, retry: string): CliError {
+  return new CliError(
+    "STALE_HEAD",
+    expectedVersion === undefined
+      ? `${DEPENDENCIES_DOC_ID} was deleted while this command ran; re-run it`
+      : `${DEPENDENCIES_DOC_ID} does not exist, so it is not at --expected-version ${commandToken(expectedVersion)}`,
+    { help: retry, details: { expected: expectedVersion ?? null, actual: null } },
+  );
 }
 
 async function depsAdd(argv: string[], stdout: (s: string) => void): Promise<void> {
@@ -296,37 +325,43 @@ async function depsAdd(argv: string[], stdout: (s: string) => void): Promise<voi
   let replaced = false;
   let warnings: ValidationWarning[] = [];
   const errors = declarationErrorHooks(DEPENDENCIES_DOC_ID, { expectedVersion, retry });
-  const result = await mutateDoc({
-    bundle: target.bundle,
-    id: DEPENDENCIES_DOC_ID,
-    // A whole-document candidate: an entry's unknown keys may hold lists, which an ordinary
-    // patch refuses to assign. The candidate below is the stored document with one entry changed.
-    mode: observeHead && writeVersion === undefined ? "create-only" : "replace-document",
-    onAbsent: "create",
-    registry: await loadKinds(target.bundle),
-    strict: false,
-    helpOnKindReject: `${cliInvocation()} kinds`,
-    actor,
-    persistActor: true,
-    expectedVersion: writeVersion,
-    onPersisted: declarationPersistHook(target, actor),
-    buildCandidate: (existing) => {
-      created = existing === undefined;
-      replaced = false;
-      warnings = [];
-      const declared = declaring(
-        () => addDependencyDeclaration(existing, alias, given, { replace: Boolean(values.replace), ...(self === undefined ? {} : { selfBundleId: self }) }),
-        `${base} --replace${scope}`,
-      );
-      replaced = declared.outcome === "replaced";
-      warnings = declared.warnings;
-      return { frontmatter: declared.frontmatter, body: declared.body };
-    },
-    errors: {
-      ...errors,
-      alreadyExists: errors.staleHead,
-    },
-  });
+  const registry = await loadKinds(target.bundle);
+  // OKF 0.3 writes only at a version read: replace at the head read above, or create when none.
+  const mode = observeHead && writeVersion === undefined ? "create-only" : "overwrite";
+  let result: MutateResult;
+  try {
+    ({ result } = await runWholeWrite({
+      bundle: target.bundle,
+      id: DEPENDENCIES_DOC_ID,
+      registry,
+      ...(actor === undefined ? {} : { actor }),
+      mode,
+      ...(writeVersion === undefined ? {} : { expectedVersion: writeVersion }),
+      document: (existing) => {
+        created = existing === undefined;
+        replaced = false;
+        warnings = [];
+        const declared = declaring(
+          () => addDependencyDeclaration(existing, alias, given, { replace: Boolean(values.replace), ...(self === undefined ? {} : { selfBundleId: self }) }),
+          `${base} --replace${scope}`,
+        );
+        replaced = declared.outcome === "replaced";
+        warnings = declared.warnings;
+        return authored(declared);
+      },
+    }));
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    throw await mutationCliError(error, {
+      bundle: target.bundle,
+      id: DEPENDENCIES_DOC_ID,
+      mode: mode === "create-only" ? "create-only" : "replace-document",
+      registry,
+      helpOnKindReject: `${cliInvocation()} kinds`,
+      errors: { ...errors, alreadyExists: errors.staleHead, notFound: () => missingAtVersion(expectedVersion, retry) },
+    });
+  }
+  if (result.changed) await firePostPersist(declarationPersistHook(target, actor));
 
   const stored = parseDependencies(result.doc).dependencies.get(alias);
   const receipt: Record<string, unknown> = {
@@ -388,38 +423,37 @@ async function depsRemove(argv: string[], stdout: (s: string) => void): Promise<
   }
 
   const writeVersion = expectedVersion ?? (await readBundleOkfVersion(target.bundle) === "0.3" ? head : undefined);
+  const registry = await loadKinds(target.bundle);
   let removed = false;
-  const result = await mutateDoc({
-    bundle: target.bundle,
-    id: DEPENDENCIES_DOC_ID,
-    mode: "replace-document",
-    onAbsent: "fail",
-    registry: await loadKinds(target.bundle),
-    strict: false,
-    helpOnKindReject: `${cliInvocation()} kinds`,
-    actor,
-    persistActor: true,
-    expectedVersion: writeVersion,
-    onPersisted: declarationPersistHook(target, actor),
-    buildCandidate: (existing) => {
-      const next = declaring(() => removeDependencyDeclaration(existing!, alias));
-      removed = next.removed;
-      return { frontmatter: next.frontmatter, body: next.body };
-    },
-    errors: {
-      ...declarationErrorHooks(DEPENDENCIES_DOC_ID, { expectedVersion, retry }),
-      // Absent under --expected-version: there is no version to match. Otherwise it was deleted
-      // between the probe and the write, and a re-run reports the no-op.
-      notFound: () =>
-        new CliError(
-          "STALE_HEAD",
-          expectedVersion === undefined
-            ? `${DEPENDENCIES_DOC_ID} was deleted while this command ran; re-run it`
-            : `${DEPENDENCIES_DOC_ID} does not exist, so it is not at --expected-version ${commandToken(expectedVersion)}`,
-          { help: retry, details: { expected: expectedVersion ?? null, actual: null } },
-        ),
-    },
-  });
+  let result: MutateResult;
+  try {
+    ({ result } = await runWholeWrite({
+      bundle: target.bundle,
+      id: DEPENDENCIES_DOC_ID,
+      registry,
+      ...(actor === undefined ? {} : { actor }),
+      mode: "overwrite",
+      ...(writeVersion === undefined ? {} : { expectedVersion: writeVersion }),
+      document: (existing) => {
+        // Deleted between the probe and the write: a re-run reports the no-op.
+        if (existing === undefined) throw new DocumentNotFoundError(DEPENDENCIES_DOC_ID);
+        const next = declaring(() => removeDependencyDeclaration(existing, alias));
+        removed = next.removed;
+        return authored(next);
+      },
+    }));
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    throw await mutationCliError(error, {
+      bundle: target.bundle,
+      id: DEPENDENCIES_DOC_ID,
+      mode: "replace-document",
+      registry,
+      helpOnKindReject: `${cliInvocation()} kinds`,
+      errors: { ...declarationErrorHooks(DEPENDENCIES_DOC_ID, { expectedVersion, retry }), notFound: () => missingAtVersion(expectedVersion, retry) },
+    });
+  }
+  if (result.changed) await firePostPersist(declarationPersistHook(target, actor));
 
   if (!result.changed) {
     absent();
@@ -467,12 +501,7 @@ async function depsList(argv: string[], stdout: (s: string) => void, autoPull: (
   const target = await openDeclarationTarget(values.dir);
   await autoPull(values.dir);
 
-  let doc: OkfDocument | null = null;
-  try {
-    doc = await readDoc(target.bundle, DEPENDENCIES_DOC_ID);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw classifyBundleError(err);
-  }
+  const doc = (await readDeclaration(target.bundle, DEPENDENCIES_DOC_ID))?.doc ?? null;
   const self = await selfBundleId(target.bundle);
   const parsed = parseDependencies(doc, self === undefined ? {} : { selfBundleId: self });
   const rows = [...parsed.dependencies.values()].map((entry) => ({
