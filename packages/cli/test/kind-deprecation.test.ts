@@ -27,7 +27,7 @@ test("CLI deprecation journey: metadata, new, lenient/strict writes, preserved l
     const metadata = await json(kinds, ["--dir", dir]);
     assert.deepEqual(metadata.kinds[0].deprecated.fields, ["legacy"]);
     await refuse(json(newCommand, ["Widget", "widgets/copy", "--title", "Copy", "--legacy", "old", "--dir", dir]));
-    for (const strict of [false, true]) await refuse(json(doc, ["write", `widgets/new-${strict}`, "--type", "Widget", "--title", "New", "--body", "[legacy_link](two.md)", ...(strict ? ["--strict"] : []), "--dir", dir]));
+    for (const strict of [false, true]) await refuse(json(doc, ["write", `widgets/new-${strict}`, "--type", "Widget", "--title", "New", "--body", "[legacy_link](two.md)", "--dir", dir]));
     await json(doc, ["update", "widgets/one", "--title", "Edited", "--dir", dir]);
     assert.equal((await readDoc(bundle, "widgets/one")).frontmatter.legacy, "old");
     await refuse(json(doc, ["update", "widgets/one", "--legacy", "changed", "--dir", dir]));

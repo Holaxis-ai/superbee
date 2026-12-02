@@ -195,31 +195,9 @@ test("a field change Core refuses is field_action_refused with what to correct",
   assert.equal((await store.read("tasks/b")).version, version);
 });
 
-test("type is never changed or removed by an update: the answer says so, and nothing is saved", async () => {
+test("an update changes the type when the result is valid under the new Kind, and never removes it", async () => {
   const { store, version } = await bundle();
-  const immutable = {
-    ok: false,
-    operationId: "documents.update.v1",
-    error: {
-      code: "invalid_input",
-      message: "Document type cannot be changed or removed by an update. Omit type from the changes.",
-      retryable: false,
-      writeState: "not_applied",
-    },
-  };
-  for (const change of [
-    { setFields: { type: "Note" } },
-    { removeFields: ["type"] },
-    { fieldAction: { action: "set", field: "type", value: "Note" } },
-  ])
-    assert.deepEqual(await run(store, { documentId: "tasks/b", expectedVersion: version, ...change }), immutable);
-  assert.equal((await store.read("tasks/b")).version, version);
-});
-
-test("where the door allows it, an update changes the type when the result is valid under the new Kind, and never removes it", async () => {
-  const { store, version } = await bundle();
-  const retype = (input: Record<string, unknown>) =>
-    runOperation(documentsUpdate, { documentId: "tasks/b", ...input }, { store, allowTypeChange: true }, context());
+  const retype = (input: Record<string, unknown>) => runOperation(documentsUpdate, { documentId: "tasks/b", ...input }, { store }, context());
   await store.write("conventions/note", { id: "conventions/note", frontmatter: { type: "Convention", title: "Note", governs: "Note", fields: { required: [], optional: [] } }, body: "" });
   const removed = {
     ok: false,
@@ -364,7 +342,7 @@ test("the local ports run the update, attributed to their actor", async () => {
   assert.equal((await store.read("tasks/b")).doc.frontmatter.superbee_updated_by, "process:local-door");
 });
 
-test("on an OKF 0.3 bundle, Core keeps each link's text and the finding says so", async () => {
+test("on an OKF 0.3 bundle, a dropped link is refused and the finding says so; a link's text may change", async () => {
   const store = new MemoryBackend();
   await store.writeReserved("", "index.md", '---\nokf_version: "0.3"\n---\n');
   const version = await store.write("notes/one", { id: "notes/one", frontmatter: { type: "Note", title: "One" }, body: "See [Two](/notes/two.md).\n" });
@@ -373,11 +351,10 @@ test("on an OKF 0.3 bundle, Core keeps each link's text and the finding says so"
     severity: "error",
     message: "The edit removes or relabels an existing link. Keep each link’s target and label, then try again.",
   };
-  for (const body of ["No link.\n", "See [Another label](/notes/two.md).\n"])
-    assert.deepEqual(
-      await run(store, { documentId: "notes/one", expectedVersion: version, body }),
-      refused("validation_failed", { diagnostics: { version: 2, items: [finding], truncated: false } }),
-    );
-  const kept = await run(store, { documentId: "notes/one", expectedVersion: version, body: "See [Two](/notes/two.md). More.\n" });
-  assert.equal(kept.ok, true);
+  assert.deepEqual(
+    await run(store, { documentId: "notes/one", expectedVersion: version, body: "No link.\n" }),
+    refused("validation_failed", { diagnostics: { version: 2, items: [finding], truncated: false } }),
+  );
+  const relabeled = await run(store, { documentId: "notes/one", expectedVersion: version, body: "See [Another label](/notes/two.md).\n" });
+  assert.equal(relabeled.ok, true);
 });

@@ -56,7 +56,7 @@ test("generic bare write stays ungoverned even with strict; list never broadens 
   const f = await fixture();
   try {
     await writeDoc({ root: f.dir }, { id: "decisions/qualified", frontmatter: { type: selectors[0]!, title: "Qualified", reason: "Required by schema" }, body: "" });
-    const receipt = await run(doc, ["write", "decisions/legacy", "--type", "Decision", "--title", "Bare historical type", "--body", "Unchanged", "--strict", "--dir", f.dir]);
+    const receipt = await run(doc, ["write", "decisions/legacy", "--type", "Decision", "--title", "Bare historical type", "--body", "Unchanged", "--dir", f.dir]);
     assert.equal(receipt.type, "Decision");
     const warning = receipt.warnings.find((w: { code: string }) => w.code === "KIND_TYPE_UNDECLARED");
     assert.match(warning.message, /ungoverned.*schemas.*were not used/);

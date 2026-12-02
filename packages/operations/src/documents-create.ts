@@ -27,7 +27,6 @@ import { documentsCreateContract } from "./documents-create-contract.js";
 import {
   aliasOf,
   bundleEdition,
-  checkAuthoredTimestamp,
   checkFrontmatter,
   fittedReceipt,
   invalidInput,
@@ -92,7 +91,7 @@ export const documentsCreate = defineOperation<
   const { store, actor, producer } = ports;
   const { documentId: id, frontmatter, body } = input;
   if (frontmatter === undefined || body === undefined) throw invalidInput("(input)", "Send frontmatter and body.");
-  checkFrontmatter(frontmatter, ports);
+  checkFrontmatter(frontmatter);
   refuseReservedId(id, await reservedFileHeld(store, id));
   // Behind each refusal of the id (its `cause`, never on the wire) is Core's error for it, naming
   // the spelling to use, so a door in the same process can say it.
@@ -106,7 +105,6 @@ export const documentsCreate = defineOperation<
     if (other !== undefined) throw notApplied("document_id_collision", {}, aliasOf(pathFromConceptId(id), other));
     stillActive(context);
     const edition = await bundleEdition(backend);
-    checkAuthoredTimestamp(frontmatter, edition, "frontmatter");
     registry = await writeKinds(ports, backend);
     stillActive(context);
     const result = await mutateDocument({

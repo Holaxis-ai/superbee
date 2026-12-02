@@ -1,15 +1,12 @@
-// Core's rules a door asks a write to run (`rules`): the whole-replace guards (a Convention is not
-// replaced whole; an empty body does not blank a stored one) and the bundle rules (`docs/bundle`
-// keeps its id; `docs/dependencies` gains no problem the parser drops). Off unless named, so a door
-// with its own check answers as before (`door-defaults.test.ts`); the local ports turn on the
-// bundle rules.
+// Core's rules for the bundle's own documents, which every write runs on every door (`docs/bundle`
+// keeps its id; `docs/dependencies` gains no problem the parser drops), and `convention_schema`,
+// which a folder door asks for (a Convention keeps its type, what it governs and its fields).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BundleIdRefusedError, DependencyDeclarationRefusedError } from "@superbee/core/dependencies";
-import { DocumentReplaceRefusedError } from "@superbee/core/document-replace-rules";
-import type { MemoryBackend } from "@superbee/core/memory-backend";
+import { MemoryBackend } from "@superbee/core/memory-backend";
+import type { OkfDocument } from "@superbee/core/storage";
 import {
-  LOCAL_WRITE_RULES,
   OperationRefusal,
   WRITE_RULE_MESSAGES,
   documentsCreate,
@@ -17,10 +14,8 @@ import {
   documentsUpdate,
   runParsed,
   type OperationContext,
-  type WriteRule,
 } from "../dist/index.js";
 import { localOperations, localPorts } from "../dist/local.js";
-import { store } from "./fixtures/door-defaults-cases.ts";
 
 const context = (): OperationContext => ({
   requestId: "request-1",
@@ -29,83 +24,80 @@ const context = (): OperationContext => ({
   signal: new AbortController().signal,
 });
 
-type Write = (backend: MemoryBackend, versions: Record<string, string>, rules: readonly WriteRule[]) => Promise<unknown>;
-const replace = (documentId: string, frontmatter: Record<string, unknown>, body: string): Write => (backend, versions, rules) =>
-  runParsed(documentsReplace, { store: backend, rules, allowTypeChange: true }, { documentId, expectedVersion: versions[documentId]! as `sha256:${string}`, frontmatter, body }, context());
-const update = (documentId: string, setFields: Record<string, unknown>): Write => (backend, versions, rules) =>
-  runParsed(documentsUpdate, { store: backend, rules, allowTypeChange: true }, { documentId, expectedVersion: versions[documentId]! as `sha256:${string}`, setFields }, context());
-const create = (documentId: string, frontmatter: Record<string, unknown>): Write => (backend, _versions, rules) =>
-  runParsed(documentsCreate, { store: backend, rules }, { documentId, expectAbsent: true, frontmatter, body: "" }, context());
+/** An OKF 0.2 bundle with a Kind, a note, a verified note, the bundle's id and its dependencies;
+ * each stored version by id. */
+async function store() {
+  const backend = new MemoryBackend();
+  await backend.writeReserved("", "index.md", '---\nokf_version: "0.2"\n---\n');
+  const versions: Record<string, string> = {};
+  const put = async (id: string, frontmatter: OkfDocument["frontmatter"], body = "") => {
+    versions[id] = await backend.write(id, { id, frontmatter: { ...frontmatter, generated: { by: "process:superbee", at: "2026-11-01T00:00:00.000Z" } }, body });
+  };
+  await put("conventions/note", { type: "Convention", title: "Note", governs: "Note", fields: { required: [], optional: ["owner"] } }, "# Note\n");
+  await put("notes/one", { type: "Note", title: "One" }, "One.\n\nSee [two](two.md).\n");
+  await put("notes/verified", { type: "Note", title: "Verified", verified: true }, "Verified.\n");
+  await put("docs/bundle", { type: "Bundle Name", title: "Here", bundle_id: "here-bundle" });
+  await put("docs/dependencies", {
+    type: "Bundle Dependencies",
+    title: "Dependencies",
+    dependencies: { other: { bundle_id: "other-bundle", path: "../other" } },
+  });
+  return { backend, versions };
+}
 
-/** `write` with `rule` on refuses `invalid_input` with the rule's own message and an input issue,
- * nothing saved, with Core's `reason` behind it; with no rules it saves. */
-async function refusedOnlyUnder(
-  rule: WriteRule,
+type Write = (backend: MemoryBackend, versions: Record<string, string>) => Promise<unknown>;
+const replace = (documentId: string, frontmatter: Record<string, unknown>, body: string): Write => (backend, versions) =>
+  runParsed(documentsReplace, { store: backend }, { documentId, expectedVersion: versions[documentId]! as `sha256:${string}`, frontmatter, body }, context());
+const update = (documentId: string, setFields: Record<string, unknown>): Write => (backend, versions) =>
+  runParsed(documentsUpdate, { store: backend }, { documentId, expectedVersion: versions[documentId]! as `sha256:${string}`, setFields }, context());
+const create = (documentId: string, frontmatter: Record<string, unknown>): Write => (backend) =>
+  runParsed(documentsCreate, { store: backend }, { documentId, expectAbsent: true, frontmatter, body: "" }, context());
+
+/** `write`, on a door that sets nothing, refuses `invalid_input` with the rule's own message and an
+ * input issue, nothing saved, with Core's `reason` behind it. */
+async function refused(
   write: Write,
   id: string,
   cause: abstract new (...args: never[]) => Error,
   reason: string,
   setup?: (backend: MemoryBackend, versions: Record<string, string>) => Promise<void>,
 ) {
-  for (const rules of [[rule], []] as const) {
-    const { backend, versions } = await store("0.2");
-    await setup?.(backend, versions);
-    const before = await backend.read(id).then(({ version }) => version, () => null);
-    try {
-      await write(backend, versions, rules);
-      assert.equal(rules.length, 0, `${rule} saved ${id}`);
-    } catch (error) {
-      assert.equal(rules.length, 1, `refused without ${rule}: ${String(error)}`);
-      assert.ok(error instanceof OperationRefusal);
-      assert.equal(error.code, "invalid_input");
-      assert.equal(error.details?.writeState, "not_applied");
-      assert.match(String(error.answerMessage), /nothing was saved/);
-      const issues = error.details?.inputIssues as { path: string; message: string }[];
-      assert.equal(issues.length, 1);
-      assert.equal(issues[0]!.message, error.answerMessage);
-      assert.ok(error.cause instanceof cause, String(error.cause));
-      assert.equal((error.cause as { reason?: string }).reason, reason);
-      assert.equal(await backend.read(id).then(({ version }) => version, () => null), before);
-    }
-  }
-}
-
-/** `write` saves under `rules`. */
-async function saves(rules: readonly WriteRule[], write: Write) {
-  const { backend, versions } = await store("0.2");
-  await write(backend, versions, rules);
-}
-
-test("convention_overwrite: a Convention is not replaced whole; another document is", async () => {
-  await refusedOnlyUnder(
-    "convention_overwrite",
-    replace("conventions/note", { type: "Convention", title: "Note", governs: "Note", fields: { required: [], optional: ["owner"] } }, "# Note\n"),
-    "conventions/note",
-    DocumentReplaceRefusedError,
-    "convention_overwrite",
+  const { backend, versions } = await store();
+  await setup?.(backend, versions);
+  const before = await backend.read(id).then(({ version }) => version, () => null);
+  const error = await write(backend, versions).then(
+    () => assert.fail(`saved ${id}`),
+    (thrown: unknown) => thrown,
   );
-  await saves(["convention_overwrite"], replace("notes/one", { type: "Note", title: "One again" }, "One.\n\nSee [two](two.md).\n"));
+  assert.ok(error instanceof OperationRefusal);
+  assert.equal(error.code, "invalid_input");
+  assert.equal(error.details?.writeState, "not_applied");
+  assert.match(String(error.answerMessage), /nothing was saved/);
+  const issues = error.details?.inputIssues as { path: string; message: string }[];
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0]!.message, error.answerMessage);
+  assert.ok(error.cause instanceof cause, String(error.cause));
+  assert.equal((error.cause as { reason?: string }).reason, reason);
+  assert.equal(await backend.read(id).then(({ version }) => version, () => null), before);
+}
+
+/** `write` saves on a door that sets nothing. */
+async function saves(write: Write) {
+  const { backend, versions } = await store();
+  await write(backend, versions);
+}
+
+test("every door: docs/bundle keeps its declared id through a replace or an update; its other fields change", async () => {
+  await refused(replace("docs/bundle", { type: "Bundle Name", title: "Here", bundle_id: "elsewhere" }, ""), "docs/bundle", BundleIdRefusedError, "bundle_id_differs");
+  await refused(replace("docs/bundle", { type: "Bundle Name", title: "Here" }, ""), "docs/bundle", BundleIdRefusedError, "bundle_id_differs");
+  await refused(replace("docs/bundle", { type: "Note", title: "Here" }, ""), "docs/bundle", BundleIdRefusedError, "bundle_id_differs");
+  await refused(update("docs/bundle", { bundle_id: "elsewhere" }), "docs/bundle", BundleIdRefusedError, "bundle_id_differs");
+  await saves(replace("docs/bundle", { type: "Bundle Name", title: "Renamed", bundle_id: "here-bundle" }, "About us.\n"));
+  await saves(update("docs/bundle", { title: "Renamed" }));
 });
 
-test("body_would_blank: an empty body does not blank a stored one; a body, or an empty stored body, saves", async () => {
-  await refusedOnlyUnder("body_would_blank", replace("notes/verified", { type: "Note", title: "Verified" }, ""), "notes/verified", DocumentReplaceRefusedError, "body_would_blank");
-  await saves(["body_would_blank"], replace("notes/verified", { type: "Note", title: "Verified" }, "New body.\n"));
-  await saves(["body_would_blank"], replace("docs/bundle", { type: "Bundle Name", title: "Here 2", bundle_id: "here-bundle" }, ""));
-});
-
-test("bundle_id: docs/bundle keeps its declared id through a replace or an update; its other fields change", async () => {
-  await refusedOnlyUnder("bundle_id", replace("docs/bundle", { type: "Bundle Name", title: "Here", bundle_id: "elsewhere" }, ""), "docs/bundle", BundleIdRefusedError, "bundle_id_differs");
-  await refusedOnlyUnder("bundle_id", replace("docs/bundle", { type: "Bundle Name", title: "Here" }, ""), "docs/bundle", BundleIdRefusedError, "bundle_id_differs");
-  await refusedOnlyUnder("bundle_id", replace("docs/bundle", { type: "Note", title: "Here" }, ""), "docs/bundle", BundleIdRefusedError, "bundle_id_differs");
-  await refusedOnlyUnder("bundle_id", update("docs/bundle", { bundle_id: "elsewhere" }), "docs/bundle", BundleIdRefusedError, "bundle_id_differs");
-  await saves(["bundle_id"], replace("docs/bundle", { type: "Bundle Name", title: "Renamed", bundle_id: "here-bundle" }, "About us.\n"));
-  await saves(["bundle_id"], update("docs/bundle", { title: "Renamed" }));
-});
-
-test("bundle_id: another document is not taken over as docs/bundle", async () => {
-  await refusedOnlyUnder(
-    "bundle_id",
-    update("docs/bundle", { type: "Bundle Name", bundle_id: "mine" }),
+test("every door: another document is not taken over as docs/bundle", async () => {
+  await refused(update("docs/bundle", { type: "Bundle Name", bundle_id: "mine" }),
     "docs/bundle",
     BundleIdRefusedError,
     "not_bundle_name_doc",
@@ -115,16 +107,14 @@ test("bundle_id: another document is not taken over as docs/bundle", async () =>
   );
 });
 
-test("dependencies: docs/dependencies gains no problem the parser drops, through create, update or replace", async () => {
+test("every door: docs/dependencies gains no problem the parser drops, through create, update or replace", async () => {
   const bad = { other: { bundle_id: "other-bundle", path: "../other" }, "BAD!": { bundle_id: "x" } };
-  await refusedOnlyUnder("dependencies", replace("docs/dependencies", { type: "Bundle Dependencies", title: "D", dependencies: bad }, ""), "docs/dependencies", DependencyDeclarationRefusedError, "problem_introduced");
-  await refusedOnlyUnder("dependencies", update("docs/dependencies", { dependencies: bad }), "docs/dependencies", DependencyDeclarationRefusedError, "problem_introduced");
+  await refused(replace("docs/dependencies", { type: "Bundle Dependencies", title: "D", dependencies: bad }, ""), "docs/dependencies", DependencyDeclarationRefusedError, "problem_introduced");
+  await refused(update("docs/dependencies", { dependencies: bad }), "docs/dependencies", DependencyDeclarationRefusedError, "problem_introduced");
   // Naming the bundle's own id (docs/bundle declares here-bundle).
-  await refusedOnlyUnder("dependencies", update("docs/dependencies", { dependencies: { me: { bundle_id: "here-bundle" } } }), "docs/dependencies", DependencyDeclarationRefusedError, "problem_introduced");
-  await refusedOnlyUnder("dependencies", update("docs/dependencies", { dependencies: "none" }), "docs/dependencies", DependencyDeclarationRefusedError, "document_shape");
-  await refusedOnlyUnder(
-    "dependencies",
-    create("docs/dependencies", { type: "Bundle Dependencies", dependencies: bad }),
+  await refused(update("docs/dependencies", { dependencies: { me: { bundle_id: "here-bundle" } } }), "docs/dependencies", DependencyDeclarationRefusedError, "problem_introduced");
+  await refused(update("docs/dependencies", { dependencies: "none" }), "docs/dependencies", DependencyDeclarationRefusedError, "document_shape");
+  await refused(create("docs/dependencies", { type: "Bundle Dependencies", dependencies: bad }),
     "docs/dependencies",
     DependencyDeclarationRefusedError,
     "problem_introduced",
@@ -132,27 +122,26 @@ test("dependencies: docs/dependencies gains no problem the parser drops, through
       await backend.delete("docs/dependencies", { expectedVersion: versions["docs/dependencies"]! });
     },
   );
-  await saves(["dependencies"], update("docs/dependencies", { dependencies: { other: { bundle_id: "other-bundle" }, more: { bundle_id: "more-bundle" } } }));
+  await saves(update("docs/dependencies", { dependencies: { other: { bundle_id: "other-bundle" }, more: { bundle_id: "more-bundle" } } }));
   // Retyped, it declares nothing.
-  await saves(["dependencies"], replace("docs/dependencies", { type: "Note", title: "Not a declaration" }, ""));
+  await saves(replace("docs/dependencies", { type: "Note", title: "Not a declaration" }, ""));
 });
 
-test("dependencies: a problem the stored declaration already has does not block another change", async () => {
-  const { backend } = await store("0.2");
+test("every door: a problem the stored declaration already has does not block another change", async () => {
+  const { backend } = await store();
   const broken = { type: "Bundle Dependencies", title: "D", dependencies: { "BAD!": { bundle_id: "x" } } };
   const version = await backend.write("docs/dependencies", { id: "docs/dependencies", frontmatter: broken, body: "" });
   await runParsed(
     documentsReplace,
-    { store: backend, rules: ["dependencies"] },
+    { store: backend },
     { documentId: "docs/dependencies", expectedVersion: version, frontmatter: { ...broken, title: "D 2" }, body: "" },
     context(),
   );
   assert.equal((await backend.read("docs/dependencies")).doc.frontmatter.title, "D 2");
 });
 
-test("the local ports run the bundle rules and keep a Convention's schema, and not the whole-replace guards", async () => {
-  assert.deepEqual([...LOCAL_WRITE_RULES], ["convention_schema", "bundle_id", "dependencies"]);
-  const { backend, versions } = await store("0.2");
+test("the local ports run the bundle rules and keep a Convention's schema; an empty body is a body", async () => {
+  const { backend, versions } = await store();
   const ports = localPorts(backend);
   type Answer = { ok: boolean; data?: { version: string }; error?: { code: string; message: string; inputIssues?: { path: string }[] } };
   const answer = (id: string, input: Record<string, unknown>) =>
@@ -177,8 +166,8 @@ test("the local ports run the bundle rules and keep a Convention's schema, and n
   assert.equal((await replace((f) => f, (b) => `${b}\nA longer description.\n`)).ok, true, "a body edit");
   const linked = await authored();
   assert.equal((await answer("documents.update.v1", { documentId: "conventions/note", expectedVersion: linked.version, body: `${linked.body}\nSee [one](../notes/one.md).\n` })).ok, true);
-  assert.equal((await replace((f) => f, (b) => b.replace(/\nSee \[one\]\(\.\.\/notes\/one\.md\)\.\n/, ""))).ok, true, "a link removed by replace");
-  assert.doesNotMatch((await backend.read("conventions/note")).doc.body, /notes\/one/);
+  assert.equal((await replace((f) => f, (b) => b.replace("See [one](../notes/one.md)", "See [the first](../notes/one.md)"))).ok, true, "a link's text changed by replace");
+  assert.match((await backend.read("conventions/note")).doc.body, /\[the first\]\(\.\.\/notes\/one\.md\)/);
   assert.equal((await replace((f) => ({ ...f, title: "Notes", links: { cites: "Note" }, claim: { field: "owner" } }))).ok, true, "links and claim");
   const fields = { required: [], optional: ["owner"] };
   for (const [label, change, path] of [
@@ -198,7 +187,7 @@ test("the local ports run the bundle rules and keep a Convention's schema, and n
 });
 
 test("a dependency refusal on create says what the declaration needs, at the entry, in error.inputIssues", async () => {
-  const { backend, versions } = await store("0.2");
+  const { backend, versions } = await store();
   await backend.delete("docs/dependencies", { expectedVersion: versions["docs/dependencies"]! });
   const ports = localPorts(backend);
   const create = localOperations.find(({ contract }) => contract.id === "documents.create.v1")!;
@@ -220,7 +209,7 @@ test("a dependency refusal on create says what the declaration needs, at the ent
 });
 
 test("through the local tools door, a second Convention for a governed Kind is refused in any spelling; one for a new Kind is created", async () => {
-  const { backend } = await store("0.2");
+  const { backend } = await store();
   const ports = localPorts(backend);
   const create = localOperations.find(({ contract }) => contract.id === "documents.create.v1")!;
   const answer = (documentId: string, governs: string) =>

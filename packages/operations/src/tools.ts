@@ -161,7 +161,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = Object.freeze([
     documentsReplaceContract,
     "replace_document",
     "Replace a Superbee document",
-    `Replace a document's whole frontmatter and body at the version from a complete read (expectedVersion). Use it to remove or relabel links, or to restructure: do a complete read, then send all its authored frontmatter (type, title, tags and every field to keep; a field left out is removed) and the full body. The server keeps ${MANAGED_FIELDS}; do not send it. It never creates, deletes, renames or changes type. ${LINK_RULE} After version_conflict or an unknown outcome, read the document again before retrying.`,
+    `Replace a document's whole frontmatter and body at the version from a complete read (expectedVersion). Use it to restructure: do a complete read, then send all its authored frontmatter (type, title, tags and every field to keep; a field left out is removed) and the full body. The server keeps ${MANAGED_FIELDS}; do not send it. It never creates, deletes or renames; a new type must satisfy its Kind. ${LINK_RULE} After version_conflict or an unknown outcome, read the document again before retrying.`,
     write(true, false),
   ),
   row(
@@ -175,7 +175,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = Object.freeze([
     documentsUpdateContract,
     "update_document",
     "Update a Superbee document",
-    `Change part of a document. Send expectedVersion, the version from your last read or write (each write returns the next one as data.version), to refuse the change if the document changed since; without it the change applies to the document as it is then, never over a concurrent change, and a fieldAction edit or replace-all is refused. Send only the change: setFields {field: value} and removeFields [field] for frontmatter; bodyEdit {oldText, newText} replaces one passage that occurs exactly once (read first; to append, use the body's last line as oldText and repeat it in newText); or body for a whole new body. tags and sources change only with fieldAction, alone in its call: {action: "add", field: "tags", value: "planning"} ("remove", "replace-all"). Type and ${MANAGED_FIELDS} cannot be set. ${LINK_RULE} An update cannot remove or relabel an existing link: read the whole document and call replace_document. After version_conflict or an unknown outcome, read the document again before retrying.`,
+    `Change part of a document. Send expectedVersion, the version from your last read or write (each write returns the next one as data.version), to refuse the change if the document changed since; without it the change applies to the document as it is then, never over a concurrent change, and a fieldAction edit or replace-all is refused. Send only the change: setFields {field: value} and removeFields [field] for frontmatter; bodyEdit {oldText, newText} replaces one passage that occurs exactly once (read first; to append, use the body's last line as oldText and repeat it in newText); or body for a whole new body. tags and sources change only with fieldAction, alone in its call: {action: "add", field: "tags", value: "planning"} ("remove", "replace-all"). Do not send ${MANAGED_FIELDS}. The type cannot be removed; a new type must satisfy its Kind. ${LINK_RULE} A link's text may change; a write that removes a link is refused unless the person approved the removal. After version_conflict or an unknown outcome, read the document again before retrying.`,
     write(true, false),
   ),
   row(
@@ -196,7 +196,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = Object.freeze([
     linksAddContract,
     "add_document_link",
     "Add a link between documents",
-    "Add a link from documentId to the document to: [text](to.md) is appended to the end of its body. text is the link's type where the source's Kind declares links; it defaults to the target id. The same target with the same text again answers changed: false. A target with no document yet is allowed and answers warning LINK_TARGET_ABSENT. For a document in another bundle, send alias as this bundle declares it, or to as okf://alias/id.md. expectedVersion is optional. To remove or relabel a link, read the whole document and call replace_document.",
+    "Add a link from documentId to the document to: [text](to.md) is appended to the end of its body. text is the link's type where the source's Kind declares links; it defaults to the target id. The same target with the same text again answers changed: false. A target with no document yet is allowed and answers warning LINK_TARGET_ABSENT. For a document in another bundle, send alias as this bundle declares it, or to as okf://alias/id.md. expectedVersion is optional. To change a link's text, use update_document.",
     write(false, true),
   ),
   row(

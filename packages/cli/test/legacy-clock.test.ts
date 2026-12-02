@@ -12,6 +12,8 @@ import { CliError } from "../src/errors.js";
 const INVALID = ["2026-09-08", "2026-09-08T12:30:00", "September 8, 2026", "2026-02-30T12:30:00Z", "", "   "];
 const VALID = ["2026-09-08T12:30:00Z", "2026-09-08T12:30:00-06:00"];
 type Command = "write" | "update" | "new";
+// `new` authors the legacy clock with --timestamp; `doc write` and `doc update` never do: the write
+// operations manage `timestamp`.
 
 async function fixture(edition: "0.1" | "0.2" = "0.2") {
   const dir = await mkdtemp(path.join(tmpdir(), "superbee-legacy-clock-"));
@@ -33,7 +35,7 @@ async function run(command: Command, route: string[], timestamp: string, id = co
   return JSON.parse(output) as Record<string, unknown>;
 }
 
-for (const command of ["write", "new"] as const) {
+for (const command of ["new"] as const) {
   test(`${command}: v0.2 raw legacy clock validates before normalization/no-op`, async () => {
     const { dir, bundle } = await fixture();
     const route = ["--dir", dir];
@@ -48,10 +50,6 @@ for (const command of ["write", "new"] as const) {
         }, `must refuse raw ${JSON.stringify(value)}`);
         assert.equal(await readFile(path.join(dir, "existing.md"), "utf8"), before);
         await assert.rejects(readFile(path.join(dir, "created.md")), { code: "ENOENT" });
-        if (command === "write") {
-          await assert.rejects(run(command, route, value, "existing"), /timestamp/);
-          assert.equal(await readFile(path.join(dir, "existing.md"), "utf8"), before);
-        }
       }
       for (const [index, value] of VALID.entries()) {
         const id = `valid-${index}`;
@@ -69,7 +67,7 @@ for (const command of ["write", "new"] as const) {
   });
 }
 
-for (const command of ["write", "new"] as const) {
+for (const command of ["new"] as const) {
   test(`${command}: v0.1 legacy date-only compatibility stays available`, async () => {
     const { dir, bundle } = await fixture("0.1");
     try {
@@ -136,7 +134,6 @@ test("legacy clock authoring and status help explain the edition-specific rule",
   const { dir } = await fixture();
   try {
     for (const [command, args] of [
-      [doc, ["write", "--help"]],
       [newCommand, ["--help"]],
       [newCommand, ["Note", "--help", "--dir", dir]],
     ] as const) {
@@ -153,22 +150,18 @@ test("legacy clock authoring and status help explain the edition-specific rule",
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test(`write: repairing an imported date-only clock is substantive`, async () => {
-  const { dir, bundle } = await fixture();
-  const route = ["--dir", dir];
+test("write: --timestamp is not a doc write flag, and nothing is written", async () => {
+  const { dir } = await fixture();
   try {
-    await writeFile(path.join(dir, "existing.md"), '---\ntype: Note\ntimestamp: "2026-09-08"\n---\nKeep body\n');
-    const repaired = "2026-09-08T00:00:00Z";
-    const receipt = await run("write", route, repaired, "existing");
-    assert.equal(receipt.changed, true);
-    assert.equal((await readDoc(bundle, "existing")).frontmatter.timestamp, repaired);
+    await assert.rejects(run("write", ["--dir", dir], "2026-09-08T12:30:00Z"), (err: unknown) => err instanceof CliError && err.code === "USAGE");
+    await assert.rejects(readFile(path.join(dir, "created.md")), { code: "ENOENT" });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-for (const command of ["write", "new"] as const) {
-  test(`${command}: v0.2 hour-only offsets and equivalent no-ops`, async () => {
+for (const command of ["new"] as const) {
+  test(`${command}: v0.2 hour-only offsets`, async () => {
     const { dir, bundle } = await fixture();
     const route = ["--dir", dir];
     try {
@@ -179,65 +172,9 @@ for (const command of ["write", "new"] as const) {
         const saved = await readDoc(bundle, id);
         assert.equal(saved.frontmatter.timestamp, value);
         assert.equal(parseTimestamp(saved.frontmatter.timestamp, "0.2"), Date.parse(expectedUtc!));
-        const before = await readFile(path.join(dir, `${id}.md`), "utf8");
-        for (const equivalent of [`${value}:00`, value]) {
-          let output = "";
-          await doc(["write", id, "--type", "Note", "--body", saved.body, "--timestamp", equivalent,
-            "--actor", "process:clock-test", "--json", ...route], { stdout: (s) => { output += s; } });
-          assert.equal(JSON.parse(output).changed, false);
-          assert.equal(await readFile(path.join(dir, `${id}.md`), "utf8"), before);
-        }
       }
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
   });
 }
-
-test("write: v0.1 retains blank defaults, whitespace trimming, and legacy invalid-date errors", async () => {
-  const { dir, bundle } = await fixture("0.1");
-  try {
-    for (const [index, value] of ["", "   ", " 2026-09-08T12:30:00Z "].entries()) {
-      const id = `legacy-${index}`;
-      await run("write", ["--dir", dir], value, id);
-      const saved = await readDoc(bundle, id);
-      assert.equal(typeof saved.frontmatter.timestamp, "string");
-      assert.ok(Number.isFinite(Date.parse(String(saved.frontmatter.timestamp))));
-      if (index === 2) assert.equal(Date.parse(String(saved.frontmatter.timestamp)), Date.parse(value.trim()));
-    }
-    for (const value of ["bad date", "2026-09-08T12:30:00+06", "2026-09-08T12:30:00-06"]) {
-      await assert.rejects(run("write", ["--dir", dir], value), (err: unknown) => {
-        assert.ok(err instanceof CliError);
-        assert.equal(err.code, "USAGE");
-        assert.match(err.message, /timestamp.*is not a valid date\/time/);
-        assert.match(String(err.help), /doc write created --timestamp <iso>/);
-        return true;
-      });
-      await assert.rejects(readFile(path.join(dir, "created.md")), { code: "ENOENT" });
-    }
-  } finally { await rm(dir, { recursive: true, force: true }); }
-});
-
-test(`write: v0.2 validates trimmed inputs while preserving strict instant rules`, async () => {
-  const { dir, bundle } = await fixture();
-  const route = ["--dir", dir];
-  try {
-    for (const [index, instant] of ["2026-09-08T12:30:00Z", "2026-09-08T12:30:00+06"].entries()) {
-      const id = `trimmed-${index}`;
-      assert.equal((await run("write", route, ` \n${instant}\t `, id)).changed, true);
-      assert.equal((await readDoc(bundle, id)).frontmatter.timestamp, instant);
-      const before = await readFile(path.join(dir, `${id}.md`), "utf8");
-      const equivalent = instant.endsWith("Z") ? instant.replace(/Z$/, "+00:00") : `${instant}:00`;
-      assert.equal((await run("write", route, ` \t${equivalent}\n`, id)).changed, false);
-      assert.equal(await readFile(path.join(dir, `${id}.md`), "utf8"), before);
-      for (const invalid of [" \n2026-09-08\t ", " \n2026-09-08T12:30:00\t ", " \t\n "]) {
-        await assert.rejects(run("write", route, invalid, id), /timestamp.*explicit UTC offset/);
-        assert.equal(await readFile(path.join(dir, `${id}.md`), "utf8"), before);
-        await assert.rejects(run("write", route, invalid, "invalid"), /timestamp.*explicit UTC offset/);
-        await assert.rejects(readFile(path.join(dir, "invalid.md")), { code: "ENOENT" });
-      }
-    }
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});

@@ -59,7 +59,6 @@ const retitle = async (bundle: Bundle, expectedVersion?: string) =>
     id: "notes/a",
     registry: await loadKinds(bundle),
     ...(expectedVersion === undefined ? {} : { expectedVersion: expectedVersion as `sha256:${string}` }),
-    settings: { allowTypeChange: true },
     change: (): UpdateChange => ({ fieldAction: { action: "set", field: "title", value: "Mine" } }),
   });
 
@@ -118,7 +117,6 @@ const rewrite = async (bundle: Bundle, mode: "create-only" | "overwrite" = "over
     id: "notes/a",
     registry: await loadKinds(bundle),
     mode,
-    settings: { managed: "core", allowTypeChange: true, links: "relabel", rules: ["convention_overwrite"] },
     document: () => ({ frontmatter: { type: "Note", title: "Whole" }, body: "Whole.\n" }),
   });
 

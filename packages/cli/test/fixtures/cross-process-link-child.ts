@@ -9,7 +9,6 @@ process.send?.({ type: "attempting" });
 try {
   const result = await addLink({ root }, "hub", target, {
     text: target,
-    keepTimestamp: true,
     actor: "test/cross-process",
   });
   process.send?.({ type: "result", status: "fulfilled", target, changed: result.changed });

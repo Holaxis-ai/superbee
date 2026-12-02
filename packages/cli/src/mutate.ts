@@ -61,9 +61,7 @@ import {
   documentsVerify,
   OperationRefusal,
   runParsed,
-  type ChangePorts,
-  type DocumentWritePorts,
-  type ReplacePorts,
+  type LinkRemovalPorts,
   type SavedWrite,
 } from "@superbee/operations";
 import { CliError, classifyBundleError } from "./errors.js";
@@ -107,7 +105,7 @@ export interface MutateDocOptions {
   persistActor?: boolean;
   expectedVersion?: Version;
   /**
-   * The verb's body-replace posture — its `--accept-truncated-body` / `--replace-links` opt-outs.
+   * The verb's body-replace posture — its `--replace-links` opt-out (and `promote`'s own flags).
    * The truncated-preview and link-drop guards run on EVERY attempt's candidate whose body differs
    * from the version-matched stored body, whether or not this is set: a verb declares what it
    * accepts, it never decides whether to guard. Omit on a verb that never replaces a body; both
@@ -245,21 +243,18 @@ export interface OperationWritten {
   prior?: OkfDocument;
 }
 
-/** What a CLI command lets its caller change on a stored document, as the write operations' door
- * settings (`ChangePorts`), whether its caller authors the legacy `timestamp`, and for a whole
- * write, who decides the managed frontmatter and which of Core's rules run. */
-export type DocumentWriteSettings = ChangePorts & Pick<DocumentWritePorts, "authoredTimestamp"> & Pick<ReplacePorts, "managed" | "rules">;
-
 /** The ports a CLI write hands an operation: `bundle`'s store with the checkout guard's refusals
- * said as the operation's own, the Kind registry the command loaded, its actor and settings; and
- * what the write saved, once it has. */
-function writePorts(bundle: Bundle, registry: KindRegistry, actor: string | undefined, settings: DocumentWriteSettings) {
+ * said as the operation's own, the Kind registry the command loaded, its actor, whether the person
+ * approved dropping links (`--replace-links`), and `convention_schema`, which every folder door
+ * runs; and what the write saved, once it has. */
+function writePorts(bundle: Bundle, registry: KindRegistry, actor: string | undefined, links: LinkRemovalPorts) {
   let saved: SavedWrite | undefined;
   const ports = {
     store: backendFor(guardedForWrites(bundle)),
     kinds: registry,
     ...(actor === undefined ? {} : { actor }),
-    ...settings,
+    ...(links.links === "replace" ? { links: "replace" as const } : {}),
+    rules: ["convention_schema"] as const,
     onSaved: (write: SavedWrite) => void (saved = write),
   };
   const written = (): OperationWritten => {
@@ -302,7 +297,8 @@ export interface UpdateRun {
   actor?: string;
   /** The caller's version. Absent: the write is decided over the version read, retried on a conflict. */
   expectedVersion?: Version;
-  settings: DocumentWriteSettings;
+  /** `replace` when the person approved dropping links (`--replace-links`). */
+  links?: "replace";
   /** The change, decided over the stored document this attempt read, on the bundle's edition. */
   change: (existing: OkfDocument, edition: OkfAuthoringVersion) => UpdateChange | Promise<UpdateChange>;
 }
@@ -323,15 +319,13 @@ export async function runUpdate(run: UpdateRun): Promise<OperationWritten> {
     const { doc: existing, version } = await readStored(bundle, id);
     if (expectedVersion !== undefined && version !== expectedVersion) throw new VersionConflict(id, expectedVersion, version);
     const change = await run.change(structuredClone(existing), edition);
-    let authoredTimestamp = false;
     if ("fieldAction" in change) prepareDocumentFieldAction(existing, change.fieldAction, { registry, okfVersion: edition });
     else {
       const kind = registry.kinds.get(String(existing.frontmatter.type));
       if (kind) for (const field of Object.keys(change.setFields)) assertTypedListPatch(kind, field);
       prepareDocumentAssignments(existing, change.setFields);
-      authoredTimestamp = Object.hasOwn(change.setFields, "timestamp");
     }
-    const { ports, written } = writePorts(bundle, registry, run.actor, { ...run.settings, ...(authoredTimestamp ? { authoredTimestamp } : {}) });
+    const { ports, written } = writePorts(bundle, registry, run.actor, run);
     try {
       // A field action is Core's: the CLI also replaces a Kind's declared list field whole, which the
       // contract's schema (tags and sources) does not name. `runParsed` takes the input as given.
@@ -393,7 +387,8 @@ export interface WholeWriteRun {
   /** `overwrite` only: the caller's version. The document must exist and still be at it: absent is
    * Core's `DocumentNotFoundError`, another version Core's `VersionConflict`, never retried. */
   expectedVersion?: Version;
-  settings: DocumentWriteSettings;
+  /** `replace` when the person approved dropping links (`--replace-links`). */
+  links?: "replace";
   /** The document to save, decided over the stored one this attempt read (none for a create), on
    * the bundle's edition. What it throws reaches the caller as thrown. */
   document: (existing: OkfDocument | undefined, edition: OkfAuthoringVersion) => WholeDocument | Promise<WholeDocument>;
@@ -401,8 +396,8 @@ export interface WholeWriteRun {
 
 /**
  * Creates a document with `documents.create.v1`, or, in `overwrite` mode, replaces a stored one
- * whole with `documents.replace.v1` at the version it read, Core deciding the managed frontmatter
- * as its overwrite does. Core's own checks run first, in its order and words: the edition gate,
+ * whole with `documents.replace.v1` at the version it read, keeping its managed frontmatter as
+ * stored. Core's own checks run first, in its order and words: the edition gate,
  * then (overwrite) the read, which judges the id as Core's read does. Another writer creating,
  * replacing or removing the document in between retries the read, up to Core's attempts; past
  * them, the last conflict is Core's `VersionConflict`. With the caller's `expectedVersion` it
@@ -425,7 +420,7 @@ export async function runWholeWrite(run: WholeWriteRun): Promise<OperationWritte
       }
     }
     const { frontmatter, body } = await run.document(stored === undefined ? undefined : structuredClone(stored.doc), edition);
-    const { ports, written } = writePorts(bundle, registry, run.actor, run.settings);
+    const { ports, written } = writePorts(bundle, registry, run.actor, run);
     try {
       if (stored === undefined) {
         await runParsed(documentsCreate, ports, { documentId: id, expectAbsent: true, frontmatter, body }, cliOperationContext());

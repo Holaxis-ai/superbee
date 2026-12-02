@@ -4,8 +4,7 @@ import { renderUsage } from "../output.js";
 // preserve this module's public import surface.
 //
 // `doc write` accepts `--body`, `--body-file`, or real non-empty stdin. Overwriting an existing
-// non-empty body with no body source is refused unless `--blank-body` explicitly opts in; new docs
-// may still have empty bodies. Stdin is considered real only for a FIFO, regular file, or connected
+// document with no body source is refused; new docs may still have empty bodies. Stdin is considered real only for a FIFO, regular file, or connected
 // socket. TTYs, character devices, errors, and empty pipes do not imply an explicit body. Use
 // `--body ""` for an explicit empty body.
 //
@@ -13,13 +12,13 @@ import { renderUsage } from "../output.js";
 // derived trust tier; it never touches the body or `generated` provenance (see `./doc/verify.ts`).
 //
 // `doc update` is a versioned field patch: it preserves omitted fields, validates the resulting
-// kind, refreshes timestamps by default, and uses bounded CAS retry. A field-bearing patch never
+// kind, refreshes v0.1 timestamps, and uses bounded CAS retry. A field-bearing patch never
 // probes stdin, because an agent harness may hold a genuine pipe open indefinitely. Stdin remains
 // available as the sole patch source when no field flags were supplied.
 //
 // A `doc read` detail render publishes a truncated body as `body_preview`, marked inside the value
-// itself. Writing that preview back through `doc write`/`doc update` is refused unless
-// `--accept-truncated-body` opts in, so a preview cannot silently become a document's whole body.
+// itself. Writing that preview back through `doc write`/`doc update` is always refused, so a
+// preview cannot silently become a document's whole body.
 //
 // `doc read --out` preserves raw bytes; `--body-out` pairs the body with the same read's version for
 // a guarded follow-up update; `--rendered-out` emits inert HTML through the canonical bounded

@@ -62,7 +62,7 @@ for (const edition of ["0.1", "0.2"] as const) {
       const fieldArgs = row.value === undefined ? [] : (Array.isArray(row.value) ? row.value : [row.value]).flatMap(v => ["--progress_status", v]);
       const newWarnings = await rejected(newCommand, [governs, "new", "--title", "A", ...fieldArgs, ...suffix]);
       await assert.rejects(() => readDoc(bundle, "tasks/new"));
-      const strictWrite = await rejected(doc, ["write", "tasks/strict", "--type", governs, "--title", "A", "--body", "hi", "--strict", ...suffix]);
+      const strictWrite = await rejected(doc, ["write", "tasks/strict", "--type", governs, "--title", "A", "--body", "hi", ...suffix]);
       assert.equal(strictWrite[0]?.field, "progress_status");
       await assert.rejects(() => readDoc(bundle, "tasks/strict"));
       // Every doc write is strict too: the same finding refuses with or without --strict. The
@@ -73,7 +73,7 @@ for (const edition of ["0.1", "0.2"] as const) {
       const before = await readFile(path.join(dir, "tasks/write.md")); const head = await readDocVersioned(bundle, "tasks/write");
       // Every update is strict (decided 2026-12-01): the same finding refuses with or without --strict.
       const update = await rejected(doc, ["update", "tasks/write", "--title", "A", ...suffix]);
-      const strict = await rejected(doc, ["update", "tasks/write", "--title", "A", "--strict", ...suffix]);
+      const strict = await rejected(doc, ["update", "tasks/write", "--title", "A", ...suffix]);
       const registry = await loadKinds(bundle); let hooks = 0;
       const seam = await mutateDoc({ bundle, id: "tasks/write", registry, strict: false, mode: "overwrite", helpOnKindReject: "fix", errors: {}, onPersisted: () => { hooks++; }, buildCandidate: () => ({ frontmatter: structuredClone(head.doc.frontmatter), body: head.doc.body }) });
       const patchSeam = await mutateDoc({ bundle, id: "tasks/write", registry, strict: false, mode: "patch", helpOnKindReject: "fix", errors: {}, onPersisted: () => { hooks++; }, buildCandidate: () => ({ frontmatter: structuredClone(head.doc.frontmatter), body: head.doc.body }) });
@@ -159,16 +159,16 @@ for (const edition of ["0.1", "0.2"] as const) {
       groups.push(await rejected(doc, ["write", "listings/write", "--type", "Listing", "--title", "Started", "--body", "hi", ...suffix]));
       await assert.rejects(() => readDoc(bundle, "listings/write"));
       await writeDoc(bundle, { id: "listings/write", frontmatter: { type: "Listing", title: "Started" }, body: "hi" });
-      groups.push(await rejected(doc, ["write", "listings/strict", "--type", "Listing", "--title", "Started", "--body", "hi", "--strict", ...suffix]));
+      groups.push(await rejected(doc, ["write", "listings/strict", "--type", "Listing", "--title", "Started", "--body", "hi", ...suffix]));
       await assert.rejects(() => readDoc(bundle, "listings/strict"));
       const writeBytes = await readFile(path.join(dir, "listings/write.md"));
-      groups.push(await rejected(doc, ["write", "listings/write", "--type", "Listing", "--title", "Started", "--body", "hi", "--strict", ...suffix]));
+      groups.push(await rejected(doc, ["write", "listings/write", "--type", "Listing", "--title", "Started", "--body", "hi", ...suffix]));
       assert.deepEqual(await readFile(path.join(dir, "listings/write.md")), writeBytes);
       await json(doc, ["write", "listings/update", "--type", "Listing", "--title", "Ready", "--body", "hi", ...suffix]);
       const updateBytes = await readFile(path.join(dir, "listings/update.md"));
       // Every update is strict (decided 2026-12-01): the finding refuses with or without --strict.
       groups.push(await rejected(doc, ["update", "listings/update", "--title", "Started", ...suffix]));
-      groups.push(await rejected(doc, ["update", "listings/update", "--title", "Started", "--strict", ...suffix]));
+      groups.push(await rejected(doc, ["update", "listings/update", "--title", "Started", ...suffix]));
       assert.deepEqual(await readFile(path.join(dir, "listings/update.md")), updateBytes);
       for (const warnings of groups) {
         assert.equal(warnings.length, 1);
@@ -204,7 +204,7 @@ for (const edition of ["0.1", "0.2"] as const) {
         assert.equal(warning.code, "KIND_SECTION_MISSING");
         assert.ok(warning.message.includes(`# ${warning.field}`));
       }
-      await assert.rejects(() => json(doc, ["update", "tasks/a", "--title", "A", "--strict", ...suffix]), (error: unknown) => {
+      await assert.rejects(() => json(doc, ["update", "tasks/a", "--title", "A", ...suffix]), (error: unknown) => {
         assert.ok(error instanceof CliError);
         assert.deepEqual(error.details?.violations, findings);
         assert.doesNotMatch(error.help ?? "", /--progress_status/);

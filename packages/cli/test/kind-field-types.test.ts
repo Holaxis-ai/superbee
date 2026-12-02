@@ -295,7 +295,7 @@ test("doc write: a type violation refuses, with or without --strict", async () =
     );
     await assert.rejects(() => readDoc(bundle, "codes/a"));
     await assert.rejects(
-      () => doc(["write", "codes/b", "--type", "Code", "--title", "Also Bad", "--body", "b", "--strict", "--dir", dir, "--json"], deps),
+      () => doc(["write", "codes/b", "--type", "Code", "--title", "Also Bad", "--body", "b", "--dir", dir, "--json"], deps),
       rejectsAsTypeViolation("title"),
     );
     await assert.rejects(() => readDoc(bundle, "codes/b"));

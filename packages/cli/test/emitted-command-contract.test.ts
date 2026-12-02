@@ -138,7 +138,7 @@ async function realEmittedCommands(): Promise<{ label: string; command: string }
       if (err instanceof CliError) { collect("ALREADY_EXISTS remedy", err.message); collect("ALREADY_EXISTS help", err.help); }
     }
     try {
-      await doc(["write", "hostile/one", "--type", hostile, "--title", "T", "--body", "# Summary\n\nx\n", "--strict", "--dir", dir, "--json"], { stdout: () => {} });
+      await doc(["write", "hostile/one", "--type", hostile, "--title", "T", "--body", "# Summary\n\nx\n", "--dir", dir, "--json"], { stdout: () => {} });
     } catch (err) {
       if (err instanceof CliError) collect("strict refusal help", err.help);
     }

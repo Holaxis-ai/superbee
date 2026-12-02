@@ -360,7 +360,7 @@ export const CLI_COMMAND_GROUPS = [
           publicLeaf("docFieldEdit", "doc field edit", two, undefined, DIR_FIELD_FILE_SURFACE),
           publicLeaf("docFieldReplaceAll", "doc field replace-all", two, undefined, DIR_FIELD_FILE_SURFACE),
         ],
-        usage: "doc field <set|add|remove|edit|replace-all> <id> <field> [value] [--from-file <path>] [--id <source-id> | --resource <resource>] [--expected-version <v>] [--actor <n>] [--strict] [--dir <path>]",
+        usage: "doc field <set|add|remove|edit|replace-all> <id> <field> [value] [--from-file <path>] [--id <source-id> | --resource <resource>] [--expected-version <v>] [--actor <n>] [--dir <path>]",
         summary: "Set one supported non-collection field, add/remove tags or sources, edit one source, or explicitly replace a complete collection; edit and replace-all require an observed version",
       },
       {

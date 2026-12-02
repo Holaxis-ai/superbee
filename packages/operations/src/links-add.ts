@@ -36,7 +36,6 @@ import type { OkfDocument, StorageBackend } from "@superbee/core/storage";
 import type { z } from "zod";
 import { documentIdSchema } from "./document-schemas.js";
 import {
-  bodyPosture,
   bundleEdition,
   checkCandidate,
   invalidInput,
@@ -49,16 +48,14 @@ import {
   writeKinds,
   writeRefusal,
   type CandidateCheckPorts,
-  type ChangePorts,
   type DocumentWritePorts,
 } from "./document-writes.js";
 import { linksAddContract } from "./links-add-contract.js";
 import { defineOperation } from "./operation.js";
 
-/** A link add's ports: the document-write ports, the door's candidate check, and whether OKF 0.1's
- * legacy `timestamp` is kept as stored (`keepLegacyTimestamp`, as an update takes it). An append
- * never drops or relabels a link and never changes the type, so those are not the door's to set. */
-export interface LinkAddPorts extends DocumentWritePorts, CandidateCheckPorts, Pick<ChangePorts, "keepLegacyTimestamp"> {}
+/** A link add's ports: the document-write ports and the door's candidate check. An append never
+ * drops a link, so link removal is not the door's to approve. */
+export interface LinkAddPorts extends DocumentWritePorts, CandidateCheckPorts {}
 
 type LinkAddData = z.output<typeof linksAddContract.data>;
 type Warning = NonNullable<LinkAddData["warnings"]>[number];
@@ -188,7 +185,6 @@ export const linksAdd = defineOperation<
       onAbsent: "fail",
       ...(expectedVersion === undefined ? {} : { expectedVersion }),
       strict: true,
-      ...bodyPosture({}, edition),
       ...(actor === undefined ? {} : { actor }),
       ...(producer === undefined ? {} : { producer }),
       now,
@@ -198,7 +194,7 @@ export const linksAdd = defineOperation<
         sourceType = typeof existing.frontmatter.type === "string" ? existing.frontmatter.type : "";
         const body = appendedLinkBody(existing, { href, text, target }, okfVersion);
         if (body === undefined) return { frontmatter: existing.frontmatter, body: existing.body };
-        return { frontmatter: refreshLegacyClock(existing.frontmatter, okfVersion, now, ports.keepLegacyTimestamp === true), body };
+        return { frontmatter: refreshLegacyClock(existing.frontmatter, okfVersion, now), body };
       },
       assertCandidate: async (existing, candidate) => {
         stillActive(context);

@@ -296,11 +296,12 @@ test("op run updates, replaces and deletes a document on a local bundle at the v
     documentId: "tasks/b",
     expectedVersion: afterUpdate.version,
     frontmatter: { type: "Task", title: "Order jars" },
-    body: "Jars for the honey.\n",
+    // A link's text may change; dropping it would be refused.
+    body: "Jars for the honey. Buyer: [buyer](../people/bob.md).\n",
   });
   assert.equal(replaced.error, undefined, replaced.out);
   const afterReplace = await store().read("tasks/b");
-  assert.equal(afterReplace.doc.body, "Jars for the honey.\n");
+  assert.equal(afterReplace.doc.body, "Jars for the honey. Buyer: [buyer](../people/bob.md).\n");
   assert.equal(afterReplace.doc.frontmatter.superbee_updated_by, "process:op-run-test");
 
   const deleted = await answer("documents.delete.v1", { documentId: "tasks/b", expectedVersion: afterReplace.version });

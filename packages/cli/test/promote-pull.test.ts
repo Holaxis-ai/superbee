@@ -581,7 +581,6 @@ test("promote .md: REFUSES a file whose body is a truncated doc-read preview ove
         assert.equal(err.code, "USAGE");
         assert.equal(err.exitCode, 2);
         assert.equal(err.details?.reason, "preview_marker");
-        assert.match(err.message, /--accept-truncated-body/);
         return true;
       },
     );

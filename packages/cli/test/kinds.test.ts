@@ -1232,7 +1232,6 @@ test("doc write: a timestamp-less write of a governed type produces NO warnings 
         "Fine",
         "--body",
         FULL_SECTIONS_BODY,
-        "--strict",
         "--dir",
         dir,
         "--json",
@@ -1252,7 +1251,7 @@ test("doc write --strict: upgrades a non-empty warning set to a USAGE error (exi
   try {
     await assert.rejects(
       () =>
-        doc(["write", "context-notes/rejected", "--type", "Context Note", "--body", "x", "--strict", "--dir", dir, "--json"]),
+        doc(["write", "context-notes/rejected", "--type", "Context Note", "--body", "x", "--dir", dir, "--json"]),
       (err: unknown) => {
         assert.ok(err instanceof CliError);
         assert.equal(err.code, "USAGE");

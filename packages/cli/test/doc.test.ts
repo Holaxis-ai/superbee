@@ -2,11 +2,11 @@
  * `doc write`/`doc update`/`doc read` — usability findings F1 and F3, plus the new `doc update`
  * patch verb.
  *
- * F1 (P1, data loss): `doc write` on an EXISTING doc with a non-empty body, given NO body source at
- * all (no --body, no --body-file, no piped stdin), used to silently persist an EMPTY body. It now
- * refuses (USAGE) unless the caller supplies SOME body source — --body (even --body ""), --body-file
- * (even pointing at an empty file), or a real NON-EMPTY stdin pipe — or passes --blank-body to opt in
- * deliberately. A brand-new doc with no body source stays allowed (empty body is a valid creation).
+ * F1 (P1, data loss): `doc write` on an EXISTING doc, given NO body source at all (no --body, no
+ * --body-file, no piped stdin), used to silently persist an EMPTY body. It now refuses (USAGE) unless
+ * the caller supplies SOME body source — --body (even --body "", which blanks it), --body-file (even
+ * pointing at an empty file), or a real NON-EMPTY stdin pipe. A brand-new doc with no body source
+ * stays allowed (empty body is a valid creation).
  *
  * Round-review fix (P1, BLOCKING): the guard above was bypassed in agent harnesses, where stdin is
  * commonly a character device with `isTTY === undefined` — the old `process.stdin.isTTY`-only check
@@ -188,7 +188,7 @@ async function withCompetingLocalWrite(
 
 // ── F1: doc write's body-blanking guard ─────────────────────────────────────────────────────────
 
-test("doc write F1: refuses to blank an EXISTING doc's non-empty body when NO body source is given (USAGE, exit 2)", async () => {
+test("doc write F1: refuses to write an EXISTING doc when NO body source is given (USAGE, exit 2)", async () => {
   const { dir, cleanup } = await makeBundle();
   try {
     await writeDoc(
@@ -203,7 +203,7 @@ test("doc write F1: refuses to blank an EXISTING doc's non-empty body when NO bo
         assert.equal(err.code, "USAGE");
         assert.equal(err.exitCode, 2);
         assert.match(err.message, /body source/);
-        assert.match(err.message, /--blank-body/);
+        assert.match(err.message, /--body ""/);
         assert.match(err.message, /doc update/);
         return true;
       },
@@ -212,24 +212,6 @@ test("doc write F1: refuses to blank an EXISTING doc's non-empty body when NO bo
     // Nothing was touched — the original body survives.
     const after = await readDoc({ root: dir }, "concepts/a");
     assert.equal(after.body, "Original body.\n");
-  } finally {
-    await cleanup();
-  }
-});
-
-test("doc write F1: --blank-body deliberately blanks an EXISTING doc's body (exit 0)", async () => {
-  const { dir, cleanup } = await makeBundle();
-  try {
-    await writeDoc(
-      { root: dir },
-      { id: "concepts/a", frontmatter: { type: "Concept", title: "A", timestamp: OLD_TS }, body: "Original body." },
-    );
-
-    const result = await runDoc(["write", "concepts/a", "--type", "Concept", "--blank-body", "--dir", dir]);
-    assert.equal(result.doc, "written");
-
-    const after = await readDoc({ root: dir }, "concepts/a");
-    assert.equal(after.body, "\n");
   } finally {
     await cleanup();
   }
@@ -248,18 +230,22 @@ test("doc write F1: a NEW doc with no body source is still allowed (empty body i
   }
 });
 
-test("doc write F1: an EXISTING doc whose body is ALREADY empty can be re-written with no body source (nothing at risk)", async () => {
+test("doc write F1: an EXISTING doc whose body is already empty still needs a body source", async () => {
   const { dir, cleanup } = await makeBundle();
   try {
     await writeDoc({ root: dir }, { id: "concepts/empty", frontmatter: { type: "Concept", timestamp: OLD_TS }, body: "" });
-    const result = await runDoc(["write", "concepts/empty", "--type", "Concept", "--dir", dir]);
+    await assert.rejects(
+      () => doc(["write", "concepts/empty", "--type", "Concept", "--dir", dir, "--json"], { readStdin: async () => undefined }),
+      (err: unknown) => err instanceof CliError && err.code === "USAGE" && /body source/.test(err.message),
+    );
+    const result = await runDoc(["write", "concepts/empty", "--type", "Concept", "--body", "", "--dir", dir]);
     assert.equal(result.doc, "written");
   } finally {
     await cleanup();
   }
 });
 
-test("doc write F1: --body \"\" is an EXPLICIT (empty) source and does not require --blank-body", async () => {
+test("doc write F1: --body \"\" is an EXPLICIT (empty) source and blanks an existing body", async () => {
   const { dir, cleanup } = await makeBundle();
   try {
     await writeDoc(
@@ -275,7 +261,7 @@ test("doc write F1: --body \"\" is an EXPLICIT (empty) source and does not requi
   }
 });
 
-test("doc write F1 (round-review, flips prior behavior): a real but EMPTY stdin pipe does NOT count as an explicit source — still refuses without --blank-body", async () => {
+test("doc write F1 (round-review, flips prior behavior): a real but EMPTY stdin pipe does NOT count as an explicit source — still refuses", async () => {
   const { dir, cleanup } = await makeBundle();
   try {
     await writeDoc(
@@ -306,7 +292,7 @@ test("doc write F1 (round-review, flips prior behavior): a real but EMPTY stdin 
   }
 });
 
-test("doc write F1: a real NON-EMPTY stdin pipe IS an explicit source and does not require --blank-body", async () => {
+test("doc write F1: a real NON-EMPTY stdin pipe IS an explicit source", async () => {
   const { dir, cleanup } = await makeBundle();
   try {
     await writeDoc(
@@ -336,8 +322,6 @@ test("doc write: an identical repeat is changed:false, preserves version and mti
       "A",
       "--body",
       "Same body.",
-      "--timestamp",
-      T,
       "--actor",
       "alice",
       "--dir",
@@ -352,7 +336,7 @@ test("doc write: an identical repeat is changed:false, preserves version and mti
     await utimes(file, pinnedMtime, pinnedMtime);
     const before = await stat(file);
 
-    const repeated = await runDoc(args.map((arg) => arg === T ? "2026-07-01T00:00:00Z" : arg));
+    const repeated = await runDoc(args);
     assert.equal(repeated.changed, false);
     assert.equal(repeated.version, firstVersion);
     assert.equal((await stat(file)).mtimeMs, before.mtimeMs);
@@ -699,7 +683,7 @@ test("doc write: a NEW doc (no existing doc) is unaffected by the link-drop guar
   }
 });
 
-test("doc write --blank-body on a linked doc STILL requires --replace-links (double-gate: --blank-body only opts into the F1 blank-check, not the link-drop guard)", async () => {
+test("doc write --body \"\" on a linked doc STILL requires --replace-links (blanking the body is not consent to drop its links)", async () => {
   const { dir, cleanup } = await makeBundle();
   try {
     await writeDoc(
@@ -708,7 +692,7 @@ test("doc write --blank-body on a linked doc STILL requires --replace-links (dou
     );
 
     await assert.rejects(
-      () => doc(["write", "a", "--type", "Concept", "--blank-body", "--dir", dir, "--json"], { readStdin: async () => undefined }),
+      () => doc(["write", "a", "--type", "Concept", "--body", "", "--dir", dir, "--json"], { readStdin: async () => undefined }),
       (err: unknown) => {
         assert.ok(err instanceof CliError);
         assert.equal(err.code, "USAGE");
@@ -720,7 +704,7 @@ test("doc write --blank-body on a linked doc STILL requires --replace-links (dou
     assert.equal((await readDoc({ root: dir }, "a")).body, "Intro.\n\n[ref](b.md)\n");
 
     // Both flags together: the deliberate blank proceeds and the link is gone.
-    const result = await runDoc(["write", "a", "--type", "Concept", "--blank-body", "--replace-links", "--dir", dir], {
+    const result = await runDoc(["write", "a", "--type", "Concept", "--body", "", "--replace-links", "--dir", dir], {
       readStdin: async () => undefined,
     });
     assert.equal(result.doc, "written");
@@ -943,22 +927,20 @@ test("mutateDoc overwrite: the historical '--replace-links' shape (a candidate t
 // file) and is confirmed to FAIL against the pre-fix doc/write.ts (reproducing the exact defect) and
 // PASS with the fix.
 
-test("doc write F1 guard: re-evaluated on EVERY attempt — a competing writer fills an EMPTY body concurrently, and our own bodyless write refuses (USAGE) instead of silently blanking it", async () => {
+test("doc write F1 guard: re-evaluated on EVERY attempt — a competing writer creates the doc concurrently, and our own bodyless write refuses (USAGE) instead of silently blanking it", async () => {
   const { dir, cleanup } = await makeBundle();
   const bundle: Bundle = { root: dir };
   try {
-    await writeDoc(bundle, {
-      id: "a",
-      frontmatter: { type: "Concept", title: "Original", timestamp: OLD_TS },
-      body: "",
-    });
-    // The FIRST time our own write attempts a real CAS write for 'a', a competing writer fills the
-    // (currently empty) body with non-empty content first, using OUR OWN read's version (so it wins).
+    // The FIRST time our own write attempts its expect-absent CREATE, a competing writer creates the
+    // SAME id with a body first (also expect-absent, so it wins the race).
     await withCompetingLocalWrite(
-      (id, options) => id === "a" && Boolean(options?.expectedVersion),
-      async (backend, options) => {
-        const current = await backend.read("a");
-        await backend.write("a", { ...current.doc, body: "Competing non-empty body." }, { expectedVersion: options!.expectedVersion });
+      (id, options) => id === "a" && options?.expectedVersion === null,
+      async (backend) => {
+        await backend.write(
+          "a",
+          { id: "a", frontmatter: { type: "Concept", title: "Theirs", timestamp: OLD_TS }, body: "Competing non-empty body." },
+          { expectedVersion: null },
+        );
       },
       () => assert.rejects(
         () => doc(["write", "a", "--type", "Concept", "--dir", dir, "--json"], {
@@ -968,7 +950,7 @@ test("doc write F1 guard: re-evaluated on EVERY attempt — a competing writer f
         (err: unknown) => {
           assert.ok(err instanceof CliError);
           assert.equal(err.code, "USAGE");
-          assert.match(err.message, /non-empty body/);
+          assert.match(err.message, /no body source/);
           return true;
         },
       ),
@@ -1006,7 +988,7 @@ test("doc write schema-loss guard: re-evaluated on EVERY attempt — a competing
         );
       },
       () => assert.rejects(
-        () => doc(["write", "conventions/widget", "--type", "Concept", "--dir", dir, "--json"], {
+        () => doc(["write", "conventions/widget", "--type", "Concept", "--body", "A widget kind.", "--dir", dir, "--json"], {
           stdout: () => {},
           readStdin: async () => undefined,
         }),
@@ -1046,7 +1028,7 @@ test("doc write dropped_fields: re-evaluated on EVERY attempt — a competing wr
         );
       },
       async () => {
-        result = await runDoc(["write", "a", "--type", "Concept", "--dir", dir]);
+        result = await runDoc(["write", "a", "--type", "Concept", "--body", "", "--dir", dir]);
       },
     );
     assert.equal(result.doc, "written");
@@ -1165,14 +1147,14 @@ test("doc write with neither flag nor environment: no actor frontmatter field ap
   }
 });
 
-test("doc write overwrite WITHOUT --actor: an existing actor field is dropped (full replace) and honestly reported in dropped_fields", async () => {
+test("doc write overwrite WITHOUT --actor: the stored actor is managed, so it is kept and not reported as dropped", async () => {
   const { dir, cleanup } = await makeBundle();
   try {
     await runDoc(["write", "concepts/a", "--type", "Concept", "--body", "b", "--actor", "alice", "--dir", dir]);
     const result = await runDoc(["write", "concepts/a", "--type", "Concept", "--body", "b2", "--dir", dir]);
-    assert.ok((result.dropped_fields as string[]).includes("actor"), "the dropped actor is surfaced, never silent");
+    assert.equal(result.dropped_fields, undefined);
     const saved = await readDoc({ root: dir }, "concepts/a");
-    assert.ok(!("actor" in saved.frontmatter), "doc write is a full replace — the un-resupplied actor is gone");
+    assert.equal(saved.frontmatter.actor, "alice", "a replace keeps the stored managed fields");
   } finally {
     await cleanup();
   }
@@ -1371,23 +1353,6 @@ test("doc update: idempotent — an identical repeated patch converges to change
   }
 });
 
-test("doc update --keep-timestamp: preserves the existing timestamp instead of refreshing it", async () => {
-  const { dir, cleanup } = await makeBundle();
-  try {
-    await writeDoc(
-      { root: dir },
-      { id: "concepts/a", frontmatter: { type: "Concept", title: "Old", timestamp: OLD_TS }, body: "Body." },
-    );
-    const result = await runDoc(["update", "concepts/a", "--title", "New", "--keep-timestamp", "--dir", dir]);
-    assert.equal(result.doc, "updated");
-    assert.equal(result.timestamp, OLD_TS);
-    const after = await readDoc({ root: dir }, "concepts/a");
-    assert.equal(after.frontmatter.timestamp, OLD_TS);
-  } finally {
-    await cleanup();
-  }
-});
-
 test("doc update: absent doc is NOT_FOUND (exit 6)", async () => {
   const { dir, cleanup } = await makeBundle();
   try {
@@ -1418,9 +1383,9 @@ test("doc update: no patchable field at all is a USAGE error (exit 2) — nothin
         return true;
       },
     );
-    // --keep-timestamp alone is a modifier, not a patch field — still USAGE.
+    // --replace-links alone is a modifier, not a patch field — still USAGE.
     await assert.rejects(
-      () => doc(["update", "concepts/a", "--keep-timestamp", "--dir", dir, "--json"], { readStdin: async () => undefined }),
+      () => doc(["update", "concepts/a", "--replace-links", "--dir", dir, "--json"], { readStdin: async () => undefined }),
       (err: unknown) => {
         assert.ok(err instanceof CliError);
         assert.equal(err.code, "USAGE");
@@ -1461,14 +1426,14 @@ test("doc update: kind-aware — patching a doc's type onto a governed kind vali
   }
 });
 
-test("doc update --strict: upgrades a non-empty warning set to a USAGE error (exit 2), does NOT write", async () => {
+test("doc update: upgrades a non-empty warning set to a USAGE error (exit 2), does NOT write", async () => {
   const { dir, cleanup } = await makeSeededBundle();
   try {
     await writeDoc({ root: dir }, { id: "concepts/needs-title", frontmatter: { type: "Concept", timestamp: OLD_TS }, body: "" });
 
     await assert.rejects(
       () =>
-        doc(["update", "concepts/needs-title", "--type", "Context Note", "--strict", "--dir", dir, "--json"], {
+        doc(["update", "concepts/needs-title", "--type", "Context Note", "--dir", dir, "--json"], {
           readStdin: async () => undefined,
         }),
       (err: unknown) => {
@@ -1490,7 +1455,7 @@ test("doc update --strict: upgrades a non-empty warning set to a USAGE error (ex
 
 // ── Kind-error completing command: a refusal's `help` is a literal `doc update` argv ──────────
 
-test("doc update --strict: a kind refusal's help is a literal completing 'doc update' command — one --<field> per missing required field, enum fields showing allowed values, non-flag violations (a missing body section) omitted", async () => {
+test("doc update: a kind refusal's help is a literal completing 'doc update' command — one --<field> per missing required field, enum fields showing allowed values, non-flag violations (a missing body section) omitted", async () => {
   const { dir, cleanup } = await makeTaskBundle();
   try {
     // Missing BOTH required fields (title, status — status is enum-restricted); title is patched
@@ -1500,7 +1465,7 @@ test("doc update --strict: a kind refusal's help is a literal completing 'doc up
 
     await assert.rejects(
       () =>
-        doc(["update", "tasks/x", "--description", "d", "--strict", "--dir", dir, "--json"], {
+        doc(["update", "tasks/x", "--description", "d", "--dir", dir, "--json"], {
           readStdin: async () => undefined,
         }),
       (err: unknown) => {
@@ -1529,7 +1494,7 @@ test("doc write: a kind refusal OVERWRITING an EXISTING doc points to 'doc updat
 
     await assert.rejects(
       () =>
-        doc(["write", "tasks/z", "--type", "Task", "--title", "Zed2", "--strict", "--dir", dir, "--json"], {
+        doc(["write", "tasks/z", "--type", "Task", "--title", "Zed2", "--body", "", "--dir", dir, "--json"], {
           readStdin: async () => undefined,
         }),
       (err: unknown) => {
@@ -1551,12 +1516,12 @@ test("doc write: a kind refusal OVERWRITING an EXISTING doc points to 'doc updat
   }
 });
 
-test("doc write --strict: a kind refusal on a BRAND-NEW doc (never persisted) points to 'new' with the missing fields — a 'doc update' command would 404 against an id nothing ever wrote", async () => {
+test("doc write: a kind refusal on a BRAND-NEW doc (never persisted) points to 'new' with the missing fields — a 'doc update' command would 404 against an id nothing ever wrote", async () => {
   const { dir, cleanup } = await makeTaskBundle();
   try {
     await assert.rejects(
       () =>
-        doc(["write", "tasks/y", "--type", "Task", "--strict", "--dir", dir, "--json"], {
+        doc(["write", "tasks/y", "--type", "Task", "--dir", dir, "--json"], {
           readStdin: async () => undefined,
         }),
       (err: unknown) => {
@@ -1575,7 +1540,7 @@ test("doc write --strict: a kind refusal on a BRAND-NEW doc (never persisted) po
   }
 });
 
-test("doc update --strict: when EVERY violation is a body-section violation (no completable field), help falls back to the generic 'kinds' pointer", async () => {
+test("doc update: when EVERY violation is a body-section violation (no completable field), help falls back to the generic 'kinds' pointer", async () => {
   const { dir, cleanup } = await makeSeededBundle();
   try {
     // Satisfies title/timestamp (Context Note's only fields) but omits the required '# Summary' heading.
@@ -1586,7 +1551,7 @@ test("doc update --strict: when EVERY violation is a body-section violation (no 
 
     await assert.rejects(
       () =>
-        doc(["update", "context-notes/x", "--description", "d", "--strict", "--dir", dir, "--json"], {
+        doc(["update", "context-notes/x", "--description", "d", "--dir", dir, "--json"], {
           readStdin: async () => undefined,
         }),
       (err: unknown) => {
@@ -1758,7 +1723,7 @@ test("doc update: repeated identical kind-field patch converges to changed:false
   }
 });
 
-test("doc update: an out-of-enum kind-field value is STRICT-by-default (rejects even without --strict), exit 2, no write", async () => {
+test("doc update: an out-of-enum kind-field value is refused, exit 2, no write", async () => {
   const { dir, cleanup } = await makeTaskBundle();
   try {
     await writeDoc(
@@ -2221,7 +2186,7 @@ test("doc update --expected-version: matching-version no-op patch converges to c
   try {
     await writeDoc({ root: dir }, { id: "tasks/x", frontmatter: { type: "Task", title: "X", status: "todo", timestamp: T }, body: "" });
     const { version } = await readDocVersioned({ root: dir }, "tasks/x");
-    const result = await runDoc(["update", "tasks/x", "--status", "todo", "--keep-timestamp", "--expected-version", version, "--dir", dir]);
+    const result = await runDoc(["update", "tasks/x", "--status", "todo", "--expected-version", version, "--dir", dir]);
     assert.equal(result.changed, false);
   } finally {
     await cleanup();
@@ -2235,13 +2200,13 @@ test("doc update --expected-version: a stale token on an otherwise-unchanged (no
     const { version: v1 } = await readDocVersioned({ root: dir }, "tasks/x");
     // Bump the version out-of-band (a body change — an unconditional write of byte-identical content
     // is itself a no-op and would never bump the version, per the engine's idempotent-write rule).
-    // The PATCH below (status=todo, --keep-timestamp) does not touch the body, so it is still
+    // The PATCH below (status=todo) does not touch the body, so it is still
     // no-op-SHAPED relative to whichever doc it lands on — the point is that v1 no longer matches
     // the CURRENT version, so the CAS premise must reject it before idempotency is even considered.
     await writeDoc({ root: dir }, { id: "tasks/x", frontmatter: { type: "Task", title: "X", status: "todo", timestamp: T }, body: "bumped" });
     await assert.rejects(
       () =>
-        doc(["update", "tasks/x", "--status", "todo", "--keep-timestamp", "--expected-version", v1, "--dir", dir, "--json"], {
+        doc(["update", "tasks/x", "--status", "todo", "--expected-version", v1, "--dir", dir, "--json"], {
           readStdin: async () => undefined,
         }),
       (err: unknown) => {
@@ -2775,10 +2740,9 @@ test("doc update: REFUSES the doc read preview as a full body (the original trun
         assert.equal(err.code, "USAGE");
         assert.equal(err.exitCode, 2);
         assert.match(err.message, /preview/i);
-        // The refusal must name the recovery AND the override, not just say no.
+        // The refusal must name the recovery, not just say no.
         assert.match(err.message, /--body-out/);
         assert.match(err.message, /--expected-version/);
-        assert.match(err.message, /--accept-truncated-body/);
         assert.equal(err.help, `${cliInvocation()} doc read docs/page --body-out <path-outside-bundle>`);
         assert.equal(err.details?.reason, "preview_marker");
         return true;
@@ -2819,7 +2783,6 @@ test("doc update: refuses a preview arriving on the STDIN body path, and refuses
         assert.equal(err.details?.reason, "stored_body_preview");
         assert.equal(err.details?.stored_body_chars, stored.length);
         assert.equal(err.details?.preview_limit, preview.indexOf(BODY_PREVIEW_TRUNCATION_MARKER) - 2);
-        assert.match(err.message, /--accept-truncated-body/);
         return true;
       },
     );
@@ -2830,16 +2793,13 @@ test("doc update: refuses a preview arriving on the STDIN body path, and refuses
   }
 });
 
-test("doc update --accept-truncated-body: the explicit override writes the preview deliberately", async () => {
+test("doc update: a doc whose stored body carries the preview marker stays patchable field by field", async () => {
   const { dir, cleanup } = await makeBundle();
   try {
     const { preview } = await seedLongDoc(dir);
+    await writeDoc({ root: dir }, { id: "docs/page", frontmatter: { type: "Note", title: "Guardrails", timestamp: T }, body: preview });
 
-    const receipt = await runDoc(["update", "docs/page", "--body", preview, "--accept-truncated-body", "--dir", dir]);
-    assert.equal(receipt.changed, true);
-    assert.equal(await storedBody(dir, "docs/page"), `${preview}\n`);
-
-    // A doc whose stored body now legitimately contains the marker must stay patchable: a field-only
+    // A doc whose stored body legitimately contains the marker must stay patchable: a field-only
     // patch never touches the body, so the guard cannot lock the document out of later updates.
     const patched = await runDoc(["update", "docs/page", "--title", "Guardrails v2", "--dir", dir]);
     assert.equal(patched.changed, true);
@@ -2848,7 +2808,7 @@ test("doc update --accept-truncated-body: the explicit override writes the previ
   }
 });
 
-test("doc write: refuses the preview as a full-body overwrite, and --accept-truncated-body overrides", async () => {
+test("doc write: refuses the preview as a full-body overwrite", async () => {
   const { dir, cleanup } = await makeBundle();
   try {
     const { preview, stored } = await seedLongDoc(dir);
@@ -2864,10 +2824,6 @@ test("doc write: refuses the preview as a full-body overwrite, and --accept-trun
       },
     );
     assert.equal(await storedBody(dir, "docs/page"), stored);
-
-    const receipt = await runDoc(["write", "docs/page", "--type", "Note", "--title", "Guardrails", "--body", preview, "--accept-truncated-body", "--dir", dir]);
-    assert.equal(receipt.changed, true);
-    assert.equal(await storedBody(dir, "docs/page"), `${preview}\n`);
   } finally {
     await cleanup();
   }
@@ -3011,7 +2967,7 @@ test("truncated-preview guard: does NOT fire on legitimate edits — a short rew
 
     // Re-supplying the doc's own full body changes nothing and must stay an ordinary no-op.
     await writeDoc({ root: dir }, { id: "docs/page3", frontmatter: { type: "Note", title: "P3", timestamp: T }, body: LONG_PAGE_BODY });
-    const same = await runDoc(["update", "docs/page3", "--body", stored, "--keep-timestamp", "--dir", dir]);
+    const same = await runDoc(["update", "docs/page3", "--body", stored, "--dir", dir]);
     assert.equal(same.changed, false);
   } finally {
     await cleanup();
@@ -3106,7 +3062,7 @@ test("truncated-preview guard: resubmitting a BODY_PREVIEW_LIMIT-character body 
     assert.equal(await storedBody(dir, "docs/exact"), `${exact}\n`);
 
     // Supplying the stored body WITHOUT its storage newline converges instead of being refused.
-    const resubmitted = await runDoc(["update", "docs/exact", "--body", exact, "--keep-timestamp", "--dir", dir]);
+    const resubmitted = await runDoc(["update", "docs/exact", "--body", exact, "--dir", dir]);
     assert.equal(resubmitted.changed, false, "the two bodies serialize to the same document");
     assert.equal(await storedBody(dir, "docs/exact"), `${exact}\n`, "the stored body is untouched");
 
@@ -3125,7 +3081,7 @@ test("truncated-preview guard: resubmitting a BODY_PREVIEW_LIMIT-character body 
     // Nor is the link-drop guard: differing only by the storage newline is still not a replace,
     // while a real replace that would drop a link is still refused.
     await writeDoc({ root: dir }, { id: "docs/links", frontmatter: { type: "Note", title: "Links", timestamp: T }, body: "Intro.\n\n[x](x.md)" });
-    const unchanged = await runDoc(["update", "docs/links", "--body", "Intro.\n\n[x](x.md)", "--keep-timestamp", "--dir", dir]);
+    const unchanged = await runDoc(["update", "docs/links", "--body", "Intro.\n\n[x](x.md)", "--dir", dir]);
     assert.equal(unchanged.changed, false, "differing only by the storage newline is not a body replace");
     await assert.rejects(
       () => runDoc(["update", "docs/links", "--body", "No links here.", "--dir", dir]),
@@ -3144,7 +3100,7 @@ test("truncated-preview guard: a document written deliberately with a preview st
   const { dir, cleanup } = await makeBundle();
   try {
     const { preview } = await seedLongDoc(dir);
-    await runDoc(["update", "docs/page", "--body", preview, "--accept-truncated-body", "--dir", dir]);
+    await writeDoc({ root: dir }, { id: "docs/page", frontmatter: { type: "Note", title: "Guardrails", timestamp: T }, body: preview });
     const deliberate = await storedBody(dir, "docs/page");
     assert.ok(BODY_PREVIEW_TRUNCATION_SIGNATURE.test(deliberate), "fixture: the stored body carries the notice");
 
@@ -3190,9 +3146,9 @@ test("truncated-preview guard: a stored notice excuses NOTHING but an append —
     const noticeB = BODY_PREVIEW_TRUNCATION_SIGNATURE.exec(previewB)![0];
 
     // docs/a is a long record whose prose QUOTES that exact sentence (a pasted transcript), written
-    // once through the sanctioned override.
+    // straight to the folder.
     const prose = `${"IRREPLACEABLE PROSE. ".repeat(200)}\n\nEvidence transcript:\n${noticeB}\n\n${"MORE PROSE. ".repeat(50)}`;
-    await runDoc(["write", "docs/a", "--type", "Note", "--title", "A", "--body", prose, "--accept-truncated-body", "--dir", dir]);
+    await writeDoc({ root: dir }, { id: "docs/a", frontmatter: { type: "Note", title: "A", timestamp: T }, body: prose });
     const stored = await storedBody(dir, "docs/a");
     assert.ok(stored.includes(noticeB));
 
@@ -4158,7 +4114,7 @@ test("each doc verb's --help is focused on THAT verb, not the whole family manua
   assert.match(writeHelp, /doc write —/);
   assert.match(writeHelp, /superbee new "<Kind>" <id>/, "write help routes governed creation through new");
   assert.match(writeHelp, /strict and create-only/, "write help explains why governed creation uses new");
-  assert.match(writeHelp, /--blank-body/, "write help keeps its own flags");
+  assert.match(writeHelp, /--create-only/, "write help keeps its own flags");
   assert.match(writeHelp, /--replace-links/, "write help documents the link-drop guard's opt-in");
   assert.doesNotMatch(writeHelp, /doc history —|doc delete —/, "write help does not carry other verbs' manuals");
 
@@ -4166,17 +4122,17 @@ test("each doc verb's --help is focused on THAT verb, not the whole family manua
   assert.match(readHelp, /doc read —/);
   assert.match(readHelp, /--body-out/);
   assert.match(readHelp, /--body-file <path-outside-bundle> \\\n\s+--expected-version <version>/, "read help teaches the body-only CAS edit cycle");
-  assert.doesNotMatch(readHelp, /--blank-body/, "read help does not leak write-only flags");
+  assert.doesNotMatch(readHelp, /--replace-links/, "read help does not leak write-only flags");
   assert.doesNotMatch(readHelp, /doc delete —/);
 
   const openHelp = await capture(["open", "--help"]);
   assert.match(openHelp, /doc open —/);
   assert.match(openHelp, /existing local web UI/);
-  assert.doesNotMatch(openHelp, /--body-out|--blank-body/, "open help carries no editing or byte-channel flags");
+  assert.doesNotMatch(openHelp, /--body-out|--replace-links/, "open help carries no editing or byte-channel flags");
 
   const deleteHelp = await capture(["delete", "--help"]);
   assert.match(deleteHelp, /doc delete —/);
-  assert.doesNotMatch(deleteHelp, /--blank-body|--title/, "delete help stays minimal");
+  assert.doesNotMatch(deleteHelp, /--replace-links|--title/, "delete help stays minimal");
 
   const historyHelp = await capture(["history", "--help"]);
   assert.match(historyHelp, /resolved advisory actor label from --actor or SUPERBEE_ACTOR/);

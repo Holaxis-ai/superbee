@@ -90,18 +90,17 @@ test("a replace saves the whole authored document, keeps the managed fields, and
   assert.equal(answerSchema(documentsReplace).safeParse(answer).success, true);
 });
 
-test("a replace never creates and never changes type", async () => {
+test("a replace never creates", async () => {
   const { store, version } = await bundle();
   assert.deepEqual(await run(store, replace(version, { documentId: "notes/none" })), refused("document_not_found"));
-  assert.deepEqual(await run(store, replace(version, { frontmatter: { type: "Task", title: "x" } })), refused("invalid_input"));
   assert.deepEqual(await store.list("notes/"), ["notes/one"]);
   assert.equal((await store.read("notes/one")).version, version);
 });
 
-test("where the door allows it, a replace changes the type", async () => {
+test("a replace changes the type", async () => {
   const { store, version } = await bundle();
   const retype = replace(version, { frontmatter: { type: "Task", title: "x" } });
-  assert.equal((await runOperation(documentsReplace, retype, { store, allowTypeChange: true }, context())).ok, true);
+  assert.equal((await run(store, retype)).ok, true);
   assert.equal((await store.read("notes/one")).doc.frontmatter.type, "Task");
 });
 
@@ -129,7 +128,6 @@ test("link removal is the door's to allow; a truncated preview is always refused
     },
   });
   assert.deepEqual(await run(store, replace(version, { body: "More.\n" })), linkRemoval);
-  assert.deepEqual(await run(store, replace(version, { body: "More.\n" }), { links: "keep" }), linkRemoval);
   const preview = `${BODY}\n[superbee:body-preview-truncated] 40 more characters are NOT shown\n`;
   const previewAnswer = await run(store, replace(version, { body: preview }), { links: "replace" });
   assert.equal((previewAnswer as { error: { diagnostics: { items: { code: string }[] } } }).error.diagnostics.items[0]!.code, "BODY_PREVIEW_TRUNCATED");
@@ -239,12 +237,15 @@ test("the contract and advertised input match the whole-document write a door se
   });
 });
 
-test("the local ports run the replace, and allow it to remove links", async () => {
+test("the local ports run the replace, and refuse one that drops a link", async () => {
   const { store, version } = await bundle();
   const local = localOperations.find(({ contract }) => contract.id === "documents.replace.v1")!;
-  const answer = await local.answer(replace(version, { body: "No links now.\n" }), localPorts(store), context());
+  const dropped = await local.answer(replace(version, { body: "No links now.\n" }), localPorts(store), context());
+  assert.equal((dropped as { error?: { code: string } }).error?.code, "validation_failed");
+  assert.equal((await store.read("notes/one")).version, version);
+  const answer = await local.answer(replace(version, { frontmatter: { type: "Note", title: "Renamed" } }), localPorts(store), context());
   assert.equal(answer.ok, true);
-  assert.equal((await store.read("notes/one")).doc.body, "No links now.\n");
+  assert.equal((await store.read("notes/one")).doc.frontmatter.title, "Renamed");
 });
 
 test("on an OKF 0.3 bundle, a replace drops a link only where the door allows it, with the 0.3 wording otherwise", async () => {

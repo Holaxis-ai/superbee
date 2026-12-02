@@ -118,7 +118,7 @@ test("built CLI: a `doc update --strict` kind refusal's help is a literal comple
     // patching an unrelated standard field so the refusal fires against the doc's FULL resulting
     // frontmatter (still missing 'status'), not just the touched field.
     const refusal = run(
-      ["doc", "update", "tasks/x", "--description", "d", "--strict", "--json"],
+      ["doc", "update", "tasks/x", "--description", "d", "--json"],
       { cwd: dir, env },
     );
     assert.equal(refusal.status, 2, `expected USAGE exit 2, got ${refusal.status}: ${refusal.stdout}${refusal.stderr}`);
@@ -145,7 +145,7 @@ test("built CLI: a `doc update --strict` kind refusal's help is a literal comple
     // Convergence proof: re-running the EXACT command that originally refused now succeeds — the
     // doc has converged to conformance.
     const reconfirm = run(
-      ["doc", "update", "tasks/x", "--description", "d2", "--strict", "--json"],
+      ["doc", "update", "tasks/x", "--description", "d2", "--json"],
       { cwd: dir, env },
     );
     assert.equal(
@@ -172,7 +172,7 @@ test("built CLI: a `doc write` kind refusal OVERWRITING an EXISTING doc points t
     const stored = await readFile(path.join(dir, "tasks/z.md"), "utf8");
 
     // `doc write` has no flag for `status`: `doc update` sets it and keeps the rest.
-    const refusal = run(["doc", "write", "tasks/z", "--type", "Task", "--title", "Zed2", "--json"], { cwd: dir, env });
+    const refusal = run(["doc", "write", "tasks/z", "--type", "Task", "--title", "Zed2", "--body", "", "--json"], { cwd: dir, env });
     assert.equal(refusal.status, 2, `expected USAGE exit 2, got ${refusal.status}: ${refusal.stdout}${refusal.stderr}`);
     const help = extractHelpLine(refusal.stdout);
     assert.equal(help, `superbee doc update tasks/z --progress_status ${rendered("<todo|in_progress|blocked|done|canceled>")}`);
@@ -197,7 +197,7 @@ test("built CLI: a `doc write --strict` kind refusal on a BRAND-NEW doc (nothing
     const recipeResult = run(["recipe", "add", "work-tracking", "--json"], { cwd: dir, env });
     assert.equal(recipeResult.status, 0, `recipe add failed: ${recipeResult.stdout}${recipeResult.stderr}`);
 
-    const refusal = run(["doc", "write", "tasks/y", "--type", "Task", "--strict", "--json"], { cwd: dir, env });
+    const refusal = run(["doc", "write", "tasks/y", "--type", "Task", "--json"], { cwd: dir, env });
     assert.equal(refusal.status, 2, `expected USAGE exit 2, got ${refusal.status}: ${refusal.stdout}${refusal.stderr}`);
     const help = extractHelpLine(refusal.stdout);
     assert.equal(help, `superbee new Task tasks/y --title <value> --progress_status ${rendered("<todo|in_progress|blocked|done|canceled>")}`);
