@@ -78,6 +78,7 @@ import { LocalSearch, type LocalSearchDeps } from "../local-search.js";
 import { linksAdd, runParsed, type LinkAddPorts, type SavedWrite } from "@superbee/operations";
 import { cliOperationContext, guardedForWrites, operationFailure } from "../local-operations.js";
 import { commandQuoted, commandToken } from "../command-text.js";
+import { linkConnected } from "./link-connected.js";
 
 /** The common flags every `link` subcommand accepts — appended to each verb's focused help. */
 const LINK_COMMON_OPTIONS = `Common options:
@@ -92,6 +93,7 @@ Usage:
   superbee link add  <from> <to> [options]   Add a cross-link (idempotent); --bundle <alias> links into another bundle
   superbee link show <id> [options]          Show a concept's outbound links + derived backlinks
   superbee link list [options]               Query the whole bundle's derived edge list, filtered
+  superbee link connected <query> [options]  Search, then follow links up to 3 hops from the matches
 
 Run 'superbee link <verb> --help' for a verb's full options.
 
@@ -309,11 +311,12 @@ export async function link(argv: string[], deps: Partial<LinkCliDeps> = {}): Pro
   const local = deps.local ?? (deps.home === undefined ? {} : { home: deps.home });
   if (sub === "show") return linkShow(rest, stdout, deps.autoPull, deps.home, local);
   if (sub === "list") return linkList(rest, stdout, local);
+  if (sub === "connected") return linkConnected(rest, stdout, local);
   if (sub === "-h" || sub === "--help" || sub === undefined) {
     stdout(renderUsage(LINK_USAGE));
     return;
   }
-  throw new CliError("USAGE", `unknown link subcommand: ${sub} (expected add|show|list)`, {
+  throw new CliError("USAGE", `unknown link subcommand: ${sub} (expected add|show|list|connected)`, {
     help: `${cliInvocation()} link --help`,
   });
 }

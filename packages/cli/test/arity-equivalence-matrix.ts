@@ -112,6 +112,7 @@ export const BEHAVIOR_ASSIGNMENTS = [
   ordinary("linkAdd", 2),
   ordinary("linkShow", 1),
   ordinary("linkList", 0),
+  ordinary("linkConnected", 0, { arityKind: "bounded" }),
   ordinary("artifactCreate", 1),
   ordinary("promote", 1),
   ordinary("pull", 0),

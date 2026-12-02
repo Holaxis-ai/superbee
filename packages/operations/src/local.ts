@@ -24,6 +24,7 @@ import { bundlesGraph, type GraphPorts } from "./bundles-graph.js";
 import type { BundleCapabilities, PublicBundle } from "./bundles-inspect-contract.js";
 import { bundlesInspect, type InspectPorts } from "./bundles-inspect.js";
 import { bundlesModel } from "./bundles-model.js";
+import { documentsConnected } from "./documents-connected.js";
 import { documentsCreate } from "./documents-create.js";
 import type { WriteRule } from "./write-rules.js";
 import { documentsDelete, type DocumentDeleter } from "./documents-delete.js";
@@ -68,6 +69,7 @@ export function localEdgeSource(store: StorageBackend): EdgeSource {
   return {
     edges: async (selection, limit) => (await source()).edges(selection, limit),
     heads: async (ids) => (await source()).heads(ids),
+    walk: async (start, hops, limit) => (await source()).walk(start, hops, limit),
   };
 }
 
@@ -343,6 +345,7 @@ export const localOperations: readonly LocalOperation[] = Object.freeze([
   local(bundlesGraph, (all) => all),
   local(bundlesInspect, (all) => all),
   local(bundlesModel, (all) => all),
+  local(documentsConnected, (all) => all),
   local(documentsCreate, (all) => all),
   local(documentsDelete, (all) => all),
   local(documentsEdges, (all) => all),
