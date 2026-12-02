@@ -183,8 +183,7 @@ The reusable `@superbee/cli` uses `cli/v<version>` and `release-cli-library.yml`
 queue checks compare Core and Server with their tag on a CLI version bump, allowing a coordinated
 runtime version bump before tagging. CLI library publication requires the immutable tag and
 exempts only the libraries' top-level `test/*.test.ts` files. Operations uses `operations/v<version>`
-and `release-operations.yml`; the View host uses `view-host/v<version>` and `release-view-host.yml`.
-[CONTRIBUTING.md](CONTRIBUTING.md) covers package-specific finalizers,
+and `release-operations.yml`. [CONTRIBUTING.md](CONTRIBUTING.md) covers package-specific finalizers,
 publisher setup, bootstrap history, and the CLI workflows' staging fallback. npm's require-2FA
 and disallow-tokens settings enforce the publication boundary.
 

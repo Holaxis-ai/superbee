@@ -472,7 +472,8 @@ Prereleases publish directly on `next`; stable versions stage on `latest` for hu
 approval, as Core and Server do. Before the first tag a maintainer adds `refs/tags/view-host/v*`
 to both tag rulesets, allows tag `view-host/v*` in the `release` environment, and adds the
 package's trusted publisher (`Holaxis-ai/superbee`, `release-view-host.yml`, environment
-`release`, `npm publish` allowed).
+`release`, `npm publish` allowed). The package was first published by hand, so the maintainer also checks
+that its publishing access requires 2FA and disallows tokens, and sets it if not.
 
 The three release workflows (`release.yml`, `release-cli-library.yml`, `release-libraries.yml`)
 use npm trusted publishing. The gate is the reviewed merge to `main`, two separate tag
