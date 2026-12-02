@@ -1,15 +1,13 @@
-/** `documents.edges.v1`: link facts matching selectors, from the door's link index. */
+/** `documents.edges.v1`: link facts matching selectors, read through Core's edge interface. */
+import { edgeSelection, findEdges, type EdgeSelectionV1, type EdgeSource } from "@superbee/core/edges";
+import type { Link } from "@superbee/core/engine";
 import { EDGES_MAX_ROWS, documentsEdgesContract } from "./documents-edges-contract.js";
 import { OperationRefusal, defineOperation } from "./operation.js";
 import { checkActive } from "./run.js";
 
 /** The selectors as an index matches them: every facet a list, ids and prefixes apart. A row
  * matches when it matches every facet given, and a facet when it matches any of its values. */
-export interface EdgeSelection {
-  readonly from?: { readonly ids: readonly string[]; readonly prefixes: readonly string[] };
-  readonly to?: { readonly ids: readonly string[]; readonly prefixes: readonly string[] };
-  readonly text?: string;
-}
+export type EdgeSelection = EdgeSelectionV1;
 /** An index's answer: the rows, or why it has none. `pending`: the index does not yet cover the
  * bundle; `uninstalled`: the bundle has no link index; `too_large`: more than `limit` rows, or
  * their text is too large. */
@@ -17,39 +15,48 @@ export type EdgeRead =
   | { readonly status: "ready"; readonly edges: readonly { from: string; to: string; text: string }[] }
   | { readonly status: "pending" | "uninstalled" | "too_large" };
 /** Reads the rows matching `selection` from a link index, ordered by `from`, `to`, `text` in code
- * points: at most `limit` rows, or `too_large`. Core's `StorageBackend` keeps no link index, so a
- * door that keeps one provides this. */
+ * points: at most `limit` rows, or `too_large`. A door with its own index may give this in place
+ * of an {@link EdgeSource}. */
 export type EdgeReader = (selection: EdgeSelection, limit: number) => Promise<EdgeRead>;
 
-export interface EdgesPorts {
-  readonly readEdges: EdgeReader;
+/** `edges`: Core's edge source for the bundle. A door with its own link index may give `readEdges`
+ * instead, read as a source whose rows are already in order. */
+export type EdgesPorts = { readonly edges: EdgeSource } | { readonly readEdges: EdgeReader };
+
+/** A door's index as an edge source: its rows as they are, `too_large` as more. It names no nodes. */
+function readerSource(read: EdgeReader): EdgeSource {
+  return {
+    async edges(selection, limit = Infinity) {
+      const result = await read(selection, limit);
+      if (result.status !== "ready")
+        return result.status === "too_large" ? { status: "ready", edges: [], more: true } : { status: result.status };
+      // An index row is answered as it is, href or not: a row the schema does not admit fails the seal.
+      return { status: "ready", edges: result.edges as readonly Link[], more: false };
+    },
+    async heads() {
+      return { status: "uninstalled" };
+    },
+  };
 }
 
-function facet(value: string | string[] | undefined) {
-  if (value === undefined) return undefined;
-  const list = [...new Set(Array.isArray(value) ? value : [value])];
-  return { ids: list.filter((entry) => !entry.endsWith("/")), prefixes: list.filter((entry) => entry.endsWith("/")) };
-}
-
-// The index answers; a coverage gap or an unindexed bundle refuses, never a partial answer.
-export const documentsEdges = defineOperation(
-  documentsEdgesContract,
-  async ({ readEdges }: EdgesPorts, input, context) => {
-    const from = facet(input.from);
-    const to = facet(input.to);
-    const result = await readEdges(
-      { ...(from ? { from } : {}), ...(to ? { to } : {}), ...(input.text !== undefined ? { text: input.text } : {}) },
-      EDGES_MAX_ROWS,
+// The source answers; a coverage gap or an unindexed bundle refuses, never a partial answer.
+export const documentsEdges = defineOperation(documentsEdgesContract, async (ports: EdgesPorts, input, context) => {
+  const source = "edges" in ports ? ports.edges : readerSource(ports.readEdges);
+  const result = await findEdges(source, edgeSelection(input), EDGES_MAX_ROWS);
+  checkActive(context);
+  if (result.status !== "ready")
+    throw new OperationRefusal(result.status === "uninstalled" ? "links_unavailable" : "backend_unavailable");
+  if (result.more)
+    throw new OperationRefusal(
+      "result_too_large",
+      `More than ${EDGES_MAX_ROWS} links match, or their text is too large. Narrow the selectors.`,
     );
-    checkActive(context);
-    if (result.status === "uninstalled") throw new OperationRefusal("links_unavailable");
-    if (result.status === "pending") throw new OperationRefusal("backend_unavailable");
-    if (result.status !== "ready")
-      throw new OperationRefusal(
-        "result_too_large",
-        `More than ${EDGES_MAX_ROWS} links match, or their text is too large. Narrow the selectors.`,
-      );
-    // The index's rows as they are: a row the schema does not admit fails the seal.
-    return { edges: result.edges as Array<{ from: string; to: string; text: string }> };
-  },
-);
+  // Core's rows carry the written href, which this answer leaves out.
+  return {
+    edges: result.edges.map((edge) => ("href" in edge ? { from: edge.from, to: edge.to, text: edge.text } : edge)) as Array<{
+      from: string;
+      to: string;
+      text: string;
+    }>,
+  };
+});

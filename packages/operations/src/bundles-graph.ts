@@ -1,6 +1,8 @@
 /** `bundles.graph.v1`: the whole bundle in one bounded read, from a document list or a door's index. */
 import type { z } from "zod";
+import { memoryEdgeSource, type EdgeSource } from "@superbee/core/edges";
 import { relationshipSource } from "@superbee/core/engine";
+import { resolveRelationshipSources } from "@superbee/core/relationships";
 import { InvalidInputError, type HeadResult, type OkfDocument, type ReadResult } from "@superbee/core/storage";
 import { versionOfBytes } from "@superbee/core/versioning";
 import {
@@ -169,31 +171,27 @@ async function readBodies(
       sources.push(read.doc);
     }
   }
-  // In OKF 0.3 a link counts only between concepts: classify every endpoint first, from the type
-  // alone, so Core parses no body twice.
-  const endpoints =
-    edition === "0.3"
-      ? new Set(
-          sources.flatMap(({ id, frontmatter: { type } }) =>
-            relationshipSource({ id, frontmatter: { type }, body: "" }, edition).concept ? [id] : [],
-          ),
-        )
-      : undefined;
-  for (const doc of sources) {
-    active();
-    let links: ReturnType<typeof relationshipSource>["links"];
-    try {
-      links = relationshipSource(doc, edition).links;
-    } catch (error) {
-      if (error instanceof InvalidInputError) throw refuse("result_too_large");
-      throw error;
-    }
-    for (const link of links) {
-      if (endpoints && !endpoints.has(link.to)) continue;
-      if (relationships.length >= GRAPH_MAX_RELATIONSHIPS) throw refuse("result_too_large");
-      relationships.push(link);
-    }
+  // Every link the edition counts, through Core's edge source over the documents just read, in the
+  // graph's order: documents by id in code units, each one's links as written.
+  let source: EdgeSource;
+  try {
+    source = memoryEdgeSource(
+      resolveRelationshipSources(
+        sources.map((doc) => {
+          active();
+          return relationshipSource(doc, edition);
+        }),
+        edition,
+      ),
+    );
+  } catch (error) {
+    if (error instanceof InvalidInputError) throw refuse("result_too_large");
+    throw error;
   }
+  const read = await source.edges({}, GRAPH_MAX_RELATIONSHIPS - relationships.length);
+  if (read.status !== "ready") throw unavailable();
+  if (read.more) throw refuse("result_too_large");
+  relationships.push(...[...read.edges].sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0)));
 }
 
 /** A stored graph, only when it names the bundle this read is for: the cache key and the stored

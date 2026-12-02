@@ -95,6 +95,8 @@ const BROWSER_SUBPATHS: Array<{ module: string; symbol: string }> = [
   { module: "bundle-health/index.js", symbol: "bundleHealth" },
   // The one search engine: the working copy's page tool and a site Worker run it in process.
   { module: "search/index.js", symbol: "searchDocuments" },
+  // The one edge interface: a Worker or a page reads links through it as the CLI does.
+  { module: "edges/index.js", symbol: "memoryEdgeSource" },
 ];
 
 for (const { module, symbol } of BROWSER_SUBPATHS) {

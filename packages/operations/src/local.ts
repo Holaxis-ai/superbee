@@ -7,7 +7,8 @@
  */
 import { builtinRecipeSource } from "@superbee/core/builtin-recipes";
 import { BUNDLE_NAME_DOC_ID, BUNDLE_NAME_DOC_TYPE, declaredBundleId } from "@superbee/core/dependencies";
-import { docVersions, queryEdges, queryHeads } from "@superbee/core/engine";
+import { edgeSelection, findEdges, type EdgeSource } from "@superbee/core/edges";
+import { docVersions, edgeSourceFromBackend, queryHeads } from "@superbee/core/engine";
 import { stringifyDoc, type Frontmatter } from "@superbee/core/document-codec";
 import { FilesystemBackend } from "@superbee/core/filesystem";
 import { readRawFilesystemDocument } from "@superbee/core/publication-filesystem";
@@ -26,7 +27,7 @@ import { bundlesModel } from "./bundles-model.js";
 import type { LinkChange } from "./document-writes.js";
 import { documentsCreate } from "./documents-create.js";
 import { documentsDelete, type DocumentDeleter } from "./documents-delete.js";
-import { documentsEdges, type EdgeReader } from "./documents-edges.js";
+import { documentsEdges, type EdgeReader, type EdgeSelection } from "./documents-edges.js";
 import { documentsHistory, type HistoryReader, type HistoryVersion } from "./documents-history.js";
 import { documentsQuery } from "./documents-query.js";
 import { documentsRead } from "./documents-read.js";
@@ -56,26 +57,29 @@ function compareCodePoints(a: string, b: string): number {
 }
 
 /**
- * `documents.edges.v1`'s link index, from Core's `queryEdges` over every document. A document
- * whose frontmatter does not parse has no links here, as it would have none in an index.
+ * The store's links as Core's edge source, derived when first asked and kept for the life of this
+ * source: one operation's reads see one set of facts. A document whose frontmatter does not parse
+ * has no links here, as it would have none in an index.
  */
+export function localEdgeSource(store: StorageBackend): EdgeSource {
+  let built: Promise<EdgeSource> | undefined;
+  const source = () => (built ??= edgeSourceFromBackend(store, { onSkip: () => {} }));
+  return {
+    edges: async (selection, limit) => (await source()).edges(selection, limit),
+    heads: async (ids) => (await source()).heads(ids),
+  };
+}
+
+/** `documents.edges.v1`'s older port over the same source: at most `limit` rows with only `from`,
+ * `to` and `text`, or `too_large`. */
 export function localEdgeReader(store: StorageBackend): EdgeReader {
-  const selectors = (facet: { readonly ids: readonly string[]; readonly prefixes: readonly string[] } | undefined) =>
-    facet === undefined ? undefined : [...facet.ids, ...facet.prefixes];
   return async (selection, limit) => {
-    const from = selectors(selection.from);
-    const to = selectors(selection.to);
-    const links = await queryEdges(
-      store,
-      {
-        ...(from === undefined ? {} : { from }),
-        ...(to === undefined ? {} : { to }),
-        ...(selection.text === undefined ? {} : { text: selection.text }),
-      },
-      { onSkip: () => {} },
-    );
-    if (links.length > limit) return { status: "too_large" };
-    return { status: "ready", edges: links.map(({ from, to, text }) => ({ from, to, text })) };
+    const list = (facet: EdgeSelection["from"]) => (facet === undefined ? undefined : [...facet.ids, ...facet.prefixes]);
+    const filter = { from: list(selection.from), to: list(selection.to), text: selection.text };
+    const read = await findEdges(localEdgeSource(store), edgeSelection(filter), limit);
+    if (read.status !== "ready") return read;
+    if (read.more) return { status: "too_large" };
+    return { status: "ready", edges: read.edges.map(({ from, to, text }) => ({ from, to, text })) };
   };
 }
 
@@ -296,7 +300,9 @@ export function localPorts(
     ...(options.actor === undefined ? {} : { actor: options.actor }),
     links: options.links ?? ("replace" as LinkChange),
     deleteDocument: localDocumentDeleter(store),
-    readEdges: localEdgeReader(store),
+    get edges(): EdgeSource {
+      return localEdgeSource(store);
+    },
     listFolder: localFolderLister(store),
     // Every id, whatever the maximum: the graph refuses a list longer than its own.
     listDocumentIds: () => store.list(),

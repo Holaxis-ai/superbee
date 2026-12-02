@@ -1,5 +1,6 @@
 import { compareCodePoints } from "./code-point-order.js";
 import { compareCodeUnits } from "./code-unit-order.js";
+import type { EdgeSource } from "./edges/source.js";
 import type { ConceptId, Link, Version } from "./types.js";
 import { versionOfBytes } from "./versioning.js";
 
@@ -96,34 +97,40 @@ export function resolveRelationshipSources(sources: RelationshipSource[], okfVer
   return concepts.map((source) => ({ ...source, links: source.links.filter(({ to }) => ids.has(to)) }));
 }
 
-/** Shape one current, bounded neighborhood from derived occurrences. */
-export function pageRelationshipSources(
-  sources: readonly RelationshipSource[],
+/**
+ * One page of a document's direct links over an edge source: one row per direction, neighbor and
+ * full label, ordered by compareRelationshipPositions, starting strictly after `after`. Self links
+ * and links to documents that are no nodes are left out; a document that is no node is `not_found`.
+ */
+export async function relationshipPage(
+  source: EdgeSource,
   documentId: ConceptId,
   limit: number,
   after?: RelationshipPosition,
-): IndexedRelationshipPage {
-  const titles = new Map(sources.map(({ id, title }) => [id, title]));
-  if (!titles.has(documentId)) return { status: "not_found" };
+): Promise<IndexedRelationshipPage> {
+  const self = await source.heads([documentId]);
+  if (self.status !== "ready") return { status: self.status };
+  if (!self.heads.has(documentId)) return { status: "not_found" };
+  const only = { ids: [documentId], prefixes: [] };
+  const [outgoing, incoming] = await Promise.all([source.edges({ from: only }), source.edges({ to: only })]);
+  if (outgoing.status !== "ready") return { status: outgoing.status };
+  if (incoming.status !== "ready") return { status: incoming.status };
+  const links = [
+    ...outgoing.edges.map((link) => ["outgoing", link.to, link.text] as const),
+    ...incoming.edges.map((link) => ["incoming", link.from, link.text] as const),
+  ].filter(([, neighbor]) => neighbor !== documentId);
+  const neighbors = await source.heads([...new Set(links.map(([, neighbor]) => neighbor))]);
+  if (neighbors.status !== "ready") return { status: neighbors.status };
   type Row = Extract<IndexedRelationshipPage, { status: "ready" }>["rows"][number];
-  const rows: Row[] = [];
-  const add = (direction: Row["direction"], neighbor: ConceptId, label: string, labelKey: Version) => {
-    if (neighbor === documentId || !titles.has(neighbor)) return;
-    rows.push({ direction, documentId: neighbor, label, labelKey, title: titles.get(neighbor)! });
-  };
-  for (const source of sources) {
-    if (source.id === documentId) {
-      for (const group of groupRelationshipOccurrences(source.links)) {
-        add("outgoing", group.target, group.label, group.labelKey);
-      }
-    } else {
-      for (const group of groupRelationshipOccurrences(source.links.filter(link => link.to === documentId))) {
-        add("incoming", source.id, group.label, group.labelKey);
-      }
-    }
+  const rows = new Map<string, Row>();
+  for (const [direction, neighbor, label] of links) {
+    const head = neighbors.heads.get(neighbor);
+    const key = JSON.stringify([direction, neighbor, label]);
+    if (head === undefined || rows.has(key)) continue;
+    rows.set(key, { direction, documentId: neighbor, label, labelKey: versionOfBytes(label), title: head.title });
   }
-  rows.sort(compareRelationshipPositions);
-  const start = after ? rows.findIndex(row => compareRelationshipPositions(row, after) > 0) : 0;
+  const sorted = [...rows.values()].sort(compareRelationshipPositions);
+  const start = after ? sorted.findIndex((row) => compareRelationshipPositions(row, after) > 0) : 0;
   if (start < 0) return { status: "ready", rows: [], more: false };
-  return { status: "ready", rows: rows.slice(start, start + limit), more: rows.length > start + limit };
+  return { status: "ready", rows: sorted.slice(start, start + limit), more: sorted.length > start + limit };
 }

@@ -1,4 +1,3 @@
-import { compareCodePoints } from "./code-point-order.js";
 import { compareCodeUnits } from "./code-unit-order.js";
 import { captureBodyReplacePosture, guardBodyReplace } from "./body-replace-guards.js";
 import { VersionConflict } from "./version-transport.js";
@@ -18,7 +17,8 @@ import { assertOkfMutationVersion } from "./okf-authoring.js";
 import { parseQualifiedLinks } from "./qualified-links.js";
 import { assertSafeConceptId, isReservedFile, pathFromConceptId } from "./paths.js";
 import { okfVersionOfRootIndex } from "./portable-frontmatter.js";
-import { MAX_RELATIONSHIP_PAGE_ROWS, pageRelationshipSources, relationshipProjectionForEdition, resolveRelationshipSources, type IndexedRelationshipPage, type RelationshipPosition, type RelationshipProjection, type RelationshipSource } from "./relationships.js";
+import { MAX_RELATIONSHIP_PAGE_ROWS, relationshipPage, relationshipProjectionForEdition, resolveRelationshipSources, type IndexedRelationshipPage, type RelationshipPosition, type RelationshipProjection, type RelationshipSource } from "./relationships.js";
+import { edgeSelection, findEdges, memoryEdgeSource, type EdgeSource } from "./edges/index.js";
 import { matchesFilter } from "./query-filter.js";
 import type {
   BlobKey,
@@ -223,26 +223,10 @@ function parseRelationshipBodyLinks(doc: OkfDocument, projection: RelationshipPr
   return resolveDocumentLinks(doc.id, bodyLinks, "0.3");
 }
 
-function normalizeEdgeSelector(raw: string): string {
-  if (raw.endsWith("/")) {
-    const stem = raw.slice(0, -1);
-    assertSafeConceptId(stem);
-    return `${stem}/`;
-  }
-  assertSafeConceptId(raw);
-  return raw;
-}
-
-function matchesEdgeSelector(value: ConceptId, selectors: string[] | undefined): boolean {
-  if (selectors === undefined) return true;
-  return selectors.some((selector) =>
-    selector.endsWith("/") ? value.startsWith(selector) : value === selector,
-  );
-}
-
-function toSelectorList(value: string | string[] | undefined): string[] | undefined {
-  if (value === undefined) return undefined;
-  return Array.isArray(value) ? value : [value];
+/** The bundle's derived link facts as an edge source, read now: a folder's cached facts, or every
+ * document parsed. Unreadable documents are left out and reported to `options.onSkip`. */
+export async function edgeSourceFromBackend(backend: StorageBackend, options: QueryOptions = {}): Promise<EdgeSource> {
+  return memoryEdgeSource(await readRelationshipSources(backend, options));
 }
 
 export async function queryEdges(
@@ -250,22 +234,9 @@ export async function queryEdges(
   filter: EdgeFilter = {},
   options: QueryOptions = {},
 ): Promise<Link[]> {
-  const fromSelectors = toSelectorList(filter.from)?.map(normalizeEdgeSelector);
-  const toSelectors = toSelectorList(filter.to)?.map(normalizeEdgeSelector);
-  const sources = await readRelationshipSources(backend, options);
-  const edges: Link[] = [];
-  for (const { links } of sources) {
-    for (const link of links) {
-      if (!matchesEdgeSelector(link.from, fromSelectors)) continue;
-      if (!matchesEdgeSelector(link.to, toSelectors)) continue;
-      if (filter.text !== undefined && link.text !== filter.text) continue;
-      edges.push(link);
-    }
-  }
-  // Code point order is UTF-8 byte order, the order an indexed store sorts and seeks in, and the
-  // order the relationship page uses. The sort is stable, so equal rows keep authored order.
-  edges.sort((a, b) => compareCodePoints(a.from, b.from) || compareCodePoints(a.to, b.to) || compareCodePoints(a.text, b.text));
-  return edges;
+  const selection = edgeSelection(filter);
+  const read = await findEdges(await edgeSourceFromBackend(backend, options), selection);
+  return read.status === "ready" ? [...read.edges] : [];
 }
 
 /** Read a bounded neighborhood from the same source as edge queries. */
@@ -280,8 +251,7 @@ export async function readRelationshipPage(
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_RELATIONSHIP_PAGE_ROWS) {
     throw new InvalidInputError(`Relationship page limit must be between 1 and ${MAX_RELATIONSHIP_PAGE_ROWS}.`);
   }
-  const sources = await readRelationshipSources(backend, options);
-  return pageRelationshipSources(sources, documentId, limit, after);
+  return relationshipPage(await edgeSourceFromBackend(backend, options), documentId, limit, after);
 }
 
 async function readRelationshipSources(backend: StorageBackend, options: QueryOptions): Promise<RelationshipSource[]> {
