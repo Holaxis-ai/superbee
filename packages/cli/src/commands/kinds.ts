@@ -7,22 +7,30 @@ import { renderUsage } from "../output.js";
 // one silently-wrong artifact); agents given a dedicated `kinds` verb scored 3/3, zero failures, 3
 // commands. This command IS that verb — the live-registry counterpart to `--help`/`home`'s static
 // pointer line (reference.ts kindsPointer()), which stays offline/no-I/O by AXI contract.
+//
+// The Kinds come from `bundles.model.v1`, the model every door reads; each row is the model's Kind
+// (camelCase, Core's shape) with the authoring vocabulary applied, mapped to the CLI's snake_case row
+// here at the edge. `--coverage` measures with Core over that model and the documents the
+// operations read: every head through `documents.query.v1`, each whole document through
+// `documents.read.v1`.
 import { parseArgs } from "node:util";
 import {
-  freshnessHorizonMs,
+  compareReadingOrder,
   KIND_FIELD_TYPES,
-  kindDeprecationProblems,
   kindCoverage,
-  query,
   parseTimestamp,
-  loadKinds,
   projectKindForAuthoring,
-  readBundleOkfVersion,
   type Bundle,
   type KindConvention,
+  type KindRegistry,
+  type OkfDocument,
   type ValidationWarning,
 } from "@superbee/core";
+import { backendFor } from "@superbee/core/bundle-ops";
+import { OperationRefusal, bundlesModel, documentsRead, runParsed } from "@superbee/operations";
 import { openBundle } from "../bundle.js";
+import { cliOperationContext, operationFailure } from "../local-operations.js";
+import { queryEveryHead } from "./list.js";
 import { parseLeafOrUsage } from "../args.js";
 import { CLI_LEAVES } from "../command-spec.js";
 import { render, resolveMode } from "../output.js";
@@ -141,9 +149,15 @@ export interface KindsCliDeps {
   stdout: (s: string) => void;
 }
 
-/** Project one KindConvention into the flat row shape `kinds` renders. */
-function toRow(kind: KindConvention, okfVersion: string | undefined): Record<string, unknown> {
-  kind = projectKindForAuthoring(okfVersion, kind);
+/** One Kind as `bundles.model.v1` answers it: Core's Kind shape, with Core's horizon parse and
+ * deprecation problems beside it. */
+type ModelKind = KindConvention & {
+  readonly freshnessHorizonMs?: number;
+};
+
+/** Map one model Kind to the flat snake_case row `kinds` renders, in the bundle's authoring vocabulary. */
+function toRow(model: ModelKind, okfVersion: string | undefined): Record<string, unknown> {
+  const kind = projectKindForAuthoring(okfVersion, model);
   const row: Record<string, unknown> = {
     governs: kind.governs,
     ...(kind.title !== kind.governs ? { title: kind.title } : {}),
@@ -154,8 +168,7 @@ function toRow(kind: KindConvention, okfVersion: string | undefined): Record<str
   if (kind.undeclaredFields !== undefined) row.undeclared_fields = kind.undeclaredFields;
   if (kind.deprecated) {
     row.deprecated = { fields: kind.deprecated.fields, values: kind.deprecated.values, links: kind.deprecated.links };
-    const problems = kindDeprecationProblems(kind);
-    if (problems.length) row.deprecation_problems = problems;
+    if (kind.deprecated.problems?.length) row.deprecation_problems = kind.deprecated.problems;
   }
   if (kind.description) row.description = kind.description;
   if (Object.keys(kind.fields.descriptions).length > 0) row.descriptions = kind.fields.descriptions;
@@ -180,8 +193,7 @@ function toRow(kind: KindConvention, okfVersion: string | undefined): Record<str
   }
   if (kind.freshnessHorizon) {
     row.horizon = kind.freshnessHorizon;
-    const ms = freshnessHorizonMs(kind);
-    if (ms !== undefined) row.horizon_ms = ms;
+    if (model.freshnessHorizonMs !== undefined) row.horizon_ms = model.freshnessHorizonMs;
   }
   return row;
 }
@@ -224,7 +236,7 @@ export async function kinds(argv: string[], deps: Partial<KindsCliDeps> = {}): P
     listed = await listKinds(bundle, values.coverage ? { coverage: { now: new Date(nowMs), kind: values.kind } } : {});
   } catch (error) {
     if (error instanceof KindsRefusedError) throw new CliError("USAGE", "--kind must name an exact declared Kind");
-    throw error;
+    throw await modelRefusal(bundle, error);
   }
 
   // Print.
@@ -245,10 +257,34 @@ export async function kinds(argv: string[], deps: Partial<KindsCliDeps> = {}): P
   stdout(render(out, resolveMode(values)));
 }
 
+/**
+ * What a refused model read means here: a folder with no root `index.md` is not a bundle the model
+ * reads (it names the bundle's edition); anything else is the operation's own refusal.
+ */
+async function modelRefusal(bundle: Bundle, error: unknown): Promise<unknown> {
+  if (!(error instanceof OperationRefusal) || error.code !== "validation_failed") return operationFailure(error);
+  const root = await backendFor(bundle).readReserved("", "index.md").catch(() => undefined);
+  if (root === null) {
+    return new CliError(
+      "NOT_FOUND",
+      `${bundle.root} has no index.md, so it is not a bundle root: a bundle's Kinds are read with its root index, which names its OKF edition. Nothing was read`,
+      { details: { reason: "NO_BUNDLE_ROOT" } },
+    );
+  }
+  return new CliError(
+    "RUNTIME",
+    "this bundle's Kinds could not be read as its model: its index.md names an OKF edition this version does not read, or its declarations do not fit the model. Nothing was read",
+    { details: { reason: "MODEL_UNREADABLE" } },
+  );
+}
+
+/** How many whole-document reads `--coverage` keeps in flight. */
+const COVERAGE_READS = 16;
+
 interface KindsListed {
   /** The declared Kinds in the bundle's reading order. */
-  kinds: KindConvention[];
-  okfVersion: string | undefined;
+  kinds: ModelKind[];
+  okfVersion: string;
   warnings: ValidationWarning[];
   coverage?: { measurements: ReturnType<typeof kindCoverage>; skipped: string[] };
 }
@@ -263,29 +299,49 @@ class KindsRefusedError extends Error {
 }
 
 /**
- * The Kinds this bundle declares and, when asked, their coverage over every document at `now`,
- * for one Kind or all. Words nothing: a `kind` the registry does not declare is a
- * KindsRefusedError, and Core's errors reach the caller as thrown.
+ * The Kinds this bundle declares (`bundles.model.v1`) and, when asked, their coverage over every
+ * document at `now`, for one Kind or all. Words nothing: a `kind` the model does not declare is a
+ * KindsRefusedError, and the operations' failures reach the caller as thrown.
  */
 async function listKinds(bundle: Bundle, input: { coverage?: { now: Date; kind?: string } }): Promise<KindsListed> {
-  const [registry, okfVersion] = await Promise.all([
-    loadKinds(bundle),
-    readBundleOkfVersion(bundle),
-  ]);
-  // Registry insertion order is the bundle's reading order once any convention declares `order`.
-  // With none declared the registry iterates by id, and this listing keeps its historical sort by
-  // `governs` so an order-free bundle renders exactly as before.
-  const declared = [...registry.kinds.values()];
+  const store = backendFor(bundle);
+  const { okfVersion, model } = await runParsed(bundlesModel, { store }, {}, cliOperationContext());
+  const declared = model.kinds as unknown as ModelKind[];
+  // With a declared `order` anywhere, the bundle's reading order (Core's); with none, this listing
+  // keeps its sort by `governs`.
   const kinds = declared.some((kind) => kind.order !== undefined)
-    ? declared
-    : declared.sort((a, b) => a.governs.localeCompare(b.governs));
-  const listed: KindsListed = { kinds, okfVersion, warnings: registry.warnings };
+    ? [...declared].sort(compareReadingOrder)
+    : [...declared].sort((a, b) => a.governs.localeCompare(b.governs));
+  const warnings = model.registryWarnings as ValidationWarning[];
+  const result: KindsListed = { kinds, okfVersion, warnings };
   if (input.coverage) {
     const { now, kind } = input.coverage;
+    const registry: KindRegistry = { kinds: new Map(kinds.map((k) => [k.governs, k])), warnings };
     if (kind !== undefined && !registry.kinds.has(kind)) throw new KindsRefusedError();
-    const skipped: string[] = [];
-    const documents = await query(bundle, {}, { onSkip: ({ id }) => skipped.push(id) });
-    listed.coverage = { measurements: kindCoverage(registry, documents, { now, okfVersion, kind }), skipped };
+    // Every document id: the heads the query answers, and the ones it leaves out, which a whole read
+    // may still answer (a head over the query's frontmatter bound); only an unreadable one is skipped.
+    const left: { id: string; reason: string }[] = [];
+    const walked = await queryEveryHead(bundle, {}, left);
+    const heads = [...walked.heads, ...left];
+    const skipped: { id: string }[] = [];
+    const documents: OkfDocument[] = [];
+    const context = cliOperationContext();
+    // A few reads at a time: each is its own operation run over the folder.
+    let next = 0;
+    const reader = async (): Promise<void> => {
+      for (let i = next++; i < heads.length; i = next++) {
+        const { id } = heads[i]!;
+        try {
+          const { document } = await runParsed(documentsRead, { store }, { documentId: id }, context);
+          documents.push(document as OkfDocument);
+        } catch {
+          // A document that does not read whole (its frontmatter does not parse) is skipped.
+          skipped.push({ id });
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: COVERAGE_READS }, reader));
+    result.coverage = { measurements: kindCoverage(registry, documents, { now, okfVersion, kind }), skipped: skipped.map(({ id }) => id) };
   }
-  return listed;
+  return result;
 }

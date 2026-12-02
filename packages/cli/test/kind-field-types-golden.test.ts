@@ -39,7 +39,8 @@ for (const [name, dir] of Object.entries(FIXTURES)) {
       golden: `${name}.status.${suffix}`,
       run: (stdout, home) => status(["--dir", dir, ...flags], { stdout, autoPull: noPull, home }),
     });
-    CASES.push({ golden: `${name}.kinds.${suffix}`, run: (stdout) => kinds(["--dir", dir, ...flags], { stdout }) });
+    // The review fixture is a recipe's folder, not a bundle: `kinds` reads a bundle's model.
+    if (name !== "review") CASES.push({ golden: `${name}.kinds.${suffix}`, run: (stdout) => kinds(["--dir", dir, ...flags], { stdout }) });
   }
 }
 CASES.push({

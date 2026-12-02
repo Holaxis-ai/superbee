@@ -92,6 +92,7 @@ export {
 } from "./documents-connected-contract.js";
 export {
   KIND_FIELD_TYPES,
+  KIND_UNDECLARED_FIELDS,
   MODEL_MAX_CANDIDATES,
   MODEL_MAX_REGISTRY_WARNINGS,
   MODEL_MAX_OUTPUT_BYTES,

@@ -514,7 +514,7 @@ interface QueriedHeads {
  * again in smaller pages; such a head alone on its page is then skipped and named, with which of
  * the two it is, instead of failing the listing.
  */
-async function queryEveryHead(
+export async function queryEveryHead(
   bundle: Bundle,
   filter: QueryFilter & { fieldsAnyOf?: Record<string, string[]>; open?: boolean },
   skipped: { id: string; reason: string }[],
