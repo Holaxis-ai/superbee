@@ -40,6 +40,26 @@ function run(home: string, args: string[]): Promise<ChildResult> {
   });
 }
 
+/**
+ * Each child takes two bounded locks before it changes anything: the private state root's
+ * initialization lock, then the catalog lock. When either wait runs out the child changes nothing
+ * and says to re-run (TRANSIENT "workspace catalog is busy" with `retryable: true`, or "timed out
+ * waiting for filesystem mutation lock ... retry the mutation"). A real caller re-runs on those
+ * answers, so the concurrency tests do too: what they prove is that every mutation lands exactly
+ * once, not that a slow shared runner lets each child through inside one lock wait.
+ */
+async function runUntilNotBusy(home: string, args: string[], attempts = 10): Promise<ChildResult> {
+  for (let attempt = 1; ; attempt += 1) {
+    const result = await run(home, args);
+    const catalogBusy = /^\s*code: TRANSIENT$/m.test(result.stdout) &&
+      /workspace catalog is busy/.test(result.stdout) &&
+      /^\s*retryable: true$/m.test(result.stdout);
+    const stateRootBusy = /timed out waiting for filesystem mutation lock .*retry the mutation/.test(result.stdout) &&
+      /The lock guards '[^']*\.superbee-state'/.test(result.stdout);
+    if (result.status !== 1 || !(catalogBusy || stateRootBusy) || attempt === attempts) return result;
+  }
+}
+
 function childDiagnostics(results: readonly ChildResult[]): string {
   return results
     .map((result, index) => [
@@ -63,7 +83,7 @@ test("built CLI: concurrent catalog writers preserve every distinct registration
       }),
     );
     const results = await Promise.all(
-      bundles.map((bundle, index) => run(home, ["catalog", "add", `workspace-${index}`, "--dir", bundle, "--json"])),
+      bundles.map((bundle, index) => runUntilNotBusy(home, ["catalog", "add", `workspace-${index}`, "--dir", bundle, "--json"])),
     );
     assert.deepEqual(
       results.map((result) => result.status),
@@ -94,8 +114,8 @@ test("built CLI: racing labels for one path produces one winner and one stable c
     const bundle = path.join(root, "bundle");
     await initBundle(bundle);
     const results = await Promise.all([
-      run(home, ["catalog", "add", "alpha", "--dir", bundle, "--json"]),
-      run(home, ["catalog", "add", "beta", "--dir", bundle, "--json"]),
+      runUntilNotBusy(home, ["catalog", "add", "alpha", "--dir", bundle, "--json"]),
+      runUntilNotBusy(home, ["catalog", "add", "beta", "--dir", bundle, "--json"]),
     ]);
     assert.deepEqual(
       results.map((result) => result.status).sort((a, b) => a - b),
@@ -129,9 +149,9 @@ test("built CLI: concurrent catalog removes and adds lose no update and remove e
       assert.equal(added.status, 0, childDiagnostics([added]));
     }
     const results = await Promise.all([
-      ...Array.from({ length: 4 }, (_, index) => run(home, ["catalog", "remove", `old-${index}`, "--json"])),
-      ...Array.from({ length: 4 }, (_, index) => run(home, ["catalog", "remove", `old-${index}`, "--json"])),
-      ...bundles.slice(4).map((bundle, index) => run(home, ["catalog", "add", `new-${index}`, "--dir", bundle, "--json"])),
+      ...Array.from({ length: 4 }, (_, index) => runUntilNotBusy(home, ["catalog", "remove", `old-${index}`, "--json"])),
+      ...Array.from({ length: 4 }, (_, index) => runUntilNotBusy(home, ["catalog", "remove", `old-${index}`, "--json"])),
+      ...bundles.slice(4).map((bundle, index) => runUntilNotBusy(home, ["catalog", "add", `new-${index}`, "--dir", bundle, "--json"])),
     ]);
     assert.deepEqual(results.map((result) => result.status), Array(12).fill(0), childDiagnostics(results));
     const removals = results.slice(0, 8).map((result) => JSON.parse(result.stdout) as { removed: boolean });
