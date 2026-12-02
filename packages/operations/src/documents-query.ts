@@ -1,6 +1,12 @@
-/** `documents.query.v1`: document heads matching exact filters, over the store. */
+/** `documents.query.v1`: document heads matching exact filters and Core's selection options, over
+ * the store. */
+import type { z } from "zod";
+import { readBundleOkfVersion } from "@superbee/core/bundle-ops";
 import { assertReadableConceptId } from "@superbee/core/engine";
-import type { StorageBackend } from "@superbee/core/storage";
+import { PROGRESS_STATUS_FIELD, type KindConvention } from "@superbee/core/kinds";
+import { loadKinds } from "@superbee/core/kinds-load";
+import { applyQuerySelectionFilters, type QuerySelectionParams } from "@superbee/core/query-selection";
+import type { HeadResult, StorageBackend } from "@superbee/core/storage";
 import { ResultTooLargeError, canonicalJsonByteLength } from "./canonical-json.js";
 import {
   QUERY_MAX_SKIPPED,
@@ -46,12 +52,51 @@ function filterOf(input: Readonly<Record<string, unknown>>): DocumentQueryFilter
   ) as DocumentQueryFilter;
 }
 
+type Selection = Pick<z.output<typeof documentsQueryContract.input>, "fieldsAnyOf" | "open">;
+
+/**
+ * The input's selection options as one step over a batch of heads, or undefined when it names
+ * none. Core's `applyQuerySelectionFilters` decides every match; the Kinds, and the edition when
+ * `progress_status` is named, are read through the store only when an option needs them.
+ */
+async function selectionOf(
+  store: StorageBackend,
+  okfVersion: string | null | undefined,
+  { fieldsAnyOf = {}, open }: Selection,
+): Promise<((heads: HeadResult[]) => HeadResult[]) | undefined> {
+  // One Core call per field, in Core's grammar (`key=a,b`); the contract keeps commas out of the
+  // values and `=` out of the names, so each reaches Core as given.
+  const steps: QuerySelectionParams[] = Object.entries(fieldsAnyOf).map(([field, values]) => ({
+    field: `${field}=${values.join(",")}`,
+  }));
+  if (open === true) steps.push({ open: true });
+  if (steps.length === 0) return undefined;
+  const logical = Object.hasOwn(fieldsAnyOf, PROGRESS_STATUS_FIELD);
+  let kinds: KindConvention[] = [];
+  let edition: string | undefined;
+  if (open === true || logical) {
+    const bundle = { root: "/bound-bundle", backend: store };
+    kinds = [...(await loadKinds(bundle)).kinds.values()];
+    // The logical field's storage name depends on the edition, so an unreadable root fails the
+    // query rather than matching under a guessed one.
+    if (logical) edition = okfVersion === undefined ? await readBundleOkfVersion(bundle) : (okfVersion ?? undefined);
+  }
+  return (heads) =>
+    steps.reduce(
+      (rows, step) => applyQuerySelectionFilters(rows, { ...step, ...(edition === undefined ? {} : { okfVersion: edition }) }, kinds).rows,
+      heads,
+    );
+}
+
 export const documentsQuery = defineOperation(
   documentsQueryContract,
   async ({ store, okfVersion }: QueryPorts, input, context) => {
     // Keyset paging is defined in id order only.
     if (input.after !== undefined && input.order === "newest") throw new OperationRefusal("invalid_input");
     const skipped = new Map<string, string>();
+    const select = await selectionOf(store, okfVersion, input);
+    checkActive(context);
+    const counting = input.count === true;
     const selected = await queryLimitedHeads(
       store,
       filterOf(input),
@@ -64,6 +109,8 @@ export const documentsQuery = defineOperation(
       {
         ...(input.after === undefined ? {} : { after: input.after }),
         ...(okfVersion === undefined ? {} : { okfVersion }),
+        ...(select === undefined ? {} : { select }),
+        ...(counting ? { every: true } : {}),
       },
     );
     checkActive(context);
@@ -72,6 +119,8 @@ export const documentsQuery = defineOperation(
       .sort(([a], [b]) => a.localeCompare(b))
       .slice(0, QUERY_MAX_SKIPPED)
       .map(([id, reason]) => ({ id, reason }));
+    if (counting)
+      return { documents: [], count: selected.length, ...(named.length > 0 ? { skipped: named } : {}) };
     for (const head of selected) {
       try {
         assertReadableConceptId(head.id);

@@ -15,7 +15,7 @@ View bridge, a hosted service) calls the same code, so callers get the same answ
 | Operation | Answers | Ports |
 |---|---|---|
 | `documents.read.v1` (`documentsRead`) | One whole document and its version | `store` |
-| `documents.query.v1` (`documentsQuery`) | Document heads matching exact filters, at most 100 | `store`, optional `okfVersion` |
+| `documents.query.v1` (`documentsQuery`) | Document heads matching exact filters and Core's selection options (`fieldsAnyOf`, `open`), at most 100, or only their `count` | `store`, optional `okfVersion` |
 | `bundles.model.v1` (`bundlesModel`) | The bundle's declared Kinds and relationships | `store` |
 | `documents.search.v1` (`documentsSearch`) | Ranked hits with excerpts | `search` (Core's `SearchSource`), optional `searchScope` |
 | `documents.edges.v1` (`documentsEdges`) | Link rows matching selectors | `readEdges`, a link index |

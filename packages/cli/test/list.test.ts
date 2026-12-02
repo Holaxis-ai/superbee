@@ -598,6 +598,49 @@ test("list --open: excludes terminal Task instances (done/canceled), keeps non-t
   }
 });
 
+test("list selects through documents.query, as Core and Views do: trimmed members, Core's Kind lookup, oversized non-matches unnamed", async () => {
+  // The three output changes accepted when the OR sets, logical progress_status and --open moved to
+  // the operation's selection options (Core's applyQuerySelectionFilters).
+  const { dir, cleanup } = await makeTerminalBundle();
+  try {
+    // Written as files: the write path refuses an untyped note and a list-valued type.
+    const put = async (id: string, frontmatter: string) => {
+      await mkdir(path.join(dir, path.dirname(id)), { recursive: true });
+      await writeFile(path.join(dir, `${id}.md`), `---\n${frontmatter}timestamp: ${T}\n---\n`);
+    };
+    await put("notes/spaced", 'title: Spaced\nstage: " review"\n');
+    await put("notes/review", "title: Review\nstage: review\n");
+    await put("tasks/array", "type: [Task]\ntitle: Array type\nstatus: done\n");
+    await put("tasks/huge", `type: Task\ntitle: Huge\nstatus: done\nblob: ${"x".repeat(17_000)}\n`);
+    const ids = (result: Record<string, unknown>) => (result.docs as Array<{ id: string }>).map((d) => d.id).sort();
+    // (a) A member is trimmed, so " review" matches the value review, not a stored " review".
+    assert.deepEqual(ids(await runJson(["--field", "stage=open, review", "--dir", dir])), ["notes/review"]);
+    // (c) A non-string type names its Kind as Core reads it (String(type)): ["Task"] is a Task, done.
+    // (b) The oversized done Task is not a match, so it is not named under skipped.
+    const open = await runJson(["--open", "--prefix", "tasks/", "--dir", dir]);
+    assert.deepEqual(ids(open), ["tasks/a"]);
+    assert.equal(Object.hasOwn(open, "skipped"), false);
+    // An oversized document that does match is still skipped and named.
+    const done = await runJson(["--field", "status=done,canceled", "--prefix", "tasks/", "--dir", dir]);
+    assert.deepEqual((done.skipped as Array<{ id: string }>).map((s) => s.id), ["tasks/huge"]);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("list on a malformed root index.md leaves out the all-one-Kind hint instead of failing", async () => {
+  // Main failed the whole command here whenever a result was all one Kind: the hint reads the edition.
+  const { dir, cleanup } = await makeTerminalBundle();
+  try {
+    await writeFile(path.join(dir, "index.md"), "---\nokf_version: [unclosed\n---\n# Board\n");
+    const result = await runJson(["--prefix", "tasks/", "--dir", dir]);
+    assert.equal(result.count, 3);
+    assert.equal((result.help as string[]).some((line) => line.startsWith("all 3 rows are")), false);
+  } finally {
+    await cleanup();
+  }
+});
+
 test("list --type Task --open: composes with --type — kind columns still apply, terminal Tasks excluded", async () => {
   const { dir, cleanup } = await makeTerminalBundle();
   try {

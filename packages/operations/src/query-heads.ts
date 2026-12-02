@@ -17,6 +17,10 @@
  * bad file never fails the query; any other read failure still fails it.
  *
  * `section` keeps only the documents Core puts in that section (`sectionOf`), before the limit.
+ *
+ * `select` narrows the heads that pass the filter, before the limit, as Core's selection options
+ * do. `every` answers every matching head (after `after`) unordered and ignores the limit, for a
+ * count: it reads what `order: "newest"` reads, under the same store bounds.
  */
 import { queryHeads, readBundleOkfVersion } from "@superbee/core/engine";
 import { compareCodeUnits } from "@superbee/core/code-unit-order";
@@ -32,6 +36,10 @@ export interface QueryPaging {
   /** The bundle's declared OKF edition (`null`: it declares none). When present, `order: "newest"`
    * does not read and parse the root `index.md` again. */
   readonly okfVersion?: string | null;
+  /** Keeps the heads, of those that pass the filter, that the query selects. */
+  readonly select?: (heads: HeadResult[]) => HeadResult[];
+  /** Every matching head, the limit ignored, in no promised order. */
+  readonly every?: boolean;
 }
 
 const sortById = (a: HeadResult, b: HeadResult) => compareCodeUnits(a.id, b.id);
@@ -52,7 +60,9 @@ export async function queryLimitedHeads(
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > QUERY_MAX_DOCUMENTS) throw new Error("Invalid query limit");
   checkActive();
   const inSection = (head: HeadResult) => filter.section === undefined || sectionOf(head) === filter.section;
+  const select = paging.select ?? ((heads: HeadResult[]) => heads);
   const ordered = async (heads: HeadResult[]) => {
+    if (paging.every) return after === undefined ? heads : heads.filter((head) => afterCursor(head.id));
     if (order !== "newest") {
       if (after === undefined) return heads.slice(0, limit);
       return heads
@@ -73,7 +83,7 @@ export async function queryLimitedHeads(
     try {
       const heads = await queryHeads(backend, filter, options);
       checkActive();
-      return ordered(heads.filter(inSection));
+      return ordered(select(heads.filter(inSection)));
     } catch (error) {
       // A native head projection fails as a whole on one unparsable document. With a skip sink,
       // fall back to the bounded per-document scan, which names that document and reads the rest.
@@ -85,7 +95,7 @@ export async function queryLimitedHeads(
   const ids =
     after === undefined ? listed.slice().sort(compareCodeUnits) : listed.filter(afterCursor).sort(compareCodeUnits);
   checkActive();
-  const wanted = order === "newest" ? Infinity : limit;
+  const wanted = order === "newest" || paging.every ? Infinity : limit;
   const selected: HeadResult[] = [];
   for (let offset = 0; offset < ids.length && selected.length < wanted; ) {
     checkActive();
@@ -123,7 +133,7 @@ export async function queryLimitedHeads(
     });
     const heads = await queryHeads(slice, filter, options);
     checkActive();
-    selected.push(...heads.filter(inSection));
+    selected.push(...select(heads.filter(inSection)));
   }
   return ordered(selected);
 }

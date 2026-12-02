@@ -72,6 +72,7 @@ export const workspaceAliases = {
       "@superbee/core/link-findings": r("../core/src/link-findings.ts"),
       "@superbee/core/path-fold": r("../core/src/path-fold.ts"),
       "@superbee/core/qualified-links": r("../core/src/qualified-links.ts"),
+      "@superbee/core/query-selection": r("../core/src/query-selection.ts"),
       "@superbee/core/system-documents": r("../core/src/system-documents.ts"),
       "@superbee/operations/local": r("../operations/src/local.ts"),
       "@superbee/operations/tools": r("../operations/src/tools.ts"),
