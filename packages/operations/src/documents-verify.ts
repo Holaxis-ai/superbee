@@ -66,6 +66,9 @@ export const documentsVerify = defineOperation<
     edition = await bundleEdition(backend);
     if (edition !== "0.2" && edition !== "0.3") throw unsupported();
     if (!isOkfActor(actor, edition)) throw verifierRefused();
+    // A verification is a person's act: a door writing for its person through an agent cannot
+    // record that person as the verifier.
+    if (producer !== undefined && producer !== actor) throw verifierRefused();
     registry = await writeKinds(ports, backend);
     stillActive(context);
     const now = writeClock(ports, context);
@@ -79,7 +82,6 @@ export const documentsVerify = defineOperation<
       ...(expectedVersion === undefined ? {} : { expectedVersion }),
       strict: true,
       actor,
-      ...(producer === undefined ? {} : { producer }),
       now,
       input: (_existing, { okfVersion }) => {
         stillActive(context);

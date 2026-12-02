@@ -35,6 +35,7 @@ import {
   type CandidateCheckPorts,
   type DocumentWritePorts,
   type LinkRemovalPorts,
+  recordedProducer,
 } from "./document-writes.js";
 import { documentsReplaceContract } from "./documents-replace-contract.js";
 import { defineOperation } from "./operation.js";
@@ -60,7 +61,7 @@ export const documentsReplace = defineOperation<
   (typeof documentsReplaceContract.refusals)[number],
   ReplacePorts
 >(documentsReplaceContract, async (ports, input, context) => {
-  const { store, actor, producer } = ports;
+  const { store, actor } = ports;
   const { documentId: id, expectedVersion, frontmatter, body } = input;
   checkFrontmatter(frontmatter);
   refuseReservedId(id);
@@ -85,7 +86,7 @@ export const documentsReplace = defineOperation<
       strict: true,
       ...bodyReplacePosture(ports),
       ...(actor === undefined ? {} : { actor }),
-      ...(producer === undefined ? {} : { producer }),
+      ...recordedProducer(ports, edition),
       now,
       buildCandidate: (existing, { okfVersion }) => {
         stillActive(context);

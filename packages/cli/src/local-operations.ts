@@ -9,7 +9,7 @@ import type { StorageBackend } from "@superbee/core/storage";
 import { OperationRefusal, answerSchema, jsonSchema, type OperationAnswer, type OperationContext } from "@superbee/operations";
 import { localOperations, localPorts, type LocalPorts } from "@superbee/operations/local";
 import { operationTool, type OperationTool } from "@superbee/operations/tools";
-import { assertActorAcceptedByBundle, assertProducerAcceptedByBundle } from "./actor.js";
+import { assertActorAcceptedByBundle } from "./actor.js";
 import { CliError } from "./errors.js";
 import { LocalSearch, type LocalSearchDeps } from "./local-search.js";
 import { operationsDoorRecipeSources } from "./recipe-resolver.js";
@@ -165,8 +165,8 @@ export function operationFailure(error: unknown): unknown {
 /**
  * Runs one local operation on `bundle` and answers its envelope, as `op run --dir` runs it: the
  * bundle's own files, the disk search index, writes attributed to `actor` (checked against the
- * bundle's edition first) and produced by `producer` (the actor when absent; checked the same way,
- * and ignored by an OKF 0.1 bundle, which has no content producer). `bundle` may be a hosted
+ * bundle's edition first) and produced by `producer` (the actor when absent; one the write cannot
+ * record is the operation's refusal). `bundle` may be a hosted
  * checkout served with its guard: a write sync could not send answers `invalid_input` with the
  * guard's reason. `operations` are the ids the
  * calling door offers (every local operation by default): `bundles.inspect.v1` lists exactly those,
@@ -195,7 +195,6 @@ export async function runLocalOperation(
   const actor = operation.contract.writes ? options.actor : undefined;
   const producer = operation.contract.writes ? options.producer : undefined;
   if (actor !== undefined) await assertActorAcceptedByBundle(bundle, actor);
-  await assertProducerAcceptedByBundle(bundle, producer);
   const ports = localBundlePorts(operation.contract.writes ? guardedForWrites(bundle) : bundle, {
     ...(actor === undefined ? {} : { actor }),
     ...(producer === undefined ? {} : { producer }),

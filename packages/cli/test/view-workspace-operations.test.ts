@@ -208,17 +208,16 @@ test("a workspace opened with a producer: its writes are attributed to the perso
       assert.equal((await plain.runOperation("documents.create.v1", { documentId: "notes/minutes", expectAbsent: true, frontmatter: { type: "Note", title: "Minutes" }, body: "M.\n" })).ok, true);
       assert.match(await readFile(path.join(dir, "notes", "minutes.md"), "utf8"), /generated:\n {2}by: 'human:pat'/);
 
-      // A producer the edition cannot record is refused at open, in Core's words, and for a direct run before any write.
-      await assert.rejects(
-        openViewWorkspace("directory", dir, { actor: "human:pat", producer: "Acme Agent" }),
-        (error: unknown) => error instanceof CliError && error.code === "USAGE" && /mutation producer 'Acme Agent' must be/.test(error.message),
-      );
-      const bundle = await openBundle(dir);
-      await assert.rejects(
-        runLocalOperation(bundle, "documents.create.v1", { documentId: "notes/never", expectAbsent: true, frontmatter: { type: "Note", title: "N" }, body: "" }, { actor: "human:pat", producer: "Acme Agent" }),
-        (error: unknown) => error instanceof CliError && error.code === "USAGE",
-      );
+      // A producer the write cannot record is the operation's answer, with nothing written.
+      for (const producer of ["Acme Agent", "human:mallory"]) {
+        const odd = await openViewWorkspace("directory", dir, { actor: "human:pat", producer });
+        const refused = await odd.runOperation("documents.create.v1", { documentId: "notes/never", expectAbsent: true, frontmatter: { type: "Note", title: "N" }, body: "" });
+        assert.deepEqual(refused.ok ? undefined : [refused.error.code, refused.error.writeState], ["validation_failed", "not_applied"]);
+      }
       await assert.rejects(readFile(path.join(dir, "notes", "never.md"), "utf8"));
+      // A workspace with an agent producer cannot verify for its person.
+      const verified = await workspace.runOperation("documents.verify.v1", { documentId: "notes/agenda" });
+      assert.equal(verified.ok ? undefined : verified.error.code, "verifier_refused");
     });
   }
 });

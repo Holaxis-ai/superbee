@@ -17,6 +17,7 @@ import {
   type DocumentMutationResult,
 } from "@superbee/core/document-mutation";
 import type { KindRegistry } from "@superbee/core/kinds";
+import { OkfActorError, authoredOkfActorForms, isOkfActor } from "@superbee/core/okf-actor";
 import { loadKinds } from "@superbee/core/kinds-load";
 import { parseLinksFromDoc } from "@superbee/core/links";
 import { foldPath } from "@superbee/core/path-fold";
@@ -162,6 +163,23 @@ export function aliasOf(path: string, other: string): FilesystemIdentityAliasErr
 /** The bundle's OKF edition, as Core's mutation reads it (`0.1` when the root names none). */
 export async function bundleEdition(store: StorageBackend): Promise<string> {
   return (await readBundleOkfVersion({ root: "/", backend: store })) ?? "0.1";
+}
+
+/**
+ * The content producer a door asked `edition`'s write to record, as `mutateDocument`'s option, or
+ * a `validation_failed` refusal before anything is written. An explicit producer is the agent or
+ * tool that wrote for the actor, so it never names a person (`human:`); a person's own write leaves
+ * it out and Core records the actor. A form the edition cannot record is refused in Core's words.
+ * OKF 0.1 has no content producer, so there only the person rule applies.
+ */
+export function recordedProducer(ports: DocumentWritePorts, edition: string): { producer?: string } {
+  const { producer } = ports;
+  if (producer === undefined) return {};
+  if (/^human:/i.test(producer))
+    throw notApplied("validation_failed", {}, new OkfActorError(producer, `mutation producer '${producer}' names a person; a producer is the agent or tool that wrote, and the person is the actor`));
+  if ((edition === "0.2" || edition === "0.3") && !isOkfActor(producer, edition))
+    throw notApplied("validation_failed", {}, new OkfActorError(producer, `OKF v${edition} mutation producer '${producer}' must be ${authoredOkfActorForms(edition)}`));
+  return { producer };
 }
 
 /** A `validation_failed` refusal with one body finding. */

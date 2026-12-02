@@ -15,7 +15,7 @@ import {
   type PageLaunch,
   type RegisteredPageLaunch,
 } from "@superbee/view-runtime";
-import { assertActorAcceptedByBundle, assertProducerAcceptedByBundle, resolveActor } from "./actor.js";
+import { assertActorAcceptedByBundle, resolveActor } from "./actor.js";
 import { CliError } from "./errors.js";
 import { folderIdentity } from "./folder-identity.js";
 import {
@@ -183,7 +183,8 @@ export interface ViewWorkspace {
 
 /** A trusted local presentation host owns the user interface. Each instance pins one working copy.
  * `actor` (else `SUPERBEE_ACTOR`) is who its writes are attributed to; `producer`, when given, is the
- * content producer its operation writes record, such as the connected agent writing for that person. */
+ * content producer its operation writes and View saves record, such as the connected agent writing
+ * for that person. */
 export async function openViewWorkspace(
   source: "catalog" | "directory",
   selector: string,
@@ -205,7 +206,6 @@ async function bindViewWorkspace(
   producer?: string,
 ): Promise<ViewWorkspace> {
   await assertActorAcceptedByBundle(context.bundle, actor);
-  await assertProducerAcceptedByBundle(context.bundle, producer);
   return createViewWorkspace(context, actor, producer);
 }
 
@@ -460,7 +460,7 @@ function createViewWorkspace(
         launches,
         transient,
         { launchId, viewId, description },
-        { actor },
+        { actor, ...(producer === undefined ? {} : { producer }) },
       ),
     async prepare(id, action) {
       let parsed;

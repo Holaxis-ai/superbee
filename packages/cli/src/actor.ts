@@ -1,5 +1,4 @@
 import { isOkfActor, readBundleOkfVersion, type Bundle } from "@superbee/core";
-import { authoredOkfActorForms } from "@superbee/core/okf-actor";
 import { CliError } from "./errors.js";
 import { actorRefusal } from "./actor-guidance.js";
 import { SUPERBEE_ACTOR_ENV, resolveScalarEnv } from "./env-policy.js";
@@ -48,17 +47,4 @@ export async function assertActorAcceptedByBundle(bundle: Bundle, actor: string 
   if ((edition !== "0.2" && edition !== "0.3") || isOkfActor(actor, edition)) return;
   const refusal = actorRefusal(actor, { edition });
   throw new CliError("USAGE", refusal.message, { help: refusal.help, details: { actor } });
-}
-
-/**
- * Refuse a content producer the bundle's edition cannot record as `generated.by`, before a write,
- * with Core's own wording. A v0.1 bundle has no content producer and ignores it.
- */
-export async function assertProducerAcceptedByBundle(bundle: Bundle, producer: string | undefined): Promise<void> {
-  if (producer === undefined) return;
-  const edition = (await readBundleOkfVersion(bundle)) ?? "0.1";
-  if ((edition !== "0.2" && edition !== "0.3") || isOkfActor(producer, edition)) return;
-  throw new CliError("USAGE", `OKF v${edition} mutation producer '${producer}' must be ${authoredOkfActorForms(edition)}`, {
-    details: { producer },
-  });
 }

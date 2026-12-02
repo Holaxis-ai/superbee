@@ -44,6 +44,7 @@ import {
   type CandidateCheckPorts,
   type DocumentWritePorts,
   type LinkRemovalPorts,
+  recordedProducer,
 } from "./document-writes.js";
 import { documentsUpdateContract, fieldActionDetailsSchema, type FieldActionDetails } from "./documents-update-contract.js";
 import { OperationRefusal, defineOperation } from "./operation.js";
@@ -188,7 +189,7 @@ export const documentsUpdate = defineOperation<
   (typeof documentsUpdateContract.refusals)[number],
   UpdatePorts
 >(documentsUpdateContract, async (ports, input, context) => {
-  const { store, actor, producer } = ports;
+  const { store, actor } = ports;
   const { documentId: id, expectedVersion, fieldAction, setFields, removeFields } = input;
   checkData(input);
   checkChanges(input);
@@ -219,7 +220,7 @@ export const documentsUpdate = defineOperation<
       strict: true,
       ...bodyReplacePosture(ports),
       ...(actor === undefined ? {} : { actor }),
-      ...(producer === undefined ? {} : { producer }),
+      ...recordedProducer(ports, edition),
       now,
       ...(fieldAction !== undefined
         ? {

@@ -385,15 +385,34 @@ test("a door's producer: writes are attributed to the person and record the agen
     assert.equal(c.superbee_updated_by, PERSON);
     assert.equal((c.generated as { by?: unknown }).by, PERSON);
 
-    // A producer the edition cannot record is refused as an actor it cannot record is, and nothing is saved.
-    const refused = await localOperations.find((op) => op.contract.id === "documents.create.v1")!.answer(
-      { documentId: "notes/d", expectAbsent: true, frontmatter: { type: "Note", title: "D" }, body: "D.\n" },
-      localPorts(store, { actor: PERSON, producer: "Acme Agent" }),
-      context(),
-    );
-    assert.equal(refused.ok ? undefined : refused.error.code, "validation_failed", JSON.stringify(refused));
-    assert.equal(refused.ok ? undefined : refused.error.writeState, "not_applied");
+    // A producer the edition cannot record, or one that claims to be a person, is refused before
+    // any write, and nothing is saved.
+    for (const producer of ["Acme Agent", "human:mallory", "Human:mallory", PERSON]) {
+      for (const id of writes) {
+        const input = {
+          "documents.create.v1": { documentId: "notes/d", expectAbsent: true, frontmatter: { type: "Note", title: "D" }, body: "D.\n" },
+          "documents.update.v1": { documentId: "notes/c", setFields: { title: "Mallory" } },
+          "documents.replace.v1": { documentId: "notes/c", expectedVersion: (await store.read("notes/c")).version, frontmatter: { type: "Note", title: "M" }, body: "M.\n" },
+          "links.add.v1": { documentId: "notes/c", to: "notes/a" },
+          "kinds.change-field.v1": { kind: "Task", field: "owner", action: "add" },
+        }[id];
+        const before = JSON.stringify(await Promise.all((await store.list()).map(async (doc) => (await store.read(doc)).version)));
+        const refused = await localOperations.find((op) => op.contract.id === id)!.answer(input, localPorts(store, { actor: PERSON, producer }), context());
+        assert.equal(refused.ok ? undefined : refused.error.code, "validation_failed", `${edition} ${id} ${producer} ${JSON.stringify(refused)}`);
+        assert.equal(refused.ok ? undefined : refused.error.writeState, "not_applied");
+        assert.equal(JSON.stringify(await Promise.all((await store.list()).map(async (doc) => (await store.read(doc)).version))), before);
+      }
+    }
     await assert.rejects(store.read("notes/d"));
+
+    // A verification is the person's own act: a door with an agent producer cannot record it, and
+    // a door with none still can.
+    const verify = localOperations.find((op) => op.contract.id === "documents.verify.v1")!;
+    const unverified = await verify.answer({ documentId: "notes/c" }, localPorts(store, { actor: PERSON, producer: AGENT }), context());
+    assert.equal(unverified.ok ? undefined : unverified.error.code, "verifier_refused", JSON.stringify(unverified));
+    assert.equal(trustTier((await store.read("notes/c")).doc.frontmatter, edition), "unverified");
+    data(await verify.answer({ documentId: "notes/c" }, localPorts(store, { actor: PERSON }), context()));
+    assert.equal(trustTier((await store.read("notes/c")).doc.frontmatter, edition), "human-reviewed");
   }
 });
 

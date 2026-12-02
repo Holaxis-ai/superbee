@@ -139,7 +139,9 @@ export async function persistTransientView(
   source: TransientViewSaveSource,
   input: SaveTransientViewInput,
   revalidateSource: () => Promise<boolean>,
-  options: { actor?: string; now?: string } = {},
+  /** `actor` is who the save is attributed to; `producer`, when given, the registration's content
+   * producer (`generated.by`), such as the agent that saved the View for that person. */
+  options: { actor?: string; producer?: string; now?: string } = {},
 ): Promise<SaveTransientViewResult> {
   const viewId = input.viewId.trim();
   const entry = transientViewEntry(viewId);
@@ -257,6 +259,7 @@ export async function persistTransientView(
           registry,
           strict: true,
           actor: options.actor,
+          ...(options.producer === undefined ? {} : { producer: options.producer }),
           persistActor: true,
           now: () => mutationNow,
           buildCandidate: () => ({
