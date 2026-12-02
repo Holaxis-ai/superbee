@@ -89,5 +89,5 @@ Install one `@superbee/core`. The package takes a Core range so a page's own Cor
 `prepareViewDocumentAction` passes Core's typed errors through, and callers classify them by
 class, which needs a single copy.
 
-This package is published by hand from a reviewed tarball, as `packages/browser-local/RELEASING.md`
-describes; its workspace `prepublishOnly` refuses a direct publish.
+A `view-host/v<version>` tag on `main` publishes this package through
+`.github/workflows/release-view-host.yml`; its workspace `prepublishOnly` refuses a direct publish.

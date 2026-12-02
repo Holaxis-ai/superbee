@@ -465,6 +465,15 @@ from npm for any version after the first fails the run instead of skipping the p
 settings in step 1 are in place, only admins create `operations/v*` tags, nobody moves or deletes
 them, and only those tags reach the `release` environment.
 
+`@superbee/view-host` releases the same way from `view-host/v<version>` and
+`release-view-host.yml`, which also runs the package's external packed consumer proof. npm
+already serves the package, so there is no bootstrap: a not-found answer fails the run.
+Prereleases publish directly on `next`; stable versions stage on `latest` for human npm
+approval, as Core and Server do. Before the first tag a maintainer adds `refs/tags/view-host/v*`
+to both tag rulesets, allows tag `view-host/v*` in the `release` environment, and adds the
+package's trusted publisher (`Holaxis-ai/superbee`, `release-view-host.yml`, environment
+`release`, `npm publish` allowed).
+
 The three release workflows (`release.yml`, `release-cli-library.yml`, `release-libraries.yml`)
 use npm trusted publishing. The gate is the reviewed merge to `main`, two separate tag
 rulesets on `v*`, `libraries/v*` and `cli/v*`, and the `release` environment's tag-pattern policy.
