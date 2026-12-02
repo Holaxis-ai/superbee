@@ -39,6 +39,7 @@ import { defaultHostedAuthDeps, writeDefaultHost } from "../src/hosted-auth/sess
 import { reachableHostedBundles } from "../src/hosted/reachable.js";
 import { FakeHost, HOST, TOKEN } from "./support/fake-hosted-sync.js";
 import { seedHostedSession } from "./support/hosted-session.js";
+import { escapeForRegExp } from "./support/rendered-command.js";
 
 const T = "2026-07-01T00:00:00.000Z";
 const BODY = "# Summary\n\nx\n";
@@ -275,7 +276,7 @@ test("`new` success-path link hints render a hostile kind name, id prefix and li
   }
 });
 
-test("`new`'s ALREADY_EXISTS remedy renders a hostile kind name as a single argument", async () => {
+test("`new`'s ALREADY_EXISTS remedy carries no hostile kind name: it names only `doc update <id>`", async () => {
   const dir = await tempDir("superbee-inject-exists-");
   try {
     const bundle = { root: dir };
@@ -298,11 +299,14 @@ test("`new`'s ALREADY_EXISTS remedy renders a hostile kind name as a single argu
       newCommand([PAYLOAD, "one", "--title", "Two", "--dir", dir, "--json"], { stdout: () => {} }),
     );
     assert.equal(err.code, "ALREADY_EXISTS");
-    // The `--type` remedy is embedded in the MESSAGE, delimited by prose quotes.
-    const start = err.message.indexOf(`${cliInvocation()} doc write`);
-    const end = err.message.indexOf("' to overwrite", start);
-    assert.ok(start !== -1 && end > start, `expected an overwrite remedy, got: ${err.message}`);
-    await assertInert(err.message.slice(start, end), "ALREADY_EXISTS overwrite remedy");
+    // The remedy used to offer `doc write <id> --type <Kind>`, rendering the hostile Kind name. It
+    // now offers only `doc update <id>` (a strict whole write refuses most Kind instances), so the
+    // Kind name is in no emitted command.
+    const remedy = `${cliInvocation()} doc update hostile/one`;
+    assert.match(err.message, new RegExp(`Run '${escapeForRegExp(remedy)}' to patch it, or choose another id\\.$`));
+    assert.equal(err.help, remedy);
+    assert.equal(err.message.includes(`${cliInvocation()} doc write`), false);
+    assert.equal((await executeEmitted(remedy)).markers.length, 0);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

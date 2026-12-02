@@ -21,6 +21,9 @@ import { CliError } from "../src/errors.js";
 import { checkout, CHECKOUT_DOCUMENT_LIMIT } from "../src/commands/checkout.js";
 import { catalog } from "../src/commands/catalog.js";
 import { list } from "../src/commands/list.js";
+import { newCommand } from "../src/commands/new.js";
+import { promote } from "../src/commands/promote.js";
+import { pull } from "../src/commands/pull.js";
 import { defaultHostedAuthDeps, type HostedAuthDeps } from "../src/hosted-auth/session.js";
 import { CREDENTIAL_STORE_ENV } from "../src/hosted-auth/secret-store.js";
 import { bindingForPath, checkoutLockName, checkoutStoreDir, folderIdentity, hostedCheckoutsRoot, sameFolder, writeBinding } from "../src/hosted/binding.js";
@@ -252,6 +255,32 @@ test("existing commands run unchanged on the checkout folder", async () => {
   const listed = JSON.parse(out.join("")) as { count?: number; docs?: { id: string }[] } & Record<string, unknown>;
   const ids = JSON.stringify(listed);
   for (const id of ["notes/alpha", "notes/beta", "projects/2026/plan"]) assert.ok(ids.includes(id), ids);
+});
+
+// new, pull and promote run through the shared operations on a checkout folder like any local
+// folder; what sync cannot send is refused up front (see the up-front refusals test).
+test("new, pull and promote write and read a checkout folder through the operations", async () => {
+  const h = await harness();
+  await run(h, [BUNDLE, "--host", HOST, "--dir", "team"]);
+  const folder = path.join(h.cwd, "team");
+  const context = { home: h.home, cwd: h.cwd };
+  const quiet = { stdout: () => {} };
+  await mkdir(path.join(folder, "conventions"), { recursive: true });
+  await writeFile(path.join(folder, "conventions", "memo.md"), "---\ntype: Convention\ngoverns: Memo\npath: memos/\nfields:\n  required: [owner]\n  optional: []\n---\n# Memo\n");
+  await assertAllowedInHostedCheckout("new", ["Memo", "m1", "--owner", "ada", "--dir", folder], context);
+  await newCommand(["Memo", "m1", "--owner", "ada", "--dir", folder], quiet);
+  assert.match(await readFile(path.join(folder, "memos", "m1.md"), "utf8"), /owner: ada/);
+
+  const out = path.join(h.cwd, "alpha.md");
+  let pulled = "";
+  await pull(["--doc-key", "notes/alpha.md", "--out", out, "--dir", folder, "--json"], { stdout: (text) => (pulled += text) });
+  const version = (JSON.parse(pulled) as { version: string }).version;
+  await writeFile(out, `${await readFile(out, "utf8")}\nEdited in the checkout.\n`);
+  await assertAllowedInHostedCheckout("promote", [out, "--doc-key", "notes/alpha.md", "--dir", folder], context);
+  await promote([out, "--doc-key", "notes/alpha.md", "--expected-version", version, "--dir", folder], quiet);
+  assert.match(await readFile(path.join(folder, "notes", "alpha.md"), "utf8"), /Edited in the checkout\./);
+  // A key sync cannot send is refused before the command runs.
+  assert.equal((await rejects(assertAllowedInHostedCheckout("promote", [out, "--doc-key", "conventions/x.md", "--dir", folder], context))).code, "FORBIDDEN");
 });
 
 test("the host defaults to the last sign-in, never to SUPERBEE_HOST alone", async () => {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { initBundle, loadKinds, parseMarkdown, prepareDocumentMutationCandidate, readDoc, stringifyDoc, type Frontmatter } from "@superbee/core";
+import { initBundle, parseMarkdown, readDoc, stringifyDoc, type Frontmatter } from "@superbee/core";
 import { promote } from "../src/commands/promote.js";
 import { pull } from "../src/commands/pull.js";
 
@@ -20,7 +20,10 @@ const actorRows = [
   { name: "default", expected: undefined },
 ] as const;
 
-test("promote attribution agrees with shared policy across edition, actor, create, update and no-op rows", async t => {
+// The doc route writes with `documents.create.v1` and `documents.replace.v1`: the store sets the
+// managed frontmatter (clocks, attribution, verification), so the file's own copy is left out and
+// listed in `managed_fields_ignored`; authored fields survive, and resending what is stored is a no-op.
+test("promote attribution: the store sets managed frontmatter across edition, actor, create, update and no-op rows", async t => {
   const saved = process.env.SUPERBEE_ACTOR;
   try {
     for (const edition of ["0.1", "0.2"] as const) for (const row of actorRows) await t.test(`${edition}: ${row.name}`, async () => {
@@ -30,11 +33,12 @@ test("promote attribution agrees with shared policy across edition, actor, creat
       try {
         const bundle = await initBundle(path.join(dir, "bundle"), { okfVersion: edition });
         const target = ["--dir", bundle.root];
-        const registry = await loadKinds(bundle);
         const file = path.join(dir, "source.md");
-        const frontmatter: Frontmatter = { type: "Spec", title: 'A "quoted": title', x_unknown: { nested: ["kept", 7] },
-          ...(edition === "0.2" ? { generated: { by: "process:source", at: "2020-01-01T00:00:00Z", extension: "retained" }, verified: [{ by: "human:reviewer", at: "2020-01-02T00:00:00Z" }] } : { timestamp: "2020-01-01T00:00:00Z" }) };
-        await writeFile(file, stringifyDoc(frontmatter, "# Initial\n"));
+        const authored = { type: "Spec", title: 'A "quoted": title', x_unknown: { nested: ["kept", 7] } };
+        const managed = edition === "0.2"
+          ? { generated: { by: "process:source", at: "2020-01-01T00:00:00Z" }, verified: [{ by: "human:reviewer", at: "2020-01-02T00:00:00Z" }] }
+          : { timestamp: "2020-01-01T00:00:00Z" };
+        await writeFile(file, stringifyDoc({ ...authored, ...managed } as Frontmatter, "# Initial\n"));
         const args = [file, "--doc-key", "spec.md", ...target, ...("explicit" in row ? ["--actor", row.explicit] : [])];
         let previous: Awaited<ReturnType<typeof readDoc>> | undefined;
         let version: string | undefined;
@@ -43,23 +47,23 @@ test("promote attribution agrees with shared policy across edition, actor, creat
             await pull(["--doc-key", "spec.md", "--out", file, ...target], { stdout: () => {} });
             if (phase === "update") await writeFile(file, (await readFile(file, "utf8")).replace("# Initial", "# Edited"));
           }
-          const raw = parseMarkdown(await readFile(file, "utf8"), file, { okfVersion: edition });
+          const sent = Object.keys(parseMarkdown(await readFile(file, "utf8"), file, { okfVersion: edition }).frontmatter);
           const receipt = await run([...args, ...(version === undefined ? [] : ["--expected-version", version])]);
           const stored = await readDoc(bundle, "spec");
-          const prepared = prepareDocumentMutationCandidate(previous, raw, { id: "spec", registry, strict: false, okfVersion: edition,
-            mode: phase === "create" ? "create-only" : "replace-document", actor: row.expected,
-            now: () => String((stored.frontmatter.generated as { at?: string } | undefined)?.at ?? stored.frontmatter.timestamp) });
-          assert.deepEqual(stored.frontmatter, prepared.candidate.frontmatter, `${phase}: metadata agrees with shared preparation`);
-          assert.equal(stored.body.trim(), prepared.candidate.body.trim());
-          assert.equal(stored.frontmatter.title, frontmatter.title);
-          assert.deepEqual(stored.frontmatter.x_unknown, frontmatter.x_unknown);
+          assert.deepEqual(receipt.managed_fields_ignored, sent.filter((field) => !Object.hasOwn(authored, field)), phase);
+          assert.equal(stored.frontmatter.title, authored.title);
+          assert.deepEqual(stored.frontmatter.x_unknown, authored.x_unknown);
+          assert.equal(stored.body.trim(), phase === "create" ? "# Initial" : "# Edited");
           if (edition === "0.2") {
-            assert.equal((stored.frontmatter.generated as { by: string }).by, row.expected ?? "process:superbee");
+            const generated = stored.frontmatter.generated as { by: string; at: string };
+            assert.equal(generated.by, row.expected ?? "process:superbee");
+            assert.notEqual(generated.at, "2020-01-01T00:00:00Z");
             assert.equal(stored.frontmatter.superbee_updated_by, row.expected);
-            assert.deepEqual(stored.frontmatter.verified, frontmatter.verified);
-            assert.equal((stored.frontmatter.generated as { extension: string }).extension, "retained");
+            assert.equal(stored.frontmatter.verified, undefined);
+          } else {
+            assert.notEqual(stored.frontmatter.timestamp, "2020-01-01T00:00:00Z");
           }
-          if (phase === "no-op") { assert.equal(receipt.version, version); assert.deepEqual(stored, previous); assert.equal(prepared.changed, false); }
+          if (phase === "no-op") { assert.equal(receipt.version, version); assert.deepEqual(stored, previous); }
           previous = stored; version = receipt.version as string;
         }
       } finally { await rm(dir, { recursive: true, force: true }); }

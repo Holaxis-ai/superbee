@@ -1111,14 +1111,16 @@ test("new: a repeated --<field> becomes an array", async () => {
   }
 });
 
-test("new: prototype-looking declared fields persist as exact own properties and remain normally required", async () => {
+// `new` creates through `documents.create.v1`, which refuses the field names `__proto__`,
+// `constructor` and `prototype` as every document write does (`doc update` already refused them).
+test("new: prototype-looking declared fields persist as exact own properties, unsafe names are refused, and all remain normally required", async () => {
   const dir = await tempDir();
   try {
     const bundle: Bundle = { root: dir };
     await initBundle(dir);
-    const cases = [
-      { field: "__proto__", args: ["--__proto__", "proto-value"], expected: "proto-value", values: ["proto-value"] },
-      { field: "constructor", args: ["--constructor=ctor-value"], expected: "ctor-value", values: ["ctor-value"] },
+    const cases: { field: string; args: string[]; expected?: unknown; values?: string[] }[] = [
+      { field: "__proto__", args: ["--__proto__", "proto-value"], values: ["proto-value"] },
+      { field: "constructor", args: ["--constructor=ctor-value"], values: ["ctor-value"] },
       { field: "toString", args: ["--toString", "first", "--toString", "second"], expected: ["first", "second"] },
     ];
     for (const entry of cases) {
@@ -1136,11 +1138,19 @@ test("new: prototype-looking declared fields persist as exact own properties and
       });
       const presentId = `present-${entry.field.replaceAll("_", "dash")}`;
       const missingId = `missing-${entry.field.replaceAll("_", "dash")}`;
-      await newCommand([kindName, presentId, ...entry.args, "--dir", dir], { stdout: () => {} });
-      const saved = await readDoc(bundle, presentId);
-      assert.equal(Object.prototype.hasOwnProperty.call(saved.frontmatter, entry.field), true);
-      assert.deepEqual((saved.frontmatter as Record<string, unknown>)[entry.field], entry.expected);
-      assert.equal(Object.getPrototypeOf(saved.frontmatter), Object.prototype);
+      if (entry.expected === undefined) {
+        await assert.rejects(
+          () => newCommand([kindName, presentId, ...entry.args, "--dir", dir], { stdout: () => {} }),
+          (err: unknown) => err instanceof CliError && err.code === "USAGE" && /A field name is empty, reserved/.test(err.message),
+        );
+        await assert.rejects(() => readDoc(bundle, presentId));
+      } else {
+        await newCommand([kindName, presentId, ...entry.args, "--dir", dir], { stdout: () => {} });
+        const saved = await readDoc(bundle, presentId);
+        assert.equal(Object.prototype.hasOwnProperty.call(saved.frontmatter, entry.field), true);
+        assert.deepEqual((saved.frontmatter as Record<string, unknown>)[entry.field], entry.expected);
+        assert.equal(Object.getPrototypeOf(saved.frontmatter), Object.prototype);
+      }
       await assert.rejects(
         () => newCommand([kindName, missingId, "--dir", dir], { stdout: () => {} }),
         (err: unknown) => err instanceof CliError && err.code === "USAGE" && err.message.includes(entry.field),

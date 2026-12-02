@@ -390,6 +390,9 @@ export interface WholeWriteRun {
   actor?: string;
   /** `create-only` never overwrites; `overwrite` creates the document or replaces it whole. */
   mode: "create-only" | "overwrite";
+  /** `overwrite` only: the caller's version. The document must exist and still be at it: absent is
+   * Core's `DocumentNotFoundError`, another version Core's `VersionConflict`, never retried. */
+  expectedVersion?: Version;
   settings: DocumentWriteSettings;
   /** The document to save, decided over the stored one this attempt read (none for a create), on
    * the bundle's edition. What it throws reaches the caller as thrown. */
@@ -402,20 +405,23 @@ export interface WholeWriteRun {
  * as its overwrite does. Core's own checks run first, in its order and words: the edition gate,
  * then (overwrite) the read, which judges the id as Core's read does. Another writer creating,
  * replacing or removing the document in between retries the read, up to Core's attempts; past
- * them, the last conflict is Core's `VersionConflict`. Words nothing: the failure behind a refusal
+ * them, the last conflict is Core's `VersionConflict`. With the caller's `expectedVersion` it
+ * replaces at that version only, once. Words nothing: the failure behind a refusal
  * (Core's error, or the checkout guard's) reaches the caller as thrown.
  */
 export async function runWholeWrite(run: WholeWriteRun): Promise<OperationWritten> {
   const { bundle, id, registry, mode } = run;
   for (let attempt = 1; ; attempt += 1) {
     const edition = (await readBundleOkfVersion(bundle)) ?? "0.1";
-    assertOkfMutationVersion(edition, mode);
+    // A replace at the caller's version is Core's replace-document, which OKF 0.3 allows.
+    if (run.expectedVersion !== undefined) assertOkfMutationVersion(edition, "replace-document", run.expectedVersion);
+    else assertOkfMutationVersion(edition, mode);
     let stored: { doc: OkfDocument; version: Version } | undefined;
     if (mode === "overwrite") {
       try {
         stored = await readStored(bundle, id);
       } catch (error) {
-        if (!(error instanceof DocumentNotFoundError)) throw error;
+        if (!(error instanceof DocumentNotFoundError) || run.expectedVersion !== undefined) throw error;
       }
     }
     const { frontmatter, body } = await run.document(stored === undefined ? undefined : structuredClone(stored.doc), edition);
@@ -424,16 +430,16 @@ export async function runWholeWrite(run: WholeWriteRun): Promise<OperationWritte
       if (stored === undefined) {
         await runParsed(documentsCreate, ports, { documentId: id, expectAbsent: true, frontmatter, body }, cliOperationContext());
       } else {
-        const input = { documentId: id, expectedVersion: stored.version, frontmatter, body };
+        const input = { documentId: id, expectedVersion: run.expectedVersion ?? stored.version, frontmatter, body };
         await runParsed(documentsReplace, ports, input, cliOperationContext());
       }
       return written();
     } catch (error) {
-      const raced = mode === "overwrite" && retriesConflict(error, ["document_exists", "document_not_found", "version_conflict"], undefined, attempt);
+      const raced = mode === "overwrite" && retriesConflict(error, ["document_exists", "document_not_found", "version_conflict"], run.expectedVersion, attempt);
       if (raced) continue;
       // Removed under the last attempt's replace: a change the write lost, as Core's overwrite says it.
       if (mode === "overwrite" && error instanceof OperationRefusal && error.code === "document_not_found")
-        throw new VersionConflict(id, stored?.version ?? null, null);
+        throw new VersionConflict(id, run.expectedVersion ?? stored?.version ?? null, null);
       throw operationFailure(error);
     }
   }

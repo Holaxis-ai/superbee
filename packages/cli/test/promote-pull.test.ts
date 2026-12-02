@@ -20,12 +20,14 @@ import { promote, type PromoteCliDeps } from "../src/commands/promote.js";
 import { doc as docCommand } from "../src/commands/doc.js";
 import { BODY_PREVIEW_TRUNCATION_MARKER } from "../src/body-replace-guards.js";
 import { pull, type PullCliDeps } from "../src/commands/pull.js";
+import { kinds as kindsCommand } from "../src/commands/kinds.js";
 import { CliError } from "../src/errors.js";
 import { KNOWN_COMMANDS } from "../src/cli.js";
 import { commandReference } from "../src/reference.js";
 import { installRecipe } from "@superbee/core/recipe-lifecycle";
 import { CONTEXT_NOTES_RECIPE } from "../src/recipe-source.js";
 import { testInvocation } from "./support/command-prefix.js";
+import { parseCommandLine } from "./support/rendered-command.js";
 
 test("promote --help describes edition-aware document normalization", async () => {
   let out = "";
@@ -167,7 +169,7 @@ test("promote blob: no --expected-version on an EXISTING key is ALREADY_EXISTS (
         assert.ok(err instanceof CliError);
         assert.equal(err.code, "ALREADY_EXISTS");
         assert.equal(err.exitCode, 5);
-        assert.match(err.help ?? "", /--expected-version/);
+        assert.match(err.help ?? "", / pull --doc-key artifacts\/x\.txt --out <path>$/);
         return true;
       },
     );
@@ -402,32 +404,38 @@ test("promote .md: no usable frontmatter is a USAGE error naming the FILE PATH, 
   }
 });
 
-test("promote .md: a governing kind attaches warnings by default (exit 0, still written); --strict rejects instead (exit 2, no write) — B8 shared helper", async () => {
+// Like every write, a promoted document must satisfy its Kind: with or without --strict, nothing
+// is written, and the fix is in the file, after which the same promote writes it.
+test("promote .md: a document that does not satisfy its Kind is refused, nothing written; fixing the file lets the same promote through", async () => {
   const { dir, cleanup } = await makeSeededBundle();
   const work = await tempDir();
   try {
-    // The seeded Context Note kind requires `title` — omit it to trigger a warning.
+    // The seeded Context Note kind requires `title`.
     const file = path.join(work, "note.md");
     await writeFile(file, "---\ntype: Context Note\n---\n\n# Summary\n\nHi.\n");
-
+    for (const strict of [[], ["--strict"]]) {
+      await assert.rejects(
+        () => promote([file, "--doc-key", "context-notes/x/y/z.md", ...strict, "--dir", dir, "--json"], {}),
+        (err: unknown) => {
+          assert.ok(err instanceof CliError);
+          assert.equal(err.code, "USAGE");
+          assert.equal(err.exitCode, 2);
+          assert.match(err.message, /title/);
+          assert.match(err.message, /Nothing was written: every write must satisfy its Kind/);
+          assert.match(err.help ?? "", / kinds$/);
+          return true;
+        },
+      );
+      await assert.rejects(() => readDoc({ root: dir }, "context-notes/x/y/z")); // never written
+    }
+    // The suggested `kinds` lists what the Kind declares; the file is fixed and the same promote writes.
+    let listed = "";
+    await kindsCommand(["--dir", dir], { stdout: (s) => (listed += s) });
+    assert.match(listed, /Context Note/);
+    await writeFile(file, "---\ntype: Context Note\ntitle: Fixed\n---\n\n# Summary\n\nHi.\n");
     const p = await runPromote([file, "--doc-key", "context-notes/x/y/z.md", "--dir", dir]);
-    assert.ok(Array.isArray(p.warnings));
-    assert.ok((p.warnings as unknown[]).length > 0);
-    const stored = await readDoc({ root: dir }, "context-notes/x/y/z");
-    assert.equal(stored.frontmatter.type, "Context Note"); // still written despite the warning
-
-    // A second file at a DIFFERENT key with --strict: rejects instead of writing.
-    await assert.rejects(
-      () =>
-        promote([file, "--doc-key", "context-notes/a/b/c.md", "--strict", "--dir", dir, "--json"], {}),
-      (err: unknown) => {
-        assert.ok(err instanceof CliError);
-        assert.equal(err.code, "USAGE");
-        assert.equal(err.exitCode, 2);
-        return true;
-      },
-    );
-    await assert.rejects(() => readDoc({ root: dir }, "context-notes/a/b/c")); // never written
+    assert.equal(p.promote, "written");
+    assert.equal((await readDoc({ root: dir }, "context-notes/x/y/z")).frontmatter.title, "Fixed");
   } finally {
     await cleanup();
     await rm(work, { recursive: true, force: true });
@@ -912,6 +920,89 @@ test("A8 acceptance (LOCAL, blob): promote v1 -> pull (receipt carries v1) -> ed
     );
   } finally {
     await cleanup();
+    await rm(work, { recursive: true, force: true });
+  }
+});
+
+/** A printed command's argv after the CLI's own name, with placeholders filled. */
+function printedArgv(command: string, fill: Record<string, string> = {}): string[] {
+  const argv = parseCommandLine(command);
+  return argv.slice(argv.indexOf("superbee") + 1).map((word) => {
+    if (Object.hasOwn(fill, word)) return fill[word]!;
+    assert.doesNotMatch(word, /^<.*>$/, `unfilled placeholder ${word} in ${command}`);
+    return word;
+  });
+}
+
+/** The CliError `run` throws. */
+async function refusal(run: () => Promise<unknown>): Promise<CliError> {
+  try {
+    await run();
+  } catch (error) {
+    assert.ok(error instanceof CliError, String(error));
+    return error;
+  }
+  assert.fail("expected a CliError");
+}
+
+// The doc route creates with documents.create.v1 or replaces at the caller's version with
+// documents.replace.v1; each refusal says nothing was written, and its suggested command, run as
+// printed, does what the message says.
+test("promote .md: the refusals' suggested commands run as printed: pull before replacing, re-pull, create again", async () => {
+  const { dir, cleanup } = await makeBundle();
+  const work = await tempDir();
+  try {
+    const file = path.join(work, "spec.md");
+    await writeFile(file, "---\ntype: Spec\ntitle: One\n---\nOne.\n");
+    const first = await runPromote([file, "--doc-key", "specs/a.md", "--dir", dir]);
+
+    // Exists: the help pulls the stored document; the edit applied to it is promoted at the pulled version.
+    await writeFile(file, "---\ntype: Spec\ntitle: Two\n---\nTwo.\n");
+    const exists = await refusal(() => promote([file, "--doc-key", "specs/a.md", "--dir", dir, "--json"], {}));
+    assert.equal(exists.code, "ALREADY_EXISTS");
+    assert.equal((await readDoc({ root: dir }, "specs/a")).frontmatter.title, "One");
+    const stored = path.join(work, "stored.md");
+    const read = await runPull([...printedArgv(exists.help!, { "<path>": stored }).slice(1), "--dir", dir]);
+    assert.equal(read.version, first.version);
+    await writeFile(stored, (await readFile(stored, "utf8")).replace("title: One", "title: Two"));
+    const replaced = await runPromote([stored, "--doc-key", "specs/a.md", "--expected-version", String(read.version), "--dir", dir]);
+    assert.equal((await readDoc({ root: dir }, "specs/a")).frontmatter.title, "Two");
+
+    // Stale: the help re-pulls the current document; promoting at its version then writes.
+    await writeFile(file, "---\ntype: Spec\ntitle: Three\n---\nThree.\n");
+    const stale = await refusal(() => promote([file, "--doc-key", "specs/a.md", "--expected-version", String(first.version), "--dir", dir, "--json"], {}));
+    assert.equal(stale.code, "STALE_HEAD");
+    assert.equal((await readDoc({ root: dir }, "specs/a")).frontmatter.title, "Two");
+    const fresh = path.join(work, "fresh.md");
+    const pulled = await runPull([...printedArgv(stale.help!, { "<path>": fresh }).slice(1), "--dir", dir]);
+    assert.equal(pulled.version, replaced.version);
+
+    // Removed since the version was read: the help creates it again.
+    await rm(path.join(dir, "specs", "a.md"));
+    const gone = await refusal(() => promote([file, "--doc-key", "specs/a.md", "--expected-version", String(replaced.version), "--dir", dir, "--json"], {}));
+    assert.equal(gone.code, "NOT_FOUND");
+    assert.match(gone.message, /nothing was written/);
+    await runPromote([...printedArgv(gone.help!).slice(1), "--dir", dir]);
+    assert.equal((await readDoc({ root: dir }, "specs/a")).frontmatter.title, "Three");
+  } finally {
+    await cleanup();
+    await rm(work, { recursive: true, force: true });
+  }
+});
+
+test("promote .md on OKF 0.3: creates, and replaces at the caller's version", async () => {
+  const dir = await tempDir();
+  const work = await tempDir();
+  try {
+    await initBundle(dir, { okfVersion: "0.3" });
+    const file = path.join(work, "spec.md");
+    await writeFile(file, "---\ntype: Spec\ntitle: One\n---\nOne.\n");
+    const created = await runPromote([file, "--doc-key", "specs/a.md", "--dir", dir]);
+    await writeFile(file, "---\ntype: Spec\ntitle: Two\n---\nTwo.\n");
+    await runPromote([file, "--doc-key", "specs/a.md", "--expected-version", String(created.version), "--dir", dir]);
+    assert.equal((await readDoc({ root: dir }, "specs/a")).frontmatter.title, "Two");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
     await rm(work, { recursive: true, force: true });
   }
 });

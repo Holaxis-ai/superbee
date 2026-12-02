@@ -11,10 +11,11 @@ import { renderUsage } from "../output.js";
 // CASE-INSENSITIVELY, B6 (`report.MD` must route the same as `report.md`, or it would collide with
 // the blob-layer's own `.md` rejection and silently miss the concept-document namespace entirely)
 // — is a DOC: the FILE is parsed with core's ONE frontmatter parser (`parseMarkdown`) and written
-// through the shared mutation policy (doc id = the key minus `.md`, via `conceptIdFromPath` —
-// reserved-filename rejection and the OKF non-empty-`type` rule come FREE from the engine, no
-// reimplementation here). A governing kind convention is validated exactly as `doc write` (the SAME
-// shared helper, B8 — warn-by-default, `--strict` rejects). Every OTHER key routes through
+// with the shared write operations, `documents.create.v1` or `documents.replace.v1` (doc id = the
+// key minus `.md`, via `conceptIdFromPath` — reserved-filename rejection and the OKF non-empty-`type`
+// rule come from the operations, no reimplementation here). Like every write, it is validated
+// strictly against its Kind. The file's managed frontmatter (clocks, attribution, verification) is
+// left out: the operations set it. Every OTHER key routes through
 // `writeBlob` (opaque bytes + a content-type, never parsed). `--content-type` with a `.md` key is a
 // USAGE error (I9) — content-type is a blob-route-only concept; A11: the doc route passes through
 // the FILE's OWN content fields; operational attribution uses the shared actor policy.
@@ -28,8 +29,7 @@ import { renderUsage } from "../output.js";
 // re-`pull` -> re-apply -> re-`promote` without a second discovery round trip.
 //
 // The doc route is a WHOLE-BODY replace, so it carries the same two body-replace guards as `doc
-// write`/`doc update` — `mutateDoc` enforces them on every attempt (body-replace-guards.ts); this
-// verb only declares its opt-outs. Promoting a file whose bytes are a `doc read` body preview over
+// write`/`doc update` — the replace operation enforces them; this verb only declares its opt-outs. Promoting a file whose bytes are a `doc read` body preview over
 // an EXISTING doc is refused unless `--accept-truncated-body` opts in, and a promote that would drop
 // an outbound cross-link the stored body carried is refused unless `--replace-links` opts in. The
 // pull -> edit -> promote loop therefore behaves exactly like read -> edit -> `doc update
@@ -47,9 +47,16 @@ import {
   conceptIdFromPath,
   loadKinds,
   resolveContentType,
+  BodyReplaceError,
+  DocumentNotFoundError,
+  KindConformanceError,
   VersionConflict,
   type Bundle,
+  type ConceptId,
+  type Frontmatter,
+  type KindRegistry,
 } from "@superbee/core";
+import { MANAGED_FIELDS } from "@superbee/operations";
 import { openBundle } from "../bundle.js";
 import { CliError, classifyBundleError } from "../errors.js";
 import { parseLeafOrUsage } from "../args.js";
@@ -58,9 +65,9 @@ import { render, resolveMode, type OutputMode } from "../output.js";
 import { cliInvocation } from "../invocation.js";
 import { readExternalFileBytes, readExternalTextFile } from "../external-file.js";
 import { assertActorAcceptedByBundle, resolveActor } from "../actor.js";
-import { mutateDoc } from "../mutate.js";
+import { mutationCliError, runWholeWrite, type MutateResult } from "../mutate.js";
 import { isLegacyPageDoc, LEGACY_PAGE_TYPE_HINT } from "../legacy-page.js";
-import { commandFragment, commandLiteral, commandToken } from "../command-text.js";
+import { commandFragment, commandToken } from "../command-text.js";
 
 export const PROMOTE_USAGE = `superbee promote — move a local file's bytes into the store (the reverse of 'doc read --out')
 
@@ -71,10 +78,12 @@ Not 'superbee doc import', which copies many documents from another bundle with 
 
 Routes by the --doc-key's target (checked case-insensitively):
   A key ending '.md' is a DOC: the file is parsed as an OKF concept (YAML frontmatter + markdown
-  body) and written through the engine — doc id = the key minus '.md'. The file's OWN frontmatter
-  supplies the content fields; operational --actor attribution and clocks follow the shared
-  mutation policy. Edit the file locally to change authored metadata. A governing kind convention is validated exactly like 'doc write' (warn-by-
-  default; --strict rejects, exit 2, no write). --content-type is a USAGE error on this route.
+  body) and created or replaced whole — doc id = the key minus '.md'. The file's OWN frontmatter
+  supplies the content fields; managed fields in it (timestamp, actor, generated,
+  superbee_updated_by, verified, okf_version) are left out and listed in the receipt's
+  managed_fields_ignored: the store sets them, with --actor attribution. Edit the file locally to
+  change authored metadata. Like every write, the document must satisfy its Kind, or nothing is
+  written (exit 2). --content-type is a USAGE error on this route.
   Any OTHER key is a BLOB: opaque bytes + a content-type, never parsed or normalized.
 
 CAS: omitting --expected-version means EXPECT-ABSENT CREATE — the write succeeds only if <key> does
@@ -115,10 +124,9 @@ Options:
                             forward attribution to storage; filesystem blobs have no actor history.
                             Hosted blobs use the signed-in writer: explicit --actor is unsupported,
                             and actor environment variables do not label their frozen requests.
-  --strict                 Doc route only: reject (exit 2) instead of writing-with-warnings when a
-                            kind convention governs the doc's type and it does not satisfy it
-                            A new or changed key the kind does not declare is only a warning unless
-                            the kind sets undeclared_fields: error
+  --strict                 Accepted for compatibility: every doc-route write is validated
+                            strictly against its Kind. A new or changed key the kind does not
+                            declare is only a warning unless the kind sets undeclared_fields: error
   --accept-truncated-body  Doc route only: required to replace an EXISTING doc's body with a
                             TRUNCATED 'doc read' body preview — one still carrying the generated
                             truncation notice, or one that is exactly the preview slice of that
@@ -240,7 +248,6 @@ export async function promote(argv: string[], deps: Partial<PromoteCliDeps> = {}
       {
         expectedVersion,
         actor,
-        strict: Boolean(values.strict),
         acceptTruncatedBody: Boolean(values["accept-truncated-body"]),
         replaceLinks: Boolean(values["replace-links"]),
       },
@@ -256,7 +263,7 @@ async function promoteDoc(
   file: string,
   key: string,
   bundle: Bundle,
-  opts: { expectedVersion: string | null; actor?: string; strict: boolean; acceptTruncatedBody: boolean; replaceLinks: boolean },
+  opts: { expectedVersion: string | null; actor?: string; acceptTruncatedBody: boolean; replaceLinks: boolean },
   stdout: (s: string) => void,
   mode: OutputMode,
 ): Promise<void> {
@@ -289,32 +296,33 @@ async function promoteDoc(
   const canonicalPath = key.slice(0, -3) + ".md";
   const id = conceptIdFromPath(canonicalPath);
   const registry = await loadKinds(bundle);
-  let result;
+  // Managed frontmatter (clocks, attribution, verification) is the store's: the write operations
+  // set it, so the file's own copy, such as one a `pull` wrote, is left out and reported.
+  let ignored: string[] = [];
+  let result: MutateResult;
   try {
-    result = await mutateDoc({
+    ({ result } = await runWholeWrite({
       bundle,
       id,
-      mode: opts.expectedVersion === null ? "create-only" : "replace-document",
-      onAbsent: "create",
       registry,
-      actor: opts.actor,
-      strict: opts.strict,
-      helpOnKindReject: `${cliInvocation()} kinds`,
-      expectedVersion: opts.expectedVersion ?? undefined,
-      // The doc route is a WHOLE-BODY replace: `mutateDoc` guards it exactly as it guards `doc
-      // update --body-file`, keyed on the presence of a stored doc rather than on the CAS mode, so
-      // the patch route over a present doc is covered and the expect-absent CREATE route (nothing
-      // to lose) is untouched.
-      bodyReplace: { acceptTruncatedBody: opts.acceptTruncatedBody, replaceLinks: opts.replaceLinks },
-      // Retain source clock spellings until the current mutation edition is known on each attempt.
-      buildCandidate: (_existing, context) => parseMarkdown(raw, file, { okfVersion: context.okfVersion }),
-      errors: {
-        alreadyExists: (error) => promoteWriteErrorToCliError(error, key, file),
-        staleHead: (error) => promoteWriteErrorToCliError(error, key, file),
+      ...(opts.actor === undefined ? {} : { actor: opts.actor }),
+      mode: opts.expectedVersion === null ? "create-only" : "overwrite",
+      ...(opts.expectedVersion === null ? {} : { expectedVersion: opts.expectedVersion }),
+      settings: {
+        allowTypeChange: true,
+        links: opts.replaceLinks ? "replace" : "relabel",
+        ...(opts.acceptTruncatedBody ? { allowTruncatedBody: true } : {}),
       },
-    });
+      // Parsed on the edition each attempt reads, so source clock spellings follow it.
+      document: (_existing, edition) => {
+        const parsed = parseMarkdown(raw, file, { okfVersion: edition });
+        ignored = Object.keys(parsed.frontmatter).filter((field) => MANAGED_FIELDS.has(field));
+        const frontmatter = Object.fromEntries(Object.entries(parsed.frontmatter).filter(([field]) => !MANAGED_FIELDS.has(field)));
+        return { frontmatter: frontmatter as Frontmatter, body: parsed.body };
+      },
+    }));
   } catch (err) {
-    throw promoteWriteErrorToCliError(err, key, file);
+    throw await promoteDocCliError(err, { bundle, id, key, file, registry, versioned: opts.expectedVersion !== null });
   }
 
   const receipt: Record<string, unknown> = {
@@ -327,6 +335,7 @@ async function promoteDoc(
     size_bytes: Buffer.byteLength(raw, "utf8"),
   };
   if (result.warnings.length > 0) receipt.warnings = result.warnings;
+  if (ignored.length > 0) receipt.managed_fields_ignored = ignored;
   // Legacy-naming nudge (legacy-page.ts): the doc route is an authoring moment too — receipt-only,
   // never an error. The blob route has no frontmatter to inspect and stays untouched.
   if (isLegacyPageDoc(result.doc.frontmatter)) receipt.hint = LEGACY_PAGE_TYPE_HINT;
@@ -384,6 +393,39 @@ function promoteFileReadError(err: unknown, file: string): CliError {
 }
 
 /**
+ * The doc route's wording for a failed write: a Kind refusal says nothing was written and how to
+ * fix it (for a replace, `doc update` on the stored document when a field can be set that way); a
+ * body guard in the shared words; a target removed since `--expected-version` was read; and the
+ * conflict shapes below.
+ */
+async function promoteDocCliError(
+  err: unknown,
+  at: { bundle: Bundle; id: ConceptId; key: string; file: string; registry: KindRegistry; versioned: boolean },
+): Promise<CliError> {
+  if (err instanceof KindConformanceError || err instanceof BodyReplaceError) {
+    return mutationCliError(err, {
+      bundle: at.bundle,
+      id: at.id,
+      // A replace names the stored document, so a field's fix can be `doc update` on it.
+      mode: at.versioned ? "replace-document" : "create-only",
+      registry: at.registry,
+      helpOnKindReject: `${cliInvocation()} kinds`,
+      strictWrite: true,
+      errors: {},
+    });
+  }
+  if (err instanceof DocumentNotFoundError && at.versioned) {
+    return new CliError(
+      "NOT_FOUND",
+      `'${at.key}' does not exist (it was removed after --expected-version was read); nothing was written. ` +
+        `Promote it without --expected-version to create it.`,
+      { help: `${cliInvocation()} promote ${commandToken(at.file)} --doc-key ${commandToken(at.key)}` },
+    );
+  }
+  return promoteWriteErrorToCliError(err, at.key, at.file);
+}
+
+/**
  * Map a promote write failure to a structured CliError. A8b/c: `VersionConflict`'s envelope always
  * carries the CURRENT version (`details.actual`) so the caller can re-pull -> re-apply -> re-promote
  * without a second discovery round trip. Distinguishes the two conflict shapes: an expect-absent
@@ -398,11 +440,13 @@ function promoteWriteErrorToCliError(err: unknown, key: string, file: string): C
     if (err.expected === null) {
       return new CliError(
         "ALREADY_EXISTS",
+        // No `--expected-version <current>` here: run as printed it would replace a version the
+        // caller never read. Pulling first shows the stored bytes and gives the version to cite.
         `'${key}' already exists — promote with no --expected-version means expect-absent CREATE, ` +
-          `not an overwrite. Pass --expected-version ${current ? commandToken(current) : commandLiteral("<token>")} (from a prior ` +
-          `pull/promote receipt) to update it.`,
+          `not an overwrite. Pull it, apply your edit to what you pulled, and promote that file with ` +
+          `the --expected-version the pull reports.`,
         {
-          help: `${cliInvocation()} promote ${commandToken(file)} --doc-key ${commandToken(key)} --expected-version ${current ? commandToken(current) : commandLiteral("<token>")}`,
+          help: `${cliInvocation()} pull --doc-key ${commandToken(key)} --out <path>`,
           details: { expected: err.expected, actual: err.actual },
         },
       );

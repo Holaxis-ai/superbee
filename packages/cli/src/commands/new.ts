@@ -9,21 +9,19 @@ import { renderUsage } from "../output.js";
 // groped for a `kinds` verb they couldn't find). `new` is statically registered in
 // `KNOWN_COMMANDS`/`cli.ts` like every other command — no dynamic per-kind dispatch machinery.
 //
-// `new` validates STRICTLY (unlike `doc write`'s warn-by-default): a missing required field or a
-// value outside a declared enum is a USAGE error (exit 2), never a written-but-warned doc. Declared
-// `sections` are scaffolded as empty body headings; the kind's `path` prefix (if declared) is
-// prepended onto the id unless the id already carries it. The engine (`writeDoc`) itself performs NO
-// kind validation — this command is the one place that reads the registry and decides.
+// `new` is CLI code over the shared operations: the Kind registry it reads decides the flags, the
+// scaffolded `sections` (empty body headings) and the id (the kind's `path` prefix, if declared, is
+// prepended unless the id already carries it); `documents.create.v1` writes the document, and
+// each `--link` is `link add`'s `links.add.v1`. Validation is STRICT, as on every write: a missing
+// required field or a value outside a declared enum is a USAGE error (exit 2), never a
+// written-but-warned doc.
 //
-// `new` is create-only, not create-or-overwrite. Calling `writeDoc` unconditionally on an existing
-// id would replace its title/body/every field with the freshly scaffolded ones — the same
-// silent-data-loss class already closed for `doc write`. It writes with the engine's expect-absent
-// compare-and-swap (`expectedVersion: null`, the same create-race-closing pattern the CLI's recipe
-// machinery
-// (`installRecipe`) uses): the write succeeds only if the target id does not yet exist, and a
-// pre-existing doc maps the resulting `VersionConflict` to a structured ALREADY_EXISTS error
-// (exit 5) that hints `doc update` (to patch it) or `doc write` (to overwrite it outright and
-// deliberately).
+// `new` is create-only, not create-or-overwrite: replacing an existing id with the freshly
+// scaffolded fields and body would be the silent data loss already closed for `doc write`. The
+// create is an expect-absent compare-and-swap: it succeeds only if the target id does not yet
+// exist, and a pre-existing doc is a structured ALREADY_EXISTS error (exit 5) that hints `doc
+// update` (to patch it). The create and its links are separate writes: a link refused after the
+// create leaves the document created and says so (see the `--link` loop).
 //
 // Field flags are dynamic (kind-defined), so this command parses argv in TWO PHASES through the
 // SAME `node:util` `parseArgs` every other command uses (retiring the former hand-rolled
@@ -74,7 +72,7 @@ import { CLI_LEAVES } from "../command-spec.js";
 import { render, resolveMode } from "../output.js";
 import { cliInvocation } from "../invocation.js";
 import { writeFindings, writeFindingsHelp } from "../write-findings.js";
-import { mutateDoc } from "../mutate.js";
+import { firePostPersist, mutationCliError, runWholeWrite, type MutateResult } from "../mutate.js";
 import { kindDeclaresAnything, kindInstanceCandidate } from "@superbee/core/kind-authoring";
 import { isLegacyPageDoc, LEGACY_PAGE_TYPE_HINT } from "../legacy-page.js";
 import { boardPostPersistHook } from "../board-attribution.js";
@@ -599,13 +597,6 @@ export async function newCommand(argv: string[], deps: Partial<NewCliDeps> = {})
     suppliedByStorageField.set(coordinate.storageField, field);
     setOwn(frontmatter, coordinate.storageField, kindFieldInputValue(kind, coordinate.storageField, vals));
   }
-  // `mutateDoc` applies the resolved actor to frontmatter before strict validation, so the actor
-  // control flag (or environment default) still satisfies a kind that declares actor as required.
-  // `mutateDoc`'s validate step (strict:true below) defaults `frontmatter.timestamp` in place if
-  // still absent BEFORE validating — so a kind that declares `timestamp` required (e.g. the seeded
-  // Context Note kind) validates against a value that is actually present, not "missing because the
-  // user didn't pass --timestamp".
-
   const instance = kindInstanceCandidate(kind, frontmatter, suppliedBody);
   // `--no-prefix` uses the id VERBATIM instead of auto-prepending the kind's declared `path` — the
   // escape hatch for when a caller needs a specific id/namespace that differs from the kind's
@@ -615,50 +606,64 @@ export async function newCommand(argv: string[], deps: Partial<NewCliDeps> = {})
     ? id
     : await resolveConceptIdCliArgument(bundle, rawId, { prefix: kind.path });
 
-  // "create-only" mode: expect-absent CAS, the same closed-create-race pattern the CLI's recipe
-  // machinery (`installRecipe`) uses. A pre-existing doc at `targetId` maps to a structured, actionable
-  // ALREADY_EXISTS (exit 5) instead of silently overwriting it. Validation is STRICT (unlike `doc
-  // write`'s warn-by-default): a missing required field or a disallowed enum value rejects the
-  // write (exit 2) before any write is attempted.
+  // The create is `documents.create.v1` (`runWholeWrite` in "create-only" mode): an expect-absent
+  // compare-and-swap, so a pre-existing doc at `targetId` maps to a structured, actionable
+  // ALREADY_EXISTS (exit 5) instead of silently overwriting it, and every write is validated
+  // strictly against its Kind: a missing required field or a disallowed enum value rejects the
+  // write (exit 2) with nothing written. The Kind registry this command loaded is the one the
+  // operation validates with. The operation adds the edition's managed frontmatter (the actor
+  // flag or environment default is persisted as attribution, so it still satisfies a Kind that
+  // requires `actor`, and a Kind-required `timestamp` is defaulted before it is checked). A
+  // `timestamp` the caller set through a Kind field is authored: the write keeps it instead of its own.
   if (route) await assertResolvedLocalRouteIdentity(route);
-  const result = await mutateDoc({
-    bundle,
-    id: targetId,
-    mode: "create-only",
-    registry,
-    strict: true,
-    helpOnKindReject:
-      `${cliInvocation()} new ${commandQuoted(kind.governs)} --help` +
-      (preDir !== undefined ? ` --dir ${commandQuoted(preDir)}` : ""),
-    actor,
-    persistActor: true,
-    // Board self-attribution (PR C): fires only after the expect-absent CAS create persisted.
-    onPersisted: boardPostPersistHook(attribution, actor),
-    buildCandidate: (_existing, context) => {
-      assertStaleAfterEdition(staleAfter, context.okfVersion);
-      assertAuthoredLegacyTimestamp(frontmatter.timestamp, context.okfVersion);
-      const preparedEdition = okfVersion ?? "0.1";
-      if (context.okfVersion !== preparedEdition) {
-        throw new CliError(
-          "STALE_HEAD",
-          `the bundle OKF edition changed from '${preparedEdition}' to '${context.okfVersion}' while creating '${targetId}' — rerun the command against the current edition`,
-          { help: `${cliInvocation()} new ${commandToken(kindName)} ${commandToken(rawId)}` },
-        );
-      }
-      return instance;
-    },
-    errors: {
-      alreadyExists: () =>
-        new CliError(
-          "ALREADY_EXISTS",
-          `'${targetId}' already exists — 'new' only creates fresh instances of a kind and refuses to ` +
-            `silently overwrite one. Run '${cliInvocation()} doc update ${commandToken(targetId)}' to patch it, or ` +
-            `'${cliInvocation()} doc write ${commandToken(targetId)} --type ${commandToken(kind.governs)}' to overwrite it outright ` +
-            `and deliberately.`,
-          { help: `${cliInvocation()} doc update ${commandToken(targetId)}` },
-        ),
-    },
-  });
+  let result: MutateResult;
+  try {
+    ({ result } = await runWholeWrite({
+      bundle,
+      id: targetId,
+      registry,
+      ...(actor === undefined ? {} : { actor }),
+      mode: "create-only",
+      settings: Object.hasOwn(frontmatter, "timestamp") ? { authoredTimestamp: true } : {},
+      document: (_existing, edition) => {
+        assertStaleAfterEdition(staleAfter, edition);
+        assertAuthoredLegacyTimestamp(frontmatter.timestamp, edition);
+        const preparedEdition = okfVersion ?? "0.1";
+        if (edition !== preparedEdition) {
+          throw new CliError(
+            "STALE_HEAD",
+            `the bundle OKF edition changed from '${preparedEdition}' to '${edition}' while creating '${targetId}' — rerun the command against the current edition`,
+            { help: `${cliInvocation()} new ${commandToken(kindName)} ${commandToken(rawId)}` },
+          );
+        }
+        return instance;
+      },
+    }));
+  } catch (error) {
+    throw await mutationCliError(error, {
+      bundle,
+      id: targetId,
+      mode: "create-only",
+      registry,
+      helpOnKindReject:
+        `${cliInvocation()} new ${commandQuoted(kind.governs)} --help` +
+        (preDir !== undefined ? ` --dir ${commandQuoted(preDir)}` : ""),
+      errors: {
+        alreadyExists: () =>
+          new CliError(
+            "ALREADY_EXISTS",
+            // No `doc write` here: it replaces the whole document strictly against the Kind and
+            // sets only its own few fields, so it cannot overwrite most Kind instances.
+            `'${targetId}' already exists — 'new' only creates fresh instances of a kind and refuses to ` +
+              `silently overwrite one. Run '${cliInvocation()} doc update ${commandToken(targetId)}' to patch it, ` +
+              `or choose another id.`,
+            { help: `${cliInvocation()} doc update ${commandToken(targetId)}` },
+          ),
+      },
+    });
+  }
+  // Board self-attribution (PR C): fires only after the expect-absent create saved.
+  if (result.changed) await firePostPersist(boardPostPersistHook(attribution, actor));
 
   const saved = result.doc;
   const receipt: Record<string, unknown> = {
