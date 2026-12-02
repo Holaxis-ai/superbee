@@ -312,3 +312,25 @@ test("apply records a producer only as every write does: a person's identity as 
   const saved = data(await apply(store, { kind: "Plan", planToken: plan.planToken }, { producer: "openai/codex" }), kindsApplyDraftContract);
   assert.equal(saved.changed, true);
 });
+
+test("apply stores the door's producer as generated.by and the actor as the updater, on every edition that records one", async () => {
+  const at = "2026-12-02T12:00:00.000Z";
+  const stored = async (edition: string, ports: Record<string, unknown>) => {
+    const store = new MemoryBackend();
+    await store.writeReserved("", "index.md", `---\nokf_version: "${edition}"\n---\n`);
+    await store.write("plans/a", { id: "plans/a", frontmatter: { type: "Plan", title: "a" }, body: "# Summary\n\nbody\n" });
+    const plan = data(await preview(store, { kind: "Plan" }), kindsPreviewDraftContract);
+    data(await apply(store, { kind: "Plan", planToken: plan.planToken }, { actor: "human:pat", ...ports }), kindsApplyDraftContract);
+    return (await store.read("conventions/plan")).doc.frontmatter;
+  };
+  for (const edition of ["0.2", "0.3"]) {
+    const produced = await stored(edition, { producer: "claude-ai/0.1.0" });
+    assert.deepEqual([produced.generated, produced.superbee_updated_by], [{ by: "claude-ai/0.1.0", at }, "human:pat"], edition);
+    // Without a producer the draft is written as before: no content producer, the actor as updater.
+    const plain = await stored(edition, {});
+    assert.deepEqual([plain.generated, plain.superbee_updated_by], [undefined, "human:pat"], edition);
+  }
+  // OKF v0.1 has no generated block: the producer changes nothing.
+  const legacy = await stored("0.1", { producer: "claude-ai/0.1.0" });
+  assert.deepEqual([legacy.generated, legacy.actor], [undefined, "human:pat"]);
+});

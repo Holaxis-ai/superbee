@@ -145,9 +145,10 @@ export const kindsApplyDraft = defineOperation(kindsApplyDraftContract, async (p
     redraft = plan.redraftOver !== undefined;
     const prepared = prepareKindDraftMutation({ root: "/", backend }, plan, input.planToken, {
       ...(actor === undefined ? {} : { actor }),
+      ...recordedProducer(ports, plan.okfVersion),
       now: writeClock(ports, context),
     });
-    const result = await mutateDocument({ ...prepared.options, ...recordedProducer(ports, plan.okfVersion) });
+    const result = await mutateDocument(prepared.options);
     await reportSaved(ports, { ...result, edition: plan.okfVersion });
     const saved = parseConventionDoc(result.doc, { okfVersion: plan.okfVersion });
     const data: ApplyData = {
