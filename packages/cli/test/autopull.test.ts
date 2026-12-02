@@ -342,7 +342,8 @@ test("wiring: list / status / doc read / link show invoke the trigger; doc write
     await list(["--dir", dir], { stdout: sink, autoPull: spy("list") });
     await status(["--dir", dir], { stdout: sink, autoPull: spy("status") });
     await doc(["read", "notes/a", "--dir", dir], { stdout: sink, autoPull: spy("doc-read") });
-    await link(["show", "notes/a", "--dir", dir], { stdout: sink, autoPull: spy("link-show") });
+    // `link show` reads links through its index in private state: keep it beside the bundle.
+    await link(["show", "notes/a", "--dir", dir], { stdout: sink, autoPull: spy("link-show"), local: { home: `${dir}-home` } });
     assert.deepEqual(calls, [
       `list:${dir}`,
       `status:${dir}`,
@@ -360,6 +361,7 @@ test("wiring: list / status / doc read / link show invoke the trigger; doc write
     assert.deepEqual(calls, [], "doc write / link add never trigger the pull");
   } finally {
     await rm(dir, { recursive: true, force: true });
+    await rm(`${dir}-home`, { recursive: true, force: true });
   }
 });
 

@@ -1,7 +1,8 @@
 // Local search for every CLI door over a bundle folder: `superbee search`, the View workspace's
 // search and `op run documents.search.v1`. One source serves all three: Core's search index kept
 // on disk in the person's private state, falling back to Core's in-memory source only when that
-// index cannot be used here. No corpus size chooses between the two.
+// index cannot be used here. No corpus size chooses between the two. The same file answers the
+// local link reads (`link show`, `link list` and the link operations), with the same fallback.
 //
 // The index is derived state: one SQLite file per bundle folder (and per index build, through
 // `localSearchIndexFileKey()`), under `<state root>/search-index/`. Private state and bundle content
@@ -12,8 +13,10 @@ import { lstat, mkdir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { foldPath, type Bundle } from "@superbee/core";
+import { foldPath, type Bundle, type Link } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
+import type { EdgeSource } from "@superbee/core/edges";
+import { edgeSourceFromBackend, type QueryOptions } from "@superbee/core/engine";
 import {
   SearchBroadQueryError,
   SearchLimitError,
@@ -160,6 +163,8 @@ export class LocalSearch {
   readonly #deps: LocalSearchDeps;
   #opening: Promise<Opened> | undefined;
   readonly #noted = new Set<"build" | "fallback">();
+  /** What the first open serves, which its first-build note names. */
+  #purpose: "search" | "links" = "search";
 
   constructor(bundle: Bundle, deps: LocalSearchDeps = {}) {
     this.#bundle = bundle;
@@ -201,6 +206,78 @@ export class LocalSearch {
         return answered.text(hits);
       },
     };
+  }
+
+  /**
+   * The bundle's links for one read over `store`: the disk index's edge source when it can (its
+   * first read brings the file up to the folder), else Core's in-memory source with the same kind of
+   * note as a search's. Unreadable documents go to `onSkip`, as Core's in-memory read reports them.
+   *
+   * Another process's refresh between two calls makes the index answer `pending` (its state moved).
+   * Then the read moves once to a new source, which refreshes and pins the new state, and asks
+   * again; still not ready, it throws. It never answers `pending` as an empty read.
+   */
+  edges(store: StorageBackend = backendFor(this.#bundle), options: Pick<QueryOptions, "onSkip"> = {}): EdgeSource {
+    let chosen: Promise<EdgeSource> | undefined;
+    const source = () => (chosen ??= this.#edgeSource(store, options));
+    // The skipped documents were reported by the first source; a later one keeps its tolerance only.
+    const again = () => (chosen = this.#edgeSource(store, options.onSkip === undefined ? {} : { onSkip: () => {} }));
+    const ready = async <T extends { readonly status: string }>(read: (source: EdgeSource) => Promise<T>): Promise<T> => {
+      const first = await read(await source());
+      if (first.status === "ready") return first;
+      const second = await read(await again());
+      if (second.status === "ready") return second;
+      throw new Error("The local index kept changing while links were read. Read again.");
+    };
+    return {
+      edges: (selection, limit) => ready((source) => source.edges(selection, limit)),
+      heads: (ids) => ready((source) => source.heads(ids)),
+    };
+  }
+
+  async #edgeSource(store: StorageBackend, options: Pick<QueryOptions, "onSkip">): Promise<EdgeSource> {
+    const source = await this.#withIndex(store, async (index) => {
+      const source = index.edgeSource(options.onSkip === undefined ? {} : { onSkip: options.onSkip });
+      // Its first read refreshes the file; an index that cannot be used says so here, before any answer.
+      await source.heads([]);
+      return source;
+    });
+    return source ?? edgeSourceFromBackend(store, options);
+  }
+
+  /**
+   * The links of exactly `documents` (read by the caller) from the disk index, or undefined when
+   * it holds anything else or cannot be used here (with the same note): the caller derives them.
+   */
+  async linksOf(
+    store: StorageBackend,
+    documents: readonly { readonly id: string; readonly version: string }[],
+    okfVersion: string | undefined,
+  ): Promise<readonly Link[] | undefined> {
+    return this.#withIndex(store, (index) => index.linksOf(documents, okfVersion));
+  }
+
+  /** `read` over the disk index, or undefined with one note when the index cannot be used here. */
+  async #withIndex<T>(store: StorageBackend, read: (index: LocalSearchIndexV1) => Promise<T>): Promise<T | undefined> {
+    if (this.#opening === undefined) this.#purpose = "links";
+    const opened = await this.#open(store);
+    let unavailable: IndexUnavailable;
+    if ("index" in opened) {
+      try {
+        return await read(opened.index);
+      } catch (error) {
+        if (!(error instanceof LocalSearchIndexUnavailableError)) throw error;
+        unavailable = coreUnavailable(error, this.#home);
+      }
+    } else {
+      unavailable = opened.unavailable;
+    }
+    this.#note(
+      "fallback",
+      `note: the local index is unavailable (${unavailable.reason}: ${unavailable.message.replace(/\.$/, "")}); reading links in memory instead.` +
+        `${unavailable.help === undefined ? "" : ` To use the index, ${unavailable.help}.`.replace(/\.\.$/, ".")}\n`,
+    );
+    return undefined;
   }
 
   /** Releases the index file. Later searches open it again. */
@@ -256,8 +333,11 @@ export class LocalSearch {
     if (documents < (this.#deps.buildNoticeDocuments ?? SEARCH_INDEX_BUILD_NOTICE_DOCUMENTS)) return;
     this.#note(
       "build",
-      `note: building this bundle's search index (${documents.toLocaleString("en-US")} documents); ` +
-        "this first search takes a few seconds, later ones are fast.\n",
+      this.#purpose === "search"
+        ? `note: building this bundle's search index (${documents.toLocaleString("en-US")} documents); ` +
+            "this first search takes a few seconds, later ones are fast.\n"
+        : `note: building this bundle's local index (${documents.toLocaleString("en-US")} documents); ` +
+            "this first read takes a few seconds, later ones are fast.\n",
     );
   }
 }

@@ -1,7 +1,9 @@
 /** `documents.relationships.v1`: one page of a document's direct links, from a door's relationship
- * index when it has one, else projected from the whole graph. */
+ * index when it has one, else projected from the whole graph; a local door may page a bundle too
+ * large for the graph through its edge source. */
 import type { z } from "zod";
-import type { RelationshipPageReader } from "@superbee/core/relationships";
+import type { EdgeSource } from "@superbee/core/edges";
+import { relationshipPage, type RelationshipPageReader } from "@superbee/core/relationships";
 import { readGraph, type GraphPorts } from "./bundles-graph.js";
 import { RELATIONSHIPS_PAGE_SIZE, documentsRelationshipsContract } from "./documents-relationships-contract.js";
 import { OperationRefusal, defineOperation } from "./operation.js";
@@ -11,14 +13,24 @@ type Input = z.output<typeof documentsRelationshipsContract.input>;
 type Page = z.output<typeof documentsRelationshipsContract.data>;
 type Link = Page["links"][number];
 
+/** A local door's edge source, and the bundle id its index cursors name. */
+export interface RelationshipsBeyondGraph {
+  readonly edges: EdgeSource;
+  readonly bundleId: string;
+}
+
 /**
  * The graph's ports, and optionally `readRelationshipPage`: a door's relationship index (Core's
  * `RelationshipPageReader`). With it, only the index answers, its cursor names `bundleId` (which the
  * door must give), and `validateSnapshot` runs after the page. Without it, the page is projected
- * from `bundles.graph.v1`'s read, and its cursor is bound to that graph's `readIdentity`.
+ * from `bundles.graph.v1`'s read, and its cursor is bound to that graph's `readIdentity`. With
+ * `relationshipsBeyondGraph` too, a bundle the graph refuses as too large is paged instead through
+ * Core's `relationshipPage` over that edge source, with an index cursor naming its `bundleId`; every
+ * bundle the graph answers is answered as before.
  */
 export interface RelationshipsPorts extends GraphPorts {
   readonly readRelationshipPage?: RelationshipPageReader;
+  readonly relationshipsBeyondGraph?: RelationshipsBeyondGraph;
 }
 
 const invalid = () => new OperationRefusal("invalid_input");
@@ -86,6 +98,21 @@ export const documentsRelationships = defineOperation(
       checkActive(context);
       return page;
     }
-    return project(await readGraph(ports, false, context), input);
+    const beyond = ports.relationshipsBeyondGraph;
+    const fromEdges = async () => {
+      const read: RelationshipPageReader = (documentId, limit, after) => relationshipPage(beyond!.edges, documentId, limit, after);
+      const page = await fromIndex(read, beyond!.bundleId, input);
+      checkActive(context);
+      return page;
+    };
+    // A cursor from an edge-source page continues there.
+    if (beyond && input.cursor && "after" in input.cursor) return fromEdges();
+    try {
+      return project(await readGraph(ports, false, context), input);
+    } catch (error) {
+      // Only a first page the graph refuses as too large: a graph cursor stays the graph's.
+      if (!beyond || input.cursor || !(error instanceof OperationRefusal && error.code === "result_too_large")) throw error;
+      return fromEdges();
+    }
   },
 );

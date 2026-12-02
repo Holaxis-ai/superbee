@@ -1,6 +1,7 @@
 // Local search through the on-disk index kept in private state: the same answers as the in-memory
 // source, no corpus-size cap, nothing written inside the bundle, one file per bundle folder, the
-// in-memory fallback with its one note, and the error codes a refusal reaches the CLI with.
+// in-memory fallback with its one note, and the error codes a refusal reaches the CLI with. Link
+// reads go through the same file, with the same fallback.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { chmod, mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
@@ -16,6 +17,7 @@ import {
 } from "@superbee/core/search-index";
 import { localOperations } from "@superbee/operations/local";
 
+import { link } from "../src/commands/link.js";
 import { search } from "../src/commands/search.js";
 import { CliError, EXIT } from "../src/errors.js";
 import { cliOperationContext, localBundlePorts } from "../src/local-operations.js";
@@ -104,6 +106,77 @@ test("search answers through the disk index exactly as the in-memory source does
     // An edit outside the CLI is seen on the next search.
     await writeFile(path.join(dir, "notes/beta.md"), "---\ntype: Note\n---\nfreshneedle\n");
     assert.equal(JSON.parse((await run(["freshneedle", "--dir", dir], { home })).out).count, 1);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("link show and link list read through the same index, and in memory with one note when it is unavailable", async () => {
+  const { dir, home, cleanup } = await fixture();
+  try {
+    await writeFile(path.join(dir, "notes/beta.md"), "---\ntype: Note\n---\n[ref](alpha.md) [owner](../people/bob.md)\n");
+    await writeFile(path.join(dir, "tasks/jars.md"), "---\ntype: Task\n---\n[for](../notes/alpha.md)\n");
+    const read = async (args: string[], local: LocalSearchDeps) => {
+      let out = "";
+      let err = "";
+      await link([...args, "--dir", dir, "--json"], { stdout: (s) => void (out += s), local: { stderr: (s) => void (err += s), ...local } });
+      return { out, err };
+    };
+    const stateRoot = canonicalUserStateDir(home);
+    for (const args of [["show", "notes/alpha"], ["list"], ["list", "--to", "notes/alpha"], ["list", "--from", "notes/", "--text", "owner"]]) {
+      const disk = await read(args, { home });
+      const memory = await read(args, { home, openIndex: unavailable() });
+      assert.equal(disk.out, memory.out, args.join(" "));
+      assert.equal(disk.err, "", args.join(" "));
+      assert.match(memory.err, /^note: the local index is unavailable \(sqlite-unavailable: .*\); reading links in memory instead\.\n$/);
+      assert.deepEqual(JSON.parse(disk.out).skipped, [{ id: "broken/bad", reason: JSON.parse(disk.out).skipped[0].reason }]);
+    }
+    await stat(await searchIndexPath(stateRoot, dir));
+    // An edit outside the CLI is seen on the next read.
+    await writeFile(path.join(dir, "people/bob.md"), "---\ntype: Person\n---\n[cites](../notes/alpha.md)\n");
+    assert.deepEqual(JSON.parse((await read(["list", "--from", "people/bob"], { home })).out).edges, [{ from: "people/bob", to: "notes/alpha", text: "cites" }]);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a refresh by another process between a link read's calls is read again, never answered as no links", async () => {
+  const { dir, home, cleanup } = await fixture();
+  try {
+    await writeFile(path.join(dir, "notes/beta.md"), "---\ntype: Note\n---\n[cites](alpha.md)\n");
+    const { openLocalSearchIndex: open } = await import("@superbee/core/search-index");
+    let sources = 0;
+    let pending = 0;
+    // The first source's first call is followed by another handle's refresh after an unrelated file
+    // is added, so that source's next call answers `pending`.
+    const racing: typeof openLocalSearchIndex = async (options) => {
+      const index = await open(options);
+      return {
+        ...index,
+        edgeSource: (sourceOptions) => {
+          const source = index.edgeSource(sourceOptions);
+          if (++sources > 1) return source;
+          let calls = 0;
+          const after = async <T extends { status: string }>(read: Promise<T>): Promise<T> => {
+            const answer = await read;
+            if (answer.status === "pending") pending += 1;
+            if (++calls === 1) {
+              await writeFile(path.join(dir, "notes/gamma.md"), "---\ntype: Note\n---\nunrelated\n");
+              const other = await open(options);
+              await other.edgeSource({ onSkip: () => {} }).heads([]);
+              other.close();
+            }
+            return answer;
+          };
+          return { edges: (selection, limit) => after(source.edges(selection, limit)), heads: (ids) => after(source.heads(ids)) };
+        },
+      };
+    };
+    let out = "";
+    await link(["show", "notes/alpha", "--dir", dir, "--json"], { stdout: (s) => void (out += s), local: { home, openIndex: racing } });
+    assert.equal(pending, 1, "the race happened");
+    assert.equal(sources, 2, "the read moved to a new source once");
+    assert.deepEqual(JSON.parse(out).backlinks, [{ from: "notes/beta", text: "cites" }]);
   } finally {
     await cleanup();
   }
@@ -253,6 +326,8 @@ test("a too-broad query has its own code, not USAGE", async () => {
         throw new SearchBroadQueryError(SEARCH_LIMITS.maxEvidenceInstances, SEARCH_LIMITS.maxEvidenceInstances + 1);
       },
       text: async () => new Map(),
+      edgeSource: () => assert.fail("a search reads no links"),
+      linksOf: async () => assert.fail("a search reads no links"),
       close: () => {},
     });
     await assert.rejects(run(["honey", "--dir", dir], { home, openIndex: broad }), (error: unknown) => {

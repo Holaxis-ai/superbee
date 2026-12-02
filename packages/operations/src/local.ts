@@ -20,7 +20,7 @@ import { sectionOf } from "@superbee/core/system-documents";
 import { versionOfBytes } from "@superbee/core/versioning";
 import { FOLDER_PAGE_SIZE } from "./bundles-folder-contract.js";
 import { bundlesFolder, type FolderLister } from "./bundles-folder.js";
-import { bundlesGraph } from "./bundles-graph.js";
+import { bundlesGraph, type GraphPorts } from "./bundles-graph.js";
 import type { BundleCapabilities, PublicBundle } from "./bundles-inspect-contract.js";
 import { bundlesInspect, type InspectPorts } from "./bundles-inspect.js";
 import { bundlesModel } from "./bundles-model.js";
@@ -32,7 +32,7 @@ import { documentsEdges, type EdgeReader, type EdgeSelection } from "./documents
 import { documentsHistory, type HistoryReader, type HistoryVersion } from "./documents-history.js";
 import { documentsQuery } from "./documents-query.js";
 import { documentsRead } from "./documents-read.js";
-import { documentsRelationships } from "./documents-relationships.js";
+import { documentsRelationships, type RelationshipsBeyondGraph } from "./documents-relationships.js";
 import { documentsReplace } from "./documents-replace.js";
 import { documentsSearch } from "./documents-search.js";
 import { documentsUpdate } from "./documents-update.js";
@@ -242,6 +242,10 @@ export function localToolLister(offered: readonly string[]): InspectPorts["offer
       });
 }
 
+/** Builds an edge source over a store, for one operation. Core's in-memory source
+ * ({@link localEdgeSource}) is the default; a door may hand in another, such as its disk index. */
+export type EdgeSourceBuilder = (store: StorageBackend) => EdgeSource;
+
 /** Builds a search source over a store. Core's in-memory source is the default; a door may hand in
  * another, such as a disk-backed index. */
 export type SearchSourceBuilder = (store: StorageBackend, stop?: SearchStopV1) => Promise<SearchSource>;
@@ -277,7 +281,11 @@ export function localSearchSource(store: StorageBackend, build: SearchSourceBuil
  * runs: `search` is a fresh source on each read of it, one per search. `searchScope` binds search
  * cursors to this bundle, and `searchSource` replaces Core's in-memory search source.
  * `recipeSources` are where recipe install and evolution find a recipe (Core's built-ins unless the
- * door offers its own), and `actor` is who the door attributes writes to. `links` is what a replace
+ * door offers its own), and `actor` is who the door attributes writes to. `edgeSource` replaces
+ * Core's in-memory edge source, one per operation, and `linksOf` gives the graph its links from the
+ * same index. With `relationshipScope` (a bundle id naming this folder), a bundle too large for the
+ * whole graph pages its relationships through the edge source, with cursors that name that scope.
+ * `links` is what a replace
  * may do to links (`replace` unless the door says otherwise): a local bundle is the person's own
  * folder, and a replace names the exact version its caller read. An update keeps them. Writes run
  * Core's bundle rules (`LOCAL_WRITE_RULES`): nothing else checks the bundle's own documents here. */
@@ -286,6 +294,10 @@ export function localPorts(
   options: {
     readonly searchScope?: string;
     readonly searchSource?: SearchSourceBuilder;
+    readonly edgeSource?: EdgeSourceBuilder;
+    /** A link index's links of exactly the documents a graph read (`GraphPorts.linksOf`). */
+    readonly linksOf?: GraphPorts["linksOf"];
+    readonly relationshipScope?: string;
     readonly recipeSources?: readonly RecipeSource[];
     readonly actor?: string;
     readonly links?: LinkChange;
@@ -297,6 +309,7 @@ export function localPorts(
   } = {},
 ) {
   const offered = options.operations ?? localOperations.map(({ contract }) => contract.id);
+  const edges = () => (options.edgeSource ?? localEdgeSource)(store);
   return {
     store,
     recipeSources: options.recipeSources ?? [builtinRecipeSource()],
@@ -306,11 +319,15 @@ export function localPorts(
     rules: LOCAL_WRITE_RULES,
     deleteDocument: localDocumentDeleter(store),
     get edges(): EdgeSource {
-      return localEdgeSource(store);
+      return edges();
+    },
+    get relationshipsBeyondGraph(): RelationshipsBeyondGraph | undefined {
+      return options.relationshipScope === undefined ? undefined : { edges: edges(), bundleId: options.relationshipScope };
     },
     listFolder: localFolderLister(store),
     // Every id, whatever the maximum: the graph refuses a list longer than its own.
     listDocumentIds: () => store.list(),
+    ...(options.linksOf === undefined ? {} : { linksOf: options.linksOf }),
     describeBundle: async () => options.bundle ?? localBundleDescription(store),
     offeredTools: localToolLister(offered),
     capabilities: async () => localCapabilities(store),

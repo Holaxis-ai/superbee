@@ -32,8 +32,6 @@ import {
   readDoc,
   readBundleOkfVersion,
   parseLinks,
-  backlinks,
-  queryEdges,
   loadKinds,
   FilesystemIdentityAliasError,
   DEPENDENCIES_DOC_ID,
@@ -75,6 +73,8 @@ import { resolveActor } from "../actor.js";
 import { conceptIdFromCliArgument, resolveConceptIdCliArgument } from "../concept-id.js";
 import { mutationCliError, readStored } from "../mutate.js";
 import { backendFor } from "@superbee/core/bundle-ops";
+import { edgeSelection, findEdges } from "@superbee/core/edges";
+import { LocalSearch, type LocalSearchDeps } from "../local-search.js";
 import { linksAdd, runParsed, type LinkAddPorts, type SavedWrite } from "@superbee/operations";
 import { cliOperationContext, guardedForWrites, operationFailure } from "../local-operations.js";
 import { commandQuoted, commandToken } from "../command-text.js";
@@ -207,8 +207,11 @@ export interface LinkCliDeps {
    * runs before serving a LOCAL read (default: autopull.ts's `maybeAutoPull`).
    */
   autoPull?: (dir?: string) => Promise<unknown>;
-  /** The home whose private state holds the catalog and hosted bindings `--with` reads (default: the OS home). */
+  /** The home whose private state holds the catalog and hosted bindings `--with` reads, and the
+   * local index link reads use unless `local` names another (default: the OS home). */
   home?: string;
+  /** The local index `show` and `list` read links through (`LocalSearch`'s deps, as `search` takes them). */
+  local?: LocalSearchDeps;
 }
 
 /** A doc's `type` field, or "" when absent/non-string (mirrors `status.ts`'s own `docType`). */
@@ -305,8 +308,9 @@ export async function link(argv: string[], deps: Partial<LinkCliDeps> = {}): Pro
   const rest = argv.slice(1);
 
   if (sub === "add") return linkAdd(rest, stdout);
-  if (sub === "show") return linkShow(rest, stdout, deps.autoPull, deps.home);
-  if (sub === "list") return linkList(rest, stdout);
+  const local = deps.local ?? (deps.home === undefined ? {} : { home: deps.home });
+  if (sub === "show") return linkShow(rest, stdout, deps.autoPull, deps.home, local);
+  if (sub === "list") return linkList(rest, stdout, local);
   if (sub === "-h" || sub === "--help" || sub === undefined) {
     stdout(renderUsage(LINK_USAGE));
     return;
@@ -801,6 +805,7 @@ async function linkShow(
   stdout: (s: string) => void,
   autoPull?: (dir?: string) => Promise<unknown>,
   home?: string,
+  local: LocalSearchDeps = {},
 ): Promise<void> {
   const { values, positionals } = parseLeafOrUsage(
     () =>
@@ -900,7 +905,10 @@ async function linkShow(
   }
 
   const skipped: SkippedDoc[] = [];
-  const inbound = (await backlinks(bundle, id, { onSkip: row => skipped.push(row) })).filter((l) => !isQualifiedHref(l.href));
+  // Backlinks of an exact id only: a trailing slash names no document and cites nothing.
+  const inbound = id.endsWith("/")
+    ? []
+    : (await indexedEdges(bundle, { to: id }, (row) => skipped.push(row), local)).filter((l) => !isQualifiedHref(l.href));
   // Distinct link texts across BOTH directions, captured BEFORE filtering — fuel for the
   // zero-match near-miss hint below. Exact match means a typo ('contain' for 'contains') would
   // otherwise read as an empty graph; naming what IS there mirrors `doc read --field`'s
@@ -977,7 +985,7 @@ async function linkShow(
  * flag, AND across the two flags) and each accept an exact id or a trailing-slash prefix. CLI
  * path aliases are resolved once before entering core's exact canonical selector contract.
  */
-async function linkList(argv: string[], stdout: (s: string) => void): Promise<void> {
+async function linkList(argv: string[], stdout: (s: string) => void, local: LocalSearchDeps = {}): Promise<void> {
   const { values } = parseLeafOrUsage(
     () =>
       parseArgs({
@@ -1066,7 +1074,7 @@ async function linkList(argv: string[], stdout: (s: string) => void): Promise<vo
   let scopedEdges: Link[];
   let skipped: SkippedDoc[];
   try {
-    ({ edges: scopedEdges, skipped } = await localEdges(bundle, scopeFilter));
+    ({ edges: scopedEdges, skipped } = await localEdges(bundle, scopeFilter, local));
   } catch (err) {
     throw classifyBundleError(err);
   }
@@ -1103,8 +1111,26 @@ async function linkList(argv: string[], stdout: (s: string) => void): Promise<vo
  * `okf:` href without `//` also parses as a local relative edge; it is a cross-bundle link
  * (invalid_ref in status), never a local one. Core's errors reach the caller as thrown.
  */
-async function localEdges(bundle: Bundle, filter: EdgeFilter): Promise<{ edges: Link[]; skipped: SkippedDoc[] }> {
+async function localEdges(bundle: Bundle, filter: EdgeFilter, local: LocalSearchDeps): Promise<{ edges: Link[]; skipped: SkippedDoc[] }> {
   const skipped: SkippedDoc[] = [];
-  const edges = (await queryEdges(bundle, filter, { onSkip: row => skipped.push(row) })).filter((e) => !isQualifiedHref(e.href));
+  const edges = (await indexedEdges(bundle, filter, (row) => skipped.push(row), local)).filter((e) => !isQualifiedHref(e.href));
   return { edges, skipped };
+}
+
+/**
+ * Core's edge read (`findEdges`, ordered by from, to and text) over the bundle's local index, or
+ * in memory when the index cannot be used here (`LocalSearch.edges`). Selectors are checked first,
+ * so a bad one reads nothing.
+ */
+async function indexedEdges(bundle: Bundle, filter: EdgeFilter, onSkip: (row: SkippedDoc) => void, deps: LocalSearchDeps): Promise<Link[]> {
+  const selection = edgeSelection(filter);
+  const local = new LocalSearch(bundle, deps);
+  try {
+    // `LocalSearch.edges` answers ready or throws.
+    const read = await findEdges(local.edges(backendFor(bundle), { onSkip }), selection);
+    if (read.status !== "ready") throw new Error("The local index answered no links. Read again.");
+    return [...read.edges];
+  } finally {
+    local.close();
+  }
 }
