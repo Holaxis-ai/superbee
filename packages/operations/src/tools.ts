@@ -22,6 +22,7 @@ import { documentsRelationshipsContract } from "./documents-relationships-contra
 import { documentsReplaceContract } from "./documents-replace-contract.js";
 import { documentsSearchContract } from "./documents-search-contract.js";
 import { documentsUpdateContract } from "./documents-update-contract.js";
+import { documentsVerifyContract } from "./documents-verify-contract.js";
 import { kindsChangeFieldContract } from "./kinds-change-field-contract.js";
 import { linksAddContract } from "./links-add-contract.js";
 import { recipesApplyEvolutionContract, recipesPreviewEvolutionContract } from "./recipes-evolution-contract.js";
@@ -176,6 +177,13 @@ export const OPERATION_TOOLS: readonly OperationTool[] = Object.freeze([
     "Update a Superbee document",
     `Change part of a document. Send expectedVersion, the version from your last read or write (each write returns the next one as data.version), to refuse the change if the document changed since; without it the change applies to the document as it is then, never over a concurrent change, and a fieldAction edit or replace-all is refused. Send only the change: setFields {field: value} and removeFields [field] for frontmatter; bodyEdit {oldText, newText} replaces one passage that occurs exactly once (read first; to append, use the body's last line as oldText and repeat it in newText); or body for a whole new body. tags and sources change only with fieldAction, alone in its call: {action: "add", field: "tags", value: "planning"} ("remove", "replace-all"). Type and ${MANAGED_FIELDS} cannot be set. ${LINK_RULE} An update cannot remove or relabel an existing link: read the whole document and call replace_document. After version_conflict or an unknown outcome, read the document again before retrying.`,
     write(true, false),
+  ),
+  row(
+    documentsVerifyContract,
+    "verify_document",
+    "Record a verification of a document",
+    "Record that you have verified a document as it stands: it appends one event to the document's verified list. Who verified is the identity this connection was admitted as, and when is the server's time; neither is input. Send expectedVersion, the version you reviewed, to refuse if the document changed since. The body and other fields are unchanged. data.trust is the document's trust tier after the write. Needs an OKF 0.2 or 0.3 bundle.",
+    write(false, false),
   ),
   row(
     kindsChangeFieldContract,

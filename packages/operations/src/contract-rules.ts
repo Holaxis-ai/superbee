@@ -33,6 +33,9 @@ export function isBundleId(id: string): boolean {
 export const BUNDLE_SECTIONS = Object.freeze(["documents", "conventions", "views", "superbee"] as const);
 export type BundleSection = (typeof BUNDLE_SECTIONS)[number];
 
+/** Core's `TRUST_TIERS` (`@superbee/core/verification`), lowest to highest. */
+export const TRUST_TIERS = Object.freeze(["unverified", "machine-confirmed", "human-reviewed"] as const);
+
 /** Core's `SEARCH_LIMITS` (`@superbee/core/search`). */
 export const SEARCH_LIMITS = Object.freeze({
   maxQueryBytes: 1_024,

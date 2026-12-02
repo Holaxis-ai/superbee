@@ -63,10 +63,12 @@ test("the contracts entry loads, validates and advertises with Core unresolvable
       !contracts.documentsRelationshipsContract.input.safeParse({ documentId: "notes/one", cursor: { bundleId: "Team", documentId: "notes/one", after: { direction: "incoming", documentId: "notes/two", labelKey: version } } }).success,
       contracts.bundlesInspectContract.input.safeParse({ operations: ["documents.read.v1"] }).success,
       contracts.bundlesListContract.input.safeParse({}).success,
+      contracts.documentsVerifyContract.input.safeParse({ documentId: "notes/one", expectedVersion: version }).success,
+      !contracts.documentsVerifyContract.input.safeParse({ documentId: "notes/one", by: "human:eve" }).success,
     ];
     console.log(JSON.stringify(checks));
   `;
   const ran = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8" });
   assert.equal(ran.status, 0, ran.stderr);
-  assert.deepEqual(JSON.parse(ran.stdout), Array(13).fill(true));
+  assert.deepEqual(JSON.parse(ran.stdout), Array(15).fill(true));
 });

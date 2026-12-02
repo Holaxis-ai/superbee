@@ -36,6 +36,7 @@ import { documentsRelationships } from "./documents-relationships.js";
 import { documentsReplace } from "./documents-replace.js";
 import { documentsSearch } from "./documents-search.js";
 import { documentsUpdate } from "./documents-update.js";
+import { documentsVerify } from "./documents-verify.js";
 import { kindsChangeField } from "./kinds-change-field.js";
 import { linksAdd } from "./links-add.js";
 import type { Operation, OperationAnswer, OperationContext, OperationContract } from "./operation.js";
@@ -356,6 +357,8 @@ export const localOperations: readonly LocalOperation[] = Object.freeze([
   local(documentsSearch, (all) => all),
   // A local replace may remove links; a local update keeps them, as it always has.
   local(documentsUpdate, ({ links: _links, ...all }) => all),
+  // The verifier is the door's actor; without one the operation refuses.
+  local(documentsVerify, (all) => all),
   local(kindsChangeField, ({ links: _links, ...all }) => all),
   local(linksAdd, ({ links: _links, ...all }) => all),
   local(recipesApplyEvolution, (all) => all),

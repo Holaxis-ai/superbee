@@ -74,6 +74,7 @@ export const workspaceAliases = {
       "@superbee/core/kind-undeclared-fields": r("../core/src/kind-undeclared-fields.ts"),
       "@superbee/core/link-add": r("../core/src/link-add.ts"),
       "@superbee/core/link-findings": r("../core/src/link-findings.ts"),
+      "@superbee/core/okf-actor": r("../core/src/okf-actor.ts"),
       "@superbee/core/path-fold": r("../core/src/path-fold.ts"),
       "@superbee/core/qualified-links": r("../core/src/qualified-links.ts"),
       "@superbee/core/query-selection": r("../core/src/query-selection.ts"),
