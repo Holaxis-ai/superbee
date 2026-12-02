@@ -41,22 +41,19 @@ function run(home: string, args: string[]): Promise<ChildResult> {
 }
 
 /**
- * Each child takes two bounded locks before it changes anything: the private state root's
- * initialization lock, then the catalog lock. When either wait runs out the child changes nothing
- * and says to re-run (TRANSIENT "workspace catalog is busy" with `retryable: true`, or "timed out
- * waiting for filesystem mutation lock ... retry the mutation"). A real caller re-runs on those
- * answers, so the concurrency tests do too: what they prove is that every mutation lands exactly
- * once, not that a slow shared runner lets each child through inside one lock wait.
+ * Each child takes two bounded locks before it changes anything: the private state root's, then
+ * the catalog's. When either wait runs out on a live holder, the child changes nothing and answers
+ * TRANSIENT with `retryable: true`. A real caller re-runs on that answer, so the concurrency tests
+ * do too: what they prove is that every mutation lands exactly once, not that a slow shared runner
+ * lets each child through inside one lock wait.
  */
 async function runUntilNotBusy(home: string, args: string[], attempts = 10): Promise<ChildResult> {
   for (let attempt = 1; ; attempt += 1) {
     const result = await run(home, args);
-    const catalogBusy = /^\s*code: TRANSIENT$/m.test(result.stdout) &&
-      /workspace catalog is busy/.test(result.stdout) &&
+    const retryable = result.status === 1 &&
+      /^\s*code: TRANSIENT$/m.test(result.stdout) &&
       /^\s*retryable: true$/m.test(result.stdout);
-    const stateRootBusy = /timed out waiting for filesystem mutation lock .*retry the mutation/.test(result.stdout) &&
-      /The lock guards '[^']*\.superbee-state'/.test(result.stdout);
-    if (result.status !== 1 || !(catalogBusy || stateRootBusy) || attempt === attempts) return result;
+    if (!retryable || attempt === attempts) return result;
   }
 }
 
