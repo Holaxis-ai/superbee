@@ -43,6 +43,7 @@ import {
   wholeDocumentRequest,
   HOSTED_MANAGED_FIELDS,
   HOSTED_PRODUCER,
+  isPushableProducer,
   IMPORT_CARRIED_FIELDS,
   IMPORT_DROPPED_FIELDS,
   WHOLE_DOCUMENT_SETTLEMENT,
@@ -1167,6 +1168,63 @@ test("via: the agent a client names rides each write and its lookup exactly as t
     await assert.rejects(carrier.json("/sync/v1/create", {}, new AbortController().signal, { maximum: 1024, via }), (error: unknown) => error instanceof HostedCarrierError && error.code === "denied", via);
   }
   assert.equal(sent.length, 3);
+});
+
+test("producer: the producer an intent recorded rides its write and its lookup exactly as the golden exchanges send it, and one a push may not name never leaves", async () => {
+  const golden = (name: string) => JSON.parse(readFileSync(path.join(HERE, "fixtures", "hosted-sync-v1", `${name}.json`), "utf8")) as Exchange;
+  const created = golden("create-200-ok-producer");
+  const looked = golden("outcome-200-committed-create-producer");
+  const replaced = golden("replace-200-ok-producer");
+  const sent: { path: string; headers: Headers; body: string }[] = [];
+  let answers: Exchange[] = [];
+  const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    sent.push({ path: new URL(String(input)).pathname, headers: new Headers(init?.headers), body: String(init?.body) });
+    const answer = answers.shift()!;
+    return new Response(answer.response.body, { status: answer.response.status, headers: answer.response.headers });
+  }) as typeof globalThis.fetch;
+  const carrier = createFetchCarrier({ baseUrl: "https://hosted.example", fetch, credentials: async () => ({ Authorization: "Bearer token" }) });
+  const binding = created.request.headers["x-superbee-checkout"]!;
+  const superbee = (headers: Headers | Record<string, string>) => [...new Headers(headers)].filter(([name]) => name.startsWith("x-superbee-"));
+  const intentOf = (requestId: string, base: string | null, body: string, producer?: string): OperationIntent => {
+    const content = stringifyDoc({ type: "Note" } as never, body);
+    return { requestId, kind: "document.write", target: "notes/producer", base, local: versionOfBytes(content), content, createdAt: new Date(NOW).toISOString(), attempts: 0, state: "pending", ...(producer === undefined ? {} : { producer }) };
+  };
+  const create = intentOf(created.request.headers["x-superbee-write-request"]!, null, "producer", "anthropic/claude");
+  const over = (intent: OperationIntent) => createWholeDocumentTransport({ carrier, bundleId: "notes.a", binding, intentFor: async () => intent, remote: { read: async () => assert.fail("no read"), operationsRetentionMs: async () => 2_592_000_000 }, now: () => NOW });
+  // The create, its lookup and the replace carry exactly the golden superbee headers, for the same write.
+  const sameWrite = (body: string, golden: string) => assert.deepEqual({ ...JSON.parse(body), body: undefined }, { ...JSON.parse(golden), body: undefined });
+  answers = [created, looked, replaced];
+  const committed = await over(create).submit(create);
+  assert.deepEqual(committed, { kind: "committed", version: JSON.parse(created.response.body).data.version });
+  assert.deepEqual([sent[0]!.path, superbee(sent[0]!.headers)], ["/sync/v1/create", superbee(created.request.headers)]);
+  sameWrite(sent[0]!.body, created.request.body);
+  await over(create).lookup(create.requestId);
+  assert.deepEqual([sent[1]!.path, superbee(sent[1]!.headers)], ["/sync/v1/outcome", superbee(looked.request.headers)]);
+  sameWrite(sent[1]!.body, looked.request.body);
+  const replace = intentOf(replaced.request.headers["x-superbee-write-request"]!, JSON.parse(created.response.body).data.version, "producer edited", "anthropic/claude");
+  await over(replace).submit(replace);
+  assert.deepEqual([sent[2]!.path, superbee(sent[2]!.headers)], ["/sync/v1/replace", superbee(replaced.request.headers)]);
+  sameWrite(sent[2]!.body, replaced.request.body);
+  // An intent that recorded none sends none, whatever its content names (an intent journaled before
+  // producers were recorded is looked up as it was written); a delete never names one.
+  answers = [golden("create-200-ok")];
+  const stamped = stringifyDoc({ type: "Note", generated: { by: "anthropic/claude", at: "2030-01-01T00:00:00.000Z" } } as never, "producer");
+  const plain: OperationIntent = { ...intentOf(create.requestId, null, "producer"), content: stamped, local: versionOfBytes(stamped) };
+  await over(plain).submit(plain);
+  assert.equal(sent[3]!.headers.get("x-superbee-producer"), null);
+  assert.equal(wholeDocumentRequest("notes.a", { ...create, kind: "document.delete", base: JSON.parse(created.response.body).data.version }).kind, "delete");
+  // The rule: an agent's own `<producer>/<version>` name, never a scheme form, a host-assigned name or a sign-in-verified client's.
+  for (const producer of ["anthropic/claude", "openai/codex", "openai/gpt-5.1", "acme/agent:2", "a/b"]) assert.equal(isPushableProducer(producer), true, producer);
+  const refused = ["", "anthropic", "human:ada", "process:superbee", "process:superbee-hosted", "person:both", "mcp/unverified-client", "MCP/x", "agent/3f2c", "app/notes", "connection/9b1e", "superbee/cli", "chatgpt.com/oauth-client", "claude.ai/oauth-x", "a/b/c", " anthropic/claude", "anthropic/claude ", "anthropic/clau de", "anthropic/cl\u00e9", `a/${"b".repeat(127)}`];
+  for (const producer of refused) {
+    assert.equal(isPushableProducer(producer), false, producer);
+    // A recorded one the host would refuse is refused before sending: by the request, and by the carrier.
+    assert.throws(() => wholeDocumentRequest("notes.a", { ...create, producer }), WholeDocumentInputError, producer);
+    await assert.rejects(carrier.json("/sync/v1/create", {}, new AbortController().signal, { maximum: 1024, producer }), (error: unknown) => error instanceof HostedCarrierError && error.code === "denied", producer);
+  }
+  assert.equal(sent.length, 4);
+  // The golden refusal names a producer the rule refuses.
+  assert.equal(isPushableProducer(golden("write-400-invalid-producer").request.headers["x-superbee-producer"]), false);
 });
 
 // ── history pages ────────────────────────────────────────────────────────────────────────────

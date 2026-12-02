@@ -26,9 +26,9 @@ import path from "node:path";
 import { commitLocal, deleteLocal, UNSETTLED_STATES, type LocalBundle } from "@superbee/browser-local";
 import { DOCUMENT_DELETE_KIND, equalJournalValue } from "@superbee/core/journaled-backend";
 import type { MalformedDocumentCode } from "@superbee/core";
-import { assertSafeConceptId, BodyReplaceError, conceptIdFromPath, foldPath, guardDroppedLinks, CONVENTION_TYPE, InvalidInputError, isConventionId, isReservedFile, MalformedDocumentError, parseMarkdown, VersionConflict, type Frontmatter, type JournaledBackend, type OkfDocument, type OkfAuthoringVersion } from "@superbee/core";
+import { assertSafeConceptId, BodyReplaceError, conceptIdFromPath, foldPath, guardDroppedLinks, CONVENTION_TYPE, InvalidInputError, isConventionId, isReservedFile, MalformedDocumentError, okfValuesEqual, parseMarkdown, VersionConflict, type Frontmatter, type JournaledBackend, type OkfDocument, type OkfAuthoringVersion } from "@superbee/core";
 import { parseLinks } from "@superbee/core/engine";
-import { DELETIONS_HELD_REFUSAL_CODE, MAXIMUM_ACCEPTED_DELETIONS, type HostedDefinitionWrites, type HostedRootWrites, FRONTMATTER_KEY_LIMIT, HOSTED_MANAGED_FIELDS, WHOLE_DOCUMENT_BOUNDS, wholeDocumentRequest, WholeDocumentInputError } from "@superbee/core/hosted-transport";
+import { DELETIONS_HELD_REFUSAL_CODE, MAXIMUM_ACCEPTED_DELETIONS, type HostedDefinitionWrites, type HostedRootWrites, FRONTMATTER_KEY_LIMIT, HOSTED_MANAGED_FIELDS, isPushableProducer, WHOLE_DOCUMENT_BOUNDS, wholeDocumentRequest, WholeDocumentInputError } from "@superbee/core/hosted-transport";
 import { mintRequestId } from "@superbee/core/uncertain-write";
 import type { IntentRecord, NewIntentRecord } from "@superbee/core/journaled-backend";
 
@@ -681,6 +681,21 @@ export function documentInputBound(stated: number | null | undefined): number {
 }
 
 /** Why a document is too large to send, naming the host's bound and the document's size as sent. */
+/**
+ * The content producer a push names for a file (`X-Superbee-Producer`), recorded with its intent:
+ * the file's `generated.by` when a tool stamped `generated` since the version the checkout holds
+ * (a CLI write by an agent), and only when it is a producer a push may name. A hand edit leaves
+ * `generated` as it was, so it names none and the host records its own.
+ */
+function pushedProducer(file: Frontmatter, stored: Frontmatter | undefined): string | undefined {
+  const generated = (file as Record<string, unknown>).generated;
+  if (generated === null || typeof generated !== "object" || Array.isArray(generated)) return undefined;
+  const by = (generated as Record<string, unknown>).by;
+  if (!isPushableProducer(by)) return undefined;
+  if (stored !== undefined && okfValuesEqual(generated, (stored as Record<string, unknown>).generated)) return undefined;
+  return by;
+}
+
 function tooLarge(id: string, size: number, stated: number | null | undefined): string {
   const kib = (bytes: number) => Math.ceil(bytes / 1024);
   const bound = documentInputBound(stated);
@@ -871,6 +886,7 @@ export async function scanCheckout(context: ScanContext): Promise<ScanReport> {
     const observedVersion = stored.document?.version;
     const okf03 = context.okfVersion === "0.3";
     const accepting = context.replaceLinks === id && observedVersion !== undefined;
+    const producer = pushedProducer(parsed.frontmatter, stored.document?.doc.frontmatter);
     let committed;
     try {
       committed = await commitLocal(local, id, {
@@ -880,6 +896,7 @@ export async function scanCheckout(context: ScanContext): Promise<ScanReport> {
         ...((accepting || okf03) && observedVersion !== undefined ? { expectedVersion: observedVersion } : {}),
         ...(accepting ? { bodyReplace: { replaceLinks: true } } : {}),
         buildCandidate: () => ({ frontmatter: parsed.frontmatter, body: parsed.body }),
+        ...(producer !== undefined ? { intentProducer: producer } : {}),
       });
     } catch (error) {
       if (error instanceof BodyReplaceError && error.finding.reason === "dropped_links") {

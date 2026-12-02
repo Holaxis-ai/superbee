@@ -129,7 +129,7 @@ const BINDING = `sha256:${"c".repeat(64)}`;
 
 test("the fake answers every golden /sync/v1 exchange in the host's shape", async () => {
   const host = new FakeHost();
-  const sendTo = (to: FakeHost, route: string, body: unknown, options: { requestId?: string | null; bearer?: string; recreate?: string; via?: string; acceptDeletes?: string } = {}) =>
+  const sendTo = (to: FakeHost, route: string, body: unknown, options: { requestId?: string | null; bearer?: string; recreate?: string; via?: string; producer?: string; acceptDeletes?: string } = {}) =>
     to.fetch(`${to.origin}/sync/v1/${route}`, {
       method: "POST",
       headers: {
@@ -139,11 +139,12 @@ test("the fake answers every golden /sync/v1 exchange in the host's shape", asyn
         ...(options.requestId === null ? { "X-Superbee-Checkout": BINDING } : {}),
         ...(options.recreate === undefined ? {} : { "X-Superbee-Recreate": options.recreate }),
         ...(options.via === undefined ? {} : { "X-Superbee-Via": options.via }),
+        ...(options.producer === undefined ? {} : { "X-Superbee-Producer": options.producer }),
         ...(options.acceptDeletes === undefined ? {} : { "X-Superbee-Accept-Deletes": options.acceptDeletes }),
       },
       body: JSON.stringify(body),
     });
-  const send = (route: string, body: unknown, options: { requestId?: string | null; bearer?: string; recreate?: string; via?: string } = {}) => sendTo(host, route, body, options);
+  const send = (route: string, body: unknown, options: { requestId?: string | null; bearer?: string; recreate?: string; via?: string; producer?: string } = {}) => sendTo(host, route, body, options);
   const [firstId, first] = [...host.docs][0]!;
   const create = (documentId: string, body = "two") => ({ bundleId: BUNDLE, documentId, expectAbsent: true, frontmatter: { type: "Note" }, body });
   const replace = (expectedVersion: string, body: string) => ({ bundleId: BUNDLE, documentId: firstId, expectedVersion, frontmatter: { type: "Note" }, body });
@@ -220,6 +221,15 @@ test("the fake answers every golden /sync/v1 exchange in the host's shape", asyn
   await observe("run-400-invalid-input", send("run", history("notes/via", BUNDLE, "documents.history.v1", "ro.a")));
   await observe("unknown-route-404", send("nope", {}));
   await observe("write-400-invalid-via", send("create", create("notes/x"), { requestId: identity(23), via: "Claude Code" }));
+  // A push naming its document's content producer: a create, its lookup, a replace, and one a push may not name.
+  const producer = "anthropic/claude";
+  const producerCreated = await json(send("create", create("notes/producer", "producer"), { requestId: identity(25), producer }));
+  observed.set("create-200-ok-producer", await answerOf(await send("create", create("notes/producer", "producer"), { requestId: identity(25), producer })));
+  await observe("outcome-200-committed-create-producer", send("outcome", create("notes/producer", "producer"), { requestId: identity(25), producer }));
+  assert.deepEqual(host.docs.get("notes/producer")?.frontmatter.generated, { by: producer, at: (host.docs.get("notes/producer")!.frontmatter.generated as { at: string }).at });
+  const producerReplace = { bundleId: BUNDLE, documentId: "notes/producer", expectedVersion: producerCreated.data.version, frontmatter: { type: "Note" }, body: "producer edited" };
+  await observe("replace-200-ok-producer", send("replace", producerReplace, { requestId: identity(26), producer }));
+  await observe("write-400-invalid-producer", send("create", create("notes/x"), { requestId: identity(27), producer: "mcp/unverified-client" }));
   host.hook = (call) => (call.requestId === identity(21) ? { kind: "unknown" } : undefined);
   await observe("create-200-write-outcome-unknown", send("create", create("notes/unknown"), { requestId: identity(21) }));
   host.hook = undefined;

@@ -373,7 +373,7 @@ export interface IntentRecord extends OperationIntent {
 
 /** The caller-supplied part of a new intent; the adapter fills content, version, sequence, and state. */
 export type NewIntentRecord = Pick<IntentRecord, "requestId" | "kind" | "target" | "base" | "baseContent" | "createdAt"> &
-  Partial<Pick<IntentRecord, "after" | "recreates" | "bodyReplace">>;
+  Partial<Pick<IntentRecord, "after" | "recreates" | "producer" | "bodyReplace">>;
 
 /** Capture durable per-request edit intent before an adapter queues asynchronous work. */
 export function captureNewDocumentIntent(intent: NewIntentRecord): NewIntentRecord {
