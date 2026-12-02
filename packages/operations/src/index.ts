@@ -26,13 +26,7 @@ export { documentsVerify, type VerifyPorts } from "./documents-verify.js";
 export { documentsDelete, type DeletePorts, type DocumentDeleter, type DocumentRemoval } from "./documents-delete.js";
 export { documentsSearch, type SearchPorts } from "./documents-search.js";
 export { QUERY_MAX_FRONTMATTER_BYTES, QueryHeadTooLargeError, documentsQuery, type QueryPorts } from "./documents-query.js";
-export {
-  documentsEdges,
-  type EdgeRead,
-  type EdgeReader,
-  type EdgeSelection,
-  type EdgesPorts,
-} from "./documents-edges.js";
+export { documentsEdges, type EdgesPorts } from "./documents-edges.js";
 export { bundlesModel } from "./bundles-model.js";
 export { bundlesFolder, type FolderLister, type FolderPorts } from "./bundles-folder.js";
 export { bundlesGraph, type GraphCache, type GraphPorts, type IndexedGraph } from "./bundles-graph.js";

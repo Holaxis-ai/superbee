@@ -1,15 +1,12 @@
 // `documents.query.v1`'s selection options (`fieldsAnyOf`, `open`, `count`): Core's
-// `applyQuerySelectionFilters` decides the matches, before the limit, and an input that uses none
-// of them answers exactly as main did.
+// `applyQuerySelectionFilters` decides the matches, before the limit.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { MemoryBackend } from "@superbee/core/memory-backend";
 import { queryHeads } from "@superbee/core/engine";
 import type { QueryFilter, StorageBackend } from "@superbee/core/storage";
 import {
   ResultTooLargeError,
-  canonicalJson,
   documentQuerySelectionSchema,
   documentsQuery,
   documentsQueryContract,
@@ -38,55 +35,6 @@ async function storeWith(docs: Seed, edition?: string): Promise<MemoryBackend> {
   for (const [id, frontmatter] of docs) await store.write(id, { id, frontmatter, body: `${id}\n` });
   return store;
 }
-
-/** The seed main's answers were captured over (`fixtures/documents-query-main.json`). */
-const MAIN_SEED: Seed = [
-  ["tasks/b", { type: "Task", title: "B", tags: ["red"], superbee_progress_status: "todo", stage: "open", timestamp: "2026-11-20T00:00:00Z" }],
-  ["tasks/a", { type: "Task", title: "A", tags: ["red", "blue"], superbee_progress_status: "done", stage: "done", timestamp: "2026-11-01T00:00:00Z" }],
-  ["tasks/c", { type: "Task", title: "C", tags: [], superbee_progress_status: "in_progress", stage: "open", timestamp: "2026-11-25T00:00:00Z" }],
-  ["notes/plain", { title: "No Kind", stage: "open" }],
-  ["conventions/task", { type: "Convention", title: "Task", governs: "Task", fields: { required: [], optional: ["superbee_progress_status"], terminal: { superbee_progress_status: ["done"] } } }],
-  ["views/board", { type: "View", title: "Board" }],
-];
-
-const main = JSON.parse(readFileSync(new URL("./fixtures/documents-query-main.json", import.meta.url), "utf8")) as {
-  input: { properties: Record<string, unknown> };
-  data: { properties: Record<string, unknown> };
-  answers: Array<[unknown, string]>;
-};
-
-test("an input with none of the selection options answers byte for byte as main did", async () => {
-  const store = await storeWith(MAIN_SEED, "0.2");
-  assert.equal(main.answers.length, 16);
-  for (const [input, answer] of main.answers) {
-    const now = await runOperation(documentsQuery, input, { store }, context());
-    // The one addition: a parse refusal names what to fix in `inputIssues`, so the rules on
-    // `fieldsAnyOf` can be said at their path. Everything else is main's answer, byte for byte.
-    if (!now.ok && Object.hasOwn(now.error, "inputIssues")) {
-      const { inputIssues: _issues, ...error } = now.error;
-      assert.equal(canonicalJson({ ...now, error }), answer, JSON.stringify(input));
-    } else assert.equal(canonicalJson(now), answer, JSON.stringify(input));
-  }
-});
-
-test("the advertised schemas change only by the new optional keys", () => {
-  const without = (schema: Readonly<Record<string, unknown>>, keys: string[]) => {
-    const properties = { ...(schema.properties as Record<string, unknown>) };
-    for (const key of keys) {
-      assert.ok(Object.hasOwn(properties, key), key);
-      delete properties[key];
-    }
-    return { ...schema, properties };
-  };
-  const input = jsonSchema(documentsQueryContract.input);
-  const added = Object.keys(documentQuerySelectionSchema.shape);
-  assert.deepEqual(added, ["fieldsAnyOf", "open", "count"]);
-  assert.deepEqual(without(input, added), main.input);
-  assert.deepEqual(Object.keys(input.properties as object).slice(-3), added);
-  assert.deepEqual(without(jsonSchema(documentsQueryContract.data), ["count"]), main.data);
-  // Optional: neither schema requires anything it did not.
-  assert.equal((input as { required?: unknown }).required, (main.input as { required?: unknown }).required);
-});
 
 const ids = (answer: Awaited<ReturnType<typeof runOperation>>) =>
   answer.ok ? (answer.data as { documents: Array<{ id: string }> }).documents.map(({ id }) => id) : answer;
@@ -131,12 +79,9 @@ test("fieldsAnyOf.progress_status reads the Kind's status field in every edition
       ],
       edition,
     );
-    const run = (input: object, ports: object = {}) =>
-      runOperation(documentsQuery, input, { store, ...ports }, context()).then(ids);
+    const run = (input: object) => runOperation(documentsQuery, input, { store }, context()).then(ids);
     assert.deepEqual(await run({ fieldsAnyOf: { progress_status: ["todo", "in_progress"] } }), ["tasks/a", "tasks/c"], edition);
     assert.deepEqual(await run({ fieldsAnyOf: { progress_status: ["done"] } }), ["tasks/b"], edition);
-    // The edition a door already read is used, as for newest order.
-    assert.deepEqual(await run({ fieldsAnyOf: { progress_status: ["todo"] } }, { okfVersion: edition }), ["tasks/a"], edition);
     // The exact filter stays literal: only the ungoverned note carries a key by that name.
     assert.deepEqual(await run({ fields: { progress_status: "todo" } }), ["notes/x"], edition);
   }

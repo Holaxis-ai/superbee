@@ -29,13 +29,10 @@ import { MalformedDocumentError, type HeadResult, type QueryFilter, type Storage
 import { sectionOf, type BundleSection } from "@superbee/core/system-documents";
 import { QUERY_MAX_DOCUMENTS, type QueryOrder } from "./documents-query-contract.js";
 
-/** Keyset paging and the bundle's edition when the door already read it (both optional). */
+/** Keyset paging, a selection and a count (all optional). */
 export interface QueryPaging {
   /** Only rows whose id sorts after this string, in code-unit order ("" starts a walk). Id order only. */
   readonly after?: string;
-  /** The bundle's declared OKF edition (`null`: it declares none). When present, `order: "newest"`
-   * does not read and parse the root `index.md` again. */
-  readonly okfVersion?: string | null;
   /** Keeps the heads, of those that pass the filter, that the query selects. */
   readonly select?: (heads: HeadResult[]) => HeadResult[];
   /** Every matching head, the limit ignored, in no promised order. */
@@ -72,10 +69,7 @@ export async function queryLimitedHeads(
     }
     // The clock parses under the bundle's declared edition. An unreadable root means no edition,
     // so `newest` does not fail where an `id` query succeeds.
-    const okfVersion =
-      paging.okfVersion !== undefined
-        ? (paging.okfVersion ?? undefined)
-        : await readBundleOkfVersion(backend).catch(() => undefined);
+    const okfVersion = await readBundleOkfVersion(backend).catch(() => undefined);
     checkActive();
     return sortByMeaningfulChange(heads, okfVersion).slice(0, limit);
   };

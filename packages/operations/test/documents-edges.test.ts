@@ -1,13 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  documentsEdges,
-  runOperation,
-  type EdgeRead,
-  type EdgeReader,
-  type EdgeSelection,
-  type OperationContext,
-} from "../dist/index.js";
+import type { EdgeReadV1, EdgeSelectionV1, EdgeSource } from "@superbee/core/edges";
+import { documentsEdges, runOperation, type OperationContext } from "../dist/index.js";
 
 const context = (overrides: Partial<OperationContext> = {}): OperationContext => ({
   requestId: "request-1",
@@ -24,30 +18,32 @@ const refusal = (code: string, message: string, retryable = false) => ({
 });
 
 const ROWS = [
-  { from: "tasks/a", to: "people/bob", text: "Bob" },
-  { from: "tasks/b", to: "people/bob", text: "owner" },
+  { from: "tasks/a", to: "people/bob", text: "Bob", href: "../people/bob.md" },
+  { from: "tasks/b", to: "people/bob", text: "owner", href: "../people/bob.md" },
 ];
 
-function reader(answer: EdgeRead = { status: "ready", edges: ROWS }) {
-  const asked: Array<[EdgeSelection, number]> = [];
-  const readEdges: EdgeReader = async (selection, limit) => {
-    asked.push([selection, limit]);
-    return answer;
+function source(answer: EdgeReadV1 = { status: "ready", edges: ROWS, more: false }) {
+  const asked: Array<[EdgeSelectionV1, number | undefined]> = [];
+  const edges: EdgeSource = {
+    async edges(selection, limit) {
+      asked.push([selection, limit]);
+      return answer;
+    },
+    heads: async () => ({ status: "uninstalled" }),
   };
-  return { readEdges, asked };
+  return { edges, asked };
 }
 
-test("the index's rows are the answer, and the selectors reach it as facets of ids and prefixes", async () => {
-  const { readEdges, asked } = reader();
-  const answer = await runOperation(documentsEdges, { to: "people/bob" }, { readEdges }, context());
-  assert.equal(JSON.stringify(answer), JSON.stringify({ ok: true, operationId: "documents.edges.v1", data: { edges: ROWS } }));
-  await runOperation(
-    documentsEdges,
-    { from: ["tasks/", "tasks/a", "tasks/a"], text: " Bob " },
-    { readEdges },
-    context(),
-  );
-  await runOperation(documentsEdges, {}, { readEdges }, context());
+test("the source's rows are the answer without their href, and the selectors reach it as facets of ids and prefixes", async () => {
+  const { edges, asked } = source();
+  const answer = await runOperation(documentsEdges, { to: "people/bob" }, { edges }, context());
+  assert.deepEqual(answer, {
+    ok: true,
+    operationId: "documents.edges.v1",
+    data: { edges: ROWS.map(({ from, to, text }) => ({ from, to, text })) },
+  });
+  await runOperation(documentsEdges, { from: ["tasks/", "tasks/a", "tasks/a"], text: " Bob " }, { edges }, context());
+  await runOperation(documentsEdges, {}, { edges }, context());
   assert.deepEqual(asked, [
     [{ to: { ids: ["people/bob"], prefixes: [] } }, 1000],
     [{ from: { ids: ["tasks/a"], prefixes: ["tasks/"] }, text: " Bob " }, 1000],
@@ -55,33 +51,24 @@ test("the index's rows are the answer, and the selectors reach it as facets of i
   ]);
 });
 
-test("an index that is not ready refuses with its own code, message and retry hint", async () => {
-  const cases: Array<[EdgeRead["status"], ReturnType<typeof refusal>]> = [
-    ["pending", refusal("backend_unavailable", "Links are still being indexed. Try again.", true)],
-    ["uninstalled", refusal("links_unavailable", "Links are not indexed for this bundle.")],
+test("a source that is not ready, or has more rows than the limit, refuses with its own code, message and retry hint", async () => {
+  const cases: Array<[EdgeReadV1, ReturnType<typeof refusal>]> = [
+    [{ status: "pending" }, refusal("backend_unavailable", "Links are still being indexed. Try again.", true)],
+    [{ status: "uninstalled" }, refusal("links_unavailable", "Links are not indexed for this bundle.")],
     [
-      "too_large",
+      { status: "ready", edges: [], more: true },
       refusal("result_too_large", "More than 1000 links match, or their text is too large. Narrow the selectors."),
     ],
   ];
-  for (const [status, expected] of cases)
-    assert.deepEqual(
-      await runOperation(documentsEdges, {}, reader({ status } as EdgeRead), context()),
-      expected,
-      status,
-    );
+  for (const [read, expected] of cases)
+    assert.deepEqual(await runOperation(documentsEdges, {}, source(read), context()), expected, JSON.stringify(read));
 });
 
-test("more than 1000 rows from an index breaks the answer's schema: internal_error, never a cut", async () => {
-  const edges = Array.from({ length: 1001 }, (_, i) => ({ from: `a/${i}`, to: "b", text: "t" }));
-  assert.deepEqual(
-    await runOperation(documentsEdges, {}, reader({ status: "ready", edges }), context()),
-    refusal("internal_error", "The operation could not be completed."),
-  );
-});
-
-test("selectors outside the schema are refused before the index is asked", async () => {
-  const readEdges: EdgeReader = async () => assert.fail("the index must not be asked");
+test("selectors outside the schema are refused before the source is asked", async () => {
+  const edges: EdgeSource = {
+    edges: async () => assert.fail("the source must not be asked"),
+    heads: async () => assert.fail("the source must not be asked"),
+  };
   for (const input of [
     { from: "" },
     { from: "   " },
@@ -94,7 +81,7 @@ test("selectors outside the schema are refused before the index is asked", async
     { bundleId: "a.b" },
   ])
     assert.deepEqual(
-      await runOperation(documentsEdges, input, { readEdges }, context()),
+      await runOperation(documentsEdges, input, { edges }, context()),
       refusal("invalid_input", "The operation input is invalid."),
       JSON.stringify(input),
     );
