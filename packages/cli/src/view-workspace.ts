@@ -5,7 +5,6 @@ import {
   createBundlelessViewContext,
   createWorkspaceViewServices,
   type ViewAuthorizationStore,
-  listViewCatalogPage,
   mayResumePageLaunch,
   mintActiveViewLaunch,
   mintTransientViewLaunch,
@@ -118,24 +117,6 @@ export interface ViewWorkspace {
     bounded: boolean;
   }>;
   search(input: unknown): Promise<Record<string, unknown>>;
-  listViews(afterId?: string): Promise<{
-    entries: readonly {
-      id: string;
-      title: string;
-      access: Access;
-      description?: string;
-      presentation?: string;
-      timestamp?: string;
-    }[];
-    registeredTotal: number;
-    excludedAccess: number;
-    invalidRegistrations: number;
-    pageUnavailableEntries: number;
-    skippedDocuments: number;
-    examined: number;
-    truncated: boolean;
-    nextAfterId?: string;
-  }>;
   open(input: ViewInput): Promise<ActiveView>;
   captureRegisteredView(viewId: string): Promise<RegisteredViewReceipt>;
   reopenRegisteredView(receipt: RegisteredViewReceipt): Promise<ActiveView>;
@@ -415,13 +396,6 @@ function createViewWorkspace(
     async search(input) {
       return { ...((await dataOf("documents.search.v1", input)) as Record<string, unknown>) };
     },
-    listViews: (afterId) =>
-      listViewCatalogPage(bundle, {
-        afterId,
-        limit: 20,
-        scanLimit: 40,
-        access: ["bundle-read", "bundle-propose"],
-      }),
     async approve(id) {
       const launch = launches.resolveLaunch(id);
       if (!launch || launch.capability === "none")

@@ -43,6 +43,7 @@ test("the UI host's socket binds 127.0.0.1 and is unreachable on a non-loopback 
   try {
     handle = await bootUiServer({
       mode: "dir",
+      listViews: async () => [],
       bundle: { root: "mem://loopback-binding", backend: new MemoryBackend() },
       sessionSecret: "loopback-binding-secret",
       renderDocument: ({ body }) => ({ html: body, bounded: false }),

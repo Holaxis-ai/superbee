@@ -63,6 +63,7 @@ All are reads except the four document writes (`documents.create.v1`, `documents
 | `recipes.apply-evolution.v1` | Applies exactly the previewed plan, or refuses saying what was written | `store`; `recipeSources`; optional `actor` |
 | `recipes.preview-install.v1` | The documents a recipe would create at a retained time (`preparedAt`), each target's action, what blocks the plan, and the token an apply sends back | `store`; `recipeSources`; a door's limits, each optional: `connectors`, `setLimits`, `readTargets`, `checkDefinitions`, `mayApply`; and `onInstalled` (Core's result). Every door installs into every edition Core writes, keeps a document that matches the recipe's or that this recipe wrote at an older version, blocks any other different target (`target_conflict`), and installs Kinds that link to a Kind the bundle lacks (listed as `missingKinds`) |
 | `recipes.apply-install.v1` | Creates exactly the previewed documents with Core's installer, all at once through `commitSet` where the door gives one, or refuses saying what was written. A View's HTML file travels in the same set as its registry (`files`), so both are saved or neither; without a set, the file is written through `store` before its registry. Every door installs Views | `store`; `recipeSources`; the preview's limits; optional `actor`, `commitSet` (`InstallSetCommit`: Core's `DocumentSetCommit` plus the View files the set creates) and `onInstalled` (Core's whole install result) |
+| `views.list.v1` | One page of the bundle's registered Views in id order, at most 100, keyset paging by `after`: each document Core's registration rule accepts (`parseRegistration`: typed `View`, its id under `views-registry/` or `pages-registry/`, its entry under `views/` or `pages/`, a valid `entry_version` when given), with its version, declared `access` and, where the document has them within their bounds, `title`, `description`, `presentation`, `actor` and `timestamp`. The entry is not read: whether a View's HTML runs is checked when it opens | `store` |
 
 Core's `StorageBackend` has no link index, folder listing or paged history with a sequence
 number, so those three reads take a port of their own. Its `delete` names no removal, so
@@ -85,8 +86,9 @@ source builder (`searchSource`).
 The CLI runs its local reads through these: `doc read` (`documents.read.v1`), `list`/`query`
 (`documents.query.v1`, every page in id order; the comma sets, logical `progress_status`, `--open`,
 newest-first order and the total count are the command's own, over those pages, with the folder
-listed once per command; a head the operation cannot answer is skipped and named), `search` (`documents.search.v1` over the local search index) and `doc
-history` (`documents.history.v1`, paged), and `link connected` runs `documents.connected.v1`. Its `kind field` runs `kinds.change-field.v1`, and `kind draft` runs `kinds.preview-draft.v1` (without `--apply`) and `kinds.apply-draft.v1` (with it); `kind dismiss` creates the decline record with `documents.create.v1`. The local MCP app reaches every local operation through
+listed once per command; a head the operation cannot answer is skipped and named), `search` (`documents.search.v1` over the local search index), `doc
+history` (`documents.history.v1`, paged) and `view list` (`views.list.v1`, every page; the web
+launcher lists the same rows), and `link connected` runs `documents.connected.v1`. Its `kind field` runs `kinds.change-field.v1`, and `kind draft` runs `kinds.preview-draft.v1` (without `--apply`) and `kinds.apply-draft.v1` (with it); `kind dismiss` creates the decline record with `documents.create.v1`. The local MCP app reaches every local operation through
 the CLI's `view-workspace/v1`: a workspace's `runOperation` runs it on the folder (a hosted
 checkout's folder too, with its writes held to what sync can send), and the catalog runs a local
 or Git workspace's operations by id.

@@ -52,6 +52,7 @@ async function bootDir(extra: Partial<UiServerOptions>): Promise<UiServerHandle>
   const bundle = memoryBundle();
   return bootUiServer({
     mode: "dir",
+    listViews: async () => [],
     bundle,
     router: createBundleRouter(bundle),
     sessionSecret: SECRET,

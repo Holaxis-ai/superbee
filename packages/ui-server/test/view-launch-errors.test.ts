@@ -15,6 +15,7 @@ const HEADERS = {
 async function boot(bundle: Bundle): Promise<UiServerHandle> {
   return bootUiServer({
     mode: "dir",
+    listViews: async () => [],
     bundle,
     router: createBundleRouter(bundle),
     sessionSecret: SECRET,

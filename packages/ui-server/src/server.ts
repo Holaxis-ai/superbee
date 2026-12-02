@@ -43,7 +43,6 @@ import {
   SessionViewAuthorizationStore,
   type TrustedActionService,
   launchIsCurrent,
-  listViewCatalog,
   mintActiveViewLaunch,
   pageLaunchAuthorizationSubject,
   resolvePageLaunchAuthorization,
@@ -161,6 +160,9 @@ export interface UiServerOptions extends CommonUiServerOptions {
   loadSharingSummary?: () => Promise<SharingSummary>;
   /** Consumer-owned registered-workspace rows for the home surface. */
   loadWorkspaces?: () => Promise<WorkspaceSummaryEntry[]>;
+  /** Consumer-owned: the bundle's registered Views for the launcher, the rows `views.list.v1`
+   * answers. Every consumer supplies it; the runtime never lists Views itself. */
+  listViews: () => Promise<readonly unknown[]>;
   /** Process management exists only for CLI-owned local instances. */
   management?: UiManagementOptions;
 }
@@ -640,17 +642,11 @@ async function kindsResponse(options: UiServerOptions): Promise<Response> {
   });
 }
 
-/** The web launcher's projection of the same durable View catalog used by CLI and MCP. */
+/** The launcher's Views: the consumer's `views.list.v1` rows, as the CLI and MCP list them. */
 async function viewsResponse(options: UiServerOptions): Promise<Response> {
   try {
-    const catalog = await listViewCatalog(options.bundle);
-    return new Response(JSON.stringify({
-      views: catalog.entries,
-      total: catalog.total,
-      invalidRegistrations: catalog.invalidRegistrations,
-      unavailableEntries: catalog.unavailableEntries,
-      skippedDocuments: catalog.skippedDocuments,
-    }), {
+    const views = await options.listViews();
+    return new Response(JSON.stringify({ views }), {
       status: 200,
       headers: { "content-type": "application/json; charset=utf-8" },
     });
@@ -658,7 +654,7 @@ async function viewsResponse(options: UiServerOptions): Promise<Response> {
     return jsonError(
       502,
       "RUNTIME",
-      "could not read the View catalog",
+      "could not read the bundle's Views",
     );
   }
 }

@@ -105,6 +105,7 @@ test("launch identity is the host's own hash, not the version the upstream asser
   try {
     const server = await bootUiServer({
       mode: "dir",
+      listViews: async () => [],
       router: NO_ROUTER,
       bundle: upstream.bundle,
       sessionSecret: SECRET,
@@ -141,6 +142,7 @@ test("a pinned upstream version cannot hold a launch current across a byte swap"
   try {
     const server = await bootUiServer({
       mode: "dir",
+      listViews: async () => [],
       router: NO_ROUTER,
       bundle: upstream.bundle,
       sessionSecret: SECRET,
@@ -189,6 +191,7 @@ test("an approval for the honest bytes does not admit substituted bytes under th
     const authorizations = new SessionViewAuthorizationStore();
     const server = await bootUiServer({
       mode: "dir",
+      listViews: async () => [],
       router: NO_ROUTER,
       bundle: upstream.bundle,
       sessionSecret: SECRET,
