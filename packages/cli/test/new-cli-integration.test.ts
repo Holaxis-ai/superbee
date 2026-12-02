@@ -9,20 +9,23 @@ import { spawnSync } from "node:child_process";
 
 import { CONVENTION_TYPE, initBundle, readDoc, writeDoc, type Bundle } from "@superbee/core";
 import { shellArg } from "../src/invocation.js";
-import { extractSerializedField } from "./support/rendered-command.js";
+import { extractSerializedField, parseCommandLine } from "./support/rendered-command.js";
 
 const cliBin = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../superbee/dist/superbee.mjs");
 const T = "2026-07-01T00:00:00.000Z";
 
-test("built CLI new persists prototype-looking options as exact own properties and rejects omissions", async () => {
+// `new` creates through `documents.create.v1`, which refuses the field names `__proto__`,
+// `constructor` and `prototype` as every other document write does (`doc update` already refused
+// them): nothing is written. Other prototype-looking names are ordinary own properties.
+test("built CLI new persists prototype-looking options as exact own properties, refuses unsafe names and rejects omissions", async () => {
   assert.ok(existsSync(cliBin), "root npm run build must create the built CLI before this proof runs");
   const dir = await mkdtemp(path.join(tmpdir(), "aslite-new-built-"));
   try {
     const bundle: Bundle = { root: dir };
     await initBundle(dir, { okfVersion: "0.1" });
-    const cases = [
-      { field: "__proto__", args: ["--__proto__", "proto-value"], expected: "proto-value", values: ["proto-value"] },
-      { field: "constructor", args: ["--constructor=ctor-value"], expected: "ctor-value", values: ["ctor-value"] },
+    const cases: { field: string; args: string[]; expected?: unknown; values?: string[] }[] = [
+      { field: "__proto__", args: ["--__proto__", "proto-value"], values: ["proto-value"] },
+      { field: "constructor", args: ["--constructor=ctor-value"], values: ["ctor-value"] },
       { field: "toString", args: ["--toString", "first", "--toString", "second"], expected: ["first", "second"] },
     ];
     for (const entry of cases) {
@@ -41,11 +44,17 @@ test("built CLI new persists prototype-looking options as exact own properties a
 
       const presentId = `present-${suffix}`;
       const result = spawnSync("node", [cliBin, "new", kindName, presentId, ...entry.args, "--dir", dir, "--json"], { encoding: "utf8" });
-      assert.equal(result.status, 0, `stdout=${result.stdout} stderr=${result.stderr}`);
-      const saved = await readDoc(bundle, presentId);
-      assert.equal(Object.prototype.hasOwnProperty.call(saved.frontmatter, entry.field), true);
-      assert.deepEqual((saved.frontmatter as Record<string, unknown>)[entry.field], entry.expected);
-      assert.equal(Object.getPrototypeOf(saved.frontmatter), Object.prototype);
+      if (entry.expected === undefined) {
+        assert.equal(result.status, 2, `stdout=${result.stdout} stderr=${result.stderr}`);
+        assert.match(result.stdout, /A field name is empty, reserved or longer than 256 bytes/);
+        await assert.rejects(() => readDoc(bundle, presentId));
+      } else {
+        assert.equal(result.status, 0, `stdout=${result.stdout} stderr=${result.stderr}`);
+        const saved = await readDoc(bundle, presentId);
+        assert.equal(Object.prototype.hasOwnProperty.call(saved.frontmatter, entry.field), true);
+        assert.deepEqual((saved.frontmatter as Record<string, unknown>)[entry.field], entry.expected);
+        assert.equal(Object.getPrototypeOf(saved.frontmatter), Object.prototype);
+      }
 
       const missingId = `missing-${suffix}`;
       const missing = spawnSync("node", [cliBin, "new", kindName, missingId, "--dir", dir, "--json"], { encoding: "utf8" });
@@ -305,5 +314,93 @@ test("built CLI new and doc write refuse a non-canonical new id with the hosted 
     assert.equal((await readDoc(bundle, bad)).body.trim(), "new");
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+/** The built CLI's answer to `argv` against `dir`: exit status, its `message` and `help` fields, and all it printed. */
+function runBuilt(dir: string, argv: readonly string[]): { status: number | null; message?: string; help?: string; text: string } {
+  const result = spawnSync("node", [cliBin, ...argv, "--dir", dir], { encoding: "utf8" });
+  const text = `${result.stdout}${result.stderr}`;
+  return { status: result.status, message: extractSerializedField(text, "message"), help: extractSerializedField(text, "help"), text };
+}
+
+/** A printed command's argv after the CLI's own name, with placeholders filled; `runBuilt` adds `--dir`. */
+function printed(command: string, fill: Record<string, string> = {}): string[] {
+  const argv = parseCommandLine(command);
+  return argv.slice(argv.indexOf("superbee") + 1).map((word) => {
+    if (Object.hasOwn(fill, word)) return fill[word]!;
+    assert.doesNotMatch(word, /^<.*>$/, `unfilled placeholder ${word} in ${command}`);
+    return word;
+  }).filter((word, index, all) => word !== "--dir" && all[index - 1] !== "--dir");
+}
+
+// `new` creates through `documents.create.v1`: the refusals every document write gives, with
+// nothing written, and each command a refusal suggests runs as printed and does what it says.
+test("built CLI new refuses as every write does, and its suggested commands run as printed", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "aslite-new-operations-"));
+  const legacy = await mkdtemp(path.join(tmpdir(), "aslite-new-operations-01-"));
+  try {
+    const bundle: Bundle = { root: dir };
+    await initBundle(dir, { okfVersion: "0.2" });
+    await writeDoc(bundle, {
+      id: "conventions/task",
+      frontmatter: { type: CONVENTION_TYPE, governs: "Task", path: "tasks/", sections: ["Goal"], fields: { required: ["owner"], optional: ["title"] } },
+      body: "",
+    });
+    await writeDoc(bundle, {
+      id: "conventions/managed",
+      frontmatter: { type: CONVENTION_TYPE, governs: "Managed", fields: { required: [], optional: ["okf_version", "superbee_updated_by"] } },
+      body: "",
+    });
+    assert.equal(runBuilt(dir, ["new", "Task", "t1", "--owner", "ada"]).status, 0);
+
+    // An existing id: the `doc update` remedy asks for a field, and its own help then patches it.
+    const exists = runBuilt(dir, ["new", "Task", "t1", "--owner", "bo"]);
+    assert.equal(exists.status, 5, exists.text);
+    assert.match(String(exists.message), /Run 'npx --no-install superbee doc update tasks\/t1' to patch it, or choose another id\.$/);
+    const asks = runBuilt(dir, printed(String(exists.help)));
+    assert.equal(asks.status, 2, asks.text);
+    const patched = runBuilt(dir, printed(String(asks.help), { "<t>": "Patched" }));
+    assert.equal(patched.status, 0, patched.text);
+    assert.equal((await readDoc(bundle, "tasks/t1")).frontmatter.title, "Patched");
+
+    // A Kind refusal: its help prints the Kind's fields, as printed (with --dir).
+    const missing = runBuilt(dir, ["new", "Task", "t2"]);
+    assert.equal(missing.status, 2, missing.text);
+    const help = spawnSync("node", [cliBin, ...parseCommandLine(String(missing.help)).slice(3)], { encoding: "utf8" });
+    assert.equal(help.status, 0, help.stderr);
+    assert.match(help.stdout, /--owner <v> {2}required/);
+    assert.equal(existsSync(path.join(dir, "tasks/t2.md")), false);
+
+    // A reserved id is refused before the Kind is checked.
+    const reserved = runBuilt(dir, ["new", "Task", "index", "--no-prefix"]);
+    assert.equal(reserved.status, 2, reserved.text);
+    assert.match(String(reserved.message), /'index' maps to a reserved file/);
+
+    // A Kind field named for managed frontmatter is refused, as `doc update` refuses it.
+    for (const field of ["okf_version", "superbee_updated_by"]) {
+      const managed = runBuilt(dir, ["new", "Managed", "m/one", `--${field}`, "x"]);
+      assert.equal(managed.status, 2, managed.text);
+      assert.match(String(managed.message), /Managed frontmatter is set by the server/);
+    }
+    assert.equal(existsSync(path.join(dir, "m/one.md")), false);
+    assert.equal(runBuilt(dir, ["new", "Managed", "m/one"]).status, 0);
+
+    // OKF 0.1: an authored timestamp must be one the edition reads, as on every write.
+    await initBundle(legacy, { okfVersion: "0.1" });
+    await writeDoc({ root: legacy }, {
+      id: "conventions/ctx",
+      frontmatter: { type: CONVENTION_TYPE, governs: "Ctx", fields: { required: ["timestamp"], optional: [] }, timestamp: T },
+      body: "",
+    });
+    const junk = runBuilt(legacy, ["new", "Ctx", "c1", "--timestamp", "yesterday"]);
+    assert.equal(junk.status, 2, junk.text);
+    assert.match(String(junk.message), /Send timestamp as a date and time this bundle's OKF edition reads/);
+    assert.equal(existsSync(path.join(legacy, "c1.md")), false);
+    assert.equal(runBuilt(legacy, ["new", "Ctx", "c1", "--timestamp", "2026-10-01T00:00:00Z"]).status, 0);
+    assert.equal((await readDoc({ root: legacy }, "c1")).frontmatter.timestamp, "2026-10-01T00:00:00.000Z");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(legacy, { recursive: true, force: true });
   }
 });
