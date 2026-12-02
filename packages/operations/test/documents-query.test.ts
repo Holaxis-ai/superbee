@@ -18,6 +18,14 @@ const refusal = (code: string, message: string, retryable = false) => ({
   error: { code, message, retryable },
 });
 const INVALID = refusal("invalid_input", "The operation input is invalid.");
+/** A parse refusal also names what to fix (`inputIssues`, since the selection options); compared
+ * here without it, which is the answer main gave. */
+const withoutIssues = (answer: Awaited<ReturnType<typeof runOperation>>) => {
+  if (answer.ok) return answer;
+  const { inputIssues, ...error } = answer.error as Record<string, unknown>;
+  assert.ok(Array.isArray(inputIssues) && inputIssues.length > 0);
+  return { ...answer, error };
+};
 
 type Seed = Array<[string, Record<string, unknown>]>;
 async function storeWith(docs: Seed, root?: string): Promise<MemoryBackend> {
@@ -112,7 +120,7 @@ test("the limit defaults to 25 and is bounded at 100", async () => {
   assert.equal(((await runOperation(documentsQuery, {}, { store }, context()).then(ids)) as string[]).length, 25);
   assert.equal(((await runOperation(documentsQuery, { limit: 100 }, { store }, context()).then(ids)) as string[]).length, 100);
   for (const limit of [0, 101, 2.5, "10"])
-    assert.deepEqual(await runOperation(documentsQuery, { limit }, { store }, context()), INVALID, String(limit));
+    assert.deepEqual(withoutIssues(await runOperation(documentsQuery, { limit }, { store }, context())), INVALID, String(limit));
 });
 
 test("input outside the schema is refused", async () => {
@@ -128,7 +136,7 @@ test("input outside the schema is refused", async () => {
     { order: "oldest" },
     { bundleId: "a.b" },
   ])
-    assert.deepEqual(await runOperation(documentsQuery, input, { store }, context()), INVALID, JSON.stringify(input));
+    assert.deepEqual(withoutIssues(await runOperation(documentsQuery, input, { store }, context())), INVALID, JSON.stringify(input));
 });
 
 /** A store whose stored bytes for `bad` do not parse, on every read path. */

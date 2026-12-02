@@ -74,6 +74,7 @@ export {
   QUERY_ORDERS,
   QUERY_SKIPPED_REASON_CHARS,
   documentQueryFilterSchema,
+  documentQuerySelectionSchema,
   documentsQueryContract,
   type DocumentQueryFilter,
   type QueryOrder,

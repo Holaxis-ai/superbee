@@ -5,8 +5,9 @@ import { renderUsage } from "../output.js";
 // Reads through `documents.query.v1` (the filter facets are ANDed; reserved index.md/log.md are
 // always excluded), paged in id order at the operation's own maximum — HEAD projections (id +
 // frontmatter + version), never bodies: every row here reads only frontmatter. The OR sets, the
-// logical progress_status field, --open, the newest-first order and the total count are this
-// command's own, applied over every page. Results default to a UNIFORM, flat row shape
+// logical progress_status field and --open ride the operation's selection options (Core's
+// `applyQuerySelectionFilters`, as Views use); the newest-first order and the total count are this
+// command's own, over every page. Results default to a UNIFORM, flat row shape
 // ({ id, type, title, timestamp }) so TOON renders them as a compact scannable table; the full
 // frontmatter + body of any row is available via `superbee doc read <id>`.
 //
@@ -28,11 +29,9 @@ import { renderUsage } from "../output.js";
 //   - Set membership on `--field`: a COMMA in the value is OR-within-that-field (`progress_status=todo,
 //     in_progress`), AND unchanged across different `--field` flags/keys. A single-member value (no
 //     comma) still rides core's `QueryFilter.fields` push-down byte-identically; a multi-member value
-//     is READER-SIDE post-filtering over the (possibly still push-down-narrowed) result, reusing
-//     core's own `matchesFilter` predicate per candidate member rather than a second coercion
-//     implementation — no engine/wire change for the OR semantics.
+//     (and any progress_status value) is the operation's `fieldsAnyOf`, where Core trims each member.
 //   - `--open`: exclude docs whose OWN declared kind marks their current field value(s) terminal
-//     (`isTerminal`, `@superbee/core`'s kinds.ts). Purely declaration-driven and reader-side;
+//     (the operation's `open`, Core's `isTerminal`). Purely declaration-driven;
 //     an ungoverned type, a kind with no terminal declaration, or a doc missing the field are all
 //     INCLUDED (not-terminal is the semantic, never a hardcoded status string).
 import { parseArgs } from "node:util";
@@ -42,8 +41,6 @@ import {
   TRUST_TIER_FIELD,
   trustTier,
   loadKinds,
-  isTerminal,
-  matchesFilter,
   readBundleOkfVersion,
   readKindField,
   progressStatusCoordinate,
@@ -264,11 +261,22 @@ export async function list(argv: string[], deps: Partial<ListCliDeps> = {}): Pro
   // fail the whole scan — one bad file must not blind the agent to every other doc (AXI §5/§6).
   // Head projections, not full docs: every row below reads only id + frontmatter.
   const skipped: { id: string; reason: string }[] = [];
-  const queried = await queryEveryHead(bundle, filter, skipped);
+  // The OR sets, the logical progress_status field and --open are the operation's selection, so
+  // each page holds only matches.
+  const fieldsAnyOf = { ...orFieldSets, ...(progressFieldSet ? { [PROGRESS_STATUS_FIELD]: progressFieldSet } : {}) };
+  const queried = await queryEveryHead(
+    bundle,
+    {
+      ...filter,
+      ...(Object.keys(fieldsAnyOf).length > 0 ? { fieldsAnyOf } : {}),
+      ...(values.open ? { open: true } : {}),
+    },
+    skipped,
+  );
   let docs = queried.heads;
 
-  // Registry cache: loaded AT MOST once per invocation, on demand — the OR-field post-filter below
-  // never needs it (matchesFilter is registry-free), only --open and the two kind-column forks do.
+  // Registry cache: loaded AT MOST once per invocation, on demand — only --open's no-op line and the
+  // two kind-column forks need it here; the operation loads its own for the selection.
   let registryCache: KindRegistry | undefined;
   const getRegistry = async (): Promise<KindRegistry> => {
     registryCache ??= await loadKinds(bundle);
@@ -284,34 +292,8 @@ export async function list(argv: string[], deps: Partial<ListCliDeps> = {}): Pro
     return okfVersionCache;
   };
 
-  // OR-within-field post-filter for every multi-member --field (comma
-  // sets). AND across fields (a doc must satisfy EVERY field's set), each field itself OR'd across
-  // its declared members. Reuses core's OWN exact-match predicate (`matchesFilter`) per candidate
-  // member instead of a second value-coercion implementation — reader-side only, no engine/wire
-  // change (the single-member case above already rode the real push-down).
-  for (const [field, members] of Object.entries(orFieldSets)) {
-    docs = docs.filter((d) => members.some((m) => matchesFilter(d, { fields: { [field]: m } })));
-  }
-  if (progressFieldSet) {
-    const registry = await getRegistry();
-    const okfVersion = await getOkfVersion();
-    docs = docs.filter((doc) => {
-      const kind = registry.kinds.get(String(doc.frontmatter.type ?? ""));
-      if (!kind) return false;
-      const raw = readKindField(okfVersion, kind, doc.frontmatter, PROGRESS_STATUS_FIELD);
-      const actual = raw === undefined || raw === null
-        ? []
-        : (Array.isArray(raw) ? raw : [raw]).map((value) => String(value));
-      return progressFieldSet!.some((value) => actual.includes(value));
-    });
-  }
-
-  // --open excludes a doc whose own kind declares a terminal
-  // set (`kind.fields.terminal`) that its current frontmatter matches (`isTerminal`) — purely
-  // declaration-driven: an ungoverned type, a governed type with no terminal declaration, or a doc
-  // missing the field are all kept (not-terminal is the safe default). A bundle where NO kind
-  // declares ANY terminal set makes --open a structural no-op; that's reported via a help line
-  // below rather than silently doing nothing.
+  // --open was applied by the operation. A bundle where NO kind declares ANY terminal set makes it
+  // a structural no-op; that's reported via a help line below rather than silently doing nothing.
   let openNoopReason: string | undefined;
   if (values.open) {
     const registry = await getRegistry();
@@ -320,12 +302,6 @@ export async function list(argv: string[], deps: Partial<ListCliDeps> = {}): Pro
     );
     if (!anyTerminalDeclared) {
       openNoopReason = "no kind declares terminal values — --open filtered nothing";
-    } else {
-      docs = docs.filter((d) => {
-        const kind = registry.kinds.get(typeof d.frontmatter.type === "string" ? d.frontmatter.type : "");
-        if (!kind) return true;
-        return !isTerminal(kind, d.frontmatter);
-      });
     }
   }
 
@@ -535,7 +511,7 @@ interface QueriedHeads {
  */
 async function queryEveryHead(
   bundle: Bundle,
-  filter: QueryFilter,
+  filter: QueryFilter & { fieldsAnyOf?: Record<string, string[]>; open?: boolean },
   skipped: { id: string; reason: string }[],
 ): Promise<QueriedHeads> {
   // The bundle folder is listed once per command and every page reuses those ids; a store without a
