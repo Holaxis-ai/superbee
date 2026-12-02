@@ -12,8 +12,7 @@ import { CliError } from "../src/errors.js";
 const INVALID = ["2026-09-08", "2026-09-08T12:30:00", "September 8, 2026", "2026-02-30T12:30:00Z", "", "   "];
 const VALID = ["2026-09-08T12:30:00Z", "2026-09-08T12:30:00-06:00"];
 type Command = "write" | "update" | "new";
-// `new` authors the legacy clock with --timestamp; `doc write` and `doc update` never do: the write
-// operations manage `timestamp`.
+// No CLI write authors the legacy clock: the write operations manage `timestamp`.
 
 async function fixture(edition: "0.1" | "0.2" = "0.2") {
   const dir = await mkdtemp(path.join(tmpdir(), "superbee-legacy-clock-"));
@@ -35,45 +34,20 @@ async function run(command: Command, route: string[], timestamp: string, id = co
   return JSON.parse(output) as Record<string, unknown>;
 }
 
-for (const command of ["new"] as const) {
-  test(`${command}: v0.2 raw legacy clock validates before normalization/no-op`, async () => {
-    const { dir, bundle } = await fixture();
-    const route = ["--dir", dir];
+for (const edition of ["0.1", "0.2"] as const) {
+  test(`new and write: ${edition} refuse --timestamp, valid or not, and write nothing`, async () => {
+    const { dir } = await fixture(edition);
     try {
       const before = await readFile(path.join(dir, "existing.md"), "utf8");
-      for (const value of INVALID) {
-        await assert.rejects(run(command, route, value), (err: unknown) => {
-          assert.ok(err instanceof CliError);
-          assert.equal(err.code, "USAGE");
-          assert.match(err.message, /timestamp.*explicit UTC offset/);
-          return true;
-        }, `must refuse raw ${JSON.stringify(value)}`);
-        assert.equal(await readFile(path.join(dir, "existing.md"), "utf8"), before);
-        await assert.rejects(readFile(path.join(dir, "created.md")), { code: "ENOENT" });
-      }
-      for (const [index, value] of VALID.entries()) {
-        const id = `valid-${index}`;
-        const receipt = await run(command, route, value, id);
-        assert.equal(receipt.id, id);
-        const saved = await readDoc(bundle, id);
-        assert.equal(Date.parse(String(saved.frontmatter.timestamp)), Date.parse(value));
-        let readOutput = "";
-        await doc(["read", id, ...route, "--json"], { stdout: (s) => { readOutput += s; } });
-        assert.equal(Date.parse(String(JSON.parse(readOutput).timestamp)), Date.parse(value));
-      }
+      for (const command of ["new", "write"] as const)
+        for (const value of [...INVALID, ...VALID, "2026-09-08"]) {
+          await assert.rejects(run(command, ["--dir", dir], value), (err: unknown) => err instanceof CliError && err.code === "USAGE", `${command} ${JSON.stringify(value)}`);
+          await assert.rejects(readFile(path.join(dir, "created.md")), { code: "ENOENT" });
+        }
+      assert.equal(await readFile(path.join(dir, "existing.md"), "utf8"), before);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
-  });
-}
-
-for (const command of ["new"] as const) {
-  test(`${command}: v0.1 legacy date-only compatibility stays available`, async () => {
-    const { dir, bundle } = await fixture("0.1");
-    try {
-      const receipt = await run(command, ["--dir", dir], "2026-09-08");
-      assert.ok(await readDoc(bundle, String(receipt.id)));
-    } finally { await rm(dir, { recursive: true, force: true }); }
   });
 }
 
@@ -130,7 +104,7 @@ for (const edition of ["0.1", "0.2"] as const) {
   });
 }
 
-test("legacy clock authoring and status help explain the edition-specific rule", async () => {
+test("new's help says timestamp is managed; status help explains the edition-specific rule", async () => {
   const { dir } = await fixture();
   try {
     for (const [command, args] of [
@@ -139,9 +113,7 @@ test("legacy clock authoring and status help explain the edition-specific rule",
     ] as const) {
       let output = "";
       await command([...args], { stdout: (s) => { output += s; } });
-      assert.match(output, /timestamp/);
-      assert.match(output, /0\.2/);
-      assert.match(output, /explicit UTC offset/);
+      assert.match(output, /timestamp is managed/);
     }
     let output = "";
     await status(["--help"], { stdout: (s) => { output += s; } });
@@ -149,32 +121,3 @@ test("legacy clock authoring and status help explain the edition-specific rule",
     assert.match(output, /ungoverned/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
-
-test("write: --timestamp is not a doc write flag, and nothing is written", async () => {
-  const { dir } = await fixture();
-  try {
-    await assert.rejects(run("write", ["--dir", dir], "2026-09-08T12:30:00Z"), (err: unknown) => err instanceof CliError && err.code === "USAGE");
-    await assert.rejects(readFile(path.join(dir, "created.md")), { code: "ENOENT" });
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-for (const command of ["new"] as const) {
-  test(`${command}: v0.2 hour-only offsets`, async () => {
-    const { dir, bundle } = await fixture();
-    const route = ["--dir", dir];
-    try {
-      for (const [suffix, expectedUtc] of [["+06", "2026-09-08T06:30:00Z"], ["-06", "2026-09-08T18:30:00Z"]]) {
-        const value = `2026-09-08T12:30:00${suffix}`;
-        const id = suffix === "+06" ? "positive" : "negative";
-        await run(command, route, value, id);
-        const saved = await readDoc(bundle, id);
-        assert.equal(saved.frontmatter.timestamp, value);
-        assert.equal(parseTimestamp(saved.frontmatter.timestamp, "0.2"), Date.parse(expectedUtc!));
-      }
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
-}

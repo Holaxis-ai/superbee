@@ -323,41 +323,6 @@ test("promote .md: --content-type is a USAGE error (I9) — content-type is blob
   }
 });
 
-test("promote blob: --accept-truncated-body is a USAGE error — the mirror of --content-type's route guard, never a silent no-op", async () => {
-  const { dir, cleanup } = await makeBundle();
-  const work = await tempDir();
-  try {
-    const file = path.join(work, "report.html");
-    await writeFile(file, "<p>hi</p>");
-    await assert.rejects(
-      () =>
-        promote(
-          [file, "--doc-key", "artifacts/report.html", "--accept-truncated-body", "--dir", dir, "--json"],
-          {},
-        ),
-      (err: unknown) => {
-        assert.ok(err instanceof CliError);
-        assert.equal(err.code, "USAGE");
-        assert.equal(err.exitCode, 2);
-        assert.match(err.message, /doc-route-only/);
-        return true;
-      },
-    );
-    // The refusal is the whole behavior: nothing was written under the key.
-    await assert.rejects(
-      () => pull(["--doc-key", "artifacts/report.html", "--out", path.join(work, "x"), "--dir", dir, "--json"], {}),
-      (err: unknown) => err instanceof CliError && err.code === "NOT_FOUND",
-    );
-    // Without the inapplicable flag the same blob promote succeeds, so the guard is the flag's
-    // route-applicability and nothing else.
-    const ok = await runPromote([file, "--doc-key", "artifacts/report.html", "--dir", dir]);
-    assert.equal(ok.route, "blob");
-  } finally {
-    await cleanup();
-    await rm(work, { recursive: true, force: true });
-  }
-});
-
 test("promote .md: a reserved-filename target is rejected (comes FREE from the engine, I8)", async () => {
   const { dir, cleanup } = await makeBundle();
   const work = await tempDir();
@@ -404,8 +369,7 @@ test("promote .md: no usable frontmatter is a USAGE error naming the FILE PATH, 
   }
 });
 
-// Like every write, a promoted document must satisfy its Kind: with or without --strict, nothing
-// is written, and the fix is in the file, after which the same promote writes it.
+// Like every write, a promoted document must satisfy its Kind: nothing is written, and the fix is in the file, after which the same promote writes it.
 test("promote .md: a document that does not satisfy its Kind is refused, nothing written; fixing the file lets the same promote through", async () => {
   const { dir, cleanup } = await makeSeededBundle();
   const work = await tempDir();
@@ -413,9 +377,9 @@ test("promote .md: a document that does not satisfy its Kind is refused, nothing
     // The seeded Context Note kind requires `title`.
     const file = path.join(work, "note.md");
     await writeFile(file, "---\ntype: Context Note\n---\n\n# Summary\n\nHi.\n");
-    for (const strict of [[], ["--strict"]]) {
+    {
       await assert.rejects(
-        () => promote([file, "--doc-key", "context-notes/x/y/z.md", ...strict, "--dir", dir, "--json"], {}),
+        () => promote([file, "--doc-key", "context-notes/x/y/z.md", "--dir", dir, "--json"], {}),
         (err: unknown) => {
           assert.ok(err instanceof CliError);
           assert.equal(err.code, "USAGE");
@@ -442,13 +406,13 @@ test("promote .md: a document that does not satisfy its Kind is refused, nothing
   }
 });
 
-test("promote .md: an undeclared key warns under --strict by default; undeclared_fields: error refuses it with the declare command", async () => {
+test("promote .md: an undeclared key warns by default; undeclared_fields: error refuses it with the declare command", async () => {
   const { dir, cleanup } = await makeSeededBundle();
   const work = await tempDir();
   try {
     const file = path.join(work, "note.md");
     await writeFile(file, "---\ntype: Context Note\ntitle: T\nsumary: typo\n---\n\n# Summary\n\nHi.\n");
-    const p = await runPromote([file, "--doc-key", "context-notes/u.md", "--strict", "--dir", dir]);
+    const p = await runPromote([file, "--doc-key", "context-notes/u.md", "--dir", dir]);
     assert.deepEqual((p.warnings as { code: string; field: string }[]).map((w) => [w.code, w.field]), [["KIND_FIELD_UNDECLARED", "sumary"]]);
     assert.deepEqual((p.warnings as { details?: unknown }[])[0]!.details, {
       kind: "Context Note", fields: ["sumary"], declared: ["title", "timestamp", "description", "tags"],
@@ -458,7 +422,7 @@ test("promote .md: an undeclared key warns under --strict by default; undeclared
     const text = await readFile(convention, "utf8");
     await writeFile(convention, text.replace("\ngoverns: Context Note\n", "\ngoverns: Context Note\nundeclared_fields: error\n"));
     await assert.rejects(
-      () => promote([file, "--doc-key", "context-notes/v.md", "--strict", "--dir", dir, "--json"], {}),
+      () => promote([file, "--doc-key", "context-notes/v.md", "--dir", dir, "--json"], {}),
       (err: unknown) => {
         assert.ok(err instanceof CliError);
         assert.equal(err.exitCode, 2);
@@ -593,27 +557,6 @@ test("promote .md: REFUSES a file whose body is a truncated doc-read preview ove
   }
 });
 
-test("promote .md --accept-truncated-body: the explicit override writes the preview deliberately", async () => {
-  const { dir, cleanup } = await makeBundle();
-  const work = await tempDir();
-  try {
-    const { preview, version, stored } = await seedLongPromotedDoc(dir, work);
-    const file = path.join(work, "prom.md");
-    await writeFile(file, `---\ntype: Note\ntitle: Promoted\n---\n${preview}\n`);
-
-    const receipt = await runPromote([
-      file, "--doc-key", "docs/prom.md", "--expected-version", version, "--accept-truncated-body", "--dir", dir,
-    ]);
-    assert.equal(receipt.route, "doc");
-    const after = (await readDoc({ root: dir }, "docs/prom")).body;
-    assert.notEqual(after, stored);
-    assert.ok(after.length < stored.length, "the override truncated deliberately");
-  } finally {
-    await cleanup();
-    await rm(work, { recursive: true, force: true });
-  }
-});
-
 test("promote .md: the expect-absent CREATE route is NOT guarded — it has no stored body to lose", async () => {
   const { dir, cleanup } = await makeBundle();
   const work = await tempDir();
@@ -674,7 +617,7 @@ test("promote .md: REFUSES a file whose body would DROP an outbound link of the 
   }
 });
 
-test("promote blob: --replace-links is a USAGE error on the blob route — the same mirror as --accept-truncated-body, never a silent no-op", async () => {
+test("promote blob: --replace-links is a USAGE error on the blob route — the mirror of --content-type's route guard, never a silent no-op", async () => {
   const { dir, cleanup } = await makeBundle();
   const work = await tempDir();
   try {
