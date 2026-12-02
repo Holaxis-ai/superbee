@@ -85,6 +85,7 @@ function leafCases(ctx: FixtureContext): Record<PublicLeafId, LeafCase> {
     linkAdd: simple(CLI_LEAVES.linkAdd, ["link", "add"], ["from", "to"], dir),
     linkShow: simple(CLI_LEAVES.linkShow, ["link", "show"], ["from"], dir),
     linkList: simple(CLI_LEAVES.linkList, ["link", "list"], [], dir),
+    linkConnected: simple(CLI_LEAVES.linkConnected, ["link", "connected"], ["roof"], dir),
     artifactCreate: simple(CLI_LEAVES.artifactCreate, ["artifact", "create"], [ctx.artifactFile], ["--title", "Arity artifact", ...dir]),
     promote: simple(CLI_LEAVES.promote, ["promote"], [ctx.artifactFile], ["--doc-key", "artifacts/review.html", ...dir]),
     pull: simple(CLI_LEAVES.pull, ["pull"], [], ["--doc-key", "existing.md", "--out", "-", ...dir]),
