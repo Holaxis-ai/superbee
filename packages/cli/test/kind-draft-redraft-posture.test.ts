@@ -1,8 +1,8 @@
 /**
  * `kind draft --apply` over a dismissal record is a declared whole-body replace (design appendix
  * O4): the verb passes `bodyReplace: { replaceLinks: true }` to the mutation seam, so the link-drop
- * guard does not refuse it. A permitted drop must not be a silent one — the receipt names every
- * outbound link the dismissal record carried that the accepted schema's body does not.
+ * guard does not refuse it. A permitted drop must not be a silent one — the receipt names the target
+ * of every outbound link the dismissal record carried that the accepted schema's body does not.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -48,7 +48,7 @@ test("kind draft --apply: a redraft over a dismissal record that carries an outb
     const applied = await runKind(["draft", "Plan", "--apply", plan.plan_token as string, "--dir", dir]);
     assert.equal(applied.changed, true);
     // The seam did not refuse (declared posture), and the receipt says exactly what went.
-    assert.deepEqual(applied.dropped_links, [{ to: carried[0]!.to, text: carried[0]!.text }]);
+    assert.deepEqual(applied.dropped_links, [carried[0]!.to]);
     assert.equal(parseLinks({ root: dir }, await readDoc({ root: dir }, "conventions/plan")).length, 0);
   } finally {
     await cleanup();

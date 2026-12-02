@@ -23,6 +23,8 @@ import {
 import { kind } from "../src/commands/kind.js";
 import { newCommand } from "../src/commands/new.js";
 import { recipes } from "../src/commands/recipes.js";
+import { kinds } from "../src/commands/kinds.js";
+import { list } from "../src/commands/list.js";
 import { installRecipe } from "@superbee/core/recipe-lifecycle";
 import { resolveBuiltinSync } from "../src/recipe-source-builtin.js";
 import { CliError } from "../src/errors.js";
@@ -49,6 +51,26 @@ async function kindError(argv: string[]): Promise<CliError> {
     return error;
   }
   assert.fail("expected the command to throw");
+}
+
+/** The words of a command the CLI printed (POSIX single quotes only, as it renders them). */
+function commandWords(command: string): string[] {
+  const words: string[] = [];
+  for (const match of command.matchAll(/'((?:[^']|'\\'')*)'|(\S+)/g)) words.push(match[1] !== undefined ? match[1].replaceAll("'\\''", "'") : match[2]!);
+  return words;
+}
+
+/** Runs a command a refusal suggested, as printed, after `fill` replaces its placeholders. */
+async function runSuggested(command: string, fill: (word: string) => string = (word) => word): Promise<void> {
+  const prefix = commandWords(String(cliInvocation()));
+  const words = commandWords(command);
+  assert.deepEqual(words.slice(0, prefix.length), prefix, command);
+  const [verb, ...argv] = words.slice(prefix.length).map(fill);
+  const deps = { stdout: () => {} };
+  if (verb === "kind") await kind(argv, deps);
+  else if (verb === "kinds") await kinds(argv, deps);
+  else if (verb === "list") await list(argv, deps);
+  else assert.fail(`unexpected suggested command: ${command}`);
 }
 
 async function seed(dir: string, id: string, frontmatter: Frontmatter, body = "content\n"): Promise<void> {
@@ -118,7 +140,7 @@ test("kind draft: O1 apply-line bytes — --dir echo and the acceptance-gate com
     );
     assert.equal(
       plan.note,
-      `apply creates the Kind as drafted; promotions are separate follow-ups via '${cliInvocation()} kind field ${commandQuoted("Plan")} add <name> --required'`,
+      `apply creates the Kind as drafted; promotions are separate follow-ups via '${cliInvocation()} kind field ${commandQuoted("Plan")} add <name> --required --dir ${commandToken(dir)}'`,
     );
   } finally {
     await cleanup();
@@ -748,6 +770,64 @@ test("kind draft --apply: a concurrently created convention refuses ALREADY_EXIS
     assert.equal(err.code, "ALREADY_EXISTS");
     assert.match(err.message, /created concurrently/);
     assert.equal((await readDoc({ root: dir }, "conventions/plan")).body, "someone else's convention\n");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("every draft and dismiss refusal's help runs as printed, with the --dir the command ran with", async () => {
+  const { dir, cleanup } = await tempBundle();
+  try {
+    await seed(dir, "plans/a", { type: "Plan", title: "a" });
+    // A stale plan: the re-draft command.
+    const stalePlan = await runKind(["draft", "Plan", "--dir", dir]);
+    await seed(dir, "plans/b", { type: "Plan", title: "b" });
+    const stale = await kindError(["draft", "Plan", "--apply", stalePlan.plan_token as string, "--dir", dir]);
+    assert.equal(stale.code, "STALE_HEAD");
+    await runSuggested(stale.help!);
+
+    // No instances: list the bundle.
+    const empty = await kindError(["draft", "Nothing", "--dir", dir]);
+    assert.equal(empty.help, `${cliInvocation()} list --dir ${commandToken(dir)}`);
+    await runSuggested(empty.help!);
+
+    // Already governed: evolve it with kind field.
+    const plan = await runKind(["draft", "Plan", "--dir", dir]);
+    await runKind(["draft", "Plan", "--apply", plan.plan_token as string, "--dir", dir]);
+    const governed = await kindError(["draft", "Plan", "--dir", dir]);
+    assert.equal(governed.code, "USAGE");
+    await runSuggested(governed.help!, (word) => (word === "<name>" ? "owner" : word));
+    assert.ok((await loadKinds({ root: dir })).kinds.get("Plan")!.fields.optional.includes("owner"));
+
+    // Dismissing a governed type: inspect the Kinds.
+    const dismissGoverned = await kindError(["dismiss", "Plan", "--dir", dir]);
+    assert.equal(dismissGoverned.help, `${cliInvocation()} kinds --dir ${commandToken(dir)}`);
+    await runSuggested(dismissGoverned.help!);
+
+    // A slug another type's convention holds, for a draft and for a dismissal.
+    await seed(dir, "conventions/task", { type: CONVENTION_TYPE, title: "Task", governs: "Task", fields: { required: ["title"] } });
+    await seed(dir, "work/t1", { type: "Task!", title: "t1" });
+    const taken = await runKind(["draft", "Task!", "--dir", dir]);
+    const draftTaken = await kindError(["draft", "Task!", "--apply", taken.plan_token as string, "--dir", dir]);
+    assert.equal(draftTaken.code, "ALREADY_EXISTS");
+    assert.match(draftTaken.message, /'conventions\/task' already exists/);
+    await runSuggested(draftTaken.help!);
+    const dismissTaken = await kindError(["dismiss", "Task!", "--dir", dir]);
+    assert.equal(dismissTaken.code, "ALREADY_EXISTS");
+    await runSuggested(dismissTaken.help!);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("kind draft --apply: a malformed plan token is the caller's input to fix, and nothing is written", async () => {
+  const { dir, cleanup } = await tempBundle();
+  try {
+    await seed(dir, "plans/a", { type: "Plan", title: "a" });
+    const error = await kindError(["draft", "Plan", "--apply", "sha256:0", "--dir", dir]);
+    assert.equal(error.code, "USAGE");
+    assert.match(error.message, /planToken/);
+    assert.equal((await loadKinds({ root: dir })).kinds.get("Plan"), undefined);
   } finally {
     await cleanup();
   }

@@ -71,7 +71,10 @@ every instance; H1 sections at 100% only; a builtin recipe's definition is adopt
 one governs the type), MEASURES the post-apply warning count by validating every instance, prices
 each optional-field/section promotion, and prints one exact apply command bound to a plan token.
 Applying requires that token; any instance write, edition change, or schema change in between
-refuses with STALE_HEAD and the fresh-draft command. Apply only after the human accepts.
+refuses with STALE_HEAD and the fresh-draft command. Apply only after the human accepts. After
+the save the instances are checked once more; any written meanwhile that fail the saved Kind are
+named under instance_warnings.
+A type with more than 5,000 instances is not drafted.
 When a governs-only convention already names the type (a dismissal or a hand-authored record),
 draft redrafts it in place: the id, title and every frontmatter key the draft does not own are
 kept; any description or body it would replace is listed under replaces_prose, and any other

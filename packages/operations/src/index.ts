@@ -34,6 +34,8 @@ export { documentsRelationships, type RelationshipsPorts } from "./documents-rel
 export { bundlesInspect, type InspectPorts } from "./bundles-inspect.js";
 export { documentsHistory, type HistoryPorts, type HistoryReader, type HistoryVersion } from "./documents-history.js";
 export { kindsChangeField, type KindChangePorts } from "./kinds-change-field.js";
+export { kindsApplyDraft, kindsPreviewDraft, type KindDraftApplyPorts, type KindDraftPorts } from "./kinds-draft.js";
+export { kindsDismiss } from "./kinds-dismiss.js";
 export { linksAdd, type LinkAddPorts } from "./links-add.js";
 export {
   recipesApplyEvolution,
