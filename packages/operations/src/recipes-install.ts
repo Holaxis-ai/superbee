@@ -10,12 +10,13 @@
  * half a recipe. This module says on the wire what an apply did and did not write, and keeps each
  * failure as the refusal's `cause` for a door that presents its own errors.
  *
- * What a door limits is a port, never wire input: the editions it installs into, whether it takes
- * Connectors or Views, the size of a set it commits, how it reads what holds the targets (deleted
- * documents included), its own check of new Kind definitions, and whether it would admit the apply.
- * A door that installs as Core's installer does on its own (a local `recipe add`) sets
- * `existing: "keep"` and `missingKinds: "allow"`, and takes Core's whole result through
- * `onInstalled`.
+ * What a door limits is a port, never wire input: whether it takes Connectors or Views, the size
+ * of a set it commits, how it reads what holds the targets (deleted documents included), its own
+ * check of new Kind definitions, and whether it would admit the apply. Every door installs into
+ * every edition Core writes, refuses a target the bundle holds as a different document
+ * (`target_conflict`), and installs Kinds that link to a Kind the bundle lacks, as Core does (the
+ * plan lists those as `missingKinds`). A door that shows more than the answer carries takes Core's
+ * whole result through `onInstalled`.
  */
 import { readBundleOkfVersion } from "@superbee/core/bundle-ops";
 import { stringifyDoc } from "@superbee/core/document-codec";
@@ -72,9 +73,6 @@ export interface InstallSetLimits {
 }
 
 export interface RecipeInstallPorts extends RecipePorts {
-  /** The OKF editions this door installs into; another blocks as `unsupported_edition`. Absent:
-   * every edition Core writes. */
-  readonly editions?: readonly string[];
   /** False where the door does not install Connectors (`unsupported_connectors`). Absent: true. */
   readonly connectors?: boolean;
   /** False where the door does not install Views (`unsupported_views`). Absent: true, unless the
@@ -105,19 +103,6 @@ export interface RecipeInstallPorts extends RecipePorts {
    * both operations block a recipe with Views as `unsupported_views`.
    */
   readonly commitSet?: DocumentSetCommit;
-  /**
-   * What the plan does with a target the bundle already holds that is not this recipe's own
-   * document, or whose path something else holds. `block`: it is a `conflict`, and the plan is
-   * blocked as `target_conflict`. `keep`: it is left to Core's installer, as a local `recipe add`
-   * leaves it: Core keeps a Convention or Connector that differs and reports it, skips a View whose
-   * legacy pair the bundle holds, and refuses a View or Reference that differs before it writes
-   * (the refusal carries Core's error as its `cause`). A target left to Core is listed as
-   * `already_installed`, and the version it holds is bound into the token. Absent: `block`.
-   */
-  readonly existing?: "block" | "keep";
-  /** `block` a plan whose new Kinds link to a Kind the bundle would not hold (`missing_kinds`), or
-   * `allow` it, as Core's installer does. Absent: `block`. */
-  readonly missingKinds?: "block" | "allow";
   /**
    * Receives Core's whole install result (`RecipeInstallResult`), for a door that shows more than
    * the answer carries. The apply hands it what Core installed, after the install. The preview
@@ -197,13 +182,13 @@ async function planInstall(
   const store = guarded(ports.store, context);
   const bundle = { root: "/bound-bundle", backend: store };
   const base = { recipe: reference, title: recipe.title, version: recipe.version, preparedAt };
-  const blocked = (blockers: Blocker[], targets: Target[] = [], missingKinds?: string[]): InstallPlan => ({
-    data: { ...base, status: "blocked", targets, blockers, ...(missingKinds ? { missingKinds } : {}) },
+  const blocked = (blockers: Blocker[], targets: Target[] = []): InstallPlan => ({
+    data: { ...base, status: "blocked", targets, blockers },
     creates: [],
   });
 
   const edition = (await readBundleOkfVersion(bundle)) ?? "0.1";
-  if (!CORE_EDITIONS.includes(edition) || !(ports.editions ?? CORE_EDITIONS).includes(edition)) return blocked(["unsupported_edition"]);
+  if (!CORE_EDITIONS.includes(edition)) return blocked(["unsupported_edition"]);
   let prepared: ReturnType<typeof prepareRecipeInstall>;
   try {
     prepared = prepareRecipeInstall(recipe, { okfVersion: edition as "0.1" | "0.2" | "0.3", now: preparedAt });
@@ -258,8 +243,7 @@ async function planInstall(
   for (const id of new Set([...held.documents, ...ids])) paths.add(`${id}.md`, `${id}.md`);
   for (const file of held.files) paths.add(file, file);
   const collides = (path: string) => paths.meets(path).some((other) => other !== path);
-  const keep = ports.existing === "keep";
-  /** A View whose complete legacy pair the bundle holds: Core's installer skips it. */
+  /** A View whose complete legacy pair the bundle holds: Core's installer counts it as installed. */
   const legacyPair = (id: string, entry: string) => {
     const registry = legacyRegistryAlias(id);
     const page = legacyEntryAlias(entry);
@@ -275,19 +259,28 @@ async function planInstall(
     if (present.has(doc.id)) {
       const stored = await store.read(doc.id);
       const state = inspectRecipeInstallTarget(stored.doc, doc, prepared);
-      // A Convention or Connector is this recipe's own only with its intact, current stamp.
-      const stamped = type === "Convention" || type === "Connector";
-      let installed = state.sameContent && (!stamped || (state.stamp === "current" && state.stampIntegrity === "current"));
-      if (installed && entry) {
+      // The same document as the recipe's is installed, whatever stamp it carries: Core's installer
+      // keeps it and reports a missing or another recipe's stamp. So is a Convention or Connector
+      // this recipe wrote at an older version and nobody changed since: Core keeps it, and the
+      // evolve plan upgrades it. Anything else that differs is a conflict.
+      const ownOlder = (type === "Convention" || type === "Connector") && state.stamp === "stale" && state.stampIntegrity === "current";
+      let installed = state.sameContent || ownOlder;
+      if (state.sameContent && entry) {
         const blob = await store.readBlob(entry.path);
         installed = blob !== null && sameBytes(blob.bytes, encoder.encode(entry.html));
       }
-      action = installed || keep ? "already_installed" : "conflict";
-      if (installed || keep) matching.push({ id: doc.id, version: stored.version });
-    } else if (collides(`${doc.id}.md`) || files.has(`${doc.id}.md`)) action = keep ? "already_installed" : "conflict";
+      action = installed ? "already_installed" : "conflict";
+      if (installed) matching.push({ id: doc.id, version: stored.version });
+    } else if (collides(`${doc.id}.md`) || files.has(`${doc.id}.md`)) action = "conflict";
     else if (deleted.has(doc.id)) action = "tombstoned";
-    else if (keep && entry && legacyPair(doc.id, entry.path)) action = "already_installed";
-    else if (!keep && entry && (files.has(entry.path) || collides(entry.path))) action = "conflict";
+    else if (entry && legacyPair(doc.id, entry.path)) action = "already_installed";
+    else if (entry && collides(entry.path)) action = "conflict";
+    // A View's entry already there with the recipe's bytes (an install that stopped part way) is
+    // written again as it is: the View is created.
+    else if (entry && files.has(entry.path)) {
+      const blob = await store.readBlob(entry.path);
+      if (blob === null || !sameBytes(blob.bytes, encoder.encode(entry.html))) action = "conflict";
+    }
     if (action === "create") creates.push(candidate);
     targets.push({ id: doc.id, type, title: String(doc.frontmatter.title ?? doc.id), action });
   }
@@ -308,7 +301,6 @@ async function planInstall(
     if (!prepared.docs.some(({ id }) => id === kind.id)) continue;
     for (const dependency of Object.values(kind.links ?? {})) if (!registry.kinds.has(dependency)) missing.add(dependency);
   }
-  if (missing.size > 0 && ports.missingKinds !== "allow") return blocked(["missing_kinds"], targets, [...missing].sort());
 
   const planToken = versionOfBytes(
     canonicalJson([
@@ -324,7 +316,8 @@ async function planInstall(
       binding ?? null,
     ]),
   );
-  return { data: { ...base, status: "ready", planToken, targets, blockers }, creates: creates.map(({ doc }) => doc.id) };
+  const missingKinds = missing.size > 0 ? { missingKinds: [...missing].sort() } : {};
+  return { data: { ...base, status: "ready", planToken, targets, blockers, ...missingKinds }, creates: creates.map(({ doc }) => doc.id) };
 }
 
 /** The store, recording each write it saves (a View's entry by its path) and whether one is under

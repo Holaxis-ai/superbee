@@ -7,11 +7,11 @@
 // operations doors (`localBundlePorts`, the tools, `op run`) never get this source: they name
 // recipes through `operationsDoorRecipeSources()`.
 //
-// The door installs as Core's installer does on a local folder: what the bundle already holds is
-// left to Core (`existing: "keep"`), a Kind may link to a Kind the bundle lacks
-// (`missingKinds: "allow"`), and Core's result comes back through `onInstalled`. A refusal keeps
-// Core's failure (or the checkout guard's) as its cause, so every CLI code and message stays the
-// one `classifyBundleError` has always given.
+// The door installs as every door does: a document this recipe wrote at an older version is kept
+// for `recipe evolve`, and any other different document at a target stops the install before it
+// writes. Core's result comes back through `onInstalled`. A refusal keeps Core's failure (or the
+// checkout guard's) as its cause, so its CLI code and message stay the ones `classifyBundleError`
+// gives.
 import type { Bundle } from "@superbee/core";
 import { backendFor, readBundleOkfVersion } from "@superbee/core/bundle-ops";
 import { resolveOkfAuthoringVersion } from "@superbee/core/okf-authoring";
@@ -68,8 +68,6 @@ export async function installRecipeThroughOperations(
   const ports: RecipeInstallApplyPorts = {
     store: backendFor(guardedForWrites(bundle)),
     recipeSources: [{ kind: "files", resolve: async (ref) => (ref === reference ? { ok: true, recipe } : null) }],
-    existing: "keep",
-    missingKinds: "allow",
     onInstalled: (installed) => {
       result = installed;
     },
@@ -89,6 +87,16 @@ export async function installRecipeThroughOperations(
       continue;
     }
     if (plan.status === "blocked") {
+      const conflicts = plan.targets.filter(({ action }) => action === "conflict").map(({ id }) => id);
+      if (conflicts.length > 0)
+        throw new CliError(
+          "ALREADY_EXISTS",
+          `recipe '${recipe.id}' cannot be installed: the bundle holds a different ${conflicts.join(", ")} (changed by hand, written by another recipe, or written by none); nothing was written`,
+          {
+            details: { blockers: plan.blockers, conflicts },
+            help: "change or remove those documents so they match the recipe or are gone, then add the recipe again",
+          },
+        );
       throw new CliError("USAGE", `recipe '${recipe.id}' cannot be installed in this bundle (${plan.blockers.join(", ")}); nothing was written`, {
         details: { blockers: plan.blockers },
       });

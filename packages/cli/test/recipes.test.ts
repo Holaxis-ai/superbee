@@ -143,6 +143,18 @@ async function tempDir(): Promise<string> {
  * `readStdin` stub (like `doc.test.ts`'s `runDoc`) so a body-less `doc update`/`doc write` never
  * falls through to `defaultReadStdin`, which reads REAL `process.stdin` and hangs under `node --test`.
  */
+/** `recipe add` stops at a different copy of a recipe document: USAGE, the conflicts named, and the
+ * evolve plan in its help. */
+async function rejectsAsConflict(argv: string[], conflicts: string[]): Promise<void> {
+  await assert.rejects(recipe(argv, { stdout: () => {} }), (error: unknown) => {
+    assert.ok(error instanceof CliError, String(error));
+    assert.equal(error.code, "ALREADY_EXISTS");
+    assert.deepEqual(error.details, { blockers: ["target_conflict"], conflicts });
+    assert.match(String(error.help), /change or remove those documents/);
+    return true;
+  });
+}
+
 async function runJson(
   cmd: (
     argv: string[],
@@ -302,7 +314,7 @@ test("recipe add context-notes: idempotent — second add is changed:false, on-d
   }
 });
 
-test("recipe add context-notes: does not disturb a bundle author's own hand-edited conventions/context-note.md", async () => {
+test("recipe add context-notes: stops at a bundle author's own hand-edited conventions/context-note.md", async () => {
   const dir = await tempDir();
   try {
     await initBundle(dir);
@@ -313,16 +325,12 @@ test("recipe add context-notes: does not disturb a bundle author's own hand-edit
       body: "Custom prose the author wrote.",
     });
 
-    const result = await runJson(recipe, ["add", "context-notes", "--dir", dir]);
-    assert.equal(result.changed, false);
-    const docs = result.docs as Array<Record<string, unknown>>;
-    assert.equal(docs[0]!.changed, false);
+    await rejectsAsConflict(["add", "context-notes", "--dir", dir], ["conventions/context-note"]);
 
     const registry = await loadKinds(bundle);
     const kind = registry.kinds.get("Context Note");
     assert.ok(kind);
-    // The recipe's write lost the CAS race (file already existed) — the author's declaration (no
-    // horizon, no path) survives untouched rather than being overwritten by the built-in recipe.
+    // The author's declaration (no horizon, no path) survives untouched.
     assert.equal(kind!.freshnessHorizon, undefined);
     assert.equal(kind!.path, undefined);
   } finally {
@@ -794,7 +802,7 @@ test("recipe add roadmap: idempotent — second add is changed:false, on-disk by
   }
 });
 
-test("recipe add roadmap: does not disturb a hand-edited conventions/roadmap-item.md — the untouched sibling doc still applies", async () => {
+test("recipe add roadmap: stops at a hand-edited conventions/roadmap-item.md and writes nothing, the sibling included", async () => {
   const dir = await tempDir();
   try {
     await initBundle(dir);
@@ -805,13 +813,8 @@ test("recipe add roadmap: does not disturb a hand-edited conventions/roadmap-ite
       body: "Custom prose the author wrote.",
     });
 
-    const result = await runJson(recipe, ["add", "roadmap", "--dir", dir]);
-    // PARTIAL apply: the hand-edited doc loses nothing; the absent sibling is still created.
-    assert.equal(result.changed, true);
-    const docs = result.docs as Array<Record<string, unknown>>;
-    const byId = new Map(docs.map((d) => [d.id, d.changed]));
-    assert.equal(byId.get("conventions/roadmap-item"), false, "hand-edited doc must not be clobbered");
-    assert.equal(byId.get("conventions/roadmap"), true, "absent sibling must still be created");
+    await rejectsAsConflict(["add", "roadmap", "--dir", dir], ["conventions/roadmap-item"]);
+    await assert.rejects(readFile(path.join(dir, "conventions", "roadmap.md"), "utf8"), /ENOENT/, "nothing is written");
 
     const registry = await loadKinds(bundle);
     const itemKind = registry.kinds.get("Roadmap Item");
@@ -840,10 +843,6 @@ test("recipes: roadmap applied:false when only ONE of its two docs exists — ap
     assert.ok(rowBefore);
     assert.equal(rowBefore!.applied, false, "one-of-two docs present must NOT count as applied");
 
-    await recipe(["add", "roadmap", "--dir", dir], { stdout: () => {} });
-    const after = await runJson(recipes, ["--dir", dir]);
-    const rowAfter = (after.recipes as Array<Record<string, unknown>>).find((r) => r.name === "roadmap");
-    assert.equal(rowAfter!.applied, true);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -1214,6 +1213,43 @@ test("recipe add <path>: a version bump with changed convention content reports 
     const widget = (await loadKinds({ root: bundleDir })).kinds.get("Widget");
     assert.ok(widget);
     assert.deepEqual(widget.fields.optional, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("recipe add <path>: a version that changes an installed convention and adds another installs the new one, then evolve is ready", async () => {
+  const root = await tempDir();
+  const bundleDir = path.join(root, "bundle");
+  const recipeDir = path.join(root, "recipe");
+  const manifest = (version: string) =>
+    `---\ntype: Recipe\nid: widget-workflow\ntitle: Widget workflow\nversion: "${version}"\nsummary: Widget definitions.\n---\n`;
+  const convention = (kind: string, optional: string) =>
+    `---\ntype: Convention\ntitle: ${kind}\ngoverns: ${kind}\npath: ${kind.toLowerCase()}s/\nfields:\n  required: [title]\n  optional: [${optional}]\n---\n# ${kind}\n`;
+  try {
+    await initBundle(bundleDir);
+    await mkdir(path.join(recipeDir, "conventions"), { recursive: true });
+    await writeFile(path.join(recipeDir, "recipe.md"), manifest("1"), "utf8");
+    await writeFile(path.join(recipeDir, "conventions", "widget.md"), convention("Widget", ""), "utf8");
+    await runJson(recipe, ["add", recipeDir, "--dir", bundleDir]);
+
+    await writeFile(path.join(recipeDir, "recipe.md"), manifest("2"), "utf8");
+    await writeFile(path.join(recipeDir, "conventions", "widget.md"), convention("Widget", "colour"), "utf8");
+    await writeFile(path.join(recipeDir, "conventions", "gadget.md"), convention("Gadget", ""), "utf8");
+    const added = await runJson(recipe, ["add", recipeDir, "--dir", bundleDir]);
+    assert.equal(added.changed, true);
+    const byId = new Map((added.docs as Array<Record<string, unknown>>).map((doc) => [doc.id, doc]));
+    assert.equal(byId.get("conventions/gadget")!.changed, true);
+    assert.deepEqual(byId.get("conventions/widget"), { id: "conventions/widget", changed: false, source_differs: true });
+    assert.deepEqual(added.commands, {
+      plan_evolution: `${cliInvocation()} recipe evolve ${shellArg(recipeDir)} --dir ${shellArg(bundleDir)}`,
+    });
+
+    const plan = await runJson(recipe, ["evolve", recipeDir, "--dir", bundleDir]);
+    assert.equal(plan.ready, true, JSON.stringify(plan.blockers ?? plan));
+    const applied = await runJson(recipe, ["evolve", recipeDir, "--dir", bundleDir, "--apply", String(plan.plan_token)]);
+    assert.equal(applied.changed, true);
+    assert.deepEqual((await loadKinds({ root: bundleDir })).kinds.get("Widget")!.fields.optional, ["colour"]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -2355,7 +2391,7 @@ test("portable recipe preflights a different operating Reference before writing 
       (err: unknown) => {
         assert.ok(err instanceof CliError);
         assert.equal(err.code, "ALREADY_EXISTS");
-        assert.match(err.message, /references\/view-authoring-v0\.md/);
+        assert.match(err.message, /references\/view-authoring-v0/);
         return true;
       },
     );
@@ -2378,7 +2414,7 @@ test("portable recipe refuses a different existing View blob without overwriting
       (err: unknown) => {
         assert.ok(err instanceof CliError);
         assert.equal(err.code, "ALREADY_EXISTS");
-        assert.match(err.message, /existing bundle content was left untouched/);
+        assert.match(err.message, /nothing was written/);
         return true;
       },
     );
@@ -2818,93 +2854,16 @@ test("REJECTION PIN: the legacy v1 recipe folder no longer installs — its Page
   }
 });
 
-test("legacy-alias awareness: reapplying the renamed Review Workflow onto a legacy v1 install creates NO duplicate page set — and reports MIGRATION_REQUIRED, not success", async () => {
+test("legacy-alias awareness: recipe add onto a legacy v1 install stops at its unstamped, different convention and writes nothing", async () => {
   const dir = await tempDir();
   try {
     await initBundle(dir);
     const bundle: Bundle = { root: dir };
-
-    // 1. The COMPLETE legacy v1 install state (what the OLD edition's `recipe add` left behind):
-    //    type Page under pages-registry//pages/, conventions/page, conventions/review-request,
-    //    references/page-authoring-v0.
     await seedLegacyV1Install(bundle);
-
-    // 2. The NEW renamed edition applies: the legacy install still holds the artifact slots so
-    //    nothing is duplicated — but the RETIRED-name occupant no longer works, so the receipt
-    //    reports an explicit non-success `migration_required` naming the remedy, never a
-    //    satisfied-looking skip.
-    const reapply = await runJson(recipe, ["add", REVIEW_WORKFLOW_RECIPE, "--dir", dir]);
-    const counts = reapply.counts as Record<string, number>;
-    assert.equal(counts.migration_required, 1, "the page pair awaits migration");
-    assert.equal(counts.legacy_present, 0, "an unmigrated occupant is never reported as satisfying");
-
-    const pages = reapply.pages as Array<Record<string, unknown>>;
-    assert.equal(pages.length, 1);
-    assert.equal(pages[0]!.registry_id, "views-registry/review-workflow-reviews");
-    assert.equal(pages[0]!.changed, false);
-    assert.equal(pages[0]!.legacy_present, undefined);
-    assert.deepEqual(pages[0]!.migration_required, {
-      registry: "pages-registry/review-workflow-reviews",
-      entry: "pages/review-workflow/reviews.html",
-    });
-
-    const docs = reapply.docs as Array<Record<string, unknown>>;
-    const viewConvention = docs.find((d) => d.id === "conventions/view");
-    assert.ok(viewConvention);
-    assert.equal(viewConvention!.changed, true, "the View convention installs beside the retired Page convention");
-    assert.equal(viewConvention!.migration_required, undefined);
-    const reviewRequest = docs.find((d) => d.id === "conventions/review-request");
-    assert.equal(reviewRequest!.changed, false, "same-id convention is the ordinary existing no-op");
-
-    // The receipt-level warnings carry the remedy by name.
-    const warnings = reapply.warnings as Array<Record<string, unknown>>;
-    const migrationWarnings = warnings.filter((w) => w.code === "MIGRATION_REQUIRED");
-    assert.equal(migrationWarnings.length, 1);
-    for (const w of migrationWarnings) {
-      assert.match(String(w.message), /https:\/\/github\.com\/Holaxis-ai\/superbee\/blob\/v0\.4\.3\/scripts\/migrate-legacy-view-names\.mjs/);
-    }
-
-    // The re-taught authoring reference is genuinely NEW content at a NEW id — it installs (there
-    // is no principled alias for reference docs, and updated teaching should reach legacy bundles).
-    assert.deepEqual(reapply.references, [{ id: "references/view-authoring-v0", changed: true }]);
-    assert.equal(reapply.changed, true);
-
-    // 3. NOTHING landed for the page pair under the new prefixes — no second set on disk.
+    await rejectsAsConflict(["add", REVIEW_WORKFLOW_RECIPE, "--dir", dir], ["conventions/review-request"]);
     assert.equal((await query(bundle, { prefix: VIEW_REGISTRY_PREFIX })).length, 0);
     assert.equal(await readBlob(bundle, "views/review-workflow/reviews.html"), null);
-
-    // 4. Launcher-level: the UNMIGRATED Page-typed doc no longer registers — zero usable cards
-    //    here BY DESIGN; the receipt warning above carries the remedy.
-    assert.equal((await usableRegistrations(bundle)).length, 0);
-
-    // 5. A SECOND renamed apply is stable and still non-success in the same way.
-    const third = await runJson(recipe, ["add", REVIEW_WORKFLOW_RECIPE, "--dir", dir]);
-    assert.equal(third.changed, false);
-    assert.equal((third.counts as Record<string, number>).migration_required, 1);
-    assert.deepEqual(third.references, [{ id: "references/view-authoring-v0", changed: false }]);
-
-    // 6. Retype the legacy registry doc to View (what the tagged migration script does to it).
-    const legacyRegistry = await readDoc(bundle, "pages-registry/review-workflow-reviews");
-    await writeDoc(bundle, {
-      id: legacyRegistry.id,
-      frontmatter: { ...legacyRegistry.frontmatter, type: "View" },
-      body: legacyRegistry.body,
-    });
-
-    //    Post-migration, the alias probe reports the pair as GENUINELY satisfied again, and the
-    //    launcher sees exactly ONE usable card at the legacy location.
-    const postMigration = await runJson(recipe, ["add", REVIEW_WORKFLOW_RECIPE, "--dir", dir]);
-    assert.equal((postMigration.counts as Record<string, number>).migration_required, 0);
-    const pmPages = postMigration.pages as Array<Record<string, unknown>>;
-    assert.equal(pmPages[0]!.changed, false);
-    assert.deepEqual(pmPages[0]!.legacy_present, {
-      registry: "pages-registry/review-workflow-reviews",
-      entry: "pages/review-workflow/reviews.html",
-    });
-    const registrations = await usableRegistrations(bundle);
-    assert.equal(registrations.length, 1);
-    assert.equal(registrations[0]!.id, "pages-registry/review-workflow-reviews");
-    assert.equal(registrations[0]!.type, "View");
+    await assert.rejects(readFile(path.join(dir, "references", "view-authoring-v0.md"), "utf8"), /ENOENT/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -2932,71 +2891,6 @@ test("legacy-alias awareness: the fresh-bundle path is unchanged — the renamed
     await rm(dir, { recursive: true, force: true });
   }
 });
-
-test("legacy-alias awareness: an INCOMPLETE legacy pair (registry doc without its blob) does NOT suppress the fresh View install", async () => {
-  const dir = await tempDir();
-  try {
-    await initBundle(dir);
-    const bundle: Bundle = { root: dir };
-    await seedLegacyV1Install(bundle);
-    // Sever the pair: the legacy registry doc stays, its blob is gone (crash leftover / hand-rm).
-    await rm(path.join(dir, "pages", "review-workflow", "reviews.html"));
-
-    const reapply = await runJson(recipe, ["add", REVIEW_WORKFLOW_RECIPE, "--dir", dir]);
-    const pages = reapply.pages as Array<Record<string, unknown>>;
-    assert.equal(pages.length, 1);
-    assert.equal(pages[0]!.legacy_present, undefined, "a partial legacy pair must not read as satisfying");
-    assert.equal(pages[0]!.registry_changed, true);
-    assert.equal(pages[0]!.entry_changed, true);
-    assert.equal(pages[0]!.changed, true);
-
-    // The View pair really landed: registry doc queryable, blob readable.
-    const viewIds = (await query(bundle, { prefix: VIEW_REGISTRY_PREFIX })).map((d) => d.id);
-    assert.deepEqual(viewIds, ["views-registry/review-workflow-reviews"]);
-    assert.ok(await readBlob(bundle, "views/review-workflow/reviews.html"));
-
-    // Tally: page pair, reference and View convention created; the review-request convention
-    // exists with a differing source.
-    assert.deepEqual(reapply.counts, {
-      created: 3,
-      existing: 0,
-      legacy_present: 0,
-      migration_required: 0,
-      source_differs: 1,
-    });
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test("legacy-alias awareness: the mirror partial pair (blob without its registry doc) also gets the fresh View install", async () => {
-  const dir = await tempDir();
-  try {
-    await initBundle(dir);
-    const bundle: Bundle = { root: dir };
-    await seedLegacyV1Install(bundle);
-    // Sever the pair the other way: the blob stays, the legacy registry doc is gone.
-    await rm(path.join(dir, "pages-registry", "review-workflow-reviews.md"));
-
-    const reapply = await runJson(recipe, ["add", REVIEW_WORKFLOW_RECIPE, "--dir", dir]);
-    const pages = reapply.pages as Array<Record<string, unknown>>;
-    assert.equal(pages[0]!.legacy_present, undefined);
-    assert.equal(pages[0]!.changed, true);
-    const viewIds = (await query(bundle, { prefix: VIEW_REGISTRY_PREFIX })).map((d) => d.id);
-    assert.deepEqual(viewIds, ["views-registry/review-workflow-reviews"]);
-    assert.ok(await readBlob(bundle, "views/review-workflow/reviews.html"));
-    assert.deepEqual(reapply.counts, {
-      created: 3,
-      existing: 0,
-      legacy_present: 0,
-      migration_required: 0,
-      source_differs: 1,
-    });
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
 
 test("recipe evolve: known v0.2 lifecycle collisions use the existing parser-warning blocker policy", async () => {
   for (const okfVersion of [undefined, "0.1", "0.2"]) {
@@ -3148,19 +3042,17 @@ async function resolveBuiltin(name: string): Promise<LoadedRecipe> {
   return loaded.recipe;
 }
 
-test("T12: a Kind declined with kind dismiss reads partial with its id missing and is not unstamped; a legacy bundle reads unknown", async () => {
+test("T12: recipe add stops at a Kind declined with kind dismiss, and the decline is not unstamped; a legacy bundle reads unknown", async () => {
   const dir = await tempDir();
   try {
     await init(["--dir", dir, "--recipe", "none"], { stdout: () => {} });
     await kind(["dismiss", "Roadmap Item", "--dir", dir], { stdout: () => {} });
-    await recipe(["add", "roadmap", "--dir", dir], { stdout: () => {} });
+    await rejectsAsConflict(["add", "roadmap", "--dir", dir], ["conventions/roadmap-item"]);
     const declined = await runJson(recipes, ["--dir", dir]);
-    const row = (declined.installed as Array<Record<string, unknown>>).find((candidate) => candidate.id === "roadmap")!;
-    assert.deepEqual([row.state, row.conventions, row.of, row.missing, row.missing_ids], ["partial", 1, 2, 1, ["conventions/roadmap-item"]]);
+    assert.equal((declined.installed as Array<Record<string, unknown>> | undefined)?.find((candidate) => candidate.id === "roadmap"), undefined);
     assert.equal(declined.unstamped_count, 0, "a declaration-free record declares nothing a recipe would own");
 
     // Legacy: written before stamps, every declared convention present, none stamped.
-    await editConventionFile(dir, "conventions/roadmap", (frontmatter) => void delete frontmatter.x_recipe);
     await recipe(["add", "context-notes", "--dir", dir], { stdout: () => {} });
     await editConventionFile(dir, "conventions/context-note", (frontmatter) => void delete frontmatter.x_recipe);
     const legacy = await runJson(recipes, ["--dir", dir]);
@@ -3168,7 +3060,7 @@ test("T12: a Kind declined with kind dismiss reads partial with its id missing a
     assert.deepEqual(legacyRows.find((candidate) => candidate.id === "context-notes"), {
       id: "context-notes", state: "unknown", version: null, source_digest: null, conventions: 0, of: 1,
     });
-    assert.deepEqual(legacy.unstamped, ["conventions/context-note", "conventions/roadmap"]);
+    assert.deepEqual(legacy.unstamped, ["conventions/context-note"]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

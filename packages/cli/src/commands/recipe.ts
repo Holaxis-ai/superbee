@@ -65,10 +65,12 @@ rejected before any write. A Connector says what an integration is; adding one r
 Connector's sources must map onto a Kind the bundle declares (or the recipe brings), checked
 before anything is written.
 
-Idempotent: a doc the recipe would install that already exists is left untouched (changed:false
-for that doc) rather than overwritten. If its definition differs from the recipe source, the
-receipt names that drift and the explicit 'recipe evolve' plan; the command never claims the
-recipe is fully applied or clobbers a bundle author's own hand-edit. See 'superbee recipes' to
+Idempotent: a doc that matches the recipe's, or that this recipe wrote at an older version and
+nobody changed since, is left untouched (changed:false for that doc). For an older version the
+receipt names the drift and the explicit 'recipe evolve' plan. If the bundle holds any other
+different doc at a target (a hand edit, another recipe's doc, or a doc no recipe wrote), nothing is
+written: the command exits 5 with ALREADY_EXISTS and details.conflicts naming those docs; change
+or remove them, then add again. See 'superbee recipes' to
 list built-ins and which are already applied, and 'superbee kinds' for the resulting live
 per-bundle registry.
 
@@ -383,7 +385,8 @@ async function recipeAdd(argv: string[], stdout: (s: string) => void, indexDeps:
             failed_recipe: entry.recipe.id,
             installed_before_failure: indexed.recipes.slice(0, position).map((done) => done.recipe.id),
           },
-          help: `${cliInvocation()} recipe add ${commandQuoted(ref)} --index ${commandQuoted(values.index!)} --cookbook${target}`,
+          // A conflict fails the same way on a rerun: keep its own help.
+          help: error.details?.conflicts !== undefined ? error.help : `${cliInvocation()} recipe add ${commandQuoted(ref)} --index ${commandQuoted(values.index!)} --cookbook${target}`,
         });
       }
       changed ||= receipt.changed === true;

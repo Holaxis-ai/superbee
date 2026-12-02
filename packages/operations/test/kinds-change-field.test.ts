@@ -229,7 +229,7 @@ test("input rules, an unknown Kind and a reserved name are invalid_input before 
   assert.equal((await store.read("conventions/task")).version, version);
 });
 
-test("a stale version is version_conflict; the model's own Kinds and OKF 0.3 are definition_incompatible", async () => {
+test("a stale version is version_conflict; the model's own Kinds are definition_incompatible", async () => {
   const { store, version } = await bundle();
   data(await run(store, { kind: "Task", field: "a", action: "add" }));
   const current = (await store.read("conventions/task")).version;
@@ -240,22 +240,15 @@ test("a stale version is version_conflict; the model's own Kinds and OKF 0.3 are
   const view = (await run(store, { kind: "View", field: "x", action: "add" })) as { error: any };
   assert.equal(view.error.code, "definition_incompatible");
   assert.deepEqual(view.error.definitionDetails.findings, [
-    { rule: "definition_invalid", conventionId: "conventions/view", type: "View", field: "governs" },
+    { rule: "definition_invalid", conventionId: "conventions/view", type: "View", field: "governs", detail: "This Kind is the model's own and changes only through recipe evolve." },
   ]);
-  const okf03 = await bundle("0.3");
-  const answer = (await run(okf03.store, { kind: "Task", field: "x", action: "add" })) as { error: any };
-  assert.equal(answer.error.code, "definition_incompatible");
-  assert.equal((await okf03.store.read("conventions/task")).version, okf03.version);
 });
 
-test("a door may change Kinds on other editions and the model's own Kinds", async () => {
+test("a Kind changes on every edition Core authors", async () => {
   const okf03 = await bundle("0.3", { a: { stage: "open" } });
-  const changed = data(await run(okf03.store, { kind: "Task", field: "note", action: "add" }, { editions: ["0.1", "0.2", "0.3"] }));
+  const changed = data(await run(okf03.store, { kind: "Task", field: "note", action: "add" }));
   assert.equal(changed.changed, true);
   assert.deepEqual(((await okf03.store.read("conventions/task")).doc.frontmatter.fields as { optional: string[] }).optional, ["owner", "note"]);
-  const { store } = await bundle();
-  data(await run(store, { kind: "View", field: "x", action: "add" }, { allowReservedKinds: true }));
-  assert.deepEqual(((await store.read("conventions/view")).doc.frontmatter.fields as { optional: string[] }).optional, ["x"]);
 });
 
 test("more documents than the check reads is instance_bound; a door's read bound says the same", async () => {

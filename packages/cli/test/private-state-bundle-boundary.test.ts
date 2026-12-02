@@ -812,17 +812,17 @@ const CROSSING_ROWS: readonly CrossingRow[] = [
   { leaf: "recipeAdd", surface: "--dir", argv: (t) => ["recipe", "add", "work-tracking", "--dir", t, "--json"] },
   {
     leaf: "recipeAdd", surface: "--index",
-    argv: (target) => ["recipe", "add", "context-notes", "--index", target, "--dir", ".superbee", "--json"],
+    argv: (target) => ["recipe", "add", "work-tracking", "--index", target, "--dir", ".superbee", "--json"],
     control: (fixture) => {
-      const files = builtinRecipeFiles("context-notes")!;
+      const files = builtinRecipeFiles("work-tracking")!;
       for (const file of files) {
         mkdirSync(path.dirname(path.join(fixture.outside, "index", file.path)), { recursive: true });
         writeFileSync(path.join(fixture.outside, "index", file.path), file.bytes);
       }
-      const loaded = loadBuiltinRecipe("context-notes");
+      const loaded = loadBuiltinRecipe("work-tracking");
       assert.ok(loaded?.ok);
       const index = path.join(fixture.outside, "index", "index.json");
-      writeFileSync(index, JSON.stringify({ format: "recipe-index/v1", source: "probe", cookbooks: [], recipes: [{ id: "context-notes", version: "1", designation: "supported", maintainer: "Holaxis-ai", source_digest: recipeSourceDigest(loaded.recipe), files_digest: recipeFilesDigest(files.map((file) => ({ path: file.path, bytes: new TextEncoder().encode(file.bytes) }))), files: files.map((file) => file.path) }] }));
+      writeFileSync(index, JSON.stringify({ format: "recipe-index/v1", source: "probe", cookbooks: [], recipes: [{ id: "work-tracking", version: "1", designation: "supported", maintainer: "Holaxis-ai", source_digest: recipeSourceDigest(loaded.recipe), files_digest: recipeFilesDigest(files.map((file) => ({ path: file.path, bytes: new TextEncoder().encode(file.bytes) }))), files: files.map((file) => file.path) }] }));
       return index;
     },
   },

@@ -15,8 +15,8 @@
  * did not already have under the Kind as it was), so a document already out of step on another
  * field does not block it. A failure is `definition_incompatible` with findings, and
  * more documents than the check reads is `instance_bound`. A Kind that governs Convention,
- * Connector, Site or View is not changed here, and only on OKF 0.1 and 0.2, unless the door says
- * otherwise (`allowReservedKinds`, `editions`). The check runs on each attempt Core makes, so it
+ * Connector, Site or View is never changed here: those change only through recipe evolution. A
+ * Kind changes on every edition Core authors. The check runs on each attempt Core makes, so it
  * judges the definition it saves; it does not hold the documents still while the definition
  * saves. So a narrowing change that saved is checked again, best effort: a document saved before
  * that second read that fails the saved Kind is named in a warning, and the answer stays saved; a
@@ -72,15 +72,8 @@ export interface KindChangePorts extends Omit<DocumentWritePorts, "authoredTimes
   /** Whether `error` means a read went past the store's own bound. The check then answers
    * `instance_bound` instead of a failure. Absent: no error means that. */
   readonly readLimitExceeded?: (error: unknown) => boolean;
-  /** The OKF editions the door changes Kinds on. Absent: 0.1 and 0.2. */
-  readonly editions?: readonly string[];
-  /** The caller may change a Kind that governs Convention, Connector, Site or View, for a door over
-   * the caller's own folder. Absent: refused, as the hosted service refuses them. */
-  readonly allowReservedKinds?: boolean;
 }
 
-/** The editions a Kind changes on when the door names none. */
-const DEFAULT_EDITIONS: readonly string[] = ["0.1", "0.2"];
 const isAuthoringEdition = (edition: string): edition is OkfAuthoringVersion =>
   (SUPPORTED_OKF_AUTHORING_VERSIONS as readonly string[]).includes(edition);
 
@@ -88,7 +81,7 @@ type ChangeInput = z.output<typeof kindsChangeFieldContract.input>;
 type ChangeData = z.output<typeof kindsChangeFieldContract.data>;
 type Finding = DefinitionDetails["findings"][number] & { instances?: { count: number; ids: string[] } };
 
-/** Types whose Kind is the model's own: not changed here, as the hosted service refuses them. */
+/** Types whose Kind is the model's own: changed only through recipe evolution, never here. */
 const RESERVED_GOVERNED_TYPES: ReadonlySet<string> = new Set([CONVENTION_TYPE, "Connector", "View", "Site"]);
 const RESERVED_FIELD_NAMES: ReadonlySet<string> = new Set(RESERVED_KIND_FIELD_NAMES);
 
@@ -270,10 +263,10 @@ export const kindsChangeField = defineOperation<
     stillActive(context);
     const target = registry.kinds.get(governs);
     if (!target) throw invalidInput("kind", "No Kind governs this type. inspect_bundle_model lists the Kinds this bundle declares.");
-    if (RESERVED_GOVERNED_TYPES.has(governs) && ports.allowReservedKinds !== true)
-      throw incompatible([{ rule: "definition_invalid", conventionId: target.id, type: governs, field: "governs" }]);
-    if (!isAuthoringEdition(edition) || !(ports.editions ?? DEFAULT_EDITIONS).includes(edition))
-      throw incompatible([{ rule: "definition_invalid", conventionId: target.id, detail: ports.editions ? "Kind field changes are not made on this bundle's OKF edition." : "Kind field changes are made on OKF 0.1 and 0.2 bundles." }]);
+    if (RESERVED_GOVERNED_TYPES.has(governs))
+      throw incompatible([{ rule: "definition_invalid", conventionId: target.id, type: governs, field: "governs", detail: "This Kind is the model's own and changes only through recipe evolve." }]);
+    if (!isAuthoringEdition(edition))
+      throw incompatible([{ rule: "definition_invalid", conventionId: target.id, detail: "Kind field changes are not made on this bundle's OKF edition." }]);
     const okfVersion = edition;
     // The model's name for a declared field, else a new field where this edition stores it.
     const field =
