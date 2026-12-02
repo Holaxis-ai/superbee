@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import { typedListPatchCliError } from "../../kind-write.js";
 import {
   assertTypedListPatch,
+  DocumentReplaceRefusedError,
   kindFieldInputValue,
   kindFieldsUndeclaredFinding,
   loadKinds,
@@ -406,6 +407,10 @@ export async function docUpdate(argv: string[], deps: Partial<DocCliDeps>): Prom
   };
   /** `doc update`'s wording for what its run step threw. */
   const docUpdateCliError = async (error: unknown): Promise<CliError> => {
+    // The operation's Convention rule refuses with Core's whole-replace error behind it; an update
+    // words it as an update.
+    if (error instanceof DocumentReplaceRefusedError && error.refusal.reason === "convention_overwrite")
+      return new CliError("USAGE", `'${id}' is a Kind's Convention: 'doc update' keeps its type, governs and fields, and nothing was written. Change a field with '${cliInvocation()} kind field ${commandToken(error.refusal.governs ?? "<Kind>")} add/remove <name>'.`);
     if (error instanceof DocUpdateRefusedError) {
       const refusal = error.refusal;
       switch (refusal.reason) {

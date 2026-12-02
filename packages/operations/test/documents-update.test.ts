@@ -140,7 +140,7 @@ test("a body that drops a link or is a truncated preview is refused with a body 
     await run(store, { documentId: "tasks/b", expectedVersion: version, body: "First step.\n" }),
     finding(
       "BODY_LINK_REMOVAL",
-      "The edit removes or relabels an existing link. Keep every link as it is, or read the whole document and call replace_document to remove or relabel links.",
+      "The edit removes an existing link. Keep each link\'s target (its text may change); removing a link needs the person\'s approval.",
     ),
   );
   assert.deepEqual(
@@ -349,7 +349,7 @@ test("on an OKF 0.3 bundle, a dropped link is refused and the finding says so; a
   const finding = {
     code: "BODY_LINK_REMOVAL",
     severity: "error",
-    message: "The edit removes or relabels an existing link. Keep each link’s target and label, then try again.",
+    message: "The edit removes an existing link. Keep each link\'s target (its text may change); removing a link needs the person\'s approval.",
   };
   assert.deepEqual(
     await run(store, { documentId: "notes/one", expectedVersion: version, body: "No link.\n" }),

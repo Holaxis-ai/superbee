@@ -339,7 +339,6 @@ export const kindsChangeField = defineOperation<
       started: started(),
       registry,
       conflict: "version_conflict",
-      edition,
       inputError: (refused) => {
         if (refused instanceof KindFieldMutationConflict) return notApplied("version_conflict", {}, refused);
         if (!constructing) return undefined;

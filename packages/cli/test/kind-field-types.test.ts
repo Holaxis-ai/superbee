@@ -284,11 +284,11 @@ async function slugTitledBundle() {
   return fixture;
 }
 
-test("doc write: a type violation refuses, with or without --strict", async () => {
+test("doc write: a type violation refuses", async () => {
   const { dir, bundle, cleanup } = await slugTitledBundle();
   try {
     const deps = { stdout: () => {}, readStdin: async () => undefined };
-    // It used to warn and write without --strict; every write is strict now.
+    // Every write is strict: a type violation is refused, not written with a warning.
     await assert.rejects(
       () => doc(["write", "codes/a", "--type", "Code", "--title", "Not A Slug", "--body", "b", "--dir", dir, "--json"], deps),
       rejectsAsTypeViolation("title"),

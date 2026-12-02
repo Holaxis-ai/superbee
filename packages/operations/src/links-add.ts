@@ -217,6 +217,6 @@ export const linksAdd = defineOperation<
     };
     return data;
   } catch (error) {
-    throw writeRefusal(linksAddContract, error, { started: started(), registry, conflict: "version_conflict", edition });
+    throw writeRefusal(linksAddContract, error, { started: started(), registry, conflict: "version_conflict" });
   }
 });

@@ -38,7 +38,6 @@ import {
   BODY_DIAGNOSTIC_MESSAGES,
   KIND_DIAGNOSTIC_MESSAGES,
   MANAGED_FIELDS,
-  OKF03_LINK_REMOVAL_MESSAGE,
   UNSAFE_KEYS,
   kindDiagnosticCodeSchema,
   kindDiagnosticMessageAllowed,
@@ -316,7 +315,7 @@ export function watchedStore(store: StorageBackend, context: OperationContext) {
  * compare-and-swap (`conflict`: `document_exists` for a create, `version_conflict` for the rest), a
  * non-canonical id and an id the filesystem holds under another spelling. Anything else after the
  * save started is an unknown outcome. Before it, Core's refusals say nothing was saved: a missing
- * document, a body that drops links or is a preview (its finding worded for `edition`), a Kind's
+ * document, a body that drops links or is a preview, a Kind's
  * findings, then `inputError`, the write's own reading of Core's other input refusals, and last
  * `validation_failed`.
  */
@@ -327,13 +326,11 @@ export function writeRefusal(
     started,
     registry,
     conflict,
-    edition,
     inputError,
   }: {
     readonly started: boolean;
     readonly registry?: KindRegistry;
     readonly conflict: string;
-    readonly edition?: string;
     readonly inputError?: (error: InvalidInputError) => OperationRefusal | undefined;
   },
 ): OperationRefusal {
@@ -356,7 +353,7 @@ export function writeRefusal(
     const { reason } = error.finding;
     if (reason === "preview_marker" || reason === "stored_body_preview") return withCause(bodyFinding("BODY_PREVIEW_TRUNCATED"), error);
     if (reason === "dropped_links")
-      return withCause(bodyFinding("BODY_LINK_REMOVAL", edition === "0.3" ? OKF03_LINK_REMOVAL_MESSAGE : undefined), error);
+      return withCause(bodyFinding("BODY_LINK_REMOVAL"), error);
     return notApplied("validation_failed", {}, error);
   }
   if (error instanceof KindConformanceError) {

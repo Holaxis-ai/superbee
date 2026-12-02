@@ -266,7 +266,6 @@ export const documentsUpdate = defineOperation<
       started: started(),
       registry,
       conflict: "version_conflict",
-      edition,
       inputError: (refused) => {
         if (!constructing || !fieldChange) return undefined;
         const details = refused instanceof FieldActionError ? fieldActionDetails(refused) : undefined;

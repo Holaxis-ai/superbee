@@ -109,6 +109,6 @@ export const documentsReplace = defineOperation<
     const data: ReplaceData = { documentId: id, version: result.version, changed: result.changed, ...writeReport(result) };
     return fittedReceipt(documentsReplaceContract, data);
   } catch (error) {
-    throw writeRefusal(documentsReplaceContract, error, { started: started(), registry, conflict: "version_conflict", edition });
+    throw writeRefusal(documentsReplaceContract, error, { started: started(), registry, conflict: "version_conflict" });
   }
 });

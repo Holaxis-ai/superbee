@@ -103,7 +103,7 @@ function extractHelpLine(toonStdout: string): string | undefined {
   return extractSerializedField(toonStdout, "help");
 }
 
-test("built CLI: a `doc update --strict` kind refusal's help is a literal completing command that, once filled and executed via the real CLI, converges the doc to conformance", async () => {
+test("built CLI: a `doc update` kind refusal's help is a literal completing command that, once filled and executed via the real CLI, converges the doc to conformance", async () => {
   const dir = await tempDir("aslite-kind-complete-bundle-");
   const { env } = await makeBinOnPath();
   try {
@@ -114,7 +114,7 @@ test("built CLI: a `doc update --strict` kind refusal's help is a literal comple
     // A stored doc missing the required 'status' field (every write now refuses to save one).
     await plantNonconforming(dir, "tasks/x", "Ship it");
 
-    // Trigger the refusal via `doc update --strict` (one of the two surfaces the DoD names) —
+    // Trigger the refusal via `doc update` (one of the two surfaces the DoD names) —
     // patching an unrelated standard field so the refusal fires against the doc's FULL resulting
     // frontmatter (still missing 'status'), not just the touched field.
     const refusal = run(
@@ -189,7 +189,7 @@ test("built CLI: a `doc write` kind refusal OVERWRITING an EXISTING doc points t
   }
 });
 
-test("built CLI: a `doc write --strict` kind refusal on a BRAND-NEW doc (nothing persisted) points to `new` with the missing fields, and executing it creates the doc", async () => {
+test("built CLI: a `doc write` kind refusal on a BRAND-NEW doc (nothing persisted) points to `new` with the missing fields, and executing it creates the doc", async () => {
   const dir = await tempDir("aslite-kind-complete-bundle-");
   const { env } = await makeBinOnPath();
   try {
