@@ -158,8 +158,9 @@ presents documents and runs registered or temporary Views. Call
 that writes for a person passes the person as `actor` and the connected agent as `producer`
 (for example `{ actor: "human:pat", producer: "acme/agent-1" }`): the document is attributed to
 the person and records the agent as its content producer (`generated.by`), for operation writes
-and View saves alike. A verification is the person's own act, so a workspace with a producer
-cannot verify.
+and View saves alike. A producer that names a person (`human:`) or that the bundle's edition
+cannot record is refused when the workspace opens. A verification is the person's own act, so a
+workspace with a producer cannot verify.
 
 The host can search, request inert document HTML, list registered Views and open a launch.
 Present the exact source and requested access in trusted UI to collect approval. Send

@@ -208,10 +208,14 @@ test("a workspace opened with a producer: its writes are attributed to the perso
       assert.equal((await plain.runOperation("documents.create.v1", { documentId: "notes/minutes", expectAbsent: true, frontmatter: { type: "Note", title: "Minutes" }, body: "M.\n" })).ok, true);
       assert.match(await readFile(path.join(dir, "notes", "minutes.md"), "utf8"), /generated:\n {2}by: 'human:pat'/);
 
-      // A producer the write cannot record is the operation's answer, with nothing written.
-      for (const producer of ["Acme Agent", "human:mallory"]) {
-        const odd = await openViewWorkspace("directory", dir, { actor: "human:pat", producer });
-        const refused = await odd.runOperation("documents.create.v1", { documentId: "notes/never", expectAbsent: true, frontmatter: { type: "Note", title: "N" }, body: "" });
+      // A producer that names a person or that the edition cannot record is refused at open, as a
+      // bad actor is; a direct run answers the operation's refusal, with nothing written.
+      for (const producer of ["Acme Agent", "human:mallory", "HUMAN:mallory"]) {
+        await assert.rejects(
+          openViewWorkspace("directory", dir, { actor: "human:pat", producer }),
+          (error: unknown) => error instanceof CliError && error.code === "USAGE" && error.message.includes(`producer '${producer}'`),
+        );
+        const refused = await runLocalOperation(await openBundle(dir), "documents.create.v1", { documentId: "notes/never", expectAbsent: true, frontmatter: { type: "Note", title: "N" }, body: "" }, { actor: "human:pat", producer });
         assert.deepEqual(refused.ok ? undefined : [refused.error.code, refused.error.writeState], ["validation_failed", "not_applied"]);
       }
       await assert.rejects(readFile(path.join(dir, "notes", "never.md"), "utf8"));

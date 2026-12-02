@@ -1,10 +1,12 @@
 import {
   VersionConflict,
   SUPERBEE_UPDATED_BY_FIELD,
+  assertDoorProducer,
   loadKinds,
   mutateDocument,
   normalizeDocumentBodyForStorage,
   readBlob,
+  readBundleOkfVersion,
   readDocVersioned,
   writeBlob,
   type Bundle,
@@ -152,6 +154,14 @@ export async function persistTransientView(
   const title = source.title.trim();
   if (!title || title.length > 120) {
     throw new TransientViewSaveError("the transient View title is invalid for a durable registration");
+  }
+  // Before either write: a producer the registration cannot record leaves nothing behind.
+  if (options.producer !== undefined) {
+    try {
+      assertDoorProducer(options.producer, (await readBundleOkfVersion(bundle)) ?? "0.1");
+    } catch (error) {
+      throw new TransientViewSaveError((error as Error).message);
+    }
   }
 
   const mutationNow = options.now ?? new Date().toISOString();

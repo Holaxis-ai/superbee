@@ -1,5 +1,5 @@
 import { realpath } from "node:fs/promises";
-import { versionOfBytes, type Bundle } from "@superbee/core";
+import { assertDoorProducer, readBundleOkfVersion, versionOfBytes, type Bundle } from "@superbee/core";
 import { renderDocumentToStaticHtml } from "@superbee/markdown-renderer/static";
 import {
   createBundlelessViewContext,
@@ -206,6 +206,14 @@ async function bindViewWorkspace(
   producer?: string,
 ): Promise<ViewWorkspace> {
   await assertActorAcceptedByBundle(context.bundle, actor);
+  if (producer !== undefined) {
+    // Once, before any write the workspace makes: its operations and its View saves.
+    try {
+      assertDoorProducer(producer, (await readBundleOkfVersion(context.bundle)) ?? "0.1");
+    } catch (error) {
+      throw new CliError("USAGE", (error as Error).message, { details: { producer } });
+    }
+  }
   return createViewWorkspace(context, actor, producer);
 }
 
