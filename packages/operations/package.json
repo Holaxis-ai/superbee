@@ -1,6 +1,6 @@
 {
   "name": "@superbee/operations",
-  "version": "0.1.0-pre.8",
+  "version": "0.1.0-pre.9",
   "type": "module",
   "description": "Superbee operations: each operation's id, input and answer schemas, refusal codes, bounds and the code that runs it over narrow ports. Doors call operations; admission stays with the door.",
   "license": "Apache-2.0",
@@ -54,7 +54,7 @@
     "prepublishOnly": "node -e \"console.error('@superbee/operations is released by .github/workflows/release-operations.yml; do not run npm publish here'); process.exit(1)\""
   },
   "peerDependencies": {
-    "@superbee/core": ">=0.2.0-pre.56 <0.3.0-0",
+    "@superbee/core": ">=0.2.0-pre.57 <0.3.0-0",
     "zod": "~4.6.7"
   },
   "devDependencies": {
