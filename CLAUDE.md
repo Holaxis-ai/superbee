@@ -177,25 +177,15 @@ ruleset, blocking update and deletion for everyone with no bypass (never add one
 with provenance, and dispatches the finalizer. The CLI uses `release.yml` and `release-finalize.yml`
 in `.github/workflows/`; read them, do not reconstruct a procedure from memory.
 
-The runtime libraries use `.github/workflows/release-libraries.yml` and its finalizer under the
-separate `libraries/v<version>` tag identity, publishing core, then server (the first `0.1.0` pair
-was a human bootstrap: trusted publishing cannot create a package). Package `prepublishOnly`
-refusals are tripwires; npm's require-2FA/disallow-tokens setting is the boundary.
-
-The reusable `@superbee/cli` uses `cli/v<version>`, `release-cli-library.yml` and the read-only
-`release-cli-library-finalize.yml`; its first `0.1.0-pre.1` needed human bootstrap on `next`.
-`@superbee/operations` uses `operations/v<version>` and `release-operations.yml`: own version, no finalizer.
-Committed Core/Server files must match their library tags except for top-level `test/*.test.ts`
-entries. The finalizer binds registry bytes to workflow, tag and packed commit without a GitHub
-Release. CONTRIBUTING.md owns
-prerequisites, the rehearsal, and Mike's one-time npmjs.com setup: per package, trusted publisher
-`Holaxis-ai/superbee`, its workflow file, environment `release`, with `npm publish` allowed.
-Core and Server prereleases publish directly. Stable Core and Server versions always stage for
-Mike to approve Core first, then Server, before dispatching the finalizer. The executable and CLI
-library workflows can still fall back to staging and print the human approval and finalizer commands.
-PR and merge-queue CI check Core and Server parity when the reusable CLI version changes. A coordinated version
-PR can advance both library versions together before their release tag exists. The CLI library
-release itself requires that immutable tag.
+Core and Server use `libraries/v<version>` and `release-libraries.yml`. Prereleases publish
+directly. Stable versions stage for Mike to approve Core first, then Server, before finalization.
+The reusable `@superbee/cli` uses `cli/v<version>` and `release-cli-library.yml`. Its PR and
+queue checks compare Core and Server with their tag on a CLI version bump, allowing a coordinated
+runtime version bump before tagging. CLI library publication requires the immutable tag and
+exempts only the libraries' top-level `test/*.test.ts` files. Operations uses `operations/v<version>`
+and `release-operations.yml`. [CONTRIBUTING.md](CONTRIBUTING.md) covers package-specific finalizers,
+publisher setup, bootstrap history, and the CLI workflows' staging fallback. npm's require-2FA
+and disallow-tokens settings enforce the publication boundary.
 
 Agents may prepare a version-bump PR and push a release tag only when explicitly asked by a human
 with release authority. Agents never run `npm publish`, `npm stage approve`, `npm dist-tag`, or any other
