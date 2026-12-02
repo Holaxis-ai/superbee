@@ -3,6 +3,8 @@
 // declared in `hello`. The host has no data of its own, so `execute` here is a small reference
 // adapter that answers the named read operations from a Core bundle, with the envelopes, ceilings
 // and refusal codes the host maps: it stands in for whatever runs the operations for a real page.
+// `documents.query.v1` is the operation itself, so the host's paging meets the real `after`,
+// `count`, `fieldsAnyOf` and `open`.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
@@ -11,7 +13,6 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import {
   assertSafeConceptId,
-  compareCodeUnits,
   MemoryBackend,
   parseMarkdown,
   queryEdges,
@@ -22,7 +23,8 @@ import {
   writeBlob,
   writeDoc,
 } from "@superbee/core";
-import { sortByMeaningfulChange } from "@superbee/core/query-order";
+import { backendFor } from "@superbee/core/bundle-ops";
+import { documentsQuery, runOperation } from "@superbee/operations";
 import { renderDocumentToStaticHtml } from "@superbee/markdown-renderer/static";
 import { createViewBridgeHost } from "../dist/view-bridge-host.js";
 
@@ -78,7 +80,6 @@ async function fixtureBundle() {
 const ok = (data) => ({ ok: true, data });
 const refuse = (code, message) => ({ ok: false, error: { code, message } });
 const encoder = new TextEncoder();
-const QUERY_ROWS = 100;
 const EDGE_ROWS = 1000;
 const RELATIONSHIP_ROWS = 30;
 
@@ -107,19 +108,14 @@ function coreOperations(bundle, bundleId) {
     if (input.bundleId !== bundleId) return refuse("bundle_not_found", "no such bundle");
     switch (operation) {
       case "documents.query.v1": {
-        const skipped = [];
-        const filter = {
-          ...(input.type ? { type: input.type } : {}),
-          ...(input.prefix ? { prefix: input.prefix } : {}),
-          ...(input.fields ? { fields: input.fields } : {}),
-        };
-        let rows = await queryHeads(bundle, filter, { onSkip: (skip) => skipped.push({ id: skip.id, reason: skip.reason }) });
-        rows = input.order === "newest"
-          ? sortByMeaningfulChange(rows, await readBundleOkfVersion(bundle))
-          : [...rows].sort((a, b) => compareCodeUnits(a.id, b.id));
-        const documents = rows.slice(0, Math.min(input.limit ?? QUERY_ROWS, QUERY_ROWS))
-          .map(({ id, frontmatter, version }) => ({ id, frontmatter, version }));
-        return ok({ documents, ...(skipped.length ? { skipped } : {}) });
+        const { bundleId: _bundleId, ...query } = input;
+        const answer = await runOperation(documentsQuery, query, { store: backendFor(bundle) }, {
+          requestId: `conformance-${calls.length}`,
+          now: new Date(),
+          deadline: new Date(8.64e15),
+          signal: new AbortController().signal,
+        });
+        return answer.ok ? ok(answer.data) : refuse(answer.error.code, answer.error.message);
       }
       case "documents.read.v1": {
         try {
@@ -261,19 +257,21 @@ test("with the query, read, relationships and edges operations the View passes e
     "documents.edges.v1",
   ]);
   assert.equal(ran, TABLE.revision);
-  assert.deepEqual(capabilities, ["edges", "query.newest", "relationships", "render-document"]);
+  assert.deepEqual(capabilities, ["edges", "query.count", "query.field-or", "query.newest", "query.open", "relationships", "render-document"]);
   judge(rows, capabilities);
   const row = (name) => rows.find((entry) => entry.request === name);
-  assert.match(row("hello").summary, /^kind=hosted grant=read limits\.query=100 /);
+  assert.match(row("hello").summary, /^kind=hosted grant=read limits\.query=500 /);
   assert.match(row("graph").summary, /^FORBIDDEN/);
-  // What the host itself decides, apart from the adapter: the query features it does not declare
-  // are refused, a capped query says more, and the edges operation's refusals map to the protocol's.
+  // What the host itself decides, apart from the adapter: a limit past 500 is refused, the field OR and
+  // open are answered, a capped query says more with the full count, and the edges operation's
+  // refusals map to the protocol's.
   for (const [name, status, start] of [
     ["relationships", "answered", "documentId="],
     ["query-over-limit", "refused", "USAGE"],
-    ["query-field-or", "refused", "USAGE"],
-    ["query-open", "refused", "USAGE"],
-    ["query-more", "answered", "rows=1 count=1 more=true"],
+    // The same answers the local View bridge gives on this bundle (view-runtime's conformance test).
+    ["query-field-or", "answered", "field=type=conformance-missing-type,Convention matched=1 type=Convention matched=1 other-type rows=0"],
+    ["query-open", "answered", "open matched=13 of 14"],
+    ["query-more", "answered", "rows=1 count=14 more=true"],
     ["read-missing", "refused", "NOT_FOUND"],
     ["read-versioned-missing", "refused", "NOT_FOUND"],
     ["edges-from", "answered", "from=[2] rows=9"],
@@ -288,11 +286,12 @@ test("with the query, read, relationships and edges operations the View passes e
     assert.equal(row(name).status, status, `${name}: ${row(name).summary}`);
     assert.ok(row(name).summary.startsWith(start), `${name}: ${row(name).summary}`);
   }
+  assert.match(row("query-over-limit").summary, /^USAGE: .* for limit=501 above limits\.query=500 \(expected\)$/);
 });
 
 test("with the query, read and graph operations (no relationships, no edges) the View passes every row at the declared level", async () => {
   const { rows, capabilities, calls } = await runConformance(["documents.read.v1", "documents.query.v1", "bundles.graph.v1"]);
-  assert.deepEqual(capabilities, ["graph", "query.newest", "render-document"]);
+  assert.deepEqual(capabilities, ["graph", "query.count", "query.field-or", "query.newest", "query.open", "render-document"]);
   judge(rows, capabilities);
   assert.match(rows.find((entry) => entry.request === "edges").summary, /^FORBIDDEN/);
   assert.equal(rows.find((entry) => entry.request === "edges-from").status, "skipped");

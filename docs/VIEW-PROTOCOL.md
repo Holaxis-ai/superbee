@@ -2,8 +2,10 @@
 
 This file is the repository authority for the contract a bundle View's code speaks to the host
 that frames it. `@superbee/view-runtime` (`packages/view-runtime/src/bridge.ts`) implements the
-host side for the OSS web shell, the OSS MCP app and the static publication bridge; the Portal and
-the hosted workspace implement hosts of the same contract. Code and tests are behavior evidence,
+host side for the OSS web shell, the OSS MCP app and the static publication bridge.
+`@superbee/view-host` (`packages/view-host/src/view-bridge-host.ts`) is the browser-safe host a
+page uses when it runs the operations through its own door; the hosted Workspace Next serves Views
+through it. The Portal and the classic hosted workspace implement hosts of the same contract. Code and tests are behavior evidence,
 not separate protocol specifications. The storage seam between a shell and its server is a
 different contract: see [WIRE-PROTOCOL.md](WIRE-PROTOCOL.md).
 
@@ -156,16 +158,20 @@ such a query by ignoring the feature.
     keeps its meaning. `compareByMeaningfulChange` in `@superbee/core/query-order` is the one
     comparator; `packages/view-runtime/test/fixtures/query-newest-order.json` is the shared row
     table every host checks its order against. There is no cursor: a View that needs more than
-    `limits.query` rows narrows the query instead. On OSS hosts a `newest` reply holds at most
-    100 rows, one page of `documents.query.v1`, which pages only in id order: past 100 matches it
-    answers the newest 100 with `count` and `more: true`, whatever the `limit`.
+    `limits.query` rows narrows the query instead. On a host that reads `documents.query.v1` (every
+    OSS host and `@superbee/view-host`) a `newest` reply holds at most 100 rows, one page of the
+    operation, which pages only in id order: past 100 matches it answers the newest 100 with
+    `count` and `more: true`, whatever the `limit`.
 
-On OSS hosts every `query` runs `documents.query.v1`. In id order the host reads it a page of at
-most 100 rows at a time, each page starting after the last id of the one before, until it has
+On every OSS host and on `@superbee/view-host`, a `query` runs `documents.query.v1` by one shared
+rule (`readQueryPages` in `@superbee/view-host/query-pages`). In id order the host reads it a page
+of at most 100 rows at a time, each page starting after the last id of the one before, until it has
 `limit` rows or a page comes back short. The pages are separate reads, not one snapshot: a document
 written while the pages are read is answered at whichever version its page read, or missed when
 its id sorts before a page already read, and never answered twice. `count` past `limit` is one more
-read, never below the rows answered. A document the operation cannot carry (frontmatter that does
+read, never below the rows answered. A read that fails fails the whole `query` with its error; a
+View never receives part of the rows. On `@superbee/view-host` each page is its own call to the
+page's `execute`, so one `query` is up to six calls (five pages and the count). A document the operation cannot carry (frontmatter that does
 not parse, or is over 16 KiB as JSON) is named in `skipped` with its reason and left out of the
 rows and the count; `skipped` names at most 20 per page.
 
@@ -436,6 +442,11 @@ operations (`documents.query.v1`, `documents.read.v1`), reading `query` a page a
 `query`). A host may declare a subset and refuses what it leaves out (see
 above); the conformance fixture View judges each row against the declaration, so a host that
 declares a feature it does not honor, or ignores one it does not declare, fails a row.
+
+`@superbee/view-host` (Workspace Next) declares `query.count`, `query.field-or`, `query.newest` and
+`query.open` wherever its page offers `documents.query.v1`, with `limits.query` 500. Its rows carry
+raw frontmatter, so it does not declare `query.kind-projection`; a `progress_status` filter still
+works, because the operation resolves it.
 
 | feature | OSS web | OSS MCP | publication (Portal) | hosted (declared in its own repository) |
 | --- | --- | --- | --- | --- |

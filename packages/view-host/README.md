@@ -9,6 +9,7 @@ that runs a View in a sandboxed frame. Its one runtime dependency is `@superbee/
 | `@superbee/view-host/action-bridge` | The v1 View action contract: message parsing and replies |
 | `@superbee/view-host/action-preparation` | `prepareViewDocumentAction`: the host-neutral proposal policy over Core |
 | `@superbee/view-host/view-frame` | `viewFrameHeaders` and `viewFramePolicy`: the response headers a View entry is served with |
+| `@superbee/view-host/query-pages` | `readQueryPages`: how a View's `query` reads `documents.query.v1` a page at a time, shared with the local View bridge |
 | `@superbee/view-host` | The host and the frame headers together |
 
 ```ts
@@ -32,7 +33,36 @@ window.addEventListener("message", (event) => void host.receive(event));
 
 `execute(operation, input, signal)` runs the operation on the person's behalf and answers its
 result envelope, `{ ok: true, data }` or `{ ok: false, error: { code, message } }`. Every input
-carries the host's fixed `bundleId`. The host declares in `hello` only the requests whose
+carries the host's fixed `bundleId`.
+
+## `query`: up to 500 rows, a page at a time
+
+A View may ask for up to 500 rows (`limits.query` is 500; `limit` 0 or absent means 500, and 501
+or more answers `USAGE`). `documents.query.v1` answers at most 100 a call, so one `query` is several
+`execute` calls:
+
+- In id order the host reads pages of at most 100 (`limit`), the first with `after: ""` and each
+  later one with `after` set to the last id of the page before, until a page comes back short or
+  the View's `limit` is reached. A 500-row answer is five calls.
+- When the walk filled the `limit`, one more call (`count: true`, `after` the last id) counts the
+  rest, so `count` is every match and `more: true` is set exactly when `count` is above the rows.
+  A walk that ended short makes no count call.
+- `order: "newest"` is one call of at most 100 rows, because the operation pages only in id order.
+  Past 100 matches the reply is the newest 100, with the full `count` and `more: true`, whatever
+  the `limit`.
+- `field` with several values is sent as `fieldsAnyOf` (an OR), `progress_status` included, which
+  the operation resolves through the Kind; `open: true` is sent as `open`. The host declares
+  `query.count`, `query.field-or`, `query.newest` and `query.open`. Rows carry raw frontmatter, so
+  it does not declare `query.kind-projection`.
+- The calls are separate reads, not one snapshot. A document written between calls is answered at
+  whichever version its page read, or missed when its id sorts before a page already read, and
+  never answered twice. `count` is never below the rows answered.
+- Any failing call (a refusal, a thrown error, lost access) fails the whole `query` with that
+  error. The View never gets a partial list. `skipped` names each document the operation left out
+  once, in id order.
+
+`execute` is called up to six times per `query`, each checked against `admitted()` as a single
+call is. The host declares in `hello` only the requests whose
 operation the page offers and refuses the rest with `FORBIDDEN`. The page owns the frame, the
 data source, authorization and any confirmation; the host owns parsing, limits, queuing and the
 protocol's replies. It admits messages only from the frame it was given, at the opaque origin a
@@ -51,8 +81,9 @@ safe only if it also does these:
 - **Serve the entry with `viewFrameHeaders(pageOrigin)`.** Take `pageOrigin` from the page's own
   configuration, never from a request header.
 - **Authorize in `execute`.** Check who is asking on every call; the host passes requests
-  through and does not know the viewer. Enforce the query and edges row ceilings there too: the
-  host declares them in `hello` but answers whatever `execute` returns, up to its reply size cap.
+  through and does not know the viewer. Run the operations' own input and output checks there:
+  the host asks `documents.query.v1` for at most 100 rows a call and `documents.edges.v1` within
+  its ceiling, but answers whatever `execute` returns, up to its reply size cap.
 
 Install one `@superbee/core`. The package takes a Core range so a page's own Core satisfies it;
 `prepareViewDocumentAction` passes Core's typed errors through, and callers classify them by

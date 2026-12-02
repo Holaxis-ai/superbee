@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 // The operation-mapped View bridge host: no address in `hello` or `open-page`, `relationships`
-// mapped, and refusing instead of degrading a query feature the operations cannot answer.
+// mapped, and a `query` read from `documents.query.v1` a page of 100 at a time up to 500 rows.
 import {
   createViewBridgeHost,
   BRIDGE_LIMITS,
@@ -174,21 +174,21 @@ test("readiness fires once on the first bridge request of any type", async () =>
 });
 
 test("hello answers locally with no address, the page title, sorted registry capabilities and zeroed limits", async () => {
-  const full = { query: 100, edges: 1000, graphDocuments: 1000, graphRelationships: 10000, replyBytes: 2097152 };
+  const full = { query: 500, edges: 1000, graphDocuments: 1000, graphRelationships: 10000, replyBytes: 2097152 };
   const cases: [AppOperation[], string[], Record<string, number>][] = [
     [
       ["documents.read.v1", "documents.query.v1", "documents.edges.v1", "bundles.graph.v1"],
-      ["edges", "graph", "query.newest", "record.open", "render-document"],
+      ["edges", "graph", "query.count", "query.field-or", "query.newest", "query.open", "record.open", "render-document"],
       full,
     ],
     [
       ["documents.read.v1", "documents.query.v1", "bundles.graph.v1"],
-      ["graph", "query.newest", "record.open", "render-document"],
+      ["graph", "query.count", "query.field-or", "query.newest", "query.open", "record.open", "render-document"],
       { ...full, edges: 0 },
     ],
     [
       ["documents.read.v1", "documents.query.v1"],
-      ["query.newest", "record.open", "render-document"],
+      ["query.count", "query.field-or", "query.newest", "query.open", "record.open", "render-document"],
       { ...full, edges: 0, graphDocuments: 0, graphRelationships: 0 },
     ],
     [
@@ -196,13 +196,13 @@ test("hello answers locally with no address, the page title, sorted registry cap
       ["record.open", "render-document"],
       { ...full, query: 0, edges: 0, graphDocuments: 0, graphRelationships: 0 },
     ],
-    [["documents.query.v1"], ["query.newest"], { ...full, edges: 0, graphDocuments: 0, graphRelationships: 0 }],
+    [["documents.query.v1"], ["query.count", "query.field-or", "query.newest", "query.open"], { ...full, edges: 0, graphDocuments: 0, graphRelationships: 0 }],
     [["bundles.graph.v1"], ["graph"], { ...full, query: 0, edges: 0 }],
     [["documents.edges.v1"], ["edges"], { ...full, query: 0, graphDocuments: 0, graphRelationships: 0 }],
     // A caller with no graph, and the relationships and edges reads.
     [
       ["documents.read.v1", "documents.query.v1", "documents.relationships.v1", "documents.edges.v1"],
-      ["edges", "query.newest", "record.open", "relationships", "render-document"],
+      ["edges", "query.count", "query.field-or", "query.newest", "query.open", "record.open", "relationships", "render-document"],
       { ...full, graphDocuments: 0, graphRelationships: 0 },
     ],
   ];
@@ -226,11 +226,11 @@ test("hello answers locally with no address, the page title, sorted registry cap
       operations.join(","),
     );
     assert.deepEqual(capabilities, [...capabilities].sort(), "capabilities are sorted");
-    // `query.newest` is the one query capability, declared exactly where `query` is offered: no
-    // `query.field-or`, `query.open`, `query.kind-projection` or `query.count`.
+    // Four query capabilities, declared exactly where `query` is offered; rows are raw frontmatter,
+    // so never `query.kind-projection`.
     assert.deepEqual(
       capabilities.filter((name) => name.startsWith("query")),
-      operations.includes("documents.query.v1") ? ["query.newest"] : [],
+      operations.includes("documents.query.v1") ? ["query.count", "query.field-or", "query.newest", "query.open"] : [],
     );
     assert.deepEqual(bridgeLimits(new Set(operations)), limits);
     assert.equal(f.calls.length, 0);
@@ -259,7 +259,38 @@ test("query passes the documents the host skipped for invalid frontmatter throug
   assert.deepEqual(reply.result, { rows: [alpha], count: 1, skipped });
 });
 
-test("query maps to documents.query.v1 at the declared conformance level", async () => {
+/** `documents.query.v1` over `n` Notes (`bridge/n000`...), as the operation answers it: id order with
+ * `after`, `newest` (by `rank`, highest first) refusing `after`, `count`, `fieldsAnyOf` (membership on
+ * the raw value) and `open` (drops `status: done`), at most 100 rows a call. `skippedAt` names a
+ * document left out on the page that would have carried it. */
+function noteStore(n: number, skippedAt: string[] = []) {
+  const notes = Array.from({ length: n }, (_, i) => ({
+    id: `bridge/n${String(i).padStart(3, "0")}`,
+    frontmatter: { type: "Note", status: i % 3 === 0 ? "done" : i % 3 === 1 ? "todo" : "blocked", rank: (i * 7) % n },
+    version,
+  }));
+  return (operation: AppOperation, input: any) => {
+    assert.equal(operation, "documents.query.v1");
+    assert.ok(input.limit === undefined || (input.limit >= 1 && input.limit <= 100), `limit ${input.limit}`);
+    if (input.order === "newest" && input.after !== undefined)
+      return { ok: false, error: { code: "invalid_input", message: "after is id order only" } };
+    let rows = notes.filter(
+      (note) =>
+        (!input.fieldsAnyOf ||
+          Object.entries(input.fieldsAnyOf as Record<string, string[]>).every(([key, values]) =>
+            values.includes(String((note.frontmatter as Record<string, unknown>)[key])),
+          )) &&
+        (!input.open || note.frontmatter.status !== "done"),
+    );
+    if (input.order === "newest") rows = [...rows].sort((x, y) => y.frontmatter.rank - x.frontmatter.rank);
+    if (input.after !== undefined) rows = rows.filter((note) => note.id > input.after);
+    const skipped = skippedAt.filter((id) => input.after === undefined || id > input.after).map((id) => ({ id, reason: "frontmatter over 16 KiB" }));
+    if (input.count) return envelope(operation, { documents: [], count: rows.length, ...(skipped.length ? { skipped } : {}) });
+    return envelope(operation, { documents: rows.slice(0, input.limit ?? 25), ...(skipped.length ? { skipped } : {}) });
+  };
+}
+
+test("query maps to documents.query.v1: the selection, a page of at most 100 from the start, and the rows", async () => {
   const f = fixture();
   const reply = await f.request({ id: "1", type: "query", params: {} });
   assert.deepEqual(reply, {
@@ -268,33 +299,39 @@ test("query maps to documents.query.v1 at the declared conformance level", async
     type: "query:result",
     result: { rows: [alpha, beta], count: 2 },
   });
+  assert.equal(f.calls.length, 1, "a short first page holds every match: one call");
   assert.equal(f.calls[0].operation, "documents.query.v1");
-  assert.deepEqual(f.calls[0].input, { bundleId: "bound", limit: 100 });
+  assert.deepEqual(f.calls[0].input, { bundleId: "bound", limit: 100, after: "" });
   await f.request({
     id: "2",
     type: "query",
     params: { type: "Note", prefix: "bridge/", field: "status = active", limit: 0 },
   });
-  assert.equal(f.calls[1].operation, "documents.query.v1");
   assert.deepEqual(f.calls[1].input, {
     bundleId: "bound",
     type: "Note",
     prefix: "bridge/",
-    fields: { status: "active" },
+    fieldsAnyOf: { status: ["active"] },
     limit: 100,
+    after: "",
   });
   await f.request({ id: "3", type: "query", params: { limit: 7 } });
-  assert.deepEqual(f.calls[2].input, { bundleId: "bound", limit: 7 });
-  // The protocol's field grammar onto the operation's one value per key: blank entries are
-  // dropped, a filter without `=` or with an empty key is ignored, `open: false` is absent.
+  assert.deepEqual(f.calls[2].input, { bundleId: "bound", limit: 7, after: "" });
+  // The protocol's field grammar onto the operation's `fieldsAnyOf`: blank entries are dropped, several
+  // values are an OR, `progress_status` goes to the operation (which resolves the Kind's field), a
+  // filter without `=` or with an empty key is ignored, `open` is the operation's, `open: false` is absent.
   const honored: [string, unknown, Record<string, unknown>][] = [
-    ["one value after blank entries", { field: "status= , ,done" }, { fields: { status: "done" }, limit: 100 }],
-    ["a trailing comma is one value", { field: "status=todo," }, { fields: { status: "todo" }, limit: 100 }],
-    ["field without = is ignored", { field: "status" }, { limit: 100 }],
-    ["empty key is ignored", { field: "=x" }, { limit: 100 }],
-    ["open false is absent", { open: false, limit: 1 }, { limit: 1 }],
-    ["order newest is sent", { order: "newest", limit: 5 }, { order: "newest", limit: 5 }],
-    ["order id is the operation's default", { order: "id" }, { limit: 100 }],
+    ["one value after blank entries", { field: "status= , ,done" }, { fieldsAnyOf: { status: ["done"] }, limit: 100, after: "" }],
+    ["a trailing comma is one value", { field: "status=todo," }, { fieldsAnyOf: { status: ["todo"] }, limit: 100, after: "" }],
+    ["several values are an OR", { field: "status= todo , ,blocked" }, { fieldsAnyOf: { status: ["todo", "blocked"] }, limit: 100, after: "" }],
+    ["a logical Kind field", { field: "progress_status=active" }, { fieldsAnyOf: { progress_status: ["active"] }, limit: 100, after: "" }],
+    ["field without = is ignored", { field: "status" }, { limit: 100, after: "" }],
+    ["empty key is ignored", { field: "=x" }, { limit: 100, after: "" }],
+    ["open true", { open: true, limit: 5 }, { open: true, limit: 5, after: "" }],
+    ["open false is absent", { open: false, limit: 3 }, { limit: 3, after: "" }],
+    ["order newest is sent, with no after", { order: "newest", limit: 5 }, { order: "newest", limit: 5 }],
+    ["order id is the operation's default", { order: "id" }, { limit: 100, after: "" }],
+    ["limit 500 is the most", { limit: 500 }, { limit: 100, after: "" }],
   ];
   for (const [label, params, input] of honored) {
     const id = `honored-${label}`;
@@ -315,7 +352,7 @@ test("query maps to documents.query.v1 at the declared conformance level", async
   }
   assert.equal(f.calls.length, before, "an empty value list runs no operation");
   const usage: [string, unknown][] = [
-    ["limit over 100", { limit: 101 }],
+    ["limit over 500", { limit: 501 }],
     ["negative limit", { limit: -1 }],
     ["fractional limit", { limit: 1.5 }],
     ["open as a string", { open: "yes" }],
@@ -327,13 +364,8 @@ test("query maps to documents.query.v1 at the declared conformance level", async
     ["unknown order", { order: "oldest" }],
     ["order not a string", { order: 1 }],
     ["cursor is not offered", { order: "newest", cursor: "abc" }],
-    // What the operations cannot answer yet is refused, never answered with less (protocol: refuse,
-    // never degrade): several field values (no query.field-or), open (no query.open), and the
-    // logical progress_status (no query.kind-projection; as a raw key it matches nothing).
-    ["several field values", { field: "status=todo,blocked" }],
-    ["several values after blanks", { field: "status= todo , ,blocked" }],
-    ["open true", { open: true, limit: 5 }],
-    ["a logical Kind field", { field: "progress_status=active" }],
+    ["more than 32 field values", { field: `status=${Array.from({ length: 33 }, (_, i) => `v${i}`).join(",")}` }],
+    ["a field value over 256 bytes", { field: `status=${"x".repeat(257)}` }],
   ];
   for (const [label, params] of usage) {
     const id = `usage-${label}`;
@@ -343,34 +375,150 @@ test("query maps to documents.query.v1 at the declared conformance level", async
   }
   assert.equal(f.calls.length, before, "no USAGE case reached the transport");
   const messages = new Map(f.replies.filter((r) => r.type === "error").map((r) => [r.id, r.error.message]));
-  assert.equal(
-    messages.get("usage-several field values"),
-    "this host does not offer query.field-or: send one field value",
-  );
-  assert.equal(messages.get("usage-open true"), "this host does not offer query.open");
-  assert.equal(
-    messages.get("usage-a logical Kind field"),
-    "this host does not offer query.kind-projection: progress_status is a logical Kind field",
-  );
+  assert.equal(messages.get("usage-limit over 500"), "this host answers at most 500 rows");
 });
 
-test("a query that filled its cap says more: true; one that did not says nothing", async () => {
-  const f = fixture();
-  const rows = (n: number) =>
-    Array.from({ length: n }, (_, i) => ({ id: `bridge/n${i}`, version, frontmatter: { type: "Note" } }));
-  for (const [label, params, returned, more] of [
-    ["the default cap, filled", {}, 100, true],
-    ["the default cap, not filled", {}, 99, false],
-    ["limit 0 is the cap", { limit: 0 }, 100, true],
-    ["a View's own limit, filled", { limit: 2 }, 2, true],
-    ["a View's own limit, not filled", { limit: 3 }, 2, false],
+test("query pages documents.query.v1 by 100 up to the limit, with an exact count and an honest more", async () => {
+  const ids = (reply: any) => reply.result.rows.map((row: { id: string }) => row.id);
+  for (const [label, matches, params, rows, count, calls] of [
+    // 600 matches: five pages of 100 fill the limit, then one count read past the last row.
+    ["600, limit 0 (500)", 600, {}, 500, 600, 6],
+    ["600, limit 500", 600, { limit: 500 }, 500, 600, 6],
+    ["600, limit 250", 600, { limit: 250 }, 250, 600, 4],
+    // Fewer matches than the limit: the short page ends the walk and holds every match; no count read.
+    ["101, limit 0", 101, {}, 101, 101, 2],
+    ["250, limit 0", 250, {}, 250, 250, 3],
+    ["499, limit 0", 499, {}, 499, 499, 5],
+    // Exactly the limit: the walk filled it, so the count read says nothing is past it.
+    ["500, limit 0", 500, {}, 500, 500, 6],
+    ["100, limit 100", 100, { limit: 100 }, 100, 100, 2],
+    ["99, limit 0", 99, {}, 99, 99, 1],
   ] as const) {
-    f.state.answer = (operation) => envelope(operation, { documents: rows(returned) });
-    const reply = await f.request({ id: label, type: "query", params });
-    assert.equal(reply.result.count, returned, label);
-    assert.equal(reply.result.more, more ? true : undefined, label);
-    assert.equal(Object.hasOwn(reply.result, "more"), more, label);
+    const f = fixture();
+    f.state.answer = noteStore(matches);
+    const reply = await f.request({ id: "q", type: "query", params });
+    assert.equal(reply.type, "query:result", label);
+    assert.equal(reply.result.rows.length, rows, label);
+    assert.equal(reply.result.count, count, label);
+    assert.equal(Object.hasOwn(reply.result, "more"), count > rows, label);
+    if (count > rows) assert.equal(reply.result.more, true, label);
+    assert.equal(f.calls.length, calls, label);
+    // Id order, every id once, from the first.
+    const answered = ids(reply);
+    assert.equal(new Set(answered).size, answered.length, label);
+    assert.deepEqual(answered, [...answered].sort(), label);
+    assert.equal(answered[0], "bridge/n000", label);
+    // Each page asks for at most 100, starting after the last id of the page before.
+    const pages = f.calls.map(({ input }) => input).filter((input) => !input.count);
+    assert.equal(pages[0].after, "", label);
+    for (const [index, input] of pages.entries()) {
+      assert.ok(input.limit <= 100, label);
+      if (index > 0) assert.equal(input.after, answered[index * 100 - 1], label);
+    }
+    const counted = f.calls.find(({ input }) => input.count === true);
+    if (counted) assert.deepEqual(counted.input, { bundleId: "bound", after: answered.at(-1), count: true }, label);
   }
+});
+
+test("query pages a field OR and open through the operation", async () => {
+  const f = fixture();
+  f.state.answer = noteStore(600);
+  // Two of every three Notes are todo or blocked: 400 match, so four pages of 100 and a short fifth.
+  const or = await f.request({ id: "or", type: "query", params: { field: "status=todo,blocked" } });
+  assert.equal(or.result.rows.length, 400);
+  assert.equal(or.result.count, 400);
+  assert.equal(Object.hasOwn(or.result, "more"), false);
+  assert.ok(or.result.rows.every((row: any) => row.frontmatter.status !== "done"));
+  assert.ok(f.calls.every(({ input }) => JSON.stringify(input.fieldsAnyOf) === JSON.stringify({ status: ["todo", "blocked"] })));
+  const open = await f.request({ id: "open", type: "query", params: { open: true, limit: 150 } });
+  assert.equal(open.result.rows.length, 150);
+  assert.equal(open.result.count, 400);
+  assert.equal(open.result.more, true);
+  assert.ok(open.result.rows.every((row: any) => row.frontmatter.status !== "done"));
+  assert.ok(f.calls.slice(-3).every(({ input }) => input.open === true));
+});
+
+test("query newest is one page of at most 100, with the count and more past it", async () => {
+  for (const [label, matches, params, rows, count, calls] of [
+    ["150 newest, limit 0", 150, { order: "newest" }, 100, 150, 2],
+    ["150 newest, limit 500", 150, { order: "newest", limit: 500 }, 100, 150, 2],
+    ["150 newest, limit 20", 150, { order: "newest", limit: 20 }, 20, 150, 2],
+    ["60 newest, limit 0", 60, { order: "newest" }, 60, 60, 1],
+  ] as const) {
+    const f = fixture();
+    f.state.answer = noteStore(matches);
+    const reply = await f.request({ id: "n", type: "query", params });
+    assert.equal(reply.result.rows.length, rows, label);
+    assert.equal(reply.result.count, count, label);
+    assert.equal(reply.result.more === true, count > rows, label);
+    const ranks = reply.result.rows.map((row: any) => row.frontmatter.rank);
+    assert.deepEqual(ranks, [...ranks].sort((a: number, b: number) => b - a), label);
+    // Never `after` with newest: one page, then a count of everything when it filled.
+    assert.ok(f.calls.every(({ input }) => input.after === undefined), label);
+    assert.equal(f.calls.length, calls, label);
+  }
+});
+
+test("query names each skipped document once across its pages, in id order", async () => {
+  const f = fixture();
+  f.state.answer = noteStore(600, ["bridge/z-late", "bridge/a-early"]);
+  const reply = await f.request({ id: "s", type: "query", params: {} });
+  assert.equal(reply.result.rows.length, 500);
+  assert.deepEqual(reply.result.skipped, [
+    { id: "bridge/a-early", reason: "frontmatter over 16 KiB" },
+    { id: "bridge/z-late", reason: "frontmatter over 16 KiB" },
+  ]);
+});
+
+test("a page that fails mid-walk fails the whole query: the View gets the error, never a partial list", async () => {
+  for (const [label, failure, code] of [
+    ["an operation refusal", { ok: false, error: { code: "unavailable", message: "store down" } }, "RUNTIME"],
+    ["access lost between pages", { ok: false, error: { code: "insufficient_scope", message: "no" } }, "REVOKED"],
+    ["a page too large", { ok: false, error: { code: "result_too_large", message: "page over 512 KiB" } }, "TOO_LARGE"],
+    ["a thrown transport error", new Error("network"), "RUNTIME"],
+  ] as const) {
+    const f = fixture();
+    const store = noteStore(600);
+    let page = 0;
+    f.state.answer = (operation, input) => {
+      if (++page === 3) {
+        if (failure instanceof Error) throw failure;
+        return failure;
+      }
+      return store(operation, input);
+    };
+    const reply = await f.request({ id: "f", type: "query", params: {} });
+    assert.equal(reply.type, "error", label);
+    assert.equal(reply.error.code, code, label);
+    assert.equal(f.calls.length, 3, `${label}: no page is read after the failure`);
+    assert.equal(f.replies.filter((r) => r.id === "f").length, 1, `${label}: one reply`);
+  }
+  // A count read that fails fails the query too.
+  const f = fixture();
+  const store = noteStore(600);
+  f.state.answer = (operation, input) =>
+    input.count ? { ok: false, error: { code: "unavailable", message: "x" } } : store(operation, input);
+  assert.equal((await f.request({ id: "c", type: "query", params: {} })).error.code, "RUNTIME");
+  // An operation that ignores `after` would be read forever; the query fails instead.
+  const stuck = fixture();
+  const first = noteStore(600);
+  stuck.state.answer = (operation, input) => first(operation, { ...input, after: undefined });
+  const reply = await stuck.request({ id: "stuck", type: "query", params: {} });
+  assert.equal(reply.error.code, "RUNTIME");
+  assert.equal(stuck.calls.length, 2);
+});
+
+test("a View withdrawn mid-walk gets no reply and no further page is read", async () => {
+  const f = fixture();
+  const store = noteStore(600);
+  f.state.answer = (operation, input) => {
+    if (f.calls.length === 2) f.state.admitted = false;
+    return store(operation, input);
+  };
+  await f.request({ id: "w", type: "query", params: {} });
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.state.invalidated, 1);
+  assert.equal(f.replies.filter((r) => r.id === "w").length, 0);
 });
 
 test("relationships maps to documents.relationships.v1, its continuation as the opaque cursor", async () => {
@@ -1057,7 +1205,7 @@ test("frame.resize is offered only with a frame owner, bounded by it, and never 
     return replies[count];
   };
   const hello = await ask({ id: "1", type: "hello" });
-  assert.deepEqual(hello.result.host.capabilities, ["frame.resize", "query.newest", "record.open", "render-document"]);
+  assert.deepEqual(hello.result.host.capabilities, ["frame.resize", "query.count", "query.field-or", "query.newest", "query.open", "record.open", "render-document"]);
   assert.deepEqual(hello.result.host.frame, { title: "host", height: "content", maxHeight: 16000 });
   assert.deepEqual(hello.result.host.theme, theme);
   const grown = await ask({ id: "2", type: "host", capability: "frame.resize", input: { height: 1400.6 } });

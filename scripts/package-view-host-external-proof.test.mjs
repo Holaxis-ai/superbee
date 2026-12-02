@@ -13,7 +13,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const exec = promisify(execFile);
 const builtins = new Set(builtinModules.flatMap(name => [name, `node:${name}`]));
 const manifestAt = async directory => JSON.parse(await readFile(path.join(directory, "package.json"), "utf8"));
-const ENTRIES = ["", "/view-bridge-host", "/action-bridge", "/action-preparation", "/view-frame"];
+const ENTRIES = ["", "/view-bridge-host", "/action-bridge", "/action-preparation", "/query-pages", "/view-frame"];
 
 test("packed view-host installs outside the workspace with only core, bundles for browsers, and hosts a View", async () => {
   const scratch = await mkdtemp(path.join(tmpdir(), "superbee-view-host-consumer-"));
@@ -43,7 +43,7 @@ test("packed view-host installs outside the workspace with only core, bundles fo
       assert.ok(file === "package.json" || file === "README.md" || file === "LICENSE" || file.startsWith("dist/"), `unexpected packed file ${file}`);
       assert.ok(!file.includes("test"), `test file packed: ${file}`);
     }
-    for (const entry of ["index", "view-bridge-host", "action-bridge", "action-preparation", "view-frame", "read-adapter-error"])
+    for (const entry of ["index", "view-bridge-host", "action-bridge", "action-preparation", "query-pages", "view-frame", "read-adapter-error"])
       for (const extension of [".js", ".d.ts"]) assert.ok(paths.includes(`dist/${entry}${extension}`), `missing dist/${entry}${extension}`);
     await writeFile(path.join(scratch, "package.json"), JSON.stringify({
       name: "view-host-external-proof", private: true, type: "module",
@@ -98,13 +98,16 @@ import { parseActionBridgeMessage, type DocumentAction } from "@superbee/view-ho
 import { prepareViewDocumentAction } from "@superbee/view-host/action-preparation";
 import { ReadAdapterError } from "@superbee/view-host/view-bridge-host";
 import { viewFramePolicy } from "@superbee/view-host/view-frame";
+import { readQueryPages, VIEW_QUERY_MAX_ROWS, type QueryPage } from "@superbee/view-host/query-pages";
+const page: QueryPage<{ id: string }> = { documents: [{ id: "notes/one" }] };
+const rows: Promise<{ rows: { id: string }[]; count: number }> = readQueryPages(async () => page, {}, VIEW_QUERY_MAX_ROWS);
 const execute: ViewBridgeExecute = async (_operation, _input, _signal) => ({ ok: true, data: {} });
 const host: ViewBridgeHost = createViewBridgeHost({ postMessage() {} }, { id: "b", name: "B" }, execute, { operations: ["documents.read.v1"] });
 const headers: Record<string, string> = viewFrameHeaders("https://app.example");
 const policy: string = viewFramePolicy("https://app.example");
 const parsed = parseActionBridgeMessage({});
 const action: DocumentAction | undefined = parsed?.ok && parsed.message.type === "action.propose" ? parsed.message.action : undefined;
-void [host, headers, policy, action, prepareViewDocumentAction, new ReadAdapterError("invalid_input")];
+void [host, headers, policy, action, prepareViewDocumentAction, new ReadAdapterError("invalid_input"), rows];
 `);
     await writeFile(path.join(scratch, "tsconfig.json"), JSON.stringify({ compilerOptions: {
       target: "ES2022", lib: ["ES2022", "DOM"], module: "NodeNext", moduleResolution: "NodeNext",

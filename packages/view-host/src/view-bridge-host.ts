@@ -15,10 +15,10 @@
  * | `action.propose` (v1) | the page's `proposeAction` (`documents.update.v1` behind its confirmation) |
  *
  * A request whose operation the caller does not offer is not declared in `hello` and is refused
- * with `FORBIDDEN`. A query feature the operations cannot answer yet (`query.field-or`, `query.open`,
- * `query.kind-projection`, `query.count`) is declared absent, and the query that needs it is refused
- * with `USAGE` instead of being answered with less: a `field` with more than one value, `open: true`,
- * and a `field` on the logical `progress_status`. A capped `query` says `more: true`.
+ * with `FORBIDDEN`. A `query` asks for up to 500 rows; the host reads `documents.query.v1` a page of
+ * at most 100 at a time (`./query-pages.ts`, the rule the local View bridge shares), so one `query`
+ * is several `execute` calls, and answers an exact `count` and `more`. Rows carry raw frontmatter:
+ * `query.kind-projection` is not declared.
  *
  * The bundle is fixed when the host is made: every operation input carries that `bundleId` and a
  * View cannot name another. Nothing here builds an address: `hello.bundle` is `{ root: null, name }`,
@@ -36,6 +36,7 @@ import { compareCodeUnits } from "@superbee/core/code-unit-order";
 // Nothing on this path loads a schema library: the host maps messages onto operations with plain
 // checks, and the operation's own input schema, where `execute` runs it, is the validator.
 import { ReadAdapterError } from "./read-adapter-error.js";
+import { readQueryPages, VIEW_QUERY_MAX_ROWS, type QueryPage } from "./query-pages.js";
 
 export { ReadAdapterError } from "./read-adapter-error.js";
 
@@ -65,11 +66,13 @@ const MAX_ACTION_REQUEST_ID_BYTES = 64;
 const MAX_HOST_CAPABILITY_BYTES = 128;
 const HOST_CAPABILITY_NAME = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/;
 const MAX_DOC_ID_BYTES = 1024;
-/** `documents.query.v1`'s own row ceiling. */
-const MAX_QUERY_ROWS = 100;
+/** A `query`'s row ceiling, read from `documents.query.v1` a page at a time. */
+const MAX_QUERY_ROWS = VIEW_QUERY_MAX_ROWS;
 /** The operations' bounds on a query's text facets and a document id, in UTF-8 bytes. */
 const MAX_QUERY_TEXT_BYTES = 256;
 const MAX_QUERY_PREFIX_BYTES = 512;
+/** The most values one `field` filter may list. */
+const MAX_FIELD_VALUES = 32;
 const MAX_CANONICAL_ID_BYTES = 512;
 /** `documents.edges.v1`'s own row ceiling; the operation refuses above it. */
 const MAX_EDGE_ROWS = 1000;
@@ -332,11 +335,10 @@ function parseBridgeRequest(value: Record<string, unknown>): ParsedRequest {
 }
 
 /** The registry capabilities this host declares for `operations` and the page's services, sorted as
- * the protocol requires. Of the `query.*` capabilities only `query.newest` is declared:
- * `documents.query.v1` orders by newest meaningful change, and it has no OR of field values, no
- * terminal filter, no Kind projection and no total count yet, so `query.field-or`, `query.open`,
- * `query.kind-projection` and `query.count` are absent (and refused as `USAGE` where a query needs
- * them). Whether `query` is offered at all is `limits.query`, not a capability. */
+ * the protocol requires. `documents.query.v1` answers the OR of field values, the terminal filter,
+ * a total count and newest-first order, so `query.field-or`, `query.open`, `query.count` and
+ * `query.newest` are declared with it. Rows carry raw frontmatter, so `query.kind-projection` is
+ * not. Whether `query` is offered at all is `limits.query`, not a capability. */
 export function bridgeCapabilities(
   operations: ReadonlySet<ViewBridgeOperation>,
   services: { renderDocument?: boolean; recordOpen?: boolean; frameResize?: boolean; openPage?: boolean } = {},
@@ -344,7 +346,8 @@ export function bridgeCapabilities(
   const capabilities: string[] = [];
   if (operations.has("documents.edges.v1")) capabilities.push("edges");
   if (operations.has("bundles.graph.v1")) capabilities.push("graph");
-  if (operations.has("documents.query.v1")) capabilities.push("query.newest");
+  if (operations.has("documents.query.v1"))
+    capabilities.push("query.count", "query.field-or", "query.newest", "query.open");
   if (operations.has("documents.relationships.v1")) capabilities.push("relationships");
   if (operations.has("documents.read.v1") && services.renderDocument) capabilities.push("render-document");
   if (operations.has("documents.read.v1") && services.recordOpen) capabilities.push("record.open");
@@ -407,9 +410,6 @@ function canonicalId(value: unknown): string | null {
     return null;
   }
 }
-/** The logical Kind field whose physical name depends on the bundle's edition; matching it as a raw
- * key finds nothing, so without `query.kind-projection` a filter on it is refused. */
-const LOGICAL_KIND_FIELDS: ReadonlySet<string> = new Set(["progress_status"]);
 /** Refused reads a retry alone never changes: grant denials and the older wire signals a caller
  * may still forward. */
 const DENIED_CODES: ReadonlySet<string> = new Set([
@@ -419,27 +419,28 @@ const DENIED_CODES: ReadonlySet<string> = new Set([
   "denied",
 ]);
 
-/** The protocol's `field` grammar onto `documents.query.v1`'s `fields` (one exact value per key):
- * split at the first `=`, ignore a filter with no `=` or an empty key, drop empty values, and match
- * nothing on an empty value list (`null`: no operation runs). What the operation cannot answer is
- * refused, never answered with less. */
-function queryInput(params: QueryParams) {
+/** A `query` as `documents.query.v1`'s selection (`type`, `prefix`, `fieldsAnyOf`, `open`, `order`)
+ * and the rows asked for. The protocol's `field` grammar: split at the first `=`, ignore a filter
+ * with no `=` or an empty key, drop empty values, and match nothing on an empty value list (`null`:
+ * no operation runs). Several values are an OR; `progress_status` is the logical Kind field, which
+ * the operation resolves. */
+function queryInput(params: QueryParams): { selection: Record<string, unknown>; limit: number } | null {
   if (params.limit !== undefined && params.limit > MAX_QUERY_ROWS)
     throw new BridgeFailure("USAGE", `this host answers at most ${MAX_QUERY_ROWS} rows`);
-  if (params.open) throw new BridgeFailure("USAGE", "this host does not offer query.open");
-  const input: Record<string, unknown> = { limit: params.limit ? params.limit : MAX_QUERY_ROWS };
+  const selection: Record<string, unknown> = {};
   const invalid = () => new BridgeFailure("USAGE", "invalid query parameters");
   if (params.type) {
     if (byteLength(params.type) > MAX_QUERY_TEXT_BYTES) throw invalid();
-    input.type = params.type;
+    selection.type = params.type;
   }
   if (params.prefix) {
     const bare = params.prefix.endsWith("/") ? params.prefix.slice(0, -1) : params.prefix;
     if (byteLength(params.prefix) > MAX_QUERY_PREFIX_BYTES || canonicalId(bare) === null) throw invalid();
-    input.prefix = params.prefix;
+    selection.prefix = params.prefix;
   }
+  if (params.open) selection.open = true;
   // `id` is the operation's default order, so only `newest` is sent.
-  if (params.order === "newest") input.order = "newest";
+  if (params.order === "newest") selection.order = "newest";
   if (params.field !== undefined) {
     const separator = params.field.indexOf("=");
     const key = separator < 0 ? "" : params.field.slice(0, separator).trim();
@@ -450,18 +451,16 @@ function queryInput(params: QueryParams) {
         .map((value) => value.trim())
         .filter((value) => value.length > 0);
       if (values.length === 0) return null;
-      if (values.length > 1)
-        throw new BridgeFailure("USAGE", "this host does not offer query.field-or: send one field value");
-      if (LOGICAL_KIND_FIELDS.has(key))
-        throw new BridgeFailure(
-          "USAGE",
-          `this host does not offer query.kind-projection: ${key} is a logical Kind field`,
-        );
-      if (byteLength(key) > MAX_QUERY_TEXT_BYTES || byteLength(values[0]!) > MAX_QUERY_TEXT_BYTES) throw invalid();
-      input.fields = { [key]: values[0] };
+      if (
+        values.length > MAX_FIELD_VALUES ||
+        byteLength(key) > MAX_QUERY_TEXT_BYTES ||
+        values.some((value) => byteLength(value) > MAX_QUERY_TEXT_BYTES)
+      )
+        throw invalid();
+      selection.fieldsAnyOf = { [key]: values };
     }
   }
-  return input;
+  return { selection, limit: params.limit ? params.limit : MAX_QUERY_ROWS };
 }
 function readInput(docId: string) {
   const documentId = canonicalId(docId);
@@ -517,77 +516,81 @@ function thrownFailure(error: unknown): BridgeFailure {
     return new BridgeFailure("TOO_LARGE", "the reply exceeded the host's result limit");
   return new BridgeFailure("RUNTIME", "the View request failed");
 }
-function translate(request: DataRequest, raw: unknown, render: ViewBridgeHostOptions["renderDocument"]): unknown {
+/** The operation's data, or its refusal as the View's bridge error. */
+function operationData(raw: unknown): unknown {
   const envelope = raw as Envelope;
   if (!isPlainRecord(envelope) || typeof envelope.ok !== "boolean")
     throw new BridgeFailure("RUNTIME", "the View request failed");
   if (!envelope.ok) throw operationFailure(envelope.error);
+  return envelope.data;
+}
+/** `documents.query.v1`'s pages as the protocol's reply: the rows, an exact `count`, `more` when the
+ * cap cut matching rows, and each document the operation left out (frontmatter that does not parse
+ * or is too large to carry), named as the protocol's other hosts name it. */
+function queryReply(answer: Awaited<ReturnType<typeof readQueryPages<QueryRow>>>) {
+  const rows = answer.rows.map(({ id, version, frontmatter }) => ({ id, version, frontmatter }));
+  return {
+    rows,
+    count: answer.count,
+    ...(answer.count > rows.length ? { more: true } : {}),
+    ...(answer.skipped.length > 0 ? { skipped: answer.skipped } : {}),
+  };
+}
+type QueryRow = { id: string; frontmatter: unknown; version: string };
+function translate(
+  request: Exclude<DataRequest, { kind: "query" }>,
+  raw: unknown,
+  render: ViewBridgeHostOptions["renderDocument"],
+): unknown {
+  const data = operationData(raw);
   switch (request.kind) {
-    case "query": {
-      const data = envelope.data as {
-        documents: { id: string; frontmatter: unknown; version: string }[];
-        skipped?: { id: string; reason: string }[];
-      };
-      const rows = data.documents.map(({ id, version, frontmatter }) => ({ id, version, frontmatter }));
-      // A document whose frontmatter does not parse is named, as the protocol's other hosts name it.
-      const skipped = Array.isArray(data.skipped) ? data.skipped.map(({ id, reason }) => ({ id, reason })) : [];
-      // Without `query.count` the count is the rows returned; a reply that filled the cap may have
-      // left matching rows out, which `more` says.
-      const cap = request.params.limit ? request.params.limit : MAX_QUERY_ROWS;
-      return {
-        rows,
-        count: rows.length,
-        ...(rows.length >= cap ? { more: true } : {}),
-        ...(skipped.length > 0 ? { skipped } : {}),
-      };
-    }
     case "read": {
-      const { document } = readDocument(envelope.data);
+      const { document } = readDocument(data);
       return { id: document.id, frontmatter: document.frontmatter, body: document.body };
     }
     case "read-versioned": {
-      const { document, version } = readDocument(envelope.data);
+      const { document, version } = readDocument(data);
       return { doc: { id: document.id, frontmatter: document.frontmatter, body: document.body }, version };
     }
     case "render-document": {
-      const { document, version } = readDocument(envelope.data);
+      const { document, version } = readDocument(data);
       const rendered = render!({ id: document.id, body: document.body });
       return { document: { id: document.id, version }, html: rendered.html, bounded: rendered.bounded };
     }
     case "relationships": {
       // The operation's page as the protocol's: the neighbor, its label and title, and the
       // operation's own continuation as the opaque `cursor` the View sends back unchanged.
-      const data = envelope.data as RelationshipsData;
+      const page = data as RelationshipsData;
       return {
         documentId: request.docId,
-        rows: data.links.map(({ direction, documentId, label, title }) => ({ direction, documentId, label, title })),
-        ...(data.next === undefined ? {} : { cursor: data.next }),
+        rows: page.links.map(({ direction, documentId, label, title }) => ({ direction, documentId, label, title })),
+        ...(page.next === undefined ? {} : { cursor: page.next }),
       };
     }
     case "edges": {
       // The operation's rows and order, as they are; above its cap it refuses (`result_too_large`).
-      const edges = (envelope.data as { edges: { from: string; to: string; text: string }[] }).edges.map(
+      const edges = (data as { edges: { from: string; to: string; text: string }[] }).edges.map(
         ({ from, to, text }) => ({ from, to, text }),
       );
       return { edges, count: edges.length };
     }
     case "graph": {
-      const data = envelope.data as GraphData;
-      if (data.documents.length > GRAPH_MAX_DOCUMENTS)
+      const graph = data as GraphData;
+      if (graph.documents.length > GRAPH_MAX_DOCUMENTS)
         throw new BridgeFailure("TOO_LARGE", `the graph exceeded ${GRAPH_MAX_DOCUMENTS} documents`);
-      if (data.relationships.length > GRAPH_MAX_RELATIONSHIPS)
+      if (graph.relationships.length > GRAPH_MAX_RELATIONSHIPS)
         throw new BridgeFailure("TOO_LARGE", `the graph exceeded ${GRAPH_MAX_RELATIONSHIPS} relationships`);
       // A graph row must not carry a body that a plain read would refuse: one oversize body refuses
       // the whole request, with no partial rows.
-      const documents = data.documents.map(({ id, version, frontmatter, body }) => ({
+      const documents = graph.documents.map(({ id, version, frontmatter, body }) => ({
         id,
         version,
         frontmatter,
         ...(body === undefined ? {} : { body: boundedBody(body) }),
       }));
-      const relationships = orderedEdges(data.relationships);
+      const relationships = orderedEdges(graph.relationships);
       return {
-        okfVersion: data.okfVersion ?? "0.1",
+        okfVersion: graph.okfVersion ?? "0.1",
         documents,
         relationships,
         counts: { documents: documents.length, relationships: relationships.length },
@@ -595,6 +598,8 @@ function translate(request: DataRequest, raw: unknown, render: ViewBridgeHostOpt
     }
   }
 }
+/** Thrown out of a request the host no longer answers (stopped, withdrawn, or not admitted). */
+const WITHDRAWN = Symbol("withdrawn");
 const uiFailure: Record<Extract<ViewBridgeUiResult, { ok: false }>["code"], BridgeErrorCode> = {
   not_found: "NOT_FOUND",
   denied: "REVOKED",
@@ -692,41 +697,51 @@ export function createViewBridgeHost(
     const operation = operationFor[request.kind];
     const controller = new AbortController();
     active.set(request.id, controller);
-    try {
-      const input =
-        request.kind === "query"
-          ? queryInput(request.params)
-          : request.kind === "edges"
-            ? request.params
-            : request.kind === "graph"
-              ? request.includeBodies
-                ? { includeBodies: true as const }
-                : {}
-              : request.kind === "relationships"
-                ? { ...readInput(request.docId), ...(request.cursor ? { cursor: request.cursor } : {}) }
-                : readInput(request.docId);
-      if (input === null) {
-        // A field filter with an empty value list matches nothing; no operation runs.
-        reply(request.bridge, request.id, request.kind, { rows: [], count: 0 });
-        return;
-      }
-      const raw = await execute(
-        operation,
-        Object.freeze({
-          ...input,
-          bundleId,
-          ...(request.kind === "read-versioned" && actionAvailable() ? { includeViewActionContext: true } : {}),
-        }),
-        controller.signal,
-      );
-      if (stopped || controller.signal.aborted || active.get(request.id) !== controller) return;
+    /** Runs the operation once. Each call is checked as the request is: a stopped host, a withdrawn
+     * request or a View no longer admitted ends the request with no reply. */
+    const run = async (input: Record<string, unknown>) => {
+      const raw = await execute(operation, Object.freeze({ ...input, bundleId }), controller.signal);
+      if (stopped || controller.signal.aborted || active.get(request.id) !== controller) throw WITHDRAWN;
       if (!admitted()) {
         invalidate();
+        throw WITHDRAWN;
+      }
+      return raw;
+    };
+    try {
+      if (request.kind === "query") {
+        const query = queryInput(request.params);
+        if (query === null) {
+          // A field filter with an empty value list matches nothing; no operation runs.
+          reply(request.bridge, request.id, request.kind, { rows: [], count: 0 });
+          return;
+        }
+        // Each page is its own call; a page that fails fails the whole query, with no partial rows.
+        const answer = await readQueryPages<QueryRow>(
+          async (input) => operationData(await run(input)) as QueryPage<QueryRow>,
+          query.selection,
+          query.limit,
+        );
+        reply(request.bridge, request.id, request.kind, queryReply(answer));
         return;
       }
+      const input =
+        request.kind === "edges"
+          ? request.params
+          : request.kind === "graph"
+            ? request.includeBodies
+              ? { includeBodies: true as const }
+              : {}
+            : request.kind === "relationships"
+              ? { ...readInput(request.docId), ...(request.cursor ? { cursor: request.cursor } : {}) }
+              : readInput(request.docId);
+      const raw = await run({
+        ...input,
+        ...(request.kind === "read-versioned" && actionAvailable() ? { includeViewActionContext: true } : {}),
+      });
       reply(request.bridge, request.id, request.kind, translate(request, raw, options.renderDocument));
     } catch (error) {
-      if (stopped || controller.signal.aborted) return;
+      if (error === WITHDRAWN || stopped || controller.signal.aborted) return;
       const failure = thrownFailure(error);
       fail(request.bridge, request.id, failure.code, failure.message);
     } finally {

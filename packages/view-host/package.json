@@ -33,6 +33,10 @@
       "types": "./dist/action-preparation.d.ts",
       "default": "./dist/action-preparation.js"
     },
+    "./query-pages": {
+      "types": "./dist/query-pages.d.ts",
+      "default": "./dist/query-pages.js"
+    },
     "./view-frame": {
       "types": "./dist/view-frame.d.ts",
       "default": "./dist/view-frame.js"
@@ -53,6 +57,7 @@
   },
   "devDependencies": {
     "@superbee/markdown-renderer": "*",
+    "@superbee/operations": "*",
     "typescript": "^5.4.0"
   }
 }
