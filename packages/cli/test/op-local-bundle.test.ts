@@ -87,6 +87,7 @@ const INPUTS: Record<string, object> = {
   "documents.read.v1": { documentId: "tasks/a" },
   "documents.relationships.v1": { documentId: "people/bob" },
   "documents.search.v1": { query: "bees" },
+  "kinds.preview-draft.v1": { kind: "Task" },
 };
 
 test("op list on a local bundle names every packaged read with its inputs, and asks nothing of a host", async () => {

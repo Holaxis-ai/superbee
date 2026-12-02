@@ -94,7 +94,7 @@ function authoringCliError(error: unknown, type: string, values: KindDraftFlags)
     // concurrently created Kind for this one.
     return new CliError(
       "ALREADY_EXISTS",
-      `'${documentId ?? "the definition's id"}' already exists — created concurrently, or the id is occupied by a convention governing a different type; nothing was written. Inspect '${kinds}'`,
+      `'${documentId ?? "the definition's id"}' already exists — created concurrently, or the id is occupied by a convention governing a different type; nothing was written. Inspect the bundle's Kinds, then draft again`,
       { help: kinds },
     );
   }
