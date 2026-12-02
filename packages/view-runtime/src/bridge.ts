@@ -19,7 +19,8 @@ import {
 } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
 import { isAnyRegistryId, parseRegistration, type BridgeCapability } from "@superbee/core/page";
-import { documentsQuery, documentsRead, runOperation, QUERY_MAX_DOCUMENTS } from "@superbee/operations";
+import { documentsQuery, documentsRead, runOperation } from "@superbee/operations";
+import { readQueryPages, VIEW_QUERY_MAX_ROWS } from "@superbee/view-host/query-pages";
 
 import type { BridgeHostKind } from "./bridge-host-kind.js";
 
@@ -31,8 +32,9 @@ const MAX_REQUEST_ID_BYTES = 128;
 const MAX_DOC_ID_BYTES = 512;
 const MAX_SELECTOR_BYTES = 1024;
 const MAX_SELECTOR_VALUES = 32;
-/** A query's row cap. The bridge reads it from `documents.query.v1` a page at a time. */
-const MAX_QUERY_ROWS = 500;
+/** A query's row cap. The bridge reads it from `documents.query.v1` a page at a time, by the rule
+ * every View host shares (`@superbee/view-host/query-pages`). */
+const MAX_QUERY_ROWS = VIEW_QUERY_MAX_ROWS;
 /** The most skipped documents a whole-bundle reply names, and the most rows a change event lists. */
 const MAX_LISTED_ROWS = 500;
 const MAX_EDGE_ROWS = 1_000;
@@ -906,39 +908,6 @@ export class BridgeService {
     }) };
   }
 
-  /**
-   * Up to `limit` rows of `documents.query.v1`. In id order the walk pages the operation with
-   * `after`, at most its maximum a page, from the start until a page comes back short or `limit`
-   * rows are in. The pages are separate reads: a document written during the walk is answered at
-   * whichever version its page read, or missed if it sorts before the page already read, never
-   * twice. Newest-first is one page, because the operation pages only in id order. `filled` says
-   * the walk stopped at what it asked for, so more may match.
-   */
-  private async queryPages(input: Record<string, unknown>, limit: number): Promise<{
-    rows: QueryData["documents"];
-    skipped: Map<string, string>;
-    filled: boolean;
-  }> {
-    const rows = new Map<string, QueryData["documents"][number]>();
-    const skipped = new Map<string, string>();
-    const newest = input.order === "newest";
-    let after = "";
-    for (;;) {
-      const want = Math.min(QUERY_MAX_DOCUMENTS, limit - rows.size);
-      const page = await runRead<QueryData>(documentsQuery, this.options.bundle, {
-        ...input,
-        limit: want,
-        ...(newest ? {} : { after }),
-      });
-      for (const { id, reason } of page.skipped ?? []) if (!skipped.has(id)) skipped.set(id, reason);
-      for (const row of page.documents) if (!rows.has(row.id)) rows.set(row.id, row);
-      const last = page.documents.at(-1);
-      const full = page.documents.length === want;
-      if (!full || newest || last === undefined || rows.size >= limit) return { rows: [...rows.values()], skipped, filled: full };
-      after = last.id;
-    }
-  }
-
   private hostDescriptor(): BridgeHostDescriptor {
     const declared = new Set<string>(this.options.host.capabilities);
     for (const name of Object.keys(this.options.hostHandlers ?? {})) declared.add(name);
@@ -1022,18 +991,13 @@ export class BridgeService {
         ...(request.params.open ? { open: true } : {}),
         ...(request.params.order === "newest" ? { order: "newest" } : {}),
       };
-      const { rows: documents, skipped, filled } = await this.queryPages(input, limit);
-      // A walk short of what it asked for holds every match; a full one asks how many match.
-      let count = documents.length;
-      if (filled) {
-        // In id order only the matches past the last row answered are left to count.
-        const last = documents.at(-1);
-        const rest = input.order === "newest" || last === undefined ? {} : { after: last.id };
-        const total = await runRead<QueryData>(documentsQuery, this.options.bundle, { ...input, ...rest, count: true });
-        for (const { id, reason } of total.skipped ?? []) if (!skipped.has(id)) skipped.set(id, reason);
-        // The reads are not one snapshot; a count never reads below the rows it came with.
-        count = "after" in rest ? documents.length + (total.count ?? 0) : Math.max(total.count ?? 0, documents.length);
-      }
+      // `documents.query.v1` a page at a time: see `readQueryPages` for the paging, `count` and what
+      // a write between pages can do.
+      const { rows: documents, count, skipped } = await readQueryPages<QueryData["documents"][number]>(
+        (pageInput) => runRead<QueryData>(documentsQuery, this.options.bundle, pageInput),
+        input,
+        limit,
+      );
       // Every View query is a product-facing projection, including untyped feeds such as Pulse.
       // Resolve logical Kind fields here once so durable web and MCP Views never need to know the
       // physical coordinate selected by a bundle edition.
@@ -1052,7 +1016,7 @@ export class BridgeService {
           rows,
           count,
           ...more,
-          ...skippedReply([...skipped].map(([id, reason]) => ({ id, reason }))),
+          ...skippedReply(skipped),
         }),
       };
     }

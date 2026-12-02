@@ -27,6 +27,8 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { CODE_UNIT_ORDER } from "@superbee/core/string-identity-agreement";
+import { QUERY_MAX_DOCUMENTS } from "@superbee/operations";
+import { QUERY_PAGE_ROWS, VIEW_QUERY_MAX_ROWS } from "@superbee/view-host/query-pages";
 
 test("bridge ID query and polling changes share code-unit order", async () => {
   const bundle = { root: "mem://bridge-order", backend: new MemoryBackend() };
@@ -1381,6 +1383,10 @@ function sendQuery(bridge) {
 test("a query pages documents.query.v1 up to limits.query (500), with an exact count past it", async () => {
   const send = sendQuery(newestBridge(await taskBundle("mem://bridge-pages-600", 600)));
   assert.equal(BRIDGE_SERVICE_LIMITS.query, 500);
+  // The paging rule is the one `@superbee/view-host` shares with every View host: its page is the
+  // operation's own ceiling, and its cap is this bridge's.
+  assert.equal(QUERY_PAGE_ROWS, QUERY_MAX_DOCUMENTS);
+  assert.equal(VIEW_QUERY_MAX_ROWS, BRIDGE_SERVICE_LIMITS.query);
   for (const params of [{ type: "Task" }, { type: "Task", limit: 0 }, { type: "Task", limit: 500 }]) {
     const { result } = await send(params);
     assert.equal(result.rows.length, 500, JSON.stringify(params));
