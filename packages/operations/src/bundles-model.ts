@@ -82,9 +82,9 @@ export const bundlesModel = defineOperation(bundlesModelContract, async ({ store
     if (error instanceof OperationRefusal) throw error;
     throw new OperationRefusal("validation_failed");
   }
-  // A root that names no edition is OKF 0.1, as every write reads it (`bundleEdition`).
+  // A root that names no edition, or no root at all, is OKF 0.1, as every write reads it.
   const edition = modelEditionSchema.safeParse(okfVersion ?? "0.1");
-  if (!edition.success || !root || !validVersion(root.version)) throw new OperationRefusal("validation_failed");
+  if (!edition.success || (root && !validVersion(root.version))) throw new OperationRefusal("validation_failed");
   const registry = await loadKinds(bundle);
   // A broken declaration is answered as a warning beside the Kinds that read, never a refusal.
   if (registry.warnings.length > MODEL_MAX_REGISTRY_WARNINGS) throw new OperationRefusal("result_too_large");
@@ -137,7 +137,7 @@ export const bundlesModel = defineOperation(bundlesModelContract, async ({ store
   // The model as Core projected it, checked above; parsing would rebuild it in schema key order.
   const data = {
     okfVersion: edition.data,
-    rootVersion: root.version,
+    rootVersion: root?.version ?? null,
     definitions,
     model: model as z.output<typeof domainModelSchema>,
   };
