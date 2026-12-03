@@ -1,5 +1,5 @@
 import { MemoryBackend as ServerMemoryBackend } from "@superbee/core";
-import { createBundleRouter } from "../../ui-server/dist/bundle-router.js";
+import { createBundleRouter } from "../../server/test/fixtures/one-bundle-router.js";
 
 import { RemoteBackend } from "../src/remote-backend.js";
 import type { StorageBackend } from "../src/types.js";

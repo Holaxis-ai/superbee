@@ -3,7 +3,7 @@ import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createBundleRouter } from "../../ui-server/dist/bundle-router.js";
+import { createBundleRouter } from "../../server/test/fixtures/one-bundle-router.js";
 import { FilesystemBackend } from "../src/backend.js";
 import { RemoteBackend } from "../src/remote-backend.js";
 import { invalidOkfTimestamps, assertAuthoredOkfTimestamps } from "../src/okf-timestamps.js";

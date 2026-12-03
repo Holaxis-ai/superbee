@@ -3,7 +3,7 @@ import test from "node:test";
 import { readFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createBundleRouter } from "../../ui-server/dist/bundle-router.js";
+import { createBundleRouter } from "../../server/test/fixtures/one-bundle-router.js";
 import { parseMarkdown } from "../src/frontmatter.js";
 import { buildKindRegistry, parseConventionDoc } from "../src/kinds.js";
 import { loadKinds } from "../src/kinds-load.js";
