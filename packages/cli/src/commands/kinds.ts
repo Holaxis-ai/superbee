@@ -235,7 +235,7 @@ export async function kinds(argv: string[], deps: Partial<KindsCliDeps> = {}): P
     listed = await listKinds(bundle, values.coverage ? { coverage: { now: new Date(nowMs), kind: values.kind } } : {});
   } catch (error) {
     if (error instanceof KindsRefusedError) throw new CliError("USAGE", "--kind must name an exact declared Kind");
-    throw await modelRefusal(bundle, error);
+    throw modelRefusal(error);
   }
 
   // Print.
@@ -256,20 +256,9 @@ export async function kinds(argv: string[], deps: Partial<KindsCliDeps> = {}): P
   stdout(render(out, resolveMode(values)));
 }
 
-/**
- * What a refused model read means here: a folder with no root `index.md` is not a bundle the model
- * reads (it names the bundle's edition); anything else is the operation's own refusal.
- */
-async function modelRefusal(bundle: Bundle, error: unknown): Promise<unknown> {
+/** What a refused model read means here; anything but an unreadable model is the operation's own refusal. */
+function modelRefusal(error: unknown): unknown {
   if (!(error instanceof OperationRefusal) || error.code !== "validation_failed") return operationFailure(error);
-  const root = await backendFor(bundle).readReserved("", "index.md").catch(() => undefined);
-  if (root === null) {
-    return new CliError(
-      "NOT_FOUND",
-      `${bundle.root} has no index.md, so it is not a bundle root: a bundle's Kinds are read with its root index, which names its OKF edition. Nothing was read`,
-      { details: { reason: "NO_BUNDLE_ROOT" } },
-    );
-  }
   return new CliError(
     "RUNTIME",
     "this bundle's Kinds could not be read as its model: its index.md names an OKF edition this version does not read, or its declarations do not fit the model. Nothing was read",

@@ -105,8 +105,7 @@ test("the same bundle answers the same version; a changed Kind answers another",
   assert.notEqual((changed as { data: { modelVersion: string } }).data.modelVersion, (first as any).data.modelVersion);
 });
 
-test("no root, or an edition the model does not read, is validation_failed", async () => {
-  assert.deepEqual(await runOperation(bundlesModel, {}, { store: await bundle(null) }, context()), INVALID_DATA);
+test("an edition the model does not read is validation_failed", async () => {
   assert.deepEqual(
     await runOperation(bundlesModel, {}, { store: await bundle('---\nokf_version: "9.9"\n---\n') }, context()),
     INVALID_DATA,
@@ -114,6 +113,20 @@ test("no root, or an edition the model does not read, is validation_failed", asy
   // A root that names no edition is OKF 0.1, as the write operations read it.
   const legacy = await runOperation(bundlesModel, {}, { store: await bundle("---\ntitle: Old\n---\n# Old\n") }, context());
   assert.equal((legacy as { data: { okfVersion: string } }).data.okfVersion, "0.1");
+});
+
+test("a bundle with no root index.md is OKF 0.1 with a null root version, as the writes read it", async () => {
+  const answer = await runOperation(bundlesModel, {}, { store: await bundle(null) }, context());
+  assert.equal(answer.ok, true, JSON.stringify(answer));
+  const data = (answer as { data: Record<string, any> }).data;
+  assert.equal(data.okfVersion, "0.1");
+  assert.equal(data.rootVersion, null);
+  assert.deepEqual(data.model.kinds.map((kind: { governs: string }) => kind.governs).sort(), ["Person", "Task"]);
+  const { modelVersion, ...rest } = data;
+  assert.equal(modelVersion, versionOfBytes(canonicalJson(rest)));
+  // A root added later is another model version.
+  const rooted = await runOperation(bundlesModel, {}, { store: await bundle("---\ntitle: Old\n---\n# Old\n") }, context());
+  assert.notEqual((rooted as { data: { modelVersion: string } }).data.modelVersion, modelVersion);
 });
 
 test("a broken Kind declaration is answered as a registry warning beside the Kinds that read", async () => {

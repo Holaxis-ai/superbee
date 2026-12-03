@@ -13,7 +13,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const exec = promisify(execFile);
 const builtins = new Set(builtinModules.flatMap(name => [name, `node:${name}`]));
 const manifestAt = async directory => JSON.parse(await readFile(path.join(directory, "package.json"), "utf8"));
-const ENTRIES = ["", "/view-bridge-host", "/action-bridge", "/action-preparation", "/query-pages", "/view-frame"];
+const ENTRIES = ["", "/view-bridge-host", "/action-bridge", "/action-preparation", "/query-pages", "/edges-page", "/view-frame"];
 
 test("packed view-host installs outside the workspace with only core, bundles for browsers, and hosts a View", async () => {
   const scratch = await mkdtemp(path.join(tmpdir(), "superbee-view-host-consumer-"));
@@ -43,7 +43,7 @@ test("packed view-host installs outside the workspace with only core, bundles fo
       assert.ok(file === "package.json" || file === "README.md" || file === "LICENSE" || file.startsWith("dist/"), `unexpected packed file ${file}`);
       assert.ok(!file.includes("test"), `test file packed: ${file}`);
     }
-    for (const entry of ["index", "view-bridge-host", "action-bridge", "action-preparation", "query-pages", "view-frame", "read-adapter-error"])
+    for (const entry of ["index", "view-bridge-host", "action-bridge", "action-preparation", "query-pages", "edges-page", "view-frame", "read-adapter-error"])
       for (const extension of [".js", ".d.ts"]) assert.ok(paths.includes(`dist/${entry}${extension}`), `missing dist/${entry}${extension}`);
     await writeFile(path.join(scratch, "package.json"), JSON.stringify({
       name: "view-host-external-proof", private: true, type: "module",

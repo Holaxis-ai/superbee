@@ -290,7 +290,13 @@ export interface KindFieldCoordinate {
   storageField: string;
 }
 
-function declaresField(kind: KindConvention, field: string): boolean {
+/** The part of a Kind that decides its field coordinates: the fields it declares. A Kind from
+ * `loadKinds` or from a model read (`bundles.model.v1`) both carry it. */
+export interface KindFieldDeclarations {
+  fields: Pick<KindFields, "required" | "optional">;
+}
+
+function declaresField(kind: KindFieldDeclarations, field: string): boolean {
   return kind.fields.required.includes(field) || kind.fields.optional.includes(field);
 }
 
@@ -300,7 +306,7 @@ function declaresField(kind: KindConvention, field: string): boolean {
  */
 export function progressStatusCoordinate(
   okfVersion: string | undefined,
-  kind: KindConvention,
+  kind: KindFieldDeclarations,
 ): KindFieldCoordinate | undefined {
   // A Kind may already own a concrete field with the product-level name. That field remains a
   // normal declared coordinate; never shadow or overwrite it with a compatibility alias.
@@ -391,7 +397,7 @@ export function readKindField(
  */
 export function projectLogicalKindFields(
   okfVersion: string | undefined,
-  kind: KindConvention,
+  kind: KindFieldDeclarations,
   frontmatter: Frontmatter,
 ): Frontmatter {
   const progress = progressStatusCoordinate(okfVersion, kind);

@@ -1,6 +1,6 @@
 {
   "name": "@superbee/view-host",
-  "version": "0.1.1-pre.2",
+  "version": "0.1.1-pre.3",
   "type": "module",
   "description": "Browser-safe host side of the Superbee View protocol: a host that maps a sandboxed View's requests onto named operations, the View action contract, and the View frame's response headers.",
   "license": "Apache-2.0",
@@ -36,6 +36,10 @@
     "./query-pages": {
       "types": "./dist/query-pages.d.ts",
       "default": "./dist/query-pages.js"
+    },
+    "./edges-page": {
+      "types": "./dist/edges-page.d.ts",
+      "default": "./dist/edges-page.js"
     },
     "./view-frame": {
       "types": "./dist/view-frame.d.ts",

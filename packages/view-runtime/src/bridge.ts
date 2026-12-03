@@ -7,7 +7,6 @@ import {
   MAX_RELATIONSHIP_PAGE_ROWS,
   readRelationshipPage,
   type RelationshipPosition,
-  loadKinds,
   projectLogicalKindFields,
   queryEdges,
   queryHeads,
@@ -19,8 +18,10 @@ import {
 } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
 import { isAnyRegistryId, parseRegistration, type BridgeCapability } from "@superbee/core/page";
-import { documentsQuery, documentsRead, runOperation } from "@superbee/operations";
+import { bundlesModel, documentsEdges, documentsQuery, documentsRead, runOperation } from "@superbee/operations";
+import { localEdgeSource } from "@superbee/operations/local";
 import { readQueryPages, VIEW_QUERY_MAX_ROWS } from "@superbee/view-host/query-pages";
+import { edgesReply, VIEW_EDGES_MAX_ROWS } from "@superbee/view-host/edges-page";
 
 import type { BridgeHostKind } from "./bridge-host-kind.js";
 
@@ -37,7 +38,7 @@ const MAX_SELECTOR_VALUES = 32;
 const MAX_QUERY_ROWS = VIEW_QUERY_MAX_ROWS;
 /** The most skipped documents a whole-bundle reply names, and the most rows a change event lists. */
 const MAX_LISTED_ROWS = 500;
-const MAX_EDGE_ROWS = 1_000;
+const MAX_EDGE_ROWS = VIEW_EDGES_MAX_ROWS;
 const MAX_DOCUMENT_BODY_BYTES = 1024 * 1024;
 /** Every bridge reply, `graph` included, is refused with `TOO_LARGE` above this serialized size. */
 export const MAX_REPLY_BYTES = 2 * 1024 * 1024;
@@ -364,8 +365,8 @@ function normalizeQueryParams(raw: unknown): BridgeQueryParams | null {
 
 /**
  * One `edges` selector: a canonical concept id, matched exactly, or a canonical id followed by `/`,
- * matched as a prefix. Anything else is malformed and refused with `USAGE` before Core sees it;
- * Core's `queryEdges` applies the same rule and would throw.
+ * matched as a prefix. Anything else is malformed and refused with `USAGE` before any read;
+ * `documents.edges.v1` applies the same rule.
  */
 function edgeSelector(value: unknown): string | null {
   if (typeof value !== "string" || !value.trim() || Buffer.byteLength(value, "utf8") > MAX_SELECTOR_BYTES) return null;
@@ -610,15 +611,25 @@ async function runRead<Data>(
   bundle: Bundle,
   input: Record<string, unknown>,
 ): Promise<Data> {
-  const answer = await runOperation(operation as typeof documentsQuery, input, { store: backendFor(bundle) }, {
-    requestId: randomUUID(),
-    now: new Date(),
-    deadline: new Date(8.64e15),
-    signal: new AbortController().signal,
-  });
+  const answer = await runOperation(operation as typeof documentsQuery, input, { store: backendFor(bundle) }, readContext());
   if (answer.ok) return answer.data as Data;
-  const code = refusalCode(answer.error.code);
-  throw new BridgeRefusal(code, code === "RUNTIME" ? "the View request failed" : refusalMessage(answer.error));
+  throw refusal(answer.error);
+}
+
+function readContext() {
+  return { requestId: randomUUID(), now: new Date(), deadline: new Date(8.64e15), signal: new AbortController().signal };
+}
+
+/** An operation's refusal as the View's bridge error. */
+function refusal(error: { code: string; message: string; inputIssues?: readonly { path: string; message: string }[] }) {
+  const code = refusalCode(error.code);
+  return new BridgeRefusal(code, code === "RUNTIME" ? "the View request failed" : refusalMessage(error));
+}
+
+/** The part of a `bundles.model.v1` answer the Kind projection reads. */
+interface ModelData {
+  okfVersion: string;
+  model: { kinds: { governs: string; fields: { required: string[]; optional: string[] } }[] };
 }
 
 interface QueryData {
@@ -797,6 +808,26 @@ export class BridgeService {
     return { status: "reload-required", message };
   }
 
+  /**
+   * The logical Kind projection for `query`, `read` and `graph` rows, from the Kinds
+   * `bundles.model.v1` declares, so the bridge reads no Kind declaration itself. When the model
+   * refuses with `validation_failed` (an edition it does not read, or a root that does not parse)
+   * the rows stay raw, as the browser View host's are; the query and read operations still answer.
+   */
+  private async kindProjection(): Promise<(frontmatter: Frontmatter) => Frontmatter> {
+    const answer = await runOperation(bundlesModel, {}, { store: backendFor(this.options.bundle) }, readContext());
+    if (!answer.ok) {
+      if (answer.error.code === "validation_failed") return (frontmatter) => frontmatter;
+      throw refusal(answer.error);
+    }
+    const model = answer.data as ModelData;
+    const kinds = new Map(model.model.kinds.map((kind) => [kind.governs, kind]));
+    return (frontmatter) => {
+      const kind = kinds.get(String(frontmatter.type ?? ""));
+      return kind ? projectLogicalKindFields(model.okfVersion, kind, frontmatter) : frontmatter;
+    };
+  }
+
   private async subscriptionSnapshot(): Promise<Map<string, string>> {
     // A malformed document has no version to watch; it reads as absent until it parses again.
     const rows = await queryHeads(this.options.bundle, {}, { onSkip: () => {} });
@@ -811,12 +842,12 @@ export class BridgeService {
   }
 
   /**
-   * Whole-bundle projection for graph-shaped Views. The documents come from one head scan and
-   * the relationships from `queryEdges`, which uses the local index when available; the reads are
-   * accepted because the reply is bounded by the exported graph limits and the host never
-   * caches bundle state on a View's behalf. No `model` or `definitions` are answered here: the
-   * owner of that shape is undecided, and a host that has one declares the `graph.model`
-   * capability before adding them.
+   * Whole-bundle projection for graph-shaped Views. The documents come from one head scan, their
+   * Kinds from `bundles.model.v1` and the relationships from `queryEdges`, which uses the local
+   * index when available; the reads are accepted because the reply is bounded by the exported
+   * graph limits and the host never caches bundle state on a View's behalf. No `model` or
+   * `definitions` are answered here: the owner of that shape is undecided, and a host that has one
+   * declares the `graph.model` capability before adding them.
    */
   private async graph(launch: BridgeLaunch, request: GraphRequest): Promise<BridgeOutcome> {
     const skipped: SkippedDocument[] = [];
@@ -829,8 +860,8 @@ export class BridgeService {
         reply: fail(request.id, request.bridge, "TOO_LARGE", `the graph exceeded ${GRAPH_MAX_DOCUMENTS} documents`),
       };
     }
-    const [registry, declaredOkfVersion, edges] = await Promise.all([
-      loadKinds(this.options.bundle),
+    const [project, declaredOkfVersion, edges] = await Promise.all([
+      this.kindProjection(),
       readBundleOkfVersion(this.options.bundle),
       queryEdges(this.options.bundle, {}, { onSkip }),
     ]);
@@ -857,10 +888,7 @@ export class BridgeService {
       if (source.body !== undefined && Buffer.byteLength(source.body, "utf8") > MAX_DOCUMENT_BODY_BYTES) {
         return { reply: fail(request.id, request.bridge, "TOO_LARGE", "a document body exceeded the 1 MiB View limit") };
       }
-      const kind = registry.kinds.get(String(source.frontmatter.type ?? ""));
-      const frontmatter = kind
-        ? projectLogicalKindFields(okfVersion, kind, source.frontmatter)
-        : source.frontmatter;
+      const frontmatter = project(source.frontmatter);
       documents.push({
         id: head.id,
         version: source.version,
@@ -1001,14 +1029,8 @@ export class BridgeService {
       // Every View query is a product-facing projection, including untyped feeds such as Pulse.
       // Resolve logical Kind fields here once so durable web and MCP Views never need to know the
       // physical coordinate selected by a bundle edition.
-      const [registry, okfVersion] = await Promise.all([
-        loadKinds(this.options.bundle),
-        readBundleOkfVersion(this.options.bundle),
-      ]);
-      const rows = documents.map(({ id, frontmatter, version }) => {
-        const kind = registry.kinds.get(String(frontmatter.type ?? ""));
-        return { id, frontmatter: kind ? projectLogicalKindFields(okfVersion, kind, frontmatter) : frontmatter, version };
-      });
+      const project = await this.kindProjection();
+      const rows = documents.map(({ id, frontmatter, version }) => ({ id, frontmatter: project(frontmatter), version }));
       // `more` is present only when the cap cut matching rows; `count` says how many matched.
       const more = count > rows.length ? { more: true as const } : {};
       return {
@@ -1040,14 +1062,9 @@ export class BridgeService {
           }),
         };
       }
-      const [registry, okfVersion] = await Promise.all([
-        loadKinds(this.options.bundle),
-        readBundleOkfVersion(this.options.bundle),
-      ]);
-      const kind = registry.kinds.get(String(doc.frontmatter.type ?? ""));
-      const projectedDoc = kind
-        ? { ...doc, frontmatter: projectLogicalKindFields(okfVersion, kind, doc.frontmatter) }
-        : doc;
+      const project = await this.kindProjection();
+      const frontmatter = project(doc.frontmatter);
+      const projectedDoc = frontmatter === doc.frontmatter ? doc : { ...doc, frontmatter };
       return {
         reply: ok(
           request.id,
@@ -1058,21 +1075,15 @@ export class BridgeService {
       };
     }
     if (request.type === "edges") {
-      const skipped: SkippedDocument[] = [];
-      const edges = await queryEdges(this.options.bundle, request.params, {
-        onSkip: (skip) => skipped.push({ id: skip.id, reason: skip.reason }),
-      });
-      if (edges.length > MAX_EDGE_ROWS) {
+      // `documents.edges.v1`, one page: every row or none, ordered as the protocol promises, by the
+      // rule every View host shares (`@superbee/view-host/edges-page`).
+      const answer = await runOperation(documentsEdges, request.params, { edges: localEdgeSource(backendFor(this.options.bundle)) }, readContext());
+      if (!answer.ok) throw refusal(answer.error);
+      const reply = edgesReply(answer.data);
+      if (reply === undefined) {
         return { reply: fail(request.id, request.bridge, "TOO_LARGE", `the edge query exceeded ${MAX_EDGE_ROWS} rows`) };
       }
-      const projected = edges.map(({ from, to, text }) => ({ from, to, text }));
-      return {
-        reply: ok(request.id, request.bridge, request.type, {
-          edges: projected,
-          count: projected.length,
-          ...skippedReply(skipped),
-        }),
-      };
+      return { reply: ok(request.id, request.bridge, request.type, reply) };
     }
     if (request.type === "graph") {
       return this.graph(launch, request);

@@ -10,6 +10,7 @@ that runs a View in a sandboxed frame. Its one runtime dependency is `@superbee/
 | `@superbee/view-host/action-preparation` | `prepareViewDocumentAction`: the host-neutral proposal policy over Core |
 | `@superbee/view-host/view-frame` | `viewFrameHeaders` and `viewFramePolicy`: the response headers a View entry is served with |
 | `@superbee/view-host/query-pages` | `readQueryPages`: how a View's `query` reads `documents.query.v1` a page at a time, shared with the local View bridge |
+| `@superbee/view-host/edges-page` | `edgesReply`: how a View's `edges` is answered from one page of `documents.edges.v1` (every row or none, in from, to, text order), shared with the local View bridge |
 | `@superbee/view-host` | The host and the frame headers together |
 
 ```ts

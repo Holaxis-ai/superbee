@@ -26,6 +26,7 @@ function allowed(specifier) {
     specifier === "@superbee/core" ||
     specifier.startsWith("@superbee/core/") ||
     specifier === "@superbee/operations" ||
+    specifier === "@superbee/operations/local" ||
     specifier.startsWith("@superbee/view-host/") ||
     specifier.startsWith("./")
   );

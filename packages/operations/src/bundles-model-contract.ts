@@ -135,7 +135,8 @@ export const domainModelSchema = z
 /** The model's fields, in schema order. A graph answer carries the same fields. */
 export const bundleModelFields = {
   okfVersion: modelEditionSchema,
-  rootVersion: versionSchema,
+  // The root `index.md`'s version, or null for a bundle that has none (read as OKF 0.1).
+  rootVersion: versionSchema.nullable(),
   modelVersion: versionSchema,
   definitions: z
     .array(z.object({ documentId: documentIdSchema, version: versionSchema }).strict())

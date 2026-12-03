@@ -27,7 +27,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { CODE_UNIT_ORDER } from "@superbee/core/string-identity-agreement";
-import { QUERY_MAX_DOCUMENTS } from "@superbee/operations";
+import { MODEL_MAX_CANDIDATES, QUERY_MAX_DOCUMENTS } from "@superbee/operations";
 import { QUERY_PAGE_ROWS, VIEW_QUERY_MAX_ROWS } from "@superbee/view-host/query-pages";
 
 test("bridge ID query and polling changes share code-unit order", async () => {
@@ -240,7 +240,7 @@ test("edge selectors preserve exact nonblank UTF-8 bytes and retain transport bo
   }
 });
 
-test("BridgeService query, edges, graph and subscribe name malformed documents in code-unit order", async () => {
+test("BridgeService query, graph and subscribe name malformed documents in code-unit order; edges answers without them", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "bridge-malformed-"));
   try {
     const bundle = { root, backend: new FilesystemBackend(root) };
@@ -269,9 +269,12 @@ test("BridgeService query, edges, graph and subscribe name malformed documents i
     });
     const requests = [
       { bridge: "v0", type: "query", id: "q", params: { type: "Task" } },
-      { bridge: "v0", type: "edges", id: "e", params: {} },
       { bridge: "v0", type: "graph", id: "g", includeBodies: false },
     ];
+    // `edges` is `documents.edges.v1`, as on the browser View host: a document that does not parse
+    // has no links, and the reply is exactly `{ edges, count }`.
+    const edges = await bridge.handle("launch", { bridge: "v0", type: "edges", id: "e", params: {} });
+    assert.deepEqual(edges.reply?.result, { edges: [{ from: "tasks/good", to: "tasks/other", text: "other" }], count: 1 });
     for (const request of requests) {
       const outcome = await bridge.handle("launch", request);
       assert.equal(outcome.reply?.type, `${request.type}:result`, `${request.type}: ${JSON.stringify(outcome.reply?.error)}`);
@@ -338,6 +341,7 @@ test("BridgeService edge queries agree with core for exact boundary ids and rela
   }
 });
 
+// The 0.1 bundle has no root index.md at all: the model reads it as OKF 0.1, as the writes do.
 for (const row of [
   { version: "0.1", field: "status" },
   { version: "0.2", field: "superbee_progress_status" },
@@ -410,6 +414,72 @@ for (const row of [
     }
   });
 }
+
+/** A bridge over `bundle` for one `bundle-read` launch, and a helper that sends one request. */
+function kindBridge(bundle) {
+  const bridge = new BridgeService({
+    bundle,
+    launches: { async resolve() { return { launchId: "launch", capability: "bundle-read" }; }, revoke() {} },
+    config: async () => ({ root: null, name: "Test", mode: "test" }),
+    renderDocument: ({ body }) => ({ html: body, bounded: false }),
+    host: TEST_HOST,
+  });
+  let n = 0;
+  return (type, extra) => bridge.handle("launch", { bridge: "v0", type, id: `k${++n}`, ...extra }).then((out) => out.reply);
+}
+
+async function kindBundle(root, conventions) {
+  const bundle = { root: "mem://bridge-kinds", backend: new MemoryBackend() };
+  if (root !== null) await bundle.backend.writeReserved("", "index.md", root);
+  for (const [id, frontmatter] of Object.entries(conventions)) await bundle.backend.write(id, { id, frontmatter, body: "" });
+  await bundle.backend.write("tasks/one", { id: "tasks/one", frontmatter: { type: "Task", title: "One", status: "todo", superbee_progress_status: "todo" }, body: "" });
+  return bundle;
+}
+const TASK_KIND = (field) => ({ type: "Convention", governs: "Task", fields: { required: ["title", field], optional: [], values: { [field]: ["todo", "done"] } } });
+
+test("BridgeService reads Kinds through bundles.model.v1, never a Kind loader of its own", () => {
+  const source = readFileSync(new URL("../src/bridge.ts", import.meta.url), "utf8");
+  assert.match(source, /bundlesModel/);
+  for (const name of ["loadKinds", "buildKindRegistry"]) assert.equal(source.includes(name), false, name);
+});
+
+test("BridgeService projects the Kinds that read beside a broken declaration, as the model answers them", async () => {
+  const send = kindBridge(await kindBundle("---\nokf_version: '0.2'\n---\n# B\n", {
+    "conventions/task": TASK_KIND("superbee_progress_status"),
+    "conventions/broken": { type: "Convention", governs: "Note", fields: 7 },
+    "conventions/task-again": TASK_KIND("status"),
+  }));
+  const query = await send("query", { params: { type: "Task" } });
+  assert.equal(query.result.rows[0].frontmatter.progress_status, "todo");
+  // The first declaration of a governed type wins, as Core's registry keeps it.
+  const read = await send("read", { docId: "tasks/one" });
+  assert.equal(read.result.frontmatter.progress_status, "todo");
+});
+
+for (const [name, root] of [
+  ["an edition the model does not read", "---\nokf_version: '0.4'\n---\n# B\n"],
+  ["a root index.md that does not parse", "---\nokf_version: [\n---\n"],
+]) {
+  test(`BridgeService answers raw rows, with no logical Kind field, for ${name}`, async () => {
+    const send = kindBridge(await kindBundle(root, { "conventions/task": TASK_KIND("superbee_progress_status") }));
+    const query = await send("query", { params: { type: "Task" } });
+    assert.equal(query.result?.count, 1, JSON.stringify(query));
+    assert.equal(Object.hasOwn(query.result.rows[0].frontmatter, "progress_status"), false);
+    const read = await send("read", { docId: "tasks/one" });
+    assert.equal(read.result?.frontmatter?.superbee_progress_status, "todo", JSON.stringify(read));
+    assert.equal(Object.hasOwn(read.result.frontmatter, "progress_status"), false);
+  });
+}
+
+test("BridgeService answers TOO_LARGE when the bundle declares more Kinds than the model reads", async () => {
+  const conventions = {};
+  for (let i = 0; i <= MODEL_MAX_CANDIDATES; i++) {
+    conventions[`conventions/kind-${String(i).padStart(3, "0")}`] = { type: "Convention", governs: `Kind ${i}`, fields: { required: [], optional: [] } };
+  }
+  const send = kindBridge(await kindBundle(null, conventions));
+  const query = await send("query", { params: { type: "Task" } });
+  assert.equal(query.error?.code, "TOO_LARGE", JSON.stringify(query));
+});
 
 test("BridgeService never projects v0.2 lifecycle status as workflow progress", async () => {
   const bundle = { root: "mem://bridge-lifecycle-only", backend: new MemoryBackend() };
