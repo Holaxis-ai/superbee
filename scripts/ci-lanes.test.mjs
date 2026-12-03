@@ -36,6 +36,7 @@ const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
 const cliPkg = JSON.parse(readFileSync(path.join(root, "packages", "superbee", "package.json"), "utf8"));
 const manifest = JSON.parse(readFileSync(path.join(root, "scripts", "ci-lanes.json"), "utf8"));
 const contributing = readFileSync(path.join(root, "CONTRIBUTING.md"), "utf8");
+const maintainers = readFileSync(path.join(root, "docs", "maintainers.md"), "utf8");
 const rootReadme = readFileSync(path.join(root, "README.md"), "utf8");
 const npmReadme = readFileSync(path.join(root, "packages", "superbee", "README.md"), "utf8");
 const cliLibraryPkg = JSON.parse(readFileSync(path.join(root, "packages", "cli", "package.json"), "utf8"));
@@ -579,7 +580,7 @@ test("the lane manifest accounts for every complete local-check component", () =
 });
 
 test("the contributor authority agrees with CI topology and supported OKF editions", () => {
-  validateContributorAuthority(contributing);
+  validateContributorAuthority(maintainers);
 });
 
 test("contributor projections fail red on lane, edition, pointer, and assurance drift", () => {
@@ -587,7 +588,7 @@ test("contributor projections fail red on lane, edition, pointer, and assurance 
     { authoringVersions: SUPPORTED_OKF_AUTHORING_VERSIONS.slice(1) },
     { defaultAuthoringVersion: "0.1" },
   ]) {
-    assert.throws(() => validateContributorAuthority(contributing, manifest, pkg, {
+    assert.throws(() => validateContributorAuthority(maintainers, manifest, pkg, {
       authoringVersions: SUPPORTED_OKF_AUTHORING_VERSIONS,
       defaultAuthoringVersion: defaultCliEdition,
       sampleOkfReference,
@@ -598,28 +599,28 @@ test("contributor projections fail red on lane, edition, pointer, and assurance 
   const renamedLane = structuredClone(pendingManifest);
   renamedLane.lanes.runtime.script = "ci:runtime-renamed";
   assert.throws(
-    () => validateContributorAuthority(contributing, renamedLane),
+    () => validateContributorAuthority(maintainers, renamedLane),
     /missing package script/,
   );
 
   assert.throws(
-    () => validateContributorAuthority(contributing.replace("npm run ci:runtime", "npm run test")),
+    () => validateContributorAuthority(maintainers.replace("npm run ci:runtime", "npm run test")),
     /contributor lane projection/,
   );
   assert.throws(
-    () => validateContributorAuthority(contributing.replace("retain 0.2", "upgrade to 0.2")),
+    () => validateContributorAuthority(maintainers.replace("retain 0.2", "upgrade to 0.2")),
     /existing bundles retain edition 0\.2/,
   );
   assert.throws(
-    () => validateContributorAuthority(contributing.replace(".github/workflows/ci-tests.yml", "CI")),
+    () => validateContributorAuthority(maintainers.replace(".github/workflows/ci-tests.yml", "CI")),
     /missing contributor pointer/,
   );
   assert.throws(
-    () => validateContributorAuthority(contributing.replace("persist the exact selection at", "inspect a sample at")),
+    () => validateContributorAuthority(maintainers.replace("persist the exact selection at", "inspect a sample at")),
     /missing contributor workflow policy/,
   );
   assert.throws(
-    () => validateContributorAuthority(contributing.replace("leaves the current assurance stage unchanged", "permits an exception")),
+    () => validateContributorAuthority(maintainers.replace("leaves the current assurance stage unchanged", "permits an exception")),
     /missing contributor workflow policy/,
   );
 });

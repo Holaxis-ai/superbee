@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Monorepo for Superbee, a minimal, filesystem-first OKF knowledge store. The publishable successor artifact is the `superbee` CLI (packages/superbee), which bundles core, the reference server, and UI assets.",
+  "description": "Monorepo for Superbee, a local-first workspace where people and agents keep shared knowledge as Open Knowledge Format (OKF) markdown bundles. Users install the `superbee` CLI from packages/superbee.",
   "license": "Apache-2.0",
   "workspaces": [
     "packages/*"

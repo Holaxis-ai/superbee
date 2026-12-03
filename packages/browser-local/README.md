@@ -1,15 +1,11 @@
 # @superbee/browser-local
 
 Shared browser-local working-copy and editor-recovery primitives for Superbee hosts.
-Version 0.1.0-pre.20 requires exactly `@superbee/core@0.2.0-pre.30`.
-Editor saves and reviewed relationship changes preserve explicit replacement intent
-through durable journaling and wire delivery.
-Version 0.1.0-pre.17 requires exactly `@superbee/core@0.2.0-pre.20`.
-Core 0.2.0-pre.8 added
-`retireAcknowledged` to the journaled backend seam (IndexedDB adapter included), which
-this package's body runtime calls to retire acknowledged history, and raised the body
-delivery bounds to the hosted document write bound. Registry core pre.6 lacks both; a
-workspace build is not proof that an older registry artifact is compatible.
+It requires `@superbee/core` at exactly its own version. Editor saves and reviewed relationship
+changes preserve explicit replacement intent through durable journaling and wire delivery.
+
+**Do I need this?** Install it only to build a browser app that keeps a working copy of a bundle. To use Superbee itself, install the CLI instead:
+`npm install -g superbee`. Every Superbee package shares one version number.
 
 The root entry exports working-copy bootstrap, local mutation, synchronization,
 conflict recovery and platform runtimes. These use the shared core engine and

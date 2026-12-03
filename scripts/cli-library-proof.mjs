@@ -456,7 +456,7 @@ export function validateCliTarEntries(entries) {
   for (const entry of entries) {
     const segments = entry.split("/");
     const canonical = segments.every(segment => segment !== "" && segment !== "." && segment !== "..");
-    const allowed = entry === "package/package.json" || entry === "package/README.md"
+    const allowed = entry === "package/package.json" || entry === "package/README.md" || entry === "package/LICENSE"
       || (segments[0] === "package" && segments[1] === "dist" && segments.length > 2);
     assert.ok(canonical && allowed, `unexpected tar entry ${JSON.stringify(entry)}`);
   }

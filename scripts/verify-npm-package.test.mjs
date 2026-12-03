@@ -195,7 +195,14 @@ test("root README teaches the literal create-only quickstart; npm README teaches
     ["npm", path.join(repoRoot, "packages", "superbee", "README.md")],
   ]) {
     const readme = await readFile(file, "utf8");
-    assertPackageReadmeReleaseChannel(npmPackage.version, readme);
+    if (label === "npm") {
+      // The npm README ships in the tarball, so it teaches the channel of the version it ships in.
+      assertPackageReadmeReleaseChannel(npmPackage.version, readme);
+    } else {
+      // The repository front door always teaches the stable channel and names `next` in prose.
+      assert.match(readme, /^npm install -g superbee$/m, "root README must install the stable package by default");
+      assert.doesNotMatch(readme, /npm install -g superbee@next/, "root README must not teach a prerelease install command");
+    }
     if (prerelease) {
       assert.match(readme, /`latest`[\s\S]+`next`|`next`[\s\S]+`latest`/, `${label} README must explain both npm channels`);
     }

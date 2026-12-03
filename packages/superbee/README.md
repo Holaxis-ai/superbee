@@ -30,12 +30,13 @@ and write through a small command-line tool.
   change it only through a write you confirm. Views are bundle content, so they travel with `sync`.
 - **Built for agents.** Output is structured and token-lean, and errors carry a small, stable set
   of exit codes. Agents act on responses without parsing prose or flooding their context window.
-- **Yours, and portable.** Bundles follow the Open Knowledge Format (OKF), a convention of
-  markdown with frontmatter, so they outlive the tool: hand the folder to someone else, or read it
-  with anything that speaks markdown. New bundles are written as OKF v0.2, and existing v0.1
-  bundles keep working as they are. Reading and writing the bundle works offline; only sharing
-  needs a network. The document schemas, called kinds, live inside the bundle, so it describes
-  its own structure.
+- **Yours, and portable.** Bundles follow the
+  [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format) (OKF), an
+  open specification for markdown with frontmatter, so they outlive the tool:
+  hand the folder to someone else, or read it with anything that speaks markdown. New bundles are
+  written as OKF 0.3; bundles that declare 0.1 or 0.2 keep their edition and keep working.
+  Reading and writing the bundle works offline; only sharing needs a network. The document
+  schemas, called Kinds, live inside the bundle, so it describes its own structure.
 
 Bees build comb one cell at a time. The comb holds what the colony gathers, and its shape shows
 the next bee where to build and what belongs where. Superbee works the same way: people and
@@ -47,13 +48,15 @@ Skill, an instruction file your agent loads, that teaches it how to use the tool
 
 ## Install
 
-Try the opt-in MCP cutover prerelease on macOS, Linux or Windows.
+This version is a prerelease, published on npm's `next` tag. Install it on macOS, Linux or Windows
+with:
 
 ```sh
 npm install -g superbee@next
 ```
 
-Stable releases publish on npm's `latest` tag and prereleases on `next`.
+Stable releases publish on npm's `latest` tag and prereleases on `next`. Most people need only this
+package; the `@superbee/*` packages are libraries for building on Superbee.
 
 Use macOS, Linux, or WSL2 for the full CLI. These environments require
 a supported Node.js 22, 24, or 26 release (22.14.0 minimum).
@@ -238,7 +241,8 @@ use `superbee login`.
 
 ## Learn more
 
-The [repository](https://github.com/Holaxis-ai/superbee) holds the source, the
+The [repository](https://github.com/Holaxis-ai/superbee) holds the source,
+[Concepts](https://github.com/Holaxis-ai/superbee/blob/main/docs/concepts.md), the
 [CLI contract](https://github.com/Holaxis-ai/superbee/blob/main/packages/superbee/AXI-CONTRACT.md),
 and the [wire protocol](https://github.com/Holaxis-ai/superbee/blob/main/docs/WIRE-PROTOCOL.md).
 Site builders can read a publication's Site declaration through `superbee/publication/site-manifest`;

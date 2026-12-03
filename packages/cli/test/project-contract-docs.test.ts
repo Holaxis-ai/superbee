@@ -251,9 +251,10 @@ test("mandatory agent entrypoints stay compact, routed, and safe in degraded sta
 
   for (const route of [
     "[CONTRIBUTING.md](CONTRIBUTING.md)",
-    "[OKF compatibility](CONTRIBUTING.md#okf-compatibility)",
-    "[Findings and commitments](CONTRIBUTING.md#findings-and-commitments)",
-    "[Assurance evolution](CONTRIBUTING.md#assurance-evolution)",
+    "[Maintainers' guide](docs/maintainers.md)",
+    "[OKF compatibility](docs/maintainers.md#okf-compatibility)",
+    "[Findings and commitments](docs/maintainers.md#findings-and-commitments)",
+    "[Assurance evolution](docs/maintainers.md#assurance-evolution)",
     "[CLI AXI contract](packages/superbee/AXI-CONTRACT.md)",
     "[Wire protocol](docs/WIRE-PROTOCOL.md)",
     "[SECURITY.md](SECURITY.md)",
@@ -267,7 +268,7 @@ test("mandatory agent entrypoints stay compact, routed, and safe in degraded sta
     "If selection is missing or cannot be verified, do not initialize a replacement. Continue only with committed repository authorities and stop any work that depends on current project state. If a previously verified bundle is merely stale because sync or the network is unavailable, label the information as last-known and stop only where freshness is required. Missing authority and stale authority are different states.",
     "The orchestrator or solo agent verifies commit scope and provenance, integrates builder commits, pushes the feature branch once, and promptly opens an in-scope PR for authorized implementation. Ensure CI is running on that exact SHA. Dispatch `CI tests` only when no PR will exist promptly. Do not rerun valid builder evidence merely to duplicate it. If evidence is missing, stale, or from a changed tree, rerun the smallest relevant smoke.",
     "CI on the pushed SHA is the shipping verdict. A local lane or `npm run check` is never reported as that verdict. After applicable independent review, QA, and required PR checks pass, enqueue the PR and monitor the protected merge queue through merge. Respect any human hold or explicitly narrower authorization.",
-    "- Trivial documentation or test-only work follows the proportional tier in `CONTRIBUTING.md`. - Routine code receives independent review of the exact SHA. - Security, concurrency, destructive writes, migrations, deployments, remote selection, reconnect/replay, releases, and other high-risk mechanics require Builder -> independent exact-SHA Review -> adversarial QA. - QA cannot be scheduled before its required Review, and neither precedes the builder commit. - Reviewers audit existing evidence, reproduce only load-bearing proof, and add one meaningful red probe for the named risk. Current exact-SHA CI evidence is reused.",
+    "- Trivial documentation or test-only work follows the proportional tier in `docs/maintainers.md`. - Routine code receives independent review of the exact SHA. - Security, concurrency, destructive writes, migrations, deployments, remote selection, reconnect/replay, releases, and other high-risk mechanics require Builder -> independent exact-SHA Review -> adversarial QA. - QA cannot be scheduled before its required Review, and neither precedes the builder commit. - Reviewers audit existing evidence, reproduce only load-bearing proof, and add one meaningful red probe for the named risk. Current exact-SHA CI evidence is reused.",
     "Never place secrets, exploit mechanisms, reachability conditions, or working reproductions in a public channel or any synchronized bundle by default, regardless of its observed visibility. An externally exploitable defect present on `main` goes through a private GitHub Security Advisory: fix privately, merge, then disclose. Stop before writing sensitive detail and follow [SECURITY.md](SECURITY.md).",
     "Agents may prepare a version-bump PR and push a release tag only when explicitly asked by a human with release authority. Agents never run `npm publish`, `npm stage approve`, `npm dist-tag`, or any other authenticated npm mutation by hand unless specifically authorized by Mike, Brian, or another human user with release authority; the release workflows are the only publishers. Prereleases publish on `next`, stable versions on `latest`, chosen at build time.",
     "The frozen and coupled decisions in bundle `docs/core` require an explicit human decision to reopen. Code adjacency is not authorization. In particular, do not introduce hosted deployment, authentication, administration/collaboration UI, or multi-bundle authorization piecemeal.",
@@ -275,7 +276,7 @@ test("mandatory agent entrypoints stay compact, routed, and safe in degraded sta
     assert.ok(normalizedParagraphs.has(safetyKernel), `mandatory safety kernel changed: ${safetyKernel}`);
   }
 
-  for (const policy of [claude, readProjectFile("CONTRIBUTING.md")]) {
+  for (const policy of [claude, readProjectFile("docs/maintainers.md")]) {
     assert.match(
       policy.replace(/\s+/g, " "),
       /Implementation approval authorizes the orchestrator or solo agent to push the feature branch, open an in-scope PR, and take it through the protected merge queue without separate permission\./,

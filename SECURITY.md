@@ -37,9 +37,6 @@ A human maintainer authorizes disclosure. Where publication is withheld, maintai
 reason and conditions for reconsideration. Sensitive investigation evidence remains in private
 advisory records.
 
-Maintainers use the selected project bundle's `docs/security-disclosure-procedure` for the internal
-procedure. It supports this public policy and does not replace the private reporting route above.
-
 ## Fail-closed privacy rule
 
 Repository visibility and bundle visibility are not privacy controls for vulnerability details. If

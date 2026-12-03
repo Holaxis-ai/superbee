@@ -70,7 +70,8 @@ test("packed server installs, typechecks, and round-trips through packaged core 
     for (const removed of ["legacy-router", "serve"]) {
       assert.ok(!serverPaths.some((file) => file.startsWith(`dist/${removed}.`)), `the server tarball must not carry dist/${removed}`);
     }
-    assert.ok(serverPaths.every((file) => file === "package.json" || file.startsWith("dist/")));
+    assert.ok(serverPaths.every((file) => file === "package.json" || file === "README.md" || file === "LICENSE" || file.startsWith("dist/")));
+    assert.ok(serverPaths.includes("LICENSE") && serverPaths.includes("README.md"), "the tarball ships its license and README");
 
     await writeFile(
       path.join(scratch, "package.json"),
@@ -281,7 +282,7 @@ assert.deepEqual([...readBlob.bytes], [...bytes]);
     assert.equal(installedManifest.dependencies["@superbee/core"], installedManifest.version);
 
     const installedFiles = await filesUnder(installedServer);
-    assert.ok(installedFiles.every((file) => file === "package.json" || file.startsWith("dist/")));
+    assert.ok(installedFiles.every((file) => file === "package.json" || file === "README.md" || file === "LICENSE" || file.startsWith("dist/")));
     const importPattern = /(?:from\s+|import\s*\()\s*["']([^"']+)["']/g;
     for (const file of installedFiles.filter((name) => /\.(?:js|d\.ts)$/.test(name))) {
       const source = await readFile(path.join(installedServer, file), "utf8");
