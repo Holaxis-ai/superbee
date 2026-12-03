@@ -1,7 +1,7 @@
 // Shared write plumbing for the bundle's own declaration documents (`docs/bundle` via
 // `bundle id set`, `docs/dependencies` via `deps add|remove`). No Kind governs either document, so
 // the generic field verbs cannot set their fields; these verbs own the field semantics and reach
-// the store only through `mutateDoc`, like every other CLI writer.
+// the store only through an operation (`runWholeWrite`), like every other CLI writer.
 import type { Bundle } from "@superbee/core";
 
 import {
