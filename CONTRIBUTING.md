@@ -419,25 +419,32 @@ registry against the attestations and creates the GitHub release. Stable version
 staged: the run summary lists the stage IDs in approval order. Approve them with `npm stage
 approve <id>` (2FA), core first, then run `gh workflow run release-finalize.yml -f version=<v>`.
 
-Rollback is fix-forward. If a run fails partway, use "Re-run failed jobs": `publish` skips what npm
-already serves and continues in order. A full re-run refuses by design because the channel tags
-already point at the version. If the cause needs code, fix it and tag the next prerelease. A stable
-`publish` that fails after staging some packages leaves those stages listed in its summary; reject
-them (`npm stage reject <id>`) before re-running, because npm cannot be asked from the workflow
-which stages already exist.
+Rollback is fix-forward. If a prerelease run fails partway, use "Re-run failed jobs": `publish`
+skips what npm already serves with identical bytes and continues in order; a full re-run is
+refused once a channel already points at the version. If the cause needs code, fix it and tag the
+next prerelease. A stable version is different: nothing is served until approval, so any re-run
+stages again. If a stable run fails, approve nothing: for each package run `npm stage list <pkg>`
+(logged in) and reject every stage of that version (`npm stage reject <id>`), then re-run. The
+run's summary lists the approvals only once all eight are staged; approve only those, core first.
 
 Accepted residual: npm cannot tell a stable publish from a prerelease, so the only thing that keeps
 a stable version off `latest` until a maintainer approves it is this workflow's code on reviewed
 `main`, behind admin-only immutable `v*` tags.
 
-Maintainer's one-time npm steps, for each of the eight packages: the trusted publisher names
-GitHub Actions, `Holaxis-ai/superbee`, workflow `release.yml`, environment `release`, with
-`npm publish` allowed (npm entries cannot be edited: delete and recreate one to change it), and
-publishing access requires two-factor authentication and disallows tokens. `@superbee/markdown-renderer`
-was published restricted; make it public once with `npm access set status=public
-@superbee/markdown-renderer`. On GitHub, the `release` environment allows only tags `v*`, a
-creation-only tag ruleset lets only admins create release tags, and the "release tags are
-immutable" ruleset blocks update and deletion for everyone; never add a bypass to it.
+Setup, done once after the change that introduced this workflow merges and before the first
+`v<version>` tag:
+
+1. On npmjs.com, for each of the eight packages, the trusted publisher names GitHub Actions,
+   `Holaxis-ai/superbee`, workflow `release.yml`, environment `release`, with `npm publish`
+   allowed. npm entries cannot be edited: delete and recreate one to change it.
+2. `npm access set status=public @superbee/markdown-renderer` (it was published restricted; the
+   release build refuses until npm serves it publicly).
+3. Each package's publishing access requires two-factor authentication and disallows tokens.
+4. In the `release` environment's deployment tag policy, keep only `v*`.
+
+The tag rulesets stay as they are: a creation-only ruleset lets only admins create release tags,
+and the "release tags are immutable" ruleset blocks update and deletion of every release tag
+pattern for everyone. Never add a bypass to it.
 
 ## OKF compatibility
 

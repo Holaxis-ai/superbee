@@ -42,6 +42,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$V" in v*) echo "::error::pass the bare version, not the tag"; exit 1 ;; esac
+          [[ "$V" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::pass an exact version such as 1.2.3 or 1.2.3-pre.4"; exit 1; }
           case "$V" in *-*) T=next ;; *) T=latest ;; esac
           mkdir -p out
           # Read one fresh anonymous document so version and channel share an observation. A

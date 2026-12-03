@@ -118,6 +118,8 @@ test("payload code runs only in the credential-free build job; only the release 
   assert.match(stage, /npm publish "\.\/out\/\$TGZ" --tag next --access public --provenance --ignore-scripts --loglevel verbose/, "prereleases publish on next with provenance");
   assert.match(stage, /npm stage publish "\.\/out\/\$TGZ" --tag latest --access public --provenance --ignore-scripts --json/, "stable versions are staged with provenance");
   assert.doesNotMatch(release, /TRANSITIONAL|falling back/, "there is no fallback path");
+  assert.match(stage, /- name: Tell the approver a failed stable run must not be approved\n {8}if: failure\(\) && needs\.build\.outputs\.dist_tag == 'latest'\n[\s\S]*approve nothing[\s\S]*npm stage reject/, "a failed stable run says to approve nothing and reject its stages");
+  assert.match(finalize, /\[\[ "\$V" =~ \^\(0\|\[1-9\]\[0-9\]\*\)/, "the dispatched version is checked strictly before any npm call");
   assert.match(dispatch, /^ {4}needs: \[build, publish\]\n {4}if: needs\.build\.outputs\.dist_tag == 'next'$/m, "only a prerelease dispatches the finalizer");
   assert.match(dispatch, /^ {4}permissions:\n {6}actions: write$/m, "dispatch holds only actions: write");
   assert.doesNotMatch(dispatch, /uses:|npm /, "dispatch runs no action and no npm");
@@ -165,7 +167,7 @@ test("the committed publish step publishes in order, skips identical re-runs, re
   writeFileSync(path.join(dir, "step.sh"), stepBody(release, "Publish every package in dependency order"));
   const files = (version) => releasePackages.map(([folder]) => folder === "superbee" ? `superbee-${version}.tgz` : `superbee-${folder}.tgz`);
   const sha512 = (bytes) => `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
-  const run = ({ version = "1.0.0-pre.1", served = {}, tamper = null } = {}) => {
+  const run = ({ version = "1.0.0-pre.1", served = {}, tamper = null, failStage = 0 } = {}) => {
     const cwd = mkdtempSync(path.join(dir, "case-"));
     mkdirSync(path.join(cwd, "out"));
     for (const file of files(version)) writeFileSync(path.join(cwd, "out", file), `bytes of ${file}`);
@@ -179,12 +181,12 @@ test("the committed publish step publishes in order, skips identical re-runs, re
       'npm() { echo "$*" >> "$CALLS"; case "$1" in',
       '  view) node -e "process.stdout.write(JSON.parse(process.env.FIXTURE_SERVED)[process.argv[1]] ?? \'\')" "${2%@*}" ;;',
       '  publish) ;;',
-      '  stage) printf \'{"stageId":"stage-%s"}\\n\' "$(grep -c "^stage" "$CALLS")" ;;',
+      '  stage) [ "$(grep -c "^stage" "$CALLS")" = "$FAIL_STAGE" ] && return 1; printf \'{"stageId":"stage-%s"}\\n\' "$(grep -c "^stage" "$CALLS")" ;;',
       'esac; }',
       "source ./step.sh",
     ].join("\n");
     writeFileSync(path.join(cwd, "step.sh"), readFileSync(path.join(dir, "step.sh")));
-    const result = spawnSync("bash", ["-c", stub], { cwd, encoding: "utf8", env: { ...process.env, V: version, DIST_TAG: version.includes("-") ? "next" : "latest", FIXTURE_SERVED: JSON.stringify(served), CALLS: calls, GITHUB_STEP_SUMMARY: summary } });
+    const result = spawnSync("bash", ["-c", stub], { cwd, encoding: "utf8", env: { ...process.env, V: version, DIST_TAG: version.includes("-") ? "next" : "latest", FIXTURE_SERVED: JSON.stringify(served), FAIL_STAGE: String(failStage), CALLS: calls, GITHUB_STEP_SUMMARY: summary } });
     return { status: result.status, calls: readFileSync(calls, "utf8"), summary: readFileSync(summary, "utf8"), stderr: result.stderr, integrity: (file) => sha512(`bytes of ${file}`) };
   };
   const hasSha256sum = spawnSync("sha256sum", ["--version"]).status === 0;
@@ -214,6 +216,12 @@ test("the committed publish step publishes in order, skips identical re-runs, re
   const approvals = [...stable.summary.matchAll(/npm stage approve (stage-\d+)` for `([^`]+)`/g)].map((match) => [match[1], match[2]]);
   assert.deepEqual(approvals, releasePackages.map(([, name], index) => [`stage-${index + 1}`, `${name}@1.0.0`]), "the summary lists every stage in approval order");
   assert.match(stable.summary, /gh workflow run release-finalize\.yml -f version=1\.0\.0/);
+  assert.ok(stable.summary.lastIndexOf("- staged `") < stable.summary.indexOf("then approve in this order".replace("then", "Then")), "the approval list follows the last stage");
+  assert.match(stable.summary, /npm stage list <pkg>/, "the approver checks for stages from other runs first");
+  const failed = run({ version: "1.0.0", failStage: 3 });
+  assert.notEqual(failed.status, 0);
+  assert.equal([...failed.summary.matchAll(/- staged `stage-\d+`/g)].length, 2, "stages made before the failure are listed for rejection");
+  assert.doesNotMatch(failed.summary, /npm stage approve|approve in this order/i, "a failed stable run lists nothing to approve");
 });
 
 test("the build consumes the exact-source CI verdict and refuses to build without it", () => {

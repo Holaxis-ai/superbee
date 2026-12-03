@@ -56,6 +56,10 @@ async function compileDeclarations(workspace) {
     cwd: r("../.."),
     maxBuffer: 20 * 1024 * 1024,
   });
+  // tsc rewrites Core's markdown syntax module; Core's own build bundles it again right after tsc.
+  if (workspace === "core") {
+    await execFileAsync(process.execPath, [r("../core/scripts/build-markdown-syntax.mjs")], { cwd: r("../core"), maxBuffer: 20 * 1024 * 1024 });
+  }
 }
 
 export async function prepareDistributionTypes(compiledWorkspaces = [], compile = compileDeclarations) {
