@@ -1206,8 +1206,10 @@ same catalog as a `RecipeSource` (see [recipe sources](RECIPES.md#recipe-sources
 The generic parser, package root, and `initBundle` do not import the catalog or install recipes.
 
 `@superbee/core/kind-authoring` provides inference, forecasts, dismissal classification, templates,
-and guarded draft/apply/dismiss operations on a caller-selected `Bundle` backend. An outside app
-can use the existing backend and mutation seams without a CLI subprocess:
+and the guarded mutation specifications for applying a draft and recording a decline, on a
+caller-selected `Bundle` backend. Doors apply a draft through the `kinds.apply-draft.v1` operation
+(`@superbee/operations`), which composes these. An outside app can use them directly with the
+existing backend and mutation seams:
 
 ```ts
 import { MemoryBackend } from "@superbee/core/memory-backend";
@@ -1216,7 +1218,7 @@ import { mutateDocument } from "@superbee/core/document-mutation";
 import { buildKindRegistry } from "@superbee/core/kinds";
 import { loadBuiltinRecipe } from "@superbee/core/builtin-recipes";
 import { installRecipe } from "@superbee/core/recipe-lifecycle";
-import { kindInstanceCandidate, prepareKindDraft, applyKindDraft } from "@superbee/core/kind-authoring";
+import { kindInstanceCandidate, prepareKindDraft, prepareKindDraftMutation } from "@superbee/core/kind-authoring";
 
 const backend = new MemoryBackend(), bundle = { root: "memory://project", backend };
 await backend.writeReserved("", "index.md", "---\nokf_version: '0.2'\n---\n# Project\n");
@@ -1232,8 +1234,9 @@ await mutateDocument({ bundle, id: "tasks/first", mode: "create-only", registry,
 // Once an ungoverned type has existing instances, inspect its draft before applying.
 const text = { inferredBody: () => "The accepted shape of existing research records.\n" };
 const plan = await prepareKindDraft(bundle, "Research", text); // requires existing Research docs
-// Present candidateDoc, warnings and promotions; after acceptance:
-await applyKindDraft(bundle, "Research", plan.token, text);
+// Present candidateDoc, warnings and promotions; after acceptance, plan again and apply against the token:
+const accepted = await prepareKindDraft(bundle, "Research", text);
+await mutateDocument(prepareKindDraftMutation(bundle, accepted, plan.token).options);
 ```
 
 `kindInstanceCandidate` accepts already-typed field values. Existing validators own their meaning;
@@ -1242,32 +1245,30 @@ create-only mutation. The template keeps `type` equal to `governs`, preserves ow
 fields, scaffolds sections only when body is omitted, and retains an explicit empty body.
 
 Without supplied prose, Core writes its own default description and body for a drafted Kind and
-for a declined one (`dismissKind`'s optional `reason` goes into the decline's body). The defaults
+for a declined one (`prepareKindDismissal`'s optional `reason` goes into the decline's body). The defaults
 describe the action and name no command, so callers that leave the text to Core store the same
 bytes and get the same plan token. Supplied `inferredBody`/`inferredDescription` and dismissal
 `description`/`body` still replace them.
 
-Public draft/apply/dismiss operations trim type names and refuse blank or non-string names before
+Draft and dismissal preparation trim type names and refuse blank or non-string names before
 any backend access, matching convention parsing. `prepareKindDraft` selects a catalog definition
 or infers from instances. Its token binds candidate
 bytes (including supplied `inferredBody`/`inferredDescription`), edition, presence statistics and
-warning forecast. Pass the same prose options to `applyKindDraft`, which recomputes the plan,
-checks the bundle edition, and applies the replacement against the exact declaration-free source
+warning forecast. To apply, prepare the plan again with the same prose options and pass it with the
+accepted token to `prepareKindDraftMutation`, whose mutation checks the bundle edition and applies the replacement against the exact declaration-free source
 version checked during preparation. A competing edit requires a fresh plan. New conventions are
 expect-absent creates. A redraft keeps the existing record's id, authored title, and metadata outside
 the draft's declarations, including unrecognized keys inside `fields`. `plan.replacesProse` names each existing
 description or body it overwrites and `plan.replacesFields` each other existing value it changes
 (current and proposed). The token binds the merged candidate and those current values, and apply
-reports dropped links. `dismissKind` records no schema
-obligations, refuses a real schema, and is idempotent. A drafted definition records
-`generated.by` (OKF v0.2+) as every other write does: the `producer` passed to `applyKindDraft`, or
+reports dropped links. `prepareKindDismissal` prepares a record with no schema
+obligations, refuses a real schema, and prepares nothing for an existing decline. A drafted definition records
+`generated.by` (OKF v0.2+) as every other write does: the `producer` passed to `prepareKindDraftMutation`, or
 the actor without one. An adopted catalog definition is written as recipe installation writes it. `KindAuthoringError.reason` identifies domain refusals;
 normal mutation/storage errors retain their types.
 
-Presentations with an established mutation adapter may pass the options from
-`prepareKindDraftMutation` or `prepareKindDismissal` through that adapter. These are the same
-specifications used by public apply/dismiss; keep preparation adjacent to mutation. Outside apps
-normally use `applyKindDraft`/`dismissKind`, which own the read-and-apply sequence. No cross-document
+Pass the options from `prepareKindDraftMutation` or `prepareKindDismissal` to `mutateDocument` or an
+established mutation adapter, and keep preparation adjacent to mutation. No cross-document
 transaction or authorization boundary is added.
 
 The packed proof runs the public workflow over `MemoryBackend` in Node and a browser bundle without

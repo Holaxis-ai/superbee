@@ -80,7 +80,7 @@ const BROWSER_SUBPATHS: Array<{ module: string; symbol: string }> = [
   { module: "hosted-client/index.js", symbol: "createHostedClient" },
   { module: "builtin-recipes.js", symbol: "loadBuiltinRecipe" },
   { module: "recipe-sources.js", symbol: "resolveCookbook" },
-  { module: "kind-authoring.js", symbol: "applyKindDraft" },
+  { module: "kind-authoring.js", symbol: "prepareKindDraftMutation" },
   { module: "recipe-lifecycle/index.js", symbol: "planRecipeEvolution" },
   { module: "record-overlay/index.js", symbol: "planRecordOverlay" },
   { module: "connectors.js", symbol: "parseConnectorDoc" },

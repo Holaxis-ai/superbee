@@ -615,7 +615,7 @@ import { installRecipe, prepareRecipeInstall, inspectRecipeInstallTarget } from 
 import { classifyKindChanges } from "@superbee/core/kind-changes";
 const unchangedKind = { id: "conventions/note", title: "Note", governs: "Note", fields: { required: [], optional: [], values: {}, terminal: {}, descriptions: {} } };
 if (JSON.stringify(classifyKindChanges(unchangedKind, { ...unchangedKind, fields: { ...unchangedKind.fields, required: ["title"] } }).requiredAdded) !== '["title"]') throw new Error("Kind change classification lost required field");
-import { prepareKindDraft, applyKindDraft, dismissKind, kindInstanceCandidate, KindAuthoringError } from "@superbee/core/kind-authoring";
+import { prepareKindDraft, prepareKindDraftMutation, prepareKindDismissal, kindInstanceCandidate, KindAuthoringError } from "@superbee/core/kind-authoring";
 export async function exerciseKindAuthoring() {
   const backend = new MemoryBackend(), bundle = { root: "memory://consumer", backend };
   await backend.writeReserved("", "index.md", "---\nokf_version: '0.2'\n---\n# Consumer\n");
@@ -633,18 +633,22 @@ export async function exerciseKindAuthoring() {
     buildCandidate: () => ({ frontmatter: { type: "Research", title: "First" }, body: "# Summary\nObserved" }) });
   const text = { inferredBody: () => "Accepted local shape.\n" };
   const plan = await prepareKindDraft(bundle, "Research", text);
-  await applyKindDraft(bundle, "Research", plan.token, text);
+  // After acceptance, plan again and apply against the reviewed token.
+  const accepted = await prepareKindDraft(bundle, "Research", text);
+  await mutateDocument(prepareKindDraftMutation(bundle, accepted, plan.token).options);
   const registry = buildKindRegistry(await query(backend, { prefix: "conventions/" }));
   const kind = registry.kinds.get("Research");
   if (!kind || !registry.kinds.has("Task")) throw new Error("structured bundle missing Kinds");
   const candidate = kindInstanceCandidate(kind, { title: "Second" });
   const created = await mutateDocument({ bundle, id: "research/second", mode: "create-only", registry, strict: true, buildCandidate: () => candidate });
-  const declined = await dismissKind(bundle, "Freeform", { body: () => "Deliberately freeform.\n" });
+  const dismissal = await prepareKindDismissal(bundle, "Freeform", { body: () => "Deliberately freeform.\n" });
+  if (!dismissal.options) throw new Error("decline prepared nothing");
+  const declined = await mutateDocument(dismissal.options);
   let refused = false;
-  try { await applyKindDraft(bundle, "Research", plan.token, text); }
+  try { await prepareKindDraft(bundle, "Research", text); }
   catch (error) { refused = error instanceof KindAuthoringError && error.reason === "already-governed"; }
   if (!refused || !declined.changed || created.warnings.length) throw new Error("authoring contract failed");
-  return { builtin: loaded.recipe.id, kind: created.doc.frontmatter.type, body: created.doc.body, declined: declined.id };
+  return { builtin: loaded.recipe.id, kind: created.doc.frontmatter.type, body: created.doc.body, declined: dismissal.id };
 }
 `);
     await run(process.execPath, ["--input-type=module", "-e", 'import { exerciseKindAuthoring } from "./kind-authoring-consumer.mjs"; await exerciseKindAuthoring();'], scratch);
@@ -693,7 +697,8 @@ import { parseHeadsAnswer, RemoteError } from "@superbee/core/remote";
 import { memorySearchSource, searchDocuments, searchRowText, SearchInputError, textVersion, type SearchDocumentV1, type SearchResultV1, type SearchRowTextV1, type SearchSource } from "@superbee/core/search";
 import { parseRecipeFiles, recipeConnectors, type RecipeConnector, type RecipeFile, type LoadResult } from "@superbee/core/recipes";
 import { builtinNames, loadBuiltinRecipe } from "@superbee/core/builtin-recipes";
-import { prepareKindDraft, applyKindDraft, dismissKind, kindInstanceCandidate, type KindDraftPlan } from "@superbee/core/kind-authoring";
+import { prepareKindDraft, prepareKindDraftMutation, prepareKindDismissal, kindInstanceCandidate, type KindDraftPlan } from "@superbee/core/kind-authoring";
+import { mutateDocument } from "@superbee/core/document-mutation";
 import { buildKindRegistry, validateAgainstKind, type ValidationWarning } from "@superbee/core/kinds";
 import { loadKinds } from "@superbee/core/kinds-load";
 import { prepareDocumentFieldAction, FieldActionError, type FieldAction, type FieldActionScope } from "@superbee/core/document-field-actions";
@@ -739,8 +744,9 @@ export async function exerciseKindAuthoringTypes(bundle: Parameters<typeof prepa
   const loaded = loadBuiltinRecipe(builtinNames()[0]!);
   if (loaded?.ok) await installRecipe(bundle, loaded.recipe);
   const plan = await prepareKindDraft(bundle, "Research");
-  await applyKindDraft(bundle, "Research", plan.token);
-  await dismissKind(bundle, "Freeform");
+  await mutateDocument(prepareKindDraftMutation(bundle, plan, plan.token).options);
+  const dismissal = await prepareKindDismissal(bundle, "Freeform");
+  if (dismissal.options) await mutateDocument(dismissal.options);
   kindInstanceCandidate(plan.candidateKind, { title: "typed" }, "");
   return plan;
 }
