@@ -77,7 +77,7 @@ export const STAGED_PUBLISH_BOUNDS = Object.freeze({
   blobs: 1_000,
   history: 5_000,
   blobBytes: 16 * MiB,
-  currentBytes: 64 * MiB,
+  currentBytes: 256 * MiB,
   historyBytes: 64 * MiB,
   manifestBytes: 3 * MiB,
   /** The host's cap on one part's body; parts are packed to {@link partTargetBytes}. */
@@ -517,8 +517,9 @@ export function stagedBlockers(plan: PlanContent): PublishBlocker[] {
   if (current > bounds.currentBytes) blockers.push({ path: ".", reason: "too_large", message: `the bundle's current files are ${Math.ceil(current / MiB)} MiB; a creation carries at most ${bounds.currentBytes / MiB} MiB` });
   const history = distinctBytes(content.history);
   if (history > bounds.historyBytes) blockers.push({ path: ".", reason: "too_much_history", message: `the earlier versions are ${Math.ceil(history / MiB)} MiB; a creation carries at most ${bounds.historyBytes / MiB} MiB: ${noHistory}` });
-  // Within the other bounds the packing needs about 140 parts at most (128 MiB in parts of about
-  // 1 MiB); checked anyway, since the host refuses a creation's 401st part.
+  // Within the other bounds the packing needs about 340 parts at most (256 MiB of documents and
+  // 64 MiB of history in parts of about 1 MiB); checked anyway, since the host refuses a
+  // creation's 401st part.
   const parts = packParts(content, content.objects.keys()).length;
   if (parts > bounds.parts) blockers.push({ path: ".", reason: "too_many_parts", message: `the bundle needs ${parts} parts; a creation holds at most ${bounds.parts}: ${plan.history.length > 0 ? noHistory : "publish fewer files"}` });
   const manifest = Buffer.byteLength(JSON.stringify(manifestBody(content, WIDEST_TARGET)));

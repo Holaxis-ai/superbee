@@ -425,6 +425,16 @@ test("the staged preview blocks past 5,000 earlier versions and past a 3 MiB man
   assert.match(withHistory.at(-1)!.message, /publish without --with-history/);
 });
 
+test("the staged byte bounds are the host's: 256 MiB of current files, 64 MiB of earlier versions, within the part count", () => {
+  const MiB = 1024 * 1024;
+  assert.equal(STAGED_PUBLISH_BOUNDS.currentBytes, 256 * MiB);
+  assert.equal(STAGED_PUBLISH_BOUNDS.historyBytes, 64 * MiB);
+  assert.equal(FAKE_STAGE_BOUNDS.currentBytes, STAGED_PUBLISH_BOUNDS.currentBytes);
+  // Both at their bounds, with 5% of JSON escaping, packs into fewer parts than the host holds.
+  const sent = (STAGED_PUBLISH_BOUNDS.currentBytes + STAGED_PUBLISH_BOUNDS.historyBytes) * 1.05;
+  assert.ok(Math.ceil(sent / STAGED_PUBLISH_BOUNDS.partTargetBytes) < STAGED_PUBLISH_BOUNDS.parts);
+});
+
 test("a qualifying client sends the staged routes unqualified, and raw bytes only to them", async () => {
   const sent: { route: string; input: unknown }[] = [];
   const inner = {
