@@ -1,6 +1,6 @@
 {
   "name": "@superbee/cli",
-  "version": "0.4.10-pre.11",
+  "version": "0.4.10-pre.12",
   "type": "module",
   "description": "Superbee's command runtime as a library, for tools that embed Superbee commands. To use Superbee, install the `superbee` package.",
   "license": "Apache-2.0",
