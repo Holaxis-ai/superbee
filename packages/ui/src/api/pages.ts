@@ -1,7 +1,7 @@
 import { withReadDeadline } from "./read.js";
 /**
- * Pages-spike API surface (tasks/ui-pages-spike), layered on the same-origin `/v0/*` client
- * (`client.ts`) plus two shell-only local endpoints the pages server adds:
+ * Pages-spike API surface (tasks/ui-pages-spike), layered on the operations client (`client.ts`)
+ * plus the shell-only local endpoints the pages server adds:
  *   - `GET /__ui/config` — bundle summary for the launcher + the bridge `hello` reply.
  *   - `POST /__page/mint` — resolve a View to one immutable launch with a single-use nonce URL.
  *   - `GET /__page/<nonce>` — the shell's one fetch of that launch's exact HTML bytes, verified
@@ -12,9 +12,8 @@ import { withReadDeadline } from "./read.js";
  * A page's HTML never rides the model/query path: only its registry doc (frontmatter) is read
  * here; the bytes travel opaquely from the nonce route to the View host.
  */
-import { getDoc, parseErrorEnvelope } from "./client.js";
-import type { Edge, EdgesResponse, Frontmatter } from "./types.js";
-import type { KindConvention } from "@superbee/core/kinds";
+import { getDoc, parseErrorEnvelope, runOperation } from "./client.js";
+import type { Edge, Frontmatter } from "./types.js";
 import type { ActionConfirmation, ActionPrepareResult, ActionTerminalResult, DocumentAction, SharingSummary, WorkspaceSummaryEntry } from "@superbee/ui-server";
 import { parseRegisteredPage, type BridgeCapability } from "../pages/registry.js";
 
@@ -60,24 +59,31 @@ export async function fetchDocumentOpenCommand(documentId: string): Promise<stri
   return payload.command;
 }
 
+/** One row `views.list.v1` answers. */
+interface ViewRow {
+  registryId: string;
+  version: string;
+  title?: string;
+  access: BridgeCapability;
+  description?: string;
+  actor?: string;
+  timestamp?: string;
+  presentation?: "workspace" | "inline" | "adaptive";
+}
+
 /**
- * The bundle's registered Views, as `views.list.v1` lists them (the CLI's `view list` and the MCP
+ * The bundle's registered Views, every page of `views.list.v1` (the CLI's `view list` and the MCP
  * `list_views` tool list the same). A View without a title is shown by its id.
  */
 export async function listPages(): Promise<PageEntry[]> {
-  const payload = await readShellJson<{
-    views?: Array<{
-      registryId: string;
-      version: string;
-      title?: string;
-      access: BridgeCapability;
-      description?: string;
-      actor?: string;
-      timestamp?: string;
-      presentation?: "workspace" | "inline" | "adaptive";
-    }>;
-  }>("/__ui/views");
-  return (payload.views ?? []).map((entry) => ({
+  const views: ViewRow[] = [];
+  let after: string | undefined;
+  do {
+    const page = await runOperation<{ views: ViewRow[]; next?: string }>("views.list.v1", after === undefined ? {} : { after });
+    views.push(...page.views);
+    after = page.next;
+  } while (after !== undefined);
+  return views.map((entry) => ({
     id: entry.registryId,
     version: entry.version,
     title: entry.title ?? entry.registryId,
@@ -114,14 +120,21 @@ export async function resolvePageTarget(pageId: string): Promise<boolean> {
   }
 }
 
+/** One Kind as `bundles.model.v1` answers it: the parts the shell reads. */
+export interface ModelKind {
+  governs: string;
+  fields: { required: string[]; optional: string[] };
+  browseCollapsed?: boolean;
+}
+
 /**
- * `GET /__ui/kinds` — the bundle's kind registry, serialized by the server from core's
- * `loadKinds` (ONE registry; the browser consumes it, never re-implements discovery).
- * Feeds the bridge's `open` filter. Cached until {@link invalidateKinds}; errors yield an empty
- * registry (=> `open` filters nothing — `list --open`'s posture on a terminal-free bundle).
+ * The bundle's Kinds and edition, from `bundles.model.v1` (Core's ONE registry; the browser never
+ * re-implements discovery). Feeds the browse grouping, the reader's chips and the feed's status.
+ * Cached until {@link invalidateKinds}; errors yield an empty registry, the posture of a bundle
+ * with no Kinds (a display aid, not primary data).
  */
 export interface KindContext {
-  kinds: KindConvention[];
+  kinds: ModelKind[];
   /** Internal storage edition, when the bundle metadata could be read. */
   okfVersion?: string;
 }
@@ -131,11 +144,8 @@ let kindsCache: Promise<KindContext> | null = null;
 export function fetchKindContext(): Promise<KindContext> {
   kindsCache ??= (async () => {
     try {
-      const body = await readShellJson<{ kinds?: KindConvention[]; okfVersion?: string }>("/__ui/kinds");
-      return {
-        kinds: Array.isArray(body.kinds) ? body.kinds : [],
-        ...(typeof body.okfVersion === "string" ? { okfVersion: body.okfVersion } : {}),
-      };
+      const data = await runOperation<{ okfVersion: string; model: { kinds: ModelKind[] } }>("bundles.model.v1", {});
+      return { kinds: data.model.kinds, okfVersion: data.okfVersion };
     } catch {
       return { kinds: [] };
     }
@@ -149,26 +159,25 @@ export function invalidateKinds(ids?: string[]): void {
 }
 
 /**
- * `GET /__ui/edges?from=&to=&text=` — the bundle's derived edge list (core's `queryEdges`,
- * server-proxied), for the bridge's `edges` request. `from`/`to` each accept an id, a
- * trailing-slash prefix, or an array-union of either — sent as repeated query params (the
- * server's `EdgeFilter` union, mirroring `link list --from/--to`); `text` is exact-match. Unlike
- * `fetchKindContext` (an auxiliary display filter, best-effort), this is primary data like `query`/`read`
- * — a non-2xx throws the SAME typed {@link ApiError} they do, so a dead session (403) reaches the
- * bridge's error reply / the interceptor instead of masquerading as "zero edges".
+ * The links matching `from`/`to` (each an id, an `id/` prefix, or several) and exact `text`, every
+ * page of `documents.edges.v1`, for the reader's backlinks. Primary data like `read`: a refusal
+ * throws the SAME typed {@link ApiError}, so a dead session (403) reaches the interceptor instead
+ * of masquerading as "zero edges".
  */
 export async function fetchEdges(params: { from?: string | string[]; to?: string | string[]; text?: string }): Promise<Edge[]> {
-  const query = new URLSearchParams();
-  for (const from of toArray(params.from)) query.append("from", from);
-  for (const to of toArray(params.to)) query.append("to", to);
-  if (params.text) query.set("text", params.text);
-  const body = await readShellJson<EdgesResponse>(`/__ui/edges?${query.toString()}`);
-  return Array.isArray(body.edges) ? body.edges : [];
-}
-
-function toArray(v: string | string[] | undefined): string[] {
-  if (v === undefined) return [];
-  return Array.isArray(v) ? v : [v];
+  const edges: Edge[] = [];
+  let after: string | undefined;
+  do {
+    const page = await runOperation<{ edges: Edge[]; next?: string }>("documents.edges.v1", {
+      ...(params.from === undefined ? {} : { from: params.from }),
+      ...(params.to === undefined ? {} : { to: params.to }),
+      ...(params.text ? { text: params.text } : {}),
+      ...(after === undefined ? {} : { after }),
+    });
+    edges.push(...page.edges);
+    after = page.next;
+  } while (after !== undefined);
+  return edges;
 }
 
 export interface MintedView {

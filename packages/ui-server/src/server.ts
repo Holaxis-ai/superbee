@@ -1,11 +1,11 @@
 import { DocumentOffers } from "./document-offers.js";
 // The reusable loopback UI node:http listener: one server, same origin. Every request
 // passes the Host allowlist, then the token/cookie session check, then
-// (for a mutation) the `X-Requested-With` check, before it ever reaches the router /
+// (for a mutation) the `X-Requested-With` check, before it ever reaches a route or the
 // asset layer — see each helper module's own doc comment for why each gate exists.
 //
-// One node:http adapter (`node-http.ts`) marshals every Request/Response, and the SPA's `/v0/*`
-// data path is the one-bundle router (`bundle-router.ts`) over the mounted bundle.
+// One node:http adapter (`node-http.ts`) marshals every Request/Response, and the SPA's data path
+// is one route, `POST /__ui/operations`, that runs the consumer's read operations over the bundle.
 //
 // Bundle Views add a second privilege tier alongside the data API: the session-authed shell
 // mints one immutable launch (`POST /__page/mint`), fetches that launch's exact HTML once through
@@ -17,9 +17,8 @@ import { DocumentOffers } from "./document-offers.js";
 // version-token watcher. See `pages.ts`, `events.ts`, `watch.ts`.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
-import { createBundleRouter } from "./bundle-router.js";
 import { RequestBodyTooLargeError, requestFromIncomingMessage, writeResponseToServerResponse } from "./node-http.js";
-import { assertSafeBlobKey, loadKinds, queryEdges, queryHeads, readBundleOkfVersion, type Bundle, type EdgeFilter } from "@superbee/core";
+import { assertSafeBlobKey, queryHeads, type Bundle } from "@superbee/core";
 import { LEGACY_PAGE_MIGRATION_HELP } from "@superbee/core/bundle-health";
 import { parseRegistration } from "@superbee/core/page";
 import { isAllowedHost } from "./host.js";
@@ -152,17 +151,19 @@ export interface UiManagementHandle {
 
 export interface UiServerOptions extends CommonUiServerOptions {
   mode: "dir";
-  /** The `/v0/*` router; omitted, the one-bundle router over `bundle`. A test seam. */
-  router?: (req: Request) => Promise<Response>;
   /** Consumer-owned display-name policy; the runtime never imports CLI naming rules. */
   resolveBundleDisplayName?: (bundle: Bundle) => Promise<string>;
   /** Consumer-owned sharing classifier; absent means the shell makes no sharing claim. */
   loadSharingSummary?: () => Promise<SharingSummary>;
   /** Consumer-owned registered-workspace rows for the home surface. */
   loadWorkspaces?: () => Promise<WorkspaceSummaryEntry[]>;
-  /** Consumer-owned: the bundle's registered Views for the launcher, the rows `views.list.v1`
-   * answers. Every consumer supplies it; the runtime never lists Views itself. */
-  listViews: () => Promise<readonly unknown[]>;
+  /**
+   * Consumer-owned: runs one read operation of `@superbee/operations` over `bundle` and answers its
+   * envelope (`{ ok: true, operationId, data }` or the refusal), as the CLI's other doors run it.
+   * The shell reads bundle content only through this; the runtime never reads documents itself.
+   * It offers reads only: a write operation's id answers `unknown_operation`.
+   */
+  runOperation: (operationId: string, input: unknown, signal: AbortSignal) => Promise<unknown>;
   /** Process management exists only for CLI-owned local instances. */
   management?: UiManagementOptions;
 }
@@ -187,8 +188,6 @@ interface UiRuntime {
   bridge?: BridgeService;
   actions?: TrustedActionService;
   sse: SseHub;
-  /** The SPA's `/v0/*` data path. */
-  router: (req: Request) => Promise<Response>;
   watcher?: WatcherHandle;
   shutdown: AbortController;
   management?: {
@@ -615,87 +614,6 @@ async function workspacesSummary(options: UiServerOptions): Promise<WorkspaceSum
   }
 }
 
-/**
- * The bundle's kind conventions for the shell's bridge `open` filter, derived by core's
- * `loadKinds` — the ONE registry — over the mode-appropriate bundle. The browser never
- * re-implements discovery/dedupe; it consumes this serialized registry plus core's pure
- * `isTerminal`. Best-effort: a bundle that cannot be read (e.g. a remote hiccup) yields an empty
- * registry, which makes `open` filter nothing — the same posture as `list --open` on a bundle
- * with no terminal declarations (this endpoint feeds a display filter, not a security boundary).
- */
-async function kindsResponse(options: UiServerOptions): Promise<Response> {
-  let kinds: unknown[] = [];
-  let okfVersion: string | undefined;
-  try {
-    const [registry, version] = await Promise.all([
-      loadKinds(options.bundle),
-      readBundleOkfVersion(options.bundle),
-    ]);
-    kinds = Array.from(registry.kinds.values());
-    okfVersion = version ?? "0.1";
-  } catch {
-    kinds = [];
-  }
-  return new Response(JSON.stringify({ kinds, okfVersion }), {
-    status: 200,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
-}
-
-/** The launcher's Views: the consumer's `views.list.v1` rows, as the CLI and MCP list them. */
-async function viewsResponse(options: UiServerOptions): Promise<Response> {
-  try {
-    const views = await options.listViews();
-    return new Response(JSON.stringify({ views }), {
-      status: 200,
-      headers: { "content-type": "application/json; charset=utf-8" },
-    });
-  } catch {
-    return jsonError(
-      502,
-      "RUNTIME",
-      "could not read the bundle's Views",
-    );
-  }
-}
-
-/**
- * The bundle's derived edge list (graph-query-v0's `queryEdges`: proxied, never
- * reimplemented) for the bridge's `edges` request, over the mounted `Bundle`.
- * `from`/`to` are repeatable query params (array-union, mirroring `link list --from/--to`); `text`
- * is exact-match. Row schema is AXI-minimal (`{from, to, text}`), the SAME projection `link list`
- * applies — core's `Link` also carries `href` (the raw pre-resolution markdown target), an
- * internal detail no page needs.
- *
- * UNLIKE `kindsResponse` (an auxiliary display filter, correctly best-effort), edges is PRIMARY
- * data — a page's backlinks panel, say — so a `queryEdges` failure is mapped to a 502 rather than
- * swallowed into a 200 `{edges:[],count:0}`: a real outage must read as an error, not
- * as "this bundle simply has no edges" (the branch's own silent-staleness standard, and the reason
- * `fetchEdges` throws on any non-2xx rather than best-effort-emptying like `fetchKindContext`).
- */
-async function edgesResponse(options: UiServerOptions, url: URL): Promise<Response> {
-  const filter: EdgeFilter = {};
-  const from = url.searchParams.getAll("from").map((v) => v.trim()).filter(Boolean);
-  if (from.length > 0) filter.from = from;
-  const to = url.searchParams.getAll("to").map((v) => v.trim()).filter(Boolean);
-  if (to.length > 0) filter.to = to;
-  const text = url.searchParams.get("text")?.trim();
-  if (text) filter.text = text;
-
-  let links: Awaited<ReturnType<typeof queryEdges>>;
-  const skipped: Array<{ id: string; reason: string }> = [];
-  try {
-    links = await queryEdges(options.bundle, filter, { onSkip: ({ id, reason }) => skipped.push({ id, reason }) });
-  } catch {
-    return jsonError(502, "RUNTIME", "could not read the bundle's edges");
-  }
-  const edges = links.map((l) => ({ from: l.from, to: l.to, text: l.text }));
-  return new Response(JSON.stringify({ edges, count: edges.length, ...(skipped.length > 0 ? { skipped } : {}) }), {
-    status: 200,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
-}
-
 function actionJson(body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status: 200,
@@ -830,6 +748,16 @@ async function verifyViewDelivery(req: Request, options: UiServerOptions, runtim
   return actionJson({ delivered: runtime.deliveredLaunches.has(launch) });
 }
 
+/** The shell's one data path: a read operation, answered as its envelope. */
+async function runOperation(req: Request, options: UiServerOptions, runtime: UiRuntime): Promise<Response> {
+  const payload = await trustedPayload(req, ["operationId", "input"], "operation");
+  if (payload instanceof Response) return payload;
+  if (typeof payload.operationId !== "string" || payload.operationId.length === 0 || payload.operationId.length > 128) {
+    return jsonError(400, "USAGE", "operationId must be a non-empty string of at most 128 characters");
+  }
+  return actionJson(await options.runOperation(payload.operationId, payload.input, runtime.shutdown.signal));
+}
+
 async function handleViewBridge(req: Request, runtime: UiRuntime): Promise<Response> {
   const payload = await trustedPayload(req, ["launchId", "request"], "View bridge");
   if (payload instanceof Response) return payload;
@@ -947,20 +875,19 @@ async function handleRequest(
     return;
   }
 
-  const boundedTrustedBody =
-    url.pathname === "/__page/mint" || url.pathname.startsWith("/__ui/");
+  // No route here takes a larger body: every one is a small JSON request.
   let request: Request;
   try {
-    request = await requestFromIncomingMessage(req, origin, {
-      ...(boundedTrustedBody ? { maxBodyBytes: MAX_TRUSTED_ACTION_BODY_BYTES } : {}),
-    });
+    request = await requestFromIncomingMessage(req, origin, { maxBodyBytes: MAX_TRUSTED_ACTION_BODY_BYTES });
   } catch (error) {
     if (error instanceof RequestBodyTooLargeError) {
       const label = url.pathname.startsWith("/__ui/actions/")
         ? "trusted action"
         : url.pathname.startsWith("/__ui/views/")
           ? "View"
-          : "View launch";
+          : url.pathname === "/__page/mint"
+            ? "View launch"
+            : "operation";
       await writeResponseToServerResponse(
         res,
         jsonError(413, "USAGE", `${label} request body must be at most 512 KiB`),
@@ -1007,18 +934,12 @@ async function handleRequest(
     response = await configResponse(options);
   } else if (url.pathname === "/__ui/document-open-command" && request.method === "GET") {
     response = documentOpenCommandResponse(options, url);
-  } else if (url.pathname === "/__ui/kinds") {
-    response = await kindsResponse(options);
-  } else if (url.pathname === "/__ui/views" && request.method === "GET") {
-    response = await viewsResponse(options);
-  } else if (url.pathname === "/__ui/edges") {
-    response = await edgesResponse(options, url);
+  } else if (url.pathname === "/__ui/operations" && request.method === "POST") {
+    response = await runOperation(request, options, runtime);
   } else if (request.method !== "GET" && request.method !== "HEAD") {
     // Every change this host accepts is a named route above, under its own rules. Nothing else
     // writes: a write here would skip the operations' write rules.
     response = jsonError(405, "METHOD_NOT_ALLOWED", "this host changes nothing through this route");
-  } else if (url.pathname.startsWith("/v0/")) {
-    response = await runtime.router(request);
   } else {
     const asset = options.serveAsset(url.pathname, request.headers.get("accept-encoding"));
     response = new Response(asset.body, { status: asset.status, headers: asset.headers });
@@ -1060,7 +981,6 @@ export async function bootUiServer(options: UiServerOptions): Promise<UiServerHa
   const authorizations = options.viewAuthorization ?? new SessionViewAuthorizationStore();
   const bridgeAuthority = new PageBridgeLaunchAuthority(options.bundle, launches, authorizations);
   const runtime: UiRuntime = {
-    router: options.router ?? createBundleRouter(options.bundle),
     browserLaunches: new BrowserLaunchTickets(),
     documentOffers: new DocumentOffers(),
     launches,
@@ -1160,7 +1080,7 @@ export async function bootUiServer(options: UiServerOptions): Promise<UiServerHa
           // below).
           runtime.shutdown.abort();
           // Drain accepted server-side work BEFORE resolving: severing sockets stops CLIENTS,
-          // but a handler already executing (e.g. a mutation inside the router) is our work —
+          // but a handler already executing (e.g. a confirmed View action mid-write) is our work —
           // resolving under it would let a write commit AFTER close(). Dir-mode semantics:
           // finish-what-you-accepted (aborting a local fs write mid-flight risks partial
           // state). Bounded by a watchdog for a pathological handler that outlives its

@@ -18,7 +18,7 @@ test("a request with no token and no session cookie is rejected (403)", async ()
       const shellRes = await ctx.get(bareOrigin + "/");
       expect(shellRes.status()).toBe(403);
 
-      const apiRes = await ctx.get(bareOrigin + "/v0/bundles/default/docs?fields=frontmatter&type=Task");
+      const apiRes = await ctx.get(bareOrigin + "/__ui/config");
       expect(apiRes.status()).toBe(403);
     } finally {
       await ctx.dispose();
@@ -40,7 +40,7 @@ test("the tokenized URL exchanges for a session cookie that then authorizes plai
 
       const bareOrigin = new URL(instance.url).origin;
       // Playwright's request context persists cookies from prior responses automatically.
-      const withCookie = await ctx.get(bareOrigin + "/v0/bundles/default/docs?fields=frontmatter&type=Task");
+      const withCookie = await ctx.get(bareOrigin + "/__ui/config");
       expect(withCookie.status()).toBe(200);
     } finally {
       await ctx.dispose();
@@ -111,15 +111,15 @@ test("active View consent is trusted shell chrome, remembered for exact bytes, a
   }
 });
 
-test("a mutation without X-Requested-With is rejected even with a valid session cookie", async () => {
+test("a POST without X-Requested-With is rejected even with a valid session cookie", async () => {
   const instance = await bootUiOverDirBundle([{ id: "tasks/alpha", frontmatter: { type: "Task", title: "T", status: "todo" }, body: "" }]);
   try {
     const ctx = await playwrightRequest.newContext();
     try {
       await ctx.get(instance.url); // establish the session cookie
       const bareOrigin = new URL(instance.url).origin;
-      const res = await ctx.put(bareOrigin + "/v0/bundles/default/docs/tasks/alpha", {
-        data: { frontmatter: { type: "Task", title: "T", status: "done" }, body: "" },
+      const res = await ctx.post(bareOrigin + "/__ui/operations", {
+        data: { operationId: "documents.read.v1", input: { documentId: "tasks/alpha" } },
         // deliberately no X-Requested-With header
       });
       expect(res.status()).toBe(403);

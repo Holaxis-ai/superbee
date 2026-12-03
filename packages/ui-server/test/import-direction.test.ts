@@ -16,8 +16,6 @@ function allowedPackage(specifier: string): boolean {
   return (
     specifier === "@superbee/core" ||
     specifier.startsWith("@superbee/core/") ||
-    specifier === "@superbee/server" ||
-    specifier.startsWith("@superbee/server/") ||
     specifier === "@superbee/view-runtime" ||
     specifier.startsWith("@superbee/view-runtime/")
   );
@@ -34,7 +32,9 @@ function specifierViolation(file: string, specifier: string): string | null {
 }
 
 function testSpecifierViolation(file: string, specifier: string): string | null {
+  // Tests run the real read operations behind the injected `runOperation`, as the CLI does.
   if (isBuiltin(specifier) || allowedPackage(specifier) || specifier === "typescript") return null;
+  if (specifier === "@superbee/operations" || specifier.startsWith("@superbee/operations/")) return null;
   if (specifier.startsWith("./") || specifier.startsWith("../")) {
     const resolved = path.resolve(path.dirname(file), specifier);
     if (resolved === PKG_ROOT || resolved.startsWith(`${PKG_ROOT}${path.sep}`)) return null;
@@ -88,7 +88,7 @@ async function walk(dir: string): Promise<string[]> {
   return files;
 }
 
-test("import direction: ui-server reaches only node, core, server, view-runtime, and its own source", async () => {
+test("import direction: ui-server reaches only node, core, view-runtime, and its own source", async () => {
   const files = await walk(SRC_DIR);
   assert.ok(files.length >= 9, `expected the extracted runtime modules, found ${files.length}`);
   const violations: string[] = [];
@@ -105,7 +105,7 @@ test("import direction: ui-server tests cannot reach CLI sources", async () => {
   assert.deepEqual(violations, [], `test import-direction violations:\n${violations.join("\n")}`);
 });
 
-test("import direction: manifest dependencies are exactly core, server, and view-runtime", async () => {
+test("import direction: manifest dependencies are exactly core and view-runtime", async () => {
   const manifest = JSON.parse(await readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as {
     dependencies?: Record<string, string>;
     peerDependencies?: Record<string, string>;
@@ -113,7 +113,6 @@ test("import direction: manifest dependencies are exactly core, server, and view
   };
   assert.deepEqual(Object.keys(manifest.dependencies ?? {}), [
     "@superbee/core",
-    "@superbee/server",
     "@superbee/view-runtime",
   ]);
   assert.equal(manifest.peerDependencies, undefined);

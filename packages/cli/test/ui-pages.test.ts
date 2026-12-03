@@ -13,7 +13,7 @@ import { createServer as createHttpServer, type Server, type ServerResponse } fr
 import { connect } from "node:net";
 
 import { deleteDoc, initBundle, readDoc, writeBlob, writeDoc, type Bundle } from "@superbee/core";
-import { createBundleRouter } from "../../ui-server/dist/bundle-router.js";
+import { bootUiServer as bootUiRuntime } from "@superbee/ui-server";
 import { bootUiServer, type UiServerHandle } from "../src/ui/server.js";
 import {
   PageLaunchRegistry,
@@ -198,7 +198,7 @@ async function bootPagesServer(): Promise<{ handle: UiServerHandle; origin: stri
   await writeBlob(bundle, "pages/has space.html", Buffer.from("<!doctype html><title>spacey</title>"), "text/html; charset=utf-8");
   await writeDoc(bundle, { id: "pages-registry/spacey", frontmatter: { type: "View", title: "Spacey", entry: "pages/has space.html" }, body: "" });
   await writeDoc(bundle, { id: "views-registry/offprefix", frontmatter: { type: "View", title: "Off prefix", entry: "secrets/creds.bin" }, body: "" });
-  // A kind convention with a terminal declaration — the /__ui/kinds endpoint's fixture.
+  // A kind convention with a terminal declaration — the shell's Kinds fixture.
   await writeDoc(bundle, {
     id: "conventions/task",
     frontmatter: {
@@ -238,11 +238,11 @@ async function bootPagesServer(): Promise<{ handle: UiServerHandle; origin: stri
     },
     body: "# Claim",
   });
-  // Two linked docs — the /__ui/edges endpoint's fixture (mirrors core's own query-edges.test.ts fixture style).
+  // Two linked docs — the shell's edges fixture (mirrors core's own query-edges.test.ts fixture style).
   await writeDoc(bundle, { id: "tasks/a", frontmatter: { type: "Task", title: "A" }, body: "See [also b](b.md)." });
   await writeDoc(bundle, { id: "tasks/b", frontmatter: { type: "Task", title: "B" }, body: "" });
   await writeDoc(bundle, { id: "roadmap-items/x", frontmatter: { type: "Roadmap Item", title: "X" }, body: "[contains](../tasks/a.md)." });
-  const handle = await bootUiServer({ mode: "dir", port: 0, router: createBundleRouter(bundle), bundle, sessionSecret: SECRET });
+  const handle = await bootUiServer({ mode: "dir", port: 0, bundle, sessionSecret: SECRET });
   const origin = `http://${handle.host}:${handle.port}`;
   return {
     handle,
@@ -268,10 +268,10 @@ test("REQUIRED: a page nonce is rejected by every data route (it is not the sess
     const { nonce, url } = (await mint.json()) as { nonce: string; url: string };
 
     // The nonce as a data-route ?token= is NOT the session secret -> 403.
-    assert.equal((await fetch(`${origin}/v0/bundles/default/docs?token=${nonce}`)).status, 403);
+    assert.equal((await fetch(`${origin}/__ui/config?token=${nonce}`)).status, 403);
     // The nonce as a data-route cookie -> 403.
     assert.equal(
-      (await fetch(`${origin}/v0/bundles/default/docs`, { headers: { cookie: `aslite_ui_session=${nonce}` } })).status,
+      (await fetch(`${origin}/__ui/config`, { headers: { cookie: `aslite_ui_session=${nonce}` } })).status,
       403,
     );
 
@@ -505,15 +505,32 @@ test("LOCATION-SURVIVAL: the dir-mode watcher EMITS a hot-reload change for a re
   }
 });
 
-test("kinds endpoint: session-gated, serves core's loadKinds registry (ONE registry — the bridge's open filter consumes it)", async () => {
+/** One read through the shell's operations route, with the session; the answer's `data`. */
+async function readOperation<T>(origin: string, operationId: string, input: Record<string, unknown>, cookie = `aslite_ui_session=${SECRET}`): Promise<T> {
+  const res = await fetch(`${origin}/__ui/operations`, {
+    method: "POST",
+    headers: { cookie, "content-type": "application/json", "x-requested-with": "superbee-ui" },
+    body: JSON.stringify({ operationId, input }),
+  });
+  assert.equal(res.status, 200);
+  const answer = (await res.json()) as { ok: boolean; data: T };
+  assert.equal(answer.ok, true);
+  return answer.data;
+}
+
+test("the shell's Kinds: session-gated, bundles.model.v1 over core's loadKinds registry (ONE registry)", async () => {
   const { origin, cleanup } = await bootPagesServer();
   try {
-    // No session -> 403 (it is a data endpoint, not page bytes).
-    assert.equal((await fetch(`${origin}/__ui/kinds`)).status, 403);
+    // No session -> 403 (it is a data route, not page bytes).
+    const denied = await fetch(`${origin}/__ui/operations`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-requested-with": "superbee-ui" },
+      body: JSON.stringify({ operationId: "bundles.model.v1", input: {} }),
+    });
+    assert.equal(denied.status, 403);
 
-    const res = await fetch(`${origin}/__ui/kinds`, { headers: { cookie: `aslite_ui_session=${SECRET}` } });
-    assert.equal(res.status, 200);
-    const body = (await res.json()) as {
+    const data = await readOperation<{ okfVersion: string; model: { kinds: unknown[] } }>(origin, "bundles.model.v1", {});
+    const body = { okfVersion: data.okfVersion, kinds: data.model.kinds } as {
       kinds: {
         governs: string;
         description?: string;
@@ -549,17 +566,13 @@ test("kinds endpoint: session-gated, serves core's loadKinds registry (ONE regis
   }
 });
 
-test("edges endpoint: session-gated, serves core's queryEdges over the mounted bundle (dir mode)", async () => {
+test("the shell's edges: documents.edges.v1 over the mounted bundle (dir mode)", async () => {
   const { origin, cleanup } = await bootPagesServer();
   try {
-    // No session -> 403 (it is a data endpoint, not page bytes).
-    assert.equal((await fetch(`${origin}/__ui/edges`)).status, 403);
-
-    const cookie = { cookie: `aslite_ui_session=${SECRET}` };
-
+    type Edges = { edges: { from: string; to: string; text: string }[] };
     // No filter: every derived edge in the fixture bundle.
-    const all = await (await fetch(`${origin}/__ui/edges`, { headers: cookie })).json() as { edges: { from: string; to: string; text: string }[]; count: number };
-    assert.equal(all.count, 2);
+    const all = await readOperation<Edges>(origin, "documents.edges.v1", {});
+    assert.equal(all.edges.length, 2);
     assert.deepEqual(
       all.edges.map((e) => [e.from, e.to, e.text]).sort(),
       [
@@ -569,19 +582,16 @@ test("edges endpoint: session-gated, serves core's queryEdges over the mounted b
     );
 
     // `to` scopes to backlinks of one target.
-    const toA = await (await fetch(`${origin}/__ui/edges?to=tasks/a`, { headers: cookie })).json() as { edges: unknown[]; count: number };
-    assert.equal(toA.count, 1);
+    const toA = await readOperation<Edges>(origin, "documents.edges.v1", { to: "tasks/a" });
     assert.deepEqual(toA.edges, [{ from: "roadmap-items/x", to: "tasks/a", text: "contains" }]);
 
-    // `from` + `text` (repeatable `from`, exact-match `text`) ANDs both facets.
-    const contains = await (
-      await fetch(`${origin}/__ui/edges?from=roadmap-items/&text=contains`, { headers: cookie })
-    ).json() as { edges: unknown[]; count: number };
-    assert.equal(contains.count, 1);
+    // `from` + `text` (exact-match `text`) ANDs both facets.
+    const contains = await readOperation<Edges>(origin, "documents.edges.v1", { from: "roadmap-items/", text: "contains" });
+    assert.equal(contains.edges.length, 1);
 
     // A prefix `from` that matches nothing yields an empty (not error) result.
-    const none = await (await fetch(`${origin}/__ui/edges?from=nowhere/`, { headers: cookie })).json() as { edges: unknown[]; count: number };
-    assert.deepEqual(none, { edges: [], count: 0 });
+    const none = await readOperation<Edges>(origin, "documents.edges.v1", { from: "nowhere/" });
+    assert.deepEqual(none, { edges: [] });
   } finally {
     await cleanup();
   }
@@ -805,7 +815,7 @@ test("P1: close() resolves even when a request is held MID-MARSHALING at shutdow
   }
 });
 
-/** Boot `bootUiServer` in dir mode over a fresh bundle with a router seam whose handler parks, then writes locally, until the returned hook fires — the deterministic seam for the post-close write race. (The host refuses every write route, so the held work rides a read.) */
+/** Boot the UI runtime in dir mode over a fresh bundle with an operation runner that parks a local write until the returned hook fires — the deterministic seam for the post-close write race. */
 async function bootWithHeldPut(hold: (release: () => void) => Promise<void> | void): Promise<{
   handle: UiServerHandle;
   origin: string;
@@ -818,27 +828,35 @@ async function bootWithHeldPut(hold: (release: () => void) => Promise<void> | vo
   const bundle: Bundle = { root: dir };
   let signalEntered!: () => void;
   const putEntered = new Promise<void>((resolve) => (signalEntered = resolve));
-  const router = async (req: Request): Promise<Response> => {
-    const id = new URL(req.url).pathname.replace("/v0/bundles/default/docs/", "");
-    signalEntered();
-    await new Promise<void>((release) => void hold(release));
-    await writeDoc(bundle, { id, frontmatter: { type: "Task", title: "Raced write" }, body: "" });
-    return new Response("{}", { status: 200 });
-  };
-  const handle = await bootUiServer({ mode: "dir", port: 0, router, bundle, sessionSecret: SECRET });
+  const handle = await bootUiRuntime({
+    mode: "dir",
+    port: 0,
+    bundle,
+    sessionSecret: SECRET,
+    renderDocument: ({ body }) => ({ html: body, bounded: false }),
+    serveAsset: () => ({ status: 404, headers: {}, body: new Uint8Array() }),
+    runOperation: async (_operationId, input) => {
+      signalEntered();
+      await new Promise<void>((release) => void hold(release));
+      await writeDoc(bundle, { id: (input as { id: string }).id, frontmatter: { type: "Task", title: "Raced write" }, body: "" });
+      return { ok: true };
+    },
+  });
   return { handle, origin: `http://${handle.host}:${handle.port}`, dir, bundle, putEntered };
 }
 
 function sendPut(origin: string, id: string): Promise<unknown> {
-  return fetch(`${origin}/v0/bundles/default/docs/${id}`, {
-    headers: { cookie: `aslite_ui_session=${SECRET}` },
+  return fetch(`${origin}/__ui/operations`, {
+    method: "POST",
+    headers: { cookie: `aslite_ui_session=${SECRET}`, "content-type": "application/json", "x-requested-with": "superbee-ui" },
+    body: JSON.stringify({ operationId: "test.held-write", input: { id } }),
     // The socket is severed by the shutdown under test, so this fetch's rejection is expected.
   }).catch(() => undefined);
 }
 
 test("P1: an accepted local mutation COMMITS BEFORE close() resolves — never after it (post-close write race)", async () => {
   // The one-level-deeper form of the shutdown race: closeAllConnections severs the CLIENT, but a
-  // mutation already executing inside the router is server-side work — if close() resolves while
+  // mutation already executing inside its handler is server-side work — if close() resolves while
   // it runs, the write lands AFTER shutdown ostensibly finished (the destructive post-close
   // commit). Chosen semantics, pinned here: dir mode FINISHES what it accepted — the write
   // commits, and close() does not resolve until it has (aborting a local fs write mid-flight
@@ -847,7 +865,7 @@ test("P1: an accepted local mutation COMMITS BEFORE close() resolves — never a
   const { handle, origin, dir, bundle, putEntered } = await bootWithHeldPut((r) => (release = r));
   try {
     const put = sendPut(origin, "tasks/raced");
-    await putEntered; // the mutation is now accepted and parked INSIDE the router
+    await putEntered; // the mutation is now accepted and parked INSIDE its handler
 
     let closed = false;
     const closing = handle.close().then(() => {

@@ -6,7 +6,6 @@ import { connect } from "node:net";
 import { runInNewContext } from "node:vm";
 
 import { MemoryBackend, type Bundle } from "@superbee/core";
-import { createBundleRouter } from "../src/bundle-router.js";
 import { bootUiServer, type UiServerHandle } from "../src/server.js";
 import { BrowserLaunchTickets, parseBrowserLaunchTarget } from "../src/browser-launch.js";
 
@@ -25,9 +24,8 @@ async function boot(managed = true): Promise<UiServerHandle> {
   const value = bundle();
   return bootUiServer({
     mode: "dir",
-    listViews: async () => [],
+    runOperation: async () => null,
     bundle: value,
-    router: createBundleRouter(value),
     renderDocument,
     serveAsset: asset,
     sessionSecret: SESSION,
@@ -79,7 +77,7 @@ test("browser and management capabilities remain disjoint and the exact nonce is
       headers: { ...managementHeaders, "x-superbee-launch-nonce": "stale" },
     })).status, 403);
     assert.equal((await fetch(url(server, "/"), { headers: managementHeaders })).status, 403);
-    assert.equal((await fetch(url(server, "/v0/bundles/default/docs"), { headers: managementHeaders })).status, 403);
+    assert.equal((await fetch(url(server, "/__ui/config"), { headers: managementHeaders })).status, 403);
   } finally {
     await server.close();
   }
@@ -117,9 +115,8 @@ test("weak or malformed exported management authority is rejected at boot", asyn
   const value = bundle();
   const base = {
     mode: "dir" as const,
-    listViews: async () => [],
+    runOperation: async () => null,
     bundle: value,
-    router: createBundleRouter(value),
     renderDocument,
     serveAsset: asset,
     sessionSecret: SESSION,
@@ -148,9 +145,8 @@ test("authority-specific browser cookies do not collide across loopback ports", 
   const value = bundle();
   const second = await bootUiServer({
     mode: "dir",
-    listViews: async () => [],
+    runOperation: async () => null,
     bundle: value,
-    router: createBundleRouter(value),
     renderDocument,
     serveAsset: asset,
     sessionSecret: "second-browser-secret",

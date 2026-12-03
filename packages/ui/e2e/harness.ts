@@ -12,7 +12,7 @@ import type { Readable } from "node:stream";
 import { gzipSync } from "node:zlib";
 import type { Frontmatter } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
-import { VIEWS_PAGE_SIZE, runParsed, viewsList, type ViewRow } from "@superbee/operations";
+import { localOperations, localPorts } from "@superbee/operations/local";
 import type { Frame, FrameLocator, Page, Request } from "@playwright/test";
 import {
   bootUiServer,
@@ -512,18 +512,12 @@ export async function bootUiServerInProcess(opts: { dir: string; port?: number; 
     viewAuthorization,
     serveAsset: createEmbeddedAssetHandler(assets),
     resolveBundleDisplayName: async () => path.basename(opts.dir),
-    // The launcher's rows, as the CLI lists them: every page of views.list.v1.
-    listViews: async () => {
-      const store = backendFor(bundle);
-      const views: ViewRow[] = [];
-      let after: string | undefined;
-      do {
-        const context = { requestId: "e2e", now: new Date(), deadline: new Date(8.64e15), signal: new AbortController().signal };
-        const page = await runParsed(viewsList, { store }, { limit: VIEWS_PAGE_SIZE, ...(after === undefined ? {} : { after }) }, context);
-        views.push(...page.views);
-        after = page.next;
-      } while (after !== undefined);
-      return views;
+    // The shell's reads, as the CLI runs them: the local read operations over the bundle's store.
+    runOperation: async (operationId, input, signal) => {
+      const operation = localOperations.find(({ contract }) => contract.id === operationId && contract.writes !== true);
+      if (!operation) return { ok: false, operationId, error: { code: "unknown_operation", message: operationId, retryable: false } };
+      const context = { requestId: "e2e", now: new Date(), deadline: new Date(8.64e15), signal };
+      return operation.answer(input, localPorts(backendFor(bundle)), context);
     },
   });
 }

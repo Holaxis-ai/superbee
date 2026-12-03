@@ -1,5 +1,5 @@
 /**
- * The UI host is the repository's only listener for the wire routes, and it must bind loopback only.
+ * The UI host must bind loopback only.
  * The handle's `host` is a constant, so this reads the real socket: it records the `node:http` server
  * the host creates and checks the address that server actually bound, then tries the same port on a
  * non-loopback interface, which must refuse the connection.
@@ -43,7 +43,7 @@ test("the UI host's socket binds 127.0.0.1 and is unreachable on a non-loopback 
   try {
     handle = await bootUiServer({
       mode: "dir",
-      listViews: async () => [],
+      runOperation: async () => null,
       bundle: { root: "mem://loopback-binding", backend: new MemoryBackend() },
       sessionSecret: "loopback-binding-secret",
       renderDocument: ({ body }) => ({ html: body, bounded: false }),

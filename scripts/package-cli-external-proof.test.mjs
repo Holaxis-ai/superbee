@@ -113,7 +113,7 @@ test("embedded engine check rejects an incomplete record, non-source engine inpu
   const rerouted = target => ({ ...inventory, runtime: { inputs: Object.fromEntries(Object.entries(inventory.runtime.inputs).map(([input, value]) => [input === "../core/src/index.ts" ? target : input, value])) } });
   assert.ok("../core/src/index.ts" in inventory.runtime.inputs);
   for (const [label, candidate, inputs, expected] of [
-    ["missing contributor", { ...record, packages: record.packages.filter(row => row.name !== "@superbee/server") }, inventory, /^packages: bundle contributor @superbee\/server is missing from the record$/],
+    ["missing contributor", { ...record, packages: record.packages.filter(row => row.name !== "@superbee/operations") }, inventory, /^packages: bundle contributor @superbee\/operations is missing from the record$/],
     ["missing asset-only contributor", { ...record, packages: record.packages.filter(row => row.name !== "@superbee/ui") }, inventory, /^packages: bundle contributor @superbee\/ui is missing from the record$/],
     ["installed core", record, rerouted("../../node_modules/@superbee/core/dist/index.js"), /^input \S+: @superbee\/core resolves to an installed package, not workspace source$/],
     ["built core", record, rerouted("../core/dist/index.js"), /^input \S+: @superbee\/core resolves outside workspace source$/],

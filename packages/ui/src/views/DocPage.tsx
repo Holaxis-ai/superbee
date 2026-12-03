@@ -90,7 +90,7 @@ export function DocPage({ docId }: { docId: string }) {
   });
   // Head projections give id → title for the inline "verb → title" edge rows. Heads-only (cheap),
   // and the browse surface shares this cache.
-  const headsQuery = useQuery({ queryKey: ["all-heads"], queryFn: () => listAllHeadsReport({}) });
+  const headsQuery = useQuery({ queryKey: ["all-heads"], queryFn: () => listAllHeadsReport() });
 
   useEffect(() => {
     return subscribeToChanges((e) => {

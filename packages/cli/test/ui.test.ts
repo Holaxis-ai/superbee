@@ -456,9 +456,9 @@ test("ui --dir: prints a tokenized receipt, boots a real listener enforcing the 
 
     const origin = new URL(receipt.url).origin;
 
-    // No credentials at all -> 403, both for an asset request and a /v0 request.
+    // No credentials at all -> 403, both for an asset request and a data request.
     assert.equal((await fetch(origin + "/")).status, 403);
-    assert.equal((await fetch(origin + "/v0/bundles/default/docs")).status, 403);
+    assert.equal((await fetch(origin + "/__ui/config")).status, 403);
 
     // The tokenized receipt URL authenticates AND exchanges the token for a session cookie.
     const first = await fetch(receipt.url);
@@ -469,20 +469,20 @@ test("ui --dir: prints a tokenized receipt, boots a real listener enforcing the 
     assert.match(setCookie, /SameSite=Strict/);
     const cookie = setCookie.split(";")[0];
 
-    const withCookie = await fetch(origin + "/v0/bundles/default/docs", { headers: { cookie: cookie ?? "" } });
+    const withCookie = await fetch(origin + "/__ui/config", { headers: { cookie: cookie ?? "" } });
     assert.equal(withCookie.status, 200);
 
-    // A mutation still needs X-Requested-With even with a valid cookie.
-    const mutationNoHeader = await fetch(origin + "/v0/bundles/default/docs/tasks/x", {
-      method: "PUT",
+    // A POST still needs X-Requested-With even with a valid cookie.
+    const postNoHeader = await fetch(origin + "/__ui/operations", {
+      method: "POST",
       headers: { cookie: cookie ?? "", "content-type": "application/json" },
-      body: JSON.stringify({ frontmatter: { type: "Task" }, body: "" }),
+      body: JSON.stringify({ operationId: "documents.query.v1", input: {} }),
     });
-    assert.equal(mutationNoHeader.status, 403);
+    assert.equal(postNoHeader.status, 403);
 
     resolveShutdown();
     await run;
-    await assert.rejects(() => fetch(origin + "/v0/bundles/default/docs"));
+    await assert.rejects(() => fetch(origin + "/__ui/config"));
   } finally {
     await cleanup();
   }
@@ -521,22 +521,27 @@ test("ui --dir with one document whose frontmatter is invalid YAML: the list, th
       const receipt = JSON.parse(out) as { url: string };
       const origin = new URL(receipt.url).origin;
       const cookie = ((await fetch(receipt.url)).headers.get("set-cookie") ?? "").split(";")[0] ?? "";
-      const get = (route: string) => fetch(origin + route, { headers: { cookie } });
+      const runRead = async (operationId: string, input: Record<string, unknown>) => {
+        const response = await fetch(origin + "/__ui/operations", {
+          method: "POST",
+          headers: { cookie, "content-type": "application/json", "X-Requested-With": "superbee-ui" },
+          body: JSON.stringify({ operationId, input }),
+        });
+        assert.equal(response.status, 200);
+        return (await response.json()) as { ok: boolean; data: Record<string, any> };
+      };
 
-      // The Documents browser's own request (`listHeadsPage` asks for malformed=skip).
-      const list = await get("/v0/bundles/default/docs?fields=frontmatter&malformed=skip");
-      assert.equal(list.status, 200, "one malformed document must not 500 the document list");
-      const listed = (await list.json()) as { docs: { id: string }[]; skipped: { id: string; reason: string }[] };
-      assert.ok(listed.docs.some((row) => row.id === "tasks/good"));
-      assert.deepEqual(listed.skipped.map((row) => row.id), ["tasks/bad"]);
+      // The Documents browser's own request.
+      const list = await runRead("documents.query.v1", { limit: 100, after: "" });
+      assert.equal(list.ok, true, "one malformed document must not fail the document list");
+      assert.ok(list.data.documents.some((row: { id: string }) => row.id === "tasks/good"));
+      assert.deepEqual(list.data.skipped.map((row: { id: string }) => row.id), ["tasks/bad"]);
 
-      const views = await get("/__ui/views");
-      assert.equal(views.status, 200);
-      assert.match(await views.text(), /views-registry\/board/, "the registered View still lists");
+      const views = await runRead("views.list.v1", {});
+      assert.ok(views.data.views.some((row: { registryId: string }) => row.registryId === "views-registry/board"), "the registered View still lists");
 
-      const edges = await get("/__ui/edges?from=tasks/good");
-      assert.equal(edges.status, 200);
-      assert.deepEqual(((await edges.json()) as { skipped: { id: string }[] }).skipped.map((row) => row.id), ["tasks/bad"]);
+      const edges = await runRead("documents.edges.v1", { from: "tasks/good" });
+      assert.equal(edges.ok, true, "one malformed document must not fail the edges");
     } finally {
       resolveShutdown();
       await run;
