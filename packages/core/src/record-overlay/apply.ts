@@ -6,7 +6,7 @@
  * - `apply-owned-fields`: the ownership guard admits only owned and derived fields (and, in the
  *   grouped shape, the record's own `sources` entry), never the body, and requires the identity;
  *   a step that carries entry properties or writes a declared list field is written as core field
- *   actions (OKF v0.2 only), every other step as a patch, so its bytes and refusals stay those of
+ *   actions (OKF v0.2 and later), every other step as a patch, so its bytes and refusals stay those of
  *   record-bridge;
  * - `create-signal`: the Signal create guard admits only a new document of the attention Kind,
  *   under its path, with a fixed key set and the claim state `todo`;
@@ -35,10 +35,10 @@ import { PreconditionFailed } from "../document-precondition.js";
 import { InvalidInputError } from "../errors.js";
 import { isPresent, type KindRegistry } from "../kinds.js";
 import { isManagedDocumentMetadataField } from "../managed-document-metadata.js";
-import { okfValuesEqual } from "../okf-authored-values.js";
+import { okfRows, okfValuesEqual } from "../okf-authored-values.js";
 import { assertSafeConceptId } from "../paths.js";
 import { isOkfActor } from "../okf-actor.js";
-import { hasSourceIdentity, matchesSourceIdentity } from "../query-filter.js";
+import { matchesSourceIdentity } from "../query-filter.js";
 import type { OkfDocument } from "../types.js";
 import { VersionConflict } from "../versioning.js";
 import { same } from "./canonical.js";
@@ -53,6 +53,7 @@ import type {
   AssertCandidate,
   CollapseSignalStep,
   CreateSignalStep,
+  OverlayEdition,
   OverlayPlan,
   OverlayReceipt,
   OverlayStep,
@@ -82,19 +83,35 @@ function assertAdmissibleFields(ownedFields: readonly unknown[], derivedFields: 
 }
 
 /**
+ * A document's `sources` entries. OKF 0.3 also admits one bare source mapping, which counts as a
+ * list of one; earlier editions have only the list.
+ */
+function sourceRows(sources: unknown, okfVersion: OverlayEdition | undefined): unknown[] {
+  return okfRows(sources, okfVersion === "0.3");
+}
+
+function carriesIdentity(sources: unknown, provider: string, externalId: string, okfVersion: OverlayEdition | undefined): boolean {
+  return sourceRows(sources, okfVersion).some((row) => matchesSourceIdentity(row, { resource: provider, id: externalId }));
+}
+
+/**
  * In the grouped shape `sources` may change only by the step's own upsert: the fresh list carries
  * (provider, external id) exactly once, removing that position from both lists leaves two equal
  * lists, and the candidate's entry there is the fresh entry merged with the step's properties and
- * nothing else. A moved, duplicated or added identity entry leaves the remainders unequal.
+ * nothing else. A moved, duplicated or added identity entry leaves the remainders unequal. A bare
+ * OKF 0.3 mapping is a list of one.
  */
 function sourcesUpsertOnly(
-  fresh: unknown,
-  next: unknown,
+  freshValue: unknown,
+  nextValue: unknown,
   provider: string,
   externalId: string,
   properties: Record<string, unknown>,
+  okfVersion: OverlayEdition | undefined,
 ): boolean {
-  if (!Array.isArray(fresh) || !Array.isArray(next)) return false;
+  const shaped = (value: unknown): boolean => Array.isArray(value) || (okfVersion === "0.3" && record(value));
+  if (!shaped(freshValue) || !shaped(nextValue)) return false;
+  const fresh = sourceRows(freshValue, okfVersion), next = sourceRows(nextValue, okfVersion);
   const identity = { resource: provider, id: externalId };
   const at = fresh.flatMap((row, index) => (matchesSourceIdentity(row, identity) ? [index] : []));
   if (at.length !== 1) return false;
@@ -119,8 +136,10 @@ export function ownershipGuard(o: {
   sourceProperties?: Record<string, unknown>;
   /** The Kind the plan was derived for; a fresh document of any other type is refused. */
   targetKind?: string;
+  /** The content bundle's edition; on OKF 0.3 a bare `sources` mapping is one entry. */
+  okfVersion?: OverlayEdition;
 }): AssertCandidate {
-  const { ownedFields, provider, externalId, expectedFrom = {}, derivedFields = [], sourceProperties, targetKind } = o;
+  const { ownedFields, provider, externalId, expectedFrom = {}, derivedFields = [], sourceProperties, targetKind, okfVersion } = o;
   assertAdmissibleFields(ownedFields, derivedFields);
   const admitted = new Set([...ownedFields, ...derivedFields]);
   return (existing, candidate) => {
@@ -133,10 +152,10 @@ export function ownershipGuard(o: {
     const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
     const touched = [...keys].filter((k) => !same(before[k], after[k]));
     const notOwned = touched.filter((k) => !admitted.has(k)
-      && !(k === "sources" && sourceProperties !== undefined && sourcesUpsertOnly(before.sources, after.sources, provider, externalId, sourceProperties)));
+      && !(k === "sources" && sourceProperties !== undefined && sourcesUpsertOnly(before.sources, after.sources, provider, externalId, sourceProperties, okfVersion)));
     if (candidate.body !== existing.body) notOwned.push("(body)");
     if (notOwned.length) throw new OverlayRefusal(REFUSAL_CODES.FIELD_NOT_OWNED, `write would change non-owned fields: ${notOwned.join(", ")}`, { fields: notOwned, external_id: externalId });
-    if (!hasSourceIdentity(before.sources, { resource: provider, id: externalId })) {
+    if (!carriesIdentity(before.sources, provider, externalId, okfVersion)) {
       throw new OverlayRefusal(REFUSAL_CODES.OVERLAY_IDENTITY_LOST, "document no longer carries the provider identity", { external_id: externalId });
     }
     for (const [f, from] of Object.entries(expectedFrom)) {
@@ -318,10 +337,10 @@ function validatePlan(plan: OverlayPlan): void {
   });
 }
 
-async function editionOf(bundle: ApplyContext["content"]["bundle"]): Promise<"0.1" | "0.2"> {
+async function editionOf(bundle: ApplyContext["content"]["bundle"]): Promise<OverlayEdition> {
   const edition = await readBundleOkfVersion(bundle) ?? "0.1";
-  if (edition !== "0.1" && edition !== "0.2") {
-    throw new OverlayRefusal(REFUSAL_CODES.INVALID_INPUT, `record-overlay writes OKF 0.1 and 0.2 bundles, not ${edition}`);
+  if (edition !== "0.1" && edition !== "0.2" && edition !== "0.3") {
+    throw new OverlayRefusal(REFUSAL_CODES.INVALID_INPUT, `record-overlay writes OKF 0.1, 0.2 and 0.3 bundles, not ${edition}`, { reason: "okf-edition-unsupported", edition });
   }
   return edition;
 }
@@ -372,7 +391,7 @@ export async function applyRecordOverlay(plan: OverlayPlan, ctx: ApplyContext): 
       ...common, bundle: content.bundle, registry: content.registry, id: step.target, mode: "patch" as const, onAbsent: "fail" as const,
       expectedVersion: step.expected_version,
       assertCandidate: composeGuards(
-        ownershipGuard({ ownedFields: policy.owned_fields, provider: policy.provider, externalId: step.external_id, expectedFrom, derivedFields, sourceProperties: step.sources, targetKind: policy.target_kind }),
+        ownershipGuard({ ownedFields: policy.owned_fields, provider: policy.provider, externalId: step.external_id, expectedFrom, derivedFields, sourceProperties: step.sources, targetKind: policy.target_kind, okfVersion: contentEdition }),
         siteHook(step, "content"),
       ),
     };
@@ -397,12 +416,12 @@ export async function applyRecordOverlay(plan: OverlayPlan, ctx: ApplyContext): 
     const writesList = Object.keys(step.fields).some((f) => listFields.has(f));
 
     if (step.sources !== undefined || writesList) {
-      if (step.sources !== undefined && contentEdition !== "0.2") {
-        throw new OverlayRefusal(REFUSAL_CODES.INVALID_INPUT, "the grouped sources write needs an OKF v0.2 bundle", { reason: "grouped-shape-needs-v0.2", field: "sources" });
+      if (step.sources !== undefined && contentEdition === "0.1") {
+        throw new OverlayRefusal(REFUSAL_CODES.INVALID_INPUT, "the grouped sources write needs an OKF v0.2 or v0.3 bundle", { reason: "grouped-shape-needs-v0.2", field: "sources" });
       }
       // On v0.1 a field action restamps `timestamp` inside the candidate, which no feed owns.
-      if (contentEdition !== "0.2") {
-        throw new OverlayRefusal(REFUSAL_CODES.INVALID_INPUT, "an owned list field is written by field actions, which need an OKF v0.2 bundle", { reason: "grouped-shape-needs-v0.2", field: Object.keys(step.fields).find((f) => listFields.has(f))! });
+      if (contentEdition === "0.1") {
+        throw new OverlayRefusal(REFUSAL_CODES.INVALID_INPUT, "an owned list field is written by field actions, which need an OKF v0.2 or v0.3 bundle", { reason: "grouped-shape-needs-v0.2", field: Object.keys(step.fields).find((f) => listFields.has(f))! });
       }
       const properties = step.sources;
       return mutateDocument({
@@ -416,15 +435,14 @@ export async function applyRecordOverlay(plan: OverlayPlan, ctx: ApplyContext): 
           const outside = Object.keys(step.fields).filter((f) => !admitted.has(f));
           if (outside.length) throw new OverlayRefusal(REFUSAL_CODES.FIELD_NOT_OWNED, `write would change non-owned fields: ${outside.join(", ")}`, { fields: outside, external_id: step.external_id });
           // With the upsert, a missing identity is an added entry, which the guard refuses as `sources`.
-          if (properties === undefined && !hasSourceIdentity(existing.frontmatter.sources, { resource: policy.provider, id: step.external_id })) {
+          if (properties === undefined && !carriesIdentity(existing.frontmatter.sources, policy.provider, step.external_id, contentEdition)) {
             throw new OverlayRefusal(REFUSAL_CODES.OVERLAY_IDENTITY_LOST, "document no longer carries the provider identity", { external_id: step.external_id });
           }
           assertNoListAssignment(existing, entries().filter(([f]) => !listFields.has(f)));
           for (const [f, to] of entries()) if (listFields.has(f) && to !== undefined) assertNormalizedList(f, to);
           if (properties !== undefined) {
-            const entry = Array.isArray(existing.frontmatter.sources)
-              ? (existing.frontmatter.sources as unknown[]).filter((row) => matchesSourceIdentity(row, { resource: policy.provider, id: step.external_id }))
-              : [];
+            const entry = sourceRows(existing.frontmatter.sources, contentEdition)
+              .filter((row) => matchesSourceIdentity(row, { resource: policy.provider, id: step.external_id }));
             if (entry.length === 1) {
               for (const key of Object.keys(properties)) {
                 if (containsCollection((entry[0] as Record<string, unknown>)[key])) {

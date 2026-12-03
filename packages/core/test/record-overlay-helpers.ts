@@ -103,9 +103,9 @@ async function seed(bundle: Bundle, registry: KindRegistry, id: ConceptId, front
 const NO_KINDS: KindRegistry = { kinds: new Map(), warnings: [] };
 
 export async function overlayWorld(options: {
-  edition?: "0.1" | "0.2";
+  edition?: "0.1" | "0.2" | "0.3";
   /** The ops bundle's edition when it differs from the content bundle's (implies separate bundles). */
-  opsEdition?: "0.1" | "0.2";
+  opsEdition?: "0.1" | "0.2" | "0.3";
   separate?: boolean;
   signal?: Record<string, unknown> | null;
   conventions?: Record<string, Record<string, unknown>>;

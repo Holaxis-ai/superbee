@@ -16,7 +16,7 @@ import { LOCAL_PLUGIN_RUN_PROFILES } from "../local-plugin-run.js";
 import { assertPathOutsidePrivateState, relateToPrivateState } from "../private-state-bundle-boundary.js";
 import type { UserStateInput } from "../user-state.js";
 import { publicSourceReason } from "./run.js";
-import { emptyAccepted, isSnapshotBinding, readSourceEnvelope, SOURCE_STATE_MAX_BYTES, sourceDigest, sourceMachineState, sourceRefusal, sourceStateFile,
+import { commitRefusal, emptyAccepted, isSnapshotBinding, sourceEdition, readSourceEnvelope, SOURCE_STATE_MAX_BYTES, sourceDigest, sourceMachineState, sourceRefusal, sourceStateFile,
   withSourceState, writeSourceEnvelope, type SourceBinding, type SourceEnvelope, type SnapshotConsent } from "./state.js";
 
 export interface SnapshotOptions { dir?:string; accept?:string; actor?:string; snapshot?:string }
@@ -54,7 +54,7 @@ async function context(feed:string,dir:string|undefined,home:UserStateInput) {
   assertPathOutsidePrivateState(root,home);
   if(await bindingForPath(typeof home==="string"?home:homedir(),root)) throw sourceRefusal("hosted_target_unsupported");
   const [registry,edition,source]=await Promise.all([loadKinds(bundle),readBundleOkfVersion(bundle),readDocVersioned(bundle,feed)]);
-  const okfVersion:"0.1"|"0.2"=edition==="0.2"?"0.2":"0.1";
+  const okfVersion=sourceEdition(edition);
   const bound=bindSnapshotSource(source.doc,registry,{okfVersion});
   const consent:SnapshotConsent={v:1,acquisition:"local-snapshot",root,feed,document_version:source.version,core_binding_digest:bound.bindingDigest,edition:okfVersion,
     bounds:{input_bytes:SNAPSHOT_MAX_BYTES,records:SNAPSHOT_MAX_RECORDS,envelope_bytes:SOURCE_STATE_MAX_BYTES}};
@@ -136,10 +136,12 @@ export async function runLocalSnapshot(feed:string,options:SnapshotOptions,deps:
         refused+=reconciled.receipt.refusals.length+reconciled.receipt.results.filter(row=>row.outcome==="refused").length;
         try{await state.publishReconcile();}catch{throw sourceRefusal("state_persist_failed","RUNTIME");}
       }
-      let persistFailed=false;
+      let persistFailed=false,commitFailure:Record<string,string>|undefined;
       const tracked={read:state.read,async write(...args:Parameters<typeof state.write>){try{return await state.write(...args);}catch(error){persistFailed=true;throw error;}}};
       const receipt=await observeSnapshot({bound:c.bound,snapshot,previousBindingDigest,state:tracked,capacity,commit:async page=>{
-        const result=await adapter.commit(page);state.beginCommit();
+        let result:Awaited<ReturnType<typeof adapter.commit>>;
+        try{result=await adapter.commit(page);}catch(error){commitFailure=commitRefusal(error);throw error;}
+        state.beginCommit();
         applied+=result.receipt.results.filter(row=>row.outcome==="applied").length;
         refused+=result.receipt.refusals.length+result.receipt.results.filter(row=>row.outcome==="refused").length;
         return result;
@@ -149,7 +151,8 @@ export async function runLocalSnapshot(feed:string,options:SnapshotOptions,deps:
       const findings=receipt.findings.length?await adapter.applyFindings(receipt.findings,receipt.observed_at):{refusals:[],results:[]};
       const summary={operation:"source snapshot run",source:feed,status:"executed",effects_planned:false,applied:applied>0,applied_count:applied,refused_count:refused,
         digest:p.digest,binding_digest:c.binding.digest,sha256:receipt.sha256,generation:receipt.generation,observation:receipt.observation,outcome:receipt.outcome,
-        ...(receipt.reason===undefined?{}:{reason:publicSourceReason(receipt.reason)}),retry:receipt.retry,pages:receipt.pages,held:receipt.held,pending:receipt.pending,changes:receipt.changes,
+        ...(receipt.reason===undefined?{}:{reason:publicSourceReason(receipt.reason)}),
+        ...(receipt.reason==="commit_failed"?{refusal:commitFailure??{code:"unclassified"}}:{}),retry:receipt.retry,pages:receipt.pages,held:receipt.held,pending:receipt.pending,changes:receipt.changes,
         pass:receipt.pass,diagnostic_count:receipt.diagnostics.length,finding_count:receipt.findings.length,
         finding_refusals:findings.refusals.length+findings.results.filter(row=>row.outcome==="refused").length};
       if(Buffer.byteLength(JSON.stringify(summary))>SUMMARY_MAX_BYTES)throw sourceRefusal("summary_too_large","RUNTIME");

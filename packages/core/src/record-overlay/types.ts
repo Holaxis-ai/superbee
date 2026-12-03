@@ -5,11 +5,14 @@ import type { Bundle, ConceptId, Frontmatter, OkfDocument, Version } from "../ty
 import type { RefusalCode } from "./errors.js";
 import type { SourceIndex } from "./source-index.js";
 
+/** The OKF editions the overlay writes. Field actions (lists, the grouped `sources` write) need 0.2 or later. */
+export type OverlayEdition = "0.1" | "0.2" | "0.3";
+
 /** One bundle as the overlay reads and writes it. */
 export interface OverlayBundle {
   bundle: Bundle;
   registry: KindRegistry;
-  okfVersion: "0.1" | "0.2";
+  okfVersion: OverlayEdition;
 }
 
 /** The generic Source Feed policy: which fields a feed owns and what each change kind may do. */

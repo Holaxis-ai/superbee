@@ -3,6 +3,7 @@ import { findingsFor, isPrototypeKey, mapRecord, parseRecordSourceDeclaration, r
 import type { KindRegistry } from "../kinds.js";
 import { readOverlayPolicyForResource } from "../record-overlay/policy.js";
 import type { SourceIndex } from "../record-overlay/source-index.js";
+import type { OverlayEdition } from "../record-overlay/types.js";
 import type { ConceptId, Frontmatter } from "../types.js";
 import { blobVersion, sha256Hex } from "../versioning.js";
 import { definitionCanonicalJson } from "../recipe-lifecycle/stamp.js";
@@ -55,7 +56,7 @@ export interface DecodedSnapshot {
 
 /** Ordinary document policy; no Kind, executable profile or Connector registration is installed. */
 export function bindSnapshotSource(doc: { id: ConceptId; frontmatter: Frontmatter }, kinds: KindRegistry,
-  options: { okfVersion?: "0.1" | "0.2" } = {}): BoundSnapshotSource {
+  options: { okfVersion?: OverlayEdition } = {}): BoundSnapshotSource {
   const fm = (doc.frontmatter ?? {}) as unknown as Record<string, unknown>;
   if (!resourceValid(fm.resource) || typeof fm.target_kind !== "string" || !object(fm.identity)
     || !closed(fm.identity, ["id"]) || ["url", "connector", "source", "profile", "request", "auth", "domains", "credential"].some(k => Object.hasOwn(fm, k))
@@ -77,7 +78,7 @@ export function bindSnapshotSource(doc: { id: ConceptId; frontmatter: Frontmatte
   try { policy = readOverlayPolicyForResource(doc, fm.resource, { targetKind: kind }); }
   catch { return refuse("SNAPSHOT_DECLARATION_INVALID"); }
   if (policy.owned_fields.some(field => !Object.hasOwn(parsed.source.fields, field))
-    || (options.okfVersion ?? "0.1") !== "0.2" && policy.owned_fields.some(field => policy.list_fields?.includes(field))) return refuse("SNAPSHOT_DECLARATION_INVALID");
+    || (options.okfVersion ?? "0.1") === "0.1" && policy.owned_fields.some(field => policy.list_fields?.includes(field))) return refuse("SNAPSHOT_DECLARATION_INVALID");
   const bound = { acquisition: "local-snapshot" as const, policy: { ...policy, target_kind: fm.target_kind, completeness: parsed.source.completeness },
     source: parsed.source, kind, parameters: {}, resource: fm.resource, ...(fm.scope !== undefined ? { scope: fm.scope as string } : {}) };
   // The accepted binding includes Kind shape and edition as well as mapping and policy.

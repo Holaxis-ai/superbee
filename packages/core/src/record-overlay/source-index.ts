@@ -8,18 +8,20 @@
  * document given an indexed identity during the run is not seen: the write lands on the first
  * claimant and the next run, with a fresh index, refuses both as ambiguous.
  */
-import { queryHeads } from "../bundle-ops.js";
+import { queryHeads, readBundleOkfVersion } from "../bundle-ops.js";
+import { okfRows } from "../okf-authored-values.js";
 import { sourceIdentityOf } from "../query-filter.js";
 import type { Bundle, ConceptId, HeadResult, OkfDocument, QueryFilter, Version } from "../types.js";
 
 const byId = (a: HeadResult, b: HeadResult): number => a.id.localeCompare(b.id);
 
-/** The `(resource, id)` pairs a frontmatter carries, once per entry naming both, by core's identity rule. */
-function identities(frontmatter: Record<string, unknown>): Array<{ resource: string; id: string }> {
-  const sources = frontmatter.sources;
-  if (!Array.isArray(sources)) return [];
+/**
+ * The `(resource, id)` pairs a frontmatter carries, once per entry naming both, by core's identity
+ * rule. On OKF 0.3 a bare `sources` mapping is one entry.
+ */
+function identities(frontmatter: Record<string, unknown>, bareSources: boolean): Array<{ resource: string; id: string }> {
   const out: Array<{ resource: string; id: string }> = [];
-  for (const entry of sources) {
+  for (const entry of okfRows(frontmatter.sources, bareSources)) {
     const own = sourceIdentityOf(entry);
     if (own?.resource !== undefined && own.id !== undefined) out.push({ resource: own.resource, id: own.id });
   }
@@ -29,9 +31,15 @@ function identities(frontmatter: Record<string, unknown>): Array<{ resource: str
 export class SourceIndex {
   readonly #entries = new Map<string, Map<string, HeadResult[]>>();
   readonly #documents = new Map<ConceptId, HeadResult>();
+  readonly #bareSources: boolean;
 
-  static fromHeads(heads: Iterable<HeadResult>): SourceIndex {
-    const index = new SourceIndex();
+  constructor(okfVersion?: string | null) {
+    this.#bareSources = okfVersion === "0.3";
+  }
+
+  /** Index heads read from a bundle of `okfVersion` (absent: an edition before 0.3). */
+  static fromHeads(heads: Iterable<HeadResult>, okfVersion?: string | null): SourceIndex {
+    const index = new SourceIndex(okfVersion);
     for (const head of heads) index.#add(head);
     for (const ids of index.#entries.values()) for (const rows of ids.values()) rows.sort(byId);
     return index;
@@ -51,7 +59,7 @@ export class SourceIndex {
     this.#remove(doc.id);
     const head: HeadResult = { id: doc.id, frontmatter: doc.frontmatter, version };
     this.#add(head);
-    for (const { resource, id } of identities(head.frontmatter as unknown as Record<string, unknown>)) {
+    for (const { resource, id } of identities(head.frontmatter as unknown as Record<string, unknown>, this.#bareSources)) {
       this.#entries.get(resource)?.get(id)?.sort(byId);
     }
   }
@@ -62,7 +70,7 @@ export class SourceIndex {
   }
 
   #add(head: HeadResult): void {
-    const pairs = identities(head.frontmatter as unknown as Record<string, unknown>);
+    const pairs = identities(head.frontmatter as unknown as Record<string, unknown>, this.#bareSources);
     if (pairs.length === 0) return;
     this.#documents.set(head.id, head);
     for (const { resource, id } of pairs) {
@@ -78,7 +86,7 @@ export class SourceIndex {
     const old = this.#documents.get(docId);
     if (!old) return;
     this.#documents.delete(docId);
-    for (const { resource, id } of identities(old.frontmatter as unknown as Record<string, unknown>)) {
+    for (const { resource, id } of identities(old.frontmatter as unknown as Record<string, unknown>, this.#bareSources)) {
       const ids = this.#entries.get(resource);
       const rows = ids?.get(id);
       if (!ids || !rows) continue;
@@ -94,5 +102,6 @@ export async function buildSourceIndex(bundle: Bundle, filter: Pick<QueryFilter,
   const narrowed: QueryFilter = {};
   if (filter.type !== undefined) narrowed.type = filter.type;
   if (filter.prefix !== undefined) narrowed.prefix = filter.prefix;
-  return SourceIndex.fromHeads(await queryHeads(bundle, narrowed));
+  const [heads, okfVersion] = await Promise.all([queryHeads(bundle, narrowed), readBundleOkfVersion(bundle)]);
+  return SourceIndex.fromHeads(heads, okfVersion);
 }

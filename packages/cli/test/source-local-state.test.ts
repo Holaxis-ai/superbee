@@ -6,7 +6,9 @@ import { fileURLToPath } from "node:url";
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { emptyAccepted, readSourceEnvelope, sourceDigest, sourceMachineState, sourceStateFile, withSourceState, writeSourceEnvelope, type SourceEnvelope, type AcceptedStage } from "../src/source-local/state.js";
+import { OverlayRefusal } from "@superbee/core/record-overlay";
+import { CliError } from "../src/errors.js";
+import { commitRefusal, emptyAccepted, readSourceEnvelope, sourceEdition, sourceDigest, sourceMachineState, sourceStateFile, withSourceState, writeSourceEnvelope, type SourceEnvelope, type AcceptedStage } from "../src/source-local/state.js";
 import { canonicalUserStateDir, hardenUserState } from "../src/user-state.js";
 const observation=(title:string)=>({v:1 as const,profile:{id:"github-issues",version:1},cursor:null,open:false,records:{one:{after:{title},digest:title,missing:0,seen_at:"2026-10-19T00:00:00Z"}},complete_observations:0});
 async function fixture(run:(f:{home:string;root:string;locks:string;file:string;envelope:SourceEnvelope})=>Promise<void>) {
@@ -65,3 +67,13 @@ test("snapshot envelope consent is closed and cannot carry credential fields",()
   await writeFile(join(canonicalUserStateDir(f.home),f.file),JSON.stringify(e),{mode:0o600});await assert.rejects(readSourceEnvelope(f.file,f.home),error=>(error as {details?:{reason:string}}).details?.reason==="state_invalid");
  }
 }));
+test("source edition: undeclared is 0.1, 0.1 to 0.3 bind, a later edition is refused by name",()=>{
+ assert.deepEqual([sourceEdition(undefined),sourceEdition(null),sourceEdition("0.1"),sourceEdition("0.2"),sourceEdition("0.3")],["0.1","0.1","0.1","0.2","0.3"]);
+ assert.throws(()=>sourceEdition("0.4"),e=>e instanceof CliError&&e.details?.reason==="okf_edition_unsupported"&&(e.details as {edition?:string}).edition==="0.4"&&/OKF 0\.1, 0\.2 and 0\.3 bundles.*"0\.4"/.test(e.message));
+});
+test("a failed commit reports the overlay's typed refusal and keeps other thrown text private",()=>{
+ assert.deepEqual(commitRefusal(new OverlayRefusal("INVALID_INPUT","record-overlay writes OKF 0.1, 0.2 and 0.3 bundles, not 0.4",{reason:"okf-edition-unsupported",edition:"0.4"})),
+  {code:"INVALID_INPUT",reason:"okf-edition-unsupported",message:"record-overlay writes OKF 0.1, 0.2 and 0.3 bundles, not 0.4"});
+ assert.deepEqual(commitRefusal(new OverlayRefusal("POLICY_INVALID","owned-field steps need the policy's provider identity",{reason:"Not A Token!"})),{code:"POLICY_INVALID",message:"owned-field steps need the policy's provider identity"});
+ assert.deepEqual(commitRefusal(new Error("provider text https://private.example/secret")),{code:"unclassified"});
+});
