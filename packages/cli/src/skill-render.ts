@@ -89,7 +89,7 @@ function renderSkill(input: {packageName:string;binName:string}, internal: boole
   lines.push("  explicit publication decision.");
   lines.push("- Never silently rewrite an established Kind, recipe, or its instances. Inspect dependencies and");
   lines.push("  explain migration consequences first.");
-  lines.push("- Writes carry an actor (`--actor`/`SUPERBEE_ACTOR`); OKF v0.2 bundles accept only `human:<id>`, `process:<id>`, or `<producer>/<version>` (e.g. `openai/codex`); a bare name is refused with the fix. If `superbee status` reports malformed frontmatter, report the affected document and use a supported repair path; if none exists, follow the specific fallback-approval policy above.");
+  lines.push("- Writes carry an actor (`--actor`/`SUPERBEE_ACTOR`); OKF 0.2 and 0.3 bundles need `human:<id>`, `process:<id>`, or `<producer>/<version>` (e.g. `openai/codex`); a bare name is refused with the fix. If `superbee status` reports malformed frontmatter, report the affected document and use a supported repair path; if none exists, follow the specific fallback-approval policy above.");
   lines.push("");
   lines.push("## Deliver after acceptance");
   lines.push("");

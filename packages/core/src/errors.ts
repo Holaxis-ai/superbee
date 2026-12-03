@@ -76,10 +76,13 @@ export class FrontmatterRefusedError extends InvalidInputError {
  */
 export class OkfActorError extends InvalidInputError {
   readonly actor: string;
-  constructor(actor: string, message: string) {
+  /** The edition whose actor rule refused it, when the refusing write knew it. */
+  readonly okfVersion?: string;
+  constructor(actor: string, message: string, okfVersion?: string) {
     super(message);
     this.name = "OkfActorError";
     this.actor = actor;
+    if (okfVersion !== undefined) this.okfVersion = okfVersion;
   }
 }
 

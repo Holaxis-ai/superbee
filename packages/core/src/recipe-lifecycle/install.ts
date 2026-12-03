@@ -356,7 +356,7 @@ export async function installRecipe(
   const effectiveActor = actor === undefined ? "process:superbee" : actor;
   if (okfVersion !== "0.1" && !isOkfActor(effectiveActor, okfVersion)) {
     const refused = String(effectiveActor);
-    throw new OkfActorError(refused, `OKF v${okfVersion} mutation actor '${refused}' must be ${authoredOkfActorForms(okfVersion)}`);
+    throw new OkfActorError(refused, `OKF v${okfVersion} mutation actor '${refused}' must be ${authoredOkfActorForms(okfVersion)}`, okfVersion);
   }
   const prepared = prepareRecipeInstall(recipe, { okfVersion, now });
   recipe = { ...recipe, docs: prepared.docs, connectors: prepared.connectors, pages: prepared.pages, references: prepared.references };

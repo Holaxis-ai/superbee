@@ -61,7 +61,7 @@ Options:
   --new-tab            Open a separate browser tab instead of offering it to the current viewer
   --port <p>           Require this port for a new managed UI (default: OS-assigned and then reused)
   --actor <name>       Advisory identity for any later human-confirmed View actions in this UI.
-                       On an OKF v0.2 bundle a confirmed write needs an OKF actor: human:<id>,
+                       On an OKF 0.2 or 0.3 bundle a confirmed write needs an OKF actor: human:<id>,
                        process:<id>, or <producer>/<version> (e.g. openai/codex)
   --json               Emit compact JSON instead of TOON
   -h, --help           Show this help
@@ -191,8 +191,8 @@ ${UPDATE_FIELD_OPTIONS}
                          5), NOT retried. Omit for a normal (auto-retrying) update. A present-but-
                          blank value is a USAGE error (exit 2), not "no CAS".
   --actor <name>         Attribute a substantive patch using the bundle's compatible advisory field
-                         and thread it to version history (see 'doc history'). On an OKF v0.2 bundle
-                         the value must be an OKF actor (human:<id>, process:<id>, or
+                         and thread it to version history (see 'doc history'). On an OKF 0.2 or 0.3
+                         bundle the value must be an OKF actor (human:<id>, process:<id>, or
                          <producer>/<version> such as openai/codex). Precedence: --actor >
                          SUPERBEE_ACTOR > absent. Without a source,
                          Superbee applies the bundle's compatibility policy. An identical no-op

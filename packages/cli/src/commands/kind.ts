@@ -96,7 +96,7 @@ Options:
   --apply <plan-token>  Apply the exact previously inspected draft plan ('draft' only)
   --reason <text>       Record why the Kind was declined ('dismiss' only)
   --dir <path>          Bundle directory (default: discovered from the cwd)
-  --actor <name>        Attribute this write. OKF v0.2 bundles accept only an OKF actor:
+  --actor <name>        Attribute this write. OKF 0.2 and 0.3 bundles need an OKF actor:
                         human:<id>, process:<id>, or <producer>/<version> (e.g. openai/codex)
   --json                Emit compact JSON instead of TOON
   -h, --help            Show this help

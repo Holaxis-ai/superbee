@@ -287,7 +287,8 @@ export function classifyBundleError(err: unknown): CliError {
   if (err instanceof OkfActorError) {
     // Self-correcting: the refusal names the conforming spelling and the once-only env fix, so an
     // agent on any machine repairs its own next command without a project instruction file.
-    const refusal = actorRefusal(err.actor);
+    const edition = err.okfVersion === "0.2" || err.okfVersion === "0.3" ? err.okfVersion : undefined;
+    const refusal = actorRefusal(err.actor, edition === undefined ? {} : { edition });
     return new CliError("USAGE", refusal.message, { help: refusal.help, details: { actor: err.actor } });
   }
   if (err instanceof FieldActionError) return new CliError("USAGE", err.message, { details: { ...err.details } });

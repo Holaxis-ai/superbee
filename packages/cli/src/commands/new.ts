@@ -117,7 +117,7 @@ Options:
   --dir <path>          Bundle directory (default: discovered from the cwd)
   --actor <name>         Attribute this write using the bundle's compatible advisory field, used
                          by per-doc sync receipts and version history for a persisting backend.
-                         On an OKF v0.2 bundle the value must be an OKF actor (human:<id>,
+                         On OKF 0.2 and 0.3 bundles the value must be an OKF actor (human:<id>,
                          process:<id>, or <producer>/<version> such as openai/codex).
                          Precedence: --actor > SUPERBEE_ACTOR > absent. A present-but-blank
                          flag or environment value is a USAGE error (exit 2).
@@ -366,7 +366,7 @@ function renderKindHelp(
     `Options:\n` +
     `  --stale-after <iso>  Expiration instant (OKF v0.2 only); valid date, time, and zone required\n` +
     `  --actor <name>   Attribute the write (overrides SUPERBEE_ACTOR).\n` +
-    `                   OKF v0.2 bundles accept only human:<id>, process:<id>, or <producer>/<version> (e.g. openai/codex)\n` +
+    `                   OKF 0.2 and 0.3 bundles need human:<id>, process:<id>, or <producer>/<version> (e.g. openai/codex)\n` +
     `  --body <markdown>\n` +
     `                   Use inline Markdown as the complete initial body; mutually exclusive with\n` +
     `                   --body-file\n` +
