@@ -203,6 +203,23 @@ jobs:
         run: |
           set -euo pipefail
           : > approvals.md
+          # The transparency log sometimes fails an attestation (502, then 409 on npm's own retry;
+          # run 47147241427). That happens before npm sends the package, so trying again is safe: a
+          # new npm process signs afresh. Any other failure stops the run.
+          publish() {
+            local ATTEMPT RC
+            for ATTEMPT in 1 2 3 4; do
+              RC=0
+              "$@" > publish.out 2> publish.err || RC=$?
+              cat publish.err >&2
+              [ "$RC" -eq 0 ] && return 0
+              grep -q 'TLOG_CREATE_ENTRY_ERROR' publish.err || return "$RC"
+              echo "::warning::transparency log refused the attestation (attempt $ATTEMPT); trying again"
+              sleep $((ATTEMPT * 20))
+            done
+            return "$RC"
+          }
+          served() { NPM_CONFIG_USERCONFIG=/dev/null npm view "$1@$V" dist.integrity --registry https://registry.npmjs.org/ 2>/dev/null || true; }
           for ENTRY in core:@superbee/core server:@superbee/server operations:@superbee/operations view-host:@superbee/view-host markdown-renderer:@superbee/markdown-renderer browser-local:@superbee/browser-local cli:@superbee/cli superbee:superbee; do
             DIR="${ENTRY%%:*}"
             PKG="${ENTRY#*:}"
@@ -211,7 +228,7 @@ jobs:
             LOCAL="sha512-$(node -e 'process.stdout.write(require("crypto").createHash("sha512").update(require("fs").readFileSync(process.argv[1])).digest("base64"))' "./out/$TGZ")"
             # Re-run safety: a version npm already serves must be exactly these bytes; never publish twice.
             # Read anonymously: the registry-url user config carries setup-node's placeholder token.
-            SERVED="$(NPM_CONFIG_USERCONFIG=/dev/null npm view "$PKG@$V" dist.integrity --registry https://registry.npmjs.org/ 2>/dev/null || true)"
+            SERVED="$(served "$PKG")"
             if [ -n "$SERVED" ]; then
               test "$SERVED" = "$LOCAL" || { echo "::error::npm already serves $PKG@$V as $SERVED, not this run's tarball ($LOCAL)"; exit 1; }
               echo "- \`$PKG@$V\` is already on npm with these exact bytes; skipped" >> "$GITHUB_STEP_SUMMARY"
@@ -219,13 +236,25 @@ jobs:
               # The leading ./ is load-bearing: npm parses a bare dir/file.tgz as github:owner/repo
               # shorthand (run 31499362043). --loglevel verbose is where npm reports a failed OIDC
               # exchange (run 31972609262).
-              npm publish "./out/$TGZ" --tag next --access public --provenance --ignore-scripts --loglevel verbose
-              echo "- \`$PKG@$V\` published on \`next\` with provenance" >> "$GITHUB_STEP_SUMMARY"
+              if publish npm publish "./out/$TGZ" --tag next --access public --provenance --ignore-scripts --loglevel verbose; then
+                cat publish.out
+                echo "- \`$PKG@$V\` published on \`next\` with provenance" >> "$GITHUB_STEP_SUMMARY"
+              elif grep -q 'Cannot publish over previously staged version' publish.err; then
+                # An earlier attempt of this run sent the package and npm is still processing it
+                # (it answers 202 and serves the version minutes later). Wait, then hold it to the
+                # same bytes rule as any version npm already serves.
+                for _ in $(seq 1 40); do SERVED="$(served "$PKG")"; [ -n "$SERVED" ] && break; sleep 15; done
+                test "$SERVED" = "$LOCAL" || { echo "::error::npm holds $PKG@$V from an earlier attempt but serves '$SERVED', not this run's tarball ($LOCAL)"; exit 1; }
+                echo "- \`$PKG@$V\` was sent by an earlier attempt and is now on npm with these exact bytes" >> "$GITHUB_STEP_SUMMARY"
+              else
+                exit 1
+              fi
             else
               # Stable versions are only ever staged. npm cannot list stages from here (listing needs
               # a login, and only publishing exchanges OIDC), so each stage ID is written the moment it
               # exists; the approval list is written only once all eight are staged.
-              npm stage publish "./out/$TGZ" --tag latest --access public --provenance --ignore-scripts --json --loglevel verbose > stage.json
+              publish npm stage publish "./out/$TGZ" --tag latest --access public --provenance --ignore-scripts --json --loglevel verbose
+              cp publish.out stage.json
               STAGE_ID="$(node -e '
                 const value = JSON.parse(require("fs").readFileSync("stage.json", "utf8"));
                 const find = (v) => v && typeof v === "object" ? (typeof v.stageId === "string" ? v.stageId : Object.values(v).map(find).find(Boolean)) : undefined;
