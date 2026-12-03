@@ -1013,6 +1013,10 @@ async function handleRequest(
     response = await viewsResponse(options);
   } else if (url.pathname === "/__ui/edges") {
     response = await edgesResponse(options, url);
+  } else if (request.method !== "GET" && request.method !== "HEAD") {
+    // Every change this host accepts is a named route above, under its own rules. Nothing else
+    // writes: a write here would skip the operations' write rules.
+    response = jsonError(405, "METHOD_NOT_ALLOWED", "this host changes nothing through this route");
   } else if (url.pathname.startsWith("/v0/")) {
     response = await runtime.router(request);
   } else {

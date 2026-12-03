@@ -805,7 +805,7 @@ test("P1: close() resolves even when a request is held MID-MARSHALING at shutdow
   }
 });
 
-/** Boot `bootUiServer` in dir mode over a fresh bundle with the real router WRAPPED so a PUT parks inside the router until the returned hook fires — the deterministic seam for the post-close write race. */
+/** Boot `bootUiServer` in dir mode over a fresh bundle with a router seam whose handler parks, then writes locally, until the returned hook fires — the deterministic seam for the post-close write race. (The host refuses every write route, so the held work rides a read.) */
 async function bootWithHeldPut(hold: (release: () => void) => Promise<void> | void): Promise<{
   handle: UiServerHandle;
   origin: string;
@@ -818,13 +818,12 @@ async function bootWithHeldPut(hold: (release: () => void) => Promise<void> | vo
   const bundle: Bundle = { root: dir };
   let signalEntered!: () => void;
   const putEntered = new Promise<void>((resolve) => (signalEntered = resolve));
-  const real = createBundleRouter(bundle);
   const router = async (req: Request): Promise<Response> => {
-    if (req.method === "PUT") {
-      signalEntered();
-      await new Promise<void>((release) => void hold(release));
-    }
-    return real(req);
+    const id = new URL(req.url).pathname.replace("/v0/bundles/default/docs/", "");
+    signalEntered();
+    await new Promise<void>((release) => void hold(release));
+    await writeDoc(bundle, { id, frontmatter: { type: "Task", title: "Raced write" }, body: "" });
+    return new Response("{}", { status: 200 });
   };
   const handle = await bootUiServer({ mode: "dir", port: 0, router, bundle, sessionSecret: SECRET });
   return { handle, origin: `http://${handle.host}:${handle.port}`, dir, bundle, putEntered };
@@ -832,9 +831,7 @@ async function bootWithHeldPut(hold: (release: () => void) => Promise<void> | vo
 
 function sendPut(origin: string, id: string): Promise<unknown> {
   return fetch(`${origin}/v0/bundles/default/docs/${id}`, {
-    method: "PUT",
-    headers: { cookie: `aslite_ui_session=${SECRET}`, "content-type": "application/json", "x-requested-with": "test" },
-    body: JSON.stringify({ frontmatter: { type: "Task", title: "Raced write" }, body: "" }),
+    headers: { cookie: `aslite_ui_session=${SECRET}` },
     // The socket is severed by the shutdown under test, so this fetch's rejection is expected.
   }).catch(() => undefined);
 }

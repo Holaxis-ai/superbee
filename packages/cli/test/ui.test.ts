@@ -5,7 +5,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -537,6 +537,54 @@ test("ui --dir with one document whose frontmatter is invalid YAML: the list, th
       const edges = await get("/__ui/edges?from=tasks/good");
       assert.equal(edges.status, 200);
       assert.deepEqual(((await edges.json()) as { skipped: { id: string }[] }).skipped.map((row) => row.id), ["tasks/bad"]);
+    } finally {
+      resolveShutdown();
+      await run;
+    }
+  } finally {
+    await cleanup();
+  }
+});
+
+test("ui --dir: a session holder cannot change a document through the UI server; nothing there skips the operations' write rules", async () => {
+  const { dir, cleanup } = await makeFixtureBundle();
+  try {
+    await writeDoc({ root: dir }, { id: "tasks/x", frontmatter: { type: "Task", title: "X" }, body: "before" });
+    const file = path.join(dir, "tasks", "x.md");
+    const before = await readFile(file, "utf8");
+    let out = "";
+    let resolveShutdown!: () => void;
+    const shutdown = new Promise<void>((resolve) => {
+      resolveShutdown = resolve;
+    });
+    const run = ui(["--dir", dir, "--port", "0", "--json"], {
+      stdout: (s) => (out += s),
+      bootUiServer,
+      waitForShutdown: () => shutdown,
+      openBrowser: () => {},
+      writeUrlFile: async () => {},
+      clearUrlFile: async () => {},
+    });
+    try {
+      while (!out) await new Promise((r) => setTimeout(r, 5));
+      const receipt = JSON.parse(out) as { url: string };
+      const origin = new URL(receipt.url).origin;
+      const cookie = ((await fetch(receipt.url)).headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+      const headers = { cookie, "content-type": "application/json", "X-Requested-With": "superbee-ui" };
+      const doc = JSON.stringify({ frontmatter: { type: "Task", title: "X", status: "done" }, body: "after" });
+      const attempts: [string, string, string | undefined][] = [
+        ["PUT", "/v0/bundles/default/docs/tasks/x", doc],
+        ["DELETE", "/v0/bundles/default/docs/tasks/x", undefined],
+        ["PUT", "/v0/bundles/default/docs/docs/bundle", doc],
+        ["POST", "/v0/bundles/default/operations", JSON.stringify({ operation: "put", id: "tasks/x" })],
+        ["PUT", "/v0/bundles/default/blobs/views/x.html", "<p>x</p>"],
+      ];
+      for (const [method, route, body] of attempts) {
+        const response = await fetch(origin + route, { method, headers, ...(body === undefined ? {} : { body }) });
+        assert.equal(response.status, 405, `${method} ${route}`);
+      }
+      assert.equal(await readFile(file, "utf8"), before);
+      await assert.rejects(readFile(path.join(dir, "docs", "bundle.md"), "utf8"));
     } finally {
       resolveShutdown();
       await run;
