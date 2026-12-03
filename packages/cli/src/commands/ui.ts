@@ -1,8 +1,8 @@
 import { offerManagedDocument } from "../ui/managed-authority.js";
 import { currentHost, captureRuntimeCallback } from "../runtime-context.js";
 // `superbee ui [--dir <path>] [--port <n>] [--open]` — boot the local
-// web UI (plans/ui-v1.md rev 3.2): the SPA plus a same-origin `/v0/*` surface, the reference
-// router mounted in-process over a local bundle.
+// web UI (plans/ui-v1.md rev 3.2): the SPA, which reads the bundle through the local read
+// operations behind `POST /__ui/operations`.
 //
 // AXI shape: the TOON receipt (the resolved, TOKENIZED url — carries the
 // per-run session secret the first load exchanges for a cookie) prints FIRST, then the command
@@ -50,8 +50,7 @@ Usage:
   superbee ui --stop [--dir <path>] [--actor <name>] [--abandon]
 
 Options:
-  --dir <path>          Bundle directory (default: discovered from the cwd) — mounts the
-                         bundle's wire routes in-process
+  --dir <path>          Bundle directory (default: discovered from the cwd)
   --port <p>            Port to bind (default: 0 — an OS-assigned ephemeral port)
   --actor <name>        Advisory identity for human-confirmed local View actions. Precedence:
                          --actor > SUPERBEE_ACTOR > absent. On an

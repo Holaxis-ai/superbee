@@ -18,9 +18,8 @@ import { DocumentOffers } from "./document-offers.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { RequestBodyTooLargeError, requestFromIncomingMessage, writeResponseToServerResponse } from "./node-http.js";
-import { assertSafeBlobKey, queryHeads, type Bundle } from "@superbee/core";
+import type { Bundle } from "@superbee/core";
 import { LEGACY_PAGE_MIGRATION_HELP } from "@superbee/core/bundle-health";
-import { parseRegistration } from "@superbee/core/page";
 import { isAllowedHost } from "./host.js";
 import { observeResponseCompletion } from "./response-completion.js";
 import { checkAuth, constantTimeEqual, mintSessionSecret, sessionCookieHeader } from "./session.js";
@@ -161,7 +160,7 @@ export interface UiServerOptions extends CommonUiServerOptions {
    * Consumer-owned: runs one read operation of `@superbee/operations` over `bundle` and answers its
    * envelope (`{ ok: true, operationId, data }` or the refusal), as the CLI's other doors run it.
    * The shell reads bundle content only through this; the runtime never reads documents itself.
-   * It offers reads only: a write operation's id answers `unknown_operation`.
+   * It is called only with an id in {@link UI_READ_OPERATIONS}.
    */
   runOperation: (operationId: string, input: unknown, signal: AbortSignal) => Promise<unknown>;
   /** Process management exists only for CLI-owned local instances. */
@@ -442,7 +441,7 @@ function viewHostResponse(): Response {
 
 /**
  * Mint an immutable launch through view-runtime's registered-source authority. The host owns only
- * request parsing, legacy entry-key lookup, and translation into its HTTP response contract.
+ * request parsing and translation into its HTTP response contract.
  */
 function mintFailureResponse(options: UiServerOptions, registryId: string, error: unknown): Response {
   if (error instanceof ViewNotFoundError) {
@@ -470,40 +469,20 @@ function mintFailureResponse(options: UiServerOptions, registryId: string, error
 }
 
 async function handleMint(req: Request, runtime: UiRuntime, options: UiServerOptions): Promise<Response> {
-  let payload: { registryId?: unknown; key?: unknown };
+  let payload: { registryId?: unknown };
   try {
-    payload = (await req.json()) as { registryId?: unknown; key?: unknown };
+    payload = (await req.json()) as { registryId?: unknown };
   } catch {
     return jsonError(400, "USAGE", "request body must be JSON { registryId }");
   }
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
     return jsonError(400, "USAGE", "request body must contain exactly registryId");
   }
-  const keys = Object.keys(payload).sort();
-  if (keys.length !== 1 || (keys[0] !== "registryId" && keys[0] !== "key")) {
+  const keys = Object.keys(payload);
+  if (keys.length !== 1 || keys[0] !== "registryId") {
     return jsonError(400, "USAGE", "request body must contain exactly registryId");
   }
-  let registryId = typeof payload.registryId === "string" ? payload.registryId.trim() : "";
-  const legacyKey = typeof payload.key === "string" ? payload.key.trim() : "";
-  if (!registryId && legacyKey) {
-    try {
-      assertSafeBlobKey(legacyKey);
-    } catch {
-      return jsonError(400, "USAGE", "the View entry key is invalid");
-    }
-    const matches: string[] = [];
-    try {
-      const heads = await queryHeads(options.bundle, { type: "View" }, { onSkip: () => {} });
-      for (const head of heads) {
-        const registration = parseRegistration(head.id, head.frontmatter);
-        if (registration?.entry === legacyKey) matches.push(registration.id);
-      }
-    } catch {
-      return jsonError(502, "RUNTIME", "could not read the View registry");
-    }
-    registryId = matches.sort()[0] ?? "";
-    if (!registryId) return jsonError(403, "FORBIDDEN", `'${legacyKey}' is not the entry of any valid registered View`);
-  }
+  const registryId = typeof payload.registryId === "string" ? payload.registryId.trim() : "";
   if (!registryId) return jsonError(400, "USAGE", "request body must include a non-empty registryId");
 
   let launch: Awaited<ReturnType<typeof mintActiveViewLaunch>>;
@@ -748,14 +727,32 @@ async function verifyViewDelivery(req: Request, options: UiServerOptions, runtim
   return actionJson({ delivered: runtime.deliveredLaunches.has(launch) });
 }
 
+/**
+ * The reads the shell makes, by name: the only ids `POST /__ui/operations` runs. Named, not derived
+ * from each contract's `writes` flag, so a write cannot join this door by omission; a test fails
+ * when the shell calls an id that is not here.
+ */
+export const UI_READ_OPERATIONS: readonly string[] = Object.freeze([
+  "bundles.model.v1",
+  "documents.edges.v1",
+  "documents.query.v1",
+  "documents.read.v1",
+  "views.list.v1",
+]);
+
 /** The shell's one data path: a read operation, answered as its envelope. */
 async function runOperation(req: Request, options: UiServerOptions, runtime: UiRuntime): Promise<Response> {
   const payload = await trustedPayload(req, ["operationId", "input"], "operation");
   if (payload instanceof Response) return payload;
-  if (typeof payload.operationId !== "string" || payload.operationId.length === 0 || payload.operationId.length > 128) {
-    return jsonError(400, "USAGE", "operationId must be a non-empty string of at most 128 characters");
+  const operationId = payload.operationId;
+  if (typeof operationId !== "string" || !UI_READ_OPERATIONS.includes(operationId)) {
+    return actionJson({
+      ok: false,
+      operationId: typeof operationId === "string" ? operationId.slice(0, 128) : "",
+      error: { code: "unknown_operation", message: "the shell runs only its named reads", retryable: false },
+    });
   }
-  return actionJson(await options.runOperation(payload.operationId, payload.input, runtime.shutdown.signal));
+  return actionJson(await options.runOperation(operationId, payload.input, runtime.shutdown.signal));
 }
 
 async function handleViewBridge(req: Request, runtime: UiRuntime): Promise<Response> {

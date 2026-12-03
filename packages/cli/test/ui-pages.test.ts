@@ -262,7 +262,7 @@ test("REQUIRED: a page nonce is rejected by every data route (it is not the sess
     const mint = await fetch(`${origin}/__page/mint`, {
       method: "POST",
       headers: { cookie: `aslite_ui_session=${SECRET}`, "content-type": "application/json", "x-requested-with": "test" },
-      body: JSON.stringify({ key: "pages/test.html" }),
+      body: JSON.stringify({ registryId: "pages-registry/test" }),
     });
     assert.equal(mint.status, 200);
     const { nonce, url } = (await mint.json()) as { nonce: string; url: string };
@@ -304,7 +304,7 @@ test("the session token does NOT open the page route to arbitrary keys (it is no
 test("mint requires BOTH a session AND X-Requested-With (CSRF belt)", async () => {
   const { origin, cleanup } = await bootPagesServer();
   try {
-    const body = JSON.stringify({ key: "pages/test.html" });
+    const body = JSON.stringify({ registryId: "pages-registry/test" });
     const headersJson = { "content-type": "application/json" };
     // No session at all.
     assert.equal((await fetch(`${origin}/__page/mint`, { method: "POST", headers: headersJson, body })).status, 403);
@@ -329,35 +329,22 @@ test("mint requires BOTH a session AND X-Requested-With (CSRF belt)", async () =
   }
 });
 
-test("mint of an unsafe key (traversal / reserved .md) is a USAGE error, not a nonce", async () => {
-  const { origin, cleanup } = await bootPagesServer();
-  try {
-    const res = await fetch(`${origin}/__page/mint`, {
-      method: "POST",
-      headers: { cookie: `aslite_ui_session=${SECRET}`, "content-type": "application/json", "x-requested-with": "test" },
-      body: JSON.stringify({ key: "../../etc/hosts" }),
-    });
-    assert.equal(res.status, 400);
-  } finally {
-    await cleanup();
-  }
-});
-
 test("A1: mint is confined to REGISTERED page entries — an off-limits blob cannot be minted/exfiltrated", async () => {
   const { origin, cleanup } = await bootPagesServer();
-  const mintKey = (key: string) =>
+  const mint = (registryId: string) =>
     fetch(`${origin}/__page/mint`, {
       method: "POST",
       headers: { cookie: `aslite_ui_session=${SECRET}`, "content-type": "application/json", "x-requested-with": "test" },
-      body: JSON.stringify({ key }),
+      body: JSON.stringify({ registryId }),
     });
   try {
-    // A REAL, existing blob that is not a page (not under pages/, not a registered entry) -> refused.
-    assert.equal((await mintKey("secrets/creds.bin")).status, 403);
-    // Under the page prefix but NOT declared by any type:Page doc -> refused.
-    assert.equal((await mintKey("pages/not-registered.html")).status, 403);
+    // A registration that declares a REAL, existing blob that is not a page (off the View prefixes) -> refused.
+    assert.equal((await mint("views-registry/offprefix")).status, 403);
+    // A blob id, or a registry id no document holds, is not a registration -> refused.
+    assert.equal((await mint("secrets/creds.bin")).status, 404);
+    assert.equal((await mint("pages-registry/not-registered")).status, 404);
     // The registered page entry -> still minted (happy path intact).
-    assert.equal((await mintKey("pages/test.html")).status, 200);
+    assert.equal((await mint("pages-registry/test")).status, 200);
   } finally {
     await cleanup();
   }
@@ -365,13 +352,7 @@ test("A1: mint is confined to REGISTERED page entries — an off-limits blob can
 
 test("LOCATION-SURVIVAL + REJECTION PIN: a View mints from either folder generation, but a legacy Page-TYPED doc no longer mints", async () => {
   const { origin, cleanup } = await bootPagesServer();
-  const mintKey = (key: string) =>
-    fetch(`${origin}/__page/mint`, {
-      method: "POST",
-      headers: { cookie: `aslite_ui_session=${SECRET}`, "content-type": "application/json", "x-requested-with": "test" },
-      body: JSON.stringify({ key }),
-    });
-  const mintRegistryId = (registryId: string) =>
+  const mint = (registryId: string) =>
     fetch(`${origin}/__page/mint`, {
       method: "POST",
       headers: { cookie: `aslite_ui_session=${SECRET}`, "content-type": "application/json", "x-requested-with": "test" },
@@ -379,9 +360,9 @@ test("LOCATION-SURVIVAL + REJECTION PIN: a View mints from either folder generat
     });
   try {
     // A current-location View mints and serves.
-    const mint = await mintKey("views/board.html");
-    assert.equal(mint.status, 200, "a registered View entry must mint");
-    const { url } = (await mint.json()) as { url: string };
+    const minted = await mint("views-registry/board");
+    assert.equal(minted.status, 200, "a registered View must mint");
+    const { url } = (await minted.json()) as { url: string };
 
     // ...and the shell fetches its bytes through the nonce route, still under the View CSP.
     const page = await fetch(`${origin}${url}`, SHELL_FETCH);
@@ -391,19 +372,18 @@ test("LOCATION-SURVIVAL + REJECTION PIN: a View mints from either folder generat
     assert.match(Buffer.from(await page.arrayBuffer()).toString("utf8"), /<title>board<\/title>/);
 
     // Legacy LOCATIONS survive: the View-typed doc under pages-registry//pages/ still mints.
-    assert.equal((await mintKey("pages/test.html")).status, 200, "a View at the legacy locations must keep minting");
+    assert.equal((await mint("pages-registry/test")).status, 200, "a View at the legacy locations must keep minting");
 
     // REJECTION PIN (tasks/remove-legacy-page-bridge-support): the legacy Page-TYPED doc is no
-    // longer a registration — neither its entry key nor its registry id mints, even though the
-    // blob bytes exist. Restoring 'Page' to the accepted names turns this red.
-    assert.equal((await mintKey("pages/retired.html")).status, 403, "a Page-typed doc's entry must not mint");
-    const retired = await mintRegistryId("pages-registry/retired");
+    // longer a registration — its registry id does not mint, even though the blob bytes exist.
+    // Restoring 'Page' to the accepted names turns this red.
+    const retired = await mint("pages-registry/retired");
     assert.equal(retired.status, 403, "a Page-typed registry id must not mint");
     const envelope = (await retired.json()) as { error?: { message?: string } };
     assert.match(String(envelope.error?.message), /migrate-legacy-view-names/, "the refusal points at the remedy");
 
-    // Confinement is intact under the new prefix: views/ alone is not registration.
-    assert.equal((await mintKey("views/not-registered.html")).status, 403);
+    // Confinement is intact under the new prefix: a View id with no registration does not mint.
+    assert.equal((await mint("views-registry/not-registered")).status, 404);
   } finally {
     await cleanup();
   }
@@ -411,24 +391,23 @@ test("LOCATION-SURVIVAL + REJECTION PIN: a View mints from either folder generat
 
 test("ONE-PREDICATE: an entry declared ONLY by an invalid registration cannot mint (dir mode) — invalid registry id, malformed entry, off-prefix entry", async () => {
   const { origin, cleanup } = await bootPagesServer();
-  const mintKey = (key: string) =>
+  const mint = (registryId: string) =>
     fetch(`${origin}/__page/mint`, {
       method: "POST",
       headers: { cookie: `aslite_ui_session=${SECRET}`, "content-type": "application/json", "x-requested-with": "test" },
-      body: JSON.stringify({ key }),
+      body: JSON.stringify({ registryId }),
     });
   try {
     // notes/loose (type View, valid entry, INVALID registry id) declares pages/loose.html and its
     // bytes exist — the launcher rejects that doc, so mint must too.
-    assert.equal((await mintKey("pages/loose.html")).status, 403, "an invalid registry id must not put its entry on the allowlist");
-    // pages-registry/spacey declares a NONEMPTY entry that fails the entry grammar; the key itself
-    // passes blob-key safety AND the prefix guard, so a 403 here is the registration predicate.
-    assert.equal((await mintKey("pages/has space.html")).status, 403, "a malformed declared entry must not mint");
+    assert.notEqual((await mint("notes/loose")).status, 200, "an invalid registry id must not mint");
+    // pages-registry/spacey declares a NONEMPTY entry that fails the entry grammar: the registration predicate refuses it.
+    assert.equal((await mint("pages-registry/spacey")).status, 403, "a malformed declared entry must not mint");
     // views-registry/offprefix declares an off-prefix entry — never mintable (prefix guard AND predicate).
-    assert.equal((await mintKey("secrets/creds.bin")).status, 403);
+    assert.equal((await mint("views-registry/offprefix")).status, 403);
     // The valid registrations on the same board still mint (the predicate rejects docs, not the board).
-    assert.equal((await mintKey("pages/test.html")).status, 200);
-    assert.equal((await mintKey("views/board.html")).status, 200);
+    assert.equal((await mint("pages-registry/test")).status, 200);
+    assert.equal((await mint("views-registry/board")).status, 200);
   } finally {
     await cleanup();
   }
@@ -440,7 +419,7 @@ test("ONE-PREDICATE: serve-time re-verification rides the same predicate — an 
     const mint = await fetch(`${origin}/__page/mint`, {
       method: "POST",
       headers: { cookie: `aslite_ui_session=${SECRET}`, "content-type": "application/json", "x-requested-with": "test" },
-      body: JSON.stringify({ key: "pages/test.html" }),
+      body: JSON.stringify({ registryId: "pages-registry/test" }),
     });
     assert.equal(mint.status, 200);
     const { url } = (await mint.json()) as { url: string };
@@ -645,7 +624,7 @@ test("P1: deleting a page's registry doc revokes its LIVE nonce — page bytes s
     const mint = await fetch(`${origin}/__page/mint`, {
       method: "POST",
       headers: { cookie: `aslite_ui_session=${SECRET}`, "content-type": "application/json", "x-requested-with": "test" },
-      body: JSON.stringify({ key: "pages/test.html" }),
+      body: JSON.stringify({ registryId: "pages-registry/test" }),
     });
     assert.equal(mint.status, 200);
     const { url } = (await mint.json()) as { url: string };
@@ -665,7 +644,7 @@ test("P1: retargeting a page's registry doc revokes its OLD nonce — the old ke
     const mint = await fetch(`${origin}/__page/mint`, {
       method: "POST",
       headers: { cookie: `aslite_ui_session=${SECRET}`, "content-type": "application/json", "x-requested-with": "test" },
-      body: JSON.stringify({ key: "pages/test.html" }),
+      body: JSON.stringify({ registryId: "pages-registry/test" }),
     });
     assert.equal(mint.status, 200);
     const { url: oldUrl } = (await mint.json()) as { url: string };
@@ -688,7 +667,7 @@ test("P1: retargeting a page's registry doc revokes its OLD nonce — the old ke
     const remint = await fetch(`${origin}/__page/mint`, {
       method: "POST",
       headers: { cookie: `aslite_ui_session=${SECRET}`, "content-type": "application/json", "x-requested-with": "test" },
-      body: JSON.stringify({ key: "pages/test2.html" }),
+      body: JSON.stringify({ registryId: "pages-registry/test" }),
     });
     assert.equal(remint.status, 200);
     const { url: newUrl } = (await remint.json()) as { url: string };
@@ -708,7 +687,7 @@ test("P1: shell assets AND page bytes both send Referrer-Policy: no-referrer (th
     const mint = await fetch(`${origin}/__page/mint`, {
       method: "POST",
       headers: { cookie: `aslite_ui_session=${SECRET}`, "content-type": "application/json", "x-requested-with": "test" },
-      body: JSON.stringify({ key: "pages/test.html" }),
+      body: JSON.stringify({ registryId: "pages-registry/test" }),
     });
     assert.equal(mint.status, 200);
     const { url } = (await mint.json()) as { url: string };
@@ -849,7 +828,7 @@ function sendPut(origin: string, id: string): Promise<unknown> {
   return fetch(`${origin}/__ui/operations`, {
     method: "POST",
     headers: { cookie: `aslite_ui_session=${SECRET}`, "content-type": "application/json", "x-requested-with": "superbee-ui" },
-    body: JSON.stringify({ operationId: "test.held-write", input: { id } }),
+    body: JSON.stringify({ operationId: "documents.read.v1", input: { id } }),
     // The socket is severed by the shutdown under test, so this fetch's rejection is expected.
   }).catch(() => undefined);
 }

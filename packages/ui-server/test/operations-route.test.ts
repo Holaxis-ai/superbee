@@ -8,7 +8,10 @@ import assert from "node:assert/strict";
 import { MemoryBackend, writeDoc, type Bundle } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
 import { localOperations, localPorts } from "@superbee/operations/local";
-import { bootUiServer, type UiServerHandle } from "../src/server.js";
+import { readFile, readdir } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { UI_READ_OPERATIONS, bootUiServer, type UiServerHandle } from "../src/server.js";
 
 const SECRET = "operations-route-secret";
 
@@ -86,7 +89,6 @@ test("the route takes only the shell's own JSON request", async () => {
   try {
     assert.equal((await post(server, { operationId: "documents.read.v1", input: {} }, { "x-requested-with": "" })).status, 403);
     assert.equal((await post(server, { operationId: "documents.read.v1" })).status, 400);
-    assert.equal((await post(server, { operationId: "", input: {} })).status, 400);
     assert.equal(
       (await fetch(`http://${server.host}:${server.port}/__ui/operations`, { method: "POST", body: "{}" })).status,
       403,
@@ -106,5 +108,38 @@ test("a runner that fails is a server error, never an empty answer", async () =>
     assert.equal((await post(server, { operationId: "views.list.v1", input: {} })).status, 500);
   } finally {
     await server.close();
+  }
+});
+
+test("the route runs only the shell's named reads, before the runner sees anything", async () => {
+  const seen: string[] = [];
+  const { server } = await boot(async (id) => {
+    seen.push(id);
+    return { ok: true, operationId: id, data: {} };
+  });
+  try {
+    for (const operationId of ["documents.update.v1", "bundles.inspect.v1", "documents.search.v1", "__proto__", 7]) {
+      const answer = (await (await post(server, { operationId, input: {} })).json()) as { ok: boolean; error: { code: string } };
+      assert.deepEqual([answer.ok, answer.error.code], [false, "unknown_operation"], String(operationId));
+    }
+    assert.deepEqual(seen, []);
+  } finally {
+    await server.close();
+  }
+});
+
+test("the named reads are exactly the ids the shell calls, and each is a read", async () => {
+  const uiSrc = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../ui/src");
+  const called = new Set<string>();
+  for (const entry of await readdir(uiSrc, { recursive: true })) {
+    if (!/\.tsx?$/.test(entry) || /\.test\.tsx?$/.test(entry)) continue;
+    const source = await readFile(path.join(uiSrc, entry), "utf8");
+    for (const match of source.matchAll(/runOperation(?:<[^(]*>)?\(\s*"([^"]+)"/g)) called.add(match[1]!);
+  }
+  assert.deepEqual([...called].sort(), [...UI_READ_OPERATIONS].sort());
+  for (const id of UI_READ_OPERATIONS) {
+    const operation = localOperations.find(({ contract }) => contract.id === id);
+    assert.ok(operation, `${id} is a local operation`);
+    assert.notEqual(operation.contract.writes, true, `${id} must not write`);
   }
 });

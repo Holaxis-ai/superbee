@@ -2,6 +2,7 @@ import { captureRuntimeCallback } from "../runtime-context.js";
 // CLI-owned adapter for the reusable loopback UI runtime. Generated asset bytes and bundle-name
 // policy stay in this package; the listener/session/View/SSE mechanics live below it.
 import {
+  UI_READ_OPERATIONS,
   bootUiServer as bootUiServerRuntime,
   type UiServerHandle,
   type UiServerOptions as RuntimeUiServerOptions,
@@ -9,7 +10,7 @@ import {
 import type { Bundle } from "@superbee/core";
 import { renderDocumentToStaticHtml } from "@superbee/markdown-renderer/static";
 import { deriveBundleDisplayName } from "../bundle-name.js";
-import { localReadOperationIds, runLocalOperation } from "../local-operations.js";
+import { runLocalOperation } from "../local-operations.js";
 import { serveEmbeddedUiAsset } from "./assets.js";
 import { createSharingLoader, createWorkspacesLoader } from "./sharing.js";
 import { LocalViewAuthorizationStore } from "./view-authorizations.js";
@@ -37,6 +38,6 @@ export function bootUiServer(options: UiServerOptions): Promise<UiServerHandle> 
     loadSharingSummary: createSharingLoader(options.bundle.root),
     loadWorkspaces: createWorkspacesLoader(options.bundle.root),
     runOperation: (operationId, input, signal) =>
-      runLocalOperation(options.bundle, operationId, input, { operations: localReadOperationIds(), signal }),
+      runLocalOperation(options.bundle, operationId, input, { operations: UI_READ_OPERATIONS, signal }),
   });
 }
