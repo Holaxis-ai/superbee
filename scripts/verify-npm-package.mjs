@@ -295,17 +295,14 @@ export function assertPackageReadmeMetadata(manifest, readme) {
 
 export function assertPackageReadmeReleaseChannel(version, readme) {
   const stableInstall = /^[ \t]*npm install -g superbee[ \t]*$/m;
-  const prereleaseInstall = /^[ \t]*npm install -g superbee@next[ \t]*$/m;
-  const stalePrereleaseInstall = /npm install -g superbee@next/;
-  if (version.includes("-")) {
-    assert.match(readme, prereleaseInstall, "prerelease README must install through the next channel");
-    return;
-  }
-  assert.match(readme, stableInstall, "stable README must install the stable package by default");
+  const prereleaseInstall = /npm install -g superbee@next/;
+  // One README for every version: a stable release exists, so a prerelease's page also gives the
+  // plain install command and nobody edits the README when the channel changes.
+  assert.match(readme, stableInstall, `the ${version} README must install the stable package by default`);
   assert.doesNotMatch(
     readme,
-    stalePrereleaseInstall,
-    "stable README must remove the temporary superbee@next install command",
+    prereleaseInstall,
+    "the README must not carry the temporary superbee@next install command",
   );
 }
 

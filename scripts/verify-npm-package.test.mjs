@@ -111,10 +111,12 @@ test("stable npm docs reject a relocated prerelease install command anywhere in 
     "npm install -g superbee",
     "npm install -g superbee@next",
   ].join("\n");
-  assert.throws(
-    () => assertPackageReadmeReleaseChannel("1.0.0", relocated),
-    /remove the temporary superbee@next install command/,
-  );
+  for (const version of ["1.0.0", "1.0.1-pre.1"]) {
+    assert.throws(
+      () => assertPackageReadmeReleaseChannel(version, relocated),
+      /must not carry the temporary superbee@next install command/,
+    );
+  }
 });
 
 test("the Superbee package installs beside Aslite and survives its removal", async () => {
