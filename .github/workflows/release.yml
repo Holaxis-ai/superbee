@@ -214,6 +214,7 @@ jobs:
               cat publish.err >&2
               [ "$RC" -eq 0 ] && return 0
               grep -q 'TLOG_CREATE_ENTRY_ERROR' publish.err || return "$RC"
+              [ "$ATTEMPT" -lt 4 ] || break
               echo "::warning::transparency log refused the attestation (attempt $ATTEMPT); trying again"
               sleep $((ATTEMPT * 20))
             done
