@@ -9,9 +9,9 @@
  * `documents.delete.v1` (`runDelete`): the operations hosted and the local app run too. A
  * command's run step calls `runMutation`, `runUpdate`, `runVerify` or `runDelete`, which
  * word nothing; its print step words their failures with `mutationCliError` or `deleteCliError`.
- * `mutateDoc` and `deleteMutatedDoc` do both at once. The mutation-seam boundary test pins that
- * every other CLI writer reaches core's `mutateDocument` only through this module or as a
- * recorded, body-preserving exemption.
+ * `mutateDoc` and `deleteMutatedDoc` do both at once. `runMutation` (and so `mutateDoc`) calls
+ * Core's `mutateDocument` directly; the write-path boundary test keeps that to the commands it
+ * names, and every other CLI write runs an operation.
  */
 import { readFile } from "node:fs/promises";
 import path from "node:path";

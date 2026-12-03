@@ -308,7 +308,7 @@ import { query, readBundleOkfVersion, readDocVersioned } from "./bundle-ops.js";
 import { builtinNames, resolveBuiltinSync } from "./builtin-recipes.js";
 import { materializeRecipeForEdition } from "./recipe-lifecycle/install.js";
 import { droppedLinks } from "./body-replace-guards.js";
-import { mutateDocument, type MutateDocumentOptions, type DocumentMutationResult } from "./document-mutation.js";
+import type { MutateDocumentOptions } from "./document-mutation.js";
 import type { Bundle, Frontmatter, Link, Version } from "./types.js";
 import type { KindRegistry } from "./kinds.js";
 
@@ -601,18 +601,6 @@ export function prepareKindDraftMutation(bundle: Bundle, plan: KindDraftPlan, ex
   return prepared;
 }
 
-export async function appliedKindDraftWarnings(bundle: Bundle, plan: KindDraftPlan): Promise<number> {
-  const applied = (await loadKinds(bundle)).kinds.get(plan.type);
-  return applied ? warningsAfterApply(applied, plan.instances) : plan.warnings;
-}
-/** Recompute what was inspected before applying; callers never reproduce the stale-plan checks. */
-export async function applyKindDraft(bundle: Bundle, type: string, expectedToken: string, options: KindAuthoringWriteOptions & KindAuthoringText = {}): Promise<DocumentMutationResult & { droppedLinks: Link[]; warningsAfterApply: number }> {
-  const plan = await prepareKindDraft(bundle, type, options);
-  const prepared = prepareKindDraftMutation(bundle, plan, expectedToken, options);
-  const result = await mutateDocument(prepared.options);
-  return { ...result, droppedLinks: prepared.droppedLinks, warningsAfterApply: await appliedKindDraftWarnings(bundle, plan) };
-}
-
 export interface PreparedKindDismissal {
   id: string;
   catalog?: CatalogConvention;
@@ -647,13 +635,6 @@ export async function prepareKindDismissal(bundle: Bundle, type: string, options
     },
   };
 }
-export async function dismissKind(bundle: Bundle, type: string, options: KindDismissalOptions = {}): Promise<{ id: string; changed: boolean; result?: DocumentMutationResult; catalog?: CatalogConvention }> {
-  const prepared = await prepareKindDismissal(bundle, type, options);
-  if (!prepared.options) return { id: prepared.id, changed: false };
-  const result = await mutateDocument(prepared.options);
-  return { id: prepared.id, changed: result.changed, result, catalog: prepared.catalog };
-}
-
 /** Typed values are already authored by the caller; existing core validation owns their meaning.
  * Undefined body scaffolds headings, while an explicit empty body remains deliberately empty. */
 export function kindInstanceCandidate(kind: KindConvention, fields: Record<string, unknown>, body?: string): { frontmatter: Frontmatter; body: string } {

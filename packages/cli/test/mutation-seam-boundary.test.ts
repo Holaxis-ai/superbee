@@ -1,14 +1,11 @@
 /**
- * Mutation-seam boundary: CLI document writes use `mutateDoc` and deletions use `deleteMutatedDoc`
- * in mutate.ts for error translation and true-only post-persist hooks. Core owns body-replace
- * guards for candidate writes. Bypasses must carry an explicit invariant; a new one fails this
- * test until routed through the seam or recorded with its own reason.
- * A text tripwire cannot see an aliased import or an indirect
- * reference to the backend; that is its limit.
- *
- * Recipe install and evolution write conventions through core (`@superbee/core/recipe-lifecycle`),
- * which the CLI calls without `mutateDoc`; the invariants that keep those writes body-safe are
- * pinned against the core sources below.
+ * Write-path boundary: CLI commands write documents by running operations (`documents.*`,
+ * `recipes.*`, `kinds.*` from `@superbee/operations`), the same operations hosted and the local app
+ * run. Core's own document writers are called directly from one file only, `mutate.ts`, and only
+ * for the named commands below; a new direct caller fails this test until it runs an operation or
+ * is recorded here with its reason.
+ * A text tripwire cannot see an aliased import or an indirect reference to the backend; that is
+ * its limit.
  */
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -17,11 +14,15 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "../src");
-const CORE_RECIPE_LIFECYCLE = resolve(dirname(fileURLToPath(import.meta.url)), "../../core/src/recipe-lifecycle");
 
-/** The seam itself plus the writers allowed to bypass it, each with the invariant that keeps it safe. */
-const DIRECT_MUTATION_WRITERS: Record<string, string> = {
-  "mutate.ts": "THE seam — the one place the guards are applied.",
+/** Files that call Core's document writers directly, each with the reason it does not run an operation. */
+const DIRECT_CORE_WRITERS: Record<string, string> = {
+  "mutate.ts": "runMutation/mutateDoc: Core's mutateDocument for Artifact create's record write, not yet on operations.",
+};
+
+/** Commands that write through `mutate.ts`'s `runMutation`/`mutateDoc` instead of an operation. */
+const CORE_WRITE_COMMANDS: Record<string, string> = {
+  "commands/artifact.ts": "Artifact create writes its blob and then its record; the record write is not yet on operations.",
 };
 
 function typeScriptFiles(dir: string): string[] {
@@ -39,36 +40,27 @@ function typeScriptFiles(dir: string): string[] {
  * needs no import at all (`backend` is a public field on `Bundle`).
  */
 const DIRECT_WRITE_CALL = /\b(mutateDocument|writeDoc|writeDocVersioned|writeDocVersionedForEdition|deleteDoc)\s*\(|\bbackend\.(write|delete)\s*\(/;
+const CORE_WRITE_HELPER_CALL = /\b(runMutation|mutateDoc)\s*\(/;
 
-test("every CLI document mutation reaches core through the presentation seam, or is a recorded exemption", () => {
+test("only the recorded files call Core's document writers; every other CLI write runs an operation", () => {
   const direct = typeScriptFiles(SRC).filter((file) => DIRECT_WRITE_CALL.test(readFileSync(join(SRC, file), "utf8")));
   assert.deepEqual(
     direct,
-    Object.keys(DIRECT_MUTATION_WRITERS).sort(),
-    "the set of files mutating documents without the CLI seam changed. Route writes through "
-      + "mutateDoc and deletions through deleteMutatedDoc, or add it to DIRECT_MUTATION_WRITERS with the "
-      + "invariant that makes the bypass safe.",
+    Object.keys(DIRECT_CORE_WRITERS).sort(),
+    "the set of files calling Core's document writers changed. Run the write's operation "
+      + "(see mutate.ts's runUpdate, runVerify, runWholeWrite and runDelete), or record the file in "
+      + "DIRECT_CORE_WRITERS with its reason.",
   );
-  for (const [file, reason] of Object.entries(DIRECT_MUTATION_WRITERS)) {
+  const helpers = typeScriptFiles(SRC).filter(
+    (file) => file !== "mutate.ts" && CORE_WRITE_HELPER_CALL.test(readFileSync(join(SRC, file), "utf8")),
+  );
+  assert.deepEqual(
+    helpers,
+    Object.keys(CORE_WRITE_COMMANDS).sort(),
+    "the set of commands writing through runMutation/mutateDoc changed. Run the write's operation "
+      + "instead, or record the command in CORE_WRITE_COMMANDS with its reason.",
+  );
+  for (const [file, reason] of Object.entries({ ...DIRECT_CORE_WRITERS, ...CORE_WRITE_COMMANDS })) {
     assert.ok(reason.trim().length > 0, `${file} needs a reason`);
   }
-});
-
-/**
- * Core writers the CLI reaches without `mutateDoc`, each with the invariant that keeps it safe.
- * `install.ts`: recipe installation writes conventions in create-only mode, so there is never a
- * stored body to lose. `evolution.ts`: additiveConventionCandidate keeps body = existing.body and
- * reports any difference as the RECIPE_EVOLUTION_BODY_REPLACEMENT_UNSUPPORTED blocker; the one
- * body-changing branch requires an EMPTY stored body. Relaxing that rule must route the write
- * through the CLI's mutateDoc.
- */
-test("the recorded exemptions still hold the invariants they are excused by", () => {
-  const install = readFileSync(join(CORE_RECIPE_LIFECYCLE, "install.ts"), "utf8");
-  assert.match(install, /mode:\s*"create-only"/, "core recipe installation must write conventions create-only");
-  const evolution = readFileSync(join(CORE_RECIPE_LIFECYCLE, "evolution.ts"), "utf8");
-  assert.match(
-    evolution,
-    /RECIPE_EVOLUTION_BODY_REPLACEMENT_UNSUPPORTED/,
-    "core recipe evolution must still refuse a body replacement as a plan blocker",
-  );
 });

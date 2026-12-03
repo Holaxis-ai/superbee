@@ -146,6 +146,25 @@ test("plain init keeps open-or-create Recipe transition and idempotence", async 
   }
 });
 
+test("init --recipe installs as recipe add does: a hand-edited convention stops it with the same conflict", async () => {
+  const base = await tempDir();
+  try {
+    const target = path.join(base, "plain");
+    await runInit(["--dir", target, "--recipe", "work-tracking"]);
+    const conventions = path.join(target, "conventions");
+    const [first] = (await readdir(conventions)).filter((name) => name.endsWith(".md")).sort();
+    const file = path.join(conventions, first!);
+    await writeFile(file, (await readFile(file, "utf8")).replace(/\n---\n/, "\n---\nEdited by hand.\n"));
+    const before = await treeSnapshot(target);
+    const refused = await expectRefusal(["--dir", target, "--recipe", "work-tracking"], /cannot be installed: the bundle holds a different .*nothing was written/);
+    assert.equal(refused.code, "ALREADY_EXISTS");
+    assert.deepEqual((refused.details as { conflicts: string[] }).conflicts, [`conventions/${first!.replace(/\.md$/, "")}`]);
+    assertSameTree(before, await treeSnapshot(target));
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
 test("plain init refuses to create the canonical sibling of an existing legacy project bundle", async () => {
   const base = await tempDir();
   try {

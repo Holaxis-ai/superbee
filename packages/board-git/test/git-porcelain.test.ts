@@ -1231,7 +1231,15 @@ test("provision: a repo with NO board branch anywhere → no_board", async () =>
     await writeFile(path.join(dir, "README.md"), "# plain repo\n");
     git(dir, ["add", "-A"]);
     git(dir, ["commit", "-m", "initial"]);
-    assert.deepEqual(provisionBoardWorktree(dir), { kind: "no_board", remoteState: "absent" });
+    assert.deepEqual(provisionBoardWorktree(dir), { kind: "no_board", remoteState: "no_origin" }, "no origin: nothing was checked");
+    const bare = await mkdtemp(path.join(tmpdir(), "aslite-no-board-remote-"));
+    try {
+      git(bare, ["init", "--bare", "-b", "main", "."]);
+      git(dir, ["remote", "add", "origin", bare]);
+      assert.deepEqual(provisionBoardWorktree(dir), { kind: "no_board", remoteState: "absent" }, "origin checked: no board branch there");
+    } finally {
+      await rm(bare, { recursive: true, force: true });
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

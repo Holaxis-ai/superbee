@@ -8,8 +8,24 @@ import { mutateDocument } from "../src/document-mutation.js";
 import { builtinNames, builtinRecipeFiles, loadBuiltinRecipe } from "../src/builtin-recipes.js";
 import { installRecipe } from "../src/recipe-lifecycle/index.js";
 import { loadKinds } from "../src/kinds-load.js";
-import { KindAuthoringError, prepareKindDraft, prepareKindDraftMutation, applyKindDraft, prepareKindDismissal, dismissKind, kindInstanceCandidate, kindDeclaresAnything, draftPlanToken, conventionSlugForType } from "../src/kind-authoring.js";
+import { warningsAfterApply, KindAuthoringError, prepareKindDraft, prepareKindDraftMutation, prepareKindDismissal, kindInstanceCandidate, kindDeclaresAnything, draftPlanToken, conventionSlugForType, type KindAuthoringText, type KindAuthoringWriteOptions, type KindDismissalOptions } from "../src/kind-authoring.js";
 import type { OkfDocument, WriteOptions, Bundle } from "../src/types.js";
+
+// Core keeps the rules (plan, token check, guarded mutation spec, decline record); the doors compose
+// them. These two helpers compose them as the doors do: `kinds.apply-draft.v1` plans again, prepares
+// the mutation against the token and runs it; a decline prepares the record and creates it.
+async function applyDraft(bundle: Bundle, type: string, token: string, options: KindAuthoringWriteOptions & KindAuthoringText = {}) {
+  const plan = await prepareKindDraft(bundle, type, options);
+  const prepared = prepareKindDraftMutation(bundle, plan, token, options);
+  const result = await mutateDocument(prepared.options);
+  const applied = (await loadKinds(bundle)).kinds.get(plan.type);
+  return { ...result, droppedLinks: prepared.droppedLinks, warningsAfterApply: applied ? warningsAfterApply(applied, plan.instances) : plan.warnings };
+}
+async function decline(bundle: Bundle, type: string, options: KindDismissalOptions = {}) {
+  const prepared = await prepareKindDismissal(bundle, type, options);
+  if (!prepared.options) return { id: prepared.id, changed: false };
+  return { id: prepared.id, changed: (await mutateDocument(prepared.options)).changed };
+}
 
 async function fixture(backend = new MemoryBackend(), edition = "0.2") {
   await backend.writeReserved("", "index.md", `---\nokf_version: '${edition}'\n---\n# Bundle\n`);
@@ -44,7 +60,7 @@ test("backend-independent built-in install, Kind draft/apply and typed strict in
     const plan = await prepareKindDraft(bundle, "Research", { inferredBody: () => "Accepted shape.\n" });
     assert.equal(plan.warnings, 0);
     assert.deepEqual(plan.candidateKind.sections, ["Summary"]);
-    const applied = await applyKindDraft(bundle, "Research", plan.token, { inferredBody: () => "Accepted shape.\n", actor: "process:author" });
+    const applied = await applyDraft(bundle, "Research", plan.token, { inferredBody: () => "Accepted shape.\n", actor: "process:author" });
     assert.equal(applied.warningsAfterApply, 0);
     const registry = await loadKinds(bundle), kind = registry.kinds.get("Research")!;
     const instance = kindInstanceCandidate(kind, { title: "B", state: "active" });
@@ -59,7 +75,7 @@ test("a drafted Kind records the door's producer as generated.by; an adopted bui
   for (const edition of ["0.2", "0.3"]) {
     const { bundle, backend } = await fixture(undefined, edition);
     const plan = await prepareKindDraft(bundle, "Research");
-    await applyKindDraft(bundle, "Research", plan.token, { actor: "human:pat", producer: "claude-ai/0.1.0", now });
+    await applyDraft(bundle, "Research", plan.token, { actor: "human:pat", producer: "claude-ai/0.1.0", now });
     const drafted = (await backend.read(plan.candidateDoc.id)).doc.frontmatter;
     assert.deepEqual(drafted.generated, { by: "claude-ai/0.1.0", at: now() }, edition);
     assert.equal(drafted.superbee_updated_by, "human:pat", edition);
@@ -67,7 +83,7 @@ test("a drafted Kind records the door's producer as generated.by; an adopted bui
     await backend.write("tasks/a", { id: "tasks/a", frontmatter: { type: "Task", title: "A" }, body: "" });
     const adopted = await prepareKindDraft(bundle, "Task");
     assert.ok(adopted.catalog, edition);
-    await applyKindDraft(bundle, "Task", adopted.token, { actor: "human:pat", producer: "claude-ai/0.1.0", now });
+    await applyDraft(bundle, "Task", adopted.token, { actor: "human:pat", producer: "claude-ai/0.1.0", now });
     const installed = new MemoryBackend();
     const builtin = loadBuiltinRecipe("work-tracking"); assert.ok(builtin?.ok);
     await installRecipe((await fixture(installed, edition)).bundle, builtin.recipe, { actor: "human:pat" });
@@ -78,7 +94,7 @@ test("a drafted Kind records the door's producer as generated.by; an adopted bui
   }
   const { bundle, backend } = await fixture(undefined, "0.1");
   const plan = await prepareKindDraft(bundle, "Research");
-  await applyKindDraft(bundle, "Research", plan.token, { actor: "human:pat", producer: "claude-ai/0.1.0", now });
+  await applyDraft(bundle, "Research", plan.token, { actor: "human:pat", producer: "claude-ai/0.1.0", now });
   const legacy = (await backend.read(plan.candidateDoc.id)).doc.frontmatter;
   assert.equal(legacy.generated, undefined, "v0.1 records no content producer");
   assert.equal(legacy.actor, "human:pat");
@@ -90,9 +106,9 @@ test("plan token remains exact sha256 of the inspected bytes and forecast", asyn
   const plan = await prepareKindDraft(bundle, "Research", prose);
   const input = { target: plan.candidateDoc.id, candidate: plan.candidateDoc, okfVersion: plan.okfVersion, stats: plan.stats, warnings: plan.warnings };
   assert.equal(draftPlanToken(input), `sha256:${createHash("sha256").update(JSON.stringify(input)).digest("hex")}`);
-  await assert.rejects(() => applyKindDraft(bundle, "Research", plan.token, { inferredBody: () => "Changed.\n" }), refusal("plan-changed"));
+  await assert.rejects(() => applyDraft(bundle, "Research", plan.token, { inferredBody: () => "Changed.\n" }), refusal("plan-changed"));
   await backend.write("notes/b", { id: "notes/b", frontmatter: { type: "Research", title: "B" }, body: "" });
-  await assert.rejects(() => applyKindDraft(bundle, "Research", plan.token, prose), refusal("plan-changed"));
+  await assert.rejects(() => applyDraft(bundle, "Research", plan.token, prose), refusal("plan-changed"));
   await assert.rejects(() => prepareKindDraft(bundle, "Unknown"), refusal("no-instances"));
 });
 
@@ -101,12 +117,12 @@ test("default draft and decline prose is Core's, names no door, and carries the 
   const plan = await prepareKindDraft(bundle, "Research");
   assert.equal(plan.candidateDoc.body, "Drafted from 1 existing 'Research' instance. It ratifies the shape those instances already share; evolve it by adding fields to this Kind.\n");
   assert.equal(plan.candidateDoc.frontmatter.description, "Drafted from 1 existing instance.");
-  const declined = await dismissKind(bundle, "Memo", { reason: "  memos stay freeform  " });
+  const declined = await decline(bundle, "Memo", { reason: "  memos stay freeform  " });
   const doc = (await backend.read(declined.id)).doc;
   assert.equal(doc.frontmatter.description, "Declined: 'Memo' is deliberately unconstrained.");
   assert.match(doc.body, /^The human declined a Kind for 'Memo': memos stay freeform\. /);
   assert.match(doc.body, /Reopen by drafting a Kind for 'Memo'\./);
-  const task = await dismissKind(bundle, "Task");
+  const task = await decline(bundle, "Task");
   const taskBody = (await backend.read(task.id)).doc.body;
   assert.match(taskBody, /^The human declined a Kind for 'Task'\. /);
   assert.match(taskBody, /The builtin recipe 'work-tracking' defines a full 'Task' schema; drafting a Kind/);
@@ -115,18 +131,18 @@ test("default draft and decline prose is Core's, names no door, and carries the 
 
 test("dismiss is declaration-free/idempotent, redraft retains target and reports replaced prose links", async () => {
   const { bundle, backend } = await fixture();
-  const first = await dismissKind(bundle, "Research", { body: () => "Declined [why](notes/a.md).\n" });
+  const first = await decline(bundle, "Research", { body: () => "Declined [why](notes/a.md).\n" });
   assert.equal(first.changed, true);
   assert.equal(kindDeclaresAnything((await loadKinds(bundle)).kinds.get("Research")!), false);
-  assert.equal((await dismissKind(bundle, "Research")).changed, false);
+  assert.equal((await decline(bundle, "Research")).changed, false);
   const moved = (await backend.read(first.id)).doc;
   await backend.write("conventions/custom", { ...moved, id: "conventions/custom" });
   await backend.delete(first.id);
   const plan = await prepareKindDraft(bundle, "Research");
   assert.equal(plan.candidateDoc.id, "conventions/custom");
-  const applied = await applyKindDraft(bundle, "Research", plan.token);
+  const applied = await applyDraft(bundle, "Research", plan.token);
   assert.deepEqual(applied.droppedLinks.map(link => link.text), ["why"]);
-  await assert.rejects(() => dismissKind(bundle, "Research"), refusal("dismiss-governed"));
+  await assert.rejects(() => decline(bundle, "Research"), refusal("dismiss-governed"));
   await assert.rejects(() => prepareKindDraft(bundle, "Research"), refusal("already-governed"));
 });
 
@@ -143,9 +159,9 @@ test("redraft over hand-authored prose keeps the title and names every prose ove
   ]);
   // Editing the prose the reviewer saw invalidates the token even though the candidate is unchanged.
   await backend.write("conventions/research", { id: "conventions/research", frontmatter: authored, body: "Cite two sources.\n" });
-  await assert.rejects(() => applyKindDraft(bundle, "Research", plan.token, { inferredBody: () => "Inferred.\n" }), refusal("plan-changed"));
+  await assert.rejects(() => applyDraft(bundle, "Research", plan.token, { inferredBody: () => "Inferred.\n" }), refusal("plan-changed"));
   const fresh = await prepareKindDraft(bundle, "Research", { inferredBody: () => "Inferred.\n" });
-  await applyKindDraft(bundle, "Research", fresh.token, { inferredBody: () => "Inferred.\n" });
+  await applyDraft(bundle, "Research", fresh.token, { inferredBody: () => "Inferred.\n" });
   assert.equal((await backend.read("conventions/research")).doc.frontmatter.title, "Research findings");
 });
 
@@ -163,7 +179,7 @@ test("redraft previews and applies declarations while keeping unknown nested fie
   assert.equal(Object.hasOwn(plannedFields, "terminal"), false, "an obsolete declaration is removed");
   assert.ok(plan.candidateKind.fields.required.includes("state"));
   assert.deepEqual(plan.replacesFields.find(field => field.field === "fields")?.proposed, plannedFields);
-  const applied = await applyKindDraft(bundle, "Research", plan.token);
+  const applied = await applyDraft(bundle, "Research", plan.token);
   assert.deepEqual(applied.doc.frontmatter.fields, plannedFields);
   assert.deepEqual((await backend.read(id)).doc.frontmatter.fields, plannedFields);
 });
@@ -181,7 +197,7 @@ test("shared mutation spec refuses a changed edition and preserves racing Kind e
     }
   }
   const { bundle, backend } = await fixture(new RacingBackend());
-  await dismissKind(bundle, "Research");
+  await decline(bundle, "Research");
   const plan = await prepareKindDraft(bundle, "Research");
   const { redraftVersion: _version, ...unboundPlan } = plan;
   assert.throws(() => prepareKindDraftMutation(bundle, unboundPlan, plan.token), InvalidInputError);
@@ -195,7 +211,7 @@ test("shared mutation spec refuses a changed edition and preserves racing Kind e
     await backend.write(id, current);
     const approved = await prepareKindDraft(bundle, "Research");
     backend.competing = { ...current, frontmatter: { ...current.frontmatter, fields } };
-    await assert.rejects(() => applyKindDraft(bundle, "Research", approved.token), VersionConflict);
+    await assert.rejects(() => applyDraft(bundle, "Research", approved.token), VersionConflict);
     assert.deepEqual((await backend.read(id)).doc.frontmatter.fields, fields);
   }
 });
@@ -241,9 +257,7 @@ const typeInputRows: readonly { label: string; value: unknown }[] = [
 ];
 const typeAuthoringRoutes = [
   { name: "prepare draft", run: (bundle: Bundle, type: string) => prepareKindDraft(bundle, type) },
-  { name: "apply draft", run: (bundle: Bundle, type: string) => applyKindDraft(bundle, type, "sha256:unused") },
   { name: "prepare dismissal", run: (bundle: Bundle, type: string) => prepareKindDismissal(bundle, type) },
-  { name: "dismiss", run: (bundle: Bundle, type: string) => dismissKind(bundle, type) },
 ];
 for (const row of typeInputRows) test(`public type input agreement: ${row.label} refuses before storage access`, async () => {
   for (const route of typeAuthoringRoutes) {
@@ -275,16 +289,16 @@ for (const type of ["Research", "研究 – Résumé / α?"]) test(`canonical pu
   assert.equal(paddedPlan.token, canonicalPlan.token);
   const prepared = await prepareKindDismissal(bundle, padded, { body });
   assert.equal(prepared.id, canonicalPlan.candidateDoc.id);
-  const first = await dismissKind(bundle, padded, { body });
+  const first = await decline(bundle, padded, { body });
   assert.equal(first.changed, true);
   assert.equal((await backend.read(first.id)).doc.frontmatter.governs, type);
-  assert.equal((await dismissKind(bundle, padded)).changed, false);
-  assert.equal((await dismissKind(bundle, type)).changed, false);
+  assert.equal((await decline(bundle, padded)).changed, false);
+  assert.equal((await decline(bundle, type)).changed, false);
   const redraft = await prepareKindDraft(bundle, padded, { inferredBody: body });
-  await applyKindDraft(bundle, padded, redraft.token, { inferredBody: body });
+  await applyDraft(bundle, padded, redraft.token, { inferredBody: body });
   await assert.rejects(() => prepareKindDraft(bundle, padded), refusal("already-governed"));
   await assert.rejects(() => prepareKindDismissal(bundle, padded), refusal("dismiss-governed"));
-  await assert.rejects(() => dismissKind(bundle, padded), refusal("dismiss-governed"));
+  await assert.rejects(() => decline(bundle, padded), refusal("dismiss-governed"));
 });
 
 
