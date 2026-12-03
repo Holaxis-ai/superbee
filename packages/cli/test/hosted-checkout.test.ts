@@ -83,9 +83,9 @@ interface FakeOptions {
 
 /**
  * The sync route family as the hosted routes answer it. Capabilities, heads and snapshot replay
- * the golden fixtures. Whoami and bundles have no fixture yet; their bodies follow the route
- * source (`src/sync-v1-reads.ts` in hosted PR 587): `{ principalId, credentialId, tenantIds,
- * surface }` and the `bundles.list.v1` result envelope.
+ * the golden fixtures. Whoami and bundles have no fixture yet; their bodies follow what the hosted
+ * service answers: `{ principalId, credentialId, tenantIds, surface }` and the `bundles.list.v1`
+ * result envelope.
  */
 function fakeSyncFamily(options: FakeOptions = {}) {
   const requests: { path: string; body: unknown; authorization: string | null }[] = [];

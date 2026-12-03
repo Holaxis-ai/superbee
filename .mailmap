@@ -1,6 +1,7 @@
 # Canonical author identities. Git records whatever identity a commit was made under; this file maps
 # those to one identity per contributor, so `git shortlog`, `git log`, GitHub's contributor views and
-# blame show one entry each without rewriting any commit.
+# blame show one entry each without rewriting any commit. Rewriting history would invalidate every
+# digest, signed receipt and review approval bound to those commits.
 
 briand-ai <briand@bittr.ai> <wp1@example.invalid>
 

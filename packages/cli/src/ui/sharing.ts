@@ -1,7 +1,7 @@
 import { captureRuntimeCallback } from "../runtime-context.js";
 import { worktreeRootResolvesForOwner } from "../board-runtime.js";
 import { currentHost, currentDistribution, distributionPackageName, distributionBinName } from "../runtime-context.js";
-// The home surface's sharing-chip classifier (PR-B).
+// The home surface's sharing-chip classifier.
 // Maps this bundle's board-channel evidence into ui-server's `SharingSummary` — the CLI
 // owns the mapping, ui-server owns the shape vocabulary, the SPA owns the words.
 //
