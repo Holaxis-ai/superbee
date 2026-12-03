@@ -11,7 +11,7 @@ import { assertPathOutsidePrivateState } from "../private-state-bundle-boundary.
 import { assertActorAcceptedByBundle, resolveActor } from "../actor.js";
 import type { UserStateInput } from "../user-state.js";
 import { nodeSourceTransport } from "./transport.js";
-import { emptyAccepted, isSnapshotBinding, readSourceEnvelope, sourceCanonical, sourceDigest, sourceMachineState, sourceRefusal, sourceStateFile, withSourceState, writeSourceEnvelope, type SourceBinding, type SourceEnvelope } from "./state.js";
+import { commitRefusal, emptyAccepted, isSnapshotBinding, sourceEdition, readSourceEnvelope, sourceCanonical, sourceDigest, sourceMachineState, sourceRefusal, sourceStateFile, withSourceState, writeSourceEnvelope, type SourceBinding, type SourceEnvelope } from "./state.js";
 // Only fixed engine-owned codes may cross the public receipt boundary.
 const PUBLIC_SOURCE_REASONS = new Set([
   "profile_invalid", "profile_mismatch", "mode_invalid", "declaration_invalid", "binding_invalid",
@@ -38,10 +38,11 @@ async function context(feedId:string,dir?:string,stateInput?:UserStateInput) {
   if(feed.frontmatter.type!=="Source Feed" || typeof feed.frontmatter.connector!=="string") throw sourceRefusal("feed_invalid");
   const parsed = parseConnectorDoc(await readDoc(bundle,feed.frontmatter.connector),{kinds:registry});
   if(!parsed.ok) throw sourceRefusal("declaration_invalid");
-  const bound = bindSourceFeed(parsed.connector,feed,registry,{okfVersion:edition==="0.2"?"0.2":"0.1"});
+  const okfVersion = sourceEdition(edition);
+  const bound = bindSourceFeed(parsed.connector,feed,registry,{okfVersion});
   const selection = await selectSourceProfile(bound.source.profile,stateInput);
   if(!selection) throw pluginRefusal("profile_unavailable");
-  return {bundle,root,registry,okfVersion:edition==="0.2"?"0.2" as const:"0.1" as const,connector:parsed.connector,bound,selection};
+  return {bundle,root,registry,okfVersion,connector:parsed.connector,bound,selection};
 }
 async function qualify(c:Awaited<ReturnType<typeof context>>) {
   const profile=await c.selection.load();
@@ -105,18 +106,23 @@ export async function runLocalSource(feed:string,options:LocalSourceOptions,deps
     const adapter = createSourceOverlayAdapter({content,policy:fresh.bound.policy,actor,overlays,accepted:envelope.accepted,sameBundle:true});
     const state = sourceMachineState(file,envelope,adapter,deps.stateInput);
     if(envelope.observation) {await adapter.reconcile(envelope.observation,new Date().toISOString()); await state.publishReconcile();}
-    let persistFailed = false;
+    let persistFailed = false, commitFailure: Record<string,string> | undefined;
     const trackedState = {read:state.read, async write(...args:Parameters<typeof state.write>) {try{return await state.write(...args);}catch(e){persistFailed=true;throw e;}}};
     const receipt = await observeSource({connector:fresh.connector,bound:fresh.bound,profile:fresh.profile,spec:fresh.spec,state:trackedState,
       ...(fresh.bound.source.request?.read_policy === undefined ? {} : {readPolicyApproval:{contract:1 as const,digest:inspectSourceReadPolicy(fresh.connector,fresh.bound).digest}}),
       transport:deps.transport??nodeSourceTransport({credential}),identity:fetchIdentity("Superbee/1 (+https://github.com/Holaxis-ai/superbee)")!,mode:options.complete?"complete":"incremental",
-      commit:async page=>{const result=await adapter.commit(page);state.beginCommit();return result;},
+      commit:async page=>{
+        let result: Awaited<ReturnType<typeof adapter.commit>>;
+        try{result=await adapter.commit(page);}catch(e){commitFailure=commitRefusal(e);throw e;}
+        state.beginCommit();return result;
+      },
     });
     if(persistFailed) throw sourceRefusal("state_persist_failed","RUNTIME");
     adapter.discard();
     const findingResult = await adapter.applyFindings(receipt.findings,receipt.observed_at);
     // Deliberately allowlist values: raw cursor, diagnostics, provider text and thrown details are private.
-    const summary = {operation:"source run",feed,digest:currentBinding.digest,profile:receipt.profile,outcome:receipt.outcome,...(receipt.reason===undefined?{}:{reason:publicSourceReason(receipt.reason)}),retry:receipt.retry,pages:receipt.pages,held:receipt.held,pending:receipt.pending,changes:receipt.changes,pass:receipt.pass,
+    const summary = {operation:"source run",feed,digest:currentBinding.digest,profile:receipt.profile,outcome:receipt.outcome,...(receipt.reason===undefined?{}:{reason:publicSourceReason(receipt.reason)}),
+      ...(receipt.reason==="commit_failed"?{refusal:commitFailure??{code:"unclassified"}}:{}),retry:receipt.retry,pages:receipt.pages,held:receipt.held,pending:receipt.pending,changes:receipt.changes,pass:receipt.pass,
       requests:receipt.requests.map(r=>({method:r.method,purpose:r.purpose,...(r.status?{status:r.status}:{})})),diagnostic_count:receipt.diagnostics.length,finding_count:receipt.findings.length,finding_refusals:findingResult.refusals.length+findingResult.results.filter(r=>r.outcome==="refused").length};
     await writeSourceEnvelope(file,{...envelope,summary} satisfies SourceEnvelope,deps.stateInput);
     return summary;

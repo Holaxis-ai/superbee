@@ -41,6 +41,7 @@ export type {
   FindingsInput,
   IntervalHook,
   OverlayBundle,
+  OverlayEdition,
   OverlayHooks,
   OverlayPlan,
   OverlayPolicy,

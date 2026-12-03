@@ -25,7 +25,7 @@ import { isManagedDocumentMetadataField } from "./managed-document-metadata.js";
 import { overlayCanonicalJson, same } from "./record-overlay/canonical.js";
 import { OverlayRefusal, REFUSAL_CODES } from "./record-overlay/errors.js";
 import { NEVER_OWNED, readOverlayPolicy, workStateFields } from "./record-overlay/policy.js";
-import type { Finding, OverlayPolicy, RecordChange } from "./record-overlay/types.js";
+import type { Finding, OverlayEdition, OverlayPolicy, RecordChange } from "./record-overlay/types.js";
 import { definitionCanonicalJson } from "./recipe-lifecycle/stamp.js";
 import type { ConceptId, Frontmatter, OkfDocument } from "./types.js";
 import type { ValidationWarning } from "./validation.js";
@@ -659,7 +659,7 @@ function duplicates(items: readonly unknown[], block: "record_sources" | "action
 /** Kind rules for one source: ownable, declared, scalar, and enum-safe mapping keys. */
 function sourceKindErrors(source: ConnectorSource, index: number, kind: KindConvention): ConnectorError[] {
   const errors = new Errors();
-  const work = workStateFields(kind, ["0.1", "0.2"]);
+  const work = workStateFields(kind, ["0.1", "0.2", "0.3"]);
   const declared = new Set([...kind.fields.required, ...kind.fields.optional, "title"]);
   for (const [field, mapping] of Object.entries(source.fields)) {
     const at = ["record_sources", index, "fields", field];
@@ -860,13 +860,13 @@ export interface BoundFeed {
  * identity template admits, within the mapping keys, under the source's own completeness and
  * profile. Every refusal is `POLICY_INVALID` naming the feed and the key. `okfVersion` is the content
  * bundle's edition; absent means v0.1, as an undeclared edition does, and an owned list field needs
- * v0.2 because only field actions write lists.
+ * v0.2 or later because only field actions write lists.
  */
 export function bindSourceFeed(
   connector: Connector,
   feed: { id: ConceptId; frontmatter: Frontmatter },
   kinds: KindRegistry,
-  options: { okfVersion?: "0.1" | "0.2" } = {},
+  options: { okfVersion?: OverlayEdition } = {},
 ): BoundFeed {
   const fm = (feed.frontmatter ?? {}) as unknown as Record<string, unknown>;
   const refuse = (key: string, message: string, details: Record<string, unknown> = {}): never => {
@@ -915,8 +915,8 @@ export function bindSourceFeed(
   const policy = readOverlayPolicy(feed, { targetKind: kind! });
   const ownedLists = policy.owned_fields.filter((field) => policy.list_fields?.includes(field));
   const edition = options.okfVersion ?? "0.1";
-  if (ownedLists.length && edition !== "0.2") {
-    refuse("owned_fields", `owned list fields need an OKF v0.2 bundle, and this bundle is v${edition}: ${ownedLists.join(", ")}`, { fields: ownedLists, okf_version: edition });
+  if (ownedLists.length && edition === "0.1") {
+    refuse("owned_fields", `owned list fields need an OKF v0.2 or v0.3 bundle, and this bundle is v${edition}: ${ownedLists.join(", ")}`, { fields: ownedLists, okf_version: edition });
   }
   const result = { policy: { ...policy, target_kind: bound.target_kind, completeness: bound.completeness }, source: bound, kind: kind!, parameters, resource };
   if (bound.request?.read_policy !== undefined) {

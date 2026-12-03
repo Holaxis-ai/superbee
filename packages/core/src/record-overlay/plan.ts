@@ -167,12 +167,12 @@ export async function planRecordOverlay(input: PlanInput): Promise<OverlayPlan> 
     if (Object.keys(decision.apply).length) {
       const fields = decision.apply;
       const props = sourcePropertiesOf(hooks, change);
-      // On v0.1 a removal keeps the patch shape without the upsert, which needs v0.2 field actions;
-      // on v0.2 the grouped write carries it with the removal as an unset.
+      // On v0.1 a removal keeps the patch shape without the upsert, which needs field actions (v0.2
+      // and later); there the grouped write carries it with the removal as an unset.
       const removes = Object.values(fields).some((v) => v.to === undefined);
       steps.push({
         op: "apply-owned-fields", target: overlay!.id, expected_version: overlay!.version, external_id: change.external_id, change_kind: change.change_kind, fields,
-        ...(props && (!removes || content.okfVersion === "0.2") ? { sources: props } : {}),
+        ...(props && (!removes || content.okfVersion !== "0.1") ? { sources: props } : {}),
       });
     }
     for (const c of decision.conflicts) {
@@ -250,7 +250,7 @@ export async function planRecordOverlay(input: PlanInput): Promise<OverlayPlan> 
       diff_summary: summary,
       priority: signal.priority,
       ...aboutDoc,
-      // A source entry's title is text on OKF v0.2; a numeric or boolean record title is written as its text.
+      // A source entry's title is text on OKF v0.2 and later; a numeric or boolean record title is written as its text.
       sources: [{ resource: providerOut, id: change.external_id, ...(recTitle ? { title: typeof recTitle === "number" || typeof recTitle === "boolean" ? String(recTitle) : recTitle } : {}) }],
     };
     const body = signalBody(linkLines, hint, line);

@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { isSourceState, isSourceOverlaySnapshot, MachineStateConflict, type MachineState, type SourceState, type SourceOverlaySnapshot } from "@superbee/core/source-engine";
+import { OverlayRefusal } from "@superbee/core/record-overlay";
 import { CliError } from "../errors.js";
 import { withCliFilesystemMutationLock } from "../filesystem-runtime.js";
 import { canonicalUserStateDir, ensureUserStateRoot, readUserStateFile, writeReadyUserStateFileAtomic0600, type UserStateInput } from "../user-state.js";
@@ -20,7 +21,7 @@ export function sourceDigest(value: unknown): string {
 }
 export interface SnapshotConsent extends Record<string,unknown> {
   v:1; acquisition:"local-snapshot"; root:string; feed:string; document_version:string;
-  core_binding_digest:string; edition:"0.1"|"0.2"; bounds:{input_bytes:number; records:number; envelope_bytes:number};
+  core_binding_digest:string; edition:SourceEdition; bounds:{input_bytes:number; records:number; envelope_bytes:number};
 }
 export function isSnapshotBinding(binding:SourceBinding):binding is SourceBinding & {consent:SnapshotConsent;credential:{kind:"none"}} {
   return binding.consent.acquisition === "local-snapshot";
@@ -32,7 +33,7 @@ function consentValid(binding:SourceBinding):boolean {
     && Object.keys(binding.credential).length===1 && Object.keys(c).every(k=>["v","acquisition","root","feed","document_version","core_binding_digest","edition","bounds"].includes(k))
     && c.v===1 && c.root===binding.root && c.feed===binding.feed && typeof c.document_version==="string"
     && typeof c.core_binding_digest==="string" && /^sha256:[a-f0-9]{64}$/.test(c.core_binding_digest)
-    && ["0.1","0.2"].includes(String(c.edition)) && c.bounds!==null && typeof c.bounds==="object" && !Array.isArray(c.bounds)
+    && ["0.1","0.2","0.3"].includes(String(c.edition)) && c.bounds!==null && typeof c.bounds==="object" && !Array.isArray(c.bounds)
     && Object.keys(c.bounds).length===3 && Object.entries(c.bounds).every(([k,v])=>["input_bytes","records","envelope_bytes"].includes(k)&&Number.isSafeInteger(v)&&Number(v)>0);
 }
 export interface SourceBinding { v:1; root:string; feed:string; digest:string; consent:Record<string,unknown>; credential:{kind:"none"}|{kind:"env";name:string} }
@@ -41,6 +42,24 @@ export const emptyAccepted = (): SourceOverlaySnapshot => ({v:1,entries:[]});
 export const sourceStateFile = (root:string,feed:string):string => `source-${sourceDigest([root,feed]).slice(7)}.json`;
 export function sourceRefusal(reason:string, code:"USAGE"|"RUNTIME"|"CONFLICT"="USAGE"): CliError {
   return new CliError(code, `Local source operation refused (${reason}).`, {details:{reason}});
+}
+export type SourceEdition = "0.1"|"0.2"|"0.3";
+/** The edition a source binds and writes for: an undeclared bundle is OKF 0.1; an edition the overlay does not write is refused here, before any binding. */
+export function sourceEdition(edition:string|null|undefined):SourceEdition {
+  const declared=edition??"0.1";
+  if(declared==="0.1"||declared==="0.2"||declared==="0.3")return declared;
+  throw new CliError("USAGE",`Local source operation refused (okf_edition_unsupported): source feeds write OKF 0.1, 0.2 and 0.3 bundles, and this bundle declares OKF ${JSON.stringify(declared)}.`,
+    {details:{reason:"okf_edition_unsupported",edition:declared}});
+}
+/**
+ * Why a page commit failed, for the public receipt: the overlay's typed refusal (its code, its
+ * reason token and its message, which name only bundle fields and editions) or `unclassified`.
+ * Other thrown text stays private.
+ */
+export function commitRefusal(error:unknown):Record<string,string> {
+  if(!(error instanceof OverlayRefusal))return {code:"unclassified"};
+  const reason=error.details.reason;
+  return {code:error.code,...(typeof reason==="string"&&/^[a-z0-9][a-z0-9.-]{0,63}$/.test(reason)?{reason}:{}),message:error.message};
 }
 export async function readSourceEnvelope(file:string,input:UserStateInput=homedir()):Promise<SourceEnvelope|null> {
   try {

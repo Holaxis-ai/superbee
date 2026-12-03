@@ -6,7 +6,7 @@ import { claimCoordinates, isKindListField, progressStatusStorageField, type Kin
 import type { ConceptId, Frontmatter } from "../types.js";
 import { same, sameSet } from "./canonical.js";
 import { OverlayRefusal, REFUSAL_CODES } from "./errors.js";
-import type { ChangeDecision, OverlayPolicy, PolicyContext, RecordChange, Tell, TextGate } from "./types.js";
+import type { ChangeDecision, OverlayEdition, OverlayPolicy, PolicyContext, RecordChange, Tell, TextGate } from "./types.js";
 
 export const DEFAULT_AUTO_APPLY: readonly string[] = Object.freeze(["changed"]);
 export const DEFAULT_NEEDS_REVIEW: readonly string[] = Object.freeze(["new", "canceled", "disappeared", "page-changed"]);
@@ -19,7 +19,7 @@ export const NEVER_OWNED: ReadonlySet<string> = new Set([
  * The work state of a target Kind, which no feed may own whatever the Kind declares: both editions'
  * progress storage fields and the Kind's resolved claim coordinates on the given editions.
  */
-export function workStateFields(kind: KindConvention | undefined, editions: readonly ("0.1" | "0.2")[]): Set<string> {
+export function workStateFields(kind: KindConvention | undefined, editions: readonly OverlayEdition[]): Set<string> {
   const fields = new Set<string>([progressStatusStorageField("0.1")!, progressStatusStorageField("0.2")!]);
   if (kind) for (const edition of editions) for (const field of claimCoordinates(edition, kind)?.fields ?? []) fields.add(field);
   return fields;
@@ -71,7 +71,7 @@ function policyAt(doc: { id: ConceptId; frontmatter: Frontmatter }, resource: un
   const bad = presentation ? [] : ownedFields.filter((f) => NEVER_OWNED.has(f));
   if (bad.length) refuse(`fields can never be feed-owned: ${bad.join(", ")}`, { key: "owned_fields", fields: bad });
   if (ctx.targetKind) {
-    const work = workStateFields(ctx.targetKind, ["0.1", "0.2"]);
+    const work = workStateFields(ctx.targetKind, ["0.1", "0.2", "0.3"]);
     const claimed = ownedFields.filter((f) => work.has(f));
     if (claimed.length) refuse(`fields hold the work state of ${ctx.targetKind.governs} and can never be feed-owned: ${claimed.join(", ")}`, { key: "owned_fields", fields: claimed });
   }
