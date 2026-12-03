@@ -41,8 +41,14 @@ async function put(backend: MemoryBackend, id: ConceptId, frontmatter: Frontmatt
   return backend.write(id, { id, frontmatter, body });
 }
 
-async function edition(backend: MemoryBackend): Promise<void> {
-  await backend.writeReserved("", "index.md", "---\nokf_version: '0.2'\n---\n# Bundle\n");
+/**
+ * The edition of both bundles. `document-transfer-okf-03.test.ts` runs this whole suite again on
+ * OKF 0.3, the edition `init` creates; the few rules that differ by edition say so where they assert.
+ */
+const EDITION = process.env.SUPERBEE_TRANSFER_TEST_EDITION === "0.3" ? "0.3" : "0.2";
+
+async function edition(backend: MemoryBackend, okfVersion: string = EDITION): Promise<void> {
+  await backend.writeReserved("", "index.md", `---\nokf_version: '${okfVersion}'\n---\n# Bundle\n`);
 }
 
 interface Fixture {
@@ -199,7 +205,10 @@ const RULES: RuleRow[] = [
   { name: "10 malformed", body: "[t](okf://Bad/x.md)", kind: "unchanged", reason: "invalid_qualified" },
   { name: "9 case variant of a source id stays unchanged", body: "[t](A.md)", kind: "unchanged", reason: "case_variant" },
   { name: "9 case variant of an unselected source id stays unchanged", body: "[t](../Findings/f1.md)", kind: "unchanged", reason: "case_variant" },
-  { name: "9 compatibility spelling of a source id is another, absent id", body: "[t](../ｆindings/f1.md)", kind: "qualified", to: "okf://wave/ｆindings/f1.md", present: false },
+  // On OKF 0.3 a link path is a URI reference, so an unencoded non-ASCII path names no document.
+  EDITION === "0.3"
+    ? { name: "9 an unencoded non-ASCII path is not a document link on OKF 0.3", body: "[t](../ｆindings/f1.md)", kind: "unchanged", reason: "non_document" }
+    : { name: "9 compatibility spelling of a source id is another, absent id", body: "[t](../ｆindings/f1.md)", kind: "qualified", to: "okf://wave/ｆindings/f1.md", present: false },
   { name: "reference definition is reported, not rewritten", body: "See [x].\n\n[x]: ../findings/f1.md", kind: "unchanged", reason: "reference_definition" },
 ];
 
@@ -681,7 +690,7 @@ test("resume refuses when the target's alias now names another bundle", async ()
 
 test("an invalid OKF actor is refused before anything is read or written", async () => {
   const fx = await fixture();
-  await assert.rejects(planDocumentTransfer(fx.request({ actor: "not an actor" })), /must be human/);
+  await assert.rejects(planDocumentTransfer(fx.request({ actor: "not an actor" })), EDITION === "0.3" ? /OKF v0\.3 mutation actor 'not an actor' must be <scheme>:<id>/ : /must be human/);
 });
 
 // ── Refresh ────────────────────────────────────────────────────────────────
