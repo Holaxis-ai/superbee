@@ -1,6 +1,6 @@
 import { READ_TIMEOUT_MS, ReadTimeoutError } from "./read.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, getDoc, listAllHeads, listHeadsPage, putDoc } from "./client.js";
+import { getDoc, listAllHeads, listAllHeadsReport } from "./client.js";
 
 function jsonResponse(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
@@ -9,7 +9,9 @@ function jsonResponse(status: number, body: unknown, headers: Record<string, str
 describe("client", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    // A walk is shared only within one task: start each test in a fresh one.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
   });
@@ -24,7 +26,7 @@ describe("client", () => {
       const never = new Promise<never>(() => {});
       if (phase === "headers") fetchMock.mockReturnValue(never);
       else {
-        const response = jsonResponse(200, {}, { "X-Version": "sha256:abc" });
+        const response = jsonResponse(200, {});
         vi.spyOn(response, "json").mockReturnValue(never);
         fetchMock.mockResolvedValue(response);
       }
@@ -38,126 +40,62 @@ describe("client", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("does not turn an uncertain write into a read timeout or retry", async () => {
-    vi.useFakeTimers();
-    try {
-      let reply!: (response: Response) => void;
-      fetchMock.mockReturnValue(new Promise<Response>((resolve) => { reply = resolve; }));
-      let settled = false;
-      const writing = putDoc("tasks/a", { frontmatter: { type: "Task" }, body: "updated" }, "sha256:old").then(() => { settled = true; });
-      await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS * 2);
-      expect(settled).toBe(false);
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(fetchMock.mock.calls[0]![1].signal).toBeUndefined();
-      reply(jsonResponse(200, { ok: true }, { "X-Version": "sha256:new" }));
-      await writing;
-      expect(settled).toBe(true);
-    } finally { vi.useRealTimers(); }
-  });
+  const ok = (operationId: string, data: unknown) => jsonResponse(200, { ok: true, operationId, data });
+  const sent = (call: number) => {
+    const [url, init] = fetchMock.mock.calls[call] as [string, RequestInit];
+    return { url, init, body: JSON.parse(init.body as string) as { operationId: string; input: Record<string, unknown> } };
+  };
 
-  it("listHeadsPage hits the bundle-scoped route with fields=frontmatter and the given type filter", async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(200, { count: 0, docs: [], next_cursor: null }));
-    await listHeadsPage({ type: "Task" });
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe("/v0/bundles/default/docs?fields=frontmatter&limit=50&malformed=skip&type=Task");
-    expect(init.credentials).toBe("same-origin");
-    expect((init.headers as Record<string, string>)["X-Requested-With"]).toBeUndefined(); // GET — no CSRF header required
-  });
-
-  it("listHeadsPage supports a prefix filter instead of (or alongside) type — e.g. a page's conventions/ scan", async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(200, { count: 0, docs: [], next_cursor: null }));
-    await listHeadsPage({ prefix: "conventions/", type: "Convention" });
-    const [url] = fetchMock.mock.calls[0] as [string];
-    expect(url).toBe("/v0/bundles/default/docs?fields=frontmatter&limit=50&malformed=skip&type=Convention&prefix=conventions%2F");
-  });
-
-  it("listHeadsPage forwards a cursor", async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(200, { count: 0, docs: [], next_cursor: null }));
-    await listHeadsPage({ type: "Task" }, "tasks/z");
-    const [url] = fetchMock.mock.calls[0] as [string];
-    expect(url).toContain("cursor=tasks%2Fz");
-  });
-
-  it("listAllHeads follows next_cursor to exhaustion", async () => {
+  it("listAllHeads pages documents.query.v1 in id order until a short page", async () => {
+    const page = Array.from({ length: 100 }, (_, i) => ({ id: `tasks/${String(i).padStart(3, "0")}`, version: "v", frontmatter: { type: "Task" } }));
     fetchMock
-      .mockResolvedValueOnce(
-        jsonResponse(200, {
-          count: 2,
-          docs: [{ id: "tasks/a", version: "v1", frontmatter: { type: "Task", title: "A", status: "todo" } }],
-          next_cursor: "tasks/a",
-        }),
-      )
-      .mockResolvedValueOnce(
-        jsonResponse(200, {
-          count: 2,
-          docs: [{ id: "tasks/b", version: "v2", frontmatter: { type: "Task", title: "B", status: "done" } }],
-          next_cursor: null,
-        }),
-      );
-
-    const all = await listAllHeads({ type: "Task" });
+      .mockResolvedValueOnce(ok("documents.query.v1", { documents: page, skipped: [{ id: "tasks/bad", reason: "yaml" }] }))
+      .mockResolvedValueOnce(ok("documents.query.v1", { documents: [{ id: "tasks/z", version: "v", frontmatter: {} }], skipped: [{ id: "tasks/bad", reason: "yaml" }] }));
+    const listing = await listAllHeadsReport();
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(all.map((d) => d.id)).toEqual(["tasks/a", "tasks/b"]);
-    const secondUrl = (fetchMock.mock.calls[1] as [string])[0];
-    expect(secondUrl).toContain("cursor=tasks%2Fa");
+    expect(sent(0)).toMatchObject({ url: "/__ui/operations", body: { operationId: "documents.query.v1", input: { limit: 100, after: "" } } });
+    expect(sent(0).init.credentials).toBe("same-origin");
+    expect((sent(0).init.headers as Record<string, string>)["X-Requested-With"]).toBe("superbee-ui");
+    expect(sent(1).body.input).toEqual({ limit: 100, after: "tasks/099" });
+    expect(listing.heads).toHaveLength(101);
+    expect(listing.skipped).toEqual([{ id: "tasks/bad", reason: "yaml" }]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fetchMock.mockResolvedValueOnce(ok("documents.query.v1", { documents: [] }));
+    expect(await listAllHeads()).toEqual([]);
   });
 
-  it("getDoc reads the version off X-Version", async () => {
-    fetchMock.mockResolvedValueOnce(
-      jsonResponse(200, { id: "tasks/a", frontmatter: { type: "Task", title: "A" }, body: "x" }, { "X-Version": "sha256:abc" }),
-    );
-    const { doc, version } = await getDoc("tasks/a");
-    expect(doc.id).toBe("tasks/a");
+  it("callers in one task share a walk; a later caller starts its own", async () => {
+    fetchMock.mockImplementation(async () => ok("documents.query.v1", { documents: [{ id: "tasks/a", version: "v", frontmatter: {} }] }));
+    const [a, b] = await Promise.all([listAllHeadsReport(), listAllHeads()]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(a.heads).toEqual(b);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await listAllHeads();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("getDoc reads one document and its version through documents.read.v1", async () => {
+    fetchMock.mockResolvedValueOnce(ok("documents.read.v1", { document: { id: "tasks/a b", frontmatter: { type: "Task" }, body: "x" }, version: "sha256:abc" }));
+    const { doc, version } = await getDoc("tasks/a b");
+    expect(sent(0).body).toEqual({ operationId: "documents.read.v1", input: { documentId: "tasks/a b" } });
+    expect(doc.id).toBe("tasks/a b");
     expect(version).toBe("sha256:abc");
   });
 
-  it("getDoc falls back to a quoted ETag when X-Version is absent", async () => {
-    fetchMock.mockResolvedValueOnce(
-      jsonResponse(200, { id: "tasks/a", frontmatter: { type: "Task" }, body: "" }, { ETag: '"sha256:abc"' }),
-    );
-    const { version } = await getDoc("tasks/a");
-    expect(version).toBe("sha256:abc");
+  it("a refusal throws an ApiError: a missing document reads as 404, a retryable one as 503", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { ok: false, operationId: "documents.read.v1", error: { code: "document_not_found", message: "gone", retryable: false } }));
+    await expect(getDoc("tasks/a")).rejects.toMatchObject({ status: 404, code: "document_not_found", message: "gone" });
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { ok: false, operationId: "documents.read.v1", error: { code: "backend_unavailable", message: "later", retryable: true } }));
+    await expect(getDoc("tasks/a")).rejects.toMatchObject({ status: 503, code: "backend_unavailable" });
   });
 
-  it("getDoc throws when neither version header is present", async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(200, { id: "tasks/a", frontmatter: { type: "Task" }, body: "" }));
-    await expect(getDoc("tasks/a")).rejects.toThrow(ApiError);
-  });
-
-  it("getDoc percent-encodes each id segment independently", async () => {
-    fetchMock.mockResolvedValueOnce(
-      jsonResponse(200, { id: "tasks/a b", frontmatter: { type: "Task" }, body: "" }, { "X-Version": "v1" }),
-    );
-    await getDoc("tasks/a b");
-    const [url] = fetchMock.mock.calls[0] as [string];
-    expect(url).toBe("/v0/bundles/default/docs/tasks/a%20b");
-  });
-
-  it("putDoc sends If-Match, X-Requested-With, and a JSON body", async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(200, { version: "v2" }, { "X-Version": "v2" }));
-    await putDoc("tasks/a", { frontmatter: { type: "Task", status: "done" }, body: "x" }, "v1");
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe("/v0/bundles/default/docs/tasks/a");
-    expect(init.method).toBe("PUT");
-    const headers = init.headers as Record<string, string>;
-    expect(headers["If-Match"]).toBe("v1");
-    expect(headers["X-Requested-With"]).toBeTruthy();
-    expect(JSON.parse(init.body as string)).toEqual({ frontmatter: { type: "Task", status: "done" }, body: "x" });
-  });
-
-  it("a non-2xx response throws an ApiError carrying the wire envelope's code/message/details", async () => {
-    fetchMock.mockResolvedValueOnce(
-      jsonResponse(412, { error: { code: "VERSION_CONFLICT", message: "stale head", details: { expected: "v1", actual: "v2" } } }),
-    );
-    await expect(putDoc("tasks/a", { frontmatter: { type: "Task" }, body: "" }, "v1")).rejects.toMatchObject({
-      status: 412,
-      code: "VERSION_CONFLICT",
-      details: { expected: "v1", actual: "v2" },
-    });
+  it("a non-2xx response throws an ApiError carrying the envelope's code/message/details", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(403, { error: { code: "FORBIDDEN", message: "no session", details: { why: "cookie" } } }));
+    await expect(getDoc("tasks/a")).rejects.toMatchObject({ status: 403, code: "FORBIDDEN", details: { why: "cookie" } });
   });
 
   it("a non-2xx response with an unparseable body still throws a usable ApiError", async () => {
     fetchMock.mockResolvedValueOnce(new Response("not json", { status: 500 }));
-    await expect(listHeadsPage({ type: "Task" })).rejects.toMatchObject({ status: 500, code: "RUNTIME" });
+    await expect(listAllHeads()).rejects.toMatchObject({ status: 500, code: "RUNTIME" });
   });
 });

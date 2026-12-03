@@ -1067,7 +1067,7 @@ function buildRouter(options: RouterOptions): (req: Request) => Promise<Response
    * body in one `readMany`, which is why the listing is computed here rather than through it.
    * Every document is still read once for the listing. A document deleted between `list` and
    * its batch is simply not a head, as in the engine's scan; a malformed document fails the
-   * listing, naming it (deviation 4): a working copy reads a missing head as a deletion, so heads
+   * listing, naming it (deviation 3): a working copy reads a missing head as a deletion, so heads
    * cannot skip a document the way `GET /docs` does.
    * An id the wire cannot serve (a control character, which the digest recipe cannot delimit)
    * fails the listing closed before any document is read: heads answers `500 RUNTIME`, and the

@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { createBundleRouter } from "../../ui-server/dist/bundle-router.js";
+import { createBundleRouter } from "../../server/test/fixtures/one-bundle-router.js";
 import { FilesystemBackend } from "../src/backend.js";
 import { query, queryHeads } from "../src/engine.js";
 import { MemoryBackend } from "../src/memory-backend.js";

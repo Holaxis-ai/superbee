@@ -19,7 +19,7 @@ export const POLL_INTERVAL_MS = 5_000;
 function onQueryError(err: unknown): void {
   if (!(err instanceof ApiError)) return;
   if (err.status === 401) setInterceptorStatus("unauthorized");
-  // 403 on a `/v0/*` (or shell-local `/__ui/*`, `/__page/mint`) route is ALWAYS this ui server's
+  // 403 on a shell route (`/__ui/*`, `/__page/mint`) is ALWAYS this ui server's
   // own session gate rejecting the cookie/token (see `interceptor.ts`'s doc comment for why this
   // can never be the page-bytes route's own, unrelated 403) — most commonly a stable-port
   // restart that minted a fresh secret out from under an already-open tab.

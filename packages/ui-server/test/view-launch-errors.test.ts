@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { MemoryBackend, writeBlob, writeDoc, type Bundle } from "@superbee/core";
-import { createBundleRouter } from "../src/bundle-router.js";
 import { bootUiServer, type UiServerHandle } from "../src/server.js";
 
 const SECRET = "view-launch-errors-secret";
@@ -15,9 +14,8 @@ const HEADERS = {
 async function boot(bundle: Bundle): Promise<UiServerHandle> {
   return bootUiServer({
     mode: "dir",
-    listViews: async () => [],
+    runOperation: async () => null,
     bundle,
-    router: createBundleRouter(bundle),
     sessionSecret: SECRET,
     renderDocument: ({ body }) => ({ html: body, bounded: false }),
     serveAsset: () => ({

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { createBundleRouter } from "../../ui-server/dist/bundle-router.js";
+import { createBundleRouter } from "../../server/test/fixtures/one-bundle-router.js";
 
 import { docVersions, readDocVersioned } from "../src/bundle.js";
 import { mutateDocument } from "../src/document-mutation.js";

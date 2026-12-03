@@ -24,7 +24,7 @@ import { readDocVersioned } from "@superbee/core/bundle-ops";
 import type { ExecutionMode, PlatformRuntime } from "@superbee/core/platform";
 import type { OperationTransport } from "@superbee/core/uncertain-write";
 import { MemoryOperationOutcomeStore } from "@superbee/server";
-import { createBundleRouter } from "../../ui-server/dist/bundle-router.js";
+import { createBundleRouter } from "../../server/test/fixtures/one-bundle-router.ts";
 
 import { bootstrap, openLocalBundle, UNSETTLED_STATES, type LocalBundle } from "../src/local-bundle.ts";
 import { createBrowserLocalRuntime, createRequestDrivenRuntime } from "../src/platform/index.ts";

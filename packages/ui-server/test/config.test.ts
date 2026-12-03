@@ -9,7 +9,6 @@ import assert from "node:assert/strict";
 import { get as httpGet } from "node:http";
 
 import { MemoryBackend, type Bundle } from "@superbee/core";
-import { createBundleRouter } from "../src/bundle-router.js";
 import { bootUiServer, type SharingSummary, type UiServerHandle, type UiServerOptions } from "../src/server.js";
 
 const SECRET = "config-contract-secret";
@@ -52,9 +51,8 @@ async function bootDir(extra: Partial<UiServerOptions>): Promise<UiServerHandle>
   const bundle = memoryBundle();
   return bootUiServer({
     mode: "dir",
-    listViews: async () => [],
+    runOperation: async () => null,
     bundle,
-    router: createBundleRouter(bundle),
     sessionSecret: SECRET,
     renderDocument,
     serveAsset: stubAsset,

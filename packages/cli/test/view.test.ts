@@ -8,9 +8,8 @@ import { KNOWN_COMMANDS } from "../src/cli.js";
 import { view } from "../src/commands/view.js";
 import { COMMAND_GROUPS } from "../src/reference.js";
 import { bootUiServer, type UiServerHandle } from "@superbee/ui-server";
-import { createBundleRouter } from "../../ui-server/dist/bundle-router.js";
 import { CliError } from "../src/errors.js";
-import { localViews } from "../src/local-operations.js";
+import { localReadOperationIds, runLocalOperation } from "../src/local-operations.js";
 import type { ManagedUiControllerOptions } from "../src/ui/managed-authority.js";
 
 test("view list is discoverable and lists every registered View through views.list.v1", async () => {
@@ -83,7 +82,7 @@ test("view open drives the real managed handoff for the exact selected View with
     spawnWorker: async (input) => {
       spawns++;
       server = await bootUiServer({
-        mode: "dir", bundle, router: createBundleRouter(bundle), sessionSecret: SESSION, listViews: () => localViews(bundle),
+        mode: "dir", bundle, sessionSecret: SESSION, runOperation: (id, input, signal) => runLocalOperation(bundle, id, input, { operations: localReadOperationIds(), signal }),
         sessionCookieName: "superbee_test_view_open", renderDocument: ({ body }) => ({ html: body, bounded: false }),
         serveAsset: () => ({ status: 200, headers: {}, body: new TextEncoder().encode("shell") }),
         management: { secret: input.management_secret, identity: {

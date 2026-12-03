@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createBundleRouter } from "../../ui-server/dist/bundle-router.js";
+import { createBundleRouter } from "../../server/test/fixtures/one-bundle-router.js";
 
 import {
   backendFor,

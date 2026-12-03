@@ -23,7 +23,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { createBundleRouter } from "../../ui-server/dist/bundle-router.js";
+import { createBundleRouter } from "../../server/test/fixtures/one-bundle-router.js";
 import { MemoryBackend as ServerMemoryBackend } from "@superbee/core";
 
 import { MemoryBackend } from "../src/memory-backend.js";

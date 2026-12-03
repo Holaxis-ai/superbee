@@ -55,13 +55,18 @@ describe("pageFromFrontmatter", () => {
 
 describe("listPages", () => {
   it("consumes the server's views.list.v1 rows without browser-side registry discovery", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ views: [
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true, operationId: "views.list.v1", data: { views: [
       { registryId: "pages-registry/legacy", version: "v1", access: "none" },
       { registryId: "views-registry/board", version: "v2", title: "Board", access: "bundle-read", presentation: "workspace" },
-    ] }), { status: 200, headers: { "content-type": "application/json" } }));
+    ] } }), { status: 200, headers: { "content-type": "application/json" } }));
     vi.stubGlobal("fetch", fetchMock);
     const pages = await listPages();
-    expect(fetchMock).toHaveBeenCalledWith("/__ui/views", expect.objectContaining({ credentials: "same-origin", signal: expect.any(AbortSignal) }));
+    expect(fetchMock).toHaveBeenCalledWith("/__ui/operations", expect.objectContaining({
+      method: "POST",
+      credentials: "same-origin",
+      body: JSON.stringify({ operationId: "views.list.v1", input: {} }),
+      signal: expect.any(AbortSignal),
+    }));
     expect(pages.map((p) => p.id)).toEqual(["pages-registry/legacy", "views-registry/board"]);
     expect(pages[0]).toMatchObject({ title: "pages-registry/legacy", bridge: "none" });
     expect(pages[1]).toMatchObject({ title: "Board", bridge: "bundle-read", presentation: "workspace" });

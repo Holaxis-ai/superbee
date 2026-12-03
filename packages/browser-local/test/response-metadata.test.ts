@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MemoryBackend } from "@superbee/core";
-import { createBundleRouter } from "../../ui-server/dist/bundle-router.js";
+import { createBundleRouter } from "../../server/test/fixtures/one-bundle-router.ts";
 import { bootstrap, isComplete, openLocalBundle } from "../src/local-bundle.ts";
 import { MemoryJournaledBackend } from "./fixtures/memory-journaled-backend.ts";
 import { RemoteBackend } from "../../core/dist/remote-backend.js";

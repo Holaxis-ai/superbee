@@ -28,7 +28,7 @@
 import { MemoryBackend, type StorageBackend } from "@superbee/core";
 import type { OperationTransport, Outcome } from "@superbee/core/uncertain-write";
 import { MemoryOperationOutcomeStore, type OperationOutcomeStore } from "@superbee/server";
-import { createBundleRouter } from "../../../ui-server/dist/bundle-router.js";
+import { createBundleRouter } from "../../../server/test/fixtures/one-bundle-router.ts";
 import { RemoteBackend } from "../../../core/dist/remote-backend.js";
 import { openRemoteOperationTransport } from "../../../core/dist/remote-operations.js";
 

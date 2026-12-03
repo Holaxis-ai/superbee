@@ -25,7 +25,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { MemoryOperationOutcomeStore } from "@superbee/server";
-import { createBundleRouter, createBackendRouter } from "../../ui-server/dist/bundle-router.js";
+import { createBundleRouter, createBackendRouter } from "../../server/test/fixtures/one-bundle-router.js";
 import { requestFromIncomingMessage, writeResponseToServerResponse } from "../../ui-server/dist/node-http.js";
 import { createServer } from "node:http";
 import { FilesystemBackend as ServerFilesystemBackend, MemoryBackend as ServerMemoryBackend } from "@superbee/core";

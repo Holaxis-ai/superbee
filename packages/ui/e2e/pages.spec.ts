@@ -310,7 +310,7 @@ test("the sandboxed page is structurally blocked from reaching the data API (con
     // From inside the page's own context, any network call is CSP-blocked -> fetch rejects.
     const outcome = await frame.evaluate(async () => {
       try {
-        await fetch("/v0/bundles/default/docs?fields=frontmatter&type=Task");
+        await fetch("/__ui/config");
         return "REACHED_API";
       } catch (e) {
         return "blocked:" + (e instanceof Error ? e.name : String(e));

@@ -98,15 +98,12 @@ async function lyingUpstream(): Promise<{ bundle: Bundle; serve(html: string): P
 }
 
 /** These pins exercise only the launch paths; the SPA data route is never called. */
-const NO_ROUTER = async (): Promise<Response> => new Response(null, { status: 404 });
-
 test("launch identity is the host's own hash, not the version the upstream asserts", async () => {
   const upstream = await lyingUpstream();
   try {
     const server = await bootUiServer({
       mode: "dir",
-      listViews: async () => [],
-      router: NO_ROUTER,
+      runOperation: async () => null,
       bundle: upstream.bundle,
       sessionSecret: SECRET,
       renderDocument,
@@ -142,8 +139,7 @@ test("a pinned upstream version cannot hold a launch current across a byte swap"
   try {
     const server = await bootUiServer({
       mode: "dir",
-      listViews: async () => [],
-      router: NO_ROUTER,
+      runOperation: async () => null,
       bundle: upstream.bundle,
       sessionSecret: SECRET,
       renderDocument,
@@ -191,8 +187,7 @@ test("an approval for the honest bytes does not admit substituted bytes under th
     const authorizations = new SessionViewAuthorizationStore();
     const server = await bootUiServer({
       mode: "dir",
-      listViews: async () => [],
-      router: NO_ROUTER,
+      runOperation: async () => null,
       bundle: upstream.bundle,
       sessionSecret: SECRET,
       renderDocument,

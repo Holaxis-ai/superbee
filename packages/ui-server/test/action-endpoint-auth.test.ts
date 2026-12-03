@@ -14,7 +14,6 @@ import {
   writeDoc,
   type Bundle,
 } from "@superbee/core";
-import { createBundleRouter } from "../src/bundle-router.js";
 import { bootUiServer, type UiServerHandle } from "../src/server.js";
 
 const SECRET = "action-endpoint-auth-secret";
@@ -168,9 +167,8 @@ async function fixture(): Promise<Fixture> {
 
   const server = await bootUiServer({
     mode: "dir",
-    listViews: async () => [],
+    runOperation: async () => null,
     bundle,
-    router: createBundleRouter(bundle),
     sessionSecret: SECRET,
     renderDocument,
     actor: "mike/test",

@@ -75,7 +75,6 @@
     "@superbee/core": "*",
     "@superbee/markdown-renderer": "*",
     "@superbee/publication": "*",
-    "@superbee/server": "*",
     "@superbee/ui-server": "*",
     "@toon-format/toon": "2.3.1",
     "@types/node": "^22.0.0",

@@ -27,7 +27,7 @@ export const SEARCH_LIMIT = 40;
 
 export function DocumentBrowser() {
   const queryClient = useQueryClient();
-  const headsQuery = useQuery({ queryKey: ["all-heads"], queryFn: () => listAllHeadsReport({}) });
+  const headsQuery = useQuery({ queryKey: ["all-heads"], queryFn: () => listAllHeadsReport() });
   const kindsQuery = useQuery({ queryKey: ["kinds"], queryFn: fetchKindContext, refetchInterval: false });
   const [query, setQuery] = useState("");
 

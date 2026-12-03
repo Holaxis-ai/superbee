@@ -24,10 +24,10 @@
   },
   "dependencies": {
     "@superbee/core": "*",
-    "@superbee/server": "*",
     "@superbee/view-runtime": "*"
   },
   "devDependencies": {
+    "@superbee/operations": "*",
     "@types/node": "^22.0.0",
     "typescript": "^5.4.0"
   }

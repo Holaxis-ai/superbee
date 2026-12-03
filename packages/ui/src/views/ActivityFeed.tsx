@@ -21,14 +21,14 @@
 import { useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listAllHeads } from "../api/client.js";
-import { fetchKindContext } from "../api/pages.js";
+import { fetchKindContext, type ModelKind } from "../api/pages.js";
 import type { DocHead } from "../api/types.js";
 import { subscribeToChanges, subscribeToResync } from "../pages/pageEvents.js";
 import { navigate } from "../routing.js";
 import { formatWhen } from "./format.js";
 import { meaningfulChangeTimeValue } from "@superbee/core/meaningful-change-time";
 import { mutationActorFromFrontmatter } from "@superbee/core/mutation-attribution";
-import { projectLogicalKindFields, type KindConvention } from "@superbee/core/kinds";
+import { projectLogicalKindFields } from "@superbee/core/kinds";
 import { sectionOf } from "@superbee/core/system-documents";
 
 /** How many rows the feed shows — recent pulse, not a history browser. */
@@ -60,7 +60,7 @@ export function isFeedHead(head: DocHead): boolean {
 }
 
 /** Project heads into display rows: filtered, newest-first by `timestamp` (undated last), capped at {@link FEED_LIMIT}. Pure — the unit-tested core. */
-export function feedRows(heads: DocHead[], okfVersion: string, kinds: readonly KindConvention[]): FeedRow[] {
+export function feedRows(heads: DocHead[], okfVersion: string, kinds: readonly ModelKind[]): FeedRow[] {
   const kindsByType = new Map(kinds.map((kind) => [kind.governs, kind]));
   return heads
     .filter(isFeedHead)
@@ -106,7 +106,7 @@ export function ActivityFeed() {
   const feedQuery = useQuery({
     queryKey: ["activity"],
     queryFn: async () => {
-      const [heads, kindContext] = await Promise.all([listAllHeads({}), fetchKindContext()]);
+      const [heads, kindContext] = await Promise.all([listAllHeads(), fetchKindContext()]);
       return { heads, ...kindContext };
     },
   });

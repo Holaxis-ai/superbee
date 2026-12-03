@@ -36,6 +36,7 @@ export {
 export { checkAuth, constantTimeEqual, mintSessionSecret, readCookie, sessionCookieHeader } from "./session.js";
 export {
   bootUiServer,
+  UI_READ_OPERATIONS,
   type SharingStateKind,
   type SharingSummary,
   type UiManagementHandle,

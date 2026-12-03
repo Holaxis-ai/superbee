@@ -1,9 +1,9 @@
 /**
- * The UI's one-bundle router: the worker router over one backend, reached by the SPA at
- * `/v0/bundles/default/...`. The `default` segment is mapped to one internal canonical id, and
- * `X-Actor`/`X-Agent` become the advisory attribution, because this loopback host has no identity
- * of its own. Private to this package; hosts use `@superbee/server/router` with their own
- * resolver.
+ * Test fixture shared by Core's and browser-local's wire tests: the reference router over one
+ * backend, reached at `/v0/bundles/default/...`. The `default` segment is mapped to one internal
+ * canonical id, and `X-Actor`/`X-Agent` become the advisory attribution. Formerly the local UI
+ * host's router; that host now reads through operations. Hosts use `@superbee/server/router` with
+ * their own resolver.
  */
 
 import {

@@ -57,7 +57,7 @@ vi.mock("../api/pages.js", () => ({
         : { reply: { bridge: "v0", type: "error" } };
     }
     if (request.type === "query") {
-      const rows = await listAllHeads(request.params as Record<string, unknown>);
+      const rows = await listAllHeads();
       return {
         reply: {
           bridge: "v0",

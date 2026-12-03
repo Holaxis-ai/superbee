@@ -2,6 +2,7 @@ import { captureRuntimeCallback } from "../runtime-context.js";
 // CLI-owned adapter for the reusable loopback UI runtime. Generated asset bytes and bundle-name
 // policy stay in this package; the listener/session/View/SSE mechanics live below it.
 import {
+  UI_READ_OPERATIONS,
   bootUiServer as bootUiServerRuntime,
   type UiServerHandle,
   type UiServerOptions as RuntimeUiServerOptions,
@@ -9,7 +10,7 @@ import {
 import type { Bundle } from "@superbee/core";
 import { renderDocumentToStaticHtml } from "@superbee/markdown-renderer/static";
 import { deriveBundleDisplayName } from "../bundle-name.js";
-import { localViews } from "../local-operations.js";
+import { runLocalOperation } from "../local-operations.js";
 import { serveEmbeddedUiAsset } from "./assets.js";
 import { createSharingLoader, createWorkspacesLoader } from "./sharing.js";
 import { LocalViewAuthorizationStore } from "./view-authorizations.js";
@@ -21,13 +22,13 @@ type InjectedUiServerOption =
   | "resolveBundleDisplayName"
   | "loadSharingSummary"
   | "loadWorkspaces"
-  | "listViews"
+  | "runOperation"
   | "renderDocument";
 export type UiServerOptions = Omit<RuntimeUiServerOptions, InjectedUiServerOption>;
 
 export function bootUiServer(options: UiServerOptions): Promise<UiServerHandle> {
-  // Inject the CLI's board-channel classification and catalog projection through the runtime's
-  // consumer-owned seams.
+  // Inject the CLI's board-channel classification, its local read operations (the shell's only
+  // data path, as `op run --dir` runs them) and its presentation through the runtime's seams.
   return bootUiServerRuntime({
     ...options,
     viewAuthorization: new LocalViewAuthorizationStore(options.bundle.root),
@@ -36,6 +37,7 @@ export function bootUiServer(options: UiServerOptions): Promise<UiServerHandle> 
     resolveBundleDisplayName: captureRuntimeCallback(async (bundle: Bundle) => (await deriveBundleDisplayName(bundle)).name),
     loadSharingSummary: createSharingLoader(options.bundle.root),
     loadWorkspaces: createWorkspacesLoader(options.bundle.root),
-    listViews: () => localViews(options.bundle),
+    runOperation: (operationId, input, signal) =>
+      runLocalOperation(options.bundle, operationId, input, { operations: UI_READ_OPERATIONS, signal }),
   });
 }
