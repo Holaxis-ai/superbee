@@ -11,7 +11,6 @@ import {
   MAX_REPLY_BYTES,
   PageBridgeLaunchAuthority,
   PageLaunchRegistry,
-  parseBridgeRequest,
   mintTransientViewLaunch,
   pageLaunchAuthorizationSubject,
   SessionViewAuthorizationStore,
@@ -29,6 +28,13 @@ import path from "node:path";
 import { CODE_UNIT_ORDER } from "@superbee/core/string-identity-agreement";
 import { MODEL_MAX_CANDIDATES, QUERY_MAX_DOCUMENTS } from "@superbee/operations";
 import { QUERY_PAGE_ROWS, VIEW_QUERY_MAX_ROWS } from "@superbee/view-host/query-pages";
+import { isBridgeEnvelope, parseBridgeRequest as parseShared } from "@superbee/view-host/view-requests";
+
+/** The shared request grammar every View host parses with: the request, or null when refused. */
+function parseBridgeRequest(raw) {
+  const request = isBridgeEnvelope(raw) ? parseShared(raw) : null;
+  return request && request.kind !== "refused" && !(request.kind === "open-page" && request.pageId === null) ? request : null;
+}
 
 test("bridge ID query and polling changes share code-unit order", async () => {
   const bundle = { root: "mem://bridge-order", backend: new MemoryBackend() };
@@ -66,8 +72,8 @@ test("bridge parser admits only exact bounded requests", () => {
       params: { type: "Task", open: true, limit: 25 },
     }),
     {
+      kind: "query",
       bridge: "v0",
-      type: "query",
       id: "q1",
       params: { type: "Task", open: true, limit: 25 },
     },
@@ -84,22 +90,13 @@ test("bridge parser admits only exact bounded requests", () => {
   );
   assert.equal(
     parseBridgeRequest({
-      bridge: "v0",
-      type: "query",
-      id: "q1",
-      params: { limit: 501 },
-    }),
-    null,
-  );
-  assert.equal(
-    parseBridgeRequest({
       bridge: "v1",
       type: "read-versioned",
       id: "r1",
       docId: "../outside",
     })?.docId,
     "../outside",
-    "concept-id safety remains the backend's single authority; the bridge only bounds transport",
+    "the grammar bounds transport; the canonical-id check is the request's, before any operation runs",
   );
   assert.deepEqual(
     parseBridgeRequest({
@@ -109,8 +106,8 @@ test("bridge parser admits only exact bounded requests", () => {
       docId: "docs/one",
     }),
     {
+      kind: "render-document",
       bridge: "v0",
-      type: "render-document",
       id: "render-1",
       docId: "docs/one",
     },
@@ -989,15 +986,15 @@ function graphBridge(bundle, capability = "bundle-read") {
 test("graph parser admits only the exact envelope with an optional boolean includeBodies", () => {
   assert.deepEqual(
     parseBridgeRequest({ bridge: "v0", type: "graph", id: "g" }),
-    { bridge: "v0", type: "graph", id: "g", includeBodies: false },
+    { kind: "graph", bridge: "v0", id: "g", includeBodies: false },
   );
   assert.deepEqual(
     parseBridgeRequest({ bridge: "v0", type: "graph", id: "g", includeBodies: true }),
-    { bridge: "v0", type: "graph", id: "g", includeBodies: true },
+    { kind: "graph", bridge: "v0", id: "g", includeBodies: true },
   );
   assert.deepEqual(
     parseBridgeRequest({ bridge: "v0", type: "graph", id: "g", includeBodies: false }),
-    { bridge: "v0", type: "graph", id: "g", includeBodies: false },
+    { kind: "graph", bridge: "v0", id: "g", includeBodies: false },
   );
   for (const raw of [
     { bridge: "v0", type: "graph", id: "g", includeBodies: "true" },
@@ -1312,7 +1309,7 @@ test("query parser admits order id and newest and refuses every other order valu
   for (const order of ["id", "newest"]) {
     assert.deepEqual(
       parseBridgeRequest({ bridge: "v0", type: "query", id: "q", params: { type: "Task", order, limit: 5 } }),
-      { bridge: "v0", type: "query", id: "q", params: { type: "Task", order, limit: 5 } },
+      { kind: "query", bridge: "v0", id: "q", params: { type: "Task", order, limit: 5 } },
     );
   }
   for (const order of ["oldest", "NEWEST", "Newest", " newest", "", null, 1, true, ["newest"], { by: "newest" }]) {

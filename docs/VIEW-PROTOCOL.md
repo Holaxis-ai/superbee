@@ -1,11 +1,15 @@
 # Superbee View protocol
 
 This file is the repository authority for the contract a bundle View's code speaks to the host
-that frames it. `@superbee/view-runtime` (`packages/view-runtime/src/bridge.ts`) implements the
-host side for the OSS web shell, the OSS MCP app and the static publication bridge.
-`@superbee/view-host` (`packages/view-host/src/view-bridge-host.ts`) is the browser-safe host a
-page uses when it runs the operations through its own door; the hosted Workspace Next serves Views
-through it. The Portal and the classic hosted workspace implement hosts of the same contract. Code and tests are behavior evidence,
+that frames it. One implementation answers a View's requests on every OSS host:
+`@superbee/view-host/view-requests` (`packages/view-host/src/view-requests.ts`) holds the request
+grammar and the answer to each data request, and reaches bundle data only by running a named
+operation. Two shells sit around it. `@superbee/view-runtime` (`packages/view-runtime/src/bridge.ts`)
+is the laptop's, for the OSS web shell, the OSS MCP app and the static publication bridge; it runs
+the operations over the bundle's own store. `@superbee/view-host` (`packages/view-host/src/view-bridge-host.ts`)
+is the browser's, for a page that runs the operations through its own door; the hosted Workspace
+Next serves Views through it. Each shell owns its transport, admission, `hello` and its declared
+capabilities. The Portal and the classic hosted workspace implement hosts of the same contract. Code and tests are behavior evidence,
 not separate protocol specifications. The storage seam between a shell and its server is a
 different contract: see [WIRE-PROTOCOL.md](WIRE-PROTOCOL.md).
 
@@ -184,9 +188,9 @@ field an edition selects. The same projection applies to `read` and `read-versio
 Both return one canonical document with the logical Kind projection above. `read-versioned` also
 returns the content-addressed `version` from the same read; use it as `expectedVersion` for a
 proposal. A missing document answers `NOT_FOUND`. A body above 1 MiB answers `TOO_LARGE`. `read-versioned` is a read: every host, including
-read-only hosts, answers it. The OSS shells validate v1 envelopes before forwarding them: the `id`
-is at most 64 characters and `docId` must be one canonical bundle-relative id (no leading slash,
-backslash, empty, `.` or `..` segments).
+read-only hosts, answers it. Every OSS host validates v1 envelopes before any read: the `id` is at
+most 64 bytes and `docId` must be one canonical bundle-relative id (no leading slash, backslash,
+empty, `.` or `..` segments).
 
 ### `render-document`
 
@@ -406,7 +410,7 @@ binds `action`, `docId`, `field`, `version`, `changed`, and `confirmed` to the a
 ## Capability registry
 
 Names a host may list in `hello.host.capabilities`. `BRIDGE_HOST_CAPABILITIES` in
-`@superbee/view-runtime` exports the same names.
+`@superbee/view-host/view-requests` (re-exported by `@superbee/view-runtime`) exports the same names.
 
 | name | means | input and output |
 | --- | --- | --- |
@@ -437,12 +441,18 @@ the rows returned. A View reads `hello` for those two. A host without `edges`, `
 
 A host states which query features it honors by listing the five `query.*` capabilities, and its
 default and maximum limit through `limits.query`. OSS declares all five with a maximum of 500 rows
-and `0` or absence meaning 500. Every OSS host answers `query`, `read` and `edges` by running the
-shared operations (`documents.query.v1`, `documents.read.v1`, `documents.edges.v1`), reading `query`
-a page at a time (see `query`) and `edges` as one page by the rule `@superbee/view-host` shares
-(`@superbee/view-host/edges-page`), and takes the Kinds it projects from `bundles.model.v1`; on a bundle that operation does
-not read (an unknown OKF edition, or a root `index.md` that does not parse) rows carry raw
-frontmatter. A host may declare a subset and refuses what it leaves out (see
+and `0` or absence meaning 500. Every OSS host answers `query`, `read`, `read-versioned`,
+`render-document` and `edges` through `@superbee/view-host/view-requests`, by running the shared
+operations (`documents.query.v1`, `documents.read.v1`, `documents.edges.v1`), reading `query` a page
+at a time (see `query`) and `edges` as one page; a host that declares `query.kind-projection` takes
+the Kinds it projects from `bundles.model.v1`, and on a bundle that operation does not read (an
+unknown OKF edition, or a root `index.md` that does not parse) rows carry raw frontmatter. The
+browser host answers `relationships` and `graph` through the same module from
+`documents.relationships.v1` and `bundles.graph.v1`. The laptop shell answers four requests on the
+engine, because their operations would change what Views get today: `graph` (`bundles.graph.v1`
+refuses a bundle with an unparsable document, where the laptop answers the rest with `skipped`),
+`relationships` (the operation's rows have no `labelKey` and list outgoing first), `subscribe` and
+`open-page`. A host may declare a subset and refuses what it leaves out (see
 above); the conformance fixture View judges each row against the declaration, so a host that
 declares a feature it does not honor, or ignores one it does not declare, fails a row.
 
@@ -476,11 +486,11 @@ author, host by host:
 
 | code | meaning | OSS web and MCP | publication (Portal) | hosted |
 | --- | --- | --- | --- | --- |
-| `USAGE` | the request is malformed: wrong keys, bounds or value shapes, or a query feature the host does not declare | before any bundle work; `id` echoed only when it was a bounded string | same | `invalid_input` from the parent |
+| `USAGE` | the request is malformed: wrong keys, bounds or value shapes, or a query feature the host does not declare | before any bundle work; `id` echoed only when it was a bounded string | same | before any operation runs, and `invalid_input` from the parent |
 | `FORBIDDEN` | not offered here: no grant, an unknown launch, a write on a read-only host, a request type or capability the host does not offer | `access: none` data requests; unknown or expired launch; unsupported types | every write; unsupported types; undeclared extensions | `unsupported_operation`; anything outside the slot allowlist |
 | `REVOKED` | the View changed while the request ran; reload | entry bytes or registration changed mid-request | never (immutable snapshot) | `denied` from the parent (grant lost, binding changed) |
 | `TOO_LARGE` | the answer exceeded a declared limit; narrow the request (never a cut answer) | reply above `limits.replyBytes`, body above 1 MiB, edges above `limits.edges`, a graph above `limits.graphDocuments` or `limits.graphRelationships`; a `query` page of `documents.query.v1` above 512 KiB, or a `read` above `documents.read.v1`'s 1 MiB answer | same | size errors from the parent |
-| `RUNTIME` | the host failed; retry later or show "unavailable" | storage or renderer failure | same | `unavailable` from the parent |
+| `RUNTIME` | the host failed; retry later or show "unavailable" | storage or renderer failure, or stored content an operation cannot read (`validation_failed`) | same | `unavailable` or `validation_failed` from the parent |
 | `NOT_FOUND` | the named document or View target does not exist | `read`, `read-versioned`, `render-document`, `relationships`, `open-page` | same | `document_not_found`; `record.open` on a missing document |
 
 Legacy note: the MCP frame answers an `UNSUPPORTED` error locally when its host tool call fails; a

@@ -41,6 +41,10 @@
       "types": "./dist/edges-page.d.ts",
       "default": "./dist/edges-page.js"
     },
+    "./view-requests": {
+      "types": "./dist/view-requests.d.ts",
+      "default": "./dist/view-requests.js"
+    },
     "./view-frame": {
       "types": "./dist/view-frame.d.ts",
       "default": "./dist/view-frame.js"

@@ -691,7 +691,6 @@ export {
   GRAPH_MAX_RELATIONSHIPS,
   MAX_REPLY_BYTES,
   changeMessage,
-  parseBridgeRequest,
   type BridgeConfig,
   type BridgeDocumentRenderer,
   type BridgeDocumentRendererInput,

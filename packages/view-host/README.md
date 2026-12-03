@@ -5,12 +5,13 @@ that runs a View in a sandboxed frame. Its one runtime dependency is `@superbee/
 
 | Entry | What it holds |
 | --- | --- |
-| `@superbee/view-host/view-bridge-host` | `createViewBridgeHost`: maps each View request onto a named operation that the page's `execute` callback runs |
+| `@superbee/view-host/view-bridge-host` | `createViewBridgeHost`: the browser's shell (frame transport, admission, `hello`) around the shared requests, running each operation through the page's `execute` callback |
+| `@superbee/view-host/view-requests` | The one implementation of a View's requests: the request grammar and the answer to `query`, `read`, `read-versioned`, `render-document`, `edges`, `relationships` and `graph`, reached only through a "run this operation" callback. The local View bridge in `@superbee/view-runtime` uses it too |
 | `@superbee/view-host/action-bridge` | The v1 View action contract: message parsing and replies |
 | `@superbee/view-host/action-preparation` | `prepareViewDocumentAction`: the host-neutral proposal policy over Core |
 | `@superbee/view-host/view-frame` | `viewFrameHeaders` and `viewFramePolicy`: the response headers a View entry is served with |
-| `@superbee/view-host/query-pages` | `readQueryPages`: how a View's `query` reads `documents.query.v1` a page at a time, shared with the local View bridge |
-| `@superbee/view-host/edges-page` | `edgesReply`: how a View's `edges` is answered from one page of `documents.edges.v1` (every row or none, in from, to, text order), shared with the local View bridge |
+| `@superbee/view-host/query-pages` | `readQueryPages`: how a View's `query` reads `documents.query.v1` a page at a time |
+| `@superbee/view-host/edges-page` | `edgesReply`: how a View's `edges` is answered from one page of `documents.edges.v1` (every row or none, in from, to, text order) |
 | `@superbee/view-host` | The host and the frame headers together |
 
 ```ts

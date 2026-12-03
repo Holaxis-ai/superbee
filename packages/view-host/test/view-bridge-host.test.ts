@@ -656,11 +656,14 @@ test("edges maps to documents.edges.v1: the View's selectors as sent, the operat
   f.state.answer = () => envelope("documents.edges.v1", { edges: unordered, next: "0:bridge/alpha" });
   const paged = await f.request({ id: "3", type: "edges", params: {} });
   assert.equal(paged?.error?.code, "TOO_LARGE");
-  // Only the envelope is the host's: params must be an object of from, to and text. Everything
-  // else is the operation's to refuse, and its invalid_input answers USAGE.
+  // The host checks the selectors before any operation runs, as every View host does: an object of
+  // from, to and text, each a canonical id or id/ prefix (1 to 32) and nonblank text.
   const calls = f.calls.length;
-  for (const bad of ["bridge/alpha", [], null, { since: "yesterday" }, { from: "a", bundleId: "other" }]) {
-    const reply = await f.request({ id: `bad-${JSON.stringify(bad)}`, type: "edges", params: bad });
+  for (const [index, bad] of [
+    "bridge/alpha", [], null, { since: "yesterday" }, { from: "a", bundleId: "other" }, { from: "edges/../a" },
+    { to: [] }, { to: Array.from({ length: 33 }, (_, i) => `a/${i}`) }, { text: " " },
+  ].entries()) {
+    const reply = await f.request({ id: `bad-${index}`, type: "edges", params: bad });
     assert.equal(reply?.error?.code, "USAGE", JSON.stringify(bad));
   }
   assert.equal(f.calls.length, calls, "a malformed envelope reaches no operation");
@@ -673,7 +676,7 @@ test("edges maps to documents.edges.v1: the View's selectors as sent, the operat
   ];
   for (const [code, bridge] of refusals) {
     f.state.answer = (operation) => ({ ok: false, operationId: operation, error: { code, message: "m" } });
-    const reply = await f.request({ id: `refused-${code}`, type: "edges", params: { from: "edges/../a" } });
+    const reply = await f.request({ id: `refused-${code}`, type: "edges", params: { from: "edges/a" } });
     assert.equal(reply.error.code, bridge, code);
   }
 });
@@ -926,7 +929,7 @@ test("open-page without a page resolver, action.propose and unknown types are re
     bridge: "v1",
     id: "a1",
     type: "error",
-    error: { code: "FORBIDDEN", message: "this host serves no bridge actions" },
+    error: { code: "FORBIDDEN", message: "this host does not offer the requested bridge operation" },
   });
   assert.equal(
     (await f.request({ id: "u", type: "update", docId: "bridge/alpha", body: "x" })).error.code,
@@ -943,7 +946,8 @@ test("operation failures map onto the bridge vocabulary", async () => {
     [{ code: "insufficient_scope" }, "REVOKED"],
     [{ code: "bundle_not_found" }, "REVOKED"],
     [{ code: "invalid_input" }, "USAGE"],
-    [{ code: "validation_failed" }, "USAGE"],
+    // Stored content the operation cannot read is a host failure, not a malformed request.
+    [{ code: "validation_failed" }, "RUNTIME"],
     [{ code: "result_too_large" }, "TOO_LARGE"],
     [{ code: "document_not_found" }, "NOT_FOUND"],
     [{ code: "backend_unavailable" }, "RUNTIME"],
