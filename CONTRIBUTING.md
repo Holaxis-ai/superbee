@@ -300,23 +300,14 @@ shape.
 
 ## Build and package
 
-Run `npm run check:package-versions` before installing or building after a runtime-library
-version edit. This dependency-free source check validates the synchronized core/server pair,
-their exact dependency, and the workspace lock metadata and links of core, server,
-markdown-renderer, cli, view-host and operations. It also checks browser-local's and
-view-host's exact source Core dependency and its lock
-projection: the CLI and browser-local exchange typed Core errors and must resolve one source
-cohort, and a View host page uses one Core. This source check does not alter independently
-published browser-local or view-host versions.
-It also checks their existing publish access and registry policy without publishing anything.
-The cli, view-host and operations versions are independent of the core/server version.
-Manifests own versions and dependency declarations; the lockfile is their checked projection.
-The renderer's core peer policy permits `||` alternatives of exact versions and stable
-`^major.minor.patch` ranges; prereleases require an exact alternative. Other range syntax or
-build metadata fails closed and needs a reviewed policy extension, not a guessed interpretation.
-The existing CI install jobs run this check before `npm ci`; no new build lane is introduced.
-Its timing covers JSON validation only, not registry availability or artifact compatibility.
-Existing packed consumer proofs and release controls remain required and separate.
+All eight public packages (`@superbee/core`, `server`, `operations`, `view-host`,
+`markdown-renderer`, `browser-local`, `cli` and the `superbee` executable) share one version, and
+every `@superbee/*` dependency or peer between them pins that version exactly. `npm run
+release:version -- <version>` writes it into every manifest and the lockfile; that one command is
+the whole version PR. `npm run check:package-versions`, which CI runs before `npm ci`, fails if
+any package, internal pin or lockfile record disagrees. `SOURCE_PLUGIN_CORE_VERSION` is the plugin
+compatibility constant, not the package version: it changes only when plugin compatibility
+changes, and neither command touches it.
 
 Before staging or handing off a CLI/Core candidate intended for the GitHub plugin, the release
 owner runs the offline impact check against the **final** source and supported plugin checkout:
@@ -343,13 +334,15 @@ registry-verified lock update is prepared. Proposed metadata is unverified: afte
 finalizers verify publication, test the proposed checkout against the exact published Core and
 final CLI archive, then use ordinary review/CI for the companion PR. This first slice deliberately
 leaves cross-repository PR deduplication and registry-backed consumer automation with the existing
-`verified-package-consumer-update-prs` task. Do not widen Core pins: the exact helper version is
-the current plugin ABI. Plugins continue to use reviewed Git checkout/build/folder registration.
+`verified-package-consumer-update-prs` task. Plugin ABI fields expect `SOURCE_PLUGIN_CORE_VERSION`;
+Core package pins expect Core's version. Do not widen either. Plugins continue to use reviewed Git
+checkout/build/folder registration.
 
 For the Core-to-GitHub-plugin release handoff, use the owning command after the native CLI archive
 has been retained and attested. It always invokes the exact-candidate check above, then verifies
-the named successful Core/Server finalizer, both published versions, actual Core registry integrity,
-native CLI/Core tag attestations and candidate Core source-tree equality with its library tag:
+the named successful `release-finalize.yml` run, both published versions, actual Core registry
+integrity, both `release.yml` attestations for `v<version>` and candidate Core source-tree equality
+with that tag:
 
 ```sh
 npm run --silent release:github-handoff -- --candidate /path/to/superbee --candidate-sha FULL_FINAL_SHA --plugin /path/to/superbee-plugins --plugin-sha FULL_BASE_SHA --cli-tarball /path/to/retained-cli.tgz --cli-sha256 EXACT_CLI_SHA256 --core-tarball /path/to/retained-core.tgz --core-sha256 EXACT_CORE_SHA256 --core-finalizer-run SUCCESSFUL_NATIVE_RUN_ID
@@ -400,98 +393,51 @@ superbee` proves that the generated npm Agent Skill bytes match their source. Re
 has a separate action-time contract; passing either check does not authorize publishing.
 
 `npm run verify:runtime-libraries` consumes the fixed `out/superbee-core.tgz` and
-`out/superbee-server.tgz` pair and proves synchronized public metadata, the exact
-server-to-core dependency, and a Worker-safe external consumer. It never builds or repacks the
-supplied artifacts. The dedicated
-`libraries/v<version>` workflow is the only automated release path for that pair.
-Its finalizer reads npm anonymously, proving the pair is publicly downloadable; no library
-release job receives a long-lived npm credential.
+`out/superbee-server.tgz` pair and proves public metadata, the exact server-to-core dependency,
+and a Worker-safe external consumer. `npm run verify:cli-library` consumes the retained
+`out/superbee-cli.tgz` and the workspace build that produced it: it checks the installed facade,
+declarations, resources, executable identity and offline behavior, and the embedded record's clean
+source equal to HEAD and `GITHUB_SHA`. Neither rebuilds or repacks what it is given.
 
-`npm run verify:cli-library` consumes the retained `out/superbee-cli.tgz` and the workspace build
-that produced it. It reads the runtime metafile, workspace manifests and source inventory, UI build
-outputs, and CLI runtime output; in-memory esbuild probes derive MCP asset evidence. It never
-rebuilds or repacks the CLI. All archive consumers use a private exact-byte copy, and the proof
-checks that the retained original still equals those bytes before returning.
-The shared installed-consumer proof covers the facade, declarations, inert imports, resources,
-executable identity and offline create/write/read behavior. It reads the packed runtime and v2
-embedded record and requires clean source equal to HEAD and `GITHUB_SHA`. It compares each committed
-Core/Server package to its named `libraries/v<version>` tag, excluding only the top-level
-`test/*.test.ts` entries selected by each library's test runner. Test fixtures, support files,
-manifests, build configuration and packed documentation remain in the comparison. The runtime
-and embedded UI module inventories reject imports from the exempt test paths. Missing tags or
-changes to other library paths require a library release first.
+## Releases
 
-The independent `cli/v<version>` path in `release-cli-library.yml` builds the root once, packs once,
-and retains those bytes through digest checks, attestation and OIDC publication with npm
-provenance. Only the build job checks out or executes repository code. First version `0.1.0-pre.1`
-needs human bootstrap on `next`; later versions publish on `next` for prereleases or `latest` for
-stable versions, and the workflow then dispatches the read-only `release-cli-library-finalize.yml`,
-which verifies anonymous registry metadata and tarball bytes against the signer workflow, exact
-CLI tag and packed source commit; it does not create a GitHub Release. `prepublishOnly` is an
-ergonomics tripwire.
+One version, one tag, one run. A release is a version PR (`npm run release:version -- <version>`),
+merged to `main`, then the tag `v<version>` on main's tip. Pushing the tag publishes to npm, so
+agents push one only when a human with release authority asks.
 
-Before first live use, rehearse with a disposable package and have a maintainer configure and verify
-an immutable `cli/v*` tag ruleset, the release environment's `cli/v*` allow-list, and the package's
-OIDC trusted publisher for `release-cli-library.yml`. Verify npm requires 2FA and disallows tokens,
-and complete the new-package bootstrap. Existing `v*` and `libraries/v*` controls do not cover this
-namespace automatically. Local tests cannot establish these provider settings or authorize release.
+`release.yml` has two jobs that matter. `build` is the only job that runs repository code, with
+`contents: read` and `checks: read` only. It requires the tag to be main's tip and to equal `v`
+plus the one version, every package's npm channel tag to move forward, and the recorded
+`CI required lanes` success on that commit. It then builds once, runs the operations and view-host
+tests and the packed-artifact proofs, packs all eight tarballs and records their SHA-256 digests.
+`publish` runs in the `release` environment with no checkout. It re-checks every digest, attests
+all eight tarballs, and publishes them in dependency order (core, server, operations, view-host,
+markdown-renderer, browser-local, cli, superbee) through OIDC trusted publishing with provenance.
+A version npm already serves is skipped when its bytes are identical and refused when they differ.
+Prereleases publish to `next` and dispatch `release-finalize.yml`, which verifies all eight on the
+registry against the attestations and creates the GitHub release. Stable versions are only ever
+staged: the run summary lists the stage IDs in approval order. Approve them with `npm stage
+approve <id>` (2FA), core first, then run `gh workflow run release-finalize.yml -f version=<v>`.
 
-`@superbee/operations` has its own version and its own small workflow, `release-operations.yml`,
-so it can release as often as operations move into it without touching the Core/Server pair. Its
-Core peer range says which Core it works with. The workflow builds Core and operations, runs the
-operations tests, packs once, and publishes those bytes through OIDC trusted publishing with
-provenance: prereleases on `next`, stable versions on `latest`. It has no attestation job, no
-finalizer and no staged fallback.
+Rollback is fix-forward. If a run fails partway, use "Re-run failed jobs": `publish` skips what npm
+already serves and continues in order. A full re-run refuses by design because the channel tags
+already point at the version. If the cause needs code, fix it and tag the next prerelease. A stable
+`publish` that fails after staging some packages leaves those stages listed in its summary; reject
+them (`npm stage reject <id>`) before re-running, because npm cannot be asked from the workflow
+which stages already exist.
 
-The first release, `0.1.0-pre.1`, is a one-time setup, in this order:
+Accepted residual: npm cannot tell a stable publish from a prerelease, so the only thing that keeps
+a stable version off `latest` until a maintainer approves it is this workflow's code on reviewed
+`main`, behind admin-only immutable `v*` tags.
 
-1. A maintainer adds `refs/tags/operations/v*` to the creation-only tag ruleset (admins create)
-   and to the "release tags are immutable" ruleset, and allows tag `operations/v*` in the
-   `release` environment's deployment tags.
-2. Push the tag `operations/v0.1.0-pre.1` on the merged `main` commit. npm does not serve the
-   package yet and trusted publishing cannot create one, so the run publishes nothing; its summary
-   prints the retained tarball's digest, the human publish command and the trusted publisher
-   values.
-3. The maintainer publishes that tarball with 2FA. npm also puts a new package's first version on
-   `latest`, not only `next`; that is expected once.
-4. On npmjs.com the maintainer adds the trusted publisher (`Holaxis-ai/superbee`,
-   `release-operations.yml`, environment `release`, `npm publish` allowed) and sets publishing
-   access to require 2FA and disallow tokens.
-
-Every later release: bump `version` in `packages/operations/package.json` and the
-`packages/operations` entry in `package-lock.json`, run `npm run check:package-versions`, merge
-to `main`, then push the tag `operations/v<version>` on that `main` commit. A not-found answer
-from npm for any version after the first fails the run instead of skipping the publish. Once the
-settings in step 1 are in place, only admins create `operations/v*` tags, nobody moves or deletes
-them, and only those tags reach the `release` environment.
-
-`@superbee/view-host` releases the same way from `view-host/v<version>` and
-`release-view-host.yml`, which also runs the package's external packed consumer proof. npm
-already serves the package, so there is no bootstrap: a not-found answer fails the run.
-Prereleases publish directly on `next`; stable versions stage on `latest` for human npm
-approval, as Core and Server do. Before the first tag a maintainer adds `refs/tags/view-host/v*`
-to both tag rulesets, allows tag `view-host/v*` in the `release` environment, and adds the
-package's trusted publisher (`Holaxis-ai/superbee`, `release-view-host.yml`, environment
-`release`, `npm publish` allowed). The package was first published by hand, so the maintainer also checks
-that its publishing access requires 2FA and disallows tokens, and sets it if not.
-
-The three release workflows (`release.yml`, `release-cli-library.yml`, `release-libraries.yml`)
-use npm trusted publishing. The gate is the reviewed merge to `main`, two separate tag
-rulesets on `v*`, `libraries/v*` and `cli/v*`, and the `release` environment's tag-pattern policy.
-A creation-only ruleset with a repository-admin bypass means only admins create release tags. The
-existing "release tags are immutable" ruleset blocks update and deletion for everyone with no
-bypass; never add a bypass to it, since the finalizers rely on immutable tags. Pushing such a tag
-publishes to npm. Agents push a release tag only when explicitly asked by a human with
-release authority. Each package's npm trusted publisher must name `Holaxis-ai/superbee`, its
-release workflow file and environment `release`, with `npm publish` allowed; npm entries cannot be
-edited, so a maintainer deletes and recreates an entry to allow it. Core and Server prereleases
-publish directly to `next` and fail on publish errors. Stable Core and Server versions stage for Mike
-to approve Core first, then Server, before manually dispatching the finalizer. The executable and
-CLI library workflows can still fall back to staging on publish errors. Each staged run summary
-prints the approval and finalizer commands. The finalizers allow about ten minutes of backoff for
-npm to serve the requested version, channel, and tarball bytes. An auto-dispatched finalizer waits in its family's
-shared concurrency group; if another tag of the
-same family is pushed meanwhile, GitHub may cancel that pending run, so re-dispatch it by hand.
+Maintainer's one-time npm steps, for each of the eight packages: the trusted publisher names
+GitHub Actions, `Holaxis-ai/superbee`, workflow `release.yml`, environment `release`, with
+`npm publish` allowed (npm entries cannot be edited: delete and recreate one to change it), and
+publishing access requires two-factor authentication and disallows tokens. `@superbee/markdown-renderer`
+was published restricted; make it public once with `npm access set status=public
+@superbee/markdown-renderer`. On GitHub, the `release` environment allows only tags `v*`, a
+creation-only tag ruleset lets only admins create release tags, and the "release tags are
+immutable" ruleset blocks update and deletion for everyone; never add a bypass to it.
 
 ## OKF compatibility
 

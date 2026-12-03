@@ -32,7 +32,7 @@ test('packed Markdown renderer is a CLI-free browser and static library', async 
       'react@19', 'react-dom@19', '@types/react@19', '@types/react-dom@19', 'typescript@5.9.2'], scratch);
     const manifest = JSON.parse(await readFile(path.join(scratch, 'node_modules/@superbee/markdown-renderer/package.json'), 'utf8'));
     assert.equal(manifest.private, undefined);
-    assert.equal(manifest.publishConfig.access, 'restricted');
+    assert.equal(manifest.publishConfig.access, 'public');
     const source = JSON.parse(await readFile(path.join(root, 'packages/markdown-renderer/package.json'), 'utf8'));
     assert.deepEqual(manifest.peerDependencies, source.peerDependencies);
     const lock = JSON.parse(await readFile(path.join(scratch, 'package-lock.json'), 'utf8'));

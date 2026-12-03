@@ -173,19 +173,12 @@ Releases use GitHub and npm's native controls; the repository adds no release st
 transport of its own. The gate is the reviewed merge to `main`; a creation-only tag ruleset with
 admin bypass, so only admins create release tags; the separate "release tags are immutable"
 ruleset, blocking update and deletion for everyone with no bypass (never add one); and the
-`release` environment's tag-pattern policy. Pushing a tag builds once, publishes to npm via OIDC
-with provenance, and dispatches the finalizer. The CLI uses `release.yml` and `release-finalize.yml`
-in `.github/workflows/`; read them, do not reconstruct a procedure from memory.
-
-Core and Server use `libraries/v<version>` and `release-libraries.yml`. Prereleases publish
-directly. Stable versions stage for Mike to approve Core first, then Server, before finalization.
-The reusable `@superbee/cli` uses `cli/v<version>` and `release-cli-library.yml`. Its PR and
-queue checks compare Core and Server with their tag on a CLI version bump, allowing a coordinated
-runtime version bump before tagging. CLI library publication requires the immutable tag and
-exempts only the libraries' top-level `test/*.test.ts` files. Operations uses `operations/v<version>`
-and `release-operations.yml`. [CONTRIBUTING.md](CONTRIBUTING.md) covers package-specific finalizers,
-publisher setup, bootstrap history, and the CLI workflows' staging fallback. npm's require-2FA
-and disallow-tokens settings enforce the publication boundary.
+`release` environment's tag-pattern policy. Every public package shares one version, and one
+`v<version>` tag builds once and publishes all of them via OIDC with provenance: prereleases
+directly, stable versions only as stages for Mike to approve, core first, before finalization.
+They use `release.yml` and `release-finalize.yml` in `.github/workflows/`; read them, do not
+reconstruct a procedure from memory. [CONTRIBUTING.md](CONTRIBUTING.md#releases) covers the version
+command, publisher setup and rollback.
 
 Agents may prepare a version-bump PR and push a release tag only when explicitly asked by a human
 with release authority. Agents never run `npm publish`, `npm stage approve`, `npm dist-tag`, or any other

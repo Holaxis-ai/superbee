@@ -55,11 +55,7 @@ const RELEASE_PREFLIGHT_RUN = "node scripts/node-runtime-policy.mjs";
 const CHECKOUT_ACTION = "actions/checkout";
 const SETUP_NODE_ACTION = "actions/setup-node";
 const RELEASE_CHECKOUT_INPUTS = {
-  ".github/workflows/release.yml": {},
-  ".github/workflows/release-libraries.yml": { "fetch-depth": 0 },
-  ".github/workflows/release-cli-library.yml": { "fetch-depth": 0, "persist-credentials": false },
-  ".github/workflows/release-operations.yml": { "persist-credentials": false },
-  ".github/workflows/release-view-host.yml": { "persist-credentials": false },
+  ".github/workflows/release.yml": { "persist-credentials": false },
 };
 
 function requiredLaneNames(candidate) {
@@ -142,25 +138,11 @@ function validateNodePolicyAgreement({
   const releaseWorkflows = {
     ".github/workflows/release.yml": 2,
     ".github/workflows/release-finalize.yml": 1,
-    ".github/workflows/release-cli-library.yml": 2,
-    ".github/workflows/release-cli-library-finalize.yml": 1,
-    ".github/workflows/release-libraries.yml": 3,
-    ".github/workflows/release-libraries-finalize.yml": 1,
-    ".github/workflows/release-operations.yml": 2,
-    ".github/workflows/release-view-host.yml": 2,
   };
   for (const [relative, expected] of Object.entries(releaseWorkflows)) {
     assert.equal(count(read(relative), new RegExp(`node-version: ${policy.default_runtime.replaceAll(".", "\\.")}`, "g")), expected, `${relative} release runtime drifted`);
   }
-  for (const relative of [
-    ".github/workflows/release.yml",
-    ".github/workflows/release-cli-library.yml",
-    ".github/workflows/release-libraries.yml",
-    ".github/workflows/release-operations.yml",
-    ".github/workflows/release-view-host.yml",
-  ]) {
-    assertReleasePreflightOrder(read(relative), relative);
-  }
+  assertReleasePreflightOrder(read(".github/workflows/release.yml"), ".github/workflows/release.yml");
 
   const supported = /supported\s+Node\.js 22, 24, or 26 release(?:s)?/;
   for (const [name, text] of [["README.md", rootReadme], ["packages/superbee/README.md", npmReadme], ["CONTRIBUTING.md", contributing]]) {

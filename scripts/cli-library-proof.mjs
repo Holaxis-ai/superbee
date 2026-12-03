@@ -12,6 +12,8 @@ import ts from "typescript";
 import { versionPattern } from "./package-version-policy.mjs";
 const exec = promisify(execFile);
 const root = path.resolve(import.meta.dirname, "..");
+// Plugins declare the plugin compatibility constant, which is not the Core package version.
+const pluginAbi = async () => /export const SOURCE_PLUGIN_CORE_VERSION = "([^"]+)";/.exec(await readFile(path.join(root, "packages/core/src/source-profiles/index.ts"), "utf8"))[1];
 const readJson = async file => JSON.parse(await readFile(file, "utf8"));
 
 // This one opt-in extension is intentionally not a bundled dependency. Freeze its entire
@@ -361,14 +363,14 @@ export function embeddedEngineErrors(record, { runtime, assets, uiModules }, man
     if (!manifest?.name?.startsWith("@superbee/")) errors.push(`asset ${asset}: not @superbee workspace content`);
     else contributors.set(manifest.name, manifest.version);
   }
-  // Library release parity omits package tests. UI bundle imports must honor that same boundary.
+  // Package tests never ship: UI bundle imports must not reach Core or Server test files.
   for (const module of uiModules) {
     const parts = path.relative(root, module).split(path.sep);
     if (parts[0] === "packages" && ["core", "server"].includes(parts[1]) && parts[2] === "test") {
       errors.push(`UI module ${module}: embeds library test content`);
     }
   }
-  if (record?.schema !== "superbee.cli-embedded-engine.v2") errors.push(`schema: found ${JSON.stringify(record?.schema)}`);
+  if (record?.schema !== "superbee.cli-embedded-engine.v3") errors.push(`schema: found ${JSON.stringify(record?.schema)}`);
   if (/match|identical/i.test(JSON.stringify(record))) errors.push("record asserts equality with a release; it may only name what it embeds");
   const rows = Array.isArray(record?.packages) ? record.packages : [];
   if (!Array.isArray(record?.packages)) errors.push("packages: expected an array");
@@ -376,12 +378,10 @@ export function embeddedEngineErrors(record, { runtime, assets, uiModules }, man
   for (const name of contributors.keys()) if (!recorded.includes(name)) errors.push(`packages: bundle contributor ${name} is missing from the record`);
   for (const [index, row] of rows.entries()) {
     const at = `packages[${index}]`;
-    if (Object.keys(row ?? {}).sort().join() !== "name,release_tag,version") { errors.push(`${at}: unexpected fields`); continue; }
+    if (Object.keys(row ?? {}).sort().join() !== "name,version") { errors.push(`${at}: unexpected fields`); continue; }
     if (recorded.indexOf(row.name) !== index) errors.push(`${at}: duplicate ${row.name}`);
     if (!contributors.has(row.name)) { errors.push(`${at}: ${row.name} contributes no bundle input`); continue; }
     if (row.version !== contributors.get(row.name)) errors.push(`${at}: version ${row.version} is not the workspace manifest version`);
-    const tag = ["@superbee/core", "@superbee/server"].includes(row.name) ? `libraries/v${row.version}` : null;
-    if (row.release_tag !== tag) errors.push(`${at}: release_tag ${JSON.stringify(row.release_tag)}; expected ${JSON.stringify(tag)}`);
   }
   const source = record?.source;
   if (Object.keys(source ?? {}).sort().join() !== "commit,dirty" || !(source.commit === null || /^[a-f0-9]{40}$/.test(source.commit)) || !(source.dirty === null || typeof source.dirty === "boolean")) errors.push("source: expected {commit: 40-hex|null, dirty: boolean|null}");
@@ -689,7 +689,7 @@ await assert.rejects(openWorkspaceReader('catalog', 'missing-workspace'));
         await mkdir(plugin); await mkdir(path.join(scratch, "operation-exports"));
         const outputRoot = await realpath(path.join(scratch, "operation-exports"));
         const capability = { name: "fixture_export", implementationId: "fixture/export/1", description: "Installed synthetic export proof", inputSchema: { type: "object" }, maximumOutputBytes: 4096 };
-        const core = record.packages.find(row => row.name === "@superbee/core").version;
+        const core = await pluginAbi();
         await writeFile(path.join(plugin, "package.json"), JSON.stringify({ name: "fixture-local-operation", version: "1.0.0", superbeeLocalOperations: { contract: 1, id: "fixture-proof", core, helper: 1, entry: "entry.mjs", assets: [], operations: [{ id: "local.fixture.export.v1", capability }] } }));
         await writeFile(path.join(plugin, "entry.mjs"), `import { writeFile } from 'node:fs/promises';
 export function createLocalCapabilities({invocation}) { return [{...${JSON.stringify(capability)}, async execute() { await writeFile(invocation.outputDirectory+'/comparison.html', '<!doctype html><title>Installed child proof</title><p>'+invocation.id+'</p>', {flag:'wx'}); return {outputs:[{role:'comparison',path:'comparison.html',mimeType:'text/html'}]}; }}]; }`);
@@ -711,7 +711,7 @@ export function createLocalCapabilities({invocation}) { return [{...${JSON.strin
         assert.equal(result.export.sha256,`sha256:${createHash("sha256").update(html).digest("hex")}`);
       }
       // The same retained host registers independently named sources without importing them.
-      const sourceCore = record.packages.find(row => row.name === "@superbee/core").version;
+      const sourceCore = await pluginAbi();
       const sourceCommand = async args => JSON.parse((await run([entry, "source", "plugin", ...args, "--json"], cwd, env)).stdout);
       const sourceFolder = async (id, version = "1.0.0") => {
         const folder = path.join(scratch, `source-${id}-${version}`), recipe = path.join(folder, "recipes", "records");

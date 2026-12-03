@@ -71,8 +71,10 @@ export function inspectConsumerImpact({ candidateRoot, candidateSha, pluginRoot,
   assert.equal(core.name, coreName);
   assert.equal(cli.name, 'superbee');
   exact(core.version, 'candidate Core'); exact(cli.version, 'candidate CLI');
+  // The plugin ABI is its own constant: it changes only when plugin compatibility changes, not
+  // with each Core release. Plugin ABI fields expect it; Core package pins expect Core's version.
   const sourceCore = single(source('packages/core/src/source-profiles/index.ts'), /^export const SOURCE_PLUGIN_CORE_VERSION = "([^"]+)";$/gm, 'source plugin ABI')[1];
-  assert.equal(sourceCore, core.version, 'candidate source plugin ABI differs from candidate Core manifest');
+  exact(sourceCore, 'candidate source plugin ABI');
   const archives = {};
   if (cliTarball) archives.cli = archive(cliTarball, read => {
     const manifest = JSON.parse(read('package/package.json'));
@@ -128,8 +130,8 @@ export function inspectConsumerImpact({ candidateRoot, candidateSha, pluginRoot,
   assert.equal(pkg.superbeeIntegration?.contract, 1);
   assert.equal(pkg.superbeeIntegration?.id, 'github');
   const rows = [];
-  const add = (file, field, value) => rows.push({ file, field, actual: exact(value, `${file} ${field}`), expected: sourceCore });
-  add(manifestPath, 'superbeeIntegration.core', pkg.superbeeIntegration.core);
+  const add = (file, field, value, expected = core.version) => rows.push({ file, field, actual: exact(value, `${file} ${field}`), expected });
+  add(manifestPath, 'superbeeIntegration.core', pkg.superbeeIntegration.core, sourceCore);
   add(manifestPath, 'peerDependencies.@superbee/core', pkg.peerDependencies?.[coreName]);
   add('package-lock.json', 'packages.integrations/github.peerDependencies.@superbee/core', lock.packages?.['integrations/github']?.peerDependencies?.[coreName]);
   // Some supported older checkouts carry an exact development pin; never invent one when absent.
@@ -148,13 +150,13 @@ export function inspectConsumerImpact({ candidateRoot, candidateSha, pluginRoot,
   const test = single(files['scripts/package-contract.test.mjs'], testPattern, 'plugin exact peer assertion');
   add('scripts/package-contract.test.mjs', 'exact Core peer assertion', test[2]);
   if (blender) {
-    add(blenderPath, 'superbeeLocalOperations.core', blender.superbeeLocalOperations.core);
+    add(blenderPath, 'superbeeLocalOperations.core', blender.superbeeLocalOperations.core, sourceCore);
     const text = files['scripts/package-contract.test.mjs'];
     const matches = [...text.matchAll(blenderTestPattern)];
     if (matches.length) {
       const assertion = single(text, blenderTestPattern, 'Blender exact Core assertion');
       assert.equal(text.split(blenderTest(assertion[2])).length, 2, 'Blender assertion must retain the supported manifest read and test shape');
-      add('scripts/package-contract.test.mjs', 'Blender exact Core assertion', assertion[2]);
+      add('scripts/package-contract.test.mjs', 'Blender exact Core assertion', assertion[2], sourceCore);
     } else {
       assert.ok(!text.includes('superbeeLocalOperations') && !text.includes("readJson('../integrations/blender/package.json')"), 'unsupported Blender assertion; inspect changed format before proposing updates');
       rows.push({ file: 'scripts/package-contract.test.mjs', field: 'Blender exact Core assertion', actual: null, expected: sourceCore });
@@ -167,18 +169,18 @@ export function inspectConsumerImpact({ candidateRoot, candidateSha, pluginRoot,
     if (!selected.length) continue;
     // Explicit property paths avoid replacing unrelated version strings or old historical rows.
     if (file === manifestPath) {
-      parsed.superbeeIntegration.core = sourceCore; parsed.peerDependencies[coreName] = sourceCore;
-      if (parsed.devDependencies?.[coreName] !== undefined) parsed.devDependencies[coreName] = sourceCore;
+      parsed.superbeeIntegration.core = sourceCore; parsed.peerDependencies[coreName] = core.version;
+      if (parsed.devDependencies?.[coreName] !== undefined) parsed.devDependencies[coreName] = core.version;
     } else if (file === blenderPath) parsed.superbeeLocalOperations.core = sourceCore;
-    else if (file === 'package.json') parsed.devDependencies[coreName] = sourceCore;
+    else if (file === 'package.json') parsed.devDependencies[coreName] = core.version;
     else {
-      parsed.packages['integrations/github'].peerDependencies[coreName] = sourceCore;
-      for (const key of ['integrations/github', '']) if (parsed.packages[key]?.devDependencies?.[coreName] !== undefined) parsed.packages[key].devDependencies[coreName] = sourceCore;
+      parsed.packages['integrations/github'].peerDependencies[coreName] = core.version;
+      for (const key of ['integrations/github', '']) if (parsed.packages[key]?.devDependencies?.[coreName] !== undefined) parsed.packages[key].devDependencies[coreName] = core.version;
     }
     replacements[file] = `${JSON.stringify(parsed, null, 2)}\n`;
   }
-  if (changes.some(row => row.file === '.github/workflows/ci.yml')) replacements['.github/workflows/ci.yml'] = files['.github/workflows/ci.yml'].replace(ciPattern, (_, before, _version, after) => `${before}${sourceCore}${after}`);
-  if (changes.some(row => row.file === 'scripts/package-contract.test.mjs')) replacements['scripts/package-contract.test.mjs'] = files['scripts/package-contract.test.mjs'].replace(testPattern, (_, before, _version, after) => `${before}${sourceCore}${after}`);
+  if (changes.some(row => row.file === '.github/workflows/ci.yml')) replacements['.github/workflows/ci.yml'] = files['.github/workflows/ci.yml'].replace(ciPattern, (_, before, _version, after) => `${before}${core.version}${after}`);
+  if (changes.some(row => row.file === 'scripts/package-contract.test.mjs')) replacements['scripts/package-contract.test.mjs'] = files['scripts/package-contract.test.mjs'].replace(testPattern, (_, before, _version, after) => `${before}${core.version}${after}`);
   if (blender && changes.some(row => row.field === 'Blender exact Core assertion')) {
     const file = 'scripts/package-contract.test.mjs';
     const text = replacements[file] ?? files[file];

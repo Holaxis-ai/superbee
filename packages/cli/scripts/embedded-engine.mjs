@@ -7,9 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const cliRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = resolve(cliRoot, "../..");
-export const EMBEDDED_ENGINE_SCHEMA = "superbee.cli-embedded-engine.v2";
-// Workspaces released under the synchronized `libraries/v<version>` tag identity.
-const releaseTagged = new Set(["@superbee/core", "@superbee/server"]);
+export const EMBEDDED_ENGINE_SCHEMA = "superbee.cli-embedded-engine.v3";
 
 const readManifest = dir => JSON.parse(readFileSync(resolve(repoRoot, "packages", dir, "package.json"), "utf8"));
 
@@ -32,7 +30,7 @@ export function embeddedEngineRecord({ inputs, source, manifestOf = readManifest
     if (typeof name !== "string" || !name.startsWith("@superbee/") || typeof version !== "string") {
       throw new Error(`packages/${dir} contributes bundle inputs but is not a versioned @superbee workspace`);
     }
-    return { name, version, release_tag: releaseTagged.has(name) ? `libraries/v${version}` : null };
+    return { name, version };
   });
   return { schema: EMBEDDED_ENGINE_SCHEMA, packages, source };
 }

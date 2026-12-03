@@ -182,5 +182,5 @@ storage. Do not expose retained text before a current scope-bound authorized rea
 write authorization is a separate prerequisite for retrying.
 
 This package does not install a service worker, provide an offline application shell,
-activate production storage, or configure hosted APIs. Release preparation and
-publisher handoff are documented in repository `packages/browser-local/RELEASING.md`.
+activate production storage, or configure hosted APIs. Releases are described in repository
+`packages/browser-local/RELEASING.md`.
