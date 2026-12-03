@@ -82,7 +82,7 @@ function throwingClient() {
 
 test("the committed pin file is valid", () => {
   const committed = parsePin(readFileSync(path.join(root, "scripts", "okf-upstream-watch.json"), "utf8"));
-  assert.equal(committed.repo, "GoogleCloudPlatform/open-knowledge-format");
+  assert.equal(committed.repo, "open-knowledge-format/open-knowledge-format");
   for (const broken of [{ ...pin, schema: "other" }, { ...pin, commit: "main" }, { ...pin, repo: "a/b/c" }, { ...pin, path: "README.md" }]) {
     assert.throws(() => parsePin(JSON.stringify(broken)));
   }

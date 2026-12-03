@@ -1,6 +1,6 @@
 {
   "schema": "superbee.okf-upstream-watch.v1",
-  "repo": "GoogleCloudPlatform/open-knowledge-format",
+  "repo": "open-knowledge-format/open-knowledge-format",
   "path": "SPEC.md",
-  "commit": "0b87c52c6ef999286c745e19998fdfcd03d5dbee"
+  "commit": "527e81aff55992be21507e97004286789126f88c"
 }
