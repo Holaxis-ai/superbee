@@ -23,9 +23,9 @@ macOS, Linux or WSL2.
 ```sh
 git clone https://github.com/Holaxis-ai/superbee.git
 cd superbee
-npm ci             # installs from the public npm registry; seconds with a warm npm cache
-npm run build      # builds every package; about 15 seconds
-npm run typecheck  # about 45 seconds
+npm ci             # installs from the public npm registry; about 55 seconds
+npm run build      # builds every package; about 25 seconds
+npm run typecheck  # about 65 seconds
 ```
 
 After a build, `./superbee` runs the CLI you just built:
@@ -46,8 +46,8 @@ npm test -w @superbee/cli          # the largest suite
 npm run test:scripts               # repository and packaging checks; about 4 minutes
 ```
 
-`npm test` runs every workspace and takes about 16 minutes. Times were measured on a recent
-laptop; yours will differ. A handful of tests depend on the host (for example, a temporary folder
+`npm test` runs every workspace and takes about 16 minutes. Times were measured from a clean
+clone on a recent laptop; yours will differ. A handful of tests depend on the host (for example, a temporary folder
 under `/private/tmp` on macOS, or a browser environment) and may fail locally while passing in CI.
 If a failure looks unrelated to your change, say so in the pull request and CI will settle it.
 

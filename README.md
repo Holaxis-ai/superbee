@@ -9,8 +9,9 @@ Format (OKF).
 Agents forget everything between sessions, overwrite each other's work, and keep what they know
 out of sight of the people they work for. With Superbee, an agent writes what it learns, decides
 and plans into the bundle through a small command-line tool; the next session, another agent or a
-teammate picks it up from there. Every write is attributed and versioned, and a write based on a
-stale read is refused instead of overwriting someone else's change. Because the bundle is plain
+teammate picks it up from there. Every write is attributed and versioned. An edit can name the
+version it read; if someone changed the document since, the edit is refused instead of overwriting
+their change. Because the bundle is plain
 markdown, you can read it in any editor, review it in git, and take it with you.
 
 Superbee is for developers who work with coding agents and want that knowledge to outlast the
@@ -28,6 +29,8 @@ line, or Node.js 26.
 ```sh
 npm install -g superbee
 ```
+
+Until the first stable release, install the current prerelease: `superbee@next`.
 
 This installs one self-contained executable, `superbee`, with no runtime dependencies. Stable
 releases are published on npm's `latest` tag and prereleases on `next` (`superbee@next`).
@@ -164,8 +167,9 @@ Agents reach Superbee through two doors:
 - **Bundle.** A folder of markdown files with YAML frontmatter, by convention `.superbee/` at your
   project root. It holds every document, the Kinds that describe them, and any Views.
 - **Document.** One markdown file. Its id is its path without `.md`, and its only required field is
-  `type`. Every version has a content hash; pass it as `--expected-version` and a concurrent change
-  makes your write fail with a typed conflict instead of being lost.
+  `type`. Every version has a content hash. Pass it to `doc update` or `doc delete` as
+  `--expected-version`, and a concurrent change makes the command fail with `STALE_HEAD` instead
+  of being lost.
 - **Kind.** A document type with declared fields, allowed values and link labels. Kinds are
   documents in the bundle (`conventions/`), so the bundle describes its own structure.
 - **Link.** An ordinary markdown link between documents; its text is the label. Backlinks are
@@ -184,8 +188,7 @@ Agents reach Superbee through two doors:
 `publish --to hosted` and others) work with it; everything above works without an account.
 
 **OKF.** The [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format)
-is an open format, published by Google Cloud, for knowledge stored as markdown with YAML
-frontmatter. Superbee writes new bundles as OKF 0.3. It reads and writes bundles that declare 0.1,
+is an open specification for knowledge stored as markdown with YAML frontmatter. Superbee writes new bundles as OKF 0.3. It reads and writes bundles that declare 0.1,
 0.2 or 0.3 and keeps each one at its declared edition; `superbee init --okf-version 0.2` creates a
 bundle for an older reader.
 

@@ -66,9 +66,26 @@ Every write records who made it. `generated.by` is an OKF actor such as `human:a
 `process:nightly-import` or `<producer>/<version>`; set it with `--actor` or the `SUPERBEE_ACTOR`
 environment variable.
 
-Every state of a document has a version, a hash of its content such as `sha256:10f9ce…`. A writer
-can pass the version it last read as `--expected-version`. If someone changed the document since,
-the write is refused with `STALE_HEAD` (exit code 5) instead of silently overwriting their work.
+In an OKF 0.3 bundle, `doc write` only creates: it refuses an id that already exists
+(`ALREADY_EXISTS`). Edits go through `doc update`.
+
+Every state of a document has a version, a hash of its content. `doc read` reports it as
+`head_version`. Pass it to `doc update` or `doc delete` as `--expected-version`: if someone changed
+the document since you read it, the command is refused with `STALE_HEAD` (exit code 5) and nothing
+is written. Without `--expected-version` there is no version check.
+
+```sh
+superbee doc read notes/parser-design --field head_version
+superbee doc update notes/parser-design --title "Parser design v2"   --expected-version sha256:71f5fc7e2f68dd8a52e6b00e9ace52033a054d33938417d5e62777bb5954973b
+# a second edit from the same, now stale, read:
+superbee doc update notes/parser-design --title "Parser design v3"   --expected-version sha256:71f5fc7e2f68dd8a52e6b00e9ace52033a054d33938417d5e62777bb5954973b
+```
+
+```yaml
+error:
+  code: STALE_HEAD
+  message: "'notes/parser-design' has moved since --expected-version sha256:71f5fc7e… was read (current: sha256:99514c24…) — re-read and retry with the current version."
+```
 
 ## Kind
 
@@ -233,8 +250,7 @@ writing work offline.
 ## How Superbee relates to OKF
 
 The [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format) (OKF)
-is an open format, published by Google Cloud, for knowledge stored as markdown files with YAML
-frontmatter. A Superbee bundle is an OKF bundle: any tool that reads OKF can read it.
+is an open specification for knowledge stored as markdown files with YAML frontmatter. A Superbee bundle is an OKF bundle: any tool that reads OKF can read it.
 
 Superbee writes new bundles as OKF 0.3. It reads and writes bundles that declare 0.1, 0.2 or 0.3,
 and keeps each existing bundle at its declared edition; it does not migrate bundles. A bundle with

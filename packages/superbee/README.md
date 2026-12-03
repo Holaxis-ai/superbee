@@ -32,7 +32,7 @@ and write through a small command-line tool.
   of exit codes. Agents act on responses without parsing prose or flooding their context window.
 - **Yours, and portable.** Bundles follow the
   [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format) (OKF), an
-  open format published by Google Cloud for markdown with frontmatter, so they outlive the tool:
+  open specification for markdown with frontmatter, so they outlive the tool:
   hand the folder to someone else, or read it with anything that speaks markdown. New bundles are
   written as OKF 0.3; bundles that declare 0.1 or 0.2 keep their edition and keep working.
   Reading and writing the bundle works offline; only sharing needs a network. The document
