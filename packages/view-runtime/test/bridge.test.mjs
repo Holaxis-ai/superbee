@@ -240,7 +240,7 @@ test("edge selectors preserve exact nonblank UTF-8 bytes and retain transport bo
   }
 });
 
-test("BridgeService query, edges, graph and subscribe name malformed documents in code-unit order", async () => {
+test("BridgeService query, graph and subscribe name malformed documents in code-unit order; edges answers without them", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "bridge-malformed-"));
   try {
     const bundle = { root, backend: new FilesystemBackend(root) };
@@ -269,9 +269,12 @@ test("BridgeService query, edges, graph and subscribe name malformed documents i
     });
     const requests = [
       { bridge: "v0", type: "query", id: "q", params: { type: "Task" } },
-      { bridge: "v0", type: "edges", id: "e", params: {} },
       { bridge: "v0", type: "graph", id: "g", includeBodies: false },
     ];
+    // `edges` is `documents.edges.v1`, as on the browser View host: a document that does not parse
+    // has no links, and the reply is exactly `{ edges, count }`.
+    const edges = await bridge.handle("launch", { bridge: "v0", type: "edges", id: "e", params: {} });
+    assert.deepEqual(edges.reply?.result, { edges: [{ from: "tasks/good", to: "tasks/other", text: "other" }], count: 1 });
     for (const request of requests) {
       const outcome = await bridge.handle("launch", request);
       assert.equal(outcome.reply?.type, `${request.type}:result`, `${request.type}: ${JSON.stringify(outcome.reply?.error)}`);

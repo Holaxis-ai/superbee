@@ -437,9 +437,10 @@ the rows returned. A View reads `hello` for those two. A host without `edges`, `
 
 A host states which query features it honors by listing the five `query.*` capabilities, and its
 default and maximum limit through `limits.query`. OSS declares all five with a maximum of 500 rows
-and `0` or absence meaning 500. Every OSS host answers `query` and `read` by running the shared
-operations (`documents.query.v1`, `documents.read.v1`), reading `query` a page at a time (see
-`query`), and takes the Kinds it projects from `bundles.model.v1`; on a bundle that operation does
+and `0` or absence meaning 500. Every OSS host answers `query`, `read` and `edges` by running the
+shared operations (`documents.query.v1`, `documents.read.v1`, `documents.edges.v1`), reading `query`
+a page at a time (see `query`) and `edges` as one page by the rule `@superbee/view-host` shares
+(`@superbee/view-host/edges-page`), and takes the Kinds it projects from `bundles.model.v1`; on a bundle that operation does
 not read (an unknown OKF edition, or a root `index.md` that does not parse) rows carry raw
 frontmatter. A host may declare a subset and refuses what it leaves out (see
 above); the conformance fixture View judges each row against the declaration, so a host that

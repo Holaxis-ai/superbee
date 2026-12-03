@@ -103,6 +103,7 @@ export const workspaceAliases = {
       "@superbee/view-host/action-bridge": r("../view-host/src/action-bridge.ts"),
       "@superbee/view-host/action-preparation": r("../view-host/src/action-preparation.ts"),
       "@superbee/view-host/query-pages": r("../view-host/src/query-pages.ts"),
+      "@superbee/view-host/edges-page": r("../view-host/src/edges-page.ts"),
       "@superbee/view-runtime/view-host": r("../view-runtime/src/view-host.ts"),
       "@superbee/view-runtime": r("../view-runtime/src/index.ts"),
       // The loopback UI runtime is a private workspace package; source-alias it so the npm CLI

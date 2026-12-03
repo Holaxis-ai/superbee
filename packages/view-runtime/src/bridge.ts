@@ -18,8 +18,10 @@ import {
 } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
 import { isAnyRegistryId, parseRegistration, type BridgeCapability } from "@superbee/core/page";
-import { bundlesModel, documentsQuery, documentsRead, runOperation } from "@superbee/operations";
+import { bundlesModel, documentsEdges, documentsQuery, documentsRead, runOperation } from "@superbee/operations";
+import { localEdgeSource } from "@superbee/operations/local";
 import { readQueryPages, VIEW_QUERY_MAX_ROWS } from "@superbee/view-host/query-pages";
+import { edgesReply, VIEW_EDGES_MAX_ROWS } from "@superbee/view-host/edges-page";
 
 import type { BridgeHostKind } from "./bridge-host-kind.js";
 
@@ -36,7 +38,7 @@ const MAX_SELECTOR_VALUES = 32;
 const MAX_QUERY_ROWS = VIEW_QUERY_MAX_ROWS;
 /** The most skipped documents a whole-bundle reply names, and the most rows a change event lists. */
 const MAX_LISTED_ROWS = 500;
-const MAX_EDGE_ROWS = 1_000;
+const MAX_EDGE_ROWS = VIEW_EDGES_MAX_ROWS;
 const MAX_DOCUMENT_BODY_BYTES = 1024 * 1024;
 /** Every bridge reply, `graph` included, is refused with `TOO_LARGE` above this serialized size. */
 export const MAX_REPLY_BYTES = 2 * 1024 * 1024;
@@ -363,8 +365,8 @@ function normalizeQueryParams(raw: unknown): BridgeQueryParams | null {
 
 /**
  * One `edges` selector: a canonical concept id, matched exactly, or a canonical id followed by `/`,
- * matched as a prefix. Anything else is malformed and refused with `USAGE` before Core sees it;
- * Core's `queryEdges` applies the same rule and would throw.
+ * matched as a prefix. Anything else is malformed and refused with `USAGE` before any read;
+ * `documents.edges.v1` applies the same rule.
  */
 function edgeSelector(value: unknown): string | null {
   if (typeof value !== "string" || !value.trim() || Buffer.byteLength(value, "utf8") > MAX_SELECTOR_BYTES) return null;
@@ -1073,21 +1075,15 @@ export class BridgeService {
       };
     }
     if (request.type === "edges") {
-      const skipped: SkippedDocument[] = [];
-      const edges = await queryEdges(this.options.bundle, request.params, {
-        onSkip: (skip) => skipped.push({ id: skip.id, reason: skip.reason }),
-      });
-      if (edges.length > MAX_EDGE_ROWS) {
+      // `documents.edges.v1`, one page: every row or none, ordered as the protocol promises, by the
+      // rule every View host shares (`@superbee/view-host/edges-page`).
+      const answer = await runOperation(documentsEdges, request.params, { edges: localEdgeSource(backendFor(this.options.bundle)) }, readContext());
+      if (!answer.ok) throw refusal(answer.error);
+      const reply = edgesReply(answer.data);
+      if (reply === undefined) {
         return { reply: fail(request.id, request.bridge, "TOO_LARGE", `the edge query exceeded ${MAX_EDGE_ROWS} rows`) };
       }
-      const projected = edges.map(({ from, to, text }) => ({ from, to, text }));
-      return {
-        reply: ok(request.id, request.bridge, request.type, {
-          edges: projected,
-          count: projected.length,
-          ...skippedReply(skipped),
-        }),
-      };
+      return { reply: ok(request.id, request.bridge, request.type, reply) };
     }
     if (request.type === "graph") {
       return this.graph(launch, request);
