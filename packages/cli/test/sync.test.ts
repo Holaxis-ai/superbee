@@ -561,14 +561,16 @@ async function makeLocalOnlyRepo(): Promise<string> {
   return repo;
 }
 
-test("sync: a repo whose bundle exists but has no board branch gets the local-only state", async () => {
+test("sync: a repo with no origin whose bundle exists gets the local-only state, and never claims a remote", async () => {
   const { homes, cleanup } = await tempHomes(1);
   const repo = await makeLocalOnlyRepo();
   try {
     const { out, err } = await runSync(homes[0]!, ["--dir", repo]);
     assert.equal(err, undefined, err?.message);
     assert.ok(out.includes(SYNC_LOCAL_ONLY_MESSAGE), `pinned local-only line missing from: ${out}`);
-    assert.ok(out.includes(syncLocalOnlyNote(cliInvocation())), `pinned local-only note missing from: ${out}`);
+    assert.ok(out.includes(syncLocalOnlyNote(cliInvocation(), "no_origin")), `pinned no-origin note missing from: ${out}`);
+    assert.ok(!/remote repository is visible/.test(out), "a repo with no origin has no remote repository to report");
+    assert.ok(out.includes("git remote add origin"), "the note says how to add the remote sharing needs");
     assert.ok(out.includes("sync --establish"), "the note routes sharing to the REAL verb");
     assert.ok(!out.includes("nothing to sync"), "must not reuse the no-repo/no-bundle empty state");
     assert.ok(!out.includes("already up to date"), "must not reuse the clean shared-board empty state");

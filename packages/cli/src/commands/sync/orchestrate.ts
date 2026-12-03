@@ -311,7 +311,15 @@ const DEFAULT_LIMIT = 20;
 export const SYNC_LOCAL_ONLY_MESSAGE =
   "local-only board — no shared board branch exists, so there is nothing to pull or push";
 
-export function syncLocalOnlyNote(inv: CommandPrefix): string {
+export function syncLocalOnlyNote(inv: CommandPrefix, remote: "absent" | "no_origin" = "absent"): string {
+  if (remote === "no_origin") {
+    return (
+      "a supported mode: every local command works, and your board changes stay on this machine " +
+      "(sync committed nothing). This repository has no origin remote, so there is no shared board to join. " +
+      `To share this one, add a remote with \`git remote add origin <url>\`, then run \`${inv} sync --establish\`. ` +
+      "Teammates then use sync to join."
+    );
+  }
   return (
     "a supported mode: every local command works, and your board changes stay on this machine " +
     `(sync committed nothing). The existing remote repository is visible and has no board branch, ` +
@@ -753,7 +761,7 @@ async function provisionPhase(run: SyncRun): Promise<SyncBoard | null> {
       });
     }
     if (hasLocalBundle) {
-      return emptyState({ sync: SYNC_LOCAL_ONLY_MESSAGE, note: syncLocalOnlyNote(run.inv) });
+      return emptyState({ sync: SYNC_LOCAL_ONLY_MESSAGE, note: syncLocalOnlyNote(run.inv, outcome.remoteState) });
     }
     return emptyState({ sync: "nothing to sync" });
   }

@@ -830,8 +830,9 @@ export type ProvisionOutcome =
   | { kind: "already"; boardPath: string; gitignore?: GitignoreUpdate; originBaseline?: string }
   /** `dir` is not inside a git repository at all — the caller emits `sync: nothing to sync`. */
   | { kind: "no_repo" }
-  /** No local or fetched board ref exists; `remoteState` records whether origin was checked. */
-  | { kind: "no_board"; remoteState: "absent" | "unknown" }
+  /** No local or fetched board ref exists; `remoteState` records whether origin was checked, or
+   * that the repository has no origin to check. */
+  | { kind: "no_board"; remoteState: "absent" | "unknown" | "no_origin" }
   /** An unprovisioned local `board` branch exists, but this caller refuses to adopt it by name. */
   | { kind: "local_board"; boardPath: string; remoteExists: boolean };
 
@@ -1338,7 +1339,7 @@ export function provisionBoardWorktree(dir: string, budget: NetworkBudgetOptions
       throw err;
     }
   };
-  let remoteState: "absent" | "unknown" = "absent";
+  let remoteState: "absent" | "unknown" | "no_origin" = hasOrigin ? "absent" : "no_origin";
   let remoteBoardKnownAbsent = false;
   // True only when THIS run's fetch of origin/board succeeded — the fast-forward adopt below is
   // gated on a live view (a stale ref must never drive a ref move; dead fetch keeps the refusal).
