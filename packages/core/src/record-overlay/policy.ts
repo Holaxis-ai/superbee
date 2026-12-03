@@ -10,9 +10,12 @@ import type { ChangeDecision, OverlayEdition, OverlayPolicy, PolicyContext, Reco
 
 export const DEFAULT_AUTO_APPLY: readonly string[] = Object.freeze(["changed"]);
 export const DEFAULT_NEEDS_REVIEW: readonly string[] = Object.freeze(["new", "canceled", "disappeared", "page-changed"]);
-/** Fields a feed may never own: identity, provenance and trust stay with Superbee and editors. */
+/**
+ * Fields a feed may never own: identity, provenance and trust stay with Superbee and editors. The
+ * lifecycle pair `status` and `superseded_by` (OKF 0.3) is an editor's judgment, never a feed's.
+ */
 export const NEVER_OWNED: ReadonlySet<string> = new Set([
-  "type", "sources", "verified", "generated", "status", "stale_after", "tags", "superbee_updated_by",
+  "type", "sources", "verified", "generated", "status", "superseded_by", "stale_after", "tags", "superbee_updated_by",
 ]);
 
 /**

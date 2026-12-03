@@ -118,3 +118,16 @@ test("an edition the overlay does not write is refused before any write, with a 
     && e.details.reason === "okf-edition-unsupported" && e.details.edition === "0.4" && /OKF 0\.1, 0\.2 and 0\.3 bundles, not 0\.4/.test(e.message));
   assert.deepEqual(await w.snapshot(), before);
 });
+
+test("superseded_by, OKF 0.3's lifecycle successor, is never feed-owned: refused by the policy reader and by the apply", async () => {
+  const w = await overlayWorld({ edition: "0.3", conventions: { "conventions/work-item": { ...WORK_ITEM, fields: { ...WORK_ITEM.fields, optional: [...WORK_ITEM.fields.optional, "superseded_by"] } } } });
+  const kind = w.content.registry.kinds.get("Work Item")!;
+  assert.throws(() => readOverlayPolicy({ id: FEED, frontmatter: { url: PROVIDER, target_kind: "Work Item", owned_fields: ["title", "superseded_by"] } as unknown as Frontmatter }, { targetKind: kind }),
+    (e: unknown) => e instanceof OverlayRefusal && e.code === "POLICY_INVALID" && JSON.stringify(e.details.fields) === JSON.stringify(["superseded_by"]));
+  const version = await w.put(ITEM, { type: "Work Item", title: "Crash on save", sources: [{ resource: PROVIDER, id: ID }] });
+  const before = await w.snapshot();
+  const policy = { feed: FEED, provider: PROVIDER, target_kind: "Work Item", owned_fields: ["title", "superseded_by"], auto_apply: ["changed"], needs_review: [] } as unknown as OverlayPolicy;
+  const plan = { feed: FEED, provider: PROVIDER, observed_at: AT, refusals: [], steps: [{ op: "apply-owned-fields", target: ITEM, expected_version: version, external_id: ID, change_kind: "changed", fields: { superseded_by: { to: "work-items/other" } } }] } as never;
+  await assert.rejects(applyRecordOverlay(plan, ctxOf(w, policy)), (e: unknown) => e instanceof OverlayRefusal && e.code === "POLICY_INVALID");
+  assert.deepEqual(await w.snapshot(), before);
+});

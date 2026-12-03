@@ -268,7 +268,7 @@ test("CONNECTOR_FIELD_INVALID and CONNECTOR_FIELD_NEVER_OWNED: key grammar, path
     refuses((fm) => { source(fm).fields.note = { from }; }, "CONNECTOR_FIELD_INVALID", "/record_sources/0/fields/note/from");
   }
   refuses((fm) => { source(fm).fields.note = "a.constructor"; }, "CONNECTOR_FIELD_INVALID", "/record_sources/0/fields/note");
-  for (const key of ["type", "sources", "status", "tags", "verified", "generated", "stale_after", "superbee_updated_by", "actor", "timestamp", "progress_status", "superbee_progress_status", "body"]) {
+  for (const key of ["type", "sources", "status", "superseded_by", "tags", "verified", "generated", "stale_after", "superbee_updated_by", "actor", "timestamp", "progress_status", "superbee_progress_status", "body"]) {
     refuses((fm) => { source(fm).fields[key] = "x"; }, "CONNECTOR_FIELD_NEVER_OWNED", `/record_sources/0/fields/${key}`);
   }
 });
