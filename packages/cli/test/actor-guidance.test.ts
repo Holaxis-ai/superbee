@@ -93,16 +93,31 @@ test("a refused actor names the corrected spelling and the once-only env fix, on
   }
 });
 
+test("on an OKF 0.3 bundle, the edition init creates, the refusal names that edition", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "superbee-actor-guidance-0.3-"));
+  try {
+    await initBundle(dir, { okfVersion: "0.3" });
+    await runDoc(["write", "notes/a", "--type", "Note", "--title", "A", "--body", "x", "--actor", "human:a", "--dir", dir]);
+    for (const argv of [["write", "notes/c", "--type", "Note", "--body", "x"], ["update", "notes/a", "--title", "T"], ["verify", "notes/a"]]) {
+      const refused = await expectRefusal(runDoc([...argv, "--actor", "codex-root", "--dir", dir]));
+      assert.match(refused.message, /so this OKF 0\.3 bundle refuses/, argv[0]);
+      assert.doesNotMatch(refused.message, /v0\.2/, argv[0]);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("a v0.1 bundle still accepts a free-form actor (the grammar is a v0.2 provenance rule)", async () => {
   const { dir, cleanup } = await bundle("0.1");
   try {
     const receipt = await runDoc(["update", "notes/a", "--title", "T", "--actor", "codex-root", "--dir", dir]);
     assert.equal(receipt.changed, true);
     assert.equal((await readDoc({ root: dir }, "notes/a")).frontmatter.actor, "codex-root");
-    // verify is v0.2-only: on v0.1 the edition is the reason given, not "this v0.2 bundle refuses".
+    // verify is v0.2-only: on v0.1 the edition is the reason given, not "this OKF 0.2 bundle refuses".
     const verify = await expectRefusal(runDoc(["verify", "notes/a", "--actor", "codex-root", "--dir", dir]));
     assert.match(verify.message, /OKF 0\.1/);
-    assert.doesNotMatch(verify.message, /this v0\.2 bundle refuses/);
+    assert.doesNotMatch(verify.message, /bundle refuses/);
   } finally {
     await cleanup();
   }
@@ -111,19 +126,23 @@ test("a v0.1 bundle still accepts a free-form actor (the grammar is a v0.2 prove
 test("actorRefusal / describeResolvedActor: deterministic wording for the three states", () => {
   assert.deepEqual(actorRefusal("openai/codex/root"), {
     message:
-      "actor 'openai/codex/root' is not an OKF actor, so this v0.2 bundle refuses to record it as provenance. "
+      "actor 'openai/codex/root' is not an OKF actor, so this bundle refuses to record it as provenance. "
       + "Use openai/codex or process:codex-root — human:<id> for a person, process:<id> for an automated job or a "
       + "role-specific agent session, or <producer>/<version> for an agent or tool (e.g. openai/codex, anthropic/claude).",
     help: "rerun with --actor openai/codex, or set it once: export SUPERBEE_ACTOR=openai/codex",
   });
-  assert.deepEqual(describeResolvedActor({ kind: "value", actor: "anthropic/claude" }), { actor: "anthropic/claude" });
-  const bad = describeResolvedActor({ kind: "value", actor: "codex-root" });
+  assert.match(actorRefusal("codex-root", { edition: "0.2" }).message, /so this OKF 0\.2 bundle refuses/);
+  assert.match(actorRefusal("codex-root", { edition: "0.3" }).message, /so this OKF 0\.3 bundle refuses/);
+  assert.deepEqual(describeResolvedActor({ kind: "value", actor: "anthropic/claude" }, "0.2"), { actor: "anthropic/claude" });
+  assert.deepEqual(describeResolvedActor({ kind: "value", actor: "github:alice" }, "0.3"), { actor: "github:alice" }, "0.3's scheme actors conform");
+  assert.match(String(describeResolvedActor({ kind: "value", actor: "github:alice" }, "0.2").actor_help), /this OKF 0\.2 bundle will be refused/);
+  const bad = describeResolvedActor({ kind: "value", actor: "codex-root" }, "0.2");
   assert.equal(bad.actor, "codex-root");
   assert.match(String(bad.actor_help), /will be refused — use process:codex-root or human:codex-root: export SUPERBEE_ACTOR=process:codex-root$/);
-  const unset = describeResolvedActor({ kind: "unset" });
+  const unset = describeResolvedActor({ kind: "unset" }, "0.3");
   assert.match(unset.actor, /^unset/);
   assert.match(String(unset.actor_help), /\(human:<id>.*\): export SUPERBEE_ACTOR=<actor>$/, "the span ends the line");
-  const unusable = describeResolvedActor({ kind: "unusable", diagnostic: "SUPERBEE_ACTOR was given an empty value" });
+  const unusable = describeResolvedActor({ kind: "unusable", diagnostic: "SUPERBEE_ACTOR was given an empty value" }, "0.3");
   assert.equal(unusable.actor, "unusable environment value (writes will be refused)");
   assert.match(String(unusable.actor_help), /^SUPERBEE_ACTOR was given an empty value — human:<id>/);
   assert.equal(
@@ -131,13 +150,13 @@ test("actorRefusal / describeResolvedActor: deterministic wording for the three 
     "rerun with --actor process:codex-root, or set it once: export SUPERBEE_ACTOR=process:codex-root",
   );
 
-  const punct = describeResolvedActor({ kind: "value", actor: "///" });
+  const punct = describeResolvedActor({ kind: "value", actor: "///" }, "0.3");
   assert.match(String(punct.actor_help), /set a real one \(human:<id>.*\): export SUPERBEE_ACTOR=<actor>$/);
 
   assert.match(ACTOR_FORMS_HELP, /human:<id>/);
 });
 
-test("home: the v0.2 bundle block shows the resolved actor and flags a refusable one; v0.1 shows nothing", () => {
+test("home: the v0.2 and v0.3 bundle blocks show the resolved actor and flag a refusable one; v0.1 shows nothing", () => {
   const summary = (okfVersion: string) => ({
     root: "/r",
     docs: 1,
@@ -174,6 +193,15 @@ test("home: the v0.2 bundle block shows the resolved actor and flags a refusable
   const blank = buildHomeView(deps({ SUPERBEE_ACTOR: "   " }), summary("0.2") as never);
   assert.equal((blank.bundle as Record<string, unknown>).actor, "unusable environment value (writes will be refused)", "a blank env value never crashes orientation, and is not reported as unset");
   assert.match(String((blank.bundle as Record<string, unknown>).actor_help), /SUPERBEE_ACTOR was given an empty value/);
+
+  // OKF 0.3, the edition init creates, also requires an actor: the warning comes before the first write.
+  const v03 = buildHomeView(deps({ SUPERBEE_ACTOR: "codex-root" }), summary("0.3") as never);
+  assert.equal((v03.bundle as Record<string, unknown>).actor, "codex-root");
+  assert.match(String((v03.bundle as Record<string, unknown>).actor_help), /writes to this OKF 0\.3 bundle will be refused .*export SUPERBEE_ACTOR=process:codex-root$/);
+  const v03Unset = buildHomeView(deps({}), summary("0.3") as never);
+  assert.match(String((v03Unset.bundle as Record<string, unknown>).actor), /^unset/);
+  const v03Scheme = buildHomeView(deps({ SUPERBEE_ACTOR: "github:alice" }), summary("0.3") as never);
+  assert.equal("actor_help" in (v03Scheme.bundle as Record<string, unknown>), false);
 
   const v01 = buildHomeView(deps({ SUPERBEE_ACTOR: "codex-root" }), summary("0.1") as never);
   assert.equal("actor" in (v01.bundle as Record<string, unknown>), false);
@@ -262,16 +290,16 @@ test(
     assert.equal(repaired.stdout, "process:codex-root", "after the pasted repair the fix is exported");
 
     // Orientation hint, concrete bad value.
-    const hint = String(describeResolvedActor({ kind: "value", actor: "codex-root" }).actor_help);
+    const hint = String(describeResolvedActor({ kind: "value", actor: "codex-root" }, "0.3").actor_help);
     assert.equal(run(hint.slice(hint.indexOf("export SUPERBEE_ACTOR="))).stdout, "process:codex-root");
 
     // Orientation hint, placeholder branch, with a real actor substituted for <actor>.
-    const punct = String(describeResolvedActor({ kind: "value", actor: "///" }).actor_help);
+    const punct = String(describeResolvedActor({ kind: "value", actor: "///" }, "0.3").actor_help);
     const substituted = punct.slice(punct.indexOf("export SUPERBEE_ACTOR=")).replace("<actor>", "process:review");
     assert.equal(run(substituted).stdout, "process:review");
 
     // Unset-env hint, with a real actor substituted.
-    const unsetHint = String(describeResolvedActor({ kind: "unset" }).actor_help);
+    const unsetHint = String(describeResolvedActor({ kind: "unset" }, "0.3").actor_help);
     assert.equal(run(unsetHint.slice(unsetHint.indexOf("export SUPERBEE_ACTOR=")).replace("<actor>", "human:brian")).stdout, "human:brian");
   },
 );

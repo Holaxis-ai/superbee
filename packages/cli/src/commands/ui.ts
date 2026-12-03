@@ -54,7 +54,7 @@ Options:
   --port <p>            Port to bind (default: 0 — an OS-assigned ephemeral port)
   --actor <name>        Advisory identity for human-confirmed local View actions. Precedence:
                          --actor > SUPERBEE_ACTOR > absent. On an
-                         OKF v0.2 bundle a confirmed write needs an OKF actor (human:<id>,
+                         OKF 0.2 or 0.3 bundle a confirmed write needs an OKF actor (human:<id>,
                          process:<id>, or <producer>/<version>).
                          Read-only Views need none
   --open                Open the printed URL in a browser once the server is listening

@@ -139,7 +139,7 @@ Options:
   --bundle <alias>     Link to <to> in the bundle declared as <alias> (okf://<alias>/<to>.md)
   --actor <name>       Attribute a newly-added link in the source doc and backend history.
                        Falls back to SUPERBEE_ACTOR; an existing
-                       link remains a true no-op. OKF v0.2 bundles accept only an OKF actor
+                       link remains a true no-op. OKF 0.2 and 0.3 bundles need an OKF actor
                        (human:<id>, process:<id>, or <producer>/<version> such as openai/codex).
 ${LINK_COMMON_OPTIONS}
 

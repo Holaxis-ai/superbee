@@ -872,15 +872,15 @@ function bundleOffers(
  * exception, since home must never crash) renders as a standalone `project_binding_error` note.
  */
 /** Resolve the ambient actor without letting a blank env value crash orientation. */
-function resolvedActorLine(env: NodeJS.ProcessEnv): { actor: string; actor_help?: string } {
+function resolvedActorLine(env: NodeJS.ProcessEnv, edition: "0.2" | "0.3"): { actor: string; actor_help?: string } {
   try {
     const actor = resolveActor(undefined, { env });
-    return describeResolvedActor(actor === undefined ? { kind: "unset" } : { kind: "value", actor });
+    return describeResolvedActor(actor === undefined ? { kind: "unset" } : { kind: "value", actor }, edition);
   } catch (err) {
     // The resolver refused the environment (a blank variable): the write
     // path will refuse it too, so surface the resolver's own diagnostic rather than "unset".
     const diagnostic = err instanceof CliError ? err.message : String(err);
-    return describeResolvedActor({ kind: "unusable", diagnostic });
+    return describeResolvedActor({ kind: "unusable", diagnostic }, edition);
   }
 }
 
@@ -982,11 +982,11 @@ export function buildHomeView(
     bundleBlock.docs = summary.docs;
     bundleBlock.by_type = summary.byType;
     if (summary.trust) bundleBlock.trust = summary.trust;
-    // Actor orientation (OKF v0.2 only — v0.1 records free-form actors): the resolved identity and,
+    // Actor orientation (OKF 0.2 and 0.3 — v0.1 records free-form actors): the resolved identity and,
     // when it would be refused, the corrected spelling BEFORE the first write fails. This is the
     // one channel every SessionStart hook renders, so it reaches agents on hosts we never configure.
-    if (summary.okfVersion === "0.2") {
-      Object.assign(bundleBlock, resolvedActorLine(deps.env ?? process.env));
+    if (summary.okfVersion === "0.2" || summary.okfVersion === "0.3") {
+      Object.assign(bundleBlock, resolvedActorLine(deps.env ?? process.env, summary.okfVersion));
     }
     const offers = bundleOffers(summary, deps, board);
     if (summary.docs > 0) {

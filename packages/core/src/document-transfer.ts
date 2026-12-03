@@ -49,7 +49,8 @@ import { loadKinds } from "./kinds-load.js";
 import { CONVENTIONS_PREFIX, type KindRegistry } from "./kinds.js";
 import { emitLinkHref } from "./link-emit.js";
 import { classifyConceptLink, extractMarkdownLinkSpans, maskMarkdownCode, rewriteMarkdownLinks, type MarkdownLinkSpan } from "./links.js";
-import { isOkfActor } from "./okf-actor.js";
+import { authoredOkfActorForms, isOkfActor } from "./okf-actor.js";
+import { isOkfRecord, okfRows } from "./okf-authored-values.js";
 import { SUPERBEE_UPDATED_BY_FIELD } from "./mutation-attribution.js";
 import { assertCanonicalNewDocumentId, assertSafeConceptId, compareStorageKeys, isReservedFile, pathFromConceptId, trimTrailingSlashes } from "./paths.js";
 import { isQualifiedHref, parseQualifiedHref, qualifiedHref } from "./qualified-links.js";
@@ -184,7 +185,7 @@ export interface TransferCounts {
 export interface TransferPlan {
   contract: typeof DOCUMENT_TRANSFER_CONTRACT;
   from: { alias: string; bundle_id: string; label: string; pin?: CommitPin };
-  target: { okf_version: "0.1" | "0.2"; bundle_id?: string; dependencies_version: Version | null };
+  target: { okf_version: TransferEdition; bundle_id?: string; dependencies_version: Version | null };
   /** Ordered by target id. */
   entries: TransferEntry[];
   record: { id: ConceptId; frontmatter: Frontmatter; body: string };
@@ -308,10 +309,15 @@ interface SourceSnapshot {
   dependencies: ParsedDependencies;
   registry: KindRegistry;
   bundle: Bundle;
+  /** The source's declared edition: its links are read by that edition's rules. */
+  okfVersion: string | undefined;
 }
 
+/** The editions a transfer writes. Every write goes through the target edition's own mutation rules. */
+type TransferEdition = "0.1" | "0.2" | "0.3";
+
 interface TargetSnapshot {
-  okfVersion: "0.1" | "0.2";
+  okfVersion: TransferEdition;
   bundleId?: string;
   dependencies: ParsedDependencies;
   dependenciesVersion: Version | null;
@@ -341,13 +347,13 @@ async function readSource(binding: BundleBinding): Promise<SourceSnapshot> {
   const ids = new Set<ConceptId>([...docs.keys(), ...malformed.keys()]);
   const dependencies = parseDependencies(docs.get(DEPENDENCIES_DOC_ID)?.doc ?? null, { selfBundleId: binding.identity });
   const folds = new Set([...ids].map(foldPath));
-  return { ids, folds, docs, malformed, dependencies, registry: await loadKinds(bundle), bundle };
+  return { ids, folds, docs, malformed, dependencies, registry: await loadKinds(bundle), bundle, okfVersion: await readBundleOkfVersion(bundle) };
 }
 
 async function readTarget(target: Bundle): Promise<TargetSnapshot> {
   const edition = (await readBundleOkfVersion(target)) ?? "0.1";
-  if (edition !== "0.1" && edition !== "0.2") {
-    throw new InvalidInputError(`Unsupported OKF version '${edition}' in the target bundle. This build can write 0.1 and 0.2 bundles.`);
+  if (edition !== "0.1" && edition !== "0.2" && edition !== "0.3") {
+    throw new InvalidInputError(`Unsupported OKF version '${edition}' in the target bundle. This build can write 0.1, 0.2 and 0.3 bundles.`);
   }
   const named = await readOptional(target, BUNDLE_NAME_DOC_ID);
   const bundleId = declaredBundleId(named?.doc);
@@ -429,7 +435,7 @@ function planLink(
   const pathPart = hash < 0 ? href : href.slice(0, hash);
   const fragment = hash < 0 ? undefined : href.slice(hash + 1);
   if (pathPart.includes("?")) return keep("has_query");
-  const target = classifyConceptLink(sourceId, pathPart);
+  const target = classifyConceptLink(sourceId, pathPart, ctx.source.okfVersion);
   if (target.kind !== "concept") return keep(target.kind === "outside_bundle" ? "escapes_source_root" : "non_document");
   const resolved = target.id;
 
@@ -718,9 +724,12 @@ function buildEntry(
     conflicts.push({ code: "source_malformed", source: doc.id, target: targetId, detail: `'${doc.id}' cannot be named by a cross-bundle href: ${error.message}` });
   }
   const provenance = { resource, id: recordId, title: sourcesEntryTitle(fromBundleId, version) };
+  // OKF 0.3 also writes one source as a bare mapping, which means a list of one: the copy carries
+  // the list, which every edition reads the same way.
   if (frontmatter.sources === undefined) frontmatter.sources = [provenance];
   else if (Array.isArray(frontmatter.sources)) frontmatter.sources = [...frontmatter.sources, provenance];
-  else conflicts.push({ code: "source_malformed", source: doc.id, target: targetId, detail: "its sources field is not a list, so no provenance entry can be added" });
+  else if (isOkfRecord(frontmatter.sources)) frontmatter.sources = [frontmatter.sources, provenance];
+  else conflicts.push({ code: "source_malformed", source: doc.id, target: targetId, detail: "its sources field is neither a list nor one source mapping, so no provenance entry can be added" });
 
   const sourceGoverned = ctx.source.registry.kinds.has(type);
   const targetGoverned = ctx.target.registry.kinds.has(type);
@@ -797,9 +806,9 @@ async function sourceIdentity(
   return { bundleId, pin: commit };
 }
 
-function assertActor(actor: string | undefined, okfVersion: "0.1" | "0.2"): void {
-  if (actor !== undefined && okfVersion === "0.2" && !isOkfActor(actor)) {
-    throw new OkfActorError(actor, `OKF v0.2 mutation actor '${actor}' must be human:<id>, process:<id>, or <producer>/<version>`);
+function assertActor(actor: string | undefined, okfVersion: TransferEdition): void {
+  if (actor !== undefined && okfVersion !== "0.1" && !isOkfActor(actor, okfVersion)) {
+    throw new OkfActorError(actor, `OKF v${okfVersion} mutation actor '${actor}' must be ${authoredOkfActorForms(okfVersion)}`, okfVersion);
   }
 }
 
@@ -1156,15 +1165,14 @@ function appliedResult(recordId: ConceptId, version: Version, entries: readonly 
 }
 
 function provenanceEntries(doc: OkfDocument): Array<Record<string, unknown>> {
-  const sources = doc.frontmatter.sources;
-  return Array.isArray(sources) ? sources.filter((s): s is Record<string, unknown> => s !== null && typeof s === "object" && !Array.isArray(s)) : [];
+  return okfRows(doc.frontmatter.sources, true).filter(isOkfRecord);
 }
 
 /**
  * True when `doc` is what writing `candidate` over it would leave: the mutation service's own no-op
  * test, attributed to whichever actor the copy names (the writer may not be the resuming actor).
  */
-function isWrittenCopy(doc: OkfDocument, candidate: DocumentMutationCandidate, registry: KindRegistry, okfVersion: "0.1" | "0.2"): boolean {
+function isWrittenCopy(doc: OkfDocument, candidate: DocumentMutationCandidate, registry: KindRegistry, okfVersion: TransferEdition): boolean {
   const attributed = doc.frontmatter[okfVersion === "0.1" ? "actor" : SUPERBEE_UPDATED_BY_FIELD];
   try {
     // Overwrite mode compares after attribution, so a v0.1 `actor` the writer stamped matches too.

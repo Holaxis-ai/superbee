@@ -7,7 +7,7 @@ import { OKF_ACTOR_FORMS, isOkfActor, suggestOkfActor } from "@superbee/core";
 import { commandLiteral, commandToken } from "./command-text.js";
 
 /** One help-line sentence for every `--actor` flag; the forms text itself lives in core. */
-export const ACTOR_FORMS_HELP = `On an OKF v0.2 bundle the value must be an OKF actor: ${OKF_ACTOR_FORMS}.`;
+export const ACTOR_FORMS_HELP = `On OKF 0.2 and 0.3 bundles the value must be an OKF actor: ${OKF_ACTOR_FORMS}.`;
 
 /** A refusal that says what to type instead of what was rejected, plus the once-only env fix. */
 export function actorRefusal(
@@ -25,7 +25,7 @@ export function actorRefusal(
     ? `${options_.slice(0, -1).join(", ")} or ${options_[options_.length - 1]}`
     : options_[0]!;
   const message =
-    `actor '${actor}' is not an OKF actor, so this v${options.edition ?? "0.2"} bundle refuses to record it as provenance. `
+    `actor '${actor}' is not an OKF actor, so this ${options.edition === undefined ? "" : `OKF ${options.edition} `}bundle refuses to record it as provenance. `
     + (options.edition === "0.3" ? `Use ${spelled}.` : `Use ${spelled} — ${OKF_ACTOR_FORMS}.`);
   if (suggestion.placeholder) {
     // Nothing usable could be derived: show the forms, never a pasteable placeholder identity.
@@ -51,8 +51,8 @@ export type ResolvedActorState =
   | { kind: "unset" }
   | { kind: "unusable"; diagnostic: string };
 
-/** Orientation line for `home`/`session-start`: how the resolved actor will fare on a v0.2 bundle. */
-export function describeResolvedActor(state: ResolvedActorState): { actor: string; actor_help?: string } {
+/** Orientation line for `home`/`session-start`: how the resolved actor will fare on a bundle of an edition that requires an OKF actor. */
+export function describeResolvedActor(state: ResolvedActorState, edition: "0.2" | "0.3"): { actor: string; actor_help?: string } {
   if (state.kind === "unset") {
     return {
       actor: "unset (writes record process:superbee)",
@@ -66,14 +66,14 @@ export function describeResolvedActor(state: ResolvedActorState): { actor: strin
     };
   }
   const actor = state.actor;
-  if (isOkfActor(actor)) return { actor };
+  if (isOkfActor(actor, edition)) return { actor };
   const { primary, alternatives, placeholder } = suggestOkfActor(actor);
   const spelled = [primary, ...alternatives].join(" or ");
   return {
     actor,
     actor_help: placeholder
       // The pasteable span ends the line: trailing prose would break a whole-line paste.
-      ? `'${actor}' is not an OKF actor; writes to this v0.2 bundle will be refused — set a real one (${OKF_ACTOR_FORMS}): export SUPERBEE_ACTOR=${commandLiteral("<actor>")}`
-      : `'${actor}' is not an OKF actor; writes to this v0.2 bundle will be refused — use ${spelled}: export SUPERBEE_ACTOR=${commandToken(primary)}`,
+      ? `'${actor}' is not an OKF actor; writes to this OKF ${edition} bundle will be refused — set a real one (${OKF_ACTOR_FORMS}): export SUPERBEE_ACTOR=${commandLiteral("<actor>")}`
+      : `'${actor}' is not an OKF actor; writes to this OKF ${edition} bundle will be refused — use ${spelled}: export SUPERBEE_ACTOR=${commandToken(primary)}`,
   };
 }

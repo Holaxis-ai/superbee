@@ -244,6 +244,7 @@ export function appendVerificationEvent<F extends Readonly<Record<string, unknow
     throw new OkfActorError(
       options.by,
       `OKF v${okfVersion} verifier '${options.by}' must be ${authoredOkfActorForms(okfVersion)}`,
+      okfVersion,
     );
   }
   const instant = typeof options.at === "string"

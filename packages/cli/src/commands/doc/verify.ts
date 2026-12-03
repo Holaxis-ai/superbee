@@ -115,7 +115,7 @@ export async function docVerify(argv: string[], deps: Partial<DocCliDeps>): Prom
   // After the edition check, so a v0.1 bundle is told about the edition rather than "this v0.2
   // bundle refuses". Human-first: for a verifier the human reading is the one that changes the tier.
   if (!isOkfActor(actor, okfVersion)) {
-    const refusal = actorRefusal(actor, { preferHuman: true });
+    const refusal = actorRefusal(actor, { preferHuman: true, edition: okfVersion });
     throw new CliError("USAGE", `verifier ${refusal.message.replace(/^actor /, "")} Trust tiers key off the human: prefix.`, {
       help: refusal.help,
       details: { actor },

@@ -204,7 +204,7 @@ test("create in OKF 0.3 validates the actor before promoting the blob", async ()
   const { dir, html, cleanup } = await makeBundle("0.3");
   try {
     const command = ["create", html, "--title", "Report", "--dir", dir, "--actor"];
-    await assert.rejects(runJson([...command, "invalid"]), { code: "USAGE", message: /v0\.3 bundle/ });
+    await assert.rejects(runJson([...command, "invalid"]), { code: "USAGE", message: /this OKF 0\.3 bundle/ });
     assert.equal(existsSync(path.join(dir, "artifacts")), false);
     assert.equal((await runJson([...command, "team:editors"])).id, "artifacts/report");
   } finally {

@@ -61,7 +61,7 @@ becoming a second source of truth. Add only the layer justified by current evide
   explicit publication decision.
 - Never silently rewrite an established Kind, recipe, or its instances. Inspect dependencies and
   explain migration consequences first.
-- Writes carry an actor (`--actor`/`SUPERBEE_ACTOR`); OKF v0.2 bundles accept only `human:<id>`, `process:<id>`, or `<producer>/<version>` (e.g. `openai/codex`); a bare name is refused with the fix. If `superbee status` reports malformed frontmatter, report the affected document and use a supported repair path; if none exists, follow the specific fallback-approval policy above.
+- Writes carry an actor (`--actor`/`SUPERBEE_ACTOR`); OKF 0.2 and 0.3 bundles need `human:<id>`, `process:<id>`, or `<producer>/<version>` (e.g. `openai/codex`); a bare name is refused with the fix. If `superbee status` reports malformed frontmatter, report the affected document and use a supported repair path; if none exists, follow the specific fallback-approval policy above.
 
 ## Deliver after acceptance
 

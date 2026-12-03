@@ -118,6 +118,6 @@ export function assertDoorProducer(producer: string, okfVersion: string): void {
     throw new OkfActorError(producer, `mutation producer '${producer}' names a person; a producer is the agent or tool that wrote, and the person is the actor`);
   }
   if ((okfVersion === "0.2" || okfVersion === "0.3") && !isOkfActor(producer, okfVersion)) {
-    throw new OkfActorError(producer, `OKF v${okfVersion} mutation producer '${producer}' must be ${authoredOkfActorForms(okfVersion)}`);
+    throw new OkfActorError(producer, `OKF v${okfVersion} mutation producer '${producer}' must be ${authoredOkfActorForms(okfVersion)}`, okfVersion);
   }
 }

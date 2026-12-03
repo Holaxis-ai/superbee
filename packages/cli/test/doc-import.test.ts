@@ -25,6 +25,27 @@ interface Fixture {
   cleanup: () => Promise<void>;
 }
 
+/**
+ * The edition of both bundles. `doc-import-okf-03.test.ts` runs this whole file again on OKF 0.3,
+ * the edition `init` creates. The documents are written on 0.2 and the edition then declared, so
+ * both runs import the same bytes.
+ */
+const EDITION = process.env.SUPERBEE_IMPORT_TEST_EDITION === "0.3" ? "0.3" : "0.2";
+
+async function declareEdition(bundle: Bundle): Promise<void> {
+  const index = path.join(bundle.root, "index.md");
+  const text = await readFile(index, "utf8");
+  if (!text.includes("okf_version: '0.2'") && !text.includes('okf_version: "0.2"')) throw new Error(`unexpected index: ${text}`);
+  await writeFile(index, text.replace(/okf_version: ['"]0\.2['"]/, `okf_version: '${EDITION}'`));
+}
+
+/** Write or rewrite a document's file the way an editor does, on any edition (0.3 has no plain overwrite through Core). */
+async function put(bundle: Bundle, doc: { id: string; frontmatter: Record<string, unknown>; body: string }): Promise<void> {
+  const file = path.join(bundle.root, `${doc.id}.md`);
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, `---\n${JSON.stringify(doc.frontmatter)}\n---\n${doc.body}`);
+}
+
 async function makeFixture(): Promise<Fixture> {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "superbee-doc-import-")));
   const home = path.join(root, "home");
@@ -41,6 +62,8 @@ async function makeFixture(): Promise<Fixture> {
     frontmatter: { type: "Bundle Dependencies", title: "Dependencies", dependencies: { wave: { bundle_id: "wave-bundle" } } },
     body: "",
   });
+  await declareEdition(source);
+  await declareEdition(target);
   return { root, home, source, target, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
 
@@ -120,7 +143,7 @@ test("apply against a plan with conflicts is TRANSFER_CONFLICT and writes nothin
   const fx = await makeFixture();
   try {
     const plan = await run(fx, baseArgs(fx));
-    await writeDoc(fx.target, { id: "imp/themes/b", frontmatter: { type: "Theme", title: "occupied" }, body: "" });
+    await put(fx.target, { id: "imp/themes/b", frontmatter: { type: "Theme", title: "occupied" }, body: "" });
     const error = await refusal(fx, baseArgs(fx, ["--apply", String(plan.plan_token)]));
     assert.equal(error.code, "TRANSFER_CONFLICT");
     assert.equal(error.exitCode, EXIT.CONFLICT);
@@ -177,7 +200,7 @@ test("a hosted checkout target is refused with USAGE before any dependency read"
 test("a bound copy with the wrong identity plans as not ready and refuses to apply", async () => {
   const fx = await makeFixture();
   try {
-    await writeDoc(fx.source, { id: "docs/bundle", frontmatter: { type: "Bundle Name", title: "Wave", bundle_id: "imposter" }, body: "" });
+    await put(fx.source, { id: "docs/bundle", frontmatter: { type: "Bundle Name", title: "Wave", bundle_id: "imposter" }, body: "" });
     const plan = await run(fx, baseArgs(fx));
     assert.equal(plan.ready, false);
     assert.equal(((plan.conflicts as { rows: Array<{ code: string }> }).rows)[0]!.code, "alias_identity");
@@ -269,10 +292,10 @@ test("--refresh plans, applies with its token, reports a local edit as a conflic
     const reimport = await run(fx, baseArgs(fx));
     assert.ok((reimport.help as string[]).some((line) => line.includes(`--refresh ${recordId}`)), "a colliding re-import points at the refresh");
 
-    await writeDoc(fx.source, { id: "themes/a", frontmatter: { type: "Theme", title: "A v2" }, body: "Updated [b](b.md).\n" });
-    await writeDoc(fx.source, { id: "themes/b", frontmatter: { type: "Theme", title: "B v2" }, body: "Updated [a](a.md).\n" });
+    await put(fx.source, { id: "themes/a", frontmatter: { type: "Theme", title: "A v2" }, body: "Updated [b](b.md).\n" });
+    await put(fx.source, { id: "themes/b", frontmatter: { type: "Theme", title: "B v2" }, body: "Updated [a](a.md).\n" });
     const local = await readDoc(fx.target, "imp/themes/b");
-    await writeDoc(fx.target, { ...local, body: "Investor wording.\n" });
+    await put(fx.target, { ...local, body: "Investor wording.\n" });
 
     const blocked = await run(fx, refreshArgs(fx, recordId));
     assert.equal(blocked.ready, false);
@@ -311,7 +334,7 @@ test("--refresh usage refusals", async () => {
     }
     const missing = await refusal(fx, [...bind, "--refresh", "promotions/none"]);
     assert.equal(missing.code, "NOT_FOUND");
-    await writeDoc(fx.target, { id: "notes/not-a-record", frontmatter: { type: "Note", title: "N" }, body: "" });
+    await put(fx.target, { id: "notes/not-a-record", frontmatter: { type: "Note", title: "N" }, body: "" });
     const foreign = await refusal(fx, [...bind, "--refresh", "notes/not-a-record"]);
     assert.equal(foreign.code, "TRANSFER_RESUME_CONFLICT");
     assert.match(foreign.message, /cannot refresh/);
@@ -322,7 +345,7 @@ test("--refresh usage refusals", async () => {
 test("plan: a source id outside the canonical spelling is an unsafe_target_id conflict, not a mid-apply failure", async () => {
   const fx = await makeFixture();
   try {
-    await writeDoc(fx.source, { id: "themes/zero\u{200b}width", frontmatter: { type: "Theme", title: "Z" }, body: "z\n" });
+    await put(fx.source, { id: "themes/zero\u{200b}width", frontmatter: { type: "Theme", title: "Z" }, body: "z\n" });
     const plan = await run(fx, baseArgs(fx));
     assert.equal(plan.ready, false);
     const rows = (plan.conflicts as { rows: Array<{ code: string; target: string; detail: string }> }).rows;

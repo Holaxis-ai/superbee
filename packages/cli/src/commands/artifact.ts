@@ -66,7 +66,7 @@ Options:
   --description <text>  Optional one-line description
   --supersedes <id>     Mark a prior artifact superseded and link this one 'supersedes' it
   --dir <path>          Operate on a local bundle at <path>
-  --actor <name>        Attribute the write to <name>. OKF v0.2 bundles accept only an OKF actor:
+  --actor <name>        Attribute the write to <name>. OKF 0.2 and 0.3 bundles need an OKF actor:
                         human:<id>, process:<id>, or <producer>/<version> (e.g. openai/codex)
   --json                TOON/JSON receipt
   -h, --help            Show this help`;

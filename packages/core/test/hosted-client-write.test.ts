@@ -52,6 +52,7 @@ interface Sent {
   readonly requestId: string | null;
   readonly binding: string | null;
   readonly authorization: string | null;
+  readonly expectedOkfVersion?: string | null;
 }
 
 function recorder(answer: (route: string, body: string, headers: Headers) => Response | Promise<Response>) {
@@ -60,7 +61,7 @@ function recorder(answer: (route: string, body: string, headers: Headers) => Res
     const route = new URL(String(input)).pathname;
     const headers = new Headers(init?.headers);
     const body = String(init?.body ?? "");
-    sent.push({ route, body, requestId: headers.get("x-superbee-write-request"), binding: headers.get("x-superbee-checkout"), authorization: headers.get("authorization") });
+    sent.push({ route, body, requestId: headers.get("x-superbee-write-request"), binding: headers.get("x-superbee-checkout"), authorization: headers.get("authorization"), expectedOkfVersion: headers.get("x-superbee-expected-okf-version") });
     return answer(route, body, headers);
   }) as typeof globalThis.fetch;
   return { fetch, sent };
@@ -141,13 +142,17 @@ type Fault = "lost-request" | "lost-answer" | "concurrent-change" | "held" | "un
  * `pending` until `release()` commits it), and `unauthenticated-401` and `capacity-429` refuse
  * before dispatch, recording nothing.
  */
-function fakeHost(options: { retentionMs?: number; operations?: boolean } = {}) {
+function fakeHost(options: { retentionMs?: number; operations?: boolean; okfVersion?: string } = {}) {
   const documents = new Map<string, { frontmatter: Record<string, unknown>; body: string; version: string; bytes: string }>();
   const ledger = new Map<string, { body: string; result?: Record<string, unknown>; content?: { version: string; bytes: string }; held?: { route: "create" | "replace"; input: Parameters<typeof apply>[1] } }>();
   const faults = new Map<string, Fault[]>();
   const capabilities = JSON.parse(fixture("capabilities-200").response.body) as Record<string, unknown>;
   if (options.retentionMs !== undefined) capabilities.operationsRetentionMs = options.retentionMs;
   if (options.operations === false) capabilities.operations = false;
+  if (options.okfVersion !== undefined) {
+    const root = capabilities.root as { content: string };
+    root.content = root.content.replace('okf_version: "0.2"', `okf_version: "${options.okfVersion}"`);
+  }
   const settled = (requestId: string, body: unknown) => Response.json(body, { headers: { "x-superbee-write-settled": requestId } });
   const failure = (operationId: string, code: string, message: string, extra: Record<string, unknown> = {}) => ({ ok: false, operationId, error: { code, message, retryable: false, writeState: "not_applied", ...extra } });
 
@@ -1182,4 +1187,19 @@ test("abort: a settleWrite aborted while it looks a held write up reports a plai
   assert.deepEqual(settled, { requestId: result.requestId, documentId: "notes/new", status: "unknown" });
   assert.equal(writes(host.sent).length, sent);
   assert.equal((await store.get(result.requestId))?.state, "unknown");
+});
+
+test("edition: on an OKF 0.3 bundle a replace carries the expected-edition header; a create and a 0.2 bundle carry none", async () => {
+  for (const okfVersion of ["0.2", "0.3"]) {
+    const host = fakeHost({ okfVersion });
+    const base = host.seed("notes/one", "one");
+    const client = clientOf(host.fetch);
+    const created = await client.write(BUNDLE, { id: "notes/new", document: doc("new"), expectAbsent: true });
+    assert.equal(created.status, "committed", okfVersion);
+    const replaced = await client.write(BUNDLE, { id: "notes/one", document: doc("one edited"), expectedVersion: base });
+    assert.equal(replaced.status, "committed", okfVersion);
+    const [create, replace] = writes(host.sent);
+    assert.equal(create!.expectedOkfVersion, null, `${okfVersion}: a create names no edition`);
+    assert.equal(replace!.expectedOkfVersion, okfVersion === "0.3" ? "0.3" : null, okfVersion);
+  }
 });

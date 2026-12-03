@@ -157,6 +157,7 @@ function applyMetadata(opts: MutationMetadataOptions, context: GenerationContext
     throw new OkfActorError(
       producer,
       `OKF v${okfVersion} mutation ${opts.producer !== undefined ? "producer" : "actor"} '${producer}' must be ${authoredOkfActorForms(okfVersion)}`,
+      okfVersion,
     );
   }
   const existingValue = opts.existing?.frontmatter.generated;
