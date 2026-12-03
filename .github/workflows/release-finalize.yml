@@ -210,12 +210,8 @@ jobs:
           assert.match(readme, /your agent can install the Agent Skill/);
           assert.match(readme, /Run `superbee setup` and follow its instructions/);
           assert.match(readme, /`latest`[\s\S]+`next`|`next`[\s\S]+`latest`/);
-          if (version.includes("-")) {
-            assert.match(readme, /^[ \t]*npm install -g superbee@next[ \t]*$/m);
-          } else {
-            assert.match(readme, /^[ \t]*npm install -g superbee[ \t]*$/m);
-            assert.doesNotMatch(readme, /npm install -g superbee@next/);
-          }
+          assert.match(readme, /^[ \t]*npm install -g superbee[ \t]*$/m);
+          assert.doesNotMatch(readme, /npm install -g superbee@next/);
           NODE
       # Only the tag-selection script is needed; nothing from the checkout is built or installed.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

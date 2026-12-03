@@ -48,11 +48,10 @@ Skill, an instruction file your agent loads, that teaches it how to use the tool
 
 ## Install
 
-This version is a prerelease, published on npm's `next` tag. Install it on macOS, Linux or Windows
-with:
+Install it on macOS, Linux or Windows with:
 
 ```sh
-npm install -g superbee@next
+npm install -g superbee
 ```
 
 Stable releases publish on npm's `latest` tag and prereleases on `next`. Most people need only this
