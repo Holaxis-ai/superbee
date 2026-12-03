@@ -1,8 +1,8 @@
 name: Mutation tests
 
 # Measures the SUITE, not the code: Stryker seeds artificial defects into packages/core/src and
-# packages/cli/src and reports how many the test suite kills — tasks/mutation-testing, item 2 of
-# plans/test-suite-confidence ("a number, not a feeling"). Survivors are the suite's named gaps;
+# packages/cli/src and reports how many the test suite kills ("a number, not a
+# feeling"). Survivors are the suite's named gaps;
 # the run's job summary lists them for filing as board tasks.
 #
 # DELIBERATELY NOT A PR GATE: mutation runs are compute-heavy (the plan's explicit call —

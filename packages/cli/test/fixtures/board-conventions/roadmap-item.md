@@ -33,4 +33,4 @@ of where that hurts). Backlinks from a task answer "which item owns this"; an it
 progress is DERIVED, never stored: list its contained tasks and read their workflow state (the
 rollup). `progress_status` tracks the item itself: `queued` (not started) → `active` (any
 contained task moving) → `done` (all contained tasks done or canceled). `done` is
-TERMINAL: `list --open` excludes done items (Brian's ruling, `tasks/status-terminal-declaration.md`).
+TERMINAL: `list --open` excludes done items (a maintainer decision).

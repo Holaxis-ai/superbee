@@ -1,5 +1,5 @@
 /**
- * The measurement run for acceptance item 6 of `designs/local-first-hosts-and-working-state`:
+ * The measurement run for the local-first hosts design's acceptance item 6:
  * cold open, warm read and query, local commit, reconciliation, storage footprint, and
  * presentation responsiveness on IndexedDB against the request-driven baseline, at the plan's
  * bundle sizes and simulated latencies, in a fresh Chromium context per cell. Runs only under

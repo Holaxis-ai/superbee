@@ -1,7 +1,7 @@
 import { queryClient as runtimeQueryClient, POLL_INTERVAL_MS } from "../query/queryClient.js";
 import { ReadTimeoutError } from "../api/read.js";
 /**
- * DocPage pins (designs/doc-reader rev 2): header card renders kind + KIND-DECLARED chips only
+ * DocPage pins: header card renders kind + KIND-DECLARED chips only
  * (mechanism in the shell, meaning from the bundle), body renders through the bounded pipeline,
  * outbound edges render INLINE in the body as "verb → target-title" rows (no separate section),
  * backlinks list + navigate under "Cited by", unknown id lands in the honest not-found state.

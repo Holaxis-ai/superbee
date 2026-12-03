@@ -1,5 +1,5 @@
 /**
- * Minimal port of `packages/schemas/src/validation.ts` from holaxis-agentstate.
+ * Minimal port of a validation module from an earlier, unpublished Holaxis project.
  *
  * The source module is a zod-backed WARN-FIRST validation layer. `content-type.ts`
  * consumes ONLY the {@link ValidationWarning} shape from it (a type-only import),

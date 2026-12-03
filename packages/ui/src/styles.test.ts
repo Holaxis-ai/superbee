@@ -1,5 +1,5 @@
 /**
- * Token-contract gate (designs/home-surface, Styling architecture): color literals live ONLY in
+ * Token-contract gate: color literals live ONLY in
  * custom-property declarations (the token blocks — `:root` light, the dark-scheme override, any
  * future `data-theme` override). Components style through `var(--…)` tokens, so a rebrand is a
  * one-block edit and no surface can quietly invent an off-token color. Red-on-old: the pre-gate

@@ -750,14 +750,14 @@ test("kinds: reports Roadmap + Roadmap Item with contains guidance and the item 
     assert.deepEqual(itemKind!.fields.required, ["title", "superbee_progress_status"]);
     assert.deepEqual(itemKind!.fields.optional, ["description", "sequence"]);
     assert.deepEqual(itemKind!.fields.values.superbee_progress_status, ["queued", "active", "done"]);
-    assert.deepEqual(itemKind!.fields.terminal, { superbee_progress_status: ["done"] }, "Roadmap Item declares done as terminal (Brian's ruling)");
+    assert.deepEqual(itemKind!.fields.terminal, { superbee_progress_status: ["done"] }, "Roadmap Item declares done as terminal");
     assert.deepEqual(roadmapKind!.fields.terminal, {}, "the spine has no status field, so nothing is terminal");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-test("roadmap terminal consumer: a done Roadmap Item hides from list --open; queued/active stay (Brian's ruling on tasks/status-terminal-declaration)", async () => {
+test("roadmap terminal consumer: a done Roadmap Item hides from list --open; queued/active stay", async () => {
   const dir = await tempDir();
   try {
     await initBundle(dir);
@@ -1119,7 +1119,7 @@ test("View registry access field: 'access:' is read under its own name; a bridge
   const current = parseRecipeFiles(recipeFiles("access: bundle-read\n"), "test:view-access");
   assert.equal(current.ok, true, current.ok ? "" : current.error.message);
 
-  // REJECTION PIN (tasks/remove-legacy-page-bridge-support): a bridge-only registry doc no
+  // REJECTION PIN: a bridge-only registry doc no
   // longer parses — the legacy spelling is invisible to declaredAccessValue, so the recipe is
   // told to declare `access`, never silently installed as a capability-less View.
   const bridgeOnly = parseRecipeFiles(recipeFiles("bridge: bundle-read\n"), "test:view-bridge-only");
@@ -2325,7 +2325,7 @@ test("portable Review Workflow: clean-room install carries Kinds, a View, and it
   }
 });
 
-// Phase 2a consequence pin (tasks/migrate-legacy-page-bridge-stock): the shipped View convention
+// Phase 2a consequence pin: the shipped View convention
 // no longer declares legacy `bridge`, so on a FRESH bundle `new "View" --access …` authors
 // cleanly while `--bridge` is an unknown-field USAGE error — the authoring surface teaches only
 // the current name.
@@ -2750,10 +2750,10 @@ test("Fork-4: 'new \"Context Note\" <id>' creates a governed instance under the 
   }
 });
 
-// ── North star: one vocabulary in fresh bundles (decisions/single-vocabulary-north-star) ───────
+// ── North star: one vocabulary in fresh bundles ───────
 
 /**
- * THE north-star teaching scan (decisions/single-vocabulary-north-star): no doc in `docs` may
+ * THE north-star teaching scan: no doc in `docs` may
  * carry the transitional acceptance story, an unlabeled `Page` kind word, or the bare `bridge`
  * FIELD taught as current. Mechanism names are non-competing and pass (the postMessage bridge
  * channel, `bridge: "v0"` wire frames, open-page/pageId, prefix grammars). Shared by the fresh-
@@ -2778,7 +2778,7 @@ function assertTeachesNoLegacyVocabulary(docs: Array<{ id: string; frontmatter: 
 }
 
 test("NORTH STAR: a FRESH bundle built from built-in recipes and a portable View recipe teaches no legacy vocabulary as current", async () => {
-  // Acceptance pin for decisions/single-vocabulary-north-star (Brian, 2026-07-24): a newly
+  // Acceptance pin for the single-vocabulary decision (2026-07-24): a newly
   // installed bundle never introduces Page/bridge as current vocabulary. This pin is red on the
   // pre-phase-3 reference text ("type: Page docs still resolve during the migration window…")
   // and green on the post-removal wording.
@@ -2799,8 +2799,7 @@ test("NORTH STAR: a FRESH bundle built from built-in recipes and a portable View
   }
 });
 
-// ── Legacy-alias awareness (plans/rename-page-kind-to-view, Option C+ — fix round 2; removal
-// phase tasks/remove-legacy-page-bridge-support) ───────────────────────────────────────────────
+// ── Legacy-alias awareness (Option C+ — fix round 2, then removal) ───────────────────────────────────────────────
 // The renamed recipe keeps id/version but renames every artifact id; per-artifact expect-absent
 // idempotency alone would give a bundle carrying the LEGACY v1 install a complete second set —
 // two identical launcher cards once that bundle is migrated in place (migration keeps legacy

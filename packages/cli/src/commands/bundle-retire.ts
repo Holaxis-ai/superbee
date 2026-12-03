@@ -1,5 +1,5 @@
-// `superbee bundle retire <bundle>` — retire a hosted bundle (superbee-hosted lane share-retire,
-// `/sync/v1/bundle-retire-preview` and `bundle-retire`).
+// `superbee bundle retire <bundle>` — retire a hosted bundle
+// (`/sync/v1/bundle-retire-preview` and `bundle-retire`).
 //
 // The host's preview is read first and shown as the host words it (what retiring does, who has
 // access, the invitations it cancels). Then the person at the terminal types the bare bundle id;

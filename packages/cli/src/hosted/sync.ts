@@ -9,8 +9,8 @@
 //   4. export: refreshed documents are placed in the folder, never over an edited file;
 //   5. push: creates, then replaces, one identified request each, CAS-bound to the intent's base.
 //
-// Automatic merge happens only across different documents (Mike's frozen-scope rule, docs/core,
-// 2026-09-22): a remote change to one document and a local change to another both land. Any
+// Automatic merge happens only across different documents (the frozen-scope
+// rule, 2026-09-22): a remote change to one document and a local change to another both land. Any
 // concurrent change to one document comes back as a `conflict` row, whatever fields it touched,
 // and is resolved explicitly with `--inspect` and `--resolve keep|take|revise`.
 import { cliPushRoleLocks, openCliJournaledBackend } from "../filesystem-runtime.js";
@@ -582,7 +582,7 @@ async function withSession<T>(
 /**
  * Push with creates first, then replaces, then deletes, each in journal order (new link targets
  * exist first, and a document leaves only after the edits that may repair links to it). A change
- * to the bundle's model brackets them (designs/hosted-model-evolution.md section 5.3): convention
+ * to the bundle's model brackets them: convention
  * creates and replaces go before every document, so a widening lands before the documents that
  * use it, and convention deletes go last, after the document deletes that leave the Kind unused.
  * A create in `blocked` is not offered to the push at all, whatever its folder; nor, unless the

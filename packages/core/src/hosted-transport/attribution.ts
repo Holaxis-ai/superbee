@@ -4,14 +4,14 @@
  * the host cannot disagree on them.
  */
 
-/** The producer a hosted write records (superbee-hosted `HOSTED_KIND_WRITE.producer`). */
+/** The producer a hosted write records. */
 export const HOSTED_PRODUCER = "process:superbee-hosted";
 
 /**
  * Attribution spellings only the host assigns: its principals (`person:`, `app:`, `connection:`,
  * `workload:`) and the producers it records for its doors (`agent/`, `app/`, `connection/`, `mcp/`,
- * `superbee/`). The same rule as the host's one-shot creation (superbee-hosted
- * `HOST_ASSIGNED_ATTRIBUTION`). A local agent's own name (`anthropic/claude`) and `process:` values
+ * `superbee/`). The same rule as the host's one-shot creation.
+ * A local agent's own name (`anthropic/claude`) and `process:` values
  * are not among them.
  */
 export const HOST_ASSIGNED_ATTRIBUTION = /^(?:(?:person|app|connection|workload):|(?:agent|app|connection|mcp|superbee)\/)/i;

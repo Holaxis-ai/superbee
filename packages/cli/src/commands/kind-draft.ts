@@ -1,5 +1,5 @@
 // `kind draft "<Type>"` / `kind dismiss "<Type>"` — the creation and decline halves of
-// agent-proposed Kinds (design: designs/agent-proposed-kinds, PR 1).
+// agent-proposed Kinds (PR 1).
 //
 // Both run the shared operations (`@superbee/operations`), as every door does:
 // - `draft` without `--apply` is `kinds.preview-draft.v1`, read-only: the candidate inferred from

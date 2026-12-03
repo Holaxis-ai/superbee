@@ -148,7 +148,7 @@ test("access-only registry docs (dir mode): mint derives the capability from `ac
 });
 
 test("REJECTION PIN (dir mode): a legacy bridge-only registry doc resolves access NONE end to end — it mints and serves as a content view, but the action gate never opens", async () => {
-  // tasks/remove-legacy-page-bridge-support: the legacy `bridge:` spelling is no longer read.
+  // The legacy `bridge:` spelling is no longer read.
   // The doc still REGISTERS (registration never depended on the capability field), so the pin is
   // the DOWNGRADE: mint derives `none`, and a propose attempt is refused. Restoring the bridge
   // fallback in core's declaredAccessValue turns this red.

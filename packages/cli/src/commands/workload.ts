@@ -4,7 +4,7 @@
 // link, and opens it; a workspace administrator reviews the values there and clicks Register.
 //
 // The prefill rides the URL fragment, which a browser never sends to a server. Its format (v1) is
-// the hosted page's contract, defined in superbee-hosted `browser/workload-apps-entry.ts`:
+// the hosted page's contract:
 // form-urlencoded pairs keyed by the form's field names, `v=1` first, one pair per line of a
 // multi-line field and one per checked event.
 import { execFile } from "node:child_process";
@@ -148,7 +148,7 @@ async function readReleaseConfig(cwd: string): Promise<ReleaseConfig> {
     const name = text(reconcile.site);
     if (name !== bundle)
       throw usage(`${CONFIG_FILE} reconcile.site must be the content bundle ${commandQuoted(bundle)}: a hosted site is its bundle's`, "release_config_site");
-    // The registration page's site name grammar (superbee-hosted `site_name_invalid`).
+    // The registration page's site name grammar (the host refuses others `site_name_invalid`).
     if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(name) || name.length < 3 || name.length > 32)
       throw usage(`the bundle ${commandQuoted(name)} can't be a hosted site's name: 3 to 32 lowercase letters, digits and single hyphens, starting with a letter`, "release_config_site_name");
     site = { name, environment: text(reconcile.environment), app: text(reconcile.app) };
@@ -218,7 +218,7 @@ async function readRepository(config: ReleaseConfig, deps: WorkloadDeps): Promis
 }
 
 /** The workspace's address: --url, else content.origin's gateway host with the workspace in front
- * (`https://mcp.getsuperbee.com` and `holaxis-sites` give `https://holaxis-sites.getsuperbee.com`). */
+ * (`https://mcp.getsuperbee.com` and `example-team` give `https://example-team.getsuperbee.com`). */
 function workspaceOrigin(flag: string | undefined, config: ReleaseConfig): { origin: string; from: "--url" | "derived" } {
   const parse = (value: string, what: string) => {
     let url: URL;

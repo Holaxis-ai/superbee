@@ -10,14 +10,14 @@ export { NPM_RESOURCES, commandName };
 
 
 export function renderNpm(input: {packageName:string;binName:string} = {packageName:"superbee",binName:"superbee"}): string {
-  return renderSkill(input, false);
+  return renderSkill(input);
 }
 
 export function renderDevin(): string {
-  return renderSkill({packageName:"superbee",binName:"superbee"}, true);
+  return renderSkill({packageName:"superbee",binName:"superbee"});
 }
 
-function renderSkill(input: {packageName:string;binName:string}, internal: boolean): string {
+function renderSkill(input: {packageName:string;binName:string}): string {
   const NPM_COORDINATE=input.packageName;
   const lines: string[] = [];
   lines.push("---");
@@ -105,9 +105,7 @@ function renderSkill(input: {packageName:string;binName:string}, internal: boole
   lines.push("");
   lines.push("Find recipes in the [Superbee Plugins catalog](https://github.com/Holaxis-ai/superbee-plugins#recipe-index). See `superbee recipe add --help` for install syntax.");
   lines.push("Use `$REFS/views/` for View authoring and examples, and `$REFS/sample-bundle/` for OKF interop. Integration authoring and explicit local source bind/run use `$REFS/author-an-integration.md`; recorded `$REFS/integrations/` examples need no credentials. `RUNTIME` with `details.frontmatter.code` means a document cannot be read: see \"When a document cannot be read\" in `$REFS/modeling-and-delivery.md`, which also covers `superbee doc import`.");
-  lines.push(internal
-    ? "For internal Holaxis site publishing, use the [Portal publishing guide](https://github.com/Holaxis-ai/superbee-portal/blob/main/docs/publishing-guide.md) to choose local/Git snapshots or hosted authority, public or protected reads, and a separate authenticated-write path. Read only what the accepted work requires."
-    : "Read only what the accepted work requires.");
+  lines.push("Read only what the accepted work requires.");
   lines.push("");
   lines.push("## Make the value visible");
   lines.push("");

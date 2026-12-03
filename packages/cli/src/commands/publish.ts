@@ -4,8 +4,8 @@
 // reserved files, other files, and with --with-history the Git history of a board), what stays,
 // every bound the host enforces, and what will happen. No request is made.
 //
-// With --yes it signs in, creates the bundle in the person's own workspace (hosted
-// `docs/person-bundle-create.md`; no create limit unless the workspace sets one, D1) in one
+// With --yes it signs in, creates the bundle in the person's own workspace (no create
+// limit unless the workspace sets one, D1) in one
 // `bundles.create.v1` request when it fits that request's bounds, or else as a staged creation
 // (`hosted/publish-staged.ts`: a manifest, parts, raw files, then commits, reporting progress on
 // stderr), and converts the folder in place into a hosted checkout: the read-only

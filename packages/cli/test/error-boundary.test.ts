@@ -1,5 +1,5 @@
 /**
- * The public error-classification contract, as ONE table (tasks/error-classification-boundary).
+ * The public error-classification contract, as ONE table.
  *
  * `classifyBundleError` is THE boundary from typed failures to public error codes + exit codes;
  * `toExit` (what the bin wrapper applies to anything uncaught) must agree with it row for row.

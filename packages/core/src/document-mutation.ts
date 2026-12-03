@@ -368,7 +368,7 @@ function withGenerationMetadata(
     // legacy `timestamp`, a declared `generated.at`) or its kind requires `timestamp` (that one
     // clock is defaulted instead when absent). Present unusable legacy values are preserved.
     // Ungoverned types are the point: accumulation evidence for
-    // per-bundle modeling (designs/agent-proposed-kind-conventions-v1) must not depend on a kind
+    // per-bundle modeling must not depend on a kind
     // already existing. Callers installing definitions opt out via `seedGenerationClock: false`.
     requireGenerationClock: existing === undefined
       && seedGenerationClock
@@ -455,11 +455,10 @@ function prepareCandidate(
 
 /**
  * True when `existing` already satisfies ITS OWN governing kind — the monotone ratchet's
- * precondition (probe: tasks/overwrite-ratchet-survey). Validates the RAW existing
+ * precondition. Validates the RAW existing
  * frontmatter — no timestamp defaulting — because the existing doc IS its raw bytes; nothing
  * normalizes it unless written. This keeps the ratchet in agreement with `status`'s
- * `conformance_debt` (both call `validateAgainstKind` on the same unmodified frontmatter;
- * see tasks/conforms-raw-alignment). `validateAgainstKind` only reads `doc.frontmatter`, so
+ * `conformance_debt` (both call `validateAgainstKind` on the same unmodified frontmatter). `validateAgainstKind` only reads `doc.frontmatter`, so
  * passing `existing` directly is safe — no defensive clone needed.
  */
 function conforms(existing: OkfDocument, registry: KindRegistry): boolean {

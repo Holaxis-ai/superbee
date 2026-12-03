@@ -518,7 +518,7 @@ export const STDIN_SILENT_NOTE =
  * Read `stream` to EOF, but bound the wait for the FIRST byte to `timeoutMs`: no data at all within
  * that window resolves {@link STDIN_SILENT_TIMEOUT} (treated as "nothing given", but distinguishable
  * so the caller can surface {@link STDIN_SILENT_NOTE}) instead of blocking forever. This is
- * the fix for `tasks/doc-write-stdin-open-pipe-hang`: `hasRealStdinInput()` correctly identifies an
+ * the fix for a stdin hang on an open pipe: `hasRealStdinInput()` correctly identifies an
  * OPEN pipe/socket as a real data source, but an agent harness (or a Node `child_process` "pipe"
  * stdio whose parent never writes and never calls `.end()`) can hand this process exactly such an fd
  * with NOTHING ever sent and NO close — reading it to EOF unconditionally then blocks forever, the

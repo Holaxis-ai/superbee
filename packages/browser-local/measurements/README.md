@@ -1,7 +1,7 @@
 # Browser-local measurements
 
 This directory receives the report of `npm run measure:browser -w @superbee/browser-local`, the
-measurement half of acceptance item 6 of the design `designs/local-first-hosts-and-working-state`.
+measurement half of acceptance item 6 of the local-first hosts design.
 The report (`latest.json` by default, or the path in `SUPERBEE_MEASURE_OUT`) is not committed.
 Only this README is.
 

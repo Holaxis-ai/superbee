@@ -55,7 +55,7 @@ function trimLeading(value: string, char: string): string {
 
 /**
  * Light, lossless-in-spirit normalization so trivially-equivalent URL spellings key together.
- * Known caveats (recorded on tasks/sync-cursor-store): ssh-vs-https spellings of one repo still
+ * Known caveats: ssh-vs-https spellings of one repo still
  * FALSE-SPLIT, and `.git`-stripping can FALSE-MERGE two genuinely distinct remote paths. With the
  * checkout root now in the key, both are far less load-bearing: a false-split only bites when the
  * SAME checkout's own origin URL spelling changes (the state honestly re-derives from the

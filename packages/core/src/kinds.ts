@@ -48,7 +48,7 @@ export interface KindFields {
   valueDescriptions?: Record<string, Record<string, string>>;
   /**
    * `fieldName -> terminal values` (a subset of that field's `values` enum, when declared) — the
-   * states past which an instance is "done" (task board `tasks/status-terminal-declaration.md`).
+   * states past which an instance is "done".
    * Consumed via {@link isTerminal}, the ONE derivation every consumer (list's `--open`, the
    * `status` sweep's exclusion + sort) calls. Empty map when the kind declares no terminal set.
    */
@@ -125,7 +125,7 @@ export interface KindConvention {
   fields: KindFields;
   /**
    * The typed-edge vocabulary this kind declares as link SOURCE: `link type name -> allowed
-   * target kind` (decision `decisions/typed-links-carrier`, 2026-07-07: a link whose display
+   * target kind` (2026-07-07: a link whose display
    * text exactly matches a declared type is a typed edge; every other link is an untyped
    * citation). Discovery-only at this layer — write-time validation is a future consumer.
    */
@@ -947,8 +947,8 @@ export function parseConventionDoc(
     }
   }
 
-  // `fields.terminal` — the subset of values (per field) that mark an instance "done" (task board
-  // `tasks/status-terminal-declaration.md`). EXACTLY the lenient posture of `fields.values` above:
+  // `fields.terminal` — the subset of values (per field) that mark an instance "done".
+  // EXACTLY the lenient posture of `fields.values` above:
   // absent is normal, a non-map shape warns+ignores, a non-scalar member warns+skips.
   const terminalSource = fieldsRaw.terminal;
   const terminal: Record<string, string[]> = {};
@@ -1523,8 +1523,8 @@ export function defaultTimestampAndValidateAgainstRegistry(
 }
 
 /**
- * True iff `frontmatter` carries a terminal value on any field `kind.fields.terminal` declares
- * (task board `tasks/status-terminal-declaration.md`) — THE one derivation every consumer calls
+ * True iff `frontmatter` carries a terminal value on any field `kind.fields.terminal` declares:
+ * THE one derivation every consumer calls
  * (list's `--open`, the `status` sweep's exclusion + sort fallback). Coercion mirrors
  * `validateAgainstKind`'s enum check: `String(v)` per element, so an unquoted YAML scalar still
  * matches, and an array field matches on ANY-member semantics: ONE terminal value anywhere in an

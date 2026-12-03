@@ -1,7 +1,7 @@
 {
   "name": "delete-200-document-not-found",
   "description": "Absent, and its latest tombstone left at another version.",
-  "source": "superbee-hosted PR 606 head 93bd1ab1, docs/documents-delete-operation.md and docs/sync-v1-writes.md",
+  "source": "the hosted service's delete operation and sync-write contract",
   "route": "/sync/v1/delete",
   "request": {
     "method": "POST",

@@ -84,13 +84,13 @@ export const UPDATE_ANSWER_ROWS: readonly UpdateAnswerRow[] = Object.freeze([
   // The remaining not_applied codes of the write schema: definitive once recorded, like the transient ones.
   { answer: "200 result_too_large", recorded: "settled-only", outcome: "refused" },
   { answer: "200 field_action_refused", recorded: "settled-only", outcome: "refused" },
-  // A model change the host's compatibility check refused (designs/hosted-model-evolution.md 4.6).
+  // A model change the host's compatibility check refused.
   { answer: "200 definition_incompatible", recorded: "settled-only", outcome: "refused" },
   { answer: "200 document_exists", recorded: "settled-only", outcome: "refused" },
   { answer: "200 candidate_unavailable", recorded: "settled-only", outcome: "refused" },
   { answer: "200 candidate_recovery_unavailable", recorded: "settled-only", outcome: "refused" },
-  // A create whose id is not canonical, or folds onto a stored document's id (hosted kernel,
-  // tasks/canonical-document-ids-across-surfaces): definitive, like the rows above.
+  // A create whose id is not canonical, or folds onto a stored document's id (hosted kernel):
+  // definitive, like the rows above.
   { answer: "200 document_id_not_canonical", recorded: "settled-only", outcome: "refused" },
   { answer: "200 document_id_collision", recorded: "settled-only", outcome: "refused" },
   // The sync quota, refused before dispatch; the row's outcome code is chosen by the scope the answer names.

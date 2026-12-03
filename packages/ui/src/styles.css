@@ -12,7 +12,7 @@
  *                       not by a second hue: encoding state with its own hue is a UI smell,
  *                       because hue should carry kind.
  *   --color-signal    = liveness and the revealed answer — a card's "when" provenance, live data.
- * There is deliberately no third accent. Superbee withdrew teal (decisions/brand-architecture);
+ * There is deliberately no third accent. Superbee withdrew teal;
  * quiet metadata (kinds, relationship verbs, statuses) uses --text-secondary rather than an accent,
  * which keeps the two accents meaningful instead of decorative.
  */
@@ -318,7 +318,7 @@ body {
   color: var(--text-secondary);
 }
 
-/* The orientation's own "learn more": designs/home-surface requires the first read orient a
+/* The orientation's own "learn more": the home-surface design requires the first read orient a
    newcomer WITHOUT OKF jargon, so the standard's name lives one click behind it. */
 .orientation-details {
   margin: 0.4rem 0 0.9rem;
@@ -353,7 +353,7 @@ body {
   border-radius: var(--radius);
 }
 
-/* ── Home layout: main column + activity aside (designs/home-surface) ── */
+/* ── Home layout: main column + activity aside ── */
 .home-columns {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 21rem;
@@ -829,7 +829,7 @@ body {
   }
 }
 
-/* ── Document browser (designs/document-discovery Decision 1): every doc, grouped by kind ── */
+/* ── Document browser: every doc, grouped by kind ── */
 .browse {
   display: flex;
   flex-direction: column;
@@ -1005,7 +1005,7 @@ body {
   padding: 0.4rem 0.15rem;
 }
 
-/* ── Doc reader (designs/doc-reader) — Blue bar = shell surface, teal = inside a View ── */
+/* ── Doc reader — Blue bar = shell surface, teal = inside a View ── */
 .doc-bar {
   border-bottom: 2px solid var(--color-structure);
 }

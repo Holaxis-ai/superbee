@@ -1,5 +1,5 @@
-// `recipe add`, `recipes` and `recipe evolve` over a recipe that carries a Connector
-// (designs/recipe-connectors-2026-10-17, sections 5.2 to 5.4), on a local bundle and on a bundle
+// `recipe add`, `recipes` and `recipe evolve` over a recipe that carries a Connector,
+// on a local bundle and on a bundle
 // inside a Git work tree. Nothing here makes a network call.
 import test from "node:test";
 import assert from "node:assert/strict";

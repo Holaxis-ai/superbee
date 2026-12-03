@@ -1,6 +1,6 @@
 /**
- * PR B acceptance suite for `src/channel.ts` — the FULL detection matrix from
- * plans/board-git-package ("The BoardChannel seam"), each row a deterministic test over a
+ * PR B acceptance suite for `src/channel.ts` — the FULL detection matrix,
+ * each row a deterministic test over a
  * constructed git state. NO real network anywhere: remotes are local file paths; "unreachable"
  * is a path under the scratch dir that doesn't exist (a dead probe, by construction).
  *

@@ -34,7 +34,7 @@ export const CONTEXT_NOTE_KIND: KindConvention = {
   sections: ["Summary"],
   freshnessHorizon: "24h",
   // Context Notes are transient cross-session scratch — collapse them by default in browse listings
-  // so they never swamp durable knowledge (designs/document-discovery Decision 1). Per-bundle
+  // so they never swamp durable knowledge. Per-bundle
   // overridable by dropping the key; every other kind stays expanded.
   browseCollapsed: true,
 };
@@ -145,12 +145,12 @@ export const TASK_KIND: KindConvention = {
   governs: TASK_TYPE,
   description: "A concrete unit of work that can be claimed, prioritized, assigned, and completed.",
   path: "tasks/",
-  // The typed-edge vocabulary (decisions/typed-links-carrier): a task's dependency edge is a
+  // The typed-edge vocabulary: a task's dependency edge is a
   // link whose display text is exactly "depends on", targeting another Task. Declared here so
   // `kinds` teaches the vocabulary to any agent that orients — discovery shipped; validation
   // is a future consumer.
   links: { "depends on": TASK_TYPE },
-  // The claim coordinates (research/atomic-shared-task-claim-design): declaring them is what
+  // The claim coordinates: declaring them is what
   // lets sync's converge report a lost claim as ownership and withdraw the re-apply route,
   // instead of presenting the race as an ordinary content conflict. Logical names; the
   // edition's coordinate policy resolves them onto storage keys.
@@ -160,7 +160,7 @@ export const TASK_KIND: KindConvention = {
     optional: ["priority", "assignee", "description"],
     values: { [PROGRESS_STATUS_FIELD]: ["todo", "in_progress", "blocked", "done", "canceled"] },
     valueDescriptions: {},
-    // The terminal declaration (tasks/status-terminal-declaration.md): done/canceled are the
+    // The terminal declaration: done/canceled are the
     // states past which a Task is no longer open — machinery (list --open, the status sweep's
     // exclusion + sort) ships together with the declaration for every new bundle.
     terminal: { [PROGRESS_STATUS_FIELD]: ["done", "canceled"] },
@@ -228,8 +228,8 @@ export const ROADMAP_KIND: KindConvention = {
   // "contains", targeting a Roadmap Item — declared so `kinds` teaches it and `link add`'s graph
   // lint validates it.
   links: { contains: ROADMAP_ITEM_TYPE },
-  // No status field on the spine, so nothing to declare terminal (Brian's ruling on the
-  // task board's `tasks/status-terminal-declaration.md`).
+  // No status field on the spine, so nothing to declare terminal (a
+  // maintainer decision).
   fields: { required: ["title"], optional: [], values: {}, valueDescriptions: {}, terminal: {}, descriptions: {} },
 };
 
@@ -261,7 +261,7 @@ export const ROADMAP_ITEM_KIND: KindConvention = {
     optional: ["description", "sequence"],
     values: { [PROGRESS_STATUS_FIELD]: ["queued", "active", "done"] },
     valueDescriptions: {},
-    // Brian's ruling (task board `tasks/status-terminal-declaration.md`): a done Roadmap Item
+    // Maintainer decision: a done Roadmap Item
     // hides from `list --open`, consistent with Task's done/canceled.
     terminal: { [PROGRESS_STATUS_FIELD]: ["done"] },
     descriptions: {},

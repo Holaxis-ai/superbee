@@ -1,5 +1,5 @@
 /**
- * Pages-spike browser E2E (tasks/ui-pages-spike): the FULL experience the HTTP-level tests can't
+ * Pages-spike browser E2E: the FULL experience the HTTP-level tests can't
  * prove — the launcher listing, the shell-fetched View delivered through the View host into a
  * sandboxed opaque-origin blob frame (also under a browser that refuses opaque-frame requests),
  * the postMessage bridge
@@ -8,7 +8,7 @@
  * fresh bundle seeded with the actual `examples/views` seed views (`harness.ts`) — Pulse/Roadmap
  * canonical `type: View`, About deliberately at the LEGACY LOCATIONS with the current name
  * (location-survival pinned end-to-end), plus one RETIRED `type: Page` doc the launcher must
- * never list (the removal pin, tasks/remove-legacy-page-bridge-support).
+ * never list (the removal pin).
  */
 import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";

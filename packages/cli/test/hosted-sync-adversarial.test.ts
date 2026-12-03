@@ -457,7 +457,7 @@ test("RF3 access revoked between pull and push (the host's 200 insufficient_scop
   await writeDoc(h, "notes/alpha", "Alpha", "Before revocation.\n");
   await writeDoc(h, "notes/beta", "Beta", "Also before.\n");
   let revoked = true;
-  // superbee-hosted src/sync-v1-writes.ts accessChanged(): 200, ok:false, insufficient_scope, not_applied, nothing recorded.
+  // The host's access-changed answer: 200, ok:false, insufficient_scope, not_applied, nothing recorded.
   h.host.hook = (call) =>
     revoked && call.route !== "outcome"
       ? { kind: "respond", status: 200, body: { ok: false, operationId: call.route === "create" ? "documents.create.v1" : "documents.replace.v1", error: { code: "insufficient_scope", message: "Your access to this bundle does not allow this write. Nothing was written.", retryable: false, writeState: "not_applied" } } }

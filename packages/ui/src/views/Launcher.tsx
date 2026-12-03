@@ -1,5 +1,5 @@
 /**
- * The home surface (designs/home-surface; historically "the launcher", tasks/ui-pages-spike —
+ * The home surface (historically "the launcher";
  * the working name is provisional pending test users, see the design's Naming section). The `ui`
  * command's SOLE landing surface: bundle identity, a first-run orientation, ONE flat
  * recency-sorted grid of every `type: View` registry doc, and the live
@@ -19,7 +19,7 @@
  * (accepted caveat: a stable-port fallback to an ephemeral port changes the origin, which may
  * resurface it once), and REOPENABLE afterwards via the "what is this?" affordance — the
  * overview and the example view prompts must stay reachable, not vanish after one reading.
- * Copy rules (designs/home-surface + the 2026-07-24 landing rethink + plans/proactive-onboarding-prompts):
+ * Copy rules (the 2026-07-24 landing rethink):
  * one-line-first — each panel is a heading, ONE lead sentence answering it, and 2-3 short bullets,
  * with the remaining prose behind a per-panel "learn more" expander that collapses on step change.
  * Agent-first framing — Superbee is used THROUGH agents, and this window exists for the human to
@@ -69,7 +69,7 @@ export function sharingRefreshDelay(
 
 /**
  * The trust chip's WORDS — the SPA owns wording over ui-server's state vocabulary
- * (designs/home-surface truth table; every row pinned by Launcher.test.tsx). Rules: never
+ * (the truth table; every row pinned by Launcher.test.tsx). Rules: never
  * fabricate in either direction; `unavailable` is honest refusal, never a guessed "private";
  * `unscoped` (a non-conventional --dir bundle) makes NO claim at all (null — no chip).
  */
@@ -173,7 +173,7 @@ export function Launcher() {
   }, [queryClient]);
 
   // A reconnected SSE stream replays nothing — refetch the list so a page promoted/removed during
-  // the gap shows up (tasks/ui-pages-spike P1, connection resilience). Config included: the chip's
+  // the gap shows up (connection resilience). Config included: the chip's
   // truth may have moved during the gap.
   useEffect(() => {
     return subscribeToResync(() => {
@@ -583,7 +583,7 @@ export function Launcher() {
 }
 
 /**
- * The registered-workspaces block (tier 1: SEE, not switch — designs/home-surface). COLLAPSED by
+ * The registered-workspaces block (tier 1: SEE, not switch). COLLAPSED by
  * default: the demo/screenshot mitigation standing in for the deferred catalog privacy flag. Each
  * row expands to its path + copy-paste open command; no availability probes ride this display.
  */

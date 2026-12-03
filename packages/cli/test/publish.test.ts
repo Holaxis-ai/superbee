@@ -92,8 +92,7 @@ function gitAs(cwd: string, args: string[], author: string): void {
 }
 
 /**
- * A copy of the host's strict request schema (superbee-hosted `src/person-bundle-create.ts`,
- * `personBundleCreateInput` at 09e577e6): the keys, types and bounds a CLI-built body must meet.
+ * A copy of the host's strict request schema: the keys, types and bounds a CLI-built body must meet.
  */
 function assertCreateSchema(body: Record<string, unknown>): void {
   const text = (value: unknown, max: number, min = 0) => typeof value === "string" && [...value].length >= min && value.length <= max;

@@ -1,4 +1,4 @@
-// The workspace provider over a hosted checkout (designs/seamless-multi-backend-cli, section 4.3):
+// The workspace provider over a hosted checkout:
 // the checkout is served through its folder. Reads are served and kept fresh by the automatic
 // pull; a document write sync can send lands in the folder and the next `sync` sends it; a write
 // sync would hold (a View's entry blob, conventions, reserved files, a retype, an oversize
@@ -485,7 +485,7 @@ test("checkout takes the next free catalog label when the bundle id is already a
   ]);
 });
 
-// ------------------------------------------------------------------------ one discovery (S3)
+// ------------------------------------------------------------------------ one discovery
 
 /** `catalog list --json` with the checkout's home and the fake's fetch for the host's routes. */
 async function listCatalog(c: Checkout, extra: string[] = [], auth: HostedAuthDeps = defaultHostedAuthDeps(c.home, { env: {}, fetch: async () => { throw new Error("no sign-in may start"); } }), fetch: typeof c.host.fetch = c.host.fetch): Promise<Record<string, unknown>> {

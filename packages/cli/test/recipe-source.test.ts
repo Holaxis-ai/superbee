@@ -165,7 +165,7 @@ test("resolveRecipe: definitions-only scans the full folder and rejects hidden i
   }
 });
 
-// PR #54 review finding 2 (tasks/pr-54-review-followups): the full-inventory walk previously read
+// PR #54 review finding 2: the full-inventory walk previously read
 // every file BEFORE the parser rejected it as undeclared — a `.git/` dir inside a recipe root was
 // read object-by-object as UTF-8. The grammar can never accept a dot-prefixed path, so the walk
 // now fails fast, before recursing into (or reading) a dot-prefixed entry.

@@ -13,8 +13,8 @@ import { HostedAnswerTooLarge, HostedCarrierError, isAnswerTooLarge, type Hosted
 import { familyRefusal } from "./read-adapter.js";
 
 /**
- * The routes older hosts served an operation on before `run` ran it by id: superbee-hosted
- * `src/sync-v1-reads.ts` `operationRoutes` (`run` serves both since superbee-hosted PR 1778).
+ * The routes older hosts served an operation on before `run` ran it by id
+ * (current hosts serve both).
  */
 export const ROUTE_BEFORE_RUN: Readonly<Record<string, string>> = Object.freeze({
   "documents.read.v1": "read",

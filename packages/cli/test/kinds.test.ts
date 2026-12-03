@@ -1287,7 +1287,7 @@ test("doc write: a conventions-free bundle (no governing kind) writes with no wa
 // underlying `freshness()`+`maxAgeMs` override behavior itself is covered directly at the engine
 // level (`core/test/pure.test.ts`'s "freshness: empty / fresh / stale-by-age / stale-by-dependency").
 // No CLI command exposes a per-doc explicit `--max-age-ms` override anymore — that is an accepted,
-// intentional regression (see STATUS.md / plans/delete-note.md), not a coverage gap.
+// intentional regression, not a coverage gap.
 
 test("list --fields fields on a Convention row: pins the nested-object TOON rendering (Improvement 7)", async () => {
   const dir = await tempDir();

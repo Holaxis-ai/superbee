@@ -1,6 +1,6 @@
 import { renderUsage } from "../../output.js";
 // `doc update <id>` — the field-level PATCH verb; see `../doc.ts`'s header comment for the full
-// rationale (Fork 1/Fork 2 of `plans/kind-aware-doc-surface.md`). Dynamic fields also accept the
+// rationale. Dynamic fields also accept the
 // version-aware logical aliases declared by core's Kind field-coordinate policy.
 import { parseArgs } from "node:util";
 import { typedListPatchCliError } from "../../kind-write.js";

@@ -1,5 +1,5 @@
 /**
- * Sharing-chip classifier truth table (designs/home-surface; plans/home-surface-build PR-B) over
+ * Sharing-chip classifier truth table (PR-B) over
  * REAL temp git repos — every state row pinned, including the two FABRICATION cases the design
  * review caught (a wrong "shared" for an in-tree bundle with no remote, and for a local-only
  * board branch): those rows are the reason this classifier exists, so they are asserted

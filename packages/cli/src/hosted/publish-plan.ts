@@ -1,4 +1,4 @@
-// The plan `superbee publish --to hosted` shows and sends (hosted `docs/person-bundle-create.md`):
+// The plan `superbee publish --to hosted` shows and sends:
 // the whole bundle as one `bundles.create.v1` request when it fits that request's bounds, and
 // otherwise as a staged creation (a manifest, parts of about 1 MiB, raw blobs, then commits; the
 // "Staged creation" section there), every bound the host enforces checked here first, and what
@@ -14,7 +14,7 @@
 //   blobs           every other plain file, with a content type from its extension (base64 in
 //                   the one-shot request, raw bytes in a staged creation)
 //   history         with `--with-history` on a Git board: each earlier Git version of each document,
-//                   labeled `imported:git/<commit>` and unverified (Mike's decision D2)
+//                   labeled `imported:git/<commit>` and unverified (decision D2)
 // What does not: dot-files and dot-folders (`.git`, the checkout marker), symbolic links, and
 // anything that is not a regular file. A document the host would refuse blocks the plan, and so does
 // a Kind problem the host would refuse later writes over.
@@ -203,7 +203,7 @@ interface HistoryOptions {
   readonly now: number;
 }
 
-/** The frontmatter the host leaves free under a carried `verified` for the stamps of later writes (superbee-hosted `STAMP_ROOM_BYTES`). */
+/** The frontmatter the host leaves free under a carried `verified` for the stamps of later writes. */
 const VERIFIED_STAMP_ROOM_BYTES = 512;
 
 /** Earlier Git versions of one document, oldest first, as import rows (the current version excluded). */

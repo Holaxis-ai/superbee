@@ -2116,9 +2116,9 @@ test("pin: the strict kind gate only throws for strict AND governed AND violatin
   }
 });
 
-// ── monotone conformance ratchet on overwrite (tasks/overwrite-monotone-ratchet) ─────────────
+// ── monotone conformance ratchet on overwrite ─────────────
 //
-// Probe: tasks/overwrite-ratchet-survey (1494 pass / 1 fail against main). Rule: in the
+// A survey found 1494 pass / 1 fail against main. Rule: in the
 // OVERWRITE branch's `decide`, when NOT strict AND an existing doc is present AND that
 // existing doc already conforms to ITS OWN governing kind (zero warnings), a candidate that
 // violates ITS OWN — possibly retyped — kind throws `KindConformanceError` instead of writing
@@ -2418,7 +2418,7 @@ test("overwrite ratchet: --strict over an already-conforming existing doc still 
   assert.equal((await backend.versions("tasks/g")).length, 1);
 });
 
-// ── raw-conformance alignment (tasks/conforms-raw-alignment) ─────────────────────────────────
+// ── raw-conformance alignment ─────────────────────────────────
 //
 // PR #119 review finding 1 (MEDIUM, empirical): the ratchet's `conforms()` used to validate a
 // write-normalized clone of `existing` (timestamp defaulted per kinds.ts's one-validator rule)

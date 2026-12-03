@@ -1,5 +1,5 @@
 /**
- * Render-path gate (designs/doc-reader rev 2, MEDIUM-3): the reader builds React elements from
+ * Render-path gate (MEDIUM-3): the reader builds React elements from
  * mdast DIRECTLY — no HTML-string intermediate, no DOMParser, no innerHTML sink. This grep gate
  * bans `dangerouslySetInnerHTML` (and DOMParser/innerHTML use) across the SPA source so the
  * closed-construction belt cannot silently regress anywhere content renders.

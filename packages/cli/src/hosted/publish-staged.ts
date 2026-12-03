@@ -1,5 +1,5 @@
 // The staged creation `superbee publish --to hosted` sends for a bundle past the one-request
-// bounds (hosted `docs/person-bundle-create.md`, "Staged creation"): under the one request id,
+// bounds: under the one request id,
 //
 //   bundle-create-begin   the manifest (`manifestBody`); also the status call
 //   bundle-create-stage   parts of about 1 MiB (`packParts`), each version staged once

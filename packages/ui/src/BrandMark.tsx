@@ -4,10 +4,10 @@
  * with a knocked-out centre, and a chevron inside it.
  *
  * Geometry is COPIED, never redrawn. It is generated from locked parameters in the brand kit
- * (`scripts/superbee-mark.js`, geometry locked in plans/superbee-brand-buildout T4: regular
+ * (`scripts/superbee-mark.js`, geometry locked: regular
  * pointy-top hexagon, chevron arms at 45 degrees with horizontal caps) and the committed asset
  * set is hash-checked there. Any change belongs upstream in the kit, not here — the mark is a
- * trademark asset (tasks/superbee-trademark-protection).
+ * trademark asset.
  *
  * The chevron is the only theme-dependent part: `brands.superbee.mark` specifies
  * `chevronOnDark` #3CAEF9 and `chevronOnLight` #1B6A9E, so it is driven by a token the theme

@@ -59,7 +59,7 @@ import { startWatcher, type ChangeEvent, type WatcherHandle } from "./watch.js";
 const HOST = "127.0.0.1";
 
 /**
- * The home surface's sharing-chip state (designs/home-surface, the 9-row truth table). Declared
+ * The home surface's sharing-chip state (the 9-row truth table). Declared
  * HERE as a plain data shape — ui-server owns the vocabulary; the CLI maps its board-channel
  * detection into it (the import-direction test forbids even type-only CLI/board-git imports).
  * The SPA owns the WORDS; this enum owns the states.
@@ -568,7 +568,7 @@ function documentOpenCommandResponse(options: UiServerOptions, url: URL): Respon
 /**
  * The trust chip's state: the consumer's injected classification (absent loader = no claim, `null`). A THROWING loader is
  * `unavailable`, never a fabricated "private" — a wrong "private" and a wrong "shared" are the
- * same trust bug (designs/home-surface, the truth-table rules).
+ * same trust bug (the truth-table rules).
  */
 async function sharingSummary(options: UiServerOptions): Promise<SharingSummary | null> {
   if (!options.loadSharingSummary) return null;

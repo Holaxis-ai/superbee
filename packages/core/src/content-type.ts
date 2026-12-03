@@ -1,6 +1,5 @@
 /**
- * Shared content_type inference — PORTED from holaxis-agentstate
- * (`packages/schemas/src/content-type.ts`, dx-05 / `specs/zod-validation-layer-spec.md` §2.7).
+ * Shared content_type inference — PORTED from an earlier, unpublished Holaxis project.
  *
  * This is the single source for "infer a MIME `content_type` from a doc path extension." In the
  * OKF store engine it is exposed for downstream consumers (the CLI's promote/pull commands,

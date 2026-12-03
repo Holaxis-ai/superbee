@@ -4,7 +4,7 @@
  * Failures are asserted on the tier's OWN `BoardGitError` code; the code→exit/envelope
  * projection is pinned by the CLI's `test/board-git-errors.test.ts` parity table (this package
  * never imports CLI source — the import-direction rule its own gate enforces on `src/`, honored
- * by the tests too). Every test named by [plans/sync-verb-implementation] §U1:
+ * by the tests too). The U1 tests:
  *
  *   staged/unstaged user code untouched (any branch) · new/modified/deleted doc committed ·
  *   env-leak override (GIT_DIR set → `-C` still wins) · ff-only swallow matrix · conflict →
@@ -1315,8 +1315,8 @@ test("commit grammar: multi-actor → `board: N docs from M actors` (subject nam
   }
 });
 
-// ── stageAndCommit: non-ASCII doc id through the RECEIPT/SUBJECT path (U3b review follow-up,
-//    tasks/sync-nonascii-path-pins) — diffDocsBetween already pins café through changesSince/
+// ── stageAndCommit: non-ASCII doc id through the RECEIPT/SUBJECT path (U3b review follow-up)
+//    — diffDocsBetween already pins café through changesSince/
 //    originDocsBetween (git-porcelain.test.ts's "diffDocsBetween" tests); stageAndCommit's own
 //    name-status parse had no such pin. Under core.quotepath=off (the wrapper invariant) a
 //    non-ASCII path comes back as raw UTF-8; under the default quotepath=true it would come back
@@ -1348,7 +1348,7 @@ test("stageAndCommit: non-ASCII doc id crosses the receipt's doc rows and commit
   }
 });
 
-// ── the TAB residual (tasks/sync-nonascii-path-pins DoD 2): `--name-status` now runs `-z`, so a
+// ── the TAB residual: `--name-status` now runs `-z`, so a
 //    literal TAB inside a path is immune, matching the conflict list's `--name-only -z`. A human-
 //    format `--name-status` line would C-quote a TAB (git always quotes control bytes, independent
 //    of core.quotepath) — the OLD tab-split parser never un-quoted that, so relPath came back as the

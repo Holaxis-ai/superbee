@@ -1,4 +1,4 @@
-// Vite build config for the `ui` SPA (plans/ui-v1.md rev 3.2).
+// Vite build config for the `ui` SPA.
 //
 // `publicDir: false` — this SPA has no pass-through public assets. Its real index and bundled
 // assets come only from the Vite build below, which keeps the CLI embed input explicit.

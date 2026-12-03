@@ -1,11 +1,11 @@
 /**
  * The whole-document delete and the "deleted remotely" tombstone in `@superbee/core/hosted-transport`,
- * against the answers superbee-hosted documents for `documents.delete.v1` and the tombstone check
- * on sync creates (PR 606: `docs/documents-delete-operation.md`, `docs/sync-v1-writes.md`). Each
- * fixture under `fixtures/hosted-transport-delete/` is one request and the answer those documents
- * specify, byte for byte in shape.
+ * against the answers the host specifies for `documents.delete.v1` and the tombstone check
+ * on sync creates. Each
+ * fixture under `fixtures/hosted-transport-delete/` is one request and the answer the host
+ * specifies, byte for byte in shape.
  *
- * The hard gate on `tasks/extract-transport-neutral-sync-engine`: the "deleted remotely" conflict
+ * The hard gate on extracting a transport-neutral sync engine: the "deleted remotely" conflict
  * carries the tombstone; `X-Superbee-Recreate` is sent only when the intent explicitly re-creates;
  * a stale acknowledgement comes back as a conflict again, never as last-writer-wins.
  */
@@ -342,7 +342,7 @@ test("fetch carrier: the acknowledgement rides X-Superbee-Recreate, and a malfor
   assert.equal(seen.length, 2);
 });
 
-// ── canonical document ids on create (superbee-hosted tasks/canonical-document-ids-across-surfaces) ──
+// ── canonical document ids on create ──
 
 const ID_REFUSALS = {
   document_id_not_canonical:
@@ -383,9 +383,9 @@ test("document ids: unsettled, the refusal is confirmed by one lookup of the rec
   }
 });
 
-// ── the host's mass-delete hold (superbee-hosted designs/server-side-mass-delete-hold) ──────────
+// ── the host's mass-delete hold ──────────
 
-/** The golden exchanges superbee-hosted generates, copied under `fixtures/hosted-sync-v1/`. */
+/** The golden exchanges the hosted service generates, copied under `fixtures/hosted-sync-v1/`. */
 const golden = (name: string): Exchange => JSON.parse(readFileSync(path.join(HERE, "fixtures", "hosted-sync-v1", `${name}.json`), "utf8")) as Exchange;
 
 test("mass-delete hold: 428 deletions_held classifies on its own row with the bundle's counts, and only on a delete", () => {

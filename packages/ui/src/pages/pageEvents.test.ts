@@ -1,5 +1,5 @@
 /**
- * Reconnect/resync state machine of the shared SSE stream (tasks/ui-pages-spike P1 — connection
+ * Reconnect/resync state machine of the shared SSE stream (connection
  * resilience), driven through a fake EventSource: a drop followed by a successful open MUST notify
  * the resync listeners exactly once (full-refresh contract), and a FATAL close (readyState CLOSED,
  * where the browser gives up) MUST re-create the stream on the retry timer. The real-network

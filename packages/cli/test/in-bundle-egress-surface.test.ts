@@ -5,7 +5,7 @@
 // root. NOTHING owned this one, and that is exactly how `--rendered-out` shipped able to overwrite
 // a bundle's own concept docs and reserved `index.md` silently, at exit 0, with all eleven CI lanes
 // green: its two siblings on the SAME leaf both guard the case, one by refusing and one by warning,
-// and no table compared them. Per `docs/boundary-finding-routing`, a finding in this class becomes a
+// and no table compared them. By the maintainers' finding-routing rule, a finding in this class becomes a
 // ROW here, never a one-off assertion beside the fix.
 //
 // Rows are checked against the DECLARED egress surface set, so a new egress flag cannot be added

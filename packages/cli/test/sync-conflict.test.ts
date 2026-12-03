@@ -1,4 +1,4 @@
-// Tests for U3b (plans/sync-verb-implementation §U3b) — the CONVERGING conflict mechanic and the
+// Tests for U3b — the CONVERGING conflict mechanic and the
 // `sync --show-incoming <id>` conflict viewer, over the U0 git harness.
 //
 // The BINDING convergence acceptance test lives here: follow the documented reconcile chain
@@ -637,7 +637,7 @@ test("show-incoming: an existing upstream doc renders parsed frontmatter + body,
   }
 });
 
-// ── review fix (item 7, tasks/sync-receipt-edge-polish): a reserved file never classifies as a
+// ── review fix (item 7): a reserved file never classifies as a
 // doc, under ANY spelling — the guard is on the DERIVED path (the doc/delete + link idiom), so
 // `log`, `log.md`, and nested `tasks/index.md` all render an honest `path:`, while a
 // `.md`-suffixed NON-reserved doc id stays a parsed DOC exactly like `doc read` ────────────────
@@ -1231,7 +1231,7 @@ test("U3b round-2 REQUIRED 3: the emitted help chain executes CHARACTER-FOR-CHAR
   }
 });
 
-// ── converge speaks OWNERSHIP (research/atomic-shared-task-claim-design F7/F8, its test 8) ─────
+// ── converge speaks OWNERSHIP ─────
 //
 // Losing a claim race is an ownership outcome, not a content divergence. These rows pin that the
 // CONFLICT(5) terminal names the winner and the ref it was arbitrated at, and — the RED PROBE —

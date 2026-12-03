@@ -861,7 +861,7 @@ export function ffSwallowToError(reason: string, inv: CommandPrefix, boardPath?:
   }
 }
 
-// ── One sync receipt shape across homes (designs/seamless-multi-backend-cli, S4) ─────────────────
+// ── One sync receipt shape across homes ─────────────────
 
 /** The version of the sync run receipt that carries {@link SYNC_ENVELOPE_KEYS}; the unversioned shape was 1. */
 export const SYNC_RECEIPT_SCHEMA_VERSION = 2;

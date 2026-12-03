@@ -1,4 +1,4 @@
-// `artifact create` pins (designs/artifact-runtime Unit 1): one command owns derive-id → promote →
+// `artifact create` pins: one command owns derive-id → promote →
 // record; collision-safe ids; --supersedes flips the prior + writes the supersedes link; works with
 // NO Artifact convention declared (product kind, convention-independent). The partial-failure
 // contract (review #150): a record-create failure NAMES the orphaned blob; a re-run after an orphan

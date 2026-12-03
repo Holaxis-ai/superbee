@@ -1,5 +1,5 @@
 /**
- * PageFrame (tasks/ui-pages-spike): render one bundle page in a sandboxed frame and broker its
+ * PageFrame: render one bundle page in a sandboxed frame and broker its
  * bridge. The View runs in a `sandbox="allow-scripts"` frame with NO `allow-same-origin`, so it
  * runs at an opaque origin — it cannot fetch the data API even if a token leaked, and its scripts
  * talk to the shell ONLY via postMessage. This component:

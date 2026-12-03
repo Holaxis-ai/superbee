@@ -1,5 +1,5 @@
 /**
- * The doc reader's injection battery + rendering pins (designs/doc-reader rev 2). THE INVARIANT
+ * The doc reader's injection battery + rendering pins. THE INVARIANT
  * (HIGH-2) first: anchor attributes are BUILT from the resolver's output — a raw markdown
  * href/src NEVER reaches a DOM attribute. Scheme vectors are first-class alongside the raw-HTML
  * set; gfm tables/task-lists render; raw HTML renders as literal TEXT; bounds degrade honestly.
@@ -273,7 +273,7 @@ describe("markdown renderer", () => {
    * Bounds. Degrading AT a budget is behavior independent of how big the budget is, so the two
    * node-flood cases run at an injected small budget: sizing a fixture off the real MAX_NODES
    * (20K nodes parsed and walked) cost ~1s locally and TIMED OUT against vitest's 5s default on a
-   * loaded CI runner — tasks/ui-markdown-bounds-test-timeout. The production constants are pinned
+   * loaded CI runner. The production constants are pinned
    * separately below, and the body cap still runs on the real default, so nothing is only ever
    * exercised at a test-only number.
    */

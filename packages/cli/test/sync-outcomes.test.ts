@@ -1,4 +1,4 @@
-// The sync-outcome AGREEMENT SUITE (sync-outcome-table unit, plans/sync-outcome-table).
+// The sync-outcome AGREEMENT SUITE (sync-outcome-table unit).
 //
 // Enumerates EVERY row of the outcome table (`src/sync-outcomes.ts` — error rows AND guidance-line
 // rows) against the committed rendered-byte fixtures in `fixtures/sync-outcomes/fixtures.json`,

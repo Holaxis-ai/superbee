@@ -2,8 +2,8 @@
 // time-boxed best-effort board pull, then the home render IN-PROCESS.
 //
 // Two layers, mirroring the codebase's convention:
-//   1. Pure-function unit tests for the moment-(e) string builders (research/sync-verb-ux-review
-//      (e); machine-honest per the cursor-honesty adjudication) and `buildBoardBlock`'s folding —
+//   1. Pure-function unit tests for the moment-(e) string builders
+//      (machine-honest per the cursor-honesty adjudication) and `buildBoardBlock`'s folding —
 //      the exact strings are PINNED here.
 //   2. Integration tests over `git-harness.ts` topologies, driving `sessionStart()` /
 //      `sessionStartPull()` / `home()` with real git, real `~/.superbee-state/sync` state (HOME

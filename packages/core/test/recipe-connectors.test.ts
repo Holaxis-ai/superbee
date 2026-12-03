@@ -1,4 +1,4 @@
-// Recipe carriage of Connectors (designs/recipe-connectors-2026-10-17, sections 5.1 to 5.4): the
+// Recipe carriage of Connectors: the
 // manifest's `connectors:` list, install with stamps and the target-Kind preflight, the optional
 // `connectors` stamp key and its readers, and the evolve rows that replace only a Connector this
 // recipe wrote and nobody changed since. Nothing here makes a network call.

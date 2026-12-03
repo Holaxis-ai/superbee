@@ -1,6 +1,6 @@
 /**
  * E2E harness: boot the REAL, BUILT `superbee ui` command as a child process (never a
- * dev server — plans/ui-v1.md rev 3.2 "E2E: Playwright against the REAL `ui` command server").
+ * dev server).
  * Readiness/teardown ride the port-0 TOON/JSON receipt.
  */
 import { execFileSync, spawn, type ChildProcessByStdio } from "node:child_process";
@@ -154,7 +154,7 @@ function stderrTailForError(stderr: string): string {
   return `\n--- captured stderr ---\n${tail}`;
 }
 
-/** `getStderr` returns whatever the child's stderr has accumulated SO FAR — read live at rejection time (tasks/ui-e2e-harness-boot-flake: an early-exit boot failure is otherwise undiagnosable — "ui command exited early" with no clue why). */
+/** `getStderr` returns whatever the child's stderr has accumulated SO FAR — read live at rejection time (an early-exit boot failure is otherwise undiagnosable — "ui command exited early" with no clue why). */
 function waitForReceipt(child: UiChild, getStderr: () => string): Promise<UiReceipt> {
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -245,12 +245,12 @@ export async function bootUiOverDirBundle(seedTasks: SeedTask[]): Promise<Runnin
 /**
  * Seed a fresh temp bundle with the given Tasks AND the three seed views
  * (`examples/views/{pulse,roadmap,about}.html` blobs + their registry docs) — the fixture for the
- * pages-spike e2e (tasks/ui-pages-spike). Pulse and Roadmap are seeded CANONICALLY
+ * pages-spike e2e. Pulse and Roadmap are seeded CANONICALLY
  * (`type: View`, `views-registry/`/`views/`); About is DELIBERATELY seeded at the LEGACY
  * LOCATIONS (`pages-registry/`/`pages/`) with the CURRENT `type: View` — locations survive the
  * name removal, and this pins that end-to-end. One RETIRED doc (`pages-registry/retired`,
  * `type: Page` + `bridge:`) is seeded too: the removal pin asserts it never reaches the
- * launcher (tasks/remove-legacy-page-bridge-support). The tasks are wired into a single
+ * launcher. The tasks are wired into a single
  * `roadmap-items/spike` doc via `contains` links, so the Roadmap view's `edges` request and
  * rollup bar have real data to render. Returns the bundle dir.
  */

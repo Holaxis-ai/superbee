@@ -7,7 +7,7 @@
  * resolve.
  *
  * This DECLARES that isomorphic surface once and gates it, rather than discovering a Node-only
- * import the hard way at build time (the `links.ts` → `node:path` break, designs/doc-reader HIGH-1,
+ * import the hard way at build time (the `links.ts` → `node:path` break,
  * cost a real detour). Each subpath is bundled with esbuild `platform: "browser"`; any node builtin
  * sneaking in fails with "Could not resolve" (red-on-regression). Requires a prior root build — the
  * sibling-dist convention other core tests document.

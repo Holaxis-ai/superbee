@@ -9,7 +9,7 @@ import "./styles.css";
 // already exchanged it for the HttpOnly session cookie, so scrub it from the address bar before
 // anything renders. A URL that kept the token would leak it through `document.referrer` into
 // every framed (untrusted) page, and would embed a live secret in any copied/bookmarked address
-// (tasks/ui-pages-spike P1 — one of three layers with the shell's `Referrer-Policy: no-referrer`
+// (one of three layers with the shell's `Referrer-Policy: no-referrer`
 // response header and the iframe's `referrerpolicy="no-referrer"`).
 const bootUrl = new URL(window.location.href);
 if (bootUrl.searchParams.has("token")) {

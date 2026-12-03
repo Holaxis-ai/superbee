@@ -1,5 +1,5 @@
 /**
- * Activity feed (designs/home-surface): the home surface's live pulse — the most recent docs by
+ * Activity feed: the home surface's live pulse — the most recent docs by
  * timestamp, each attributed (actor · kind · title · when). Data is HEAD projections only
  * (`listAllHeads` — frontmatter, never bodies), so a render costs one cheap scan.
  *

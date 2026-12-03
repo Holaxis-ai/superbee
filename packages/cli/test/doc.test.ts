@@ -381,7 +381,7 @@ test("doc write v0.2 actor-only no-op reports no dropped fields", async () => {
 
 // ── Link-drop guard: a --body/--body-file full replace must not silently drop outbound links ──────
 //
-// SHORT-TERM guard (roadmap-items/link-model-body-safe supersedes it with preserve-by-default): OKF
+// SHORT-TERM guard (a body-safe link model supersedes it with preserve-by-default): OKF
 // cross-links live IN the body, so a full-body replace silently drops them unless the new body
 // happens to repeat them. Fires ONLY on real loss — an existing link SURVIVES (no refusal) when the
 // new body still carries a link to the same resolved target with the same text, which is what the
@@ -2582,7 +2582,7 @@ test("doc read: a domain `version` frontmatter field is NOT shadowed by the CAS 
 
 // ── Truncated-preview guard: a `doc read` preview must not become a document's whole body ───────
 //
-// The live incident (`tasks/guard-truncated-doc-read-rewrites`): `doc read --json` returned a
+// The live incident: `doc read --json` returned a
 // flagged 1,000-character preview of a 4.3 KB documentation page and an agent fed that preview
 // straight back into `doc update`, truncating the page. These tests drive the exact loop — read the
 // preview out of the receipt, write it back — rather than hand-constructing the string, so the

@@ -46,7 +46,7 @@ describe("Page registry authority", () => {
     expect(parseRegisteredPage("pages-registry/about", fm)).toMatchObject({ title: "About", entry: "pages/about.html", bridge: "bundle-read", type: "View" });
     expect(parseRegisteredPage("docs/about", fm)).toBeNull();
     expect(parseRegisteredPage("pages-registry/about", { ...fm, type: "Design" })).toBeNull();
-    // REJECTION PIN (tasks/remove-legacy-page-bridge-support): the legacy kind NAME is retired.
+    // REJECTION PIN: the legacy kind NAME is retired.
     expect(parseRegisteredPage("pages-registry/about", { ...fm, type: "Page" })).toBeNull();
     expect(parseRegisteredPage("pages-registry/about", { ...fm, entry: "other/about.html" })).toBeNull();
     // In-prefix but malformed entries fail the SAME core predicate the server allowlist uses.

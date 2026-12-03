@@ -1,5 +1,5 @@
 /**
- * `new --link "<type>=<target-id>"` — one-step create+link (board task `tasks/new-link-flag`).
+ * `new --link "<type>=<target-id>"` — one-step create+link.
  *
  * Ergonomics only: `--link` rides the EXACT SAME mutation `link add` uses (`addLink`, exported
  * from `commands/link.ts`) after the doc write succeeds. Pins: single/repeatable use, the

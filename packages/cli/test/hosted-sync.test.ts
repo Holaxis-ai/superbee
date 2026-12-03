@@ -5,7 +5,7 @@ import { publications, initialArtifactOwner, admitArtifactRecord } from "../src/
 // that starts from the host's golden transport fixtures (`support/fake-hosted-sync.ts`). No
 // request leaves the process.
 //
-// Mike's frozen-scope rule (docs/core, 2026-09-22) is pinned here: automatic merge happens only
+// The frozen-scope rule (2026-09-22) is pinned here: automatic merge happens only
 // across different documents; any concurrent change to one document, even to disjoint frontmatter
 // keys, is an explicit conflict and nothing is sent for that document.
 import test from "node:test";

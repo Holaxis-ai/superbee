@@ -1,5 +1,5 @@
 /**
- * `init --create-only` — the shared onboarding target-safety boundary (tasks/init-target-safety-guard).
+ * `init --create-only` — the shared onboarding target-safety boundary.
  *
  * The guard's contract: create a bundle ONLY at a genuinely new target, refusing — before any
  * write — existing bundles, non-empty or symlinked targets, enclosing bundles/workspaces, and

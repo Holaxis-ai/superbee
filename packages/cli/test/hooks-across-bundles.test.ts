@@ -1,4 +1,4 @@
-// Hooks across bundles (designs/local-git-hosted-cli-experience, PR 10).
+// Hooks across bundles (PR 10).
 //
 // session-start lists the other catalog bundles with their home and freshness, from the catalog,
 // private state and local Git only. `turn-end --git-boards` gives a shared Git board the hosted

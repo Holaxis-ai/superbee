@@ -818,7 +818,7 @@ export type ProvisionOutcome =
    * `.git` file / `worktrees/<name>/gitdir` still name the OLD absolute path) was structurally
    * repaired via `git worktree repair`. Distinct from `already`: a repair IS a git mutation
    * (rewrites the pointer files) and must be ANNOUNCEABLE, never folded into the silent-no-op
-   * "already" case (decisions/board-branch-sync rider 2).
+   * "already" case.
    */
   | { kind: "repaired"; boardPath: string; gitignore?: GitignoreUpdate }
   /**

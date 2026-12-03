@@ -1,5 +1,5 @@
-// PR C acceptance suite for the IN-TREE board's CLI surface (plans/board-git-package §"In-tree
-// mode semantics: READ-SIDE ONLY (v1)") — detection wired at sync's/session-start's own
+// PR C acceptance suite for the IN-TREE board's CLI surface (in-tree
+// mode is read-side only in v1) — detection wired at sync's/session-start's own
 // resolution points, the write-verb refusals, `--pull-only`'s fetch-and-report, the
 // `--show-incoming` upstream viewer, the home/session-start render, the post-persist
 // self-attribution hook's invariants, and the structural autopull exclusion.

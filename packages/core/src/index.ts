@@ -496,7 +496,7 @@ export type {
   UndeclaredFieldsPolicy,
 } from "./kinds.js";
 
-// Ported MIME utilities (holaxis-agentstate `packages/schemas/src/content-type.ts`).
+// Ported MIME utilities.
 // `resolveContentType` is the ONE place a blob's content-type is resolved (explicit
 // override > inferred from key extension > `DEFAULT_BLOB_CONTENT_TYPE`) — every
 // backend's blob methods route through it.

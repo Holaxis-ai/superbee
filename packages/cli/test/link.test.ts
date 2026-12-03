@@ -508,7 +508,7 @@ test("link add: a competing writer makes an UNRELATED change before our own writ
 });
 
 // The ENOSPC-stays-RUNTIME probe lives in test/error-boundary.test.ts with the rest of the
-// public error matrix (tasks/error-classification-boundary).
+// public error matrix.
 
 test("link show --limit caps the outbound/backlink lists; counts stay the true totals (A5)", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-link-test-"));
@@ -686,7 +686,7 @@ test("link add: an absent target attaches a LINK_TARGET_ABSENT warning to the su
 // host: it wrote a dangling forward declaration whose stored href resolves to the REAL file for
 // any tool that does not enforce exact identity, and reported the reason as LINK_LINT_UNAVAILABLE
 // rather than naming the alias. Core refuses every operation on an alias spelling, so such a link
-// can never be fulfilled. Decided (Brian, 2026-08-24): refuse, with core's own typed alias
+// can never be fulfilled. Decided (2026-08-24): refuse, with core's own typed alias
 // verdict, which is an InvalidInputError and therefore USAGE/exit 2 like every other alias refusal.
 //
 // Host-conditional and never skipped: where the host does NOT alias case pairs, `concepts/B` is a

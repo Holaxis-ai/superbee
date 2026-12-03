@@ -1,6 +1,6 @@
 // Argument router for the `axi` CLI.
 //
-// Ported from holaxis-agentstate `packages/cli/src/cli.ts`: axi-sdk-js's `runAxiCli` command registry
+// Ported from an earlier, unpublished Holaxis CLI: axi-sdk-js's `runAxiCli` command registry
 // drives dispatch; success records + error envelopes render as TOON (the agent-facing default); the
 // full CliError exit-code taxonomy (0/1/2/4/5/6) is preserved via `formatError`. The command REGISTRY
 // is retargeted from the promote/pull set to the OKF-native bundle set.

@@ -2,7 +2,7 @@
 // a checkout of the created bundle uses, for `superbee publish` tests. No request leaves the
 // process: the fake is a `fetch`.
 //
-// It answers as the hosted route does (superbee-hosted `docs/person-bundle-create.md`), and every
+// It answers as the hosted route does, and every
 // answer shape is held to the golden exchanges captured from the real gateway (core's
 // `test/fixtures/hosted-bundle-create-v1/`) by `hosted-create-fake-contract.test.ts`:
 // - a request is identified by `X-Superbee-Write-Request` (a v4 UUID, else `400 invalid_input`);
@@ -12,8 +12,8 @@
 // - `workspace_not_found`, `bundle_create_unavailable`, `bundle_exists`, `document_id_collision`
 //   (paths that fold together), `429 bundle_create_limit`, and `503 write_outcome_unknown` once
 //   when `failNextCreate` is set (the same request then completes);
-// - the staged creation (`bundle-create-begin`, `-stage`, `-blob`, `-commit`, superbee-hosted
-//   `src/sync-v1-bundle-stage.ts`): a manifest under the same request id (another manifest
+// - the staged creation (`bundle-create-begin`, `-stage`, `-blob`, `-commit`):
+//   a manifest under the same request id (another manifest
 //   replaces it until the commit reserves, then is `request_conflict`; at most 3 open per
 //   workspace, else `429 bundle_create_limit`), parts whose
 //   every object must be its manifest entry's version and size (`validation_failed`), never
@@ -64,7 +64,7 @@ interface CreatedBundle {
 export const STAGED_ROUTES = Object.freeze(["bundle-create-begin", "bundle-create-stage", "bundle-create-blob", "bundle-create-commit"] as const);
 type StagedRoute = (typeof STAGED_ROUTES)[number];
 
-/** The host's staged bounds (superbee-hosted `PERSON_BUNDLE_STAGE_BOUNDS`). */
+/** The host's staged bounds. */
 export const FAKE_STAGE_BOUNDS = Object.freeze({
   documents: 10_000,
   reserved: 1_000,

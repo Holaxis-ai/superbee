@@ -1,5 +1,5 @@
 /**
- * `/__ui/config` sharing/workspaces contract (designs/home-surface, PR-B): the consumer-injected
+ * `/__ui/config` sharing/workspaces contract (PR-B): the consumer-injected
  * loaders pass through verbatim; a THROWING sharing loader reads as `unavailable` — NEVER a
  * fabricated "private" (the truth-table's fail-honest rule); a throwing workspaces loader reads
  * as an empty list; an absent loader makes no claim (`sharing: null`).

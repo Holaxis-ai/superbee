@@ -1,6 +1,6 @@
 // documents.search.v1 parity: the engine over its memory source against portal-webmcp 0.3.1's recorded
 // answers for one corpus (fixtures/search-parity.json, recorded by fixture-generators/search-parity-fixture.mjs and
-// moved byte for byte from superbee-hosted's agent-operations, where the engine lived before core).
+// moved byte for byte from the hosted service, where the engine lived before core).
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -27,7 +27,7 @@ const parity = JSON.parse(fixtureBytes.toString("utf8")) as {
 };
 
 test("the parity fixture is the recorded portal-webmcp 0.3.1 golden, byte for byte", () => {
-  // The SHA-256 of superbee-hosted's packages/agent-operations/test/fixtures/search-parity.json (git blob abd77abd).
+  // The SHA-256 of the recorded fixture as the hosted service held it.
   assert.equal(
     createHash("sha256").update(fixtureBytes).digest("hex"),
     "2aac8eb568fc345e3df915b5a20fa7325bc02afd3a532d08c5f92724e5386fa9",

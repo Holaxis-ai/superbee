@@ -1,5 +1,5 @@
 /**
- * DocumentBrowser projection pins (designs/document-discovery Decision 1): grouping by kind with the
+ * DocumentBrowser projection pins: grouping by kind with the
  * bundle-declared `browse_collapsed` marker deciding which groups start collapsed, and the flat
  * search that flattens across kinds. The plumbing filter (conventions + Views out) is inherited from
  * isFeedHead, exercised here so the browser and the feed can never diverge on what "a document" is.

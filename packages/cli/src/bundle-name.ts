@@ -1,4 +1,4 @@
-// The ONE bundle display-name derivation (tasks/bundle-display-name).
+// The ONE bundle display-name derivation.
 //
 // PROBLEM: the conventional-folder convention makes every project's bundle root basename the
 // SAME conventional string (`.superbee`, or legacy `.agentstate-lite`), so any surface labeling a bundle by its root basename shows
@@ -23,8 +23,7 @@
 // backend (filesystem for every current consumer); a missing/malformed/unmarked doc is the common
 // case and simply falls through. Consumers: the `ui` command's `/__ui/config` (shell header +
 // bridge `hello.bundle.name`) and home/session-start's bundle block — and the workspace catalog
-// is expected to consume THIS function too (the pairing note on
-// tasks/workspace-catalog-dogfood-checkpoint); do not fork a second derivation.
+// is expected to consume THIS function too; do not fork a second derivation.
 import path from "node:path";
 import { BUNDLE_NAME_DOC_ID, BUNDLE_NAME_DOC_TYPE, readDoc, type Bundle } from "@superbee/core";
 import {

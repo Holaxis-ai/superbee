@@ -1,5 +1,5 @@
 // `superbee checkout` against a fake hosted sync family that replays the host's golden transport
-// fixtures (superbee-hosted `test/fixtures/hosted-transport/`, pinned byte-for-byte in core's
+// fixtures (pinned byte-for-byte in core's
 // `test/fixtures/hosted-transport/`). No request leaves the process: the fake is a `fetch`.
 import test from "node:test";
 import assert from "node:assert/strict";

@@ -1,5 +1,5 @@
 // The agent a hosted sync names for its writes: the unverified `;via=` part of the host's agent
-// label (`X-Superbee-Via`, superbee-hosted docs/agent-label.md). Attribution only: the host never
+// label (`X-Superbee-Via`). Attribution only: the host never
 // authorizes by it, and it is not part of a write's identity. Only a token the host admits is ever
 // sent; anything else is dropped with a note in the sync receipt, and the sync runs as usual.
 import { isAgentLabelVia } from "@superbee/core/hosted-transport";

@@ -1,5 +1,5 @@
 /**
- * Activity feed tests (designs/home-surface): the pure projection (`feedRows` — filter, sort,
+ * Activity feed tests: the pure projection (`feedRows` — filter, sort,
  * cap; `freshIds` — best-effort change marking) plus the component's live contract: an SSE change
  * DEBOUNCES into one refetch of the head list (the event carries no frontmatter, so
  * invalidate-and-refetch is the only honest semantics), and a resync refetches immediately.
