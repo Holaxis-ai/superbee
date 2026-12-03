@@ -1,4 +1,4 @@
-// One sync receipt shape across homes (designs/seamless-multi-backend-cli, S4): every `sync --json`
+// One sync receipt shape across homes: every `sync --json`
 // run receipt carries `home`, `sent`, `received`, `conflicts`, `held` and `next` beside its home's
 // own keys, which stay exactly as they were. The built rehearsal (multi-backend-session.test.ts)
 // checks the keys in all three homes end to end; this pins the projection and the per-home verbs.

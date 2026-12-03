@@ -1,5 +1,5 @@
 /**
- * The home's "Documents" browser (designs/document-discovery Decision 1): every bundle doc grouped
+ * The home's "Documents" browser: every bundle doc grouped
  * by kind, so the human can find ANY doc — not just the recent pulse the activity feed shows. Data
  * is head projections only (`listAllHeadsReport` — frontmatter, never bodies), shared with the reader's
  * `["all-heads"]` cache, so a render costs one cheap scan.

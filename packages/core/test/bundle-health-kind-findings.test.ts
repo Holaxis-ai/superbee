@@ -1,6 +1,6 @@
 /**
  * `bundleKindFindings`, the one rule for the Kind problems a strict host write would refuse: the
- * scenarios of superbee-hosted's kind-conformance suite and the CLI publish preview's, at the
+ * scenarios of the host's kind-conformance suite and the CLI publish preview's, at the
  * function level, on OKF v0.1 and v0.2.
  */
 import test from "node:test";
@@ -31,7 +31,7 @@ function stored(id: string, text: string): OkfDocument {
 }
 
 test("kind findings: a bundle checked in parts, against the registry its conventions alone build, finds what the whole-bundle check finds", () => {
-  // The identity superbee-hosted's wrapper passes: the creating person, and the host as producer.
+  // The identity the host's wrapper passes: the creating person, and the host as producer.
   const write = { actor: "person:ada", producer: "process:superbee-hosted" };
   for (const edition of ["0.2", "0.3"] as const) {
     for (const conventions of [[task], [task, { ...task, id: "conventions/task-again" }]]) {

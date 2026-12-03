@@ -1,4 +1,4 @@
-// `kind draft` / `kind dismiss` — agent-proposed Kinds, PR 1 (design: designs/agent-proposed-kinds).
+// `kind draft` / `kind dismiss` — agent-proposed Kinds, PR 1.
 //
 // The deterministic adversarial probes the design's §7 requires ship here, in the same commit as
 // the mechanic: the zero-debt apply-then-validate property probe (appendix O5, pinning that the

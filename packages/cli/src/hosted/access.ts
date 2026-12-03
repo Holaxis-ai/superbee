@@ -1,6 +1,6 @@
 // The hosted routes that change who reaches a bundle, and retire one (`/sync/v1/access-list`,
-// `access-grant`, `access-revoke`, `bundle-retire-preview`, `bundle-retire`; superbee-hosted lane
-// share-retire). One request each: success is `200 {"ok":true,"data"}`, a refusal decided before
+// `access-grant`, `access-revoke`, `bundle-retire-preview`, `bundle-retire`).
+// One request each: success is `200 {"ok":true,"data"}`, a refusal decided before
 // anything was written is `200 {"ok":false,"error":{"code","message"}}`, and a write whose outcome
 // the host could not settle is `503 write_outcome_unknown`, answered again by the same request id.
 //

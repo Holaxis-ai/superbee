@@ -1,7 +1,7 @@
 {
   "name": "delete-200-unchanged",
   "description": "A new identity at the same base: it had already left there; the answer names that tombstone.",
-  "source": "superbee-hosted PR 606 head 93bd1ab1, docs/documents-delete-operation.md and docs/sync-v1-writes.md",
+  "source": "the hosted service's delete operation and sync-write contract",
   "route": "/sync/v1/delete",
   "request": {
     "method": "POST",

@@ -5,8 +5,8 @@ intentional authored supersession, or explicit recorded resolution discharges th
 Acceptance is the successful document-plus-journal transaction, not every editor keystroke. A
 possibly delivered predecessor needs its own payload; the newer working document is insufficient.
 
-`intent-journal/Preservation.tla` is the unchanged checked model from the
-[bounded pilot](https://github.com/Holaxis-ai/superbee-dev/blob/55b467055823bf790c80990e224ddc0dccd1e7ad/verification-runs/local-edit-preservation-20261023.md).
+`intent-journal/Preservation.tla` is the unchanged checked model from a bounded pilot run in
+October 2026.
 It is a focused abstraction, not a generated model or a refinement proof of this implementation.
 Logical edit IDs and delivery request IDs are distinct. `accepted`, `superseded`, `acked`, and
 `seen` are ghost history; they store no recoverable payload. Only `view` and live journal payloads

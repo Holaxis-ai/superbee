@@ -1,5 +1,5 @@
 /**
- * The ONE query layer (plans/ui-v1.md rev 2 Realtime / rev 3.2 Interceptor re-scope): a single
+ * The ONE query layer: a single
  * `QueryClient` whose `QueryCache.onError` is the primary writer to the global interceptor
  * (`interceptor.ts`) — every TanStack-managed query in the app funnels through it, so a
  * 401/403/429 anywhere trips the SAME terminal state, not a per-view copy of the same logic.

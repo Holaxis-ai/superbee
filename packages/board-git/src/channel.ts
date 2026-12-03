@@ -1,4 +1,4 @@
-// `channel.ts` — the BoardChannel seam (board-git PR B, plans/board-git-package): a READ-ONLY
+// `channel.ts` — the BoardChannel seam (board-git PR B): a READ-ONLY
 // classifier naming WHERE this project's board lives. Detection COMPOSES WITH — never replaces —
 // the provisioning state machine: callers run it AFTER `retargetBoardInterior` and the heal/repair
 // steps (`healStaleRebaseBeforeProvisioning`, `provisionBoardWorktree`'s worktree repair), and it
@@ -197,8 +197,7 @@ export function dualBoardError(boardPath: string): BoardGitError {
 }
 
 /**
- * Classify WHERE this project's board lives (the detection matrix, plans/board-git-package §The
- * BoardChannel seam — every row pinned by `test/channel.test.ts`):
+ * Classify WHERE this project's board lives (the detection matrix — every row pinned by `test/channel.test.ts`):
  *
  *  1. board worktree signature owned by this repo (incl. wedged mid-rebase and stale-pointer
  *     states — heal/repair's business, not detection's) → `branch`, no remote probe at all;

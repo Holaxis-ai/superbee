@@ -1,5 +1,5 @@
 // The host operations a hosted checkout answers from its folder, never by id: run on the host, they
-// would skip the folder's unsent edits (designs/seamless-multi-backend-cli, A10). One table for
+// would skip the folder's unsent edits. One table for
 // every surface that reaches operations by id: `op list`/`op run` and the local MCP app's
 // `list_operations`/`run_operation` (through the catalog workspace resolver).
 import { commandLiteral, type CommandText } from "../command-text.js";

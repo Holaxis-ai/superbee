@@ -35,7 +35,7 @@ import { provisionBoardWorktree } from "../board-runtime.js";
 //     unbudgeted. Realistic latency is milliseconds; slicing them would turn a slow-but-
 //     succeeding local op into a spurious failure. The accepted residual: a pathological
 //     filesystem stall can exceed the 10s hook window, in which case the hook harness kills the
-//     render (the session is unharmed). Recorded on tasks/sync-sessionstart.
+//     render (the session is unharmed).
 //
 // FAIL-SOFT MATRIX: every failure — no repo, no board, provisioning refusal, offline fetch, auth,
 // a held lock, a missing git binary, a thrown anything — is swallowed into the render. This

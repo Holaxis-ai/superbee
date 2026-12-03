@@ -1,5 +1,5 @@
 // A bundle as the local MCP app serves it. A hosted checkout is served through its folder, like
-// every other bundle (designs/seamless-multi-backend-cli, section 4.3):
+// every other bundle:
 //
 // - Reads come from the folder, kept fresh by the checkout's automatic pull (the one CLI reads
 //   run), at most once per checkout per stale window in this process. Notes go to stderr only; a

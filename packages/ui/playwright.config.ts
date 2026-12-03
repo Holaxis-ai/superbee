@@ -1,6 +1,6 @@
 /**
  * Playwright E2E config for the `ui` command. The SECURITY-relevant specs (pages + security) now
- * run IN the merge gate via `e2e:gate` (tasks/ui-pages-spike B4), not only `npm run e2e`. The
+ * run IN the merge gate via `e2e:gate`, not only `npm run e2e`. The
  * View delivery spec runs there on both Chromium and WebKit.
  *
  * Every spec drives the REAL BUILT CLI (`packages/superbee/dist/superbee.mjs ui ...`), not a

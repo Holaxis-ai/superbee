@@ -102,7 +102,7 @@ test("built CLI: bundle locate is dispatched and returns the canonical explicit 
   });
 });
 
-// `login`/`whoami` returned as hosted Superbee sign-in (roadmap-items/cli-access-to-hosted-bundles);
+// `login`/`whoami` returned as hosted Superbee sign-in;
 // the API-key control plane (join, invite, member, key) stays retired.
 const RETIRED = ["join", "invite", "member", "key"];
 

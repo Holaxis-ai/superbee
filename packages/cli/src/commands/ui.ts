@@ -1,7 +1,7 @@
 import { offerManagedDocument } from "../ui/managed-authority.js";
 import { currentHost, captureRuntimeCallback } from "../runtime-context.js";
 // `superbee ui [--dir <path>] [--port <n>] [--open]` — boot the local
-// web UI (plans/ui-v1.md rev 3.2): the SPA, which reads the bundle through the local read
+// web UI: the SPA, which reads the bundle through the local read
 // operations behind `POST /__ui/operations`.
 //
 // AXI shape: the TOON receipt (the resolved, TOKENIZED url — carries the
@@ -440,7 +440,7 @@ async function runUi({ values }: ParsedUiArgs, deps: Partial<UiCliDeps>): Promis
   };
   const rootLabel = bundle.root;
 
-  // Tab-restart friendliness (tasks/ui-pages-spike): with no explicit --port, PREFER a stable
+  // Tab-restart friendliness: with no explicit --port, PREFER a stable
   // per-bundle loopback port so a re-launched `ui` over the same bundle lands on the SAME
   // host:port (the human's open tab/bookmark keeps working — it 403s until they reopen the
   // freshly-printed URL, since the session token still rotates each run, but the ADDRESS is

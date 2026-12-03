@@ -1,6 +1,5 @@
 /**
- * `git-harness.ts` — the hermetic git test harness every downstream sync unit consumes (plan
- * [plans/sync-verb-implementation] §U0). It builds scratch repo topologies (a bare origin + two
+ * `git-harness.ts` — the hermetic git test harness every downstream sync unit consumes. It builds scratch repo topologies (a bare origin + two
  * clones, each with a `board` branch checked out as a linked worktree at `.superbee/`, so
  * the branch root IS the bundle root) and plants every fixture the sync suites need: dirty and
  * staged user code, new/modified/deleted board docs, divergent histories (same-doc and
@@ -93,7 +92,7 @@ export function git(cwd: string, args: string[], overrides?: Record<string, stri
   return r.stdout;
 }
 
-// ── identity-less environment (tasks/sync-fallback-identity's fresh-container shape) ──────────
+// ── identity-less environment (a fresh container's shape) ──────────
 
 /** Env vars git itself consults for identity — stripped from the child process for the duration. */
 const NO_IDENTITY_ENV_VARS = ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"] as const;
@@ -302,7 +301,7 @@ export async function makeCommittedFolderTopology(
 }
 
 /**
- * Greenfield-establish topology (plans/sync-greenfield-establish): a bare origin + two clones of a
+ * Greenfield-establish topology: a bare origin + two clones of a
  * project whose bundle DOESN'T EXIST YET anywhere — no `board` branch, local or on origin, and no
  * `.superbee/` folder in either clone (`initPlainBundleDir` plants one after cloning, for
  * whichever clone a test wants to establish from). Same seeded user code as

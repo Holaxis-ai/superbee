@@ -1,5 +1,5 @@
 /**
- * DocumentBrowser behavior pins (designs/document-discovery Decision 1): a browse_collapsed kind
+ * DocumentBrowser behavior pins: a browse_collapsed kind
  * starts CLOSED and toggles open; an expanded kind caps rows with a "show all" expander; the filter
  * flattens across kinds; a row navigates to the reader.
  */

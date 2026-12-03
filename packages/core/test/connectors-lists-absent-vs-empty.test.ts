@@ -1,5 +1,5 @@
 /**
- * Pins review minor m3 (reviews/core-list-fields-6256888f) end to end, as the orchestrator decided:
+ * Pins review minor m3 end to end, as the orchestrator decided:
  * an owned list field that a person or tool removed while it held `[]` is absent, which differs from
  * `[]` under the set comparison, so the next source addition conflicts. One OVERLAY_DOC_CONFLICT,
  * one Signal, the item is not written and the person's state (no key) is kept. Conservative by

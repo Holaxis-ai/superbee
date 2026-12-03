@@ -1,5 +1,5 @@
 // `autopull.ts` — opportunistic board freshness: the stale-cache pull the CLI's board-reading
-// commands run (real-time ladder rung 1, product-native — tasks/sync-opportunistic-pull;
+// commands run (real-time ladder rung 1, product-native;
 // relocated from the CLI by board-git A1 with the store + bundle-root seams injected — the
 // trigger's CALL SITES and the wiring of those seams stay in the CLI's `autopull.ts`).
 //

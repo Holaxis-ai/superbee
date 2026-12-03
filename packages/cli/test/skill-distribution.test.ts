@@ -233,18 +233,14 @@ test("the npm Skill progressively discloses one focused modeling reference", () 
   assert.match(renderedNpm, /Read only what the accepted work requires/);
 });
 
-test("private Portal guidance is internal-only and preserves both generated projections", () => {
-  const guide = "https://github.com/Holaxis-ai/superbee-portal/blob/main/docs/publishing-guide.md";
+test("both generated Skill projections point at no private repository", () => {
   const internal = renderDevin();
-  assert.doesNotMatch(renderedNpm, /superbee-portal|Portal publishing guide/);
-  assert.equal(internal.split(guide).length - 1, 1);
-  assert.match(internal, /For internal Holaxis site publishing/);
-  assert.match(internal, /local\/Git snapshots or hosted authority, public or protected reads, and a separate authenticated-write path/);
+  for (const rendered of [renderedNpm, internal]) assert.doesNotMatch(rendered, /superbee-portal|Portal publishing guide/);
   assert.ok(internal.split("\n").length <= 118);
   for (const [file, expected] of [["packages/superbee/SKILL.md", renderedNpm], [".cognition/skills/superbee/SKILL.md", internal]] as const) {
     assert.equal(readFileSync(path.join(REPO_ROOT, file), "utf8"), expected);
   }
-  assert.equal(internal.replace(/^For internal Holaxis site publishing.*$/m, "Read only what the accepted work requires."), renderedNpm);
+  assert.equal(internal, renderedNpm);
 });
 
 test("the focused modeling reference calibrates structure and pins a verified delivery loop", () => {
@@ -400,7 +396,7 @@ test("npm: no phantom pointers — every $REFS/… path in the renderedNpm npm S
 });
 
 // ---------------------------------------------------------------------------------------------
-// Teaching-channel pins (plans/rename-page-kind-to-view, Unit 3): View is CANONICAL in every
+// Teaching-channel pins: View is CANONICAL in every
 // regenerated teaching surface; Page appears only as the accepted legacy name. These pins are
 // red-on-old — each failed against the pre-rename render.
 // ---------------------------------------------------------------------------------------------
@@ -441,7 +437,7 @@ test("no CLI teaching source (usage/help strings included) says Page except as a
 });
 
 test("no teaching surface makes a PERMANENCE claim about legacy naming (fix-round F5: 'nothing migrates'-style wording)", () => {
-  // Legacy Page/bridge support is TRANSITIONAL (board doc decisions/legacy-deprecation-path):
+  // Legacy Page/bridge support is TRANSITIONAL:
   // content migrates via scripts/migrate-legacy-view-names.mjs and removal is a later phase. A
   // sentence claiming permanence ("nothing migrates", "never migrate(s)", "never need(s)
   // migrating", legacy naming "forever") is a factual error wherever agents or humans read it —

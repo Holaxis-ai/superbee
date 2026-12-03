@@ -1,5 +1,5 @@
 // `superbee checkout` against a fake hosted sync family that replays the host's golden transport
-// fixtures (superbee-hosted `test/fixtures/hosted-transport/`, pinned byte-for-byte in core's
+// fixtures (pinned byte-for-byte in core's
 // `test/fixtures/hosted-transport/`). No request leaves the process: the fake is a `fetch`.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -83,9 +83,9 @@ interface FakeOptions {
 
 /**
  * The sync route family as the hosted routes answer it. Capabilities, heads and snapshot replay
- * the golden fixtures. Whoami and bundles have no fixture yet; their bodies follow the route
- * source (`src/sync-v1-reads.ts` in hosted PR 587): `{ principalId, credentialId, tenantIds,
- * surface }` and the `bundles.list.v1` result envelope.
+ * the golden fixtures. Whoami and bundles have no fixture yet; their bodies follow what the hosted
+ * service answers: `{ principalId, credentialId, tenantIds, surface }` and the `bundles.list.v1`
+ * result envelope.
  */
 function fakeSyncFamily(options: FakeOptions = {}) {
   const requests: { path: string; body: unknown; authorization: string | null }[] = [];

@@ -1,5 +1,5 @@
 /**
- * `bundle-name.ts` — THE bundle display-name derivation (tasks/bundle-display-name).
+ * `bundle-name.ts` — THE bundle display-name derivation.
  *
  * Pins the chain ORDER (explicit marker doc beats parent-of-conventional-dir beats root
  * basename), the two-projects field-report scenario (two bundles both rooted at

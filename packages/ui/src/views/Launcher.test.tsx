@@ -1,5 +1,5 @@
 /**
- * Home-surface pins (designs/home-surface):
+ * Home-surface pins:
  *
  *  1. The empty Views state is a SHORT pointer: the plain-language ask that produces a view.
  *     The full what-is-a-view explanation lives in the orientation walkthrough (2026-07-26);
@@ -13,8 +13,8 @@
  *     a stored dismissal suppresses it. It stays REACHABLE afterwards: "what is this?" reopens
  *     it (the 2026-07-24 landing rethink — the overview and the example view prompts must not
  *     vanish after one reading).
- *  4. Landing copy is agent-first (the 2026-07-24 rethink) and one-line-first
- *     (plans/proactive-onboarding-prompts): each panel is a heading, one lead sentence answering
+ *  4. Landing copy is agent-first (the 2026-07-24 rethink) and one-line-first:
+ *     each panel is a heading, one lead sentence answering
  *     it, and a few short bullets; the remaining prose sits behind a per-panel "learn more"
  *     expander that collapses on step change. The sharing panel's public-repo visibility warning
  *     stays visible un-expanded.
@@ -269,7 +269,7 @@ describe("home surface", () => {
     expect(panel1).toContain("1 of 4");
     expect(orientation()!.querySelector(".orientation-dismiss"), "Got it only on the last panel").toBeNull();
     expect(panel1).not.toContain("Back");
-    // designs/home-surface: orient without OKF jargon — the standard lives behind "learn more".
+    // Orient without OKF jargon — the standard lives behind "learn more".
     expect(panel1, "first read must orient without OKF jargon (designs/home-surface)").not.toContain("OKF");
     const learnMore = orientation()!.querySelector<HTMLButtonElement>("button.where-btn");
     expect(learnMore, "panel 1 must offer a 'learn more' disclosure").not.toBeNull();

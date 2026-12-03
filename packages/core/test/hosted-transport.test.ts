@@ -5,7 +5,7 @@
  * the row it names, every read fixture must decode or refuse as its row says, and the
  * whole-document transport must reach the shared primitive's outcome for each answer.
  *
- * The fixtures are copied verbatim from Holaxis-ai/superbee-hosted (see FIXTURE_SOURCE) until the
+ * The fixtures are copied verbatim from the hosted service (see FIXTURE_SOURCE) until the
  * hosted browser imports this module; then hosted runs these rows against its own encoders.
  */
 import test from "node:test";
@@ -67,7 +67,7 @@ import { LOOKUP_PENDING, isAuthorizationRefusal, performUncertainWrite, type Ope
 import { versionOfBytes } from "../src/versioning.js";
 
 /** The hosted commit the fixtures were copied from. */
-const FIXTURE_SOURCE = "Holaxis-ai/superbee-hosted PR 605 head 52d1fc97 (test/fixtures/hosted-transport)";
+const FIXTURE_SOURCE = "the hosted service's transport goldens";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES = path.join(HERE, "fixtures", "hosted-transport");
 

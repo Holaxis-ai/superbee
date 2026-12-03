@@ -490,7 +490,7 @@ test("status: non-JSON stale_after YAML values remain reportable in JSON and TOO
   }
 });
 
-// ── Conformance-debt byte-identity pin (tasks/status-conformance-debt, gate 2/3) ───────────────
+// ── Conformance-debt byte-identity pin (gate 2/3) ───────────────
 //
 // A conventions-free bundle's status output must stay BYTE-IDENTICAL after the new
 // `conformance_debt`/`conformance_debt_docs` fields are added — those fields are gated on
@@ -592,7 +592,7 @@ test("status: fixture bundle exercises every finding class with the correct coun
       lint.rows.some((r) => r.id === "widgets/bad-enum" && r.field === "progress_status" && r.code === "KIND_FIELD_VALUE"),
     );
 
-    // Conformance debt (tasks/status-conformance-debt): the Widget kind declares no `sections`, so
+    // Conformance debt: the Widget kind declares no `sections`, so
     // every kind_warnings violation here IS frontmatter-shaped — debt equals the warning count in
     // THIS fixture (the doc-vs-warning and section-exclusion distinctions get their OWN dedicated
     // fixture below).
@@ -791,7 +791,7 @@ test("status: malformed root index is a finding rather than an abort", async () 
   }
 });
 
-// ── Conformance debt (tasks/status-conformance-debt) — DEDICATED fixture ────────────────────────
+// ── Conformance debt — DEDICATED fixture ────────────────────────
 //
 // A SEPARATE fixture (not `makeFixtureBundle()`) so this unit's own assertions never couple to that
 // shared fixture's unrelated hardcoded counts (docs/orphans/etc.) — isolates the two distinctions
@@ -1109,7 +1109,7 @@ test("status: missing_expected_links omits the 'status' key when the declaring k
   }
 });
 
-// ── tasks/status-terminal-declaration.md: the missing_expected_links sweep's terminal exclusion ──
+// ── terminal declaration: the missing_expected_links sweep's terminal exclusion ──
 
 /**
  * The SAME Box/Crate graph-lint shape as `makeGraphLintFixtureBundle`, except the Crate kind now
@@ -1246,7 +1246,7 @@ test("status: the terminal exclusion keys off the DECLARED value set, not a hard
   }
 });
 
-// ── tasks/view-entry-dangling-lint: dangling_view_entries + invalid_view_registrations ─────────
+// ── dangling View entries: dangling_view_entries + invalid_view_registrations ─────────
 //
 // A deliberately CONVENTIONS-FREE fixture (zero Convention docs): recognition rides core's
 // `isPageTypeName`/`parseRegistration` (the same predicates the ui launcher/server consume), so

@@ -1,6 +1,6 @@
 import type { DocumentOffersSnapshot } from "@superbee/ui-server";
 /**
- * The shell's single SSE connection to `/events` (tasks/ui-pages-spike, "Live updates"). ONLY the
+ * The shell's single SSE connection to `/events` ("Live updates"). ONLY the
  * shell holds this — pages have `connect-src 'none'` and cannot open an EventSource. The server's
  * version-token watcher pushes one `data:` frame per change; every subscriber (the launcher's page
  * list, each open PageFrame) gets the same {@link ChangeEvent}, then decides what to refetch or fan
@@ -9,7 +9,7 @@ import type { DocumentOffersSnapshot } from "@superbee/ui-server";
  * One lazily-opened, reference-counted EventSource shared across subscribers: opened on the first
  * subscribe, closed when the last unsubscribes.
  *
- * RESILIENCE (tasks/ui-pages-spike P1 — connection resilience): a dropped stream must never
+ * RESILIENCE (connection resilience): a dropped stream must never
  * permanently stale an open page. The server keeps no replay buffer, so any frame emitted during a
  * gap is GONE — reconnecting alone is not recovery. Three mechanisms close that:
  *   1. Reconnect always: the browser auto-retries a dropped-but-retryable stream itself

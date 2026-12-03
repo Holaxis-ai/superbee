@@ -1,5 +1,5 @@
-// `intree.ts` — the IN-TREE board's READ-SIDE mechanics (board-git PR C, plans/board-git-package
-// §"In-tree mode semantics: READ-SIDE ONLY (v1)").
+// `intree.ts` — the IN-TREE board's READ-SIDE mechanics (board-git PR C;
+// in-tree mode is read-side only in v1).
 //
 // An in-tree board is the conventional bundle COMMITTED WITH CODE on the current branch (channel
 // detection's `{mode: "in-tree"}`). This module is everything the mode does — and it is READ-SIDE

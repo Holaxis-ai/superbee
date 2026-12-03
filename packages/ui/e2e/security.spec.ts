@@ -1,5 +1,5 @@
 /**
- * Token/session security spec (plans/ui-v1.md rev 3.2): a request carrying NEITHER the per-run
+ * Token/session security spec: a request carrying NEITHER the per-run
  * token NOR a valid session cookie must be rejected (403) — the trust boundary a bare loopback
  * proxy would otherwise widen past the 0600 credentials file. Uses Playwright's `request`
  * fixture (no browser, no cookie jar) rather than a `page`, so "no credentials at all" is

@@ -1,7 +1,7 @@
 {
   "name": "create-200-tombstone-unknown",
   "description": "A create acknowledging a tombstone when the id has none: version_conflict without currentVersion.",
-  "source": "superbee-hosted PR 606 head 93bd1ab1, docs/documents-delete-operation.md and docs/sync-v1-writes.md",
+  "source": "the hosted service's delete operation and sync-write contract",
   "route": "/sync/v1/create",
   "request": {
     "method": "POST",

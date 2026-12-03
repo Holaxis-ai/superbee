@@ -31,7 +31,7 @@ import { CREDENTIAL_STORE_ENV } from "../src/hosted-auth/secret-store.js";
 import { login } from "../src/commands/hosted-auth.js";
 import { setupHosted } from "../src/commands/setup-hosted.js";
 
-const ORIGIN = "https://holaxis-sites.getsuperbee.com";
+const ORIGIN = "https://example-team.getsuperbee.com";
 const GATEWAY = "https://mcp.getsuperbee.com";
 const ISSUER = "https://issuer.getsuperbee.example/";
 const PRM = "/.well-known/oauth-protected-resource/mcp";
@@ -53,7 +53,7 @@ class StubNet {
 }
 
 function pointer(resource: unknown, extra: Record<string, unknown> = {}): Route {
-  return { status: 200, body: { schema_version: 1, resource, workspace_slug: "holaxis-sites", ...extra } };
+  return { status: 200, body: { schema_version: 1, resource, workspace_slug: "example-team", ...extra } };
 }
 
 /** A gateway that serves metadata, an issuer with device sign-in, and a workspace origin pointing at it. */
@@ -133,7 +133,7 @@ test("login on a workspace origin follows its pointer, signs in at the gateway, 
     assert.equal(signedIn.audience, `${GATEWAY}/mcp`);
     assert.equal(signedIn.host_from, "workspace-origin");
     assert.equal(signedIn.requested_host, ORIGIN);
-    assert.equal(signedIn.workspace_slug, "holaxis-sites");
+    assert.equal(signedIn.workspace_slug, "example-team");
     assert.ok(await readSession(home, resolveHostedTarget(GATEWAY)), "the session is stored under the gateway");
     assert.equal(await readSession(home, resolveHostedTarget(ORIGIN)), null);
 
@@ -154,29 +154,29 @@ test("the origin's workspace is used unless --workspace names it too; a differen
     const auth = deps(home, net, clock);
     const named = await requireHostedBundleHost(ORIGIN, auth);
     assert.equal(named.target.origin, GATEWAY);
-    assert.equal(named.workspaceSlug, "holaxis-sites");
-    assert.equal(workspaceForNamedHost(named, undefined), "holaxis-sites");
-    assert.equal(workspaceForNamedHost(named, "holaxis-sites"), "holaxis-sites");
+    assert.equal(named.workspaceSlug, "example-team");
+    assert.equal(workspaceForNamedHost(named, undefined), "example-team");
+    assert.equal(workspaceForNamedHost(named, "example-team"), "example-team");
     const conflict = (() => {
       try {
-        workspaceForNamedHost(named, "agilesix");
+        workspaceForNamedHost(named, "acme");
       } catch (error) {
         return error as CliError;
       }
       assert.fail("expected a refusal");
     })();
     assert.equal(conflict.code, "USAGE");
-    assert.match(conflict.message, /holaxis-sites/);
-    assert.match(conflict.message, /agilesix/);
+    assert.match(conflict.message, /example-team/);
+    assert.match(conflict.message, /acme/);
 
     // A command refuses before any sign-in is started.
     const before = net.requests.length;
-    await refused(setupHosted(["--url", ORIGIN, "--workspace", "agilesix", "--json"], { stdout: () => {}, auth }), "USAGE");
+    await refused(setupHosted(["--url", ORIGIN, "--workspace", "acme", "--json"], { stdout: () => {}, auth }), "USAGE");
     assert.ok(net.requests.slice(before).every((url) => !url.startsWith(ISSUER)), "no sign-in request after a conflicting --workspace");
 
     // A host typed as itself carries no workspace of its own.
     const plain = await requireHostedBundleHost(GATEWAY, auth);
-    assert.equal(workspaceForNamedHost(plain, "agilesix"), "agilesix");
+    assert.equal(workspaceForNamedHost(plain, "acme"), "acme");
   });
 });
 
@@ -186,7 +186,7 @@ test("a write host from a workspace origin reports host_from workspace-origin; a
     const followed = await hostedWriteHost(ORIGIN, home, (host) => host, net.fetch);
     assert.equal(followed?.target.origin, GATEWAY);
     assert.equal(followed?.source, "workspace-origin");
-    assert.equal(followed?.workspaceSlug, "holaxis-sites");
+    assert.equal(followed?.workspaceSlug, "example-team");
     const before = net.requests.length;
     const preview = await hostedWriteHost(ORIGIN, home, (host) => host, null);
     assert.equal(preview?.target.origin, ORIGIN);
@@ -206,7 +206,7 @@ const ADVERSARIAL: readonly { readonly name: string; readonly route: Route; read
   { name: "the origin itself", route: pointer(`${ORIGIN}/mcp`) },
   { name: "another workspace origin", route: pointer("https://other-org.getsuperbee.com/mcp"), foreign: "https://other-org.getsuperbee.com" },
   { name: "schema_version 2", route: pointer(`${GATEWAY}/mcp`, { schema_version: 2 }), foreign: GATEWAY },
-  { name: "a bad slug", route: pointer(`${GATEWAY}/mcp`, { workspace_slug: "Holaxis_Sites" }), foreign: GATEWAY },
+  { name: "a bad slug", route: pointer(`${GATEWAY}/mcp`, { workspace_slug: "Example_Team" }), foreign: GATEWAY },
   { name: "another workspace's slug", route: pointer(`${GATEWAY}/mcp`, { workspace_slug: "victim-org" }), foreign: GATEWAY },
   { name: "a missing slug", route: { status: 200, body: { schema_version: 1, resource: `${GATEWAY}/mcp` } }, foreign: GATEWAY },
   { name: "no pointer", route: { status: 404 }, foreign: GATEWAY },
@@ -220,9 +220,9 @@ for (const { name, route, foreign } of ADVERSARIAL) {
       const error = await refused(resolveNamedHost(ORIGIN, deps(home, net, clock)), "RUNTIME");
       assert.equal(error.details?.reason, "no_protected_resource_metadata");
       assert.equal(error.details?.suggested_host, GATEWAY);
-      assert.equal(error.details?.suggested_workspace, "holaxis-sites");
+      assert.equal(error.details?.suggested_workspace, "example-team");
       assert.match(String(error.help), /may be a workspace address/);
-      assert.match(String(error.help), /--host https:\/\/mcp\.getsuperbee\.com --workspace holaxis-sites/);
+      assert.match(String(error.help), /--host https:\/\/mcp\.getsuperbee\.com --workspace example-team/);
       assert.deepEqual(net.hosts(), [ORIGIN]);
       if (foreign) assert.ok(net.requests.every((url) => !url.startsWith(foreign) || url.startsWith(ORIGIN)));
     });
@@ -250,10 +250,10 @@ test("only a bare https named origin may be a workspace origin; a pointer from a
   assert.equal(mayBeWorkspaceOrigin(resolveHostedTarget("https://10.0.0.1")), false);
   assert.equal(mayBeWorkspaceOrigin(resolveHostedTarget("https://a.getsuperbee.com:8443")), false);
   assert.equal(mayBeWorkspaceOrigin(resolveHostedTarget("http://127.0.0.1:4000")), false);
-  assert.equal(trustedPointerTarget("http://holaxis-sites.getsuperbee.com", `${GATEWAY}/mcp`), null);
+  assert.equal(trustedPointerTarget("http://example-team.getsuperbee.com", `${GATEWAY}/mcp`), null);
   assert.equal(trustedPointerTarget(ORIGIN, `${GATEWAY}/mcp`)?.audience, `${GATEWAY}/mcp`);
-  assert.equal(trustedPointerTarget("https://agilesix.getsuperbee-staging.com", "https://mcp.getsuperbee-staging.com/mcp")?.origin, "https://mcp.getsuperbee-staging.com");
-  assert.equal(trustedPointerTarget("https://agilesix.getsuperbee-staging.com", `${GATEWAY}/mcp`), null);
+  assert.equal(trustedPointerTarget("https://acme.hosted.example", "https://mcp.hosted.example/mcp")?.origin, "https://mcp.hosted.example");
+  assert.equal(trustedPointerTarget("https://acme.hosted.example", `${GATEWAY}/mcp`), null);
 });
 
 test("a host with no metadata and a non-workspace shape gets the plain refusal, without a guessed gateway", async () => {

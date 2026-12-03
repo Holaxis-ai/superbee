@@ -1,6 +1,6 @@
 // Build the `packages/ui` SPA fresh, then embed its dist/ as deterministic gzip bytes into a
-// generated TypeScript source module the CLI's esbuild bundle inlines (plans/ui-v1.md rev 3.2
-// "Asset shipping" / "Build ordering"). Called from `build.mjs` BEFORE `buildCliBundle` — always
+// generated TypeScript source module the CLI's esbuild bundle inlines.
+// Called from `build.mjs` BEFORE `buildCliBundle` — always
 // rebuilding `packages/ui` here (rather than merely checking a staleness heuristic) is what
 // makes "the CLI build FAILS FAST when packages/ui/dist is missing or stale" trivially true: it
 // can never be stale, because this step just produced it, in THIS SAME invocation, for the

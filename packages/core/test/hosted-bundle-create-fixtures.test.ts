@@ -1,7 +1,7 @@
 /**
  * The fetch carrier against the `bundles.create.v1` golden exchanges (`fixtures/hosted-bundle-create-v1/`):
  * the one-shot `bundle-create` and the staged `bundle-create-begin`, `-stage`, `-blob` and
- * `-commit`. The files are generated in superbee-hosted (`test/support/sync-v1-exchanges.ts`) and
+ * `-commit`. The files are generated in the hosted service's repository and
  * copied here unchanged; a hosted CI job fails when these copies and the generator's output differ,
  * so edit them only by copying.
  *

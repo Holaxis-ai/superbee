@@ -1,5 +1,5 @@
 /**
- * Unit tests for the `ui` command's trust-boundary primitives (plans/ui-v1.md rev 3.2): the
+ * Unit tests for the `ui` command's trust-boundary primitives: the
  * Host allowlist and the per-run token/cookie session check. Kept dependency-free (no server
  * boot) — `ui.test.ts` covers the end-to-end wiring over a real listener.
  */

@@ -1,6 +1,6 @@
 // The portable export archive a hosted bundle's `/sync/v1/export` answers: an ordinary OKF bundle
 // directory in one store-only zip, with `superbee-export.json` at the root naming the source and
-// the byte length and SHA-256 of every entry (superbee-hosted `docs/portable-bundle-export-design.md`).
+// the byte length and SHA-256 of every entry.
 //
 // Verification never writes. Explicit materialization reads the archive whole before placing files:
 // the end record must be there (an export the host stopped after its first byte ends without one),

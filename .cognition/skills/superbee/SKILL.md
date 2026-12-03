@@ -77,7 +77,7 @@ copied command manual. Use `--body-file` for multiline Markdown. `list` / `query
 
 Find recipes in the [Superbee Plugins catalog](https://github.com/Holaxis-ai/superbee-plugins#recipe-index). See `superbee recipe add --help` for install syntax.
 Use `$REFS/views/` for View authoring and examples, and `$REFS/sample-bundle/` for OKF interop. Integration authoring and explicit local source bind/run use `$REFS/author-an-integration.md`; recorded `$REFS/integrations/` examples need no credentials. `RUNTIME` with `details.frontmatter.code` means a document cannot be read: see "When a document cannot be read" in `$REFS/modeling-and-delivery.md`, which also covers `superbee doc import`.
-For internal Holaxis site publishing, use the [Portal publishing guide](https://github.com/Holaxis-ai/superbee-portal/blob/main/docs/publishing-guide.md) to choose local/Git snapshots or hosted authority, public or protected reads, and a separate authenticated-write path. Read only what the accepted work requires.
+Read only what the accepted work requires.
 
 ## Make the value visible
 

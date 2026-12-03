@@ -1,5 +1,5 @@
 /**
- * Tier-1 kind capabilities (plans/tier1-kind-capabilities.md), Forks A + B: `list`/`query`'s
+ * Tier-1 kind capabilities, Forks A + B: `list`/`query`'s
  * kind-aware columns and generic `--field key=value` filter.
  *
  * Fork A (columns): a `--type <X>`-scoped query, with NO `--fields` override, where a loaded kind
@@ -452,7 +452,7 @@ test("list --type Task --field status=done: filter AND kind-aware columns compos
   }
 });
 
-// ── tasks/list-field-sets.md: comma = set membership (OR) within one --field ──────────────────
+// ── field sets: comma = set membership (OR) within one --field ──────────────────
 
 test("list --field status=todo,doing (comma = OR within one field): matches EITHER value", async () => {
   const { dir, cleanup } = await makeTwoKindBundle();
@@ -532,7 +532,7 @@ test("list --field status= (bare, no comma at all): USAGE (exit 2) with the TAIL
   }
 });
 
-// ── tasks/status-terminal-declaration.md: `--open` ──────────────────────────────────────────────
+// ── terminal declaration: `--open` ──────────────────────────────────────────────
 
 /**
  * A bundle with a `Task` kind declaring a terminal set (done/canceled), a second GOVERNED kind
@@ -910,7 +910,7 @@ test("list emits contextual next-step help on non-empty output, none when empty 
   }
 });
 
-// ── uniform-kind discovery hint (plans/list-hint-arity.md decision 2) ─────────────────────────
+// ── uniform-kind discovery hint ─────────────────────────
 //
 // The hint is a HELP LINE, never a schema change: a data-dependent column projection was
 // considered and rejected (output schema must key on the invocation, not bundle content).

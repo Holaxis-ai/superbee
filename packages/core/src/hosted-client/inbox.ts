@@ -237,8 +237,8 @@ export interface AttentionReceipt {
 
 /** The most members one directory page lists. */
 export const DIRECTORY_PAGE_MAX = 100;
-/** Hosted's principal id shape (a lowercase namespace, a colon, a local part), as superbee-hosted's
- * `namespacedIdPattern` states it. A directory answer naming anything else is malformed, so no id
+/** Hosted's principal id shape (a lowercase namespace, a colon, a local part), as the host
+ * states it. A directory answer naming anything else is malformed, so no id
  * that could read as a flag or carry shell syntax reaches a printed command. */
 export const HOSTED_PRINCIPAL_ID = /^[a-z][a-z0-9._-]{0,31}:[A-Za-z0-9][A-Za-z0-9._@/-]{0,126}$/;
 /** What a directory answer may name: it starts with a letter or digit and holds only id characters,

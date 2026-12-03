@@ -7,7 +7,7 @@
 // `classifyBundleError` — THE one boundary from typed failures to public codes/exits — whether they
 // reach a command catch-all or fall all the way to `toExit`.
 //
-// The 0/1/2/4/5/6 exit taxonomy is PRESERVED intact from holaxis-agentstate.
+// The 0/1/2/4/5/6 exit taxonomy is PRESERVED intact from an earlier, unpublished Holaxis CLI.
 import { hostname } from "node:os";
 
 import {

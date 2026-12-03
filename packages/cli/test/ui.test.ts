@@ -1,5 +1,5 @@
 /**
- * `agentstate-lite ui` — the CLI command that boots the local web UI (plans/ui-v1.md rev 3.2).
+ * `agentstate-lite ui` — the CLI command that boots the local web UI.
  * Runs the command function in-process against a real temp filesystem bundle (injectable
  * `bootUiServer`/`waitForShutdown`, no real OS signals, no lingering listener after a test exits).
  */

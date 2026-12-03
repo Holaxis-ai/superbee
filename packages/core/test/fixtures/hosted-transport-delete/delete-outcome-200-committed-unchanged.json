@@ -1,7 +1,7 @@
 {
   "name": "delete-outcome-200-committed-unchanged",
   "description": "A lookup of an identity that found the document already gone at its base.",
-  "source": "superbee-hosted PR 606 head 93bd1ab1, docs/documents-delete-operation.md and docs/sync-v1-writes.md",
+  "source": "the hosted service's delete operation and sync-write contract",
   "route": "/sync/v1/outcome",
   "request": {
     "method": "POST",

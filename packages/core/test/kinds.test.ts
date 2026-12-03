@@ -732,7 +732,7 @@ test("loadKinds: parses a 'links' declaration (typed-edge vocabulary); wrong sha
         type: CONVENTION_TYPE,
         governs: "Linked Item",
         fields: { required: ["title"], optional: [] },
-        // The decided declaration shape (decisions/typed-links-carrier): link type -> target kind.
+        // The decided declaration shape: link type -> target kind.
         links: { contains: "Task", "depends on": "Task" },
         timestamp: T,
       },
@@ -1104,7 +1104,7 @@ test("loadKinds: a 'fields.values' key naming a field NOT in required/optional w
   });
 });
 
-// ── 'fields.terminal' (tasks/status-terminal-declaration.md): the subset of an enum's values past
+// ── 'fields.terminal': the subset of an enum's values past
 // which an instance is "done". GENERIC vocabulary (a 'Ticket' kind, not Task) to pin that nothing
 // is hardcoded — mirrors the exact lenient posture of 'fields.values' above (absent normal,
 // non-map BAD_SHAPE warn+ignore, non-scalar member BAD_MEMBER warn+skip) plus two coherence checks.
@@ -1645,7 +1645,7 @@ test("pin: defaultTimestampAndValidateAgainstRegistry preserves a valid timestam
 // ── the bundle-declared `claim:` vocabulary ────────────────────────────────────
 //
 // Ownership is DECLARED by the bundle, never spelled into a consumer. This unit parses only the
-// two COORDINATES (research/atomic-shared-task-claim-design); the block's value vocabulary
+// two COORDINATES; the block's value vocabulary
 // (`claimed`/`unclaimed`/`released`) is deliberately not consumed yet, which is why an
 // unrecognized key inside `claim:` is ignored rather than warned about.
 

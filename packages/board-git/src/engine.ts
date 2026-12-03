@@ -184,7 +184,7 @@ export function toDeltaRows(changes: DocChange[]): AwarenessDeltaRow[] {
 }
 
 /**
- * decisions/board-branch-sync rider 2 (binding): provisioning is a git mutation and must be
+ * Provisioning is a git mutation and must be
  * ANNOUNCEABLE — "says so in structured output — never a silent git mutation." Only `provisioned`
  * (a fresh materialize) and `repaired` (the stale-pointer self-heal) MUTATED anything this run;
  * `already`/`no_repo`/`no_board` did nothing to announce, so this returns `undefined` for them —

@@ -1,6 +1,6 @@
 /**
  * `@superbee/core/hosted-client` against the `/sync/v1` golden exchanges
- * (`fixtures/hosted-sync-v1/`, copied from superbee-hosted): every read method's happy path through
+ * (`fixtures/hosted-sync-v1/`, copied from the hosted service): every read method's happy path through
  * the real fetch carrier, answers the contract does not admit, non-200 answers as typed errors,
  * workspace qualification, the credential provider asked once per request, and abort.
  */

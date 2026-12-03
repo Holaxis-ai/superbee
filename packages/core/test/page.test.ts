@@ -34,7 +34,7 @@ test("Page registry ids reject paths that discovery cannot round-trip", () => {
     "docs/x",
     "/pages-registry/x",
     "pages-registry/x.md",
-    // PR #54 review finding 1 (tasks/pr-54-review-followups): a MID-PATH `.md` segment must be
+    // PR #54 review finding 1: a MID-PATH `.md` segment must be
     // rejected too, not just a trailing one — it would create an on-disk directory that blocks a
     // future doc write to id `pages-registry/x` (the entry-key side already rejected this shape
     // via assertSafeBlobKey; the registry-id side did not). Checked case-insensitively.
@@ -180,7 +180,7 @@ test("isPageTypeName accepts exactly the one registered kind name — REJECTION 
   assert.deepEqual([...PAGE_TYPE_NAMES], ["View"]);
   assert.equal(isPageTypeName("View"), true);
   // 'Page' sits FIRST in the invalid list on purpose: restoring it to the accepted names must
-  // turn this pin red (tasks/remove-legacy-page-bridge-support).
+  // turn this pin red.
   for (const invalid of ["Page", "page", "view", "VIEW", " View", "View ", "Views", "Pages", "", undefined, null, 1, ["View"]]) {
     assert.equal(isPageTypeName(invalid), false, JSON.stringify(invalid));
   }
@@ -265,8 +265,8 @@ test("parseRegistration: rejects any type outside the exact accepted name, even 
 });
 
 test("REJECTION PIN: a legacy bridge-only doc resolves `none` — the DOWNGRADE is asserted, even for previously-permissive values", () => {
-  // Restoring the `bridge` fallback in `declaredAccessValue` must turn this red
-  // (tasks/remove-legacy-page-bridge-support): the legacy spelling grants NOTHING now.
+  // Restoring the `bridge` fallback in `declaredAccessValue` must turn this red:
+  // the legacy spelling grants NOTHING now.
   for (const value of ["none", "bundle-read", "bundle-propose"]) {
     assert.equal(declaredAccessValue({ bridge: value }), undefined, `bridge=${value} must not be read`);
     assert.equal(resolveDeclaredAccess({ bridge: value }), "none", `bridge=${value} must downgrade to none`);

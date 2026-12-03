@@ -1,5 +1,5 @@
 // Extract the SURVIVOR list from a Stryker mutation report — the named gaps the suite failed
-// to catch (plans/test-suite-confidence item 2: "a number, not a feeling", plus the rows to
+// to catch ("a number, not a feeling", plus the rows to
 // file as tasks).
 //
 // Input: path(s) to Stryker's mutation.json (mutation-testing-report-schema). Default: both

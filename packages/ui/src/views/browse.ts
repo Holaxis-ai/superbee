@@ -1,5 +1,5 @@
 /**
- * The document browser's projection (designs/document-discovery Decision 1): the home's "Documents"
+ * The document browser's projection: the home's "Documents"
  * section — every bundle doc grouped by kind, so the human can find anything, not just the recent
  * pulse the activity feed shows. Reuses {@link isFeedHead}, the ONE filter for people's documents
  * (core's `sectionOf`): conventions and Views stay out, and Superbee's own records (connectors, the

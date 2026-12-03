@@ -1,8 +1,7 @@
-// `superbee access list|grant|revoke` — who reaches a hosted bundle (superbee-hosted lane
-// share-retire, `/sync/v1/access-*`).
+// `superbee access list|grant|revoke` — who reaches a hosted bundle (`/sync/v1/access-*`).
 //
-// `list` reads your own level. Hosted keeps sharing administration on the web Access page
-// (superbee-hosted docs/share-and-retire-bundles.md): its sync routes report `admin: false` and
+// `list` reads your own level. Hosted keeps sharing administration on the web Access page:
+// its sync routes report `admin: false` and
 // answer `grant` and `revoke` with `admin_on_web` and, when it has one, the page's address. The
 // verbs stay so an older host and a script keep their shape: without --yes they preview (no
 // request), and with --yes they send one identified request (`X-Superbee-Write-Request`), which

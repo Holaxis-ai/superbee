@@ -1,5 +1,5 @@
 /**
- * Self-test for the U0 git harness ([plans/sync-verb-implementation] §U0). The downstream sync
+ * Self-test for the U0 git harness. The downstream sync
  * suites (U1/U2/…) don't exist yet, so this suite is the harness's acceptance proof: it builds the
  * two-clone topology, verifies the board worktree checks out with bundle content at its root, and
  * verifies EACH planted fixture is genuinely in the state it claims — the stale-rebase fixture

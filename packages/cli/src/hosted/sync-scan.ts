@@ -111,8 +111,8 @@ function heldTypeReason(rel: string, type: unknown, definitionWrites: Definition
 }
 
 /**
- * The refusal of a model change to a person the host does not allow (designs/hosted-model-evolution.md
- * section 5.2): neutral, naming no role or organization, since the permission is managed per
+ * The refusal of a model change to a person the host does not allow:
+ * neutral, naming no role or organization, since the permission is managed per
  * person. The one source of this wording: the command refusals and the held rows both use it.
  */
 export const DEFINITIONS_REFUSED = Object.freeze({

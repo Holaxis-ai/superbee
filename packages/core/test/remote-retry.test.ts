@@ -1,5 +1,5 @@
 /**
- * RemoteBackend transient-failure retry (tasks/client-retry-transient). The D1 cold-start hiccups
+ * RemoteBackend transient-failure retry. The D1 cold-start hiccups
  * observed against the deployed Cloudflare bundle surfaced as HARD failures because the wire client
  * did not retry a transient 5xx. `send()` now retries a transient 5xx (500/502/503/504 — a D1
  * cold-start's "storage object reset" is a 500) or a network/transport error with exponential

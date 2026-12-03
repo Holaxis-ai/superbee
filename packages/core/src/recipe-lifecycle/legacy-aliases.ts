@@ -1,4 +1,4 @@
-// ── Legacy-alias awareness (plans/rename-page-kind-to-view, Option C+) ────────────────────────
+// ── Legacy-alias awareness ────────────────────────
 // A renamed recipe keeps its id/version but renames its artifact ids (views-registry//views/ over
 // the legacy pages-registry//pages/). Idempotency here is per-artifact expect-absent CAS, so
 // REAPPLYING the renamed recipe onto a bundle that installed the legacy edition would otherwise

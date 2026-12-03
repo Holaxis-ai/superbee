@@ -1,5 +1,5 @@
 import { isOrdinaryBlobKey } from "@superbee/core/storage";
-// Up-front refusals in a hosted checkout (Mike's decision, September 22, 2026: refuse at the
+// Up-front refusals in a hosted checkout (decided September 22, 2026: refuse at the
 // command, with "do this in the app"; Kind and recipe commands, which the app cannot do either, say
 // what to do instead). A hosted checkout syncs whole documents only, through
 // `documents.create.v1`, `documents.replace.v1` and `documents.delete.v1` (a deleted file, from
@@ -213,7 +213,7 @@ export async function assertAllowedInHostedCheckout(command: string, args: reado
  * no hosted workspace can enable yet, and no hosted component reads one before then; then the
  * model-change refusal the up-front check deferred, exactly as that row reads; then, for a person
  * the host allows, a recipe that installs anything but Kind conventions
- * (designs/hosted-model-evolution.md section 8: Views, their pages, References or any other
+ * (Views, their pages, References or any other
  * document, which are published with the bundle), or a convention governing a reserved platform Kind
  * (`View`, `Convention`, `Connector` or `Site`), whose write the host refuses, so its recipe stamp would land locally
  * and fail at sync. Resolves for any other target.

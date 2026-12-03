@@ -1,5 +1,5 @@
 /**
- * The terminal screen for a tripped interceptor (plans/ui-v1.md rev 3.2): a 401, a 429, or a 403
+ * The terminal screen for a tripped interceptor: a 401, a 429, or a 403
  * from the shell's own session gate (`session_expired` — see `interceptor.ts`'s doc comment for
  * why that's a distinct status from `unauthorized`) stops every poll in the app and replaces the
  * whole view — never a banner over stale data, since stale task state under a dead session is

@@ -213,7 +213,7 @@ test("--restore-deletes and --resolve take need no terminal: agents keep them", 
 // ── the host's hold over the whole bundle ───────────────────────────────────────────────────
 
 test("the hold's rule is the host's: over half of the documents in 24 hours, and at least min(3, B)", () => {
-  // The same boundary table superbee-hosted pins for its server-side hold (test/sync-v1-writes.test.ts):
+  // The same boundary table the host pins for its server-side hold:
   // [deletions counted before this one, documents held now (this one included)] → held.
   const table: [number, number, boolean][] = [
     [0, 1, true],

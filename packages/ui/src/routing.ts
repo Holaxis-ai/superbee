@@ -1,5 +1,5 @@
 /**
- * URL-search-param routing — no router library (plans/ui-v1.md rev 2/3.2: "no router (URL-search-
+ * URL-search-param routing — no router library ("no router (URL-search-
  * param routing, `history.replaceState`, deep links must work)").
  *
  * A `Route` is entirely derived from `location.search`; navigation is a `history.pushState` +
@@ -19,9 +19,9 @@ function isViewName(v: string | null): v is ViewName {
 
 /**
  * The parsed route: a view name plus its params. The pages-spike surface is exactly two views
- * (tasks/ui-pages-spike) — `launcher` (the landing, and the fallback for any unknown/legacy `view`
+ * — `launcher` (the landing, and the fallback for any unknown/legacy `view`
  * such as a stale `?view=board` deep link), `page` (whose `id` is the registry doc to frame), and
- * `doc` (whose `id` is the concept doc the reader renders — designs/doc-reader).
+ * `doc` (whose `id` is the concept doc the reader renders).
  */
 export interface Route {
   view: ViewName;

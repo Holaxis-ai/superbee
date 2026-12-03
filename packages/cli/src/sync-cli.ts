@@ -27,7 +27,7 @@ export interface SyncCliDeps {
 }
 
 /**
- * The onboarding last-mile hint (tasks/sync-opportunistic-pull): when NO managed SessionStart hook
+ * The onboarding last-mile hint: when NO managed SessionStart hook
  * is installed anywhere (project or global scope), a successful sync's receipt hints `hook install`
  * ONCE per clone. Once-ness mechanism: recorded on the per-clone sync state (cursor.ts's
  * `hookHintedAt` — the same keyed store the cursor/cache ride), so the hint is honest (it names the

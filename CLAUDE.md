@@ -7,10 +7,9 @@ mandatory project entrypoint; it routes agents to the smallest authority needed 
 
 Use these sources for different kinds of truth:
 
-- Bundle `docs/core` owns product purpose and frozen or coupled scope.
-- Bundle `docs/vision` owns durable architecture intent and component boundaries.
-- Bundle `docs/north-star` owns long-term remote and versioning direction.
-- Bundle `roadmaps/superbee-platform`, Tasks, Plans, and Reviews own current state and evidence.
+- The maintainers' project bundle, which is not public, owns product purpose, frozen or coupled
+  scope, architecture intent, long-term direction, and current state and evidence (its Tasks,
+  Plans, and Reviews).
 - Repository source, manifests, tests, and CI own current executable behavior.
 - [CONTRIBUTING.md](CONTRIBUTING.md) is the outside contributor path; the
   [Maintainers' guide](docs/maintainers.md) owns repository workflow policy.
@@ -21,7 +20,7 @@ defect, record it, and reconcile the two authorities.
 ### Select the project bundle safely
 
 An orchestrating or solo session may establish freshness only after confirming that Superbee has
-selected this project's existing bundle. The expected bundle document IDs above must resolve.
+selected this project's existing bundle. Its product-purpose document must resolve.
 A catalog entry is available for explicit selection; it is not ambient project context.
 
 A dispatched agent receives the exact bundle root and actor in its packet. It may perform the
@@ -46,7 +45,7 @@ copy a command manual into this file.
 
 Before substantive work:
 
-1. Read `docs/core` or the workspace's highest-level goal.
+1. Read the bundle's product-purpose document or the workspace's highest-level goal.
 2. State and record one proximate goal and how it serves that ultimate goal.
 3. Inspect relevant current tasks and context notes before creating new work.
 4. Claim implementation work with one guarded write: `doc update <task> --progress_status
@@ -179,27 +178,28 @@ admin bypass, so only admins create release tags; the separate "release tags are
 ruleset, blocking update and deletion for everyone with no bypass (never add one); and the
 `release` environment's tag-pattern policy. Every public package shares one version, and one
 `v<version>` tag builds once and publishes all of them via OIDC with provenance: prereleases
-directly, stable versions only as stages for Mike to approve, core first, before finalization.
-They use `release.yml` and `release-finalize.yml` in `.github/workflows/`; read them, do not
+directly, stable versions only as stages for a human with release authority to approve, core
+first, before finalization. They use `release.yml` and `release-finalize.yml` in `.github/workflows/`; read them, do not
 reconstruct a procedure from memory. [The maintainers' guide](docs/maintainers.md#releases) covers
 the version command, publisher setup and rollback.
 
 Agents may prepare a version-bump PR and push a release tag only when explicitly asked by a human
-with release authority. Agents never run `npm publish`, `npm stage approve`, `npm dist-tag`, or any other
-authenticated npm mutation by hand unless specifically authorized by Mike, Brian, or another
-human user with release authority; the release workflows are the only publishers. Prereleases
-publish on `next`, stable versions on `latest`, chosen at build time.
+with release authority. Agents never run `npm publish`, `npm stage approve`, `npm dist-tag`, or any
+other authenticated npm mutation by hand unless specifically authorized by a human with release
+authority; the release workflows are the only publishers. Prereleases publish on `next`, stable
+versions on `latest`, chosen at build time.
 
-Record each release as one `Release` document in the project bundle (`releases/superbee-<version>`)
-with pointers to the workflow run, tarball digest, finalizer run, GitHub release, stage id (for a
-staged publication), current `progress_status`, and `next_action`. The bundle is memory, never
-release authority; the registry and the GitHub release are the facts.
+Record each release as one `Release` document in the project bundle with pointers to the workflow
+run, tarball digest, finalizer run, GitHub release, stage id (for a staged publication), current
+`progress_status`, and `next_action`. The bundle is memory, never release authority; the registry
+and the GitHub release are the facts.
 
 ### Frozen scope
 
-The frozen and coupled decisions in bundle `docs/core` require an explicit human decision to
-reopen. Code adjacency is not authorization. In particular, do not introduce hosted deployment,
-authentication, administration/collaboration UI, or multi-bundle authorization piecemeal.
+Some scope is frozen or coupled by maintainer decision, because this repository ships a local-first
+CLI and libraries; reopening it requires an explicit human decision. Code adjacency is not
+authorization. In particular, do not introduce hosted deployment, authentication,
+administration/collaboration UI, or multi-bundle authorization piecemeal.
 
 ## 5. Delivery and records
 

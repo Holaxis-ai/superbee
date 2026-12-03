@@ -14,7 +14,7 @@
 // stripped, even when a code is unrecognized and the raw message is passed through — so a caller
 // never sees the raw dependency wording, only ever a trimmed original at worst.
 //
-// Ported from holaxis-agentstate `packages/cli/src/args.ts` (help pointer retargeted to `axi`).
+// Ported from an earlier, unpublished Holaxis CLI (help pointer retargeted to `axi`).
 import { CliError } from "./errors.js";
 import { retiredFlagInParse, retiredInputRefusal } from "./deprecation-notices.js";
 import { cliInvocation } from "./invocation.js";
@@ -122,7 +122,7 @@ function nearestLongOption(token: string | undefined, candidates: readonly strin
 /**
  * Translate a node `parseArgs` error to a clean, tool-native USAGE message, or `null` when the
  * error isn't a recognized `ERR_PARSE_ARGS_*` (caller falls back to the trimmed original).
- * Grounded in node's real `err.code` values (see `plans/axi-experience-pass.md`'s captured table):
+ * Grounded in node's real `err.code` values:
  * `ERR_PARSE_ARGS_UNKNOWN_OPTION`, `ERR_PARSE_ARGS_INVALID_OPTION_VALUE` (both "missing a value"
  * and "does not take an argument"), and `ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL`.
  */

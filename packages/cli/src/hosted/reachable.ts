@@ -1,5 +1,5 @@
-// The hosted bundles a person can reach and has no folder for yet, listed beside their folders
-// (designs/seamless-multi-backend-cli, Q2 and S3): `catalog list` and the local MCP app's
+// The hosted bundles a person can reach and has no folder for yet, listed beside their folders:
+// `catalog list` and the local MCP app's
 // `list_workspaces` show them so an agent finds hosted work without knowing a flag.
 //
 // Only with a live sign-in: a host is asked only when its stored session record is usable (an

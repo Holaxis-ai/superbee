@@ -1,5 +1,5 @@
-// The hosted portable export archive, written the way superbee-hosted's `src/portable-export.ts`
-// writes it (at PR 650, merged as ff3f2858): a store-only zip with UTF-8 names, version 2.0, the
+// The hosted portable export archive, written the way the host
+// writes it: a store-only zip with UTF-8 names, version 2.0, the
 // export instant as the MS-DOS time of every entry, reserved files first (sorted by `dir/name`),
 // then documents, then blobs, and `superbee-export.json` last, whose entries are sorted by path.
 // The fake host serves it for `/sync/v1/export`, and `hosted-fake-contract.test.ts` holds it byte

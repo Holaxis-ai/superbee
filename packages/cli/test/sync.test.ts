@@ -1,5 +1,5 @@
-// Tests for `sync` (U3a core flow + U3b conflict strings, plans/sync-verb-implementation
-// §U3a/§U3b) — entry self-heal, provision, commit, pull, push, envelope, the CONVERGING conflict
+// Tests for `sync` (U3a core flow + U3b conflict strings)
+// — entry self-heal, provision, commit, pull, push, envelope, the CONVERGING conflict
 // mechanic's pinned strings/composite framing, and the awareness cache/cursor write U4 consumes.
 // The U3b-specific scenarios (binding convergence chain, multi-commit loop, reserved-file
 // conflict, --show-incoming) live in `sync-conflict.test.ts`.
@@ -87,7 +87,7 @@ import { testInvocation } from "./support/command-prefix.js";
 import { rendered } from "./support/rendered-command.js";
 import { runCli } from "./support/private-state-fixtures.js";
 
-/** The one sync envelope (S4) as TOON appends it to a receipt that moved nothing. */
+/** The one sync envelope as TOON appends it to a receipt that moved nothing. */
 const envelopeToon = (home: "local" | "git") => `schema_version: 2\nhome: ${home}\nsent: 0\nreceived: 0\nconflicts: 0\nheld: 0\nnext: []\n`;
 
 // ── test scaffolding ───────────────────────────────────────────────────────────
@@ -2056,7 +2056,7 @@ test("sync: run from INSIDE the board worktree retargets to the enclosing projec
 
 // ── worktree portability + loud provisioning (2026-07-08 field finding + rider 2) ──────────────
 //
-// decisions/board-branch-sync rider 2 (binding): "provisioning is detection-gated and loud … says
+// Binding rule: "provisioning is detection-gated and loud … says
 // so in structured output — never a silent git mutation." These tests pin the exact announcement
 // strings sync's envelope must carry whenever provisioning itself did something, and prove the
 // mount-move field finding (a sandbox/devcontainer remount snaps a board worktree's ABSOLUTE

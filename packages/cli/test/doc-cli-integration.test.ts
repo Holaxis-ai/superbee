@@ -275,7 +275,7 @@ test("built CLI: `doc update` with NO other field flags still accepts a real pip
   }
 });
 
-// ── tasks/doc-write-stdin-open-pipe-hang: bound the stdin probe's wait for the FIRST byte ──────
+// ── stdin open-pipe hang: bound the stdin probe's wait for the FIRST byte ──────
 //
 // Live-reproduced (see the board task): `doc write` with NO --body/--body-file falls back to
 // probing piped stdin for a body; when stdin is a genuinely OPEN pipe/socket (`hasRealStdinInput`

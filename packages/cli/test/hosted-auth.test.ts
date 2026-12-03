@@ -201,8 +201,8 @@ test("client id: flag, then env, then host metadata, else a clear USAGE refusal 
   assert.equal(resolveClientId({ env: "e", publishedMalformed: true, origin }).clientId, "e");
 });
 
-// The gateway's protected-resource metadata as the real gateway app answers it with the reviewed
-// staging configuration record, captured from superbee-hosted (see the fixture's description).
+// The gateway's protected-resource metadata in the shape the real gateway app answers it, with
+// neutral host names (see the fixture's description).
 const CAPTURED_PRM = JSON.parse(readFileSync(path.join(here, "fixtures", "hosted-auth", "protected-resource-metadata-200.json"), "utf8")) as {
   route: string;
   response: { status: number; headers: Record<string, string>; body: string };
@@ -243,9 +243,9 @@ test("discovery takes the client id from the captured host metadata", async () =
     return new Response("not found", { status: 404 });
   };
   const d = await discoverHosted(fetchCaptured, target);
-  assert.equal(d.publishedClientId, "BC9Yw7kxuHH9TGQmhlSTEghoN6UXWF2r");
+  assert.equal(d.publishedClientId, "example-cli-client-id");
   assert.deepEqual(resolveClientId({ ...(d.publishedClientId ? { published: d.publishedClientId } : {}), origin: target.origin }), {
-    clientId: "BC9Yw7kxuHH9TGQmhlSTEghoN6UXWF2r",
+    clientId: "example-cli-client-id",
     source: "host-metadata",
   });
 });

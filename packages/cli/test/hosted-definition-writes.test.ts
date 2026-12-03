@@ -1,5 +1,4 @@
-// Model changes from a hosted checkout (designs/hosted-model-evolution.md sections 5 and 8;
-// superbee-dev tasks/build-definition-writes-s2): the CLI side of the host's definition writes,
+// Model changes from a hosted checkout: the CLI side of the host's definition writes,
 // against the fake host held to the model-change golden exchanges (`hosted-fake-contract.test.ts`).
 // The host says, in its capabilities answer, whether this person may change the bundle's model:
 // absent (no workspace has model changes: everything is as before), `refused` (the neutral
@@ -502,7 +501,7 @@ test("T11: a conventions-only recipe governing a reserved model Kind is refused 
   await rm(h.home, { recursive: true, force: true });
 });
 
-/** A Connector a recipe may carry (designs/recipe-connectors-2026-10-17, section 5.5). */
+/** A Connector a recipe may carry. */
 const CONNECTOR_MD = `---
 type: Connector
 title: Calendar

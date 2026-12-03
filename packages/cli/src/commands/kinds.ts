@@ -2,7 +2,7 @@ import { CliError } from "../errors.js";
 import { renderUsage } from "../output.js";
 // `superbee kinds` — list the kind conventions declared by this bundle.
 //
-// Phase-0 experiment result (binding — see `docs/plan-kind-conventions.md` Part B): agents given NO
+// Phase-0 experiment result (binding): agents given NO
 // enumeration path scored 0/3 on discovery of a bundle's declared kinds (~49-command probe spirals,
 // one silently-wrong artifact); agents given a dedicated `kinds` verb scored 3/3, zero failures, 3
 // commands. This command IS that verb — the live-registry counterpart to `--help`/`home`'s static

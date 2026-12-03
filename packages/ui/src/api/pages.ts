@@ -1,6 +1,6 @@
 import { withReadDeadline } from "./read.js";
 /**
- * Pages-spike API surface (tasks/ui-pages-spike), layered on the operations client (`client.ts`)
+ * Pages-spike API surface, layered on the operations client (`client.ts`)
  * plus the shell-only local endpoints the pages server adds:
  *   - `GET /__ui/config` — bundle summary for the launcher + the bridge `hello` reply.
  *   - `POST /__page/mint` — resolve a View to one immutable launch with a single-use nonce URL.

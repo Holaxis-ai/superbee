@@ -14,7 +14,7 @@ import { distributionBinName } from "./runtime-context.js";
 // sees per-invocation flags: an agent branches on the exit code first and the TOON error fields read
 // identically to the JSON ones.
 //
-// Ported verbatim from holaxis-agentstate `packages/cli/src/output.ts`.
+// Ported verbatim from an earlier, unpublished Holaxis CLI.
 import { encode } from "@toon-format/toon";
 import type { ErrorEnvelope } from "./errors.js";
 

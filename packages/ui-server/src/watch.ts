@@ -1,4 +1,4 @@
-// Change detection for the loopback UI server's live-update surface (tasks/ui-pages-spike): take a
+// Change detection for the loopback UI server's live-update surface: take a
 // SNAPSHOT of every doc's + page-blob's version token, and on each filesystem event diff a fresh
 // snapshot against the last to derive a minimal change delta,
 // which `server.ts` broadcasts to the shell over SSE. Version tokens are content-addressed, so a
@@ -154,7 +154,7 @@ export type WatcherOptions = CommonWatcherOptions & { mode: "dir"; bundle: Bundl
  * names, such as deleting a file created by link and unlink on macOS, waits for the periodic rest,
  * which is uncapped so that a costly scan keeps its CPU bound.
  *
- * Snapshot runs are SERIALIZED (tasks/ui-pages-spike P1): two overlapping
+ * Snapshot runs are SERIALIZED: two overlapping
  * runs could complete out of order — the LATER-started (fresher) one lands first, then the
  * earlier (staler) one both emits a regression delta AND poisons `last` with the older state, so
  * the next tick re-emits the same change (the observed C -> B -> C). A tick that fires while a

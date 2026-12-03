@@ -691,8 +691,8 @@ Review and QA stages change through evidence, never silent habit:
 
 1. Select the five most recent completed units of the same change type and assurance stage within
    the previous 180 days. Fewer than three comparable Review records is insufficient evidence.
-2. Query those Review records and persist the exact selection at
-   `research/assurance-<change-type>-<stage>-<YYYY-MM-DD>`, with a report of verdicts, blocking and
+2. Query those Review records and persist the exact selection as a dated Research document in the
+   project bundle, with a report of verdicts, blocking and
    non-blocking findings, survived attacks, unresolved risks, and defects first found by the stage.
    Keep zero-finding records in the denominator.
 3. Review that report as a `subject_kind: process` Review. Its Verdict records exactly one decision:

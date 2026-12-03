@@ -1,6 +1,6 @@
 // Pages of a document body for agents (`doc read --offset/--max-bytes`), the same contract the
-// hosted MCP gateway's `read_document` answers (design `document-size-cap` on the superbee-dev
-// board, section 4): offsets in UTF-16 code units, a page bound in UTF-8 bytes, never a split
+// hosted MCP gateway's `read_document` answers:
+// offsets in UTF-16 code units, a page bound in UTF-8 bytes, never a split
 // character, and a page that ends just after a line where one is near its cut.
 
 /** A page's body bound when the caller names none, in UTF-8 bytes. */

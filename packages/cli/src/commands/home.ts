@@ -49,7 +49,7 @@ import { resolveProvisionedBoardPath } from "../board-runtime.js";
 // local path scopes the dashboard; a URL binding is rejected by `resolveProjectBinding` and shown as
 // a non-fatal `project_binding_error`, preserving SessionStart's render-always contract.
 //
-// Adapted from holaxis-agentstate `packages/cli/src/commands/home.ts`.
+// Adapted from an earlier, unpublished Holaxis CLI.
 import { cliInvocation, binPath, collapseHomeDirectory } from "../invocation.js";
 import { DESCRIPTION, commandReference, compactCommandReference } from "../reference.js";
 import { render } from "../output.js";

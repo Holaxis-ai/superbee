@@ -1,8 +1,7 @@
 // A stateful fake of the hosted sync route family (`/sync/v1`), for `superbee checkout` and
 // `superbee sync` tests. No request leaves the process: the fake is a `fetch`.
 //
-// It starts from the host's golden exchanges (superbee-hosted `test/fixtures/hosted-transport/`,
-// pinned byte-for-byte in core's `test/fixtures/hosted-transport/`): the capabilities answer, and
+// It starts from the host's golden exchanges (pinned byte-for-byte in core's `test/fixtures/hosted-transport/`): the capabilities answer, and
 // the bundle the snapshot fixture serves, at the versions the fixtures name. From there it answers
 // as the hosted routes do, and the fixtures remain the grammar it is checked against:
 // - reads: the heads listing (digest, `304` on a matching `ifNoneMatch`, the root version header,
@@ -12,13 +11,12 @@
 //   `503 backend_unavailable` while `unavailable` is set;
 // - refusals: `403 {"error":"access_denied"}` on every route for a client built without the sync
 //   surface, and `insufficient_scope` on every write for a person built without write access;
-// - writes (`/create`, `/replace`, superbee-hosted `docs/sync-v1-writes.md` at PR 591): one
+// - writes (`/create`, `/replace`): one
 //   whole document per request, identified by `X-Superbee-Write-Request` and pinned by
 //   `X-Superbee-Checkout`, compare-and-swap on absence or on `expectedVersion`, never a merge; a
 //   recorded answer carries `X-Superbee-Write-Settled`; a repeated identity answers its recorded
 //   result; the capacity refusal is `429 {"error":{"code":"request_capacity","scope",…}}`;
-// - `/delete` and the tombstone check on creates (superbee-hosted `docs/documents-delete-operation.md`
-//   and `docs/sync-v1-writes.md` at PR 606 head 93bd1ab1): a delete at exactly `expectedVersion`
+// - `/delete` and the tombstone check on creates: a delete at exactly `expectedVersion`
 //   leaves a tombstone (`data.version`, with `deletedVersion` and `deleted: true`); a new identity
 //   at the same base answers `changed: false` naming it; a create of a tombstoned id is refused as
 //   `version_conflict` naming the latest tombstone unless `X-Superbee-Recreate` names exactly it,
@@ -27,7 +25,7 @@
 //   write answers `write_outcome_unknown` with no settled header, and its outcome is `pending`;
 // - `/outcome`: the `encodeIdentifiedOutcome` answer (`schemaVersion` 1, `absent`, `committed`
 //   with the committed bytes as base64, or none for a delete, or `refused`).
-// - `/history` (superbee-hosted `documents.history.v1`, `src/sync-v1-reads.ts`): each live
+// - `/history` (`documents.history.v1`): each live
 //   document's lineage, newest first, paged with `limit` and `before`, `total` on the first page,
 //   each version's stored bytes with `includeContent`; `document_not_found` for an absent document
 //   (a delete moves the lineage to the tombstone, and a recreate starts at seq 1 again); the agent
@@ -37,7 +35,7 @@
 // - a run of `documents.read.v1` and `/read` (an older gateway's route, which the goldens no longer
 //   record) answer the same document read; `readByRun: false` is a gateway that does not run it by
 //   id (a run of it is `400 unknown_operation`), so reads fall back to `/read`.
-// - `/export` (superbee-hosted PR 650, `src/sync-v1-export.ts`): the portable export of the fake's
+// - `/export`: the portable export of the fake's
 //   bundle as the host writes it (`fake-export-archive.ts`): the documents' stored bytes, the root
 //   index, and any reserved files or blobs a test adds to `exportExtras`; a 404 `bundle_not_found`
 //   for another bundle and a 400 `invalid_input` for any body but `{ bundleId }` or the paged
@@ -45,11 +43,11 @@
 //   each page's manifest stating `page` with the `<revision>.<from>` cursor of the next; a cursor
 //   whose revision is no longer the bundle's is `409 concurrent_change`. `exportPaging: false` is a
 //   gateway from before the paged export.
-// - qualified references (superbee-hosted `docs/data-organizations.md`, "Qualified references"):
+// - qualified references:
 //   with `workspaces`, whoami names each workspace's slug; a bundle-scoped body may name the bundle
 //   `<slug>/<bundle-id>`, which reaches the bundle only when `slug` is its workspace's (another
 //   slug is absent, as for another bundle). The recorded request keeps the body as sent.
-// - `/operations` and `/run` (superbee-hosted `src/sync-v1-reads.ts`, G1): the listing is the golden
+// - `/operations` and `/run`: the listing is the golden
 //   `operations-200` answer (a composition pinned to `documents.read.v1` and `documents.history.v1`) unless a test sets
 //   `operationsListing`; another bundle's listing is the capabilities `404 bundle_not_found`. A run
 //   of an id the listing does not name is `400 unknown_operation`, a malformed envelope or an input
@@ -57,8 +55,7 @@
 //   result; `documents.history.v1` answers as `/history` does, and any other listed id answers
 //   `runHook`'s data in the `ok` envelope the goldens pin. `operations: false` is a gateway from
 //   before both routes: the family's unknown-route 404 on each.
-// - model changes (superbee-hosted `docs/sync-v1-fixtures.md`, the definitions exchanges;
-//   designs/hosted-model-evolution.md sections 4.1 and 4.2): with `definitionWrites`, the
+// - model changes (the definitions exchanges): with `definitionWrites`, the
 //   capabilities answer carries it, and the writes follow the answer the fake serves. The kernel's
 //   fence refuses `invalid_input` a write under folded `conventions/` or `views-registry/`, or of
 //   type `Convention` or `View`, except, when the answer says `allowed`, a `Convention` under
@@ -66,7 +63,7 @@
 //   core's Kind rules: a Kind a stored document fails, or a removed Kind still in use, refuses
 //   `definition_incompatible` with `definitionDetails`. Document writes are validated against the
 //   stored Kinds (`validation_failed`). Without `definitionWrites` none of this applies.
-// - the front page (superbee-hosted `bundles.root.replace.v1`, `POST /sync/v1/root`, the lane
+// - the front page (`bundles.root.replace.v1`, `POST /sync/v1/root`, the
 //   front-page wire contract): with `rootWrites`, the capabilities answer carries it, and the route
 //   replaces the root `index.md` compare-and-swap on `expectedVersion` (or `expectAbsent`), with no
 //   request identity (a `X-Superbee-Write-Request` is refused `400` here, so a client that sends
@@ -176,12 +173,12 @@ export interface FakeHostOptions {
   writable?: boolean;
   /** False is a gateway from before `/history`: the route is the family's unknown-route 404, and `run` does not run history by id. */
   history?: boolean;
-  /** False is a gateway that serves `/history` but does not run `documents.history.v1` by id (before superbee-hosted PR 1778): `run` refuses it `unknown_operation`. */
+  /** False is a gateway that serves `/history` but does not run `documents.history.v1` by id (an older host): `run` refuses it `unknown_operation`. */
   historyByRun?: boolean;
   /** False is a gateway that does not run `documents.read.v1` by id: `run` refuses it `unknown_operation`, and reads go to `/read`. */
   readByRun?: boolean;
   /**
-   * True models the host's mass-delete hold (superbee-hosted `docs/sync-v1-writes.md`): the
+   * True models the host's mass-delete hold: the
    * documents present at construction or `put` by the host are the old ones; a delete of one that
    * would make over half of them deleted (at least min(3, B)) answers `428 deletions_held`,
    * unrecorded, unless `X-Superbee-Accept-Deletes` covers the count. The fake's window never

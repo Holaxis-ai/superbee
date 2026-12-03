@@ -1,5 +1,5 @@
 /**
- * The doc reader page (designs/doc-reader rev 2): one concept doc rendered in the SHELL —
+ * The doc reader page: one concept doc rendered in the SHELL —
  * frontmatter as a header card (kind pill, kind-declared field chips, actor, freshness), the body
  * through the bounded AST→React pipeline (`markdown.tsx` — the security boundary lives there), and
  * the derived "Cited by" list off the edges endpoint. OUTBOUND edges are not a separate section:

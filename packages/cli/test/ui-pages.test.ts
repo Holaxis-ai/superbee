@@ -1,5 +1,5 @@
 /**
- * Pages-spike server tests (tasks/ui-pages-spike): the privilege split (a page nonce is rejected
+ * Pages-spike server tests: the privilege split (a page nonce is rejected
  * by every data route — the REQUIRED security assertion), the mint gating, the page CSP, and the
  * pure change-differ + nonce-registry cores. The end-to-end privilege split boots the REAL
  * `bootUiServer` over a temp bundle, mirroring `ui.test.ts`.
@@ -188,7 +188,7 @@ async function bootPagesServer(): Promise<{ handle: UiServerHandle; origin: stri
   await writeBlob(bundle, "views/board.html", Buffer.from("<!doctype html><title>board</title><p>view</p>"), "text/html; charset=utf-8");
   await writeDoc(bundle, { id: "views-registry/board", frontmatter: { type: "View", title: "Board", entry: "views/board.html" }, body: "" });
   // A RETIRED legacy Page-TYPED doc: its entry bytes exist, but the doc is no longer a
-  // registration anywhere — mint must refuse (tasks/remove-legacy-page-bridge-support).
+  // registration anywhere — mint must refuse.
   await writeBlob(bundle, "pages/retired.html", Buffer.from("<!doctype html><title>retired</title>"), "text/html; charset=utf-8");
   await writeDoc(bundle, { id: "pages-registry/retired", frontmatter: { type: "Page", title: "Retired", entry: "pages/retired.html" }, body: "" });
   // INVALID registrations (the one-predicate review fold-in): docs the launcher rejects must not
@@ -374,7 +374,7 @@ test("LOCATION-SURVIVAL + REJECTION PIN: a View mints from either folder generat
     // Legacy LOCATIONS survive: the View-typed doc under pages-registry//pages/ still mints.
     assert.equal((await mint("pages-registry/test")).status, 200, "a View at the legacy locations must keep minting");
 
-    // REJECTION PIN (tasks/remove-legacy-page-bridge-support): the legacy Page-TYPED doc is no
+    // REJECTION PIN: the legacy Page-TYPED doc is no
     // longer a registration — its registry id does not mint, even though the blob bytes exist.
     // Restoring 'Page' to the accepted names turns this red.
     const retired = await mint("pages-registry/retired");

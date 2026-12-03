@@ -1,4 +1,4 @@
-// The PAGE-BYTES privilege tier of the loopback UI server (tasks/ui-pages-spike): a bundle page is a
+// The PAGE-BYTES privilege tier of the loopback UI server: a bundle page is a
 // self-contained HTML blob promoted into the store under `pages/…`. It runs in a SANDBOXED,
 // OPAQUE-ORIGIN frame (`sandbox="allow-scripts"`, no `allow-same-origin`). Active HTML is code,
 // not inert content: before a data-bearing View is mounted, the trusted shell requires a local

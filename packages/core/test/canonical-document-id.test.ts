@@ -1,6 +1,6 @@
 /**
  * `nonCanonicalDocumentId`: the one spelling a new document id may take, and why an id is outside
- * it. The cases are the host's own (superbee-hosted `test/canonical-document-ids.test.ts`) and the
+ * it. The cases are the host's own and the
  * CLI publish preview's refusals.
  */
 import test from "node:test";

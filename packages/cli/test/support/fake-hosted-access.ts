@@ -3,7 +3,7 @@
 // `superbee bundle retire` tests. No request leaves the process: the fake is a `fetch`.
 //
 // No golden exchanges from the real gateway exist for these routes yet, so the fake follows the
-// wire contract of superbee-hosted lane share-retire as written down for the CLI:
+// wire contract the host states for the CLI:
 // - success `200 {"ok":true,"data"}`; a refusal decided before anything was written
 //   `200 {"ok":false,"error":{"code","message","writeState":"not_applied"}}`;
 // - write routes need `X-Superbee-Write-Request` (a v4 UUID, else `400 {"error":{"code":"invalid_input"}}`);

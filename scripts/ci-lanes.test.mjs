@@ -512,7 +512,7 @@ function validateContributorAuthority(
     /Missing, stale, unavailable, or unqueryable evidence is not an\s+approval/,
     /five most recent completed units of the same change type and assurance stage within[\s\S]*previous 180 days/,
     /Fewer than three comparable Review records is insufficient evidence/,
-    /persist the exact selection at[\s\S]*with a report of verdicts/,
+    /persist the exact selection as[\s\S]*with a report of verdicts/,
     /Review that report as a `subject_kind: process` Review/,
     /leaves the current assurance stage unchanged/,
   ]) {
@@ -616,7 +616,7 @@ test("contributor projections fail red on lane, edition, pointer, and assurance 
     /missing contributor pointer/,
   );
   assert.throws(
-    () => validateContributorAuthority(maintainers.replace("persist the exact selection at", "inspect a sample at")),
+    () => validateContributorAuthority(maintainers.replace("persist the exact selection as", "inspect a sample as")),
     /missing contributor workflow policy/,
   );
   assert.throws(

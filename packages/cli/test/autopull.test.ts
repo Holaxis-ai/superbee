@@ -1,4 +1,4 @@
-// Tests for `autopull.ts` (tasks/sync-opportunistic-pull) — the opportunistic board-freshness
+// Tests for `autopull.ts` — the opportunistic board-freshness
 // trigger board-reading commands run, plus sync's one-time hook-install onboarding hint.
 //
 // Layers, mirroring the codebase's convention:

@@ -1,5 +1,5 @@
 /**
- * DoD for `tasks/kind-error-completing-command`: a kind-conformance refusal's `help` field is a
+ * A kind-conformance refusal's `help` field is a
  * LITERAL, ready-to-run `doc update <id>` command — one `--<field> <placeholder>` per violated
  * DECLARED field, an enum-restricted field's placeholder listing its allowed values — run against
  * the BUILT CLI (`dist/superbee.mjs`) over a real subprocess, mirroring

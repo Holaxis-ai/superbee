@@ -1,4 +1,4 @@
-// The multi-backend rehearsal (designs/seamless-multi-backend-cli, section 7): one agent, in one
+// The multi-backend rehearsal: one agent, in one
 // session opened in a project, reads, edits, searches, links and syncs across a Git board (the
 // project's `.superbee`), a local bundle and a hosted checkout, with the same commands (only the
 // folder differs). Every command runs the built CLI from the project root.
@@ -37,7 +37,7 @@ const DEBUG = process.env.SUPERBEE_REHEARSAL_DEBUG === "1";
 const HOMES = ["git", "local", "hosted"] as const;
 type Home = (typeof HOMES)[number];
 
-/** The slices of designs/seamless-multi-backend-cli section 8 a gap row may name. */
+/** The slices a gap row may name. */
 const SLICES: ReadonlySet<string> = new Set(["S1", "S2", "S3", "S4", "S5", "S6", "G1", "G2", "G3"]);
 
 /**
@@ -260,7 +260,7 @@ interface Cell {
 interface Step {
   readonly name: string;
   readonly homes: readonly Home[];
-  /** `discover` and `start` name `checkout` for bundles with no folder and may reach the host (section 7). */
+  /** `discover` and `start` name `checkout` for bundles with no folder and may reach the host. */
   readonly exempt?: true;
   run(home: Home): Promise<Cell>;
 }
@@ -564,8 +564,8 @@ test("one session across a Git board, a local bundle and a hosted checkout: same
   assert.doesNotMatch(r.transcript.join("\n"), /AUTH_REQUIRED/);
 });
 
-// The checkout guard's up-front refusals, in the same session (designs/seamless-multi-backend-cli,
-// 4.3). They are not rows of the step table, where a refusal is a cell failing and every home runs
+// The checkout guard's up-front refusals, in the same session.
+// They are not rows of the step table, where a refusal is a cell failing and every home runs
 // the same command: a copied checkout is a fourth folder, not a home, and `verified` is hosted-only.
 test("in the same session, a copied checkout and an edit of verified are refused up front, and neither reaches the host", async () => {
   const applied = [...r.host.applied];

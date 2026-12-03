@@ -6,7 +6,7 @@ import { commandFragment } from "../command-text.js";
 import type { HostedSyncDeps } from "../hosted/sync.js";
 import { renderUsage } from "../output.js";
 // `superbee artifact create <file> --title <title>` — the ONE command that owns the
-// produced-output sequence (designs/artifact-runtime Unit 1): derive a collision-safe id, promote
+// produced-output sequence: derive a collision-safe id, promote
 // the bytes to `artifacts/<id>.html` (capturing the version in-process — the agent never sees a
 // hash), and create-only the `type: Artifact` record with `entry` + `entry_version` + logical
 // workflow state `active`. `--supersedes <id>` additionally flips the prior artifact to
@@ -20,8 +20,8 @@ import { renderUsage } from "../output.js";
 // blob and points at recovery — never a SILENT orphan. `--supersedes` is validated UPFRONT (an
 // existing artifacts/ Artifact), so a bad target rejects before any write.
 //
-// Admission (rendering) is product-level and convention-INDEPENDENT (designs/artifact-runtime,
-// "product kind + opt-in convention"): this command works whether or not a bundle declares the
+// Admission (rendering) is product-level and convention-INDEPENDENT
+// ("product kind + opt-in convention"): this command works whether or not a bundle declares the
 // Artifact Convention — strict validation applies only when it does. This is NOT a thin alias for
 // the generic path (the reason `note` was deleted): it owns a fumble-prone multi-step sequence.
 import { parseArgs } from "node:util";
@@ -345,7 +345,7 @@ export async function artifact(argv: string[], deps: Partial<ArtifactCliDeps> = 
     status: "active",
   };
   if (supersedes) receipt.supersedes = supersedeNote ?? supersedes;
-  // The in-shell viewer (?view=artifact) ships in designs/artifact-runtime Unit 2 — don't advertise a
+  // The in-shell viewer (?view=artifact) ships in a later unit — don't advertise a
   // route that doesn't resolve yet (AXI honesty). Until then, pull the bytes out to view them.
   receipt.help = [
     `${cliInvocation()} doc read ${commandToken(createdId)}`,

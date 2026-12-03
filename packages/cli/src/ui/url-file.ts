@@ -1,4 +1,4 @@
-// One-click re-entry for the `ui` command after a restart (tasks/ui-pages-spike B6). On boot the
+// One-click re-entry for the `ui` command after a restart. On boot the
 // command records the CURRENT run's tokenized URL using the same platform-native private-state
 // discipline as credentials. Combined with the stable per-bundle PORT, a human whose tab
 // died on a restart re-opens the freshly-printed URL in one click instead of copy-pasting a

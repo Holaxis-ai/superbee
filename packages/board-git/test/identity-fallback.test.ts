@@ -1,5 +1,5 @@
 /**
- * `identity-fallback.test.ts` — tasks/sync-fallback-identity: every sync-family COMMIT-CREATING
+ * `identity-fallback.test.ts` — every sync-family COMMIT-CREATING
  * git call carries a per-invocation `-c user.name=… -c user.email=…` fallback
  * ({@link identityFlags}, porcelain.ts) when git itself cannot resolve a commit identity anywhere
  * it looks — a fresh container / identity-less CI runner otherwise dies with git's raw "Please
@@ -81,11 +81,11 @@ test("identityFlags: the four -c args once resolution genuinely fails — actor 
   try {
     git(scratch, ["init", "-q", "-b", "main"]);
     await withNoGitIdentity(() => {
-      assert.deepEqual(identityFlags(scratch, "Mike Collier"), [
+      assert.deepEqual(identityFlags(scratch, "Ada Lovelace"), [
         "-c",
-        "user.name=Mike Collier",
+        "user.name=Ada Lovelace",
         "-c",
-        "user.email=mike-collier@superbee.invalid",
+        "user.email=ada-lovelace@superbee.invalid",
       ]);
       // No actor at all -> the literal fallback for both name and email.
       assert.deepEqual(identityFlags(scratch), [

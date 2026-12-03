@@ -1,5 +1,5 @@
 /**
- * Actor guidance through CLI-owned surfaces (tasks/guide-actor-spelling-in-cli): installed hosts
+ * Actor guidance through CLI-owned surfaces: installed hosts
  * have no project instruction file we control, so the refusal, the help text, the orientation
  * line, and the shipped skill must each teach the OKF actor convention on their own.
  */

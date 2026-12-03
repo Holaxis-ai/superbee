@@ -1,7 +1,7 @@
 /**
  * `@superbee/core/hosted-transport` against the `/sync/v1` golden exchanges: each fixture under
  * `fixtures/hosted-sync-v1/` is one request and the exact answer the real hosted gateway app
- * emitted. The files are generated in superbee-hosted (`test/support/sync-v1-exchanges.ts`) and
+ * emitted. The files are generated in the hosted service's repository and
  * copied here unchanged, with the index's `source` naming the hosted commit; a hosted CI job fails
  * when these copies and the generator's output differ, so edit them only by copying. Every
  * read, write and outcome answer the CLI checkout depends on must decode, refuse or classify as

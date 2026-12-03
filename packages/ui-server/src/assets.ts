@@ -5,7 +5,7 @@ import { gunzipSync } from "node:zlib";
 /**
  * Strict CSP for every shell asset response (rev 3.2: "same-origin XSS here is key-equivalent").
  * No inline script/style, no plugins, and — EXPLICITLY — `frame-src`/`child-src 'self'` so the
- * shell can frame ONLY same-origin page-bytes URLs (tasks/ui-pages-spike B1). This is also the
+ * shell can frame ONLY same-origin page-bytes URLs. This is also the
  * confinement that blocks a sandboxed page from self-navigating its own frame to an external
  * origin: a nested frame's navigation is subject to the embedder's `frame-src`, so `'self'` here
  * refuses any off-origin URL — closing an exfil channel the `connect-src 'none'` page CSP alone
@@ -51,7 +51,7 @@ export function serveAsset(assets: EmbeddedUiAssets, pathname: string, acceptEnc
     "x-content-type-options": "nosniff",
     // The shell document's URL may carry `?token=` on first load (before the SPA scrubs it via
     // history.replaceState) — no request initiated by the shell, above all the untrusted page
-    // iframe's load, may ever carry that URL as a referrer (tasks/ui-pages-spike P1).
+    // iframe's load, may ever carry that URL as a referrer.
     "referrer-policy": "no-referrer",
   };
   if (acceptsGzip(acceptEncoding)) {
