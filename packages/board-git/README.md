@@ -1,8 +1,7 @@
 # `@superbee/board-git` — the board's git channel
 
-The public-boundary ACCEPTANCE BAR for this package, written down at A0 (before the move, as
-`packages/cli/src/board-git-API.md`) and delivered by A1 (`plans/board-git-package` on the
-project bundle). The extraction is judged against this contract.
+The public-boundary ACCEPTANCE BAR for this package, written down before the package was extracted
+from the CLI. The extraction is judged against this contract.
 
 ## What the package exports
 
@@ -85,7 +84,7 @@ node packages/cli/scripts/run-test-command.mjs node --test \
   --test-name-pattern='two-clone founder e2e' ./packages/cli/test/sync.test.ts
 ```
 
-Follow the [pre-commit checks](../../CONTRIBUTING.md#running-checks) for code changes. CI runs
+Follow the [pre-commit checks](../../docs/maintainers.md#running-checks) for code changes. CI runs
 board-git files in `runtime-common`, CLI files in `runtime`, and the first-party tarball's native
 Windows board-sync check in `windows-installed`.
 

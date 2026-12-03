@@ -12,7 +12,8 @@ Use these sources for different kinds of truth:
 - Bundle `docs/north-star` owns long-term remote and versioning direction.
 - Bundle `roadmaps/superbee-platform`, Tasks, Plans, and Reviews own current state and evidence.
 - Repository source, manifests, tests, and CI own current executable behavior.
-- [CONTRIBUTING.md](CONTRIBUTING.md) owns repository workflow policy.
+- [CONTRIBUTING.md](CONTRIBUTING.md) is the outside contributor path; the
+  [Maintainers' guide](docs/maintainers.md) owns repository workflow policy.
 
 When intent and implementation disagree, do not silently choose one. Treat the disagreement as a
 defect, record it, and reconcile the two authorities.
@@ -73,9 +74,10 @@ Your role is defined by the verbs you own, not by what a packet happens to reque
 
 For code changes, a dispatched builder runs root `npm run build` and `npm run typecheck`, then the
 owning targeted tests named in its packet. Documentation-only and test-only policy corrections use
-the proportional checks in [CONTRIBUTING.md](CONTRIBUTING.md#checks-and-ci). Full repository or
-package suites are not the default local smoke. CONTRIBUTING owns the scope and exceptions; the
-packet names a supported runtime, required dependencies, and fixture permissions before long runs.
+the proportional checks in [the maintainers' guide](docs/maintainers.md#checks-and-ci). Full
+repository or package suites are not the default local smoke. The maintainers' guide owns the scope
+and exceptions; the packet names a supported runtime, required dependencies, and fixture
+permissions before long runs.
 
 It commits and reports the SHA plus the exit codes it observed. This is a pre-commit smoke, not the
 shipping gate. Reviews and research reuse that evidence and run only their named focused probes.
@@ -92,13 +94,13 @@ and monitor the protected merge queue through merge. Respect any human hold or e
 authorization.
 
 Detailed branch, commit, lane, generated-artifact, mutation-testing, integration, and review policy
-lives in [CONTRIBUTING.md](CONTRIBUTING.md).
+lives in [docs/maintainers.md](docs/maintainers.md).
 
 ### Review ordering
 
 Review is a dependency, not a label applied after testing:
 
-- Trivial documentation or test-only work follows the proportional tier in `CONTRIBUTING.md`.
+- Trivial documentation or test-only work follows the proportional tier in `docs/maintainers.md`.
 - Routine code receives independent review of the exact SHA.
 - Security, concurrency, destructive writes, migrations, deployments, remote selection,
   reconnect/replay, releases, and other high-risk mechanics require Builder -> independent
@@ -116,9 +118,10 @@ base rebase, which must be reported with old and new SHAs.
 The repository's detailed contribution contracts are intentionally one hop away:
 
 - [Contributor workflow](CONTRIBUTING.md)
-- [OKF compatibility](CONTRIBUTING.md#okf-compatibility)
-- [Findings and commitments](CONTRIBUTING.md#findings-and-commitments)
-- [Assurance evolution](CONTRIBUTING.md#assurance-evolution)
+- [Maintainers' guide](docs/maintainers.md)
+- [OKF compatibility](docs/maintainers.md#okf-compatibility)
+- [Findings and commitments](docs/maintainers.md#findings-and-commitments)
+- [Assurance evolution](docs/maintainers.md#assurance-evolution)
 - [CLI AXI contract](packages/superbee/AXI-CONTRACT.md)
 - [Wire protocol](docs/WIRE-PROTOCOL.md)
 
@@ -137,7 +140,8 @@ Apply these cross-cutting rules:
 - Terms such as `canonical`, `parity`, `gate`, `verified`, and `proven` require executable or
   traceable evidence.
 - Build from the repository root. Fresh worktrees install their own dependencies before
-  dependency-backed test results are trusted; CONTRIBUTING owns the documentation-only exception.
+  dependency-backed test results are trusted; the maintainers' guide owns the documentation-only
+  exception.
 - Verify a command by its own exit code. Do not infer success from a piped `tail` or `grep`.
 - Keep full verification output in temporary logs; inspect bounded failures and summaries.
 
@@ -177,8 +181,8 @@ ruleset, blocking update and deletion for everyone with no bypass (never add one
 `v<version>` tag builds once and publishes all of them via OIDC with provenance: prereleases
 directly, stable versions only as stages for Mike to approve, core first, before finalization.
 They use `release.yml` and `release-finalize.yml` in `.github/workflows/`; read them, do not
-reconstruct a procedure from memory. [CONTRIBUTING.md](CONTRIBUTING.md#releases) covers the version
-command, publisher setup and rollback.
+reconstruct a procedure from memory. [The maintainers' guide](docs/maintainers.md#releases) covers
+the version command, publisher setup and rollback.
 
 Agents may prepare a version-bump PR and push a release tag only when explicitly asked by a human
 with release authority. Agents never run `npm publish`, `npm stage approve`, `npm dist-tag`, or any other
@@ -204,7 +208,8 @@ Do not add AI attribution or `Co-Authored-By` lines to commits.
 
 Implementation approval authorizes the orchestrator or solo agent to push the feature branch,
 open an in-scope PR, and take it through the protected merge queue without separate permission.
-Follow [CONTRIBUTING.md](CONTRIBUTING.md) for delivery and its review and verification requirements.
+Follow [the maintainers' guide](docs/maintainers.md) for delivery and its review and verification
+requirements.
 
 When a unit closes:
 

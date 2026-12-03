@@ -10,6 +10,9 @@ View bridge, a hosted service) calls the same code, so callers get the same answ
 - Doors handle transport and decide who is calling and what they may touch.
 - This package never decides who is allowed; the door does that before it calls an operation.
 
+**Do I need this?** Install it only to build a new door, such as a server or an MCP server. To use Superbee itself, install the CLI instead:
+`npm install -g superbee`. Every Superbee package shares one version number.
+
 ## Operations
 
 | Operation | Answers | Ports |

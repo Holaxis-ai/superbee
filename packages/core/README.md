@@ -4,8 +4,10 @@ The Superbee knowledge engine reads and writes Open Knowledge Format bundles, wi
 writes, cross-links and storage backends. It is a library; installing it does not install the
 `superbee` executable.
 
-Core and `@superbee/server` are released together, independently of the `superbee` CLI. A CLI
-release bundles the engine source selected at build time; it does not load `@superbee/core@latest`.
+**Do I need this?** Install it only to read or write bundles from your own Node, browser or
+Worker code. To use Superbee itself, install the CLI instead: `npm install -g superbee`. The CLI
+bundles the engine it was built with; it does not load an installed `@superbee/core`. Every
+Superbee package shares one version number.
 
 Browser and Worker consumers can compose existing operation helpers through
 `@superbee/core/bundle-ops` (including the `Bundle` type), `@superbee/core/kinds`

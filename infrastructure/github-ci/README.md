@@ -1,8 +1,7 @@
 # Superbee merge-queue readiness
 
 Terraform configuration, mocked-provider tests, state-backend setup instructions,
-and the activation runbook live in the private
-[holaxis-infrastructure repository](https://github.com/Holaxis-ai/holaxis-infrastructure/tree/main/github/superbee).
+and the activation runbook are kept by the maintainers outside this repository.
 
 This directory owns the read-only engine readiness check. From a clean checkout
 of the exact reviewed Superbee implementation commit, after its human merge:

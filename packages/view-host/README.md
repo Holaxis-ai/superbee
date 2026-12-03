@@ -3,6 +3,9 @@
 The browser-safe host side of the Superbee View protocol (`docs/VIEW-PROTOCOL.md`), for a page
 that runs a View in a sandboxed frame. Its one runtime dependency is `@superbee/core`.
 
+**Do I need this?** Install it only to build an app that runs Superbee Views. To use Superbee itself, install the CLI instead:
+`npm install -g superbee`. Every Superbee package shares one version number.
+
 | Entry | What it holds |
 | --- | --- |
 | `@superbee/view-host/view-bridge-host` | `createViewBridgeHost`: maps each View request onto a named operation that the page's `execute` callback runs |

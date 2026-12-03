@@ -2,7 +2,7 @@
   "name": "superbee",
   "version": "0.4.10-pre.11",
   "type": "module",
-  "description": "Agent-facing Superbee CLI for reading and writing local OKF knowledge bundles: context notes, docs, cross-links, and live bundle Views.",
+  "description": "Superbee CLI: a local-first workspace where people and agents read and write Open Knowledge Format (OKF) markdown bundles, with Kinds, links, search and Views.",
   "keywords": [
     "okf",
     "knowledge",

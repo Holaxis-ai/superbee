@@ -5,6 +5,9 @@ ESM library with a closed declaration surface. It does not install a binary or e
 when imported. The `superbee` distribution owns the executable, installed skill resources, private
 worker routing, and release identity.
 
+**Do I need this?** Install it only to embed Superbee's commands in your own tool. To use Superbee itself, install the CLI instead:
+`npm install -g superbee`. Every Superbee package shares one version number.
+
 ```js
 import { configureSourceIdentity, registerExecutableEntry, main } from '@superbee/cli';
 import { fileURLToPath } from 'node:url';
@@ -27,7 +30,7 @@ at the supplied executable's package root (the parent of its `dist/` directory).
 Build from the repository root. The root build schedules prerequisites, this package, and the
 executable before source and distribution tests run. This package releases with every other
 public package from one `v<version>` tag through `release.yml`; direct workspace `npm publish` is
-refused. See [the contribution guide](../../CONTRIBUTING.md#releases).
+refused. See [the maintainers' guide](../../docs/maintainers.md#releases).
 
 ## Supported surface
 

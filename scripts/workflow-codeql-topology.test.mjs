@@ -10,7 +10,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(path.join(root, "scripts", "ci-lanes.json"), "utf8"));
 const workflow = readFileSync(path.join(root, manifest.security_analysis.workflow), "utf8");
 const config = readFileSync(path.join(root, manifest.security_analysis.config), "utf8");
-const contributing = readFileSync(path.join(root, "CONTRIBUTING.md"), "utf8");
+const contributing = readFileSync(path.join(root, "docs", "maintainers.md"), "utf8");
 
 function projectionRows(text, name) {
   const start = `<!-- contributing-${name}:start -->`;
@@ -302,7 +302,7 @@ test("contributor guidance distinguishes analysis completion from merge enforcem
     "Require code scanning results",
     "Evaluate",
     "Threat models are a beta CodeQL capability",
-  ]) assert.ok(contributing.includes(statement), `CONTRIBUTING.md is missing CodeQL guidance: ${statement}`);
+  ]) assert.ok(contributing.includes(statement), `docs/maintainers.md is missing CodeQL guidance: ${statement}`);
 });
 
 test("CodeQL accepts version renewals but rejects approved identities in the wrong position", () => {

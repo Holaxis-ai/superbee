@@ -3,6 +3,9 @@
 Bounded GFM rendering shared by Superbee readers. This package depends on the
 core link resolver, React and React DOM, with no CLI or server dependency.
 
+**Do I need this?** Install it only to display bundle documents in your own React app. To use Superbee itself, install the CLI instead:
+`npm install -g superbee`. Every Superbee package shares one version number.
+
 ```tsx
 import { renderMarkdown } from '@superbee/markdown-renderer';
 
