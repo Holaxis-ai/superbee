@@ -17,7 +17,7 @@ markdown, you can read it in any editor, review it in git, and take it with you.
 Superbee is for developers who work with coding agents and want that knowledge to outlast the
 session, and for anyone building tools on an open, file-based knowledge format.
 
-**Status: prerelease.** Superbee is pre-1.0: commands and formats can change between releases.
+**Status: pre-1.0.** Commands and formats can change between releases.
 See [Status](#status).
 
 ## Install
