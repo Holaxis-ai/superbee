@@ -30,8 +30,6 @@ line, or Node.js 26.
 npm install -g superbee
 ```
 
-Until the first stable release, install the current prerelease: `superbee@next`.
-
 This installs one self-contained executable, `superbee`, with no runtime dependencies. Stable
 releases are published on npm's `latest` tag and prereleases on `next` (`superbee@next`).
 [Install and agent setup](docs/install-and-agent-setup.md) covers Windows, the optional agent

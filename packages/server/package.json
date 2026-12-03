@@ -1,6 +1,6 @@
 {
   "name": "@superbee/server",
-  "version": "0.4.10-pre.12",
+  "version": "0.4.10",
   "type": "module",
   "description": "Superbee wire protocol v0 as a Web-standard fetch router over the Superbee engine. The host supplies authentication; no listener included.",
   "license": "Apache-2.0",
@@ -40,6 +40,6 @@
     "prepublishOnly": "node -e \"console.error('@superbee/server is released by .github/workflows/release.yml (one v<version> tag for every package); do not run npm publish here'); process.exit(1)\""
   },
   "dependencies": {
-    "@superbee/core": "0.4.10-pre.12"
+    "@superbee/core": "0.4.10"
   }
 }
