@@ -121,9 +121,8 @@ test("embedded engine check rejects an incomplete record, non-source engine inpu
     ["server test in UI", record, { ...inventory, uiModules: [...inventory.uiModules, path.join(root, "packages/server/test/fixture.ts")] }, /^UI module .+: embeds library test content$/],
     ["core outside the repository", record, rerouted("../../../elsewhere/core/src/index.ts"), /^input \S+: resolves outside the repository$/],
     ["foreign asset", record, { ...inventory, assets: [...inventory.assets, "node_modules/@superbee/ui/dist/index.html"] }, /^asset \S+: not @superbee workspace content$/],
-    ["uncontributing row", { ...record, packages: [...record.packages, { name: "@superbee/publication", version: "0.0.0", release_tag: null }] }, inventory, /^packages\[\d+\]: @superbee\/publication contributes no bundle input$/],
-    ["foreign version", withCore({ version: "9.9.9", release_tag: "libraries/v9.9.9" }), inventory, /^packages\[\d+\]: version 9.9.9 is not the workspace manifest version$/],
-    ["wrong release tag", withCore({ release_tag: null }), inventory, /^packages\[\d+\]: release_tag null; expected "libraries\/v[^"]+"$/],
+    ["uncontributing row", { ...record, packages: [...record.packages, { name: "@superbee/publication", version: "0.0.0" }] }, inventory, /^packages\[\d+\]: @superbee\/publication contributes no bundle input$/],
+    ["foreign version", withCore({ version: "9.9.9" }), inventory, /^packages\[\d+\]: version 9.9.9 is not the workspace manifest version$/],
     ["equality claim", withCore({ release_match: true }), inventory, /^record asserts equality with a release/],
     ["unexpected row field", withCore({ verified: true }), inventory, /^packages\[\d+\]: unexpected fields$/],
     ["unexpected top-level field", { ...record, matches_release: true }, inventory, /^record asserts equality|^record: unexpected top-level fields$/],
@@ -136,16 +135,16 @@ test("embedded engine check rejects an incomplete record, non-source engine inpu
   }
 });
 
-test("record rows name every embedded workspace and its release tag; source facts are null without git", () => {
+test("record rows name every embedded workspace and its version; source facts are null without git", () => {
   const inputs = ["packages/cli/src/index.ts", "packages/core/src/index.ts", "packages/server/src/index.ts", "packages/board-git/src/index.ts", "packages/ui/dist/index.html", "node_modules/pako/index.js", "packages/core/node_modules/nested/index.js"];
   const manifestOf = directory => ({ name: `@superbee/${directory}`, version: "1.2.3-pre.4" });
   const source = { commit: "a".repeat(40), dirty: false };
   const record = embeddedEngineRecord({ inputs, source, manifestOf });
-  assert.deepEqual(record, { schema: "superbee.cli-embedded-engine.v2", source, packages: [
-    { name: "@superbee/board-git", version: "1.2.3-pre.4", release_tag: null },
-    { name: "@superbee/core", version: "1.2.3-pre.4", release_tag: "libraries/v1.2.3-pre.4" },
-    { name: "@superbee/server", version: "1.2.3-pre.4", release_tag: "libraries/v1.2.3-pre.4" },
-    { name: "@superbee/ui", version: "1.2.3-pre.4", release_tag: null },
+  assert.deepEqual(record, { schema: "superbee.cli-embedded-engine.v3", source, packages: [
+    { name: "@superbee/board-git", version: "1.2.3-pre.4" },
+    { name: "@superbee/core", version: "1.2.3-pre.4" },
+    { name: "@superbee/server", version: "1.2.3-pre.4" },
+    { name: "@superbee/ui", version: "1.2.3-pre.4" },
   ] });
   assert.throws(() => embeddedEngineRecord({ inputs, source, manifestOf: () => ({ name: "superbee", version: "1.0.0" }) }), /not a versioned @superbee workspace/);
   // Unknown is represented explicitly: with no git on PATH the facts are null, never invented.

@@ -92,8 +92,8 @@ npm run build
 npm pack -w @superbee/markdown-renderer --pack-destination /path/to/artifacts
 ```
 
-Install the artifact with compatible `@superbee/core` (0.1.3 or later within 0.1),
-React 19 and React DOM 19. Restricted packages require registry access. The
+Install the artifact with `@superbee/core` at the same version (its exact peer),
+React 19 and React DOM 19. The
 repository's external-consumer test installs actual tarballs outside the workspace
 and checks browser bundling, TypeScript declarations and static rendering.
 
@@ -103,8 +103,6 @@ verbs whose code/link semantics were flattened. Visible fallback text is retaine
 downstream text decorators should skip this marker instead of treating it as
 ordinary prose. Normally mapped prose, code, quotes and links keep their structure.
 
-The renderer has its own version. It is not part of the synchronized core/server
-`libraries/v*` release workflow or the CLI `v*` workflow. Preparing or packing this
-package does not publish it. Its first registry publication and subsequent release
-automation require a separate maintainer-approved release step; do not tag either
-existing workflow to publish the renderer.
+The renderer releases with every other public package, at the same version, from one
+`v<version>` tag through `.github/workflows/release.yml`. Preparing or packing this
+package does not publish it.

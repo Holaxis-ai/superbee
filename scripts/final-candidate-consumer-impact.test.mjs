@@ -22,10 +22,10 @@ function fixture(t, { core = '0.2.0-pre.23', plugin = core, devPin = false, blen
     mkdirSync(root); run(root, 'init', '-q');
     run(root, 'config', 'user.name', 'Fixture'); run(root, 'config', 'user.email', 'fixture@example.invalid');
   }
-  const producer = version => {
+  const producer = (version, abi = version) => {
     put(candidateRoot, 'packages/core/package.json', json({ name: '@superbee/core', version }));
     put(candidateRoot, 'packages/superbee/package.json', json({ name: 'superbee', version: '0.4.3-pre.14' }));
-    put(candidateRoot, 'packages/core/src/source-profiles/index.ts', `export const SOURCE_PLUGIN_CORE_VERSION = "${version}";\n`);
+    put(candidateRoot, 'packages/core/src/source-profiles/index.ts', `export const SOURCE_PLUGIN_CORE_VERSION = "${abi}";\n`);
     return commit(candidateRoot);
   };
   const pkg = { name: '@superbee/integration-github', version: '0.1.0-pre.1', private: true,
@@ -57,6 +57,20 @@ test('existing compatible path needs no proposal or archive execution', t => {
   assert.deepEqual(report.proposal.files, []);
   assert.deepEqual(report.archives, {});
   assert.equal(report.candidate.source_sha, args.candidateSha);
+});
+
+test('a Core release that keeps the plugin ABI moves only the Core package pins', t => {
+  const { args, producer } = fixture(t, { devPin: true, blender: true });
+  args.candidateSha = producer('0.4.10-pre.11', '0.2.0-pre.23');
+  const report = inspectConsumerImpact(args);
+  assert.equal(report.status, 'companion-update-required');
+  const abi = new Set(['superbeeIntegration.core', 'superbeeLocalOperations.core', 'Blender exact Core assertion']);
+  for (const row of report.expectations) assert.equal(row.expected, abi.has(row.field) ? '0.2.0-pre.23' : '0.4.10-pre.11', row.field);
+  assert.deepEqual(report.proposal.changes.filter(row => abi.has(row.field)).map(row => row.field), ['Blender exact Core assertion'], 'only the missing Blender assertion is added at the unchanged ABI');
+  const manifest = JSON.parse(report.proposal.files.find(row => row.file === 'integrations/github/package.json').content);
+  assert.equal(manifest.superbeeIntegration.core, '0.2.0-pre.23');
+  assert.equal(manifest.peerDependencies['@superbee/core'], '0.4.10-pre.11');
+  assert.equal(report.proposal.files.some(row => row.file === 'integrations/blender/package.json'), false);
 });
 
 test('queue composition changes Core without changing CLI version; exact companion proposal repairs every expectation', t => {

@@ -14,7 +14,8 @@ export const SOURCE_FILES = [
   "scripts/ci-lanes.json",
   "infrastructure/github-ci/preflight.mjs",
 ];
-export const RELEASE_TAGS = ["refs/tags/v*", "refs/tags/libraries/v*", "refs/tags/cli/v*"];
+// Every release tag pattern the immutable ruleset holds; retired families stay so their tags stay immutable.
+export const RELEASE_TAGS = ["refs/tags/v*", "refs/tags/libraries/v*", "refs/tags/cli/v*", "refs/tags/operations/v*", "refs/tags/view-host/v*"];
 const isSha = (value) => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 const onMain = (comparison) => ["ahead", "identical"].includes(comparison);
 const sameSet = (actual, expected) => Array.isArray(actual) && actual.length === expected.length && expected.every((value) => actual.includes(value));

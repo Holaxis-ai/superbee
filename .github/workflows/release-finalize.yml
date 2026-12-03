@@ -1,10 +1,10 @@
 name: Release finalize (GitHub release after npm publication)
 
-# Dispatched automatically by release.yml once it publishes directly, or by a maintainer after a
-# human approves the transitional staged fallback. Holds no npm credential and performs no npm
-# write: it proves the registry already serves the version on its dist-tag, downloads the exact
-# published bytes back from npm, checks them against the build attestation from release.yml,
-# and creates the GitHub release published in one step (no draft). Re-running is safe: an existing
+# Dispatched automatically by release.yml after a prerelease, or by a maintainer after approving
+# every stage of a stable release. Holds no npm credential and performs no npm write: it proves the
+# registry serves every package at the version on its dist-tag, downloads the exact published bytes
+# back from npm, checks each against the build attestation from release.yml at that tag, and
+# creates the GitHub release published in one step (no draft). Re-running is safe: an existing
 # published release is left alone.
 on:
   workflow_dispatch:
@@ -42,6 +42,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$V" in v*) echo "::error::pass the bare version, not the tag"; exit 1 ;; esac
+          [[ "$V" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::pass an exact version such as 1.2.3 or 1.2.3-pre.4"; exit 1; }
           case "$V" in *-*) T=next ;; *) T=latest ;; esac
           mkdir -p out
           # Read one fresh anonymous document so version and channel share an observation. A
@@ -120,6 +121,54 @@ jobs:
           gh attestation verify "out/superbee-$V.tgz" -R "$GITHUB_REPOSITORY" \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --source-ref "refs/tags/v$V" \
             || { echo "::error::no build attestation from release.yml at refs/tags/v$V matches the bytes npm serves for superbee@$V (was this version published by release.yml?)"; exit 1; }
+      - name: Prove every library on npm, attested by release.yml at this tag
+        env:
+          V: ${{ inputs.version }}
+          T: ${{ steps.registry.outputs.dist_tag }}
+          GH_TOKEN: ${{ github.token }}
+          NPM_CONFIG_REGISTRY: "https://registry.npmjs.org/"
+          NPM_CONFIG_PREFER_ONLINE: "true"
+          NPM_CONFIG_FETCH_RETRIES: "0"
+          NPM_CONFIG_FETCH_TIMEOUT: "5000"
+        run: |
+          set -euo pipefail
+          mkdir -p libs
+          for PKG in @superbee/core @superbee/server @superbee/operations @superbee/view-host @superbee/markdown-renderer @superbee/browser-local @superbee/cli; do
+            settled=false
+            delay=5
+            for attempt in $(seq 1 14); do
+              if [ "$(npm view "$PKG@$V" version 2>/dev/null || true)" = "$V" ] \
+                && [ "$(npm view "$PKG" "dist-tags.$T" 2>/dev/null || true)" = "$V" ] \
+                && npm pack "$PKG@$V" --ignore-scripts --json --pack-destination libs > libs/pack.json; then
+                settled=true
+                break
+              fi
+              echo "$PKG@$V not settled on $T yet (attempt $attempt)"
+              if [ "$attempt" -lt 14 ]; then
+                sleep "$delay"
+                delay=$((delay < 30 ? delay * 2 : 60))
+              fi
+            done
+            test "$settled" = true || { echo "::error::npm does not serve $PKG@$V on $T; approve every stage or rerun the release, then rerun this finalizer. No release was created."; exit 1; }
+            TGZ="libs/$(node -p 'require("./libs/pack.json")[0].filename')"
+            gh attestation verify "$TGZ" -R "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --source-ref "refs/tags/v$V" \
+              || { echo "::error::no build attestation from release.yml at refs/tags/v$V matches the bytes npm serves for $PKG@$V"; exit 1; }
+            tar -xOf "$TGZ" package/package.json > libs/package.json
+            PKG="$PKG" node --input-type=module -e '
+              import assert from "node:assert/strict";
+              import { readFileSync } from "node:fs";
+              const manifest = JSON.parse(readFileSync("libs/package.json", "utf8"));
+              const version = process.env.V;
+              assert.equal(manifest.name, process.env.PKG);
+              assert.equal(manifest.version, version);
+              assert.equal(manifest.private, undefined);
+              for (const field of ["dependencies", "peerDependencies"])
+                for (const [name, range] of Object.entries(manifest[field] ?? {}))
+                  if (name === "superbee" || name.startsWith("@superbee/")) assert.equal(range, version, `${manifest.name} ${field}.${name} must pin ${version} exactly`);
+            '
+            echo "- $PKG@$V on \`$T\`, sha256 \`$(sha256sum "$TGZ" | cut -d' ' -f1)\`" >> "$GITHUB_STEP_SUMMARY"
+          done
       - name: Prove the installed README and npm platform metadata
         env:
           V: ${{ inputs.version }}
@@ -141,8 +190,8 @@ jobs:
           ]);
           assert.equal(registry.version, version, "registry metadata version differs from the published version");
           assert.equal(tags[tag], version, `registry ${tag} tag differs from the published version`);
-          // Direct publish records README.md, the transitional staged fallback may omit README
-          // metadata, and the registry moves it to the document level for the `latest` version.
+          // Direct publish records README.md, staged publishing may omit README metadata, and the
+          // registry moves it to the document level for the `latest` version.
           // All are accepted; the attested tarball below owns the README bytes and name.
           assert.ok(registry.readmeFilename === undefined || registry.readmeFilename === "" || registry.readmeFilename === "README.md", "registry metadata names an unexpected README file");
           // The registry document's `readme` field is never compared: staged publishing leaves it

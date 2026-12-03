@@ -44,8 +44,8 @@ function fixture(t) {
     state.calls.push({ method, route, input }); state.before(method, route, input);
     if (route === `repos/${CONSUMER}`) return { full_name: CONSUMER, default_branch: 'main', permissions: { push: true } };
     if (route.endsWith('/branches/main')) { state.onBase(++state.baseReads); return { commit: { sha: state.base } }; }
-    if (route.endsWith('/actions/runs/123')) return { repository: { full_name: PRODUCER }, path: '.github/workflows/release-libraries-finalize.yml', event: 'workflow_dispatch', status: 'completed', conclusion: 'success' };
-    if (route.endsWith('/runs/123/jobs?per_page=100')) return { jobs: [{ id: 12, conclusion: 'success', name: 'verify both registry artifacts and attestations' }] };
+    if (route.endsWith('/actions/runs/123')) return { repository: { full_name: PRODUCER }, path: '.github/workflows/release-finalize.yml', event: 'workflow_dispatch', status: 'completed', conclusion: 'success' };
+    if (route.endsWith('/runs/123/jobs?per_page=100')) return { jobs: [{ id: 12, conclusion: 'success', name: 'verify registry and create the GitHub release' }] };
     if (route.includes('/git/ref/tags/')) return { object: { type: 'commit', sha: options.candidateSha } };
     if (route === `repos/${PRODUCER}/git/trees/${options.candidateSha}`) return { tree: [{ path: 'packages', type: 'tree', sha: 'a'.repeat(40) }] };
     if (route === `repos/${PRODUCER}/git/trees/${'a'.repeat(40)}`) return { tree: [{ path: 'core', type: 'tree', sha: git(options.candidateRoot, 'rev-parse', `${options.candidateSha}:packages/core`) }] };
@@ -145,7 +145,7 @@ test('native attestation adapter uses the gh repository slug contract', t => {
   const directory = mkdtempSync(path.join(tmpdir(), 'core-github-native-gh-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   writeFileSync(path.join(directory, 'gh'), `#!${process.execPath}\nconst args = process.argv.slice(2);\nif (args[0] !== 'attestation' || args[1] !== 'verify' || !/^[^/:]+\\/[^/:]+$/.test(args[args.indexOf('-R') + 1])) process.exit(2);\nprocess.stdout.write('[]');\n`, { mode: 0o755 });
-  const source = `import { githubTransport } from ${JSON.stringify(new URL('./core-github-release-handoff.mjs', import.meta.url).href)}; await githubTransport().attest('archive.tgz', 'libraries/v0.2.0-pre.24', 'release-libraries.yml');`;
+  const source = `import { githubTransport } from ${JSON.stringify(new URL('./core-github-release-handoff.mjs', import.meta.url).href)}; await githubTransport().attest('archive.tgz', 'v0.2.0-pre.24', 'release.yml');`;
   execFileSync(process.execPath, ['--input-type=module', '--eval', source], { env: { ...process.env, GH_HOST: 'github.com', PATH: `${directory}${path.delimiter}${process.env.PATH}` }, stdio: 'pipe' });
 });
 

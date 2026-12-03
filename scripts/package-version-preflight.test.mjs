@@ -5,10 +5,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkPackageVersions, peerAdmits } from './package-version-policy.mjs';
+import { checkPackageVersions, releasePackages } from './package-version-policy.mjs';
+import { setReleaseVersion } from './set-release-version.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const files = ['packages/core/package.json', 'packages/browser-local/package.json', 'packages/server/package.json', 'packages/markdown-renderer/package.json', 'packages/cli/package.json', 'packages/view-host/package.json', 'packages/operations/package.json', 'package-lock.json'];
+const files = [...releasePackages.map(([folder]) => `packages/${folder}/package.json`), 'package-lock.json'];
+const pluginAbiFile = 'packages/core/src/source-profiles/index.ts';
 function fixture(t, mutate = () => {}) {
   const directory = mkdtempSync(path.join(tmpdir(), 'superbee-version-preflight-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -16,11 +18,10 @@ function fixture(t, mutate = () => {}) {
   mutate(docs);
   for (const [file, value] of Object.entries(docs)) {
     mkdirSync(path.dirname(path.join(directory, file)), { recursive: true });
-    writeFileSync(path.join(directory, file), JSON.stringify(value));
+    writeFileSync(path.join(directory, file), `${JSON.stringify(value, null, 2)}\n`);
   }
-  const sourceFile = "packages/core/src/source-profiles/index.ts";
-  mkdirSync(path.dirname(path.join(directory, sourceFile)), {recursive:true});
-  writeFileSync(path.join(directory, sourceFile), `export const SOURCE_PLUGIN_CORE_VERSION = "${docs["packages/core/package.json"].version}";`);
+  mkdirSync(path.dirname(path.join(directory, pluginAbiFile)), { recursive: true });
+  writeFileSync(path.join(directory, pluginAbiFile), readFileSync(path.join(root, pluginAbiFile)));
   return directory;
 }
 
@@ -28,67 +29,40 @@ test('source preflight succeeds without dependencies, build outputs or network',
   assert.deepEqual(checkPackageVersions(fixture(t)), []);
 });
 
-test('a coherent future pair and independent renderer and cli versions need no validator edits', t => {
-  const directory = fixture(t, d => {
-    for (const name of ['core', 'server', 'markdown-renderer', 'cli', 'view-host', 'operations']) {
-      d[`packages/${name}/package.json`].version = { 'markdown-renderer': '3.1.0', cli: '4.0.0-pre.2', 'view-host': '2.0.0-pre.5', operations: '0.7.0-pre.4' }[name] ?? '9.0.0-pre.3';
-      d['package-lock.json'].packages[`packages/${name}`].version = d[`packages/${name}/package.json`].version;
-    }
-    d['packages/browser-local/package.json'].dependencies['@superbee/core'] = d['packages/core/package.json'].version;
-    d['package-lock.json'].packages['packages/browser-local'].dependencies = d['packages/browser-local/package.json'].dependencies;
-    // A new Core minor or major moves the View host's range with it.
-    d['packages/view-host/package.json'].dependencies['@superbee/core'] = `^${d['packages/core/package.json'].version}`;
-    d['package-lock.json'].packages['packages/view-host'].dependencies = d['packages/view-host/package.json'].dependencies;
-    d['packages/server/package.json'].dependencies['@superbee/core'] = d['packages/core/package.json'].version;
-    d['package-lock.json'].packages['packages/server'].dependencies = d['packages/server/package.json'].dependencies;
-    d['packages/markdown-renderer/package.json'].peerDependencies['@superbee/core'] = d['packages/core/package.json'].version;
-    d['package-lock.json'].packages['packages/markdown-renderer'].peerDependencies = d['packages/markdown-renderer/package.json'].peerDependencies;
-  });
+test('the version command moves every package, internal pin and lock record, and nothing else', t => {
+  const directory = fixture(t);
+  const before = Object.fromEntries([...files, pluginAbiFile].map(file => [file, readFileSync(path.join(directory, file), 'utf8')]));
+  setReleaseVersion('9.1.0-pre.3', directory);
   assert.deepEqual(checkPackageVersions(directory), []);
+  for (const [folder] of releasePackages) {
+    const manifest = JSON.parse(readFileSync(path.join(directory, `packages/${folder}/package.json`), 'utf8'));
+    assert.equal(manifest.version, '9.1.0-pre.3');
+  }
+  const renderer = JSON.parse(readFileSync(path.join(directory, 'packages/markdown-renderer/package.json'), 'utf8'));
+  assert.equal(renderer.peerDependencies['@superbee/core'], '9.1.0-pre.3', 'the renderer peer is one exact version');
+  assert.equal(renderer.devDependencies['@superbee/core'], '*', 'workspace development links stay links');
+  assert.equal(readFileSync(path.join(directory, pluginAbiFile), 'utf8'), before[pluginAbiFile], 'the plugin compatibility constant is not the package version');
+  setReleaseVersion(JSON.parse(before['packages/superbee/package.json']).version, directory);
+  for (const file of files) assert.equal(readFileSync(path.join(directory, file), 'utf8'), before[file], `${file} round-trips byte for byte`);
+  assert.throws(() => setReleaseVersion('9.1', directory), /usage: npm run release:version/);
 });
 
 for (const [label, mutate, expected] of [
-  ['private package', d => { d['packages/core/package.json'].private = true; }, /core\/package.json private: expected publishable/],
-  ['publish access drift', d => { d['packages/markdown-renderer/package.json'].publishConfig.access = 'public'; }, /publishConfig.access:.*expected "restricted"/],
-  ['missing registry', d => { delete d['packages/core/package.json'].publishConfig.registry; }, /publishConfig.registry: found missing/],
+  ['one package on its own version', d => { d['packages/view-host/package.json'].version = '0.1.1-pre.3'; }, /view-host\/package.json version: found "0.1.1-pre.3"; expected .* from the release version/],
+  ['a range instead of an exact pin', d => { d['packages/operations/package.json'].peerDependencies['@superbee/core'] = '>=0.2.0-pre.60 <0.3.0-0'; }, /operations\/package.json peerDependencies.@superbee\/core: found ">=0.2.0-pre.60 <0.3.0-0"/],
+  ['a stale exact pin', d => { d['packages/server/package.json'].dependencies['@superbee/core'] = '0.2.0-pre.60'; }, /server\/package.json dependencies.@superbee\/core: found "0.2.0-pre.60"/],
+  ['a restricted package', d => { d['packages/markdown-renderer/package.json'].publishConfig.access = 'restricted'; }, /markdown-renderer\/package.json publishConfig.access:.*expected "public"/],
+  ['a private package', d => { d['packages/core/package.json'].private = true; }, /core\/package.json private: expected a publishable package/],
+  ['a renamed package', d => { d['packages/cli/package.json'].name = '@superbee/other'; }, /cli\/package.json name: found "@superbee\/other"; expected "@superbee\/cli"/],
+  ['a malformed release version', d => { for (const file of files.slice(0, -1)) d[file].version = '01.2.3'; }, /packages\/superbee\/package.json version: expected/],
   ['stale optional peer metadata', d => { d['packages/markdown-renderer/package.json'].peerDependenciesMeta = { '@superbee/core': { optional: true } }; }, /markdown-renderer.peerDependenciesMeta: found missing/],
-  ['divergent pair', d => { d['packages/server/package.json'].version = '9.0.0'; }, /packages\/server\/package.json version:.*from packages\/core\/package.json/],
-  ['browser-local source Core cohort mismatch', d => {
-    d['packages/browser-local/package.json'].dependencies['@superbee/core'] = '0.0.0';
-    d['package-lock.json'].packages['packages/browser-local'].dependencies['@superbee/core'] = '0.0.0';
-  }, /browser-local\/package.json dependencies.@superbee\/core:.*exact source cohort dependency/],
-  ['view-host pins Core exactly', d => {
-    d['packages/view-host/package.json'].dependencies['@superbee/core'] = '0.0.0';
-    d['package-lock.json'].packages['packages/view-host'].dependencies['@superbee/core'] = '0.0.0';
-  }, /view-host\/package.json dependencies.@superbee\/core:.*caret range that admits/],
-  ['view-host range leaves out the source Core', d => {
-    d['packages/view-host/package.json'].dependencies['@superbee/core'] = '^0.1.0';
-    d['package-lock.json'].packages['packages/view-host'].dependencies['@superbee/core'] = '^0.1.0';
-  }, /view-host\/package.json dependencies.@superbee\/core:.*caret range that admits/],
-  ['view-host published privately', d => { d['packages/view-host/package.json'].publishConfig.access = 'restricted'; }, /view-host\/package.json publishConfig.access:.*expected "public"/],
-  ['operations marked private', d => { d['packages/operations/package.json'].private = true; }, /operations\/package.json private: expected publishable/],
-  ['stale operations lock version', d => { d['package-lock.json'].packages['packages/operations'].version = '0.0.0'; }, /packages\/operations.version:.*from packages\/operations\/package.json/],
-  ['stale browser-local lock dependency', d => { d['package-lock.json'].packages['packages/browser-local'].dependencies['@superbee/core'] = '0.0.0'; }, /packages\/browser-local.dependencies.@superbee\/core:.*from packages\/browser-local\/package.json/],
-  ['stale exact dependency', d => { d['packages/server/package.json'].dependencies['@superbee/core'] = '*'; }, /dependencies.@superbee\/core:.*exact synchronized dependency/],
-  ['missing dependency', d => { delete d['packages/server/package.json'].dependencies; }, /dependencies.@superbee\/core: found missing/],
-  ['missing peer', d => { delete d['packages/markdown-renderer/package.json'].peerDependencies['@superbee/core']; }, /peerDependencies.@superbee\/core: missing must admit/],
-  ['stale peer', d => { d['packages/markdown-renderer/package.json'].peerDependencies['@superbee/core'] = '^0.0.1'; }, /must admit.*from packages\/core\/package.json/],
-  ['malformed version', d => { d['packages/core/package.json'].version = '01.2.3'; }, /core\/package.json version: expected/],
-  ['missing version', d => { delete d['packages/core/package.json'].version; }, /core\/package.json version: expected/],
   ['missing workspace', d => { delete d['package-lock.json'].packages['packages/server']; }, /missing workspace record/],
   ['stale lock version', d => { d['package-lock.json'].packages['packages/core'].version = '9.0.0'; }, /packages\/core.version:.*from packages\/core\/package.json/],
   ['stale lock peer', d => { d['package-lock.json'].packages['packages/markdown-renderer'].peerDependencies['@superbee/core'] = '*'; }, /packages\/markdown-renderer.peerDependencies:.*from packages\/markdown-renderer\/package.json/],
-  ['stale lock dependency', d => { d['package-lock.json'].packages['packages/server'].dependencies['@superbee/core'] = '*'; }, /packages\/server.dependencies:.*from packages\/server\/package.json/],
+  ['stale lock development dependency', d => { d['package-lock.json'].packages['packages/cli'].devDependencies.esbuild = '*'; }, /packages\/cli.devDependencies:.*from packages\/cli\/package.json/],
   ['missing link', d => { delete d['package-lock.json'].packages['node_modules/@superbee/core']; }, /node_modules\/@superbee\/core.link: found missing/],
-  ['stale link', d => { d['package-lock.json'].packages['node_modules/@superbee/core'].resolved = 'packages/server'; }, /core.resolved:.*from packages\/core\/package.json/],
+  ['stale link', d => { d['package-lock.json'].packages['node_modules/superbee'].resolved = 'packages/server'; }, /node_modules\/superbee.resolved:.*from packages\/superbee\/package.json/],
   ['non-link', d => { d['package-lock.json'].packages['node_modules/@superbee/core'].link = false; }, /core.link: found false/],
-  ['private cli', d => { d['packages/cli/package.json'].private = true; }, /cli\/package.json private: expected publishable/],
-  ['cli publish access drift', d => { d['packages/cli/package.json'].publishConfig.access = 'restricted'; }, /cli\/package.json publishConfig.access:.*expected "public"/],
-  ['cli missing publish policy', d => { delete d['packages/cli/package.json'].publishConfig; }, /cli\/package.json publishConfig.registry: found missing/],
-  ['cli malformed version', d => { d['packages/cli/package.json'].version = '0.1.0-pre.01'; }, /cli\/package.json version: expected/],
-  ['cli stale lock version', d => { d['package-lock.json'].packages['packages/cli'].version = '0.0.0'; }, /packages\/cli.version:.*from packages\/cli\/package.json/],
-  ['cli stale lock development dependency', d => { d['package-lock.json'].packages['packages/cli'].devDependencies.esbuild = '*'; }, /packages\/cli.devDependencies:.*from packages\/cli\/package.json/],
-  ['cli missing link', d => { delete d['package-lock.json'].packages['node_modules/@superbee/cli']; }, /node_modules\/@superbee\/cli.link: found missing/],
 ]) test(label, t => assert.match(checkPackageVersions(fixture(t, mutate)).join('\n'), expected));
 
 test('direct runner refuses unexpected arguments', () => {
@@ -105,7 +79,7 @@ test('runner always evaluates source policy and reports invalid arguments separa
   for (const args of [[], ['--fix']]) {
     const result = spawnSync(process.execPath, [path.join(directory, 'scripts/package-version-preflight.mjs'), ...args], { encoding: 'utf8' });
     assert.equal(result.status, args.length ? 2 : 1);
-    assert.match(result.stderr, /packages\/server\/package.json version:.*from packages\/core\/package.json/);
+    assert.match(result.stderr, /packages\/server\/package.json version:.*from the release version/);
     assert.equal(result.stderr.includes('no arguments'), args.length > 0);
     assert.equal(result.stdout, '');
   }
@@ -118,26 +92,4 @@ test('missing and malformed JSON fail with a source file', t => {
   const errors = checkPackageVersions(directory).join('\n');
   assert.match(errors, /packages\/core\/package.json: expected readable JSON/);
   assert.match(errors, /package-lock.json: expected readable JSON/);
-});
-
-test('peer policy bounds stable caret versions and requires exact prerelease opt-in', () => {
-  for (const [version, range, expected] of [
-    ['0.2.0-pre.3', '^0.2.0 || 0.2.0-pre.2', false],
-    ['0.2.0-pre.3', '^0.1.3 || 0.2.0-pre.3', true],
-    ['0.1.4', '^0.1.3', true], ['0.2.0', '^0.1.3', false],
-    ['1.9.0', '^1.2.3', true], ['1.2.2', '^1.2.3', false], ['2.0.0', '^1.2.3', false],
-    ['0.0.3', '^0.0.3', true], ['0.0.4', '^0.0.3', false],
-    ['0.0.0', '^0.0.0', true], ['0.0.1', '^0.0.0', false],
-    ['01.2.3', '1.2.3', false], ['1.2.3-pre.01', '1.2.3', false],
-    ['1.2.3\n', '1.2.3', false],
-  ]) assert.equal(peerAdmits(version, range), expected, `${version} / ${range}`);
-  for (const range of ['*', '>=0.1.0', '^0.2.0-pre.1', '^01.2.3', '1.2.3-pre.01', '1.2.3 || ', '1.2.3+build'])
-    assert.throws(() => peerAdmits('1.2.3', range), /supported peer policy/);
-});
-
-test('embedded source helper compatibility follows the current Core version', t => {
-  const directory = fixture(t);
-  const file = path.join(directory, 'packages/core/src/source-profiles/index.ts');
-  writeFileSync(file, 'export const SOURCE_PLUGIN_CORE_VERSION = "0.0.0";');
-  assert.ok(checkPackageVersions(directory).some(error => error.includes('SOURCE_PLUGIN_CORE_VERSION')));
 });

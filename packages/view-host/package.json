@@ -1,6 +1,6 @@
 {
   "name": "@superbee/view-host",
-  "version": "0.1.1-pre.3",
+  "version": "0.4.10-pre.11",
   "type": "module",
   "description": "Browser-safe host side of the Superbee View protocol: a host that maps a sandboxed View's requests onto named operations, the View action contract, and the View frame's response headers.",
   "license": "Apache-2.0",
@@ -51,13 +51,13 @@
     "README.md"
   ],
   "scripts": {
-    "prepublishOnly": "node -e \"console.error('@superbee/view-host is released by .github/workflows/release-view-host.yml; do not run npm publish here'); process.exit(1)\"",
+    "prepublishOnly": "node -e \"console.error('@superbee/view-host is released by .github/workflows/release.yml (one v<version> tag for every package); do not run npm publish here'); process.exit(1)\"",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "test": "node --test ./test/*.test.ts ./test/*.test.mjs"
   },
   "dependencies": {
-    "@superbee/core": "^0.2.0-pre.60"
+    "@superbee/core": "0.4.10-pre.11"
   },
   "devDependencies": {
     "@superbee/markdown-renderer": "*",

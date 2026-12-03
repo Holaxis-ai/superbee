@@ -28,8 +28,8 @@ test("packed view-host installs outside the workspace with only core, bundles fo
     const sourceCore = await manifestAt(path.join(root, "packages/core"));
     const sourceHost = await manifestAt(path.join(root, "packages/view-host"));
     assert.notEqual(sourceHost.version, "0.0.0");
-    // A range the packed source Core must satisfy: the install below uses only these two tarballs.
-    assert.match(sourceHost.dependencies["@superbee/core"], /^\^/, "the View host takes a Core range, not an exact pin");
+    // The View host pins the Core released with it; the install below uses only these two tarballs.
+    assert.equal(sourceHost.dependencies["@superbee/core"], sourceCore.version, "the View host pins the release version of Core exactly");
     const packed = {};
     // CI builds first. This proof packs those outputs; it is not a publication or staging step.
     for (const name of ["core", "view-host"]) {

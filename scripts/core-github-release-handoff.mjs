@@ -81,11 +81,11 @@ async function publication(io, options, report, cliSnapshot, coreSnapshot) {
   assert.ok(Number.isSafeInteger(options.finalizerRun) && options.finalizerRun > 0, 'exact successful Core/Server finalizer run is required');
   const route = `${root(PRODUCER)}/actions/runs/${options.finalizerRun}`;
   const run = await io.api('GET', route);
-  assert.equal(run.repository.full_name, PRODUCER); assert.equal(run.path, '.github/workflows/release-libraries-finalize.yml');
+  assert.equal(run.repository.full_name, PRODUCER); assert.equal(run.path, '.github/workflows/release-finalize.yml');
   assert.equal(run.event, 'workflow_dispatch'); assert.equal(run.status, 'completed'); assert.equal(run.conclusion, 'success', 'Core/Server finalizer is not verified');
   const jobs = (await io.api('GET', `${route}/jobs?per_page=100`)).jobs;
   assert.equal(jobs.length, 1); assert.equal(jobs[0].conclusion, 'success');
-  assert.equal(jobs[0].name, 'verify both registry artifacts and attestations');
+  assert.equal(jobs[0].name, 'verify registry and create the GitHub release');
   const log = (await io.log(jobs[0].id)).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
   const versions = [...log.matchAll(/^\d{4}-\d\d-\d\dT[\d:.]+Z\s+V: (\S+)\s*$/gm)].map(match => match[1]);
   assert.ok(versions.length > 0 && versions.every(value => value === version), 'native finalizer logs do not bind the exact Core version');
@@ -95,13 +95,13 @@ async function publication(io, options, report, cliSnapshot, coreSnapshot) {
   assert.equal(server.dependencies?.['@superbee/core'], version, 'published pair is incomplete or divergent');
   assert.match(server.dist?.integrity ?? '', /^sha(?:256|512)-[A-Za-z0-9+/]+={0,2}$/, 'published Server integrity is missing');
   assertIntegrity(await readFile(coreSnapshot), core.dist?.integrity);
-  const coreCommit = await tagCommit(io, `libraries/v${version}`);
-  assert.equal(await coreTree(io, coreCommit), git(options.candidateRoot, 'rev-parse', `${options.candidateSha}:packages/core`), 'candidate Core source differs from its published library tag');
+  const coreCommit = await tagCommit(io, `v${version}`);
+  assert.equal(await coreTree(io, coreCommit), git(options.candidateRoot, 'rev-parse', `${options.candidateSha}:packages/core`), 'candidate Core source differs from its published release tag');
   assert.equal(await tagCommit(io, `v${report.candidate.cli}`), options.candidateSha, 'CLI source tag differs from the actual final candidate');
-  await io.attest(coreSnapshot, `libraries/v${version}`, 'release-libraries.yml');
+  await io.attest(coreSnapshot, `v${version}`, 'release.yml');
   await io.attest(cliSnapshot, `v${report.candidate.cli}`, 'release.yml');
   return { finalizer_run: options.finalizerRun, core_source_sha: coreCommit, registry_integrity: core.dist.integrity, server_registry_integrity: server.dist.integrity,
-    core_tag: `libraries/v${version}`, cli_tag: `v${report.candidate.cli}`, attestations: 'exact retained Core and CLI bytes verified against native signer workflows and source tags' };
+    core_tag: `v${version}`, cli_tag: `v${report.candidate.cli}`, attestations: 'exact retained Core and CLI bytes verified against native signer workflows and source tags' };
 }
 
 async function openProposals(io) {

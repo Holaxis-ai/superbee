@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { releasePackages } from "./package-version-policy.mjs";
 
 // The release workflows are deliberately small; these invariants are the reasons they are safe.
 // Everything else about releasing is a GitHub or npm feature, not repository code.
@@ -44,7 +46,7 @@ test("release workflows hold no ambient permissions and pin every action by comm
 // no reviewed commit produced. Releases are rare enough to pay for a cold install.
 test("no release workflow restores a dependency cache", () => {
   const names = readdirSync(path.join(root, ".github", "workflows")).filter((name) => /^release.*\.ya?ml$/.test(name));
-  assert.ok(names.length >= 6, `expected every release workflow, found ${names.join(", ")}`);
+  assert.equal(names.length, 2, `expected release.yml and release-finalize.yml, found ${names.join(", ")}`);
   for (const name of names) {
     const text = read(name);
     assert.doesNotMatch(text, /actions\/cache(\/restore)?@/, `${name} must not restore an Actions cache`);
@@ -58,91 +60,168 @@ test("no release workflow restores a dependency cache", () => {
   }
 });
 
-test("payload code runs only in the credential-free build job; publishing runs no payload code", () => {
-  const { build, publish: stage } = jobs(release);
-  assert.deepEqual(Object.keys(jobs(release)), ["build", "publish", "finalize"]);
-  assert.ok(build && stage, "release.yml declares build and publish jobs");
+const workflowOrder = (text, pattern) => [...text.matchAll(pattern)].map((match) => match[1]);
+const stepBody = (text, name) => {
+  const start = text.indexOf(`- name: ${name}`);
+  assert.notEqual(start, -1, `step ${name} exists`);
+  const body = [];
+  for (const line of text.slice(text.indexOf("\n", text.indexOf("run: |", start)) + 1).split("\n")) {
+    if (line !== "" && !line.startsWith("          ")) break;
+    body.push(line.slice(10));
+  }
+  return body.join("\n");
+};
+
+test("one tag releases every package in dependency order, the same list everywhere", () => {
+  const names = releasePackages.map(([, name]) => name);
+  assert.deepEqual(names, ["@superbee/core", "@superbee/server", "@superbee/operations", "@superbee/view-host", "@superbee/markdown-renderer", "@superbee/browser-local", "@superbee/cli", "superbee"]);
+  assert.match(release, /^on:\n {2}push:\n {4}tags: \["v\*"\]$/m, "only a v<version> tag starts a release");
+  const published = workflowOrder(stepBody(release, "Publish every package in dependency order"), /(?:^|\s)[a-z-]+:((?:@superbee\/)?[a-z-]+)(?=\s|;)/g);
+  assert.deepEqual(published, names, "publish order is the policy's release order");
+  const packed = stepBody(release, "Pack every library once and prove the packed bytes").match(/for DIR in ([^;]+);/)[1].split(" ");
+  assert.deepEqual(packed.map((dir) => `@superbee/${dir}`), names.slice(0, -1), "build packs every library");
+  const proved = stepBody(finalize, "Prove every library on npm, attested by release.yml at this tag").match(/for PKG in ([^;]+);/)[1].split(" ");
+  assert.deepEqual(proved, names.slice(0, -1), "finalize proves every library; the executable has its own steps");
+  const workflows = readdirSync(path.join(root, ".github", "workflows")).filter((name) => /^release.*\.ya?ml$/.test(name)).sort();
+  assert.deepEqual(workflows, ["release-finalize.yml", "release.yml"], "one release workflow and its finalizer");
+});
+
+test("payload code runs only in the credential-free build job; only the release environment can mint OIDC", () => {
+  const all = jobs(release);
+  const { build, publish: stage, finalize: dispatch } = all;
+  assert.deepEqual(Object.keys(all), ["build", "publish", "finalize"]);
   assert.match(build, /^ {4}permissions:\n {6}contents: read\n {6}checks: read$/m, "build holds only contents: read plus checks: read for the CI verdict");
   assert.doesNotMatch(build, /id-token|environment:|secrets\./, "build must not mint OIDC tokens or see environment secrets");
   assert.match(build, /npm ci --ignore-scripts/, "dependency lifecycle scripts stay off in the release build");
-  assert.match(build, /case "\$V" in\n\s+\*-\*\) SOURCE_REF=main ;;\n\s+\*\) SOURCE_REF="release\/\$V" ;;/, "prereleases must use main and stable versions their named release branch");
-  assert.match(build, /compare\/\$SOURCE_REF\.\.\.\$GITHUB_SHA[\s\S]*case "\$REL" in identical\|behind\) ;; \*\)/, "the tag must point at an allowed source ref");
-  assert.match(build, /No other branch can feed publication\./, "only main or the exact stable release branch may feed publication");
-  assert.doesNotMatch(build, /npm view[^\n]*\|\| true/, "registry reads must fail closed, never fall through");
-  assert.match(build, /npm run build:npm-package -w superbee/, "the release build runs through npm (npm_execpath)");
-  assert.match(build, /npm run --silent pack:npm-package -- --pack-destination out/, "the release pack embeds exact npm-page metadata before creating the retained tarball");
-  assert.match(build, /npm run verify:npm-package:tarball -- "out\//, "the packed tarball is proved before upload");
-  assert.match(stage, /^ {4}environment: release$/m, "publish runs in the environment the npm trusted publisher is bound to");
+  assert.match(build, /persist-credentials: false/, "the checkout keeps no push credential");
+  assert.match(build, /run: npm run build\n/, "every package is built once");
+  assert.match(build, /npm pack -w "@superbee\/\$DIR" --ignore-scripts --json --pack-destination out/);
+  for (const proof of ["npm run verify:runtime-libraries", "npm run verify:cli-library", "npm exec -- node --test scripts/package-view-host-external-proof.test.mjs", "npm run verify:npm-package:tarball -- \"out/superbee-$V.tgz\"", "npm test -w @superbee/operations", "npm test -w @superbee/view-host"])
+    assert.ok(build.includes(proof), `build proves the packed bytes: ${proof}`);
+  assert.match(build, /npm run build:npm-package -w superbee/, "the executable build runs through npm (npm_execpath)");
+  assert.ok(build.indexOf("npm pack -w") < build.indexOf("npm run build:npm-package"), "libraries are packed before the executable build recompiles Core");
+  assert.match(build, /sha256sum superbee-\*\.tgz > SHA256SUMS\n\s+test "\$\(wc -l < SHA256SUMS\)" -eq 8/, "build records one digest per package");
+  for (const [name, job] of Object.entries(all)) {
+    if (name === "publish") continue;
+    assert.doesNotMatch(job, /id-token|attestations: write|environment:/, `${name} cannot mint an OIDC token or attest`);
+  }
+  assert.match(stage, /^ {4}environment: release$/m, "publish runs in the environment the npm trusted publishers are bound to");
   assert.match(stage, /^ {4}permissions:\n {6}id-token: write\n {6}attestations: write\n {6}contents: read$/m, "publish exchanges OIDC with npm and attests, nothing more");
-  assert.doesNotMatch(stage, /actions\/checkout|npm ci|npm run build/, "publish must not check out or execute repository code");
+  assert.doesNotMatch(stage, /actions\/checkout|npm ci|npm run|npm test|node --test|scripts\//, "publish must not check out or execute repository code");
   assert.match(stage, /registry-url: "https:\/\/registry.npmjs.org"/, "registry-url is load-bearing for the OIDC exchange");
-  assert.match(stage, /npm publish "\.\/out\/\$TGZ" --tag "\$DIST_TAG" --access public --provenance --ignore-scripts --loglevel verbose/, "publish the literal tarball with its final tag and provenance");
-  assert.match(stage, /npm stage publish "\.\/out\/\$TGZ" --tag "\$DIST_TAG" --provenance --json/, "the transitional fallback stages the literal tarball with its final tag");
-  assert.match(stage, /# TRANSITIONAL: remove once every trusted publisher allows npm publish\./, "the staged fallback is marked for removal");
+  assert.match(stage, /SUMS: \$\{\{ needs\.build\.outputs\.sums \}\}[\s\S]*sha256sum --check --strict \.\.\/SHA256SUMS/, "publish re-hashes every tarball against the digests build recorded");
+  assert.ok(stage.indexOf("sha256sum --check") < stage.indexOf("actions/attest-build-provenance"), "the bytes are re-hashed before they are attested");
   assert.ok(stage.indexOf("actions/attest-build-provenance") < stage.indexOf("npm publish"), "the bytes are attested before npm sees them");
-});
-
-test("only a direct publish dispatches the finalizer, with nothing but actions: write", () => {
-  const { publish, finalize: dispatch } = jobs(release);
-  assert.match(publish, /^ {6}mode: \$\{\{ steps\.publish\.outputs\.mode \}\}$/m, "publish reports published or staged");
-  assert.match(publish, /- name: Print the human gate\n {8}if: steps\.publish\.outputs\.mode == 'staged'/, "the human gate prints only for the staged fallback");
-  assert.match(dispatch, /^ {4}needs: \[build, publish\]\n {4}if: needs\.publish\.outputs\.mode == 'published'$/m, "a staged fallback must not dispatch the finalizer");
+  assert.match(stage, /subject-path: out\/\*\.tgz/, "one attestation covers all eight tarballs");
+  assert.doesNotMatch(release, /secrets\.|NODE_AUTH_TOKEN|NPM_TOKEN/, "no token: trusted publishing only");
+  assert.doesNotMatch(release, /npm publish[^\n]*latest|--tag "\$DIST_TAG"/, "nothing is ever published directly to latest");
+  assert.match(stage, /npm publish "\.\/out\/\$TGZ" --tag next --access public --provenance --ignore-scripts --loglevel verbose/, "prereleases publish on next with provenance");
+  assert.match(stage, /npm stage publish "\.\/out\/\$TGZ" --tag latest --access public --provenance --ignore-scripts --json/, "stable versions are staged with provenance");
+  assert.doesNotMatch(release, /TRANSITIONAL|falling back/, "there is no fallback path");
+  assert.match(stage, /- name: Tell the approver a failed stable run must not be approved\n {8}if: failure\(\) && needs\.build\.outputs\.dist_tag == 'latest'\n[\s\S]*approve nothing[\s\S]*npm stage reject/, "a failed stable run says to approve nothing and reject its stages");
+  assert.match(finalize, /\[\[ "\$V" =~ \^\(0\|\[1-9\]\[0-9\]\*\)/, "the dispatched version is checked strictly before any npm call");
+  assert.match(dispatch, /^ {4}needs: \[build, publish\]\n {4}if: needs\.build\.outputs\.dist_tag == 'next'$/m, "only a prerelease dispatches the finalizer");
   assert.match(dispatch, /^ {4}permissions:\n {6}actions: write$/m, "dispatch holds only actions: write");
-  assert.doesNotMatch(dispatch, /id-token|environment:|uses:|npm /, "dispatch runs no action and no npm");
-  assert.match(dispatch, /GH_TOKEN: \$\{\{ github\.token \}\}/);
+  assert.doesNotMatch(dispatch, /uses:|npm /, "dispatch runs no action and no npm");
   assert.match(dispatch, /gh workflow run release-finalize\.yml -R "\$GITHUB_REPOSITORY" --ref main -f version="\$V"/);
   assert.match(finalize, /^on:\n {2}workflow_dispatch:/m, "the finalizer stays manually dispatchable");
 });
 
-// Execute the committed publish step against a stubbed npm: direct publish, idempotent re-run,
-// mismatched bytes, and the transitional staged fallback.
-test("the committed publish step publishes, skips identical re-runs, refuses other bytes, and falls back", () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "release-publish-"));
-  mkdirSync(path.join(dir, "out"));
-  writeFileSync(path.join(dir, "out", "superbee-1.0.0.tgz"), "retained bytes");
-  const integrity = `sha512-${spawnSync(process.execPath, ["-e", "process.stdout.write(require('crypto').createHash('sha512').update('retained bytes').digest('base64'))"], { encoding: "utf8" }).stdout}`;
-  const start = release.indexOf("- name: Publish the literal tarball with its final dist-tag");
-  const body = [];
-  for (const line of release.slice(release.indexOf("\n", release.indexOf("run: |", start)) + 1).split("\n")) {
-    if (line !== "" && !line.startsWith("          ")) break;
-    body.push(line.slice(10));
-  }
-  writeFileSync(path.join(dir, "step.sh"), body.join("\n"));
-  const run = (served, publishStatus) => {
-    const output = path.join(dir, "output");
-    const summary = path.join(dir, "summary");
+// Execute the committed version step against stubbed gh and npm from the repository root.
+test("the committed version step requires main's tip, the one version and a forward move on every channel", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "release-meta-"));
+  writeFileSync(path.join(dir, "step.sh"), stepBody(release, "Resolve the one version and refuse any channel that would not move forward"));
+  const version = JSON.parse(readFileSync(path.join(root, "packages", "superbee", "package.json"), "utf8")).version;
+  const below = (version.includes("-") ? "0.0.1-pre.1" : "0.0.1");
+  const run = ({ main = "a".repeat(40), tag = `v${version}`, tags = {}, unreadable = "", policy = 0 } = {}) => {
+    const output = path.join(dir, `output-${Math.random()}`);
     writeFileSync(output, "");
+    const stub = [
+      'gh() { printf "%s" "$MAIN"; }',
+      'npm() { case "$1" in',
+      '  run) return "$POLICY" ;;',
+      '  view) [ "$2" = "$UNREADABLE" ] && return 1; node -e "const t=JSON.parse(process.env.FIXTURE_TAGS); process.stdout.write(JSON.stringify(t[process.argv[1]] ?? { next: process.argv[2], latest: process.argv[2] }))" "$2" "$BELOW" ;;',
+      'esac; }',
+      `source ${JSON.stringify(path.join(dir, "step.sh"))}`,
+    ].join("\n");
+    const result = spawnSync("bash", ["-c", stub], { cwd: root, encoding: "utf8", env: { ...process.env, MAIN: main, GITHUB_SHA: "a".repeat(40), GITHUB_REF_NAME: tag, GITHUB_REPOSITORY: "example/repo", GITHUB_OUTPUT: output, FIXTURE_TAGS: JSON.stringify(tags), UNREADABLE: unreadable, POLICY: String(policy), BELOW: below } });
+    return { status: result.status, output: readFileSync(output, "utf8"), stderr: result.stderr };
+  };
+  const channel = version.includes("-") ? "next" : "latest";
+  const ok = run();
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(ok.output, `version=${version}\ndist_tag=${channel}\n`);
+  assert.notEqual(run({ main: "b".repeat(40) }).status, 0, "a tag that is not main's tip refuses");
+  assert.notEqual(run({ tag: "v9.9.9" }).status, 0, "a tag that is not the one version refuses");
+  assert.notEqual(run({ policy: 1 }).status, 0, "a package that disagrees with the one version refuses");
+  assert.notEqual(run({ unreadable: "@superbee/view-host" }).status, 0, "an unreadable registry refuses");
+  assert.notEqual(run({ tags: { "@superbee/markdown-renderer": { [channel]: version } } }).status, 0, "a channel already at the version refuses");
+  assert.notEqual(run({ tags: { "@superbee/cli": { [channel]: "99.0.0" } } }).status, 0, "a channel above the version refuses");
+  assert.equal(run({ tags: { "@superbee/browser-local": {} } }).status, 0, "a channel that does not exist yet is allowed");
+});
+
+// Execute the committed publish step against a stubbed npm: ordered publish, idempotent re-run,
+// mismatched bytes, replaced tarballs, and stable staging.
+test("the committed publish step publishes in order, skips identical re-runs, refuses other bytes and stages stable versions", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "release-publish-"));
+  writeFileSync(path.join(dir, "step.sh"), stepBody(release, "Publish every package in dependency order"));
+  const files = (version) => releasePackages.map(([folder]) => folder === "superbee" ? `superbee-${version}.tgz` : `superbee-${folder}.tgz`);
+  const sha512 = (bytes) => `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
+  const run = ({ version = "1.0.0-pre.1", served = {}, tamper = null, failStage = 0 } = {}) => {
+    const cwd = mkdtempSync(path.join(dir, "case-"));
+    mkdirSync(path.join(cwd, "out"));
+    for (const file of files(version)) writeFileSync(path.join(cwd, "out", file), `bytes of ${file}`);
+    writeFileSync(path.join(cwd, "SHA256SUMS"), spawnSync("sha256sum", files(version), { cwd: path.join(cwd, "out"), encoding: "utf8" }).stdout);
+    if (tamper) writeFileSync(path.join(cwd, "out", tamper), "replaced");
+    const summary = path.join(cwd, "summary");
+    const calls = path.join(cwd, "calls");
     writeFileSync(summary, "");
+    writeFileSync(calls, "");
     const stub = [
       'npm() { echo "$*" >> "$CALLS"; case "$1" in',
-      '  view) printf "%s" "$SERVED" ;;',
-      '  publish) [ "$PUBLISH_STATUS" = 0 ] || echo "npm error code E403"; return "$PUBLISH_STATUS" ;;',
-      '  stage) printf \'{"stageId":"fixture-stage"}\\n\' ;;',
+      '  view) node -e "process.stdout.write(JSON.parse(process.env.FIXTURE_SERVED)[process.argv[1]] ?? \'\')" "${2%@*}" ;;',
+      '  publish) ;;',
+      '  stage) [ "$(grep -c "^stage" "$CALLS")" = "$FAIL_STAGE" ] && return 1; printf \'{"stageId":"stage-%s"}\\n\' "$(grep -c "^stage" "$CALLS")" ;;',
       'esac; }',
-      'source ./step.sh',
+      "source ./step.sh",
     ].join("\n");
-    const calls = path.join(dir, `calls-${Math.random()}`);
-    writeFileSync(calls, "");
-    const result = spawnSync("bash", ["-c", stub], { cwd: dir, encoding: "utf8", env: { ...process.env, PKG: "superbee", V: "1.0.0", TGZ: "superbee-1.0.0.tgz", DIST_TAG: "latest", SERVED: served, PUBLISH_STATUS: String(publishStatus), CALLS: calls, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary } });
-    return { status: result.status, output: readFileSync(output, "utf8"), calls: readFileSync(calls, "utf8"), summary: readFileSync(summary, "utf8"), stderr: result.stderr };
+    writeFileSync(path.join(cwd, "step.sh"), readFileSync(path.join(dir, "step.sh")));
+    const result = spawnSync("bash", ["-c", stub], { cwd, encoding: "utf8", env: { ...process.env, V: version, DIST_TAG: version.includes("-") ? "next" : "latest", FIXTURE_SERVED: JSON.stringify(served), FAIL_STAGE: String(failStage), CALLS: calls, GITHUB_STEP_SUMMARY: summary } });
+    return { status: result.status, calls: readFileSync(calls, "utf8"), summary: readFileSync(summary, "utf8"), stderr: result.stderr, integrity: (file) => sha512(`bytes of ${file}`) };
   };
-  const direct = run("", 0);
-  assert.equal(direct.status, 0);
-  assert.equal(direct.output, "mode=published\n");
-  assert.match(direct.calls, /^publish \.\/out\/superbee-1\.0\.0\.tgz --tag latest --access public --provenance --ignore-scripts --loglevel verbose$/m);
-  assert.doesNotMatch(direct.calls, /^stage/m);
-  const rerun = run(integrity, 0);
-  assert.equal(rerun.status, 0);
-  assert.equal(rerun.output, "mode=published\n");
-  assert.doesNotMatch(rerun.calls, /^(publish|stage)/m, "a re-run with identical served bytes publishes nothing");
-  const other = run("sha512-other", 0);
+  const hasSha256sum = spawnSync("sha256sum", ["--version"]).status === 0;
+  if (!hasSha256sum && !process.env.CI) return;
+  const pre = run();
+  assert.equal(pre.status, 0, pre.stderr);
+  const publishes = pre.calls.split("\n").filter((line) => line.startsWith("publish "));
+  assert.deepEqual(publishes, files("1.0.0-pre.1").map((file) => `publish ./out/${file} --tag next --access public --provenance --ignore-scripts --loglevel verbose`), "every package publishes on next, in order");
+  assert.doesNotMatch(pre.calls, /^stage/m);
+  const first = run();
+  const partial = run({ served: { "@superbee/core": first.integrity("superbee-core.tgz"), "@superbee/server": first.integrity("superbee-server.tgz") } });
+  assert.equal(partial.status, 0, partial.stderr);
+  assert.doesNotMatch(partial.calls, /^publish \.\/out\/superbee-(core|server)\.tgz/m, "a re-run skips what npm already serves with identical bytes");
+  assert.match(partial.calls, /^publish \.\/out\/superbee-operations\.tgz/m, "a re-run publishes what npm does not serve yet");
+  assert.match(partial.summary, /@superbee\/core@1\.0\.0-pre\.1` is already on npm with these exact bytes; skipped/);
+  const other = run({ served: { "@superbee/operations": "sha512-other" } });
   assert.notEqual(other.status, 0, "served bytes that differ from the retained tarball must refuse");
-  assert.doesNotMatch(other.calls, /^(publish|stage)/m);
-  const fallback = run("", 1);
-  assert.equal(fallback.status, 0);
-  assert.equal(fallback.output, "mode=staged\nstage_id=fixture-stage\n");
-  assert.match(fallback.summary, /superbee: not published directly \(E403\); staged for human approval/, "the fallback surfaces npm's error code");
-  assert.match(fallback.calls, /^stage publish \.\/out\/superbee-1\.0\.0\.tgz --tag latest --provenance --json --loglevel verbose$/m);
+  assert.deepEqual(other.calls.split("\n").filter((line) => line.startsWith("publish ")).map((line) => line.split(" ")[1]), ["./out/superbee-core.tgz", "./out/superbee-server.tgz"], "nothing after the refusal is published");
+  const replaced = run({ tamper: "superbee-view-host.tgz" });
+  assert.notEqual(replaced.status, 0, "a tarball that is not the recorded one refuses before npm sees it");
+  assert.doesNotMatch(replaced.calls, /superbee-view-host/);
+  const stable = run({ version: "1.0.0" });
+  assert.equal(stable.status, 0, stable.stderr);
+  assert.doesNotMatch(stable.calls, /^publish/m, "a stable version is never published directly");
+  const stages = stable.calls.split("\n").filter((line) => line.startsWith("stage "));
+  assert.deepEqual(stages, files("1.0.0").map((file) => `stage publish ./out/${file} --tag latest --access public --provenance --ignore-scripts --json --loglevel verbose`), "every stable package is staged with provenance, in order");
+  const approvals = [...stable.summary.matchAll(/npm stage approve (stage-\d+)` for `([^`]+)`/g)].map((match) => [match[1], match[2]]);
+  assert.deepEqual(approvals, releasePackages.map(([, name], index) => [`stage-${index + 1}`, `${name}@1.0.0`]), "the summary lists every stage in approval order");
+  assert.match(stable.summary, /gh workflow run release-finalize\.yml -f version=1\.0\.0/);
+  assert.ok(stable.summary.lastIndexOf("- staged `") < stable.summary.indexOf("then approve in this order".replace("then", "Then")), "the approval list follows the last stage");
+  assert.match(stable.summary, /npm stage list <pkg>/, "the approver checks for stages from other runs first");
+  const failed = run({ version: "1.0.0", failStage: 3 });
+  assert.notEqual(failed.status, 0);
+  assert.equal([...failed.summary.matchAll(/- staged `stage-\d+`/g)].length, 2, "stages made before the failure are listed for rejection");
+  assert.doesNotMatch(failed.summary, /npm stage approve|approve in this order/i, "a failed stable run lists nothing to approve");
 });
 
 test("the build consumes the exact-source CI verdict and refuses to build without it", () => {
@@ -169,8 +248,8 @@ test("the build consumes the exact-source CI verdict and refuses to build withou
   );
   assert.match(build, /wait for or dispatch CI on \$SOURCE_REF, then re-push the tag/, "the missing-verdict recovery must name the selected source ref");
   const gate = build.indexOf("check-runs?check_name");
-  assert.ok(gate !== -1 && gate < build.indexOf("npm run build:npm-package"), "the verdict gate must precede the package build");
-  assert.ok(build.indexOf("compare/$SOURCE_REF...$GITHUB_SHA") < gate, "tag source is established before its verdict is consulted");
+  assert.ok(gate !== -1 && gate < build.indexOf("npm run build\n"), "the verdict gate must precede the package build");
+  assert.ok(build.indexOf("git/ref/heads/main") < gate, "tag source is established before its verdict is consulted");
   assert.doesNotMatch(release, /workflow_dispatch|ci-tests\.yml/, "release.yml must consume the recorded verdict, never trigger CI itself");
   assert.deepEqual([...new Set([...release.matchAll(/gh workflow run (\S+)/g)].map((m) => m[1]))], ["release-finalize.yml"], "release.yml dispatches only its finalizer");
 });
@@ -346,7 +425,10 @@ test("finalize holds no npm credential, verifies provider state, and creates the
   assert.match(job, /^ {4}permissions:\n {6}contents: write$/m, "finalize needs only contents: write");
   assert.doesNotMatch(job, /id-token|registry-url|NODE_AUTH_TOKEN/, "finalize must not be able to authenticate to npm");
   assert.match(job, /registry\?\.version === version && tags\?\.\[tag\] === version/, "one registry observation must prove exact version and channel");
-  assert.doesNotMatch(job, /npm view/, "later metadata proof reuses the accepted observation");
+  assert.doesNotMatch(stepBody(finalize, "Prove the installed README and npm platform metadata"), /npm view/, "later metadata proof reuses the accepted observation");
+  assert.match(job, /gh attestation verify "\$TGZ"[\s\S]*--signer-workflow "\$GITHUB_REPOSITORY\/\.github\/workflows\/release\.yml" --source-ref "refs\/tags\/v\$V"/, "every library on npm is bound to the release.yml attestation at the tag");
+  assert.match(job, /must pin \$\{version\} exactly/, "finalize checks every published internal pin is exact");
+  assert.ok(job.indexOf("Prove every library on npm") < job.indexOf("gh release create"), "every package is proved before the GitHub release exists");
   assert.doesNotMatch(job, /assert\.(?:equal|deepEqual)\(registry\.readme\s*,/, "staged publishing does not populate registry readme bytes");
   assert.match(job, /manifest\.readme, readme/, "finalize proves the attested tarball carries the installed README bytes");
   assert.match(job, /registry\.engines, manifest\.engines/, "finalize proves npm exposes the installed Node requirement");

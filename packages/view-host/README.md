@@ -86,9 +86,9 @@ safe only if it also does these:
   the host asks `documents.query.v1` for at most 100 rows a call and `documents.edges.v1` within
   its ceiling, but answers whatever `execute` returns, up to its reply size cap.
 
-Install one `@superbee/core`. The package takes a Core range so a page's own Core satisfies it;
+Install one `@superbee/core`. The package pins the Core released with it, at the same version;
 `prepareViewDocumentAction` passes Core's typed errors through, and callers classify them by
 class, which needs a single copy.
 
-A `view-host/v<version>` tag on `main` publishes this package through
-`.github/workflows/release-view-host.yml`; its workspace `prepublishOnly` refuses a direct publish.
+This package releases with every other public package from one `v<version>` tag on `main` through
+`.github/workflows/release.yml`; its workspace `prepublishOnly` refuses a direct publish.

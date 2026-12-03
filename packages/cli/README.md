@@ -25,11 +25,9 @@ recognition remain Superbee policy. Commands that install skills expect `SKILL.m
 at the supplied executable's package root (the parent of its `dist/` directory).
 
 Build from the repository root. The root build schedules prerequisites, this package, and the
-executable before source and distribution tests run. Releases use `cli/v<version>` and
-`release-cli-library.yml`; direct workspace `npm publish` is refused. The first `0.1.0-pre.1`
-requires human bootstrap on `next`. Later releases publish through OIDC trusted publishing with
-provenance, then dispatch the read-only `release-cli-library-finalize.yml`, which verifies the
-registry bytes; it creates no GitHub Release. See [the contribution guide](../../CONTRIBUTING.md) for release prerequisites.
+executable before source and distribution tests run. This package releases with every other
+public package from one `v<version>` tag through `release.yml`; direct workspace `npm publish` is
+refused. See [the contribution guide](../../CONTRIBUTING.md#releases).
 
 ## Supported surface
 
@@ -199,12 +197,10 @@ import { createRequire } from 'node:module';
 const engine = createRequire(import.meta.url)('@superbee/cli/embedded-engine.json');
 ```
 
-- `schema` is `superbee.cli-embedded-engine.v2`.
+- `schema` is `superbee.cli-embedded-engine.v3`.
 - `packages` has one row per embedded `@superbee/*` workspace, derived from the bundler's inputs
   and from the files the asset generation stages embed (the compiled `@superbee/ui` application
-  and the MCP resources): `name`, the workspace manifest `version`, and `release_tag`
-  (`libraries/v<version>` for `@superbee/core` and `@superbee/server`, otherwise `null`), which
-  names the release that a consumer or release gate would compare the recorded commit against.
+  and the MCP resources): `name` and the workspace manifest `version`.
 - `source` is the built `commit` and whether the working tree was `dirty`; either is `null`
   when unknown.
 
@@ -213,17 +209,11 @@ establish, that the embedded Core or Server equals a published release: a versio
 does not say so, because workspace source can move ahead of a release without a version change,
 and a working-tree measurement inside the tarball would only describe the machine that built it.
 The release workflow requires a pristine checkout at the recorded commit, equal to current main
-and the tagged GitHub SHA, with successful CI. It compares the entire committed `packages/core`
-and `packages/server` directories to their named `libraries/v<version>` tags, including manifests
-and documentation. Differences or missing tags block release; release updated libraries first.
-This is committed source-tree equality, not binary equality with separately compiled npm libraries
-or equality of resolved third-party dependencies.
-
-The workflow builds and packs once, proves that retained tarball's consumer behavior and embedded
-inventory, then binds its exact bytes to a GitHub build attestation. The finalizer checks registry
-bytes against the dedicated signer workflow, `refs/tags/cli/v<version>` and the packed
-`source.commit`. A record alone is not that proof; treat a build without this verified attestation
-as unreleased.
+and the tagged GitHub SHA, with successful CI, and builds Core, Server and this package from that
+one commit at one version. It builds and packs once, proves the retained tarball's consumer
+behavior and embedded inventory, then binds its exact bytes to a GitHub build attestation. The
+finalizer checks registry bytes against `release.yml` and `refs/tags/v<version>`. A record alone is
+not that proof; treat a build without this verified attestation as unreleased.
 
 ## Explicit host runtimes
 

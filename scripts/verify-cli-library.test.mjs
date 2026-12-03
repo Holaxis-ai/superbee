@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { verifyReleaseSource } from './verify-cli-library.mjs';
-import { verifyCliVersionBump } from './cli-library-source-parity.mjs';
 import { validateCliTarEntries, withRetainedTarball, assertClosedCliImports } from './cli-library-proof.mjs';
 import ts from 'typescript';
 
@@ -30,10 +29,10 @@ function fixture() {
   const commit = () => { git('add', '.'); git('commit', '-qm', 'fixture'); return git('rev-parse', 'HEAD'); };
   mkdirSync(path.join(root, 'packages', 'cli'));
   writeFileSync(path.join(root, 'packages', 'cli', 'package.json'), JSON.stringify({ version: '2.0.0' }));
-  const sha = commit(); git('tag', 'libraries/v1.2.3');
-  const record = { source: { commit: sha, dirty: false }, packages: [...manifests.values()].map(row => ({ ...row, release_tag: 'libraries/v1.2.3' })) };
-  const verify = candidate => verifyReleaseSource(candidate ?? record, { root, githubSha: git('rev-parse', 'HEAD'), manifestOf: name => manifests.get(name) });
-  return { root, git, commit, record, verify, manifestOf: name => manifests.get(name), close: () => rmSync(root, { recursive: true, force: true }) };
+  const sha = commit();
+  const record = { source: { commit: sha, dirty: false }, packages: [...manifests.values()].map(({ name, version }) => ({ name, version })) };
+  const verify = candidate => verifyReleaseSource(candidate ?? record, { root, githubSha: git('rev-parse', 'HEAD') });
+  return { root, git, commit, record, verify, close: () => rmSync(root, { recursive: true, force: true }) };
 }
 
 test('closed artifact permits guarded author and registered profile loading', async () => {
@@ -99,65 +98,11 @@ test('release source requires known clean exact HEAD and GitHub SHA', () => {
   } finally { f.close(); }
 });
 
-test('Core and Server test-only edits can share the existing release tag', () => {
-  const f = fixture();
-  try {
-    writeFileSync(path.join(f.root, 'packages/core/test/recipe-lifecycle.test.ts'), 'new test');
-    writeFileSync(path.join(f.root, 'packages/core/test/existing.test.ts'), 'updated test');
-    rmSync(path.join(f.root, 'packages/server/test/existing.test.ts'));
-    f.record.source.commit = f.commit();
-    f.verify();
-  } finally { f.close(); }
-});
-
-test('committed library inputs outside test entry files must equal named tags', () => {
-  for (const file of ['src/index.ts', 'README.md', 'package.json', 'tsconfig.json', 'test/fixtures/sample.md', 'test/fixtures/nested.test.ts']) {
-    const f = fixture();
-    try {
-      writeFileSync(path.join(f.root,'packages/core',file), 'changed');
-      f.record.source.commit = f.commit(); assert.throws(() => f.verify(), /differs/);
-    } finally { f.close(); }
-  }
-});
-
-test('moving a test entry into source or replacing the test directory with a symlink refuses', () => {
-  const f = fixture();
-  try {
-    const core = path.join(f.root, 'packages/core');
-    renameSync(path.join(core, 'test/existing.test.ts'), path.join(core, 'src/existing.test.ts'));
-    f.record.source.commit = f.commit();
-    assert.throws(() => f.verify(), /differs/);
-
-    f.git('reset', '--hard', 'libraries/v1.2.3');
-    rmSync(path.join(core, 'test/fixtures'), { recursive: true });
-    f.commit();
-    f.git('tag', '-f', 'libraries/v1.2.3');
-    rmSync(path.join(core, 'test'), { recursive: true });
-    symlinkSync('src', path.join(core, 'test'), 'dir');
-    f.record.source.commit = f.commit();
-    assert.throws(() => f.verify(), /differs/);
-  } finally { f.close(); }
-});
-
-test('missing tags, missing directories, malformed versions and wrong record tags refuse', () => {
-  for (const attack of ['tag','directory','row','version']) {
-    const f = fixture();
-    try {
-      if (attack === 'tag') f.git('tag','-d','libraries/v1.2.3');
-      if (attack === 'directory') { rmSync(path.join(f.root,'packages/core'),{recursive:true}); f.record.source.commit=f.commit(); }
-      if (attack === 'row') f.record.packages[0].release_tag='libraries/v9.9.9';
-      if (attack === 'version') f.record.packages[0].version='HEAD';
-      assert.throws(() => f.verify());
-    } finally { f.close(); }
-  }
-});
-
-
 test('packed source independently binds GITHUB_SHA with valid manifests and HEAD', () => {
   const f = fixture();
   try {
     assert.throws(() => verifyReleaseSource(f.record, {
-      root: f.root, githubSha: '0'.repeat(40), manifestOf: f.manifestOf,
+      root: f.root, githubSha: '0'.repeat(40),
     }), /packed source must equal GITHUB_SHA/);
   } finally { f.close(); }
 });
@@ -168,7 +113,7 @@ test('packed source independently binds moved HEAD while GITHUB_SHA still matche
     writeFileSync(path.join(f.root, 'unrelated.txt'), 'advance checkout without changing libraries');
     f.commit();
     assert.throws(() => verifyReleaseSource(f.record, {
-      root: f.root, githubSha: f.record.source.commit, manifestOf: f.manifestOf,
+      root: f.root, githubSha: f.record.source.commit,
     }), /packed source must equal checked-out HEAD/);
   } finally { f.close(); }
 });
@@ -307,42 +252,4 @@ test('local operation imports require the serialized child and accepted-entry de
     ['descriptor authorization weakened',replace(/canonicalJson\d*\(descriptors\d*\) !== canonicalJson\d*\(selection\d*\.capabilities\)/,'false')],
     ['no deferred execute',replace(/child\d*\.send\(\{ type: "execute" \}\);/,'child.send({ type: "other" });')],
   ]) await assert.rejects(assertClosedCliImports(candidate),undefined,label);
-});
-
-test('a CLI bump checks tagged inputs and permits a coordinated runtime version advance', () => {
-  const f = fixture();
-  const root = f.root;
-  const baseSha = f.record.source.commit;
-  // The git transport still resolves the exact protected ref, without any network dependency.
-  f.git('remote', 'add', 'origin', root);
-  const verify = () => verifyCliVersionBump({ root, baseSha });
-  const changeManifest = (directory, changes) => {
-    const file = path.join(root, 'packages', directory, 'package.json');
-    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), ...changes }));
-  };
-  try {
-    assert.equal(verify(), 'unchanged');
-    changeManifest('cli', { version: '2.0.1' });
-    f.commit();
-    assert.equal(verify(), 'tagged-inputs-match');
-
-    writeFileSync(path.join(root, 'packages', 'core', 'src', 'index.ts'), 'export const drift = true;');
-    f.commit();
-    assert.throws(verify, /packages\/core differs from libraries\/v1\.2\.3/);
-
-    changeManifest('core', { version: '1.2.4' });
-    f.commit();
-    assert.throws(verify, /Core and Server versions must match/);
-    changeManifest('server', { version: '1.2.4', dependencies: { '@superbee/core': '1.2.4' } });
-    const combined = f.commit();
-    assert.equal(verify(), 'coordinated-release');
-
-    changeManifest('cli', { version: '2.0.2' });
-    f.commit();
-    assert.throws(() => verifyCliVersionBump({ root, baseSha: combined }), /bump Core and Server together or release them first/);
-    f.git('tag', 'libraries/v1.2.4', combined);
-    assert.equal(verify(), 'tagged-inputs-match');
-    f.git('remote', 'set-url', 'origin', path.join(root, 'unreachable'));
-    assert.throws(verify, /cannot resolve libraries\/v1\.2\.4/);
-  } finally { f.close(); }
 });
