@@ -1588,18 +1588,12 @@ test("kinds coverage is fixed-time local/read-only and retains registry warnings
   } finally { await cleanup(); }
 });
 
-test("kinds reads the bundle model: a folder with no root index.md is refused, and a root naming no edition reads as OKF 0.1", async () => {
+test("kinds reads the bundle model: a folder with no root index.md and a root naming no edition both read as OKF 0.1", async () => {
   const dir = await tempDir();
   try {
     await writeFile(path.join(dir, "note.md"), "---\ntype: Note\ntitle: N\n---\n");
-    await assert.rejects(kinds(["--dir", dir, "--json"], { stdout: () => {} }), (error: unknown) => {
-      assert.ok(error instanceof CliError, String(error));
-      assert.equal(error.code, "NOT_FOUND");
-      assert.equal(error.details?.reason, "NO_BUNDLE_ROOT");
-      assert.match(error.message, /has no index\.md, so it is not a bundle root/);
-      assert.equal(error.help, undefined);
-      return true;
-    });
+    // No root index.md: the model answers as writes and the query read treat such a folder, with no Kinds declared.
+    assert.deepEqual((await runJson(kinds, ["--dir", dir])).kinds, []);
     await writeFile(path.join(dir, "index.md"), "# Old\n");
     await writeDoc({ root: dir }, { id: "conventions/task", frontmatter: { type: CONVENTION_TYPE, governs: "Task", fields: { required: ["status"], optional: [] } }, body: "" });
     const rows = (await runJson(kinds, ["--dir", dir])).kinds as Array<Record<string, unknown>>;
