@@ -1,6 +1,8 @@
 export const ACTION_BRIDGE_PROTOCOL = "v1";
 const MAX_MESSAGE_BYTES = 512 * 1024;
 export const MAX_ACTION_BODY_BYTES = 64 * 1024;
+/** A v1 request's `id` or `requestId`: at most 64 UTF-8 bytes, as the protocol says. */
+export const MAX_ACTION_REQUEST_ID_BYTES = 64;
 
 export type ActionScalar = string | number | boolean;
 
@@ -126,15 +128,15 @@ export function parseActionBridgeMessage(value: unknown): { ok: true; message: A
   if (size === null || size > limit) return { ok: false, message: `action bridge message must be acyclic JSON of at most ${limit / 1024} KiB` };
 
   if (value.type === "read-versioned") {
-    if (!exactKeys(value, ["bridge", "type", "id", "docId"]) || typeof value.id !== "string" || !value.id || value.id.length > 64 || !safeDocId(value.docId)) {
+    if (!exactKeys(value, ["bridge", "type", "id", "docId"]) || typeof value.id !== "string" || !value.id || byteLength(value.id) > MAX_ACTION_REQUEST_ID_BYTES || !safeDocId(value.docId)) {
       return { ok: false, message: "read-versioned requires exact bridge, type, id, and safe docId fields" };
     }
     return { ok: true, message: value as ActionBridgeMessage };
   }
 
   if (value.type === "action.propose") {
-    if (!exactKeys(value, ["bridge", "type", "requestId", "action"]) || typeof value.requestId !== "string" || !value.requestId || value.requestId.length > 64) {
-      return { ok: false, message: "action.propose requires an exact non-empty requestId of at most 64 characters" };
+    if (!exactKeys(value, ["bridge", "type", "requestId", "action"]) || typeof value.requestId !== "string" || !value.requestId || byteLength(value.requestId) > MAX_ACTION_REQUEST_ID_BYTES) {
+      return { ok: false, message: `action.propose requires an exact non-empty requestId of at most ${MAX_ACTION_REQUEST_ID_BYTES} bytes` };
     }
     try {
       const action = parseDocumentAction(value.action);

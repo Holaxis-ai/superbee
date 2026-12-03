@@ -17,7 +17,7 @@
  * Every request is checked here before any operation runs; a request type, query feature or reply
  * the host does not declare is refused, never answered by ignoring it.
  */
-import { ACTION_BRIDGE_PROTOCOL } from "./action-bridge.js";
+import { ACTION_BRIDGE_PROTOCOL, MAX_ACTION_REQUEST_ID_BYTES } from "./action-bridge.js";
 import { assertSafeConceptId } from "@superbee/core/storage";
 import { isAnyRegistryId } from "@superbee/core/page";
 import { compareCodeUnits } from "@superbee/core/code-unit-order";
@@ -70,8 +70,6 @@ export const BRIDGE_HOST_CAPABILITIES = Object.freeze({
 export type BridgeHostCapability = (typeof BRIDGE_HOST_CAPABILITIES)[keyof typeof BRIDGE_HOST_CAPABILITIES];
 
 const MAX_REQUEST_ID_BYTES = 128;
-/** The protocol bounds a v1 id at 64 bytes. */
-const MAX_ACTION_REQUEST_ID_BYTES = 64;
 /** A `docId`, a query `prefix` and a canonical id: the operations' bound, in UTF-8 bytes. */
 const MAX_DOC_ID_BYTES = 512;
 const MAX_QUERY_TEXT_BYTES = 256;

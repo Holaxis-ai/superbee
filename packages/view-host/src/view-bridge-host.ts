@@ -19,7 +19,7 @@
  * the host calls `invalidate()` and answers nothing more, and when `stop()` runs waiting requests are
  * dropped. In both cases the page removes the View's frame (`invalidate` is where it does so).
  */
-import { parseActionBridgeMessage, actionReply, type DocumentAction } from "./action-bridge.js";
+import { parseActionBridgeMessage, actionReply, MAX_ACTION_REQUEST_ID_BYTES, type DocumentAction } from "./action-bridge.js";
 import { compareCodeUnits } from "@superbee/core/code-unit-order";
 import {
   ACTION_BRIDGE_PROTOCOL,
@@ -68,7 +68,6 @@ export type ViewBridgeOperation = (typeof VIEW_BRIDGE_OPERATIONS)[number];
 const MAX_MESSAGE_BYTES = 65536;
 /** An oversize message is answered TOO_LARGE only when its `id` reads cheaply from the top level. */
 const MAX_OVERSIZE_ECHO_ID_BYTES = 255;
-const MAX_ACTION_REQUEST_ID_BYTES = 64;
 const HOST_INVOKE_TIMEOUT_MS = 15000;
 /** At most four operations execute at once; further requests wait FIFO rather than being dropped,
  * since the protocol's reference client never retries. */

@@ -39,13 +39,18 @@ test("the operation-mapped host's query orders and its graph and edges ceilings 
   assert.equal(BRIDGE_LIMITS.edges, BRIDGE_SERVICE_LIMITS.edges);
 });
 
-test("the browser View host and the bridge service answer every request they both serve alike, from the same operations", async () => {
-  const { MemoryBackend, writeDoc } = await import("@superbee/core");
+test("the browser View host and the bridge service answer every request they both serve alike, from the same operations", async (t) => {
+  const { FilesystemBackend, writeDoc } = await import("@superbee/core");
+  const { mkdtemp, mkdir, rm, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path");
   const { createViewBridgeHost } = await import("@superbee/view-host");
   const { documentsEdges, documentsQuery, documentsRead, runOperation } = await import("@superbee/operations");
   const { localEdgeSource } = await import("@superbee/operations/local");
   const { BridgeService, BRIDGE_HOST_CAPABILITIES: CAPS, BRIDGE_SERVICE_LIMITS } = runtime;
-  const bundle = { root: "mem://view-host-agreement", backend: new MemoryBackend() };
+  const root = await mkdtemp(path.join(tmpdir(), "view-host-agreement-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bundle = { root, backend: new FilesystemBackend(root) };
   await bundle.backend.writeReserved("", "index.md", "---\nokf_version: '0.2'\n---\n# Bundle\n");
   await writeDoc(bundle, {
     id: "conventions/task",
@@ -63,6 +68,12 @@ test("the browser View host and the bridge service answer every request they bot
   await writeDoc(bundle, { id: "notes/a", frontmatter: { type: "Note", title: "A", timestamp: "2026-12-02T00:00:00Z" }, body: "[gone](/notes/missing.md) [b](/notes/b.md)\n\n# A\n" });
   for (const [n, status] of [[1, "todo"], [2, "done"], [3, "doing"]])
     await writeDoc(bundle, { id: `tasks/${n}`, frontmatter: { type: "Task", title: `T${n}`, superbee_progress_status: status }, body: "" });
+  // A document whose frontmatter does not parse: `documents.read.v1` refuses it `validation_failed`.
+  await mkdir(path.join(root, "notes"), { recursive: true });
+  await writeFile(path.join(root, "notes", "bad.md"), "---\ntype: [unclosed\n---\nbody\n");
+  // Canonical ids of exactly 512 and 513 UTF-8 bytes, in segments a filesystem accepts.
+  const longId = (bytes) => `notes/${Array.from({ length: 6 }, () => "x".repeat(80)).join("/")}/${"y".repeat(bytes - 6 - 6 * 81)}`;
+  assert.equal(Buffer.byteLength(longId(512)), 512);
   const context = () => ({ requestId: "r", now: new Date(), deadline: new Date(8.64e15), signal: new AbortController().signal });
   const local = {
     "documents.query.v1": [documentsQuery, { store: bundle.backend }],
@@ -96,7 +107,7 @@ test("the browser View host and the bridge service answer every request they bot
       { type: "Task", open: true }, { order: "newest", limit: 2 }, { limit: 1 },
       { limit: 501 }, { prefix: "../x" }, { field: `title=${"x".repeat(257)}` }, { cursor: "a" },
     ].map((params) => ({ type: "query", params })),
-    ...["notes/a", "notes/missing", "../x", "x".repeat(513)].flatMap((docId) => [
+    ...["notes/a", "notes/missing", "notes/bad", "../x", longId(512), longId(513)].flatMap((docId) => [
       { type: "read", docId }, { type: "render-document", docId }, { bridge: "v1", type: "read-versioned", docId },
     ]),
     ...[{}, { to: "notes/a" }, { from: "notes/", text: "a" }, { from: "notes/../a" }, { from: [] }, { after: "0:notes/a" }]
@@ -111,8 +122,16 @@ test("the browser View host and the bridge service answer every request they bot
     const message = { bridge: "v0", id: `r${index}`, ...request };
     await host.receive({ source: frame, origin: "null", data: message });
     const laptop = await service.handle("l", message);
-    assert.deepEqual(laptop.reply, replies.at(-1), JSON.stringify(request));
+    // Byte for byte, key order included: a View reads the serialized reply.
+    assert.equal(JSON.stringify(laptop.reply), JSON.stringify(replies.at(-1)), JSON.stringify(request));
   }
+  const { documentsRead: read } = await import("@superbee/operations");
+  const bad = await runOperation(read, { documentId: "notes/bad" }, { store: bundle.backend }, context());
+  assert.equal(bad.ok ? "ok" : bad.error.code, "validation_failed");
+  const codeOf = (docId) => replies[requests.findIndex((request) => request.type === "read" && request.docId === docId)].error?.code;
+  assert.equal(codeOf("notes/bad"), "RUNTIME", "stored content the operation cannot read is a host failure");
+  assert.equal(codeOf(longId(512)), "NOT_FOUND", "a 512-byte id is read");
+  assert.equal(codeOf(longId(513)), "USAGE", "a 513-byte id is refused before any read");
   const open = replies[requests.findIndex(({ params }) => params?.open)];
   assert.deepEqual(open.result.rows.map(({ id }) => id), ["tasks/1", "tasks/3"], "the Kind's terminal value is dropped");
   const edges = replies.find(({ id }) => id === `r${requests.findIndex(({ type }) => type === "edges")}`);
@@ -121,7 +140,7 @@ test("the browser View host and the bridge service answer every request they bot
   ]);
   assert.deepEqual(
     [...new Set(replies.map((reply) => reply.error?.code ?? reply.type))].sort(),
-    ["FORBIDDEN", "NOT_FOUND", "USAGE", "edges:result", "query:result", "read-versioned:result", "read:result", "render-document:result"],
+    ["FORBIDDEN", "NOT_FOUND", "RUNTIME", "USAGE", "edges:result", "query:result", "read-versioned:result", "read:result", "render-document:result"],
     "the table covers answers and each refusal both hosts give",
   );
 });

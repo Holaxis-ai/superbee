@@ -40,6 +40,7 @@ import {
   MAX_DOCUMENT_BODY_BYTES,
   QUERY_ORDERS,
   answerDataRequest,
+  bridgeFailure,
   byteLength,
   canonicalId,
   errorMessage,
@@ -284,10 +285,15 @@ export class BridgeService {
   constructor(private readonly options: BridgeServiceOptions) {
     const store = () => backendFor(options.bundle);
     this.context = {
-      run: (operation: ViewOperation, input: Record<string, unknown>) =>
-        operation === "documents.edges.v1"
-          ? runOperation(documentsEdges, input, { edges: localEdgeSource(store()) }, readContext())
-          : runOperation(LOCAL_OPERATIONS[operation as keyof typeof LOCAL_OPERATIONS] as typeof documentsRead, input, { store: store() }, readContext()),
+      run: async (operation: ViewOperation, input: Record<string, unknown>) => {
+        if (operation === "documents.edges.v1")
+          return runOperation(documentsEdges, input, { edges: localEdgeSource(store()) }, readContext());
+        // `graph` and `relationships` never reach here: the shell answers them on the engine.
+        if (!Object.hasOwn(LOCAL_OPERATIONS, operation))
+          throw new BridgeFailure("FORBIDDEN", `this host does not run ${operation}`);
+        const local = LOCAL_OPERATIONS[operation as keyof typeof LOCAL_OPERATIONS] as typeof documentsRead;
+        return runOperation(local, input, { store: store() }, readContext());
+      },
       capabilities: new Set(this.hostDescriptor().capabilities),
       renderDocument: options.renderDocument,
     };
@@ -320,9 +326,8 @@ export class BridgeService {
     try {
       outcome = await this.execute(before, request);
     } catch (error) {
-      outcome = error instanceof BridgeFailure
-        ? { reply: errorMessage(request.bridge, request.id, error.code, error.message) }
-        : { reply: errorMessage(request.bridge, request.id, "RUNTIME", "the View request failed") };
+      const failure = bridgeFailure(error);
+      outcome = { reply: errorMessage(request.bridge, request.id, failure.code, failure.message) };
     }
 
     if (
