@@ -69,7 +69,7 @@ test("snapshot envelope consent is closed and cannot carry credential fields",()
 }));
 test("source edition: undeclared is 0.1, 0.1 to 0.3 bind, a later edition is refused by name",()=>{
  assert.deepEqual([sourceEdition(undefined),sourceEdition(null),sourceEdition("0.1"),sourceEdition("0.2"),sourceEdition("0.3")],["0.1","0.1","0.1","0.2","0.3"]);
- assert.throws(()=>sourceEdition("0.4"),e=>e instanceof CliError&&e.details?.reason==="okf_edition_unsupported"&&(e.details as {edition?:string}).edition==="0.4"&&/OKF 0\.1, 0\.2 and 0\.3 bundles.*"0\.4"/.test(e.message));
+ assert.throws(()=>sourceEdition("0.4"),e=>e instanceof CliError && e.details?.reason==="okf_edition_unsupported" && (e.details as {edition?:string}).edition==="0.4" && /OKF 0\.1, 0\.2 and 0\.3 bundles.*"0\.4"/.test(e.message));
 });
 test("a failed commit reports the overlay's typed refusal and keeps other thrown text private",()=>{
  assert.deepEqual(commitRefusal(new OverlayRefusal("INVALID_INPUT","record-overlay writes OKF 0.1, 0.2 and 0.3 bundles, not 0.4",{reason:"okf-edition-unsupported",edition:"0.4"})),
