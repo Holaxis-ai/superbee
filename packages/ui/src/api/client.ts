@@ -73,11 +73,26 @@ export async function listAllHeads(): Promise<DocHead[]> {
   return (await listAllHeadsReport()).heads;
 }
 
+/** The walk callers in the same task share, until that task ends. */
+let joinableWalk: Promise<HeadsListing> | undefined;
+
 /**
  * {@link listAllHeads} plus the documents the query left out (frontmatter that does not parse, or
- * that a head cannot carry), each named once.
+ * that a head cannot carry), each named once. Callers in the same task (the home screen's browse
+ * list and activity feed mounting together, or both refetching on one resync) share one walk; a
+ * later caller starts its own, so it never gets a walk begun before a change it was told about.
  */
-export async function listAllHeadsReport(): Promise<HeadsListing> {
+export function listAllHeadsReport(): Promise<HeadsListing> {
+  if (joinableWalk) return joinableWalk;
+  const walk = walkAllHeads();
+  joinableWalk = walk;
+  setTimeout(() => {
+    if (joinableWalk === walk) joinableWalk = undefined;
+  }, 0);
+  return walk;
+}
+
+async function walkAllHeads(): Promise<HeadsListing> {
   const heads: DocHead[] = [];
   const skipped = new Map<string, SkippedDoc>();
   let after = "";

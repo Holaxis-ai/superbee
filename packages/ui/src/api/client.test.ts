@@ -9,7 +9,9 @@ function jsonResponse(status: number, body: unknown, headers: Record<string, str
 describe("client", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    // A walk is shared only within one task: start each test in a fresh one.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
   });
@@ -57,7 +59,19 @@ describe("client", () => {
     expect(sent(1).body.input).toEqual({ limit: 100, after: "tasks/099" });
     expect(listing.heads).toHaveLength(101);
     expect(listing.skipped).toEqual([{ id: "tasks/bad", reason: "yaml" }]);
-    expect((await (fetchMock.mockResolvedValueOnce(ok("documents.query.v1", { documents: [] })), listAllHeads()))).toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fetchMock.mockResolvedValueOnce(ok("documents.query.v1", { documents: [] }));
+    expect(await listAllHeads()).toEqual([]);
+  });
+
+  it("callers in one task share a walk; a later caller starts its own", async () => {
+    fetchMock.mockImplementation(async () => ok("documents.query.v1", { documents: [{ id: "tasks/a", version: "v", frontmatter: {} }] }));
+    const [a, b] = await Promise.all([listAllHeadsReport(), listAllHeads()]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(a.heads).toEqual(b);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await listAllHeads();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("getDoc reads one document and its version through documents.read.v1", async () => {
