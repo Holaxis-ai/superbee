@@ -83,7 +83,7 @@ A bundle within one request's bounds (at most 1,000 documents, 100 other files o
 1,000 earlier versions, 1,500 objects in all, 3 MiB) is sent in one request. A larger one is sent
 staged: a list of everything, then parts of about 1 MiB, then each file, then commits until the
 host has created it, with progress on stderr (JSON lines with --json). Staged, a bundle holds at
-most 10,000 documents, 1,000 reserved files, 1,000 other files of 16 MiB each and 64 MiB of
+most 10,000 documents, 1,000 reserved files, 1,000 other files of 16 MiB each and 256 MiB of
 current files in all, and 5,000 earlier versions (64 MiB); the list of everything is at most
 3 MiB. Every way: each document within the host's bound (983,040 bytes as sent on current
 hosts, about 950 KiB of Markdown; 64 KiB on older ones), 64 KiB per reserved file, 16 KiB of

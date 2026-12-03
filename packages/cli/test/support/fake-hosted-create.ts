@@ -72,7 +72,7 @@ export const FAKE_STAGE_BOUNDS = Object.freeze({
   history: 5_000,
   documentBytes: 64 * 1024,
   blobBytes: 16 * 1024 * 1024,
-  currentBytes: 64 * 1024 * 1024,
+  currentBytes: 256 * 1024 * 1024,
   historyBytes: 64 * 1024 * 1024,
   manifestBytes: 3 * 1024 * 1024,
   partBytes: 3 * 1024 * 1024,
@@ -464,7 +464,7 @@ export class FakeCreateHost {
       sizes.set(e.version, e.bytes);
     }
     const distinct = (list: readonly ManifestEntry[]) => [...new Map(list.map((e) => [e.version, e.bytes])).values()].reduce((a, b) => a + b, 0);
-    if (distinct([...m.documents, ...m.reserved, ...m.blobs]) > bounds.currentBytes) return tooLarge("The bundle's current state exceeds 64 MiB, the staged creation bound.");
+    if (distinct([...m.documents, ...m.reserved, ...m.blobs]) > bounds.currentBytes) return tooLarge("The bundle's current state exceeds 256 MiB, the staged creation bound.");
     if (distinct(m.history) > bounds.historyBytes) return tooLarge("The bundle's imported history exceeds 64 MiB, the staged creation bound. Publish without history, or with less of it.");
     const paths = [...m.documents.map((d) => `${d.id}.md`), ...m.reserved.map((r) => (r.dir === "" ? r.name : `${r.dir}/${r.name}`)), ...m.blobs.map((b) => b.key)];
     const folded = new Set<string>();

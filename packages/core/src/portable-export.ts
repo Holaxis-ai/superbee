@@ -27,9 +27,13 @@ import {
 export { EXPORT_FORMAT, EXPORT_MANIFEST, crc32, findEntryCollision, unsafeEntrySegment } from "./portable-export-contract.js";
 export type { UnsafeEntrySegmentReason } from "./portable-export-contract.js";
 
-/** The host's own bounds (20,000 objects, 64 MiB stored), plus room for headers and the manifest. */
+/**
+ * The host's own bounds (20,000 objects; 256 MiB stored, the most a staged publish creates), plus
+ * room for every page's headers, central directory and manifest: at 20,000 entries with long paths
+ * that is about 16 MiB, so 320 MiB leaves margin. The joined pages are held in memory.
+ */
 export const MAX_EXPORT_ENTRIES = 20_001;
-export const MAX_EXPORT_BYTES = 128 * 1024 * 1024;
+export const MAX_EXPORT_BYTES = 320 * 1024 * 1024;
 
 const LOCAL = 0x04034b50;
 const CENTRAL = 0x02014b50;

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { crc32, MAX_EXPORT_BYTES, ExportArchiveError, ExportPageChain, exportProvenance, joinExportPages, materializeExport, readStoredZip, verifyExport } from "../src/portable-export.js";
+import { crc32, MAX_EXPORT_BYTES, MAX_EXPORT_ENTRIES, ExportArchiveError, ExportPageChain, exportProvenance, joinExportPages, materializeExport, readStoredZip, verifyExport } from "../src/portable-export.js";
 
 const archive = (name: string) => Buffer.from(JSON.parse(readFileSync(new URL(`./fixtures/hosted-sync-v1/${name}.json`, import.meta.url), "utf8")).response.bodyBase64, "base64");
 const whole = () => verifyExport(archive("export-200"), "notes.a");
@@ -103,13 +103,23 @@ function zip(entries: readonly { name: string; bytes: Uint8Array }[]): Uint8Arra
   return Buffer.concat([...parts, ...directory, end]);
 }
 
+test("an export carries the largest bundle a staged publish creates: 256 MiB with every entry's zip records and manifest row", () => {
+  const MiB = 1024 * 1024; const path = 512;
+  // Per entry at the longest path: a local header and a central record, each with the name, and
+  // the manifest's pretty-printed row.
+  const perEntry = 30 + path + 46 + path + (path + 120);
+  assert.ok(256 * MiB + (MAX_EXPORT_ENTRIES - 1) * perEntry < MAX_EXPORT_BYTES);
+});
+
 test("page-chain aggregate ZIP budget includes manifests and refuses before retaining the excess page", () => {
-  const chain = new ExportPageChain(); let acceptedZipBytes = 0; const count = 129;
+  // Pages of about 4 MiB each (padded manifests), enough of them to pass the bound.
+  const padding = 4 * 1024 * 1024; const count = Math.ceil(MAX_EXPORT_BYTES / padding) + 1;
+  const chain = new ExportPageChain(); let acceptedZipBytes = 0;
   for (let from = 0; from < count; from++) {
     const name = `notes/page-${from}.md`; const bytes = Buffer.from("a");
     const manifest = Buffer.from(JSON.stringify({ format: "superbee-export/1", source: { tenantId: "tenant:a", bundleId: "notes.a", revision: 2, okfEdition: null }, exportedAt: "2030-01-01T00:00:00.000Z",
       counts: { documents: count, reserved: 0, blobs: 0 }, entries: [{ path: name, bytes: bytes.length, sha256: sha(bytes) }],
-      page: { from, count: 1, total: count, ...(from + 1 < count ? { next: String(from + 1) } : {}) }, padding: "x".repeat(1024 * 1024) }));
+      page: { from, count: 1, total: count, ...(from + 1 < count ? { next: String(from + 1) } : {}) }, padding: "x".repeat(padding) }));
     const raw = zip([{ name, bytes }, { name: "superbee-export.json", bytes: manifest }]);
     const next = verifyExport(raw, "notes.a", { paged: true });
     if (acceptedZipBytes + raw.byteLength <= MAX_EXPORT_BYTES) {
