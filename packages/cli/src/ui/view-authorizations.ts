@@ -99,7 +99,7 @@ function fileName(bundle: string, subject: ViewAuthorizationSubject): string {
 
 /**
  * Exact-byte, local-only approval store. One immutable record per subject avoids a shared JSON
- * read/modify/write race when multiple local AgentState sessions approve Views concurrently.
+ * read/modify/write race when multiple local Superbee sessions approve Views concurrently.
  */
 export class LocalViewAuthorizationStore implements ViewAuthorizationStore {
   private readonly bundleIdentity: string;
