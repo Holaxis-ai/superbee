@@ -7,6 +7,7 @@
 // has no cross-document transaction, a postcondition reports concurrent non-target changes honestly.
 // A Connector the recipe carries is a declaration without instances: its content change replaces
 // the whole document, and only one this recipe wrote that nobody changed since.
+import { BundleEditionChanged } from "../edition-boundary.js";
 import { backendFor, query, readBlob, readBundleEdition, readDocVersioned } from "../bundle-ops.js";
 import { checkConnectorAgainstKinds, CONNECTOR_TYPE, CONNECTORS_PREFIX } from "../connectors.js";
 import { classifyKindChanges } from "../kind-changes.js";
@@ -1227,7 +1228,7 @@ function interruption(
   completed: RecipeEvolutionCompletedDefinition[],
   pending: ConceptId[],
 ): RecipeEvolutionInterrupted {
-  if (error instanceof RecipeEditionChanged) {
+  if (error instanceof RecipeEditionChanged || error instanceof BundleEditionChanged) {
     return new RecipeEvolutionInterrupted("edition_changed", error.message, completed, pending, error);
   }
   if (error instanceof VersionConflict || error instanceof DocumentNotFoundError) {

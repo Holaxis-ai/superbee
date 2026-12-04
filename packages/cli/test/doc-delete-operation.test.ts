@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { FilesystemBackend, initBundle, type Bundle, type StorageBackend } from "@superbee/core";
 import { CliError } from "../src/errors.js";
-import { runDelete } from "../src/mutate.js";
+import { deleteCliError, runDelete } from "../src/mutate.js";
 
 /** A folder whose document `notes/a` another writer changes on the operation's read, `changes` times. */
 async function contended(changes: number): Promise<{ bundle: Bundle; file: string; cleanup: () => Promise<void> }> {
@@ -60,6 +60,68 @@ test("an unconditional delete under constant change stops after its attempts and
       assert.match(error.message, /kept changing while it was being deleted/);
       assert.match(error.message, /nothing was deleted/);
       assert.doesNotMatch(error.message, /--expected-version/);
+      assert.deepEqual(error.details, { attempts: 5 });
+      return true;
+    });
+    assert.match(await readFile(file, "utf8"), /Changed/);
+  } finally {
+    await cleanup();
+  }
+});
+
+/** A folder where, before each removal, another writer moves the root's edition (0.2 and 0.3 in
+ * turn) on the first `editions` attempts and changes `notes/a` on the rest. */
+async function editionContended(editions: number): Promise<{ bundle: Bundle; file: string; cleanup: () => Promise<void> }> {
+  const root = await mkdtemp(path.join(tmpdir(), "superbee-delete-edition-"));
+  await initBundle(root, { okfVersion: "0.2" });
+  const file = path.join(root, "notes/a.md");
+  await mkdir(path.dirname(file));
+  await writeFile(file, "---\ntype: Note\n---\nFirst.\n");
+  const index = path.join(root, "index.md");
+  let removals = 0;
+  const store = new FilesystemBackend(root);
+  const backend = new Proxy(store, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target) as unknown;
+      if (typeof value !== "function") return value;
+      if (property !== "delete") return (value as (...args: unknown[]) => unknown).bind(target);
+      return async (...args: unknown[]) => {
+        removals += 1;
+        if (removals <= editions) {
+          const text = await readFile(index, "utf8");
+          await writeFile(index, text.replace(/okf_version: '0\.[23]'/, removals % 2 === 1 ? "okf_version: '0.3'" : "okf_version: '0.2'"));
+        } else await writeFile(file, `---\ntype: Note\n---\nChanged ${removals}.\n`);
+        return (value as (...args: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  }) as StorageBackend;
+  return { bundle: { root, backend }, file, cleanup: () => rm(root, { recursive: true, force: true }) };
+}
+
+test("an unconditional delete whose last attempt loses to an edition change says the edition changed", async () => {
+  const { bundle, file, cleanup } = await editionContended(5);
+  try {
+    await assert.rejects(runDelete({ bundle, id: "notes/a" }), (error: unknown) => {
+      // Core's refusal, as the command words it.
+      assert.equal((error as Error).name, "BundleEditionChanged");
+      const worded = deleteCliError(error, () => assert.fail("not a document conflict"));
+      assert.equal(worded.code, "STALE_HEAD");
+      assert.equal(worded.message, "The bundle edition changed. Retry against its current declaration.");
+      return true;
+    });
+    assert.match(await readFile(file, "utf8"), /First/);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("an unconditional delete whose last attempt loses to a document change keeps its words, after edition changes", async () => {
+  const { bundle, file, cleanup } = await editionContended(4);
+  try {
+    await assert.rejects(runDelete({ bundle, id: "notes/a" }), (error: unknown) => {
+      assert.ok(error instanceof CliError);
+      assert.equal(error.code, "STALE_HEAD");
+      assert.equal(error.message, "'notes/a' kept changing while it was being deleted (5 attempts); nothing was deleted. Retry the delete.");
       assert.deepEqual(error.details, { attempts: 5 });
       return true;
     });
