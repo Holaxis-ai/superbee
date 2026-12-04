@@ -15,6 +15,7 @@
  *
  * Nothing else is ever created, and nothing is ever deleted.
  */
+import { editionSupport, supportsEdition, supportedEditionsText } from "../okf-authoring.js";
 import { readBundleEdition } from "../bundle-ops.js";
 import { compareCodePoints } from "../code-point-order.js";
 import {
@@ -339,8 +340,8 @@ function validatePlan(plan: OverlayPlan): void {
 
 async function editionOf(bundle: ApplyContext["content"]["bundle"]): Promise<OverlayEdition> {
   const edition = await readBundleEdition(bundle);
-  if (edition !== "0.1" && edition !== "0.2" && edition !== "0.3") {
-    throw new OverlayRefusal(REFUSAL_CODES.INVALID_INPUT, `record-overlay writes OKF 0.1, 0.2 and 0.3 bundles, not ${edition}`, { reason: "okf-edition-unsupported", edition });
+  if (!supportsEdition("record-overlay", edition)) {
+    throw new OverlayRefusal(REFUSAL_CODES.INVALID_INPUT, `record-overlay writes OKF ${supportedEditionsText("record-overlay", "and")} bundles, not ${edition}`, { reason: "okf-edition-unsupported", edition });
   }
   return edition;
 }
@@ -419,12 +420,12 @@ export async function applyRecordOverlay(plan: OverlayPlan, ctx: ApplyContext): 
     const writesList = Object.keys(step.fields).some((f) => listFields.has(f));
 
     if (step.sources !== undefined || writesList) {
-      if (step.sources !== undefined && contentEdition === "0.1") {
-        throw new OverlayRefusal(REFUSAL_CODES.INVALID_INPUT, "the grouped sources write needs an OKF v0.2 or v0.3 bundle", { reason: "grouped-shape-needs-v0.2", field: "sources" });
+      if (step.sources !== undefined && editionSupport("sources-actions", contentEdition) === "unsupported") {
+        throw new OverlayRefusal(REFUSAL_CODES.INVALID_INPUT, `the grouped sources write needs an OKF ${supportedEditionsText("sources-actions", "or", "v")} bundle`, { reason: "grouped-shape-needs-v0.2", field: "sources" });
       }
       // On v0.1 a field action restamps `timestamp` inside the candidate, which no feed owns.
-      if (contentEdition === "0.1") {
-        throw new OverlayRefusal(REFUSAL_CODES.INVALID_INPUT, "an owned list field is written by field actions, which need an OKF v0.2 or v0.3 bundle", { reason: "grouped-shape-needs-v0.2", field: Object.keys(step.fields).find((f) => listFields.has(f))! });
+      if (editionSupport("owned-list-fields", contentEdition) === "unsupported") {
+        throw new OverlayRefusal(REFUSAL_CODES.INVALID_INPUT, `an owned list field is written by field actions, which need an OKF ${supportedEditionsText("owned-list-fields", "or", "v")} bundle`, { reason: "grouped-shape-needs-v0.2", field: Object.keys(step.fields).find((f) => listFields.has(f))! });
       }
       const properties = step.sources;
       return mutateDocument({

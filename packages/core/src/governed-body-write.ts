@@ -1,4 +1,5 @@
 /** Immutable delivery evidence for body-only updates whose authority owns document metadata. */
+import { supportsEdition, type OkfFeatureEdition } from "./okf-authoring.js";
 import { parseMarkdown, normalizeDocumentBodyForStorage } from "./frontmatter.js";
 import { assertSafeConceptId, isReservedFile, pathFromConceptId } from "./paths.js";
 import { parseIsoInstant } from "./verification.js";
@@ -23,7 +24,7 @@ export interface PreparedBodyDelivery {
   readonly scope: string;
   readonly requestId: string;
   readonly target: string;
-  readonly okfVersion: "0.1" | "0.2";
+  readonly okfVersion: OkfFeatureEdition<"body-delivery">;
   readonly operation: BodyUpdateOperation;
   readonly expectedVersion: Version;
   readonly local: Version;
@@ -84,7 +85,7 @@ function target(value: unknown): string {
   return id;
 }
 function bounded<T>(value: T): T { string(JSON.stringify(value), BODY_DELIVERY_LIMITS.envelopeBytes); return value; }
-function bodyContent(content: unknown, body: string, id: string, okfVersion: "0.1" | "0.2"): string {
+function bodyContent(content: unknown, body: string, id: string, okfVersion: OkfFeatureEdition<"body-delivery">): string {
   const raw = string(content, BODY_DELIVERY_LIMITS.envelopeBytes, false);
   const parsed = parseMarkdown(raw, id, { okfVersion });
   if (typeof parsed.frontmatter.type !== "string" || !parsed.frontmatter.type.trim()) fail("concept type required");
@@ -96,7 +97,7 @@ function bodyContent(content: unknown, body: string, id: string, okfVersion: "0.
 export function validatePreparedBodyDelivery(value: unknown): PreparedBodyDelivery {
   const raw = record(value, ["schema", "scope", "requestId", "target", "okfVersion", "operation", "expectedVersion", "local", "content", "createdAt"], ["predecessor"]);
   const okfVersion = raw.okfVersion;
-  if (raw.schema !== 1 || okfVersion !== "0.1" && okfVersion !== "0.2") fail("unsupported schema or edition");
+  if (raw.schema !== 1 || !supportsEdition("body-delivery", okfVersion)) fail("unsupported schema or edition");
   const op = record(raw.operation, ["kind", "body"]);
   if (op.kind !== "document.body.update") fail("unsupported operation");
   const operation = Object.freeze({ kind: "document.body.update" as const, body: string(op.body, BODY_DELIVERY_LIMITS.bodyBytes, false) });

@@ -221,7 +221,7 @@ test("edition support: --stale-after on every edition, for write, update and new
     "0.2": { write: "ok", update: "ok", new: "ok" },
     "0.3": { write: "ok", update: "ok", new: "ok" },
     undeclared: { write: needs, update: needs, new: needs },
-    unknown: { write: unknown, update: unknown, new: needs },
+    unknown: { write: unknown, update: unknown, new: unknown },
   };
   const got: Record<string, Record<string, string>> = {};
   for (const [edition, declared] of Object.entries(roots)) {

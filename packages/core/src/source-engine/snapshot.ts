@@ -2,7 +2,7 @@
 import { findingsFor, isPrototypeKey, mapRecord, parseRecordSourceDeclaration, renderIdentity, type BoundFeed } from "../connectors.js";
 import type { KindRegistry } from "../kinds.js";
 import { readOverlayPolicyForResource } from "../record-overlay/policy.js";
-import { resolveOkfEdition } from "../okf-authoring.js";
+import { editionSupport, resolveOkfEdition } from "../okf-authoring.js";
 import type { SourceIndex } from "../record-overlay/source-index.js";
 import type { OverlayEdition } from "../record-overlay/types.js";
 import type { ConceptId, Frontmatter } from "../types.js";
@@ -79,7 +79,7 @@ export function bindSnapshotSource(doc: { id: ConceptId; frontmatter: Frontmatte
   try { policy = readOverlayPolicyForResource(doc, fm.resource, { targetKind: kind }); }
   catch { return refuse("SNAPSHOT_DECLARATION_INVALID"); }
   if (policy.owned_fields.some(field => !Object.hasOwn(parsed.source.fields, field))
-    || resolveOkfEdition(options.okfVersion) === "0.1" && policy.owned_fields.some(field => policy.list_fields?.includes(field))) return refuse("SNAPSHOT_DECLARATION_INVALID");
+    || editionSupport("owned-list-fields", resolveOkfEdition(options.okfVersion)) === "unsupported" && policy.owned_fields.some(field => policy.list_fields?.includes(field))) return refuse("SNAPSHOT_DECLARATION_INVALID");
   const bound = { acquisition: "local-snapshot" as const, policy: { ...policy, target_kind: fm.target_kind, completeness: parsed.source.completeness },
     source: parsed.source, kind, parameters: {}, resource: fm.resource, ...(fm.scope !== undefined ? { scope: fm.scope as string } : {}) };
   // The accepted binding includes Kind shape and edition as well as mapping and policy.

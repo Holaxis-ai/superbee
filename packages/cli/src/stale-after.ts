@@ -1,4 +1,4 @@
-import { parseTimestamp, staleAfterInstant } from "@superbee/core";
+import { editionSupport, parseTimestamp, resolveOkfEdition, staleAfterInstant, supportedEditionsText } from "@superbee/core";
 import { CliError } from "./errors.js";
 
 /** The CLI input boundary shares the core instant grammar and retains the producer's spelling. */
@@ -15,7 +15,8 @@ export type StaleAfterEditionRefusal = "needs_v0_2" | "invalid";
 /** Check the mutation's current edition, including every CAS retry, without wording a refusal. */
 export function staleAfterEditionRefusal(value: string | undefined, edition: string | undefined): StaleAfterEditionRefusal | undefined {
   if (value === undefined || edition === "0.3") return undefined;
-  if (edition !== "0.2") return "needs_v0_2";
+  // An unknown edition is the write path's to refuse, with its own message.
+  if (editionSupport("expiry", resolveOkfEdition(edition)) === "unsupported") return "needs_v0_2";
   if (staleAfterInstant(value) === null) return "invalid";
   return undefined;
 }
@@ -23,7 +24,7 @@ export function staleAfterEditionRefusal(value: string | undefined, edition: str
 /** The `--stale-after` wording for an edition refusal. */
 export function staleAfterEditionCliError(refusal: StaleAfterEditionRefusal): CliError {
   return refusal === "needs_v0_2"
-    ? new CliError("USAGE", "--stale-after requires an OKF v0.2 or v0.3 bundle; this bundle retains v0.1. Omit the flag or explicitly migrate the bundle first.")
+    ? new CliError("USAGE", `--stale-after requires an OKF ${supportedEditionsText("expiry", "or", "v")} bundle; this bundle retains v0.1. Omit the flag or explicitly migrate the bundle first.`)
     : new CliError("USAGE", "--stale-after requires a valid ISO-8601 date and time with a zone (e.g. 2026-09-07T12:00:00Z)");
 }
 

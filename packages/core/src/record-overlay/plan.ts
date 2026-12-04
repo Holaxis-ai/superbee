@@ -5,6 +5,7 @@
  * Two bundles: ops holds Source Feeds and Signals, content holds the overlay documents. They may be
  * the same bundle.
  */
+import { editionSupport } from "../okf-authoring.js";
 import { queryHeads, readDocVersioned } from "../bundle-ops.js";
 import type { Bundle, HeadResult } from "../types.js";
 import { parseIsoInstant } from "../verification.js";
@@ -172,7 +173,7 @@ export async function planRecordOverlay(input: PlanInput): Promise<OverlayPlan> 
       const removes = Object.values(fields).some((v) => v.to === undefined);
       steps.push({
         op: "apply-owned-fields", target: overlay!.id, expected_version: overlay!.version, external_id: change.external_id, change_kind: change.change_kind, fields,
-        ...(props && (!removes || content.okfVersion !== "0.1") ? { sources: props } : {}),
+        ...(props && (!removes || editionSupport("sources-actions", content.okfVersion) !== "unsupported") ? { sources: props } : {}),
       });
     }
     for (const c of decision.conflicts) {

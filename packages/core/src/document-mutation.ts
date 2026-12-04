@@ -28,7 +28,7 @@ import { markdownSource, type MarkdownRevision } from "./markdown-syntax.js";
 import { parseTimestamp } from "./freshness.js";
 import { meaningfulChangeTimeValue } from "./meaningful-change-time.js";
 import { persistMutationActor, SUPERBEE_UPDATED_BY_FIELD } from "./mutation-attribution.js";
-import { assertOkfMutationVersion, type OkfAuthoringVersion, type OkfDocumentMutationMode } from "./okf-authoring.js";
+import { supportsEdition, supportedEditionsText, assertOkfMutationVersion, type OkfAuthoringVersion, type OkfDocumentMutationMode } from "./okf-authoring.js";
 import { assertWritableConceptDocument, persistDocForEdition } from "./document-persistence.js";
 import { isOkfRecord } from "./okf-authored-values.js";
 import {
@@ -535,7 +535,7 @@ export async function mutateDocument(opts: MutateDocumentOptions): Promise<Docum
         if (input.body !== undefined) candidate.body = input.body;
         if (input.refreshTimestamp && okfVersion === "0.1") candidate.frontmatter.timestamp = decisionNow();
       } else if (input.kind === "verify") {
-        if (okfVersion === "0.1") throw new InvalidInputError("Verification events require OKF v0.2 or v0.3.");
+        if (!supportsEdition("verification", okfVersion)) throw new InvalidInputError(`Verification events require OKF ${supportedEditionsText("verification", "or", "v")}.`);
         candidate = { frontmatter: appendVerificationEvent(existing.frontmatter, input.event, okfVersion), body: existing.body };
       } else if (input.kind === "kind-field") candidate = prepareKindFieldMutation(existing, input.mutation, okfVersion);
       else throw new InvalidInputError("Unknown document mutation input.");

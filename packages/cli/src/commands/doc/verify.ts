@@ -18,6 +18,8 @@ import {
   parseIsoInstant,
   readBundleEdition,
   loadKinds,
+  supportedEditionsText,
+  supportsEdition,
   trustTier,
   verificationEvents,
   type Version,
@@ -104,10 +106,10 @@ export async function docVerify(argv: string[], deps: Partial<DocCliDeps>): Prom
   // `verified` is an OKF v0.2 trust family (SPEC 5.2). A v0.1 bundle records free-form actors
   // that no consumer can classify, so a verification there would be a signal nobody can read.
   const okfVersion = await readBundleEdition(bundle);
-  if (okfVersion !== "0.2" && okfVersion !== "0.3") {
+  if (!supportsEdition("verification", okfVersion)) {
     throw new CliError(
       "USAGE",
-      `doc verify requires OKF v0.2 or v0.3; this bundle declares OKF ${okfVersion}. Verification events and trust tiers are not defined for that edition.`,
+      `doc verify requires OKF ${supportedEditionsText("verification", "or", "v")}; this bundle declares OKF ${okfVersion}. Verification events and trust tiers are not defined for that edition.`,
       { help: `${cliInvocation()} status --dir <path>` },
     );
   }

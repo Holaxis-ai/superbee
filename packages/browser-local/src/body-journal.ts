@@ -1,6 +1,7 @@
 /** Admission, immutable evidence and capacity for the existing journal's body delivery mode. */
 import { parseMarkdown, stringifyDoc, normalizeDocumentBodyForStorage, captureRemoteFrontmatter } from "@superbee/core/document-codec";
 import { readBundleEdition } from "@superbee/core/engine";
+import { supportsEdition, type OkfFeatureEdition } from "@superbee/core/okf-authoring";
 import { BODY_DELIVERY_LIMITS, BODY_RECONCILIATION_BYTES, prepareBodyDelivery, validatePreparedBodyDelivery, validateBodyReceipt,
   assertSameBodyDelivery, type PreparedBodyDelivery, type CommittedBodyReceipt } from "@superbee/core/governed-body-write";
 import { captureJournalValue, JournalGuardConflict, type JournalGuard, type JournaledBackend, type JournaledReadResult, type IntentRecord, type MetaRecord, type JournaledWriteOptions, type JournaledDeleteOptions, type IntentPatch, type IntentUpdateOptions } from "@superbee/core/journaled-backend";
@@ -11,10 +12,10 @@ import { assertJournalGuard } from "@superbee/core/journaled-backend";
 export const BODY_MODE_KEY = "body-delivery:mode";
 export const BODY_RUNTIME_LIMITS = Object.freeze({ journalBytes: 16 * 1024 * 1024, guardedBytes: 64 * 1024 * 1024, unsettled: 2, transitionBytes: 4 * 1024 * 1024, controlBytes: 64 * 1024 });
 const E = BODY_DELIVERY_LIMITS.envelopeBytes;
-export interface BodyMode { schema: 1; kind: "document.body.update"; scope: string; okfVersion: "0.1" | "0.2" }
-export interface BodyDeliveryOptions { scope: string; okfVersion: "0.1" | "0.2"; dedicated?: true }
+export interface BodyMode { schema: 1; kind: "document.body.update"; scope: string; okfVersion: OkfFeatureEdition<"body-delivery"> }
+export interface BodyDeliveryOptions { scope: string; okfVersion: OkfFeatureEdition<"body-delivery">; dedicated?: true }
 export interface BodyRecord {
-  schema: 1; requestId: string; target: string; scope: string; okfVersion: "0.1" | "0.2"; body: string;
+  schema: 1; requestId: string; target: string; scope: string; okfVersion: OkfFeatureEdition<"body-delivery">; body: string;
   initialVersion: Version | null; prepared?: PreparedBodyDelivery; receipt?: CommittedBodyReceipt;
 }
 export class BodyRuntimeError extends Error {
@@ -35,7 +36,7 @@ function shape(value: unknown, required: readonly string[], optional: readonly s
 }
 export function bodyMode(value: BodyDeliveryOptions): BodyMode {
   const row = shape(value, ["scope", "okfVersion"], ["dedicated"]);
-  if (typeof row.scope !== "string" || !row.scope.trim() || jsonBytes(row.scope) > BODY_DELIVERY_LIMITS.labelBytes || !["0.1", "0.2"].includes(row.okfVersion as string) || (Object.hasOwn(row, "dedicated") && row.dedicated !== true)) throw new BodyRuntimeError("Invalid body delivery scope or edition.");
+  if (typeof row.scope !== "string" || !row.scope.trim() || jsonBytes(row.scope) > BODY_DELIVERY_LIMITS.labelBytes || !supportsEdition("body-delivery", row.okfVersion) || (Object.hasOwn(row, "dedicated") && row.dedicated !== true)) throw new BodyRuntimeError("Invalid body delivery scope or edition.");
   return Object.freeze({ schema: 1, kind: "document.body.update", scope: row.scope, okfVersion: row.okfVersion as BodyMode["okfVersion"] });
 }
 function storedMode(value: unknown): BodyMode {
@@ -128,7 +129,7 @@ async function declaredBodyEdition(backend: StorageBackend): Promise<BodyMode["o
   } });
   const edition = await readBundleEdition(captured);
   const fields: Record<string, unknown> = root ? parseMarkdown(root.content, "index.md", { okfVersion: "0.2" }).frontmatter : {};
-  if (Object.hasOwn(fields, "okf_version") && fields.okf_version !== "0.1" && fields.okf_version !== "0.2" || edition !== "0.1" && edition !== "0.2") throw new BodyRuntimeError("Invalid or unsupported declared edition.");
+  if (Object.hasOwn(fields, "okf_version") && !supportsEdition("body-delivery", fields.okf_version) || !supportsEdition("body-delivery", edition)) throw new BodyRuntimeError("Invalid or unsupported declared edition.");
   return edition;
 }
 export async function assertBodyRemoteEdition(remote: StorageBackend, mode: BodyMode): Promise<void> {

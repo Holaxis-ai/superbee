@@ -1,4 +1,5 @@
 /** Explicit target establishment around the existing mutation and tuple-acceptance owners. */
+import { supportsEdition } from "../okf-authoring.js";
 import type { BoundFeed } from "../connectors.js";
 import { readDocVersioned } from "../bundle-ops.js";
 import { prepareDocumentMutationCandidate } from "../document-mutation.js";
@@ -61,7 +62,7 @@ export function createSourceTargetAdapter(input: SourceTargetAdapterOptions) {
     overlay: { ...input.overlay, content: { ...input.overlay.content, registry: structuredClone(input.overlay.content.registry) }, policy: structuredClone(input.overlay.policy), accepted: input.overlay.accepted === undefined ? undefined : structuredClone(input.overlay.accepted) } };
   const { bound, overlay: cfg, limits, generation, intentScope } = options;
   const kind = structuredClone(cfg.content.registry.kinds.get(bound.kind.governs));
-  if (!kind || overlayCanonicalJson(kind) !== overlayCanonicalJson(bound.kind) || cfg.content.okfVersion !== "0.2"
+  if (!kind || overlayCanonicalJson(kind) !== overlayCanonicalJson(bound.kind) || !supportsEdition("source-target", cfg.content.okfVersion)
     || !kind.path || !kind.path.endsWith("/") || kind.sections?.length || !generation || !intentScope
     || cfg.policy.provider !== bound.resource || bound.policy.provider !== bound.resource
     || bound.source.target_kind !== kind.governs || cfg.policy.target_kind !== kind.governs

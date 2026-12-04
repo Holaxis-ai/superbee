@@ -12,6 +12,7 @@
  * Every refusal says what was saved (`document-writes.ts`).
  */
 import { OkfActorError, isOkfActor } from "@superbee/core/okf-actor";
+import { supportsEdition } from "@superbee/core/okf-authoring";
 import { mutateDocument } from "@superbee/core/document-mutation";
 import type { KindRegistry } from "@superbee/core/kinds";
 import type { OkfDocument } from "@superbee/core/storage";
@@ -64,7 +65,7 @@ export const documentsVerify = defineOperation<
   try {
     stillActive(context);
     edition = await bundleEdition(backend);
-    if (edition !== "0.2" && edition !== "0.3") throw unsupported();
+    if (!supportsEdition("verification", edition)) throw unsupported();
     if (!isOkfActor(actor, edition)) throw verifierRefused();
     // A verification is a person's act: a door writing for its person through an agent cannot
     // record that person as the verifier.
@@ -86,7 +87,7 @@ export const documentsVerify = defineOperation<
       input: (_existing, { okfVersion }) => {
         stillActive(context);
         // The edition read above may have changed by this attempt's read.
-        if (okfVersion !== "0.2" && okfVersion !== "0.3") throw unsupported();
+        if (!supportsEdition("verification", okfVersion)) throw unsupported();
         return { kind: "verify" as const, event: { by: actor, at } };
       },
       // Core calls this on each candidate it could save (one per attempt), before the Kind check.

@@ -14,7 +14,7 @@ import { FilesystemBackend } from "./backend.js";
 import type { FilesystemBackendOptions } from "./filesystem-host.js";
 import { setDefaultBackendFactory } from "./bundle-ops.js";
 import { resolveOkfAuthoringVersion } from "./okf-authoring.js";
-export { SUPPORTED_OKF_AUTHORING_VERSIONS, DEFAULT_OKF_AUTHORING_VERSION, resolveOkfAuthoringVersion, resolveOkfEdition } from "./okf-authoring.js";
+export { SUPPORTED_OKF_AUTHORING_VERSIONS, DEFAULT_OKF_AUTHORING_VERSION, OKF_EDITION_SUPPORT, editionSupport, resolveOkfAuthoringVersion, resolveOkfEdition, supportedEditionsText, supportsEdition } from "./okf-authoring.js";
 import { stringifyWithData } from "./frontmatter.js";
 import { GENERATED_INDEX_MARKER } from "./index-marker.js";
 import { VersionConflict } from "./versioning.js";

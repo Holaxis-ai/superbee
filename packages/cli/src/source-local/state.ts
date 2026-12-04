@@ -1,6 +1,6 @@
 /** One lock and one atomic envelope own binding, observation and accepted tuple publication. */
 import { PRIVATE_STATE_MAX_RECORD_BYTES } from "@superbee/board-git";
-import { resolveOkfEdition } from "@superbee/core";
+import { resolveOkfEdition, supportedEditionsText, supportsEdition, type OkfFeatureEdition } from "@superbee/core";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -34,7 +34,7 @@ function consentValid(binding:SourceBinding):boolean {
     && Object.keys(binding.credential).length===1 && Object.keys(c).every(k=>["v","acquisition","root","feed","document_version","core_binding_digest","edition","bounds"].includes(k))
     && c.v===1 && c.root===binding.root && c.feed===binding.feed && typeof c.document_version==="string"
     && typeof c.core_binding_digest==="string" && /^sha256:[a-f0-9]{64}$/.test(c.core_binding_digest)
-    && ["0.1","0.2","0.3"].includes(String(c.edition)) && c.bounds!==null && typeof c.bounds==="object" && !Array.isArray(c.bounds)
+    && supportsEdition("source-runs",String(c.edition)) && c.bounds!==null && typeof c.bounds==="object" && !Array.isArray(c.bounds)
     && Object.keys(c.bounds).length===3 && Object.entries(c.bounds).every(([k,v])=>["input_bytes","records","envelope_bytes"].includes(k)&&Number.isSafeInteger(v)&&Number(v)>0);
 }
 export interface SourceBinding { v:1; root:string; feed:string; digest:string; consent:Record<string,unknown>; credential:{kind:"none"}|{kind:"env";name:string} }
@@ -44,12 +44,12 @@ export const sourceStateFile = (root:string,feed:string):string => `source-${sou
 export function sourceRefusal(reason:string, code:"USAGE"|"RUNTIME"|"CONFLICT"="USAGE"): CliError {
   return new CliError(code, `Local source operation refused (${reason}).`, {details:{reason}});
 }
-export type SourceEdition = "0.1"|"0.2"|"0.3";
+export type SourceEdition = OkfFeatureEdition<"source-runs">;
 /** The edition a source binds and writes for: an undeclared bundle is OKF 0.1; an edition the overlay does not write is refused here, before any binding. */
 export function sourceEdition(edition:string|null|undefined):SourceEdition {
   const declared=resolveOkfEdition(edition);
-  if(declared==="0.1"||declared==="0.2"||declared==="0.3")return declared;
-  throw new CliError("USAGE",`Local source operation refused (okf_edition_unsupported): source feeds write OKF 0.1, 0.2 and 0.3 bundles, and this bundle declares OKF ${JSON.stringify(declared)}.`,
+  if(supportsEdition("source-runs",declared))return declared;
+  throw new CliError("USAGE",`Local source operation refused (okf_edition_unsupported): source feeds write OKF ${supportedEditionsText("source-runs","and")} bundles, and this bundle declares OKF ${JSON.stringify(declared)}.`,
     {details:{reason:"okf_edition_unsupported",edition:declared}});
 }
 /**

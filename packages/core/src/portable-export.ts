@@ -9,6 +9,7 @@
 // every path must be one a bundle can hold. A path that could escape the folder, land in a
 // dot-folder (`.git` among them), or meet another path under case folding is refused, so the files
 // placed from a verified archive are exactly the bundle's and nothing else.
+import { supportsEdition, resolveOkfEdition } from "./okf-authoring.js";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -490,7 +491,7 @@ export async function materializeExport(verified: VerifiedExport, parentDirector
   exportProvenance(verified);
   const accepted = verifiedStates.get(verified)!.snapshot;
   if (accepted.page) throw new ExportArchiveError("manifest_mismatch", "one page is not a complete export");
-  if (![null, "0.1", "0.2"].includes(accepted.source.okfEdition)) {
+  if (!supportsEdition("export-materialize", resolveOkfEdition(accepted.source.okfEdition))) {
     throw new ExportArchiveError("unsupported_format", "the exported OKF edition is not supported");
   }
   // Snapshot before the first await: caller mutation cannot change the files written below.
