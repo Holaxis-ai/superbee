@@ -210,7 +210,6 @@ for (const [name, alter, pattern] of [
   ['missing archive', f => { delete f.options.coreTarball; }, /actual retained/],
   ['wrong finalizer version', f => { f.io.log = async () => '2026-10-20T00:00:00Z   V: 0.2.0-pre.23\n'; }, /exact Core version/],
   ['registry unavailable', f => { f.io.registry = async () => { throw new Error('registry unavailable'); }; }, /registry unavailable/],
-  ['half published pair', f => { const registry = f.io.registry; f.io.registry = async (name, version) => name === '@superbee/server' ? { name, version: '0.2.0-pre.23' } : registry(name, version); }, /strictly equal/],
   ['wrong registry bytes', f => { const registry = f.io.registry; f.io.registry = async (...args) => ({ ...await registry(...args), dist: { integrity: 'sha512-AAAAAAAA' } }); }, /integrity/],
   ['native attestation refusal', f => { f.io.attest = async () => { throw new Error('attestation refused'); }; }, /attestation refused/],
   ['failed finalizer', f => { const api = f.io.api; f.io.api = async (...args) => args[1].endsWith('/actions/runs/123') ? { ...await api(...args), conclusion: 'failure' } : api(...args); }, /finalizer is not verified/],

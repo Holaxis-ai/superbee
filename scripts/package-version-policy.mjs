@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Every public package ships at one version from one `v<version>` tag, published in this order.
 export const releasePackages = Object.freeze([
-  ['core', '@superbee/core'], ['server', '@superbee/server'], ['operations', '@superbee/operations'],
+  ['core', '@superbee/core'], ['operations', '@superbee/operations'],
   ['view-host', '@superbee/view-host'], ['markdown-renderer', '@superbee/markdown-renderer'],
   ['browser-local', '@superbee/browser-local'], ['cli', '@superbee/cli'], ['superbee', 'superbee'],
 ]);

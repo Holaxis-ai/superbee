@@ -5,9 +5,8 @@ v0 as a Web-standard router: a function from `Request` to `Promise<Response>` th
 requests onto a bundle's storage backend. It contains no format logic of its own; writes go through
 `@superbee/core`, which enforces the Open Knowledge Format rules.
 
-**Do I need this?** Install it only to serve a bundle over HTTP from your own host. To use Superbee
-itself, install the CLI instead: `npm install -g superbee`. Every Superbee package shares one
-version number.
+This private workspace supplies the reference router for the wire protocol and client contract
+tests. To use Superbee, install the CLI with `npm install -g superbee`.
 
 ## Entry points
 
@@ -19,10 +18,9 @@ version number.
 
 ## Security boundary
 
-This package ships no listener and no authentication. Your host mounts the router from
-`@superbee/server/router` and supplies a context resolver that authenticates and authorizes each
-request, then returns a backend bound to one bundle and the attribution to record. The router
-ignores client-supplied `X-Actor` and `X-Agent` headers.
+Test hosts supply a context resolver. The wire protocol requires the resolver to authenticate and
+authorize each request and return a backend bound to one bundle and the attribution to record.
+The router ignores client-supplied `X-Actor` and `X-Agent` headers.
 
 The [wire protocol](https://github.com/Holaxis-ai/superbee/blob/main/docs/WIRE-PROTOCOL.md) lists
 every endpoint and its guarantees.

@@ -74,7 +74,7 @@ const stepBody = (text, name) => {
 
 test("one tag releases every package in dependency order, the same list everywhere", () => {
   const names = releasePackages.map(([, name]) => name);
-  assert.deepEqual(names, ["@superbee/core", "@superbee/server", "@superbee/operations", "@superbee/view-host", "@superbee/markdown-renderer", "@superbee/browser-local", "@superbee/cli", "superbee"]);
+  assert.deepEqual(names, ["@superbee/core", "@superbee/operations", "@superbee/view-host", "@superbee/markdown-renderer", "@superbee/browser-local", "@superbee/cli", "superbee"]);
   assert.match(release, /^on:\n {2}push:\n {4}tags: \["v\*"\]$/m, "only a v<version> tag starts a release");
   const published = workflowOrder(stepBody(release, "Publish every package in dependency order"), /(?:^|\s)[a-z-]+:((?:@superbee\/)?[a-z-]+)(?=\s|;)/g);
   assert.deepEqual(published, names, "publish order is the policy's release order");
@@ -96,11 +96,11 @@ test("payload code runs only in the credential-free build job; only the release 
   assert.match(build, /persist-credentials: false/, "the checkout keeps no push credential");
   assert.match(build, /run: npm run build\n/, "every package is built once");
   assert.match(build, /npm pack -w "@superbee\/\$DIR" --ignore-scripts --json --pack-destination out/);
-  for (const proof of ["npm run verify:runtime-libraries", "npm run verify:cli-library", "npm exec -- node --test scripts/package-view-host-external-proof.test.mjs", "npm run verify:npm-package:tarball -- \"out/superbee-$V.tgz\"", "npm test -w @superbee/operations", "npm test -w @superbee/view-host"])
+  for (const proof of ["npm run verify:core-tarball", "npm run verify:cli-library", "npm exec -- node --test scripts/package-view-host-external-proof.test.mjs", "npm run verify:npm-package:tarball -- \"out/superbee-$V.tgz\"", "npm test -w @superbee/operations", "npm test -w @superbee/view-host"])
     assert.ok(build.includes(proof), `build proves the packed bytes: ${proof}`);
   assert.match(build, /npm run build:npm-package -w superbee/, "the executable build runs through npm (npm_execpath)");
   assert.ok(build.indexOf("npm pack -w") < build.indexOf("npm run build:npm-package"), "libraries are packed before the executable build recompiles Core");
-  assert.match(build, /sha256sum superbee-\*\.tgz > SHA256SUMS\n\s+test "\$\(wc -l < SHA256SUMS\)" -eq 8/, "build records one digest per package");
+  assert.match(build, /sha256sum superbee-\*\.tgz > SHA256SUMS\n\s+test "\$\(wc -l < SHA256SUMS\)" -eq 7/, "build records one digest per package");
   for (const [name, job] of Object.entries(all)) {
     if (name === "publish") continue;
     assert.doesNotMatch(job, /id-token|attestations: write|environment:/, `${name} cannot mint an OIDC token or attest`);
@@ -112,7 +112,7 @@ test("payload code runs only in the credential-free build job; only the release 
   assert.match(stage, /SUMS: \$\{\{ needs\.build\.outputs\.sums \}\}[\s\S]*sha256sum --check --strict \.\.\/SHA256SUMS/, "publish re-hashes every tarball against the digests build recorded");
   assert.ok(stage.indexOf("sha256sum --check") < stage.indexOf("actions/attest-build-provenance"), "the bytes are re-hashed before they are attested");
   assert.ok(stage.indexOf("actions/attest-build-provenance") < stage.indexOf("npm publish"), "the bytes are attested before npm sees them");
-  assert.match(stage, /subject-path: out\/\*\.tgz/, "one attestation covers all eight tarballs");
+  assert.match(stage, /subject-path: out\/\*\.tgz/, "one attestation covers all seven tarballs");
   assert.doesNotMatch(release, /secrets\.|NODE_AUTH_TOKEN|NPM_TOKEN/, "no token: trusted publishing only");
   assert.doesNotMatch(release, /npm publish[^\n]*latest|--tag "\$DIST_TAG"/, "nothing is ever published directly to latest");
   assert.match(stage, /npm publish "\.\/out\/\$TGZ" --tag next --access public --provenance --ignore-scripts --loglevel verbose/, "prereleases publish on next with provenance");
@@ -197,14 +197,14 @@ test("the committed publish step publishes in order, skips identical re-runs, re
   assert.deepEqual(publishes, files("1.0.0-pre.1").map((file) => `publish ./out/${file} --tag next --access public --provenance --ignore-scripts --loglevel verbose`), "every package publishes on next, in order");
   assert.doesNotMatch(pre.calls, /^stage/m);
   const first = run();
-  const partial = run({ served: { "@superbee/core": first.integrity("superbee-core.tgz"), "@superbee/server": first.integrity("superbee-server.tgz") } });
+  const partial = run({ served: { "@superbee/core": first.integrity("superbee-core.tgz") } });
   assert.equal(partial.status, 0, partial.stderr);
-  assert.doesNotMatch(partial.calls, /^publish \.\/out\/superbee-(core|server)\.tgz/m, "a re-run skips what npm already serves with identical bytes");
+  assert.doesNotMatch(partial.calls, /^publish \.\/out\/superbee-core\.tgz/m, "a re-run skips what npm already serves with identical bytes");
   assert.match(partial.calls, /^publish \.\/out\/superbee-operations\.tgz/m, "a re-run publishes what npm does not serve yet");
   assert.match(partial.summary, /@superbee\/core@1\.0\.0-pre\.1` is already on npm with these exact bytes; skipped/);
   const other = run({ served: { "@superbee/operations": "sha512-other" } });
   assert.notEqual(other.status, 0, "served bytes that differ from the retained tarball must refuse");
-  assert.deepEqual(other.calls.split("\n").filter((line) => line.startsWith("publish ")).map((line) => line.split(" ")[1]), ["./out/superbee-core.tgz", "./out/superbee-server.tgz"], "nothing after the refusal is published");
+  assert.deepEqual(other.calls.split("\n").filter((line) => line.startsWith("publish ")).map((line) => line.split(" ")[1]), ["./out/superbee-core.tgz"], "nothing after the refusal is published");
   const replaced = run({ tamper: "superbee-view-host.tgz" });
   assert.notEqual(replaced.status, 0, "a tarball that is not the recorded one refuses before npm sees it");
   assert.doesNotMatch(replaced.calls, /superbee-view-host/);

@@ -1,8 +1,9 @@
 {
   "name": "@superbee/server",
-  "version": "0.4.10",
+  "version": "0.0.0",
+  "private": true,
   "type": "module",
-  "description": "Superbee wire protocol v0 as a Web-standard fetch router over the Superbee engine. The host supplies authentication; no listener included.",
+  "description": "Reference wire protocol router for Superbee contract tests.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -26,20 +27,12 @@
       "default": "./dist/operation-outcomes.js"
     }
   },
-  "files": [
-    "dist"
-  ],
-  "publishConfig": {
-    "access": "public",
-    "registry": "https://registry.npmjs.org/"
-  },
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --import ./test/ts-loader.mjs ./test/*.test.ts",
-    "prepublishOnly": "node -e \"console.error('@superbee/server is released by .github/workflows/release.yml (one v<version> tag for every package); do not run npm publish here'); process.exit(1)\""
+    "test": "node --test --import ./test/ts-loader.mjs ./test/*.test.ts"
   },
   "dependencies": {
-    "@superbee/core": "0.4.10"
+    "@superbee/core": "*"
   }
 }
