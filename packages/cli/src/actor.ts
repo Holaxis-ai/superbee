@@ -1,4 +1,4 @@
-import { isOkfActor, readBundleOkfVersion, type Bundle } from "@superbee/core";
+import { isOkfActor, readBundleEdition, type Bundle } from "@superbee/core";
 import { CliError } from "./errors.js";
 import { actorRefusal } from "./actor-guidance.js";
 import { SUPERBEE_ACTOR_ENV, resolveScalarEnv } from "./env-policy.js";
@@ -43,7 +43,7 @@ export function resolveActor(explicit: string | undefined, opts: ResolveActorOpt
  */
 export async function assertActorAcceptedByBundle(bundle: Bundle, actor: string | undefined): Promise<void> {
   if (actor === undefined) return;
-  const edition = (await readBundleOkfVersion(bundle)) ?? "0.1";
+  const edition = await readBundleEdition(bundle);
   if ((edition !== "0.2" && edition !== "0.3") || isOkfActor(actor, edition)) return;
   const refusal = actorRefusal(actor, { edition });
   throw new CliError("USAGE", refusal.message, { help: refusal.help, details: { actor } });

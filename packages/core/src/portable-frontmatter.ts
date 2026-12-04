@@ -26,6 +26,20 @@ export function okfVersionOfRootIndex(content: string): string | undefined {
 }
 
 /**
+ * {@link okfVersionOfRootIndex} for a stored root record, where a missing record and frontmatter
+ * that does not parse both declare no edition.
+ */
+export function okfVersionOfStoredRoot(index: { content: string } | null | undefined): string | undefined {
+  if (!index) return undefined;
+  try {
+    return okfVersionOfRootIndex(index.content);
+  } catch (error) {
+    if (error instanceof MalformedDocumentError) return undefined;
+    throw error;
+  }
+}
+
+/**
  * The edition an `okf_version` value names. A string is returned as written. OKF asks producers to
  * quote the value, and readers to be tolerant, so an unquoted YAML number whose text is a known
  * edition (`okf_version: 0.2`) is that edition. Any other present value is returned as its text,

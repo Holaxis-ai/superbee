@@ -1,6 +1,6 @@
 /** Admission, immutable evidence and capacity for the existing journal's body delivery mode. */
 import { parseMarkdown, stringifyDoc, normalizeDocumentBodyForStorage, captureRemoteFrontmatter } from "@superbee/core/document-codec";
-import { readBundleOkfVersion } from "@superbee/core/engine";
+import { readBundleEdition } from "@superbee/core/engine";
 import { BODY_DELIVERY_LIMITS, BODY_RECONCILIATION_BYTES, prepareBodyDelivery, validatePreparedBodyDelivery, validateBodyReceipt,
   assertSameBodyDelivery, type PreparedBodyDelivery, type CommittedBodyReceipt } from "@superbee/core/governed-body-write";
 import { captureJournalValue, JournalGuardConflict, type JournalGuard, type JournaledBackend, type JournaledReadResult, type IntentRecord, type MetaRecord, type JournaledWriteOptions, type JournaledDeleteOptions, type IntentPatch, type IntentUpdateOptions } from "@superbee/core/journaled-backend";
@@ -126,7 +126,7 @@ async function declaredBodyEdition(backend: StorageBackend): Promise<BodyMode["o
     if (key === "readReserved") return async () => root;
     const value = Reflect.get(inner, key, inner); return typeof value === "function" ? value.bind(inner) : value;
   } });
-  const edition = (await readBundleOkfVersion(captured)) ?? "0.1";
+  const edition = await readBundleEdition(captured);
   const fields: Record<string, unknown> = root ? parseMarkdown(root.content, "index.md", { okfVersion: "0.2" }).frontmatter : {};
   if (Object.hasOwn(fields, "okf_version") && fields.okf_version !== "0.1" && fields.okf_version !== "0.2" || edition !== "0.1" && edition !== "0.2") throw new BodyRuntimeError("Invalid or unsupported declared edition.");
   return edition;

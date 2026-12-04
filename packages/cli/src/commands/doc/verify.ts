@@ -16,7 +16,7 @@ import {
   isOkfActor,
   latestVerifiedAt,
   parseIsoInstant,
-  readBundleOkfVersion,
+  readBundleEdition,
   loadKinds,
   trustTier,
   verificationEvents,
@@ -103,7 +103,7 @@ export async function docVerify(argv: string[], deps: Partial<DocCliDeps>): Prom
 
   // `verified` is an OKF v0.2 trust family (SPEC 5.2). A v0.1 bundle records free-form actors
   // that no consumer can classify, so a verification there would be a signal nobody can read.
-  const okfVersion = (await readBundleOkfVersion(bundle)) ?? "0.1";
+  const okfVersion = await readBundleEdition(bundle);
   if (okfVersion !== "0.2" && okfVersion !== "0.3") {
     throw new CliError(
       "USAGE",

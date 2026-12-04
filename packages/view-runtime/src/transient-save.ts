@@ -6,7 +6,7 @@ import {
   mutateDocument,
   normalizeDocumentBodyForStorage,
   readBlob,
-  readBundleOkfVersion,
+  readBundleEdition,
   readDocVersioned,
   writeBlob,
   type Bundle,
@@ -158,7 +158,7 @@ export async function persistTransientView(
   // Before either write: a producer the registration cannot record leaves nothing behind.
   if (options.producer !== undefined) {
     try {
-      assertDoorProducer(options.producer, (await readBundleOkfVersion(bundle)) ?? "0.1");
+      assertDoorProducer(options.producer, await readBundleEdition(bundle));
     } catch (error) {
       throw new TransientViewSaveError((error as Error).message);
     }

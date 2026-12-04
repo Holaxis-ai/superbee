@@ -57,6 +57,7 @@ import {
   progressStatusCoordinate,
   projectKindForAuthoring,
   readBundleOkfVersion,
+  resolveOkfEdition,
   resolveKindFieldCoordinate,
   type Frontmatter,
   type KindConvention,
@@ -628,7 +629,7 @@ export async function newCommand(argv: string[], deps: Partial<NewCliDeps> = {})
       mode: "create-only",
       document: (_existing, edition) => {
         assertStaleAfterEdition(staleAfter, edition);
-        const preparedEdition = okfVersion ?? "0.1";
+        const preparedEdition = resolveOkfEdition(okfVersion);
         if (edition !== preparedEdition) {
           throw new CliError(
             "STALE_HEAD",

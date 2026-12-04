@@ -11,6 +11,7 @@ import {
   mutateDocument,
   readBundleOkfVersion,
   readBlob,
+  resolveOkfEdition,
   readDocVersioned,
   resolveKindFieldCoordinate,
   versionOfBytes,
@@ -1067,7 +1068,7 @@ export class TrustedActionService {
         expectedVersion: pending.action.expectedVersion,
         now: () => pending.timestamp,
         buildCandidate: (existing, context) => {
-          if (context.okfVersion !== (pending.okfVersion ?? "0.1")) {
+          if (context.okfVersion !== resolveOkfEdition(pending.okfVersion)) {
             throw new ActionBundleEditionChanged("the bundle OKF edition changed");
           }
           if (!existing) throw new Error("target disappeared");

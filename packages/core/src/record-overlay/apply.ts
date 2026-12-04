@@ -15,7 +15,7 @@
  *
  * Nothing else is ever created, and nothing is ever deleted.
  */
-import { readBundleOkfVersion } from "../bundle-ops.js";
+import { readBundleEdition } from "../bundle-ops.js";
 import { compareCodePoints } from "../code-point-order.js";
 import {
   containsCollection,
@@ -338,7 +338,7 @@ function validatePlan(plan: OverlayPlan): void {
 }
 
 async function editionOf(bundle: ApplyContext["content"]["bundle"]): Promise<OverlayEdition> {
-  const edition = await readBundleOkfVersion(bundle) ?? "0.1";
+  const edition = await readBundleEdition(bundle);
   if (edition !== "0.1" && edition !== "0.2" && edition !== "0.3") {
     throw new OverlayRefusal(REFUSAL_CODES.INVALID_INPUT, `record-overlay writes OKF 0.1, 0.2 and 0.3 bundles, not ${edition}`, { reason: "okf-edition-unsupported", edition });
   }

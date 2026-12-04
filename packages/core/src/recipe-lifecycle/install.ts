@@ -2,7 +2,7 @@
 // mutation boundary, so a built-in and an external recipe install through the same function and
 // an existing document is never overwritten. Storage-neutral: no Node globals or builtins.
 import { LEGACY_PAGE_MIGRATION_HELP } from "../bundle-health/legacy-page.js";
-import { backendFor, query, readBlob, readBundleOkfVersion, readDoc, writeBlob } from "../bundle-ops.js";
+import { backendFor, query, readBlob, readBundleEdition, readDoc, writeBlob } from "../bundle-ops.js";
 import { checkConnectorAgainstKinds, CONNECTORS_PREFIX } from "../connectors.js";
 import { resolveContentType } from "../content-type.js";
 import { mutateDocument } from "../document-mutation.js";
@@ -373,7 +373,7 @@ export async function installRecipe(
   const staged: DocumentSetWrite[] = [];
   if (commit) bundle = { ...bundle, backend: stagingBackend(backendFor(bundle), staged, { files: true }) };
   const now = options.now ?? new Date().toISOString();
-  const okfVersion = resolveOkfAuthoringVersion(await readBundleOkfVersion(bundle) ?? "0.1");
+  const okfVersion = resolveOkfAuthoringVersion(await readBundleEdition(bundle));
   // Validate before any artifact write, including recipes whose first artifact is a blob.
   const effectiveActor = actor === undefined ? "process:superbee" : actor;
   if (okfVersion !== "0.1" && !isOkfActor(effectiveActor, okfVersion)) {

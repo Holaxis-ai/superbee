@@ -22,6 +22,7 @@ import { assertSafeConceptId } from "@superbee/core/storage";
 import { isAnyRegistryId } from "@superbee/core/page";
 import { compareCodeUnits } from "@superbee/core/code-unit-order";
 import { projectLogicalKindFields } from "@superbee/core/kinds";
+import { resolveOkfEdition } from "@superbee/core/okf-authoring";
 import type { Frontmatter } from "@superbee/core";
 import { ReadAdapterError } from "./read-adapter-error.js";
 import { readQueryPages, VIEW_QUERY_MAX_ROWS, type QueryPage } from "./query-pages.js";
@@ -549,7 +550,7 @@ export async function answerDataRequest(request: DataRequest, context: ViewReque
         .map(({ from, to, text }) => ({ from, to, text }))
         .sort((a, b) => compareCodeUnits(a.from, b.from) || compareCodeUnits(a.to, b.to) || compareCodeUnits(a.text, b.text));
       return {
-        okfVersion: graph.okfVersion ?? "0.1",
+        okfVersion: resolveOkfEdition(graph.okfVersion),
         documents,
         relationships,
         counts: { documents: documents.length, relationships: relationships.length },

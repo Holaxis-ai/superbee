@@ -1,6 +1,7 @@
 /** `bundles.model.v1`: the bundle's declared Kinds and relationships, over the store. */
 import type { z } from "zod";
 import { readBundleOkfVersion } from "@superbee/core/bundle-ops";
+import { resolveOkfEdition } from "@superbee/core/okf-authoring";
 import { projectDomainModelV0 } from "@superbee/core/domain-model";
 import { CONVENTIONS_PREFIX, freshnessHorizonMs, kindDeprecationProblems } from "@superbee/core/kinds";
 import { loadKinds } from "@superbee/core/kinds-load";
@@ -83,7 +84,7 @@ export const bundlesModel = defineOperation(bundlesModelContract, async ({ store
     throw new OperationRefusal("validation_failed");
   }
   // A root that names no edition, or no root at all, is OKF 0.1, as every write reads it.
-  const edition = modelEditionSchema.safeParse(okfVersion ?? "0.1");
+  const edition = modelEditionSchema.safeParse(resolveOkfEdition(okfVersion));
   if (!edition.success || (root && !validVersion(root.version))) throw new OperationRefusal("validation_failed");
   const registry = await loadKinds(bundle);
   // A broken declaration is answered as a warning beside the Kinds that read, never a refusal.

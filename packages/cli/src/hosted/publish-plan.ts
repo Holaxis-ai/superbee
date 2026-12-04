@@ -36,6 +36,7 @@ import {
   nonCanonicalDocumentId,
   parseMarkdown,
   resolveOkfAuthoringVersion,
+  resolveOkfEdition,
   stringifyDoc,
   type OkfDocument,
 } from "@superbee/core";
@@ -285,7 +286,7 @@ function kindBlockers(documents: readonly CreateDocument[], okfVersion: PublishE
   const docs: OkfDocument[] = documents.map((doc) => ({ id: doc.id, ...parseMarkdown(stringifyDoc(doc.frontmatter as OkfDocument["frontmatter"], doc.body), doc.id) }));
   const ids = new Set(docs.map((doc) => doc.id));
   // The actor stands in for the creating person, whom the preview does not know; only its presence matters.
-  const findings = bundleKindFindings(docs, okfVersion ?? "0.1", { actor: "person:publish-preview", producer: HOSTED_PRODUCER });
+  const findings = bundleKindFindings(docs, resolveOkfEdition(okfVersion), { actor: "person:publish-preview", producer: HOSTED_PRODUCER });
   return [
     ...findings.conventions.map((warning) => ({
       path: warning.field !== undefined && ids.has(warning.field) ? `${warning.field}.md` : CONVENTIONS_PREFIX,

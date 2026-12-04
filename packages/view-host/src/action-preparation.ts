@@ -1,4 +1,4 @@
-import { resolveOkfAuthoringVersion } from "@superbee/core/okf-authoring";
+import { resolveOkfAuthoringVersion, resolveOkfEdition } from "@superbee/core/okf-authoring";
 import { prepareDocumentFieldAction } from "@superbee/core/document-field-actions";
 import { droppedLinks, prepareDocumentMutationCandidate } from "@superbee/core/document-mutation";
 import { resolveKindFieldCoordinate, type KindRegistry } from "@superbee/core/kinds";
@@ -21,7 +21,7 @@ function isActionScalar(value: unknown): value is ActionScalar {
 export function prepareViewDocumentAction(doc: OkfDocument, rawAction: unknown, options: ViewActionPreparationContext) {
   const action = parseDocumentAction(rawAction);
   const { registry, timestamp } = options;
-  const okfVersion = resolveOkfAuthoringVersion(options.okfVersion ?? "0.1");
+  const okfVersion = resolveOkfAuthoringVersion(resolveOkfEdition(options.okfVersion));
   const actor = options.actor.trim();
   if (!actor) throw new Error("set an action actor for this View host before proposing writes");
   if (doc.id !== action.docId) throw new Error("the action target does not match the loaded document");

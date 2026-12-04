@@ -8,7 +8,7 @@
  * call is `not_applied`; once one has started, any failure but the store's own refusals before a
  * byte is written is `unknown`.
  */
-import { readBundleOkfVersion } from "@superbee/core/bundle-ops";
+import { readBundleEdition } from "@superbee/core/bundle-ops";
 import {
   BodyReplaceError,
   DocumentNotFoundError,
@@ -162,7 +162,7 @@ export function aliasOf(path: string, other: string): FilesystemIdentityAliasErr
 
 /** The bundle's OKF edition, as Core's mutation reads it (`0.1` when the root names none). */
 export async function bundleEdition(store: StorageBackend): Promise<string> {
-  return (await readBundleOkfVersion({ root: "/", backend: store })) ?? "0.1";
+  return readBundleEdition({ root: "/", backend: store });
 }
 
 /**

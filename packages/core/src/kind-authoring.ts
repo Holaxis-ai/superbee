@@ -304,7 +304,7 @@ export function draftPlanToken(input: {
 
 import { CONVENTION_TYPE, parseConventionDoc, replaceConventionFieldDeclarations } from "./kinds.js";
 import { loadKinds } from "./kinds-load.js";
-import { query, readBundleOkfVersion, readDocVersioned } from "./bundle-ops.js";
+import { query, readBundleEdition, readDocVersioned } from "./bundle-ops.js";
 import { builtinNames, resolveBuiltinSync } from "./builtin-recipes.js";
 import { materializeRecipeForEdition } from "./recipe-lifecycle/install.js";
 import { droppedLinks } from "./body-replace-guards.js";
@@ -461,8 +461,7 @@ function normalizeKindAuthoringType(type: unknown): string {
 /** Build the whole read-only plan: registry + instances -> candidate + forecast + token. */
 export async function prepareKindDraft(bundle: Bundle, type: string, text: KindAuthoringText = {}): Promise<KindDraftPlan> {
   type = normalizeKindAuthoringType(type);
-  const [registry, okfVersionRead] = await Promise.all([loadKinds(bundle), readBundleOkfVersion(bundle)]);
-  const okfVersion = okfVersionRead ?? "0.1";
+  const [registry, okfVersion] = await Promise.all([loadKinds(bundle), readBundleEdition(bundle)]);
   const existing = registry.kinds.get(type);
   if (existing && kindDeclaresAnything(existing)) {
     throw new KindAuthoringError("already-governed", type, { id: existing.id });
@@ -616,12 +615,12 @@ export interface KindDismissalOptions extends KindAuthoringWriteOptions {
 }
 export async function prepareKindDismissal(bundle: Bundle, type: string, options: KindDismissalOptions = {}): Promise<PreparedKindDismissal> {
   type = normalizeKindAuthoringType(type);
-  const [registry, edition] = await Promise.all([loadKinds(bundle), readBundleOkfVersion(bundle)]);
+  const [registry, edition] = await Promise.all([loadKinds(bundle), readBundleEdition(bundle)]);
   const existing = registry.kinds.get(type);
   if (existing && kindDeclaresAnything(existing)) throw new KindAuthoringError("dismiss-governed", type, { id: existing.id });
   if (existing) return { id: existing.id };
   const id = `conventions/${conventionSlugForType(type)}`;
-  const catalog = catalogConventionForType(type, edition ?? "0.1");
+  const catalog = catalogConventionForType(type, edition);
   return {
     id, catalog,
     options: {

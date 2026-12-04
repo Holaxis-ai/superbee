@@ -4,6 +4,16 @@ export const SUPPORTED_OKF_AUTHORING_VERSIONS = ["0.1", "0.2", "0.3"] as const;
 // 0.2, unlike init's 0.3: on 0.3, writeDoc after initBundle with no edition is refused (guarded writes only).
 export const DEFAULT_OKF_AUTHORING_VERSION = "0.2";
 export type OkfAuthoringVersion = (typeof SUPPORTED_OKF_AUTHORING_VERSIONS)[number];
+/** The edition of a bundle whose root declares none: no `index.md`, no `okf_version`, or a blank one. */
+export const UNDECLARED_OKF_EDITION = "0.1";
+
+/**
+ * The one rule for a bundle's edition, from its root's declaration (`okfVersionOfRootIndex`): 0.1
+ * when none is declared, else as written, so an unknown edition stays readable and unwritable.
+ */
+export function resolveOkfEdition<T extends string>(declared: T | null | undefined): T | typeof UNDECLARED_OKF_EDITION {
+  return declared ?? UNDECLARED_OKF_EDITION;
+}
 const SUPPORTED_EDITIONS_TEXT = `${SUPPORTED_OKF_AUTHORING_VERSIONS.slice(0, -1).join(", ")} and ${SUPPORTED_OKF_AUTHORING_VERSIONS.at(-1)}`;
 export type OkfDocumentMutationMode = "create-only" | "overwrite" | "patch" | "replace-document";
 

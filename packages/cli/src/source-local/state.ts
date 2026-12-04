@@ -1,5 +1,6 @@
 /** One lock and one atomic envelope own binding, observation and accepted tuple publication. */
 import { PRIVATE_STATE_MAX_RECORD_BYTES } from "@superbee/board-git";
+import { resolveOkfEdition } from "@superbee/core";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -46,7 +47,7 @@ export function sourceRefusal(reason:string, code:"USAGE"|"RUNTIME"|"CONFLICT"="
 export type SourceEdition = "0.1"|"0.2"|"0.3";
 /** The edition a source binds and writes for: an undeclared bundle is OKF 0.1; an edition the overlay does not write is refused here, before any binding. */
 export function sourceEdition(edition:string|null|undefined):SourceEdition {
-  const declared=edition??"0.1";
+  const declared=resolveOkfEdition(edition);
   if(declared==="0.1"||declared==="0.2"||declared==="0.3")return declared;
   throw new CliError("USAGE",`Local source operation refused (okf_edition_unsupported): source feeds write OKF 0.1, 0.2 and 0.3 bundles, and this bundle declares OKF ${JSON.stringify(declared)}.`,
     {details:{reason:"okf_edition_unsupported",edition:declared}});
