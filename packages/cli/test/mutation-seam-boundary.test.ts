@@ -17,12 +17,12 @@ const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "../src");
 
 /** Files that call Core's document writers directly, each with the reason it does not run an operation. */
 const DIRECT_CORE_WRITERS: Record<string, string> = {
-  "mutate.ts": "runMutation/mutateDoc: Core's mutateDocument for Artifact create's record write, not yet on operations.",
+  "mutate.ts": "runMutation/mutateDoc: Core's mutateDocument for Artifact create's supersede patch, which does not validate against a Kind; documents.update.v1 always does.",
 };
 
 /** Commands that write through `mutate.ts`'s `runMutation`/`mutateDoc` instead of an operation. */
 const CORE_WRITE_COMMANDS: Record<string, string> = {
-  "commands/artifact.ts": "Artifact create writes its blob and then its record; the record write is not yet on operations.",
+  "commands/artifact.ts": "Artifact create's --supersedes marks the prior superseded without Kind validation; its record create runs documents.create.v1.",
 };
 
 function typeScriptFiles(dir: string): string[] {
