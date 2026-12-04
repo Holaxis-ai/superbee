@@ -208,6 +208,7 @@ export async function runOperation<Input extends z.ZodObject, Data extends z.Zod
   door: {
     readonly maximumInputBytes?: number;
     readonly maximumOutputBytes?: number;
+    /** Must not throw: it runs while the failure is being turned into a refusal. */
     readonly thrown?: (error: unknown) => void;
   } = {},
 ): Promise<OperationAnswer<z.output<Data>>> {

@@ -272,6 +272,7 @@ function createViewWorkspace(
     const answer = await runOperation(operationId, input);
     if (answer.ok) return answer.data;
     const { code, message } = answer.error;
+    // Deliberately not the CLI's refusal table: a View workspace client reads these three codes.
     const cliCode = code === "invalid_input" || code === "result_too_large" ? "USAGE" : code === "document_not_found" ? "NOT_FOUND" : "RUNTIME";
     throw new CliError(cliCode, message, { details: { ...answer.error } });
   };
