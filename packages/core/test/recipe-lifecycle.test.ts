@@ -1512,8 +1512,8 @@ function withoutReferenceStamp(doc: OkfDocument): OkfDocument {
   return { ...doc, frontmatter };
 }
 
-test("Reference evolution: reference-only recipes stamp, replace and settle in both editions without changing definition counts", async () => {
-  for (const edition of ["0.1", "0.2"]) {
+test("Reference evolution: reference-only recipes stamp, replace and settle in every edition without changing definition counts", async () => {
+  for (const edition of ["0.1", "0.2", "0.3"]) {
     const { bundle, backend, recipe } = await referenceFixture(edition);
     const installed = await readDoc(bundle, "references/guide");
     assert.equal(readRecipeStamp(installed)?.definition, definitionDigest(installed));
@@ -1545,7 +1545,7 @@ test("Reference evolution: reference-only recipes stamp, replace and settle in b
     assert.equal(written.frontmatter.title, "Updated title");
     assert.equal(written.frontmatter.order, 8);
     assert.equal((written.frontmatter.generated as { by: string }).by, "upstream/author");
-    assert.equal(written.frontmatter[edition === "0.2" ? "superbee_updated_by" : "actor"], "process:reference-evolver");
+    assert.equal(written.frontmatter[edition === "0.1" ? "actor" : "superbee_updated_by"], "process:reference-evolver");
     assert.equal(readRecipeStamp(written)?.version, "2");
     assert.equal(readRecipeStamp(written)?.definition, definitionDigest(written));
     const settled = await planRecipeEvolution(bundle, desired);

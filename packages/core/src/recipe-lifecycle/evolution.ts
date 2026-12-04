@@ -12,7 +12,7 @@ import { checkConnectorAgainstKinds, CONNECTOR_TYPE, CONNECTORS_PREFIX } from ".
 import { classifyKindChanges } from "../kind-changes.js";
 import { resolveContentType } from "../content-type.js";
 import { DocumentNotFoundError, mutateDocument } from "../document-mutation.js";
-import { applyV02MutationMetadata } from "../document-write-policy.js";
+import { applyDocumentMutationMetadata } from "../document-write-policy.js";
 import { InvalidInputError, OkfActorError } from "../errors.js";
 import { normalizeDocumentBodyForStorage } from "../frontmatter.js";
 import {
@@ -166,10 +166,24 @@ interface EvolutionProof {
   desired_version?: Version;
 }
 
+/** OKF 0.2 and 0.3 carry `generated` provenance and a write policy; 0.1 has neither. */
+function hasProvenance(okfVersion: string): okfVersion is "0.2" | "0.3" {
+  return okfVersion === "0.2" || okfVersion === "0.3";
+}
+
+/** The edition's write policy and provenance metadata, as a mutation would apply them. */
+function evolutionMetadata(
+  okfVersion: "0.2" | "0.3",
+  id: ConceptId,
+  opts: Parameters<typeof applyDocumentMutationMetadata>[0],
+): ReturnType<typeof applyDocumentMutationMetadata> {
+  return applyDocumentMutationMetadata(opts, okfVersion === "0.3" ? { okfVersion, id } : { okfVersion });
+}
+
 function comparableRecipeDoc(doc: OkfDocument, okfVersion: string): OkfDocument {
   const { timestamp: _timestamp, [RECIPE_STAMP_KEY]: _stamp, ...frontmatter } = doc.frontmatter;
   const generated = plainRecord(frontmatter.generated);
-  if (okfVersion === "0.2" && generated) {
+  if (hasProvenance(okfVersion) && generated) {
     const { at: _at, ...rest } = generated;
     if (Object.keys(rest).length > 0) frontmatter.generated = rest;
     else delete frontmatter.generated;
@@ -700,9 +714,9 @@ async function prepareRecipeEvolution(bundle: Bundle, sourceRecipe: LoadedRecipe
         parsedDesired.reservedFieldPaths.join(","),
       );
     }
-    if (okfVersion === "0.2") {
+    if (hasProvenance(okfVersion)) {
       try {
-        applyV02MutationMetadata({
+        evolutionMetadata(okfVersion, target.id, {
           candidate: { frontmatter: target.frontmatter, body: target.body },
           meaningfulChangeAt: "1970-01-01T00:00:00.000Z",
           allowGeneratedProvenanceSeed: false,
@@ -713,7 +727,7 @@ async function prepareRecipeEvolution(bundle: Bundle, sourceRecipe: LoadedRecipe
           blockers,
           "RECIPE_EVOLUTION_WRITE_POLICY_INVALID",
           target.id,
-          `recipe convention cannot satisfy the OKF v0.2 write policy: ${error.message}`,
+          `recipe convention cannot satisfy the OKF v${okfVersion} write policy: ${error.message}`,
         );
       }
     }
@@ -775,9 +789,9 @@ async function prepareRecipeEvolution(bundle: Bundle, sourceRecipe: LoadedRecipe
     const mergeBaseline = stage ? retirementMergeBaseline(existing.doc, target, stage.coordinates) : existing.doc;
     const merged = additiveConventionCandidate(mergeBaseline, target, blockers, hasUnchangedRecipeBaseline);
     let candidate = merged.candidate;
-    if (okfVersion === "0.2") {
+    if (hasProvenance(okfVersion)) {
       try {
-        const withMetadata = applyV02MutationMetadata({
+        const withMetadata = evolutionMetadata(okfVersion, candidate.id, {
           existing: existing.doc,
           candidate: { frontmatter: candidate.frontmatter, body: candidate.body },
           meaningfulChangeAt: "1970-01-01T00:00:00.000Z",
@@ -790,7 +804,7 @@ async function prepareRecipeEvolution(bundle: Bundle, sourceRecipe: LoadedRecipe
           blockers,
           "RECIPE_EVOLUTION_WRITE_POLICY_INVALID",
           target.id,
-          `prospective convention cannot satisfy the OKF v0.2 write policy: ${error.message}`,
+          `prospective convention cannot satisfy the OKF v${okfVersion} write policy: ${error.message}`,
         );
       }
     }
@@ -917,9 +931,9 @@ async function prepareRecipeEvolution(bundle: Bundle, sourceRecipe: LoadedRecipe
       continue;
     }
     let candidate = ownedAssetReplacement(existing.doc, target);
-    if (okfVersion === "0.2") {
+    if (hasProvenance(okfVersion)) {
       try {
-        const withMetadata = applyV02MutationMetadata({
+        const withMetadata = evolutionMetadata(okfVersion, candidate.id, {
           existing: existing.doc,
           candidate: { frontmatter: candidate.frontmatter, body: candidate.body },
           meaningfulChangeAt: "1970-01-01T00:00:00.000Z",
@@ -932,7 +946,7 @@ async function prepareRecipeEvolution(bundle: Bundle, sourceRecipe: LoadedRecipe
           blockers,
           "RECIPE_EVOLUTION_WRITE_POLICY_INVALID",
           target.id,
-          `prospective Connector cannot satisfy the OKF v0.2 write policy: ${error.message}`,
+          `prospective Connector cannot satisfy the OKF v${okfVersion} write policy: ${error.message}`,
         );
       }
     }
@@ -987,10 +1001,10 @@ async function prepareRecipeEvolution(bundle: Bundle, sourceRecipe: LoadedRecipe
     const target = recipeDocumentForApply({ ...reference.doc, body: normalizeDocumentBodyForStorage(reference.doc.body) }, okfVersion, "1970-01-01T00:00:00.000Z");
     const existing = await readRecipeDocIfPresent(bundle, target.id);
     let candidate = existing ? ownedAssetReplacement(existing.doc, target) : target;
-    if (existing && okfVersion === "0.2") {
+    if (existing && hasProvenance(okfVersion)) {
       const producer = plainRecord(existing.doc.frontmatter.generated)?.by;
       try {
-        candidate = { id: target.id, ...applyV02MutationMetadata({
+        candidate = { id: target.id, ...evolutionMetadata(okfVersion, target.id, {
           existing: existing.doc,
           candidate: { frontmatter: candidate.frontmatter, body: candidate.body },
           ...(typeof producer === "string" ? { producer } : {}),
@@ -999,7 +1013,7 @@ async function prepareRecipeEvolution(bundle: Bundle, sourceRecipe: LoadedRecipe
         }) };
       } catch (error) {
         if (!(error instanceof InvalidInputError)) throw error;
-        evolutionBlocker(blockers, "RECIPE_EVOLUTION_WRITE_POLICY_INVALID", target.id, `prospective Reference cannot satisfy the OKF v0.2 write policy: ${error.message}`);
+        evolutionBlocker(blockers, "RECIPE_EVOLUTION_WRITE_POLICY_INVALID", target.id, `prospective Reference cannot satisfy the OKF v${okfVersion} write policy: ${error.message}`);
       }
     }
     const wanted = contentVersion(comparableRecipeDoc(candidate, okfVersion));

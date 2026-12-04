@@ -1435,22 +1435,24 @@ test("recipe evolve: write-policy-invalid source metadata blocks the whole plan 
       { ...beta, frontmatter: { ...beta.frontmatter, generated: { by: "not a valid actor" } } },
     ],
   };
-  const dir = await tempDir();
-  try {
-    const bundle = await initBundle(dir);
-    await installRecipe(bundle, initial, { now: T });
-    const alphaBefore = await readDoc(bundle, "conventions/alpha");
+  for (const okfVersion of ["0.2", "0.3"]) {
+    const dir = await tempDir();
+    try {
+      const bundle = await initBundle(dir, { okfVersion });
+      await installRecipe(bundle, initial, { now: T });
+      const alphaBefore = await readDoc(bundle, "conventions/alpha");
 
-    const plan = await planRecipeEvolution(bundle, desired);
-    assert.equal(plan.ready, false);
-    assert.ok(plan.blockers.some((blocker) => blocker.code === "RECIPE_EVOLUTION_WRITE_POLICY_INVALID"));
-    await assert.rejects(
-      applyRecipeEvolution(bundle, desired, plan.plan_token),
-      (error: unknown) => classifyBundleError(error).code === "CONFLICT",
-    );
-    assert.deepEqual(await readDoc(bundle, "conventions/alpha"), alphaBefore);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
+      const plan = await planRecipeEvolution(bundle, desired);
+      assert.equal(plan.ready, false, okfVersion);
+      assert.ok(plan.blockers.some((blocker) => blocker.code === "RECIPE_EVOLUTION_WRITE_POLICY_INVALID"), okfVersion);
+      await assert.rejects(
+        applyRecipeEvolution(bundle, desired, plan.plan_token),
+        (error: unknown) => classifyBundleError(error).code === "CONFLICT",
+      );
+      assert.deepEqual(await readDoc(bundle, "conventions/alpha"), alphaBefore, okfVersion);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   }
 });
 
