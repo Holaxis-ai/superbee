@@ -1,6 +1,6 @@
 {
   "name": "@superbee/core",
-  "version": "0.4.11-pre.1",
+  "version": "0.4.11-pre.2",
   "type": "module",
   "description": "Superbee engine: reads and writes Open Knowledge Format (OKF) bundles, with Kinds, cross-links, derived backlinks, freshness and versioned writes.",
   "license": "Apache-2.0",
