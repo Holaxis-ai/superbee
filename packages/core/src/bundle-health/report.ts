@@ -214,12 +214,6 @@ export interface OkfUpgradeFinding {
   affectedDocuments: number;
 }
 
-export interface IgnoredHorizonRow {
-  type: string;
-  convention: string;
-  horizon: string;
-}
-
 export interface BundleHealthReport {
   /** The root index's declared edition; undefined when absent or unreadable. */
   okfVersion: string | undefined;
@@ -246,11 +240,6 @@ export interface BundleHealthReport {
   invalidStaleAfter: ValueRow[];
   invalidTimestamps: FieldValueRow[];
   invalidLegacyTimestamps: FieldValueRow[];
-  /**
-   * Present only on a v0.3 bundle with a Kind that declares a `freshness_horizon`: OKF 0.3 judges
-   * freshness by each document's `stale_after` alone, so the horizon has no effect there.
-   */
-  ignoredFreshnessHorizons?: IgnoredHorizonRow[];
   /** Null on v0.1, an undeclared edition, or an empty bundle. */
   trust: TrustTierCounts | null;
   views: ViewSurfaceHealth;
@@ -555,12 +544,6 @@ export async function bundleHealth(bundle: Bundle, options: BundleHealthOptions 
     }
   }
 
-  const ignoredFreshnessHorizons: IgnoredHorizonRow[] = okfVersion === "0.3"
-    ? [...registry.kinds.values()]
-      .filter((kind) => freshnessHorizonMs(kind) !== undefined)
-      .map((kind) => ({ type: kind.governs, convention: kind.id, horizon: kind.freshnessHorizon! }))
-    : [];
-
   // Trust tiers are edition-specific (SPEC 5.3).
   const trust = bundleTrustTierCounts(okfVersion, docs);
 
@@ -655,7 +638,6 @@ export async function bundleHealth(bundle: Bundle, options: BundleHealthOptions 
     invalidStaleAfter,
     invalidTimestamps,
     invalidLegacyTimestamps,
-    ...(ignoredFreshnessHorizons.length ? { ignoredFreshnessHorizons } : {}),
     trust,
     views,
     crossBundle,

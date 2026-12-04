@@ -394,7 +394,7 @@ test("status: invalid_stale_after covers every stored shape, caps rows, preserve
   }
 });
 
-test("status on a default OKF 0.3 bundle: invalid timestamps are reported and the ignored 24h horizon is named", async () => {
+test("status on a default OKF 0.3 bundle: invalid timestamps are reported", async () => {
   const dir = await tempDir();
   try {
     await init(["--dir", dir, "--json"], { stdout: () => {} });
@@ -407,10 +407,6 @@ test("status on a default OKF 0.3 bundle: invalid timestamps are reported and th
     const fields = result.invalid_timestamp_fields as { rows: unknown[]; reason: string };
     assert.deepEqual(fields.rows, [{ id: "context-notes/bad", type: "Context Note", field: "generated.at", value: "yesterday" }]);
     assert.match(fields.reason, /OKF 0\.3 timestamps require a date or an RFC 3339 date-time/);
-    const ignored = result.freshness_horizon_ignored as { total: number; rows: unknown[]; reason: string };
-    assert.equal(ignored.total, 1);
-    assert.deepEqual(ignored.rows, [{ type: "Context Note", convention: "conventions/context-note", horizon: "24h" }]);
-    assert.match(ignored.reason, /freshness_horizon has no effect/);
     assert.deepEqual(decode(await runToon(["--dir", dir])), result);
   } finally {
     await rm(dir, { recursive: true, force: true });

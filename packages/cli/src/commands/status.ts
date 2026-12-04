@@ -89,8 +89,7 @@ Category semantics (one line each):
                       it into the graph or delete it if it is unintended. Self-links do not count.
   stale              A doc on/after its standard 'stale_after' instant, or a governed doc whose
                       meaningful-change time is older than its kind's freshness horizon. On
-                      v0.3 only 'stale_after' counts; 'freshness_horizon_ignored' names the Kinds
-                      whose horizon therefore has no effect.
+                      v0.3 only 'stale_after' counts.
   invalid_stale_after  A v0.2 or v0.3 doc carrying an unreadable 'stale_after' (on v0.2 including
                       date-only values).
                       Its deadline cannot be evaluated; the stored value is preserved. Applies
@@ -389,13 +388,6 @@ function statusRecord(
       ...invalidLegacyTimestamps,
       reason: "The effective legacy timestamp is not a valid ISO-8601 date and time with an explicit UTC offset. Stored values remain unchanged.",
       help: "Use evidence of the intended instant to repair timestamp with Z or a numeric UTC offset in the document frontmatter, or remove the optional timestamp. No offset is inferred.",
-    };
-  }
-  if (report.ignoredFreshnessHorizons) {
-    out.freshness_horizon_ignored = {
-      ...cap(report.ignoredFreshnessHorizons, limit),
-      reason: "OKF 0.3 judges freshness by each document's stale_after deadline only, so these Kinds' freshness_horizon has no effect in this bundle.",
-      help: `${cliInvocation()} doc update <id> --stale-after <ISO-8601 instant with Z or UTC offset>  — give a document that should expire a deadline`,
     };
   }
   if (noTimestamp.total > 0) out.no_timestamp_docs = noTimestamp;
