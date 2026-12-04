@@ -2225,3 +2225,30 @@ test("evolution scopes added relationships to their source and does not hide a n
     assert.equal(plan.blockers.some(b => b.code === "RECIPE_EVOLUTION_INSTANCE_INVALID" && b.id === "source"), source === "Widget");
   }
 });
+
+test("a recipe that keeps workflow values in status installs on 0.1 and is refused before any write on 0.2 and 0.3", async () => {
+  const recipe: LoadedRecipe = {
+    id: "probe-ticket", title: "Probe ticket", version: "1", summary: "Tickets.", offer: "Tickets.", source: "test:probe-ticket",
+    pages: [], governs: ["Ticket"], warnings: [], references: [],
+    docs: [{ id: "conventions/ticket", frontmatter: {
+      type: "Convention", title: "Ticket", governs: "Ticket",
+      fields: { required: ["title", "status"], values: { status: ["open", "closed"] } },
+    }, body: "# Ticket\n" }],
+  };
+  for (const edition of ["0.1", "0.2", "0.3"] as const) {
+    const backend = new MemoryBackend();
+    await backend.writeReserved("", "index.md", `---\nokf_version: '${edition}'\n---\n`);
+    const bundle: Bundle = { root: "mem://status-workflow", backend };
+    if (edition === "0.1") {
+      assert.equal((await installRecipe(bundle, recipe, { now: NOW })).changed, true);
+      continue;
+    }
+    const refusal = (error: unknown) => error instanceof RecipeInputError
+      && error.message.includes("convention 'conventions/ticket' keeps workflow values in 'status' (open, closed)")
+      && error.message.includes(`an OKF v${edition} bundle reserves 'status' for draft, stable and deprecated`)
+      && error.message.includes("'progress_status'");
+    assert.throws(() => prepareRecipeInstall(recipe, { okfVersion: edition, now: NOW }), refusal, edition);
+    await assert.rejects(installRecipe(bundle, recipe, { now: NOW }), refusal, edition);
+    assert.deepEqual(await backend.list(), [], edition);
+  }
+});

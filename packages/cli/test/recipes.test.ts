@@ -2912,7 +2912,12 @@ test("recipe evolve: retained local status enums are diagnosed on the prospectiv
   const backend = new MemoryBackend();
   const bundle: Bundle = { root: "mem://recipe-local-lifecycle", backend };
   await backend.writeReserved("", "index.md", "---\nokf_version: '0.2'\n---\n");
-  await installRecipe(bundle, widgetRecipe("1", widgetFields(["title"], ["status"], { status: ["investigating", "closed"] })), { now: T });
+  // Install refuses a recipe with workflow values in status, so the values are a local edit, as on
+  // a bundle that holds them from before.
+  await installRecipe(bundle, widgetRecipe("1", widgetFields(["title"], ["status"])), { now: T });
+  const installed = await backend.read("conventions/widget");
+  const fields = installed.doc.frontmatter.fields as Record<string, unknown>;
+  await backend.write("conventions/widget", { ...installed.doc, frontmatter: { ...installed.doc.frontmatter, fields: { ...fields, values: { status: ["investigating", "closed"] } } } }, { expectedVersion: installed.version });
   const desired = widgetRecipe("2", widgetFields(["title"], ["colour"]));
   const plan = await planRecipeEvolution(bundle, desired);
   assert.equal(plan.ready, false);

@@ -10,12 +10,14 @@ import { FrontmatterRefusedError, InvalidInputError, OkfActorError } from "../er
 import { stringifyDoc } from "../frontmatter.js";
 import { FrontmatterLimitError, MalformedDocumentError } from "../frontmatter-contract.js";
 import { authoredOkfActorForms, isOkfActor } from "../okf-actor.js";
+import { OKF_LIFECYCLE_STATUSES } from "../okf-lifecycle.js";
 import { resolveOkfAuthoringVersion, type OkfAuthoringVersion } from "../okf-authoring.js";
 import {
   CONVENTION_TYPE,
   CONVENTIONS_PREFIX,
   PROGRESS_STATUS_FIELD,
   buildKindRegistry,
+  parseConventionDoc,
   progressStatusStorageField,
   type KindRegistry,
 } from "../kinds.js";
@@ -254,6 +256,7 @@ export function prepareRecipeInstall(
   }
   const source = cloneRecipeData(recipe);
   const materialized = materializeRecipeForEdition(source, options.okfVersion);
+  assertConventionsHoldRecords(materialized, options.okfVersion);
   assertConnectorsWritable(materialized, options.okfVersion);
   assertReferencesWritable(materialized, options.okfVersion);
   const identity = recipeStampIdentity(source, materialized);
@@ -268,6 +271,25 @@ export function prepareRecipeInstall(
     pages: materialized.pages.map((page) => ({ ...page, registry: document(page.registry) })),
     references: materialized.references.map((reference) => ({ ...reference, doc: stamped(reference.doc) })),
   };
+}
+
+/**
+ * From OKF 0.2 on, `status` is the lifecycle field (draft, stable, deprecated). A recipe convention
+ * that keeps workflow values there would install a Kind whose every record is refused, so the
+ * install is refused instead. On 0.1 `status` is the workflow field and the recipe works.
+ */
+function assertConventionsHoldRecords(recipe: LoadedRecipe, okfVersion: OkfAuthoringVersion): void {
+  if (okfVersion === "0.1") return;
+  for (const doc of recipe.docs) {
+    const parsed = parseConventionDoc(doc, { okfVersion });
+    if (!parsed.ok || !parsed.warnings.some((warning) => warning.code === "OKF_WORKFLOW_STATUS_COLLISION")) continue;
+    throw new RecipeInputError(
+      `recipe '${recipe.id}' convention '${doc.id}' keeps workflow values in 'status' ` +
+        `(${parsed.kind.fields.values.status!.join(", ")}), but an OKF v${okfVersion} bundle reserves 'status' for ` +
+        `${OKF_LIFECYCLE_STATUSES.slice(0, -1).join(", ")} and ${OKF_LIFECYCLE_STATUSES.at(-1)}, so the Kind could not hold a record; ` +
+        "nothing was written. Declare the workflow field as 'progress_status' in the recipe.",
+    );
+  }
 }
 
 export interface RecipeInstallTargetInspection {
