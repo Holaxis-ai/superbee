@@ -1,6 +1,7 @@
 import { InvalidInputError } from "./errors.js";
 
 export const SUPPORTED_OKF_AUTHORING_VERSIONS = ["0.1", "0.2", "0.3"] as const;
+// 0.2, unlike init's 0.3: on 0.3, writeDoc after initBundle with no edition is refused (guarded writes only).
 export const DEFAULT_OKF_AUTHORING_VERSION = "0.2";
 export type OkfAuthoringVersion = (typeof SUPPORTED_OKF_AUTHORING_VERSIONS)[number];
 const SUPPORTED_EDITIONS_TEXT = `${SUPPORTED_OKF_AUTHORING_VERSIONS.slice(0, -1).join(", ")} and ${SUPPORTED_OKF_AUTHORING_VERSIONS.at(-1)}`;
