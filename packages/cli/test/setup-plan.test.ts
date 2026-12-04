@@ -125,8 +125,8 @@ test("fallback invocation rewrites executable heads, not operands or private-sta
   })));
   assert.deepEqual(older, {
     action: "inspect", command: ["npx", "superbee@0.4.10", "setup", "migrate-state"],
-    description: "~/.agentstate holds private state from an older release, which this version does not copy", mutates: false,
-    approval: { required: false, reason: null },
+    description: "~/.agentstate holds private state from an older release, which this version does not copy", mutates: true,
+    approval: { required: true, reason: "This writes to the user-level Superbee private-state directory." },
   });
 });
 
