@@ -176,6 +176,7 @@ function mutatesCapability(capability: SetupCapability): boolean {
     return command.startsWith("superbee setup harden-state")
       || command.startsWith("superbee setup quarantine-state")
       || command.startsWith("chmod ")
+      || command.endsWith(" setup migrate-state")
       || command.includes(" mv ");
   }
   return false;

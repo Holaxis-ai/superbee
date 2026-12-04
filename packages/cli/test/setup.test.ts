@@ -381,11 +381,13 @@ test("setup names the last release that copies an older release's state, and has
     command: "npx superbee@0.4.10 setup migrate-state",
   });
   await setup(["--host", "codex", "--json"], injected);
-  const plan = JSON.parse(output) as { setup: { status: string; next: { action: string; command: string[]; mutates: boolean } } };
+  const plan = JSON.parse(output) as { setup: { status: string; next: { action: string; command: string[]; mutates: boolean; approval: { required: boolean } } } };
   assert.equal(plan.setup.status, "blocked");
   assert.equal(plan.setup.next.action, "inspect");
   assert.deepEqual(plan.setup.next.command, ["npx", "superbee@0.4.10", "setup", "migrate-state"]);
-  assert.equal(plan.setup.next.mutates, false);
+  // The older release downloads a package and copies private state: a mutation that needs approval.
+  assert.equal(plan.setup.next.mutates, true);
+  assert.equal(plan.setup.next.approval.required, true);
   await assert.rejects(setup(["migrate-state", "--json"], deps(() => {})),
     (error: unknown) => error instanceof CliError && error.code === "USAGE" && /unknown setup subcommand: migrate-state/.test(error.message));
 });
