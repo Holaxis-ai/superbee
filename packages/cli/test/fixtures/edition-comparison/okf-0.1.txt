@@ -1,0 +1,3537 @@
+# Edition comparison record for the bundle "okf-0.1".
+# Generated; do not edit. Re-record after an intended change: npm run test:edition-baseline -w @superbee/cli
+
+== corpus
+assets/sample.txt sha256:0c81340438ffad63dbc2d0a849b63d7b610734eeb4340e3f8c7037ac8cbff246
+conventions/field-note.md sha256:f50dbc81f8431e6c49c7ac11e8f55a250a98b19083f14cf869735c2d4defd162
+conventions/legacy-task.md sha256:3e4dcb8c77b777460921bc3b7b962fc5bb300ec433e151c5ac611f4ed7ea9cb4
+conventions/work-item.md sha256:49023791baf2cfdb8250aee28a9013839d4fbe9ba1c11b2fd39bb3692127ec38
+docs/actor-free-form.md sha256:469426b5ef550e1c46d67edadc74702c3977aa7a0a7d9dbe1d142806b366b4c4
+docs/actor-human.md sha256:ad7a49ca55a054579ee933ba7c499fea88321b120dc12f95ebfc1aa2ff151311
+docs/actor-producer.md sha256:a638d157a322fab5ec98fec85623400dfe887d2f7f171520c99f44bb10a62c69
+docs/actor-team.md sha256:b512c31dc572de969577084817201a8a6bd9c401476be8e51d260e1782e117b7
+docs/broken-yaml.md sha256:3206690a8bbbeb5e28ac9dd1c7b812ecaaabcba7818577fade9a451f250699cf
+docs/deadline-date-only.md sha256:55d016d25a45ba533ad2dcccae2c216881c76d71c5dc4114625387b58d1b7f2d
+docs/deadline-future.md sha256:d386b88be3f760ba88b9052901d28e197952727e0eb9f9df896b099dc4a4a320
+docs/deadline-invalid.md sha256:78f55206c56e30eb2f31a48723058c86c1f2deb4306f27b5669532b67bca0997
+docs/deadline-past.md sha256:ea73a30369c4ae1386ba9caf981bb741a1e24928e681cdeaf2485318ad26995a
+docs/empty-values.md sha256:f63e683ee18ab75b099c9860ff566773c22a0adc044661a7cb2c2da4b879c7db
+docs/links.md sha256:c1716dad47e3f18d45efb60001d60677dccf725ad8bc50e5e551ef739f8a2f8f
+docs/no-frontmatter.md sha256:f73bcb8ddd6a4caa97e32001663c663d33ea1ceaa7298d307637dbf2698fe9c0
+docs/numeric-title.md sha256:add3e56f7bf5e68680c1ab4bf5debd8412042d74c139400cb39d9f9e4b7d7a2c
+docs/sources-author.md sha256:5bea52a50f55c15a3ac9d4115d16261ec3290698c3180aed270b6c458f841bda
+docs/sources-bare.md sha256:094a2a83604645326f2c0bbdc421f6cb5f7b0300d55c8a3deb35e5b5f636234b
+docs/sources-list.md sha256:61bf030bd3dbf510811b70820d7324b91a2bc0d90407c191587ef8719e2b85b0
+docs/target.md sha256:07425564f6827c66eabcae06404c47618b1372af84acbc0b25ec7db81355ffbf
+docs/untyped.md sha256:18d679c81e0838c9a34d6fd4d71b2a609dc9bbee5aaad1b11390ed9988b4e9f3
+docs/usage-window.md sha256:0c9ca08e36ec9897fe24fc8fdda4e50a25491407e9eeeac807d8244a1258665c
+docs/verified-current.md sha256:e9acb7d9dec9a65d0fa9ee4480966440b6946381bcc4040e9d9351f3f633086e
+docs/verified-machine.md sha256:c3e1597780accf87c055731ce4da71dba5278b1d163f444742b483487ba75eee
+docs/verified-stale.md sha256:8b6c86ee310daa385a160e6d166d67eb142e4d85563ec2e28ba28724b5624430
+index.md sha256:aa7d0707923055e628cf769ffe107d60453bbfa21e3c37c1bd987eacde50045b
+legacy-tasks/first.md sha256:e568a94963e1d87e7dbf93da92c101ed3b680ceb6387171faddfcb6a74678a1c
+legacy-tasks/second.md sha256:53bc6a49e2508779cc4aa020314c72897af93536b1a71818c9ad0454a8b02a88
+log.md sha256:0e12c646e817966110279c89028349d39c16336cd674c7401de901f2cf4ba372
+notes/generated-date-only.md sha256:e5d55a082e2d1bd28945315e837e6312fd775804da87a634c16f6206d32f4443
+notes/generated-invalid.md sha256:784c23569fe3385351e9fd0093659707e79f91bb9ce322a7e69bbf286ef8d001
+notes/generated-no-zone.md sha256:29a5905ba29849011a8e91fa52de522fa15cceef59ccd03c6c43e6486092791f
+notes/generated-offset.md sha256:56b5384d101bbbe09775f9f1c1b4f6e2324a1b25191b3d9ee4add63787b67476
+notes/generated-yaml-native.md sha256:365e0b41816d967052bf5cf4d8c668f465d3a2c46d6193f59e9b951dcdaa44c0
+notes/generated-zulu.md sha256:9ccdcd64d1b6329d7be7a5c3f0d4e1fce4e0e87be078ddd411c956e7a8641331
+notes/legacy-timestamp-native.md sha256:10d506203f3c06d1a21c3966fc4275e2125a7b95363c07bfaf3cb524557d7c3c
+notes/legacy-timestamp.md sha256:153dea7034d478b615cbb349782fb407fb604aedd93e2ce1849d78e4c910f79c
+notes/recent.md sha256:9c2d53f1463b8bf1ba1f7902f0ed4db6990a6bb1f5e5f2cea3bf8eed74958b36
+work-items/first.md sha256:6c7e2224fb7dae560a0207a8440b05f3d6664a0ebfad41689be06b31a25e40eb
+work-items/second.md sha256:f3e73d07f3d7056c303fa574e135540e3ac391a08b6b6fb671346d418241e49b
+
+== 01 read-links: superbee doc read docs/links
+exit 0
+-- stdout
+| id: docs/links
+| type: Reference
+| title: Links in each form
+| resource: docs/target.md
+| tags: "alpha, beta"
+| head_version: "sha256:c1716dad47e3f18d45efb60001d60677dccf725ad8bc50e5e551ef739f8a2f8f"
+| body: "Inline: [target](target.md).\n\nReference style: [the target][ref].\n\nAngle brackets: [target again](<target.md>).\n\nBundle-absolute: [root target](/docs/target.md).\n\nTo an untyped document: [untyped](untyped.md).\n\nTo a missing document: [missing](missing.md).\n\nExternal: [example](https://example.com/page).\n\n[ref]: target.md\n"
+-- stderr: empty
+-- files: unchanged
+
+== 02 read-legacy-native-timestamp: superbee doc read notes/legacy-timestamp-native
+exit 0
+-- stdout
+| id: notes/legacy-timestamp-native
+| type: Field Note
+| title: "Legacy timestamp, YAML native"
+| timestamp: "2026-01-10T08:00:00.000Z"
+| head_version: "sha256:10d506203f3c06d1a21c3966fc4275e2125a7b95363c07bfaf3cb524557d7c3c"
+| body: "First-edition clock written as a YAML timestamp.\n"
+-- stderr: empty
+-- files: unchanged
+
+== 03 read-broken-yaml: superbee doc read docs/broken-yaml
+exit 1
+-- stdout
+| error:
+|   code: RUNTIME
+|   message: "malformed frontmatter in 'docs/broken-yaml.md': unexpected end of the stream within a flow collection at line 2, column 1: — fix the YAML or remove the file"
+|   details:
+|     frontmatter:
+|       code: FRONTMATTER_MALFORMED
+|       document: docs/broken-yaml.md
+-- stderr: empty
+-- files: unchanged
+
+== 04 read-untyped: superbee doc read docs/untyped
+exit 0
+-- stdout
+| id: docs/untyped
+| title: Untyped document
+| head_version: "sha256:18d679c81e0838c9a34d6fd4d71b2a609dc9bbee5aaad1b11390ed9988b4e9f3"
+| body: "No type, so not a concept on every edition.\n"
+-- stderr: empty
+-- files: unchanged
+
+== 05 read-missing: superbee doc read docs/missing
+exit 6
+-- stdout
+| error:
+|   code: NOT_FOUND
+|   message: no concept document at id 'docs/missing'
+|   help: npx --no-install superbee list
+-- stderr: empty
+-- files: unchanged
+
+== 06 read-field: superbee doc read docs/verified-current --field verified
+exit 0
+-- stdout
+| [{"by":"human:sample-reviewer","at":"2026-03-01T00:00:00Z"}]
+-- stderr: empty
+-- files: unchanged
+
+== 07 list: superbee list --limit 100
+exit 0
+-- stdout
+| count: 37
+| docs[37]{id,type,title,timestamp}:
+|   notes/recent,Field Note,Recent note,"2026-06-01T06:00:00Z"
+|   docs/verified-stale,Reference,Verified before it was written,"2026-04-01T00:00:00Z"
+|   docs/verified-current,Reference,Verified after it was written,"2026-02-01T00:00:00Z"
+|   docs/verified-machine,Reference,Verified by a process,"2026-02-01T00:00:00Z"
+|   notes/generated-no-zone,Field Note,"Generated at, no zone","2026-01-15T10:00:00"
+|   notes/generated-yaml-native,Field Note,"Generated at, YAML timestamp","2026-01-15T10:00:00Z"
+|   notes/generated-zulu,Field Note,"Generated at, UTC","2026-01-15T10:00:00Z"
+|   notes/generated-offset,Field Note,"Generated at, with offset","2026-01-15T10:00:00+02:00"
+|   notes/generated-date-only,Field Note,"Generated at, date only",2026-01-15
+|   notes/legacy-timestamp,Field Note,Legacy timestamp,"2026-01-10T08:00:00.000Z"
+|   notes/legacy-timestamp-native,Field Note,"Legacy timestamp, YAML native","2026-01-10T08:00:00.000Z"
+|   conventions/field-note,Convention,Field Note,""
+|   conventions/legacy-task,Convention,Legacy Task,""
+|   conventions/work-item,Convention,Work Item,""
+|   docs/actor-free-form,Reference,Written by a free-form name,""
+|   docs/actor-human,Reference,Written by a person,""
+|   docs/actor-producer,Reference,Written by a tool,""
+|   docs/actor-team,Reference,Written under another scheme,""
+|   docs/deadline-date-only,Reference,Deadline as a date,""
+|   docs/deadline-future,Reference,Deadline ahead,""
+|   docs/deadline-invalid,Reference,Deadline not a time,""
+|   docs/deadline-past,Reference,Deadline passed,""
+|   docs/empty-values,Reference,Empty values,""
+|   docs/links,Reference,Links in each form,""
+|   docs/no-frontmatter,"",no-frontmatter,""
+|   docs/numeric-title,Reference,numeric-title,""
+|   docs/sources-author,Reference,Sources with authors,""
+|   docs/sources-bare,Reference,Sources as one mapping,""
+|   docs/sources-list,Reference,Sources as a list,""
+|   docs/target,Reference,Link target,""
+|   docs/untyped,"",Untyped document,""
+|   docs/usage-window,Reference,Usage window,""
+|   legacy-tasks/first,Legacy Task,First legacy task,""
+|   legacy-tasks/second,Legacy Task,Second legacy task,""
+|   notes/generated-invalid,Field Note,"Generated at, not a time",yesterday
+|   work-items/first,Work Item,First work item,""
+|   work-items/second,Work Item,Second work item,""
+| skipped[1]{id,reason}:
+|   docs/broken-yaml,"unexpected end of the stream within a flow collection at line 2, column 1:"
+| help[3]: "1 document(s) skipped (unparseable frontmatter) — run `npx --no-install superbee doc read <id>` for the full error, then fix the YAML",npx --no-install superbee doc read <id>,npx --no-install superbee link show <id>
+-- stderr: empty
+-- files: unchanged
+
+== 08 list-work-items: superbee list --type "Work Item"
+exit 0
+-- stdout
+| count: 2
+| docs[2]{id,title,superbee_progress_status,priority}:
+|   work-items/first,First work item,todo,""
+|   work-items/second,Second work item,in_progress,""
+| skipped[1]{id,reason}:
+|   docs/broken-yaml,"unexpected end of the stream within a flow collection at line 2, column 1:"
+| help[3]: "1 document(s) skipped (unparseable frontmatter) — run `npx --no-install superbee doc read <id>` for the full error, then fix the YAML",npx --no-install superbee doc read <id>,npx --no-install superbee link show <id>
+-- stderr: empty
+-- files: unchanged
+
+== 09 list-legacy-tasks-open: superbee list --type "Legacy Task" --open
+exit 0
+-- stdout
+| count: 1
+| docs[1]{id,title,progress_status}:
+|   legacy-tasks/first,First legacy task,todo
+| skipped[1]{id,reason}:
+|   docs/broken-yaml,"unexpected end of the stream within a flow collection at line 2, column 1:"
+| help[3]: "1 document(s) skipped (unparseable frontmatter) — run `npx --no-install superbee doc read <id>` for the full error, then fix the YAML",npx --no-install superbee doc read <id>,npx --no-install superbee link show <id>
+-- stderr: empty
+-- files: unchanged
+
+== 10 search: superbee search target
+exit 0
+-- stdout
+| count: 2
+| docs[2]:
+|   - id: docs/target
+|     type: Reference
+|     title: Link target
+|     score: 610
+|     matched[1]:
+|       - term: target
+|         fields[3]: title,id,body
+|     excerpt: The target of every link. *Emphasis* stays.
+|   - id: docs/links
+|     type: Reference
+|     title: Links in each form
+|     score: 80
+|     matched[1]:
+|       - term: target
+|         fields[1]: body
+|     excerpt: "Inline: [target](target.md). Reference style: [the target][ref]. Angle brackets:…"
+| query:
+|   match: all
+|   fallback: false
+|   ignored: []
+| corpus:
+|   documents: 38
+|   indexed: 37
+|   skipped: 1
+|   reindexPending: 0
+| skipped[1]{id,reason}:
+|   docs/broken-yaml,"unexpected end of the stream within a flow collection at line 2, column 1:"
+| help: npx --no-install superbee doc read <id>
+-- stderr: empty
+-- files: unchanged
+
+== 11 status: superbee status
+exit 0
+-- stdout
+| home: local
+| sync: none (local only)
+| docs: 37
+| kinds: 3
+| malformed: 1
+| kind_warnings: 0
+| unresolved_links: 1
+| orphans: 29
+| stale: 7
+| no_timestamp: 1
+| registry_warnings: 0
+| link_type_violations: 0
+| missing_expected_links: 0
+| conformance_debt: 0
+| okf_upgrade:
+|   current_version: "0.1"
+|   target_version: "0.2"
+|   readiness: blocked
+|   blocker: workflow_status_collision
+|   recommended_logical_field: progress_status
+|   status_field_kinds: 1
+|   affected_documents: 2
+|   status_field_rows:
+|     shown: 1
+|     total: 1
+|     rows[1]:
+|       - kind: Legacy Task
+|         convention: conventions/legacy-task
+|         declaration: enumerated
+|         incompatible_values[3]: todo,doing,done
+|         observed_incompatible_values[2]: done,todo
+|         affected_documents: 2
+|   note: "This bundle remains a supported OKF v0.1 bundle. Superbee can author and mutate v0.2, but changing index.md alone is not a migration: OKF v0.2 reserves top-level status for draft|stable|deprecated, while the listed kinds use it for workflow state."
+|   help[2]: "Model workflow progress as logical progress_status across conventions, documents, Views, and saved queries before changing okf_version.",Superbee does not currently perform this multi-file migration automatically.
+| malformed_docs:
+|   shown: 1
+|   total: 1
+|   rows[1]{id,reason}:
+|     docs/broken-yaml,"unexpected end of the stream within a flow collection at line 2, column 1:"
+| unresolved:
+|   shown: 1
+|   total: 1
+|   rows[1]{from,href}:
+|     docs/links,missing.md
+| orphan_docs:
+|   shown: 20
+|   total: 29
+|   rows[20]{id,type}:
+|     docs/actor-free-form,Reference
+|     docs/actor-human,Reference
+|     docs/actor-producer,Reference
+|     docs/actor-team,Reference
+|     docs/deadline-date-only,Reference
+|     docs/deadline-future,Reference
+|     docs/deadline-invalid,Reference
+|     docs/deadline-past,Reference
+|     docs/empty-values,Reference
+|     docs/no-frontmatter,""
+|     docs/numeric-title,Reference
+|     docs/sources-author,Reference
+|     docs/sources-bare,Reference
+|     docs/sources-list,Reference
+|     docs/usage-window,Reference
+|     docs/verified-current,Reference
+|     docs/verified-machine,Reference
+|     docs/verified-stale,Reference
+|     legacy-tasks/first,Legacy Task
+|     legacy-tasks/second,Legacy Task
+|   help: "npx --no-install superbee link add <from> <id>  — link each listed doc into the graph, or 'npx --no-install superbee doc delete <id>' if it is unintended"
+| stale_docs:
+|   shown: 7
+|   total: 7
+|   rows[7]{id,age_ms,horizon_ms}:
+|     notes/generated-date-only,11880600000,86400000
+|     notes/generated-no-zone,11844600000,86400000
+|     notes/generated-offset,11851800000,86400000
+|     notes/generated-yaml-native,11844600000,86400000
+|     notes/generated-zulu,11844600000,86400000
+|     notes/legacy-timestamp,12283800000,86400000
+|     notes/legacy-timestamp-native,12283800000,86400000
+| no_timestamp_docs:
+|   shown: 1
+|   total: 1
+|   rows[1]{id,type}:
+|     notes/generated-invalid,Field Note
+-- stderr: empty
+-- files: unchanged
+
+== 12 status-json: superbee status --json --limit 100
+exit 0
+-- stdout (one line of compact JSON, shown indented)
+| {
+|   "home": "local",
+|   "sync": "none (local only)",
+|   "docs": 37,
+|   "kinds": 3,
+|   "malformed": 1,
+|   "kind_warnings": 0,
+|   "unresolved_links": 1,
+|   "orphans": 29,
+|   "stale": 7,
+|   "no_timestamp": 1,
+|   "registry_warnings": 0,
+|   "link_type_violations": 0,
+|   "missing_expected_links": 0,
+|   "conformance_debt": 0,
+|   "okf_upgrade": {
+|     "current_version": "0.1",
+|     "target_version": "0.2",
+|     "readiness": "blocked",
+|     "blocker": "workflow_status_collision",
+|     "recommended_logical_field": "progress_status",
+|     "status_field_kinds": 1,
+|     "affected_documents": 2,
+|     "status_field_rows": {
+|       "shown": 1,
+|       "total": 1,
+|       "rows": [
+|         {
+|           "kind": "Legacy Task",
+|           "convention": "conventions/legacy-task",
+|           "declaration": "enumerated",
+|           "incompatible_values": [
+|             "todo",
+|             "doing",
+|             "done"
+|           ],
+|           "observed_incompatible_values": [
+|             "done",
+|             "todo"
+|           ],
+|           "affected_documents": 2
+|         }
+|       ]
+|     },
+|     "note": "This bundle remains a supported OKF v0.1 bundle. Superbee can author and mutate v0.2, but changing index.md alone is not a migration: OKF v0.2 reserves top-level status for draft|stable|deprecated, while the listed kinds use it for workflow state.",
+|     "help": [
+|       "Model workflow progress as logical progress_status across conventions, documents, Views, and saved queries before changing okf_version.",
+|       "Superbee does not currently perform this multi-file migration automatically."
+|     ]
+|   },
+|   "malformed_docs": {
+|     "shown": 1,
+|     "total": 1,
+|     "rows": [
+|       {
+|         "id": "docs/broken-yaml",
+|         "reason": "unexpected end of the stream within a flow collection at line 2, column 1:"
+|       }
+|     ]
+|   },
+|   "unresolved": {
+|     "shown": 1,
+|     "total": 1,
+|     "rows": [
+|       {
+|         "from": "docs/links",
+|         "href": "missing.md"
+|       }
+|     ]
+|   },
+|   "orphan_docs": {
+|     "shown": 29,
+|     "total": 29,
+|     "rows": [
+|       {
+|         "id": "docs/actor-free-form",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/actor-human",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/actor-producer",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/actor-team",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/deadline-date-only",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/deadline-future",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/deadline-invalid",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/deadline-past",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/empty-values",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/no-frontmatter",
+|         "type": ""
+|       },
+|       {
+|         "id": "docs/numeric-title",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/sources-author",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/sources-bare",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/sources-list",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/usage-window",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/verified-current",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/verified-machine",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/verified-stale",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "legacy-tasks/first",
+|         "type": "Legacy Task"
+|       },
+|       {
+|         "id": "legacy-tasks/second",
+|         "type": "Legacy Task"
+|       },
+|       {
+|         "id": "notes/generated-date-only",
+|         "type": "Field Note"
+|       },
+|       {
+|         "id": "notes/generated-invalid",
+|         "type": "Field Note"
+|       },
+|       {
+|         "id": "notes/generated-no-zone",
+|         "type": "Field Note"
+|       },
+|       {
+|         "id": "notes/generated-offset",
+|         "type": "Field Note"
+|       },
+|       {
+|         "id": "notes/generated-yaml-native",
+|         "type": "Field Note"
+|       },
+|       {
+|         "id": "notes/generated-zulu",
+|         "type": "Field Note"
+|       },
+|       {
+|         "id": "notes/legacy-timestamp",
+|         "type": "Field Note"
+|       },
+|       {
+|         "id": "notes/legacy-timestamp-native",
+|         "type": "Field Note"
+|       },
+|       {
+|         "id": "notes/recent",
+|         "type": "Field Note"
+|       }
+|     ],
+|     "help": "npx --no-install superbee link add <from> <id>  — link each listed doc into the graph, or 'npx --no-install superbee doc delete <id>' if it is unintended"
+|   },
+|   "stale_docs": {
+|     "shown": 7,
+|     "total": 7,
+|     "rows": [
+|       {
+|         "id": "notes/generated-date-only",
+|         "age_ms": 11880660000,
+|         "horizon_ms": 86400000
+|       },
+|       {
+|         "id": "notes/generated-no-zone",
+|         "age_ms": 11844660000,
+|         "horizon_ms": 86400000
+|       },
+|       {
+|         "id": "notes/generated-offset",
+|         "age_ms": 11851860000,
+|         "horizon_ms": 86400000
+|       },
+|       {
+|         "id": "notes/generated-yaml-native",
+|         "age_ms": 11844660000,
+|         "horizon_ms": 86400000
+|       },
+|       {
+|         "id": "notes/generated-zulu",
+|         "age_ms": 11844660000,
+|         "horizon_ms": 86400000
+|       },
+|       {
+|         "id": "notes/legacy-timestamp",
+|         "age_ms": 12283860000,
+|         "horizon_ms": 86400000
+|       },
+|       {
+|         "id": "notes/legacy-timestamp-native",
+|         "age_ms": 12283860000,
+|         "horizon_ms": 86400000
+|       }
+|     ]
+|   },
+|   "no_timestamp_docs": {
+|     "shown": 1,
+|     "total": 1,
+|     "rows": [
+|       {
+|         "id": "notes/generated-invalid",
+|         "type": "Field Note"
+|       }
+|     ]
+|   }
+| }
+-- stderr: empty
+-- files: unchanged
+
+== 13 kinds: superbee kinds
+exit 0
+-- stdout
+| count: 3
+| kinds[3]:
+|   - governs: Field Note
+|     required[1]: title
+|     optional[1]: timestamp
+|     description: A dated observation that goes stale after a day.
+|     path: notes/
+|     horizon: 24h
+|     horizon_ms: 86400000
+|   - governs: Legacy Task
+|     required[2]: title,progress_status
+|     optional: []
+|     description: Work tracked with the first edition's workflow field.
+|     values:
+|       progress_status[3]: todo,doing,done
+|     terminal:
+|       progress_status[1]: done
+|     path: legacy-tasks/
+|   - governs: Work Item
+|     required[2]: title,superbee_progress_status
+|     optional[1]: priority
+|     description: Work tracked with the later editions' workflow field.
+|     values:
+|       superbee_progress_status[3]: todo,in_progress,done
+|     terminal:
+|       superbee_progress_status[1]: done
+|     links:
+|       "depends on": Work Item
+|     path: work-items/
+-- stderr: empty
+-- files: unchanged
+
+== 14 kinds-coverage: superbee kinds --coverage
+exit 0
+-- stdout
+| count: 3
+| kinds[3]:
+|   - governs: Field Note
+|     required[1]: title
+|     optional[1]: timestamp
+|     description: A dated observation that goes stale after a day.
+|     path: notes/
+|     horizon: 24h
+|     horizon_ms: 86400000
+|     records: 9
+|     coverage:
+|       fields[2]{field,required,present,filled,sentinel,empty,rate}:
+|         timestamp,false,3,3,0,6,0.3333
+|         title,true,9,9,0,0,1
+|       body_prose:
+|         filled: 9
+|         rate: 1
+|     drift:
+|       undeclared: []
+|       declared_unused: []
+|       envelope[6]{key,records}:
+|         actor,1
+|         generated,7
+|         superbee_updated_by,1
+|         timestamp,3
+|         title,9
+|         type,9
+|     links:
+|       with_links: 0
+|       typed: []
+|       untyped_citations: 0
+|       declared_never_used: []
+|       dangling: 0
+|       dangling_examples: []
+|       no_inbound: 9
+|     freshness:
+|       clock: checked_on
+|       horizon: 24h
+|       horizon_ms: 86400000
+|       missing: 9
+|       invalid: 0
+|       buckets:
+|         future: 0
+|         "0-7d": 0
+|         "8-30d": 0
+|         "31-90d": 0
+|         "91-180d": 0
+|         "181-365d": 0
+|         ">365d": 0
+|       older_than_horizon: 0
+|     sources:
+|       zero: 9
+|       total: 0
+|       invalid_entries: 0
+|       non_url_resources: 0
+|       per_record:
+|         "0": 9
+|         "1": 0
+|         "2": 0
+|         "3": 0
+|         "4": 0
+|         "5+": 0
+|       distinct_domains: 0
+|       domains_shown: 0
+|       top_domains: []
+|   - governs: Legacy Task
+|     required[2]: title,progress_status
+|     optional: []
+|     description: Work tracked with the first edition's workflow field.
+|     values:
+|       progress_status[3]: todo,doing,done
+|     terminal:
+|       progress_status[1]: done
+|     path: legacy-tasks/
+|     records: 2
+|     coverage:
+|       fields[2]{field,required,present,filled,sentinel,empty,rate}:
+|         progress_status,true,2,2,0,0,1
+|         title,true,2,2,0,0,1
+|       body_prose:
+|         filled: 2
+|         rate: 1
+|     drift:
+|       undeclared: []
+|       declared_unused: []
+|       envelope[3]{key,records}:
+|         status,2
+|         title,2
+|         type,2
+|     links:
+|       with_links: 0
+|       typed: []
+|       untyped_citations: 0
+|       declared_never_used: []
+|       dangling: 0
+|       dangling_examples: []
+|       no_inbound: 2
+|     freshness:
+|       clock: checked_on
+|       horizon: null
+|       horizon_ms: null
+|       missing: 2
+|       invalid: 0
+|       buckets:
+|         future: 0
+|         "0-7d": 0
+|         "8-30d": 0
+|         "31-90d": 0
+|         "91-180d": 0
+|         "181-365d": 0
+|         ">365d": 0
+|       older_than_horizon: null
+|     sources:
+|       zero: 2
+|       total: 0
+|       invalid_entries: 0
+|       non_url_resources: 0
+|       per_record:
+|         "0": 2
+|         "1": 0
+|         "2": 0
+|         "3": 0
+|         "4": 0
+|         "5+": 0
+|       distinct_domains: 0
+|       domains_shown: 0
+|       top_domains: []
+|   - governs: Work Item
+|     required[2]: title,superbee_progress_status
+|     optional[1]: priority
+|     description: Work tracked with the later editions' workflow field.
+|     values:
+|       superbee_progress_status[3]: todo,in_progress,done
+|     terminal:
+|       superbee_progress_status[1]: done
+|     links:
+|       with_links: 1
+|       typed: []
+|       untyped_citations: 1
+|       declared_never_used[1]: depends on
+|       dangling: 0
+|       dangling_examples: []
+|       no_inbound: 1
+|     path: work-items/
+|     records: 2
+|     coverage:
+|       fields[3]{field,required,present,filled,sentinel,empty,rate}:
+|         priority,false,0,0,0,2,0
+|         superbee_progress_status,true,2,2,0,0,1
+|         title,true,2,2,0,0,1
+|       body_prose:
+|         filled: 2
+|         rate: 1
+|     drift:
+|       undeclared: []
+|       declared_unused[1]: priority
+|       envelope[2]{key,records}:
+|         title,2
+|         type,2
+|     freshness:
+|       clock: checked_on
+|       horizon: null
+|       horizon_ms: null
+|       missing: 2
+|       invalid: 0
+|       buckets:
+|         future: 0
+|         "0-7d": 0
+|         "8-30d": 0
+|         "31-90d": 0
+|         "91-180d": 0
+|         "181-365d": 0
+|         ">365d": 0
+|       older_than_horizon: null
+|     sources:
+|       zero: 2
+|       total: 0
+|       invalid_entries: 0
+|       non_url_resources: 0
+|       per_record:
+|         "0": 2
+|         "1": 0
+|         "2": 0
+|         "3": 0
+|         "4": 0
+|         "5+": 0
+|       distinct_domains: 0
+|       domains_shown: 0
+|       top_domains: []
+| coverage:
+|   now: "2026-06-01T12:13:00.000Z"
+|   documents: 37
+|   complete: false
+|   skipped_documents: 1
+|   skipped_examples[1]: docs/broken-yaml
+|   undeclared_kinds[3]: Convention,Reference,null
+-- stderr: empty
+-- files: unchanged
+
+== 15 link-show-links: superbee link show docs/links
+exit 0
+-- stdout
+| id: docs/links
+| exists: true
+| skipped[1]{id,reason}:
+|   docs/broken-yaml,"unexpected end of the stream within a flow collection at line 2, column 1:"
+| outbound_count: 4
+| outbound[4]{to,text}:
+|   docs/missing,missing
+|   docs/target,root target
+|   docs/target,target
+|   docs/untyped,untyped
+| backlink_count: 0
+| backlinks: []
+-- stderr: empty
+-- files: unchanged
+
+== 16 link-show-target: superbee link show docs/target
+exit 0
+-- stdout
+| id: docs/target
+| exists: true
+| skipped[1]{id,reason}:
+|   docs/broken-yaml,"unexpected end of the stream within a flow collection at line 2, column 1:"
+| outbound_count: 0
+| outbound: []
+| backlink_count: 2
+| backlinks[2]{from,text}:
+|   docs/links,root target
+|   docs/links,target
+-- stderr: empty
+-- files: unchanged
+
+== 17 link-list: superbee link list
+exit 0
+-- stdout
+| count: 5
+| edges[5]{from,to,text}:
+|   docs/links,docs/missing,missing
+|   docs/links,docs/target,root target
+|   docs/links,docs/target,target
+|   docs/links,docs/untyped,untyped
+|   work-items/second,work-items/first,first
+| skipped[1]{id,reason}:
+|   docs/broken-yaml,"unexpected end of the stream within a flow collection at line 2, column 1:"
+-- stderr: empty
+-- files: unchanged
+
+== 18 deps-list: superbee deps list
+exit 0
+-- stdout
+| doc: docs/dependencies
+| exists: false
+| bundle_id: null
+| count: 0
+| shown: 0
+| dependencies: []
+| help[1]: npx --no-install superbee deps add <alias> --bundle-id <id>
+-- stderr: empty
+-- files: unchanged
+
+== 19 history: superbee doc history docs/target
+exit 0
+-- stdout
+| id: docs/target
+| count: 1
+| versions[1]{version,actor,timestamp}:
+|   "sha256:07425564f6827c66eabcae06404c47618b1372af84acbc0b25ec7db81355ffbf",unattributed,"2026-01-20T09:00:00.000Z"
+| help[2]: "Local bundle: current version only; no prior versions are retained.","npx --no-install superbee doc update docs/target --expected-version sha256:07425564f6827c66eabcae06404c47618b1372af84acbc0b25ec7db81355ffbf"
+-- stderr: empty
+-- files: unchanged
+
+== 20 view-list: superbee view list
+exit 0
+-- stdout
+| views:
+|   count: 0
+|   shown: 0
+|   truncated: false
+|   rows: []
+-- stderr: empty
+-- files: unchanged
+
+== 21 blobs: superbee blobs
+exit 0
+-- stdout
+| count: 1
+| blobs[1]: assets/sample.txt
+| help[1]: npx --no-install superbee pull --doc-key <key> --out <path>
+-- stderr: empty
+-- files: unchanged
+
+== 22 recipes: superbee recipes
+exit 0
+-- stdout
+| count: 4
+| recipes[4]:
+|   - name: context-notes
+|     version: "1"
+|     applied: false
+|     summary: "Declares the built-in Context Note kind convention (title/timestamp required, 24h freshness horizon)"
+|     docs[1]: conventions/context-note
+|     assets:
+|       kinds[1]: Context Note
+|       references: []
+|       views: []
+|     commands:
+|       add_to_bundle: npx --no-install superbee recipe add context-notes --dir '<tmp>/bundles/okf-0.1'
+|   - name: work-tracking
+|     version: "1"
+|     applied: false
+|     summary: "Declares the built-in Task kind convention (title/progress_status required, workflow enum, 'depends on' link type, 30d freshness horizon)"
+|     docs[1]: conventions/task
+|     assets:
+|       kinds[1]: Task
+|       references: []
+|       views: []
+|     commands:
+|       add_to_bundle: npx --no-install superbee recipe add work-tracking --dir '<tmp>/bundles/okf-0.1'
+|   - name: roadmap
+|     version: "1"
+|     applied: false
+|     summary: "Declares the Roadmap + Roadmap Item kind conventions (typed 'contains' links, roadmap → item → task; item progress_status enum queued/active/done) — work-tracking's companion"
+|     docs[2]: conventions/roadmap,conventions/roadmap-item
+|     assets:
+|       kinds[2]: Roadmap,Roadmap Item
+|       references: []
+|       views: []
+|     commands:
+|       add_to_bundle: npx --no-install superbee recipe add roadmap --dir '<tmp>/bundles/okf-0.1'
+|   - name: site
+|     version: "1"
+|     applied: false
+|     summary: Declares a private content site's presentation and publication inputs
+|     docs[1]: conventions/site
+|     assets:
+|       kinds[1]: Site
+|       references[1]: references/site-authoring
+|       views: []
+|     commands:
+|       add_to_bundle: npx --no-install superbee recipe add site --dir '<tmp>/bundles/okf-0.1'
+| installed_count: 0
+| installed: []
+| unstamped_count: 3
+| unstamped[3]: conventions/field-note,conventions/legacy-task,conventions/work-item
+| unstamped_help: "conventions no recipe wrote, or written before recipe stamps; a 'recipe evolve' apply stamps the ones its recipe declares"
+| help[1]: npx --no-install superbee recipe add <name-or-path> --dir '<tmp>/bundles/okf-0.1'
+-- stderr: empty
+-- files: unchanged
+
+== 23 op-model: superbee op run bundles.model.v1
+exit 0
+-- stdout
+| ok: true
+| operationId: bundles.model.v1
+| data:
+|   okfVersion: "0.1"
+|   rootVersion: "sha256:aa7d0707923055e628cf769ffe107d60453bbfa21e3c37c1bd987eacde50045b"
+|   definitions[3]{documentId,version}:
+|     conventions/field-note,"sha256:f50dbc81f8431e6c49c7ac11e8f55a250a98b19083f14cf869735c2d4defd162"
+|     conventions/legacy-task,"sha256:3e4dcb8c77b777460921bc3b7b962fc5bb300ec433e151c5ac611f4ed7ea9cb4"
+|     conventions/work-item,"sha256:49023791baf2cfdb8250aee28a9013839d4fbe9ba1c11b2fd39bb3692127ec38"
+|   model:
+|     schemaVersion: 0
+|     kinds[3]:
+|       - id: conventions/field-note
+|         title: Field Note
+|         governs: Field Note
+|         fields:
+|           required[1]: title
+|           optional[1]: timestamp
+|           values:
+|           terminal:
+|           descriptions:
+|           valueDescriptions:
+|         description: A dated observation that goes stale after a day.
+|         path: notes/
+|         freshnessHorizon: 24h
+|         freshnessHorizonMs: 86400000
+|       - id: conventions/legacy-task
+|         title: Legacy Task
+|         governs: Legacy Task
+|         fields:
+|           required[2]: title,status
+|           optional: []
+|           values:
+|             status[3]: todo,doing,done
+|           terminal:
+|             status[1]: done
+|           descriptions:
+|           valueDescriptions:
+|         description: Work tracked with the first edition's workflow field.
+|         path: legacy-tasks/
+|       - id: conventions/work-item
+|         title: Work Item
+|         governs: Work Item
+|         fields:
+|           required[2]: title,superbee_progress_status
+|           optional[1]: priority
+|           values:
+|             superbee_progress_status[3]: todo,in_progress,done
+|           terminal:
+|             superbee_progress_status[1]: done
+|           descriptions:
+|           valueDescriptions:
+|         description: Work tracked with the later editions' workflow field.
+|         path: work-items/
+|         links:
+|           "depends on": Work Item
+|     relationships[1]:
+|       - id: "[\"outbound\",\"conventions/work-item\",\"depends on\"]"
+|         kind: outbound
+|         declaredBy: conventions/work-item
+|         path[2]: links,depends on
+|         label: depends on
+|         fromKind: Work Item
+|         toKind: Work Item
+|         fromId: conventions/work-item
+|         toId: conventions/work-item
+|     registryWarnings: []
+|     diagnostics: []
+|   modelVersion: "sha256:3a2778e3cbeb569f2f74e7e7d7faafbe24f63a7052982b0fd6594f12aa9e66c7"
+-- stderr: empty
+-- files: unchanged
+
+== 24 op-inspect: superbee op run bundles.inspect.v1
+exit 0
+-- stdout
+| ok: true
+| operationId: bundles.inspect.v1
+| data:
+|   bundle:
+|     bundleId: ""
+|     name: ""
+|     purpose: ""
+|     domains: []
+|     lifecycle: ""
+|     sensitivity: ""
+|   operations[25]: list_bundle_folder,read_bundle_graph,inspect_bundle,inspect_bundle_model,find_connected_documents,create_document,delete_document,query_document_edges,read_document_history,query_documents,read_document,read_document_relationships,replace_document,search_documents,update_document,verify_document,apply_kind_draft,change_kind_field,preview_kind_draft,add_document_link,apply_recipe_evolution,apply_recipe_install,preview_recipe_evolution,preview_recipe_install,list_views
+|   capabilities:
+|     history: false
+|     enforcedCas: true
+|     blobs: true
+|     projections: true
+|     backlinks: false
+-- stderr: empty
+-- files: unchanged
+
+== 25 op-graph: superbee op run bundles.graph.v1
+exit 2
+-- stdout
+| ok: false
+| operationId: bundles.graph.v1
+| error:
+|   code: validation_failed
+|   message: Stored bundle data failed validation.
+|   retryable: false
+-- stderr: empty
+-- files: unchanged
+
+== 26 op-read: superbee op run documents.read.v1 --input "{\"documentId\":\"docs/verified-stale\"}"
+exit 0
+-- stdout
+| ok: true
+| operationId: documents.read.v1
+| data:
+|   document:
+|     id: docs/verified-stale
+|     frontmatter:
+|       type: Reference
+|       title: Verified before it was written
+|       generated:
+|         by: "process:sample-importer"
+|         at: "2026-04-01T00:00:00Z"
+|       verified[1]{by,at}:
+|         "human:sample-reviewer","2026-03-01T00:00:00Z"
+|     body: "Reviewed before the last change.\n"
+|   version: "sha256:8b6c86ee310daa385a160e6d166d67eb142e4d85563ec2e28ba28724b5624430"
+-- stderr: empty
+-- files: unchanged
+
+== 27 op-query: superbee op run documents.query.v1 --input "{\"type\":\"Field Note\"}"
+exit 0
+-- stdout
+| ok: true
+| operationId: documents.query.v1
+| data:
+|   documents[9]:
+|     - id: notes/generated-date-only
+|       frontmatter:
+|         type: Field Note
+|         title: "Generated at, date only"
+|         generated:
+|           by: "process:sample-importer"
+|           at: 2026-01-15
+|       version: "sha256:e5d55a082e2d1bd28945315e837e6312fd775804da87a634c16f6206d32f4443"
+|     - id: notes/generated-invalid
+|       frontmatter:
+|         type: Field Note
+|         title: "Generated at, not a time"
+|         generated:
+|           by: "process:sample-importer"
+|           at: yesterday
+|       version: "sha256:784c23569fe3385351e9fd0093659707e79f91bb9ce322a7e69bbf286ef8d001"
+|     - id: notes/generated-no-zone
+|       frontmatter:
+|         type: Field Note
+|         title: "Generated at, no zone"
+|         generated:
+|           by: "process:sample-importer"
+|           at: "2026-01-15T10:00:00"
+|       version: "sha256:29a5905ba29849011a8e91fa52de522fa15cceef59ccd03c6c43e6486092791f"
+|     - id: notes/generated-offset
+|       frontmatter:
+|         type: Field Note
+|         title: "Generated at, with offset"
+|         generated:
+|           by: "process:sample-importer"
+|           at: "2026-01-15T10:00:00+02:00"
+|       version: "sha256:56b5384d101bbbe09775f9f1c1b4f6e2324a1b25191b3d9ee4add63787b67476"
+|     - id: notes/generated-yaml-native
+|       frontmatter:
+|         type: Field Note
+|         title: "Generated at, YAML timestamp"
+|         generated:
+|           by: "process:sample-importer"
+|           at: "2026-01-15T10:00:00Z"
+|       version: "sha256:365e0b41816d967052bf5cf4d8c668f465d3a2c46d6193f59e9b951dcdaa44c0"
+|     - id: notes/generated-zulu
+|       frontmatter:
+|         type: Field Note
+|         title: "Generated at, UTC"
+|         generated:
+|           by: "process:sample-importer"
+|           at: "2026-01-15T10:00:00Z"
+|         superbee_updated_by: "process:sample-importer"
+|       version: "sha256:9ccdcd64d1b6329d7be7a5c3f0d4e1fce4e0e87be078ddd411c956e7a8641331"
+|     - id: notes/legacy-timestamp
+|       frontmatter:
+|         type: Field Note
+|         title: Legacy timestamp
+|         actor: Sample Writer
+|         timestamp: "2026-01-10T08:00:00.000Z"
+|       version: "sha256:153dea7034d478b615cbb349782fb407fb604aedd93e2ce1849d78e4c910f79c"
+|     - id: notes/legacy-timestamp-native
+|       frontmatter:
+|         type: Field Note
+|         title: "Legacy timestamp, YAML native"
+|         timestamp: "2026-01-10T08:00:00.000Z"
+|       version: "sha256:10d506203f3c06d1a21c3966fc4275e2125a7b95363c07bfaf3cb524557d7c3c"
+|     - id: notes/recent
+|       frontmatter:
+|         type: Field Note
+|         title: Recent note
+|         generated:
+|           by: "process:sample-importer"
+|           at: "2026-06-01T06:00:00Z"
+|         timestamp: "2026-06-01T06:00:00.000Z"
+|       version: "sha256:9c2d53f1463b8bf1ba1f7902f0ed4db6990a6bb1f5e5f2cea3bf8eed74958b36"
+|   skipped[1]{id,reason}:
+|     docs/broken-yaml,"unexpected end of the stream within a flow collection at line 2, column 1:"
+-- stderr: empty
+-- files: unchanged
+
+== 28 op-search: superbee op run documents.search.v1 --input "{\"query\":\"target\"}"
+exit 0
+-- stdout
+| ok: true
+| operationId: documents.search.v1
+| data:
+|   hits[2]:
+|     - id: docs/target
+|       version: "sha256:07425564f6827c66eabcae06404c47618b1372af84acbc0b25ec7db81355ffbf"
+|       title: Link target
+|       type: Reference
+|       tags: []
+|       score: 610
+|       matchedTerms[1]:
+|         - term: target
+|           fields[3]: title,id,body
+|       excerpt: The target of every link. *Emphasis* stays.
+|     - id: docs/links
+|       version: "sha256:c1716dad47e3f18d45efb60001d60677dccf725ad8bc50e5e551ef739f8a2f8f"
+|       title: Links in each form
+|       type: Reference
+|       tags: []
+|       score: 80
+|       matchedTerms[1]:
+|         - term: target
+|           fields[1]: body
+|       excerpt: "Inline: [target](target.md). Reference style: [the target][ref]. Angle brackets: [target again](<target.md>). Bundle-absolute: [root target](/docs/target.md). To an untyped document: [untyped](untyped.md). To a missing document: [missing](missing.md). External: [example](https://example.com/page). [ref]: target.md"
+|   query:
+|     requestedMatch: auto
+|     effectiveMatch: all
+|     fallbackUsed: false
+|     terms[1]: target
+|   total: 2
+|   skipped[1]{id,reason}:
+|     docs/broken-yaml,"unexpected end of the stream within a flow collection at line 2, column 1:"
+|   corpus:
+|     documents: 38
+|     indexed: 37
+|     skipped: 1
+|     reindexPending: 0
+-- stderr: empty
+-- files: unchanged
+
+== 29 op-relationships: superbee op run documents.relationships.v1 --input "{\"documentId\":\"docs/links\"}"
+exit 2
+-- stdout
+| ok: false
+| operationId: documents.relationships.v1
+| error:
+|   code: validation_failed
+|   message: Stored bundle data failed validation.
+|   retryable: false
+-- stderr: empty
+-- files: unchanged
+
+== 30 op-edges: superbee op run documents.edges.v1
+exit 0
+-- stdout
+| ok: true
+| operationId: documents.edges.v1
+| data:
+|   edges[5]{from,to,text}:
+|     docs/links,docs/target,target
+|     docs/links,docs/target,root target
+|     docs/links,docs/untyped,untyped
+|     docs/links,docs/missing,missing
+|     work-items/second,work-items/first,first
+-- stderr: empty
+-- files: unchanged
+
+== 31 op-history: superbee op run documents.history.v1 --input "{\"documentId\":\"docs/target\"}"
+exit 0
+-- stdout
+| ok: true
+| operationId: documents.history.v1
+| data:
+|   documentId: docs/target
+|   versions[1]{seq,version,actor,timestamp}:
+|     1,"sha256:07425564f6827c66eabcae06404c47618b1372af84acbc0b25ec7db81355ffbf",unattributed,"2026-01-20T09:00:00.000Z"
+|   more: false
+|   total: 1
+-- stderr: empty
+-- files: unchanged
+
+== 32 op-views: superbee op run views.list.v1
+exit 0
+-- stdout
+| ok: true
+| operationId: views.list.v1
+| data:
+|   views: []
+-- stderr: empty
+-- files: unchanged
+
+== 33 delete-malformed: superbee delete --doc-key docs/broken-yaml.md
+exit 0
+-- stdout
+| delete: deleted
+| route: doc
+| key: docs/broken-yaml.md
+| deleted: true
+| help[1]: npx --no-install superbee list
+-- stderr: empty
+-- files
+D docs/broken-yaml.md
+
+== 34 op-graph-clean: superbee op run bundles.graph.v1
+exit 0
+-- stdout
+| ok: true
+| operationId: bundles.graph.v1
+| data:
+|   okfVersion: "0.1"
+|   rootVersion: "sha256:aa7d0707923055e628cf769ffe107d60453bbfa21e3c37c1bd987eacde50045b"
+|   definitions[3]{documentId,version}:
+|     conventions/field-note,"sha256:f50dbc81f8431e6c49c7ac11e8f55a250a98b19083f14cf869735c2d4defd162"
+|     conventions/legacy-task,"sha256:3e4dcb8c77b777460921bc3b7b962fc5bb300ec433e151c5ac611f4ed7ea9cb4"
+|     conventions/work-item,"sha256:49023791baf2cfdb8250aee28a9013839d4fbe9ba1c11b2fd39bb3692127ec38"
+|   model:
+|     schemaVersion: 0
+|     kinds[3]:
+|       - id: conventions/field-note
+|         title: Field Note
+|         governs: Field Note
+|         fields:
+|           required[1]: title
+|           optional[1]: timestamp
+|           values:
+|           terminal:
+|           descriptions:
+|           valueDescriptions:
+|         description: A dated observation that goes stale after a day.
+|         path: notes/
+|         freshnessHorizon: 24h
+|         freshnessHorizonMs: 86400000
+|       - id: conventions/legacy-task
+|         title: Legacy Task
+|         governs: Legacy Task
+|         fields:
+|           required[2]: title,status
+|           optional: []
+|           values:
+|             status[3]: todo,doing,done
+|           terminal:
+|             status[1]: done
+|           descriptions:
+|           valueDescriptions:
+|         description: Work tracked with the first edition's workflow field.
+|         path: legacy-tasks/
+|       - id: conventions/work-item
+|         title: Work Item
+|         governs: Work Item
+|         fields:
+|           required[2]: title,superbee_progress_status
+|           optional[1]: priority
+|           values:
+|             superbee_progress_status[3]: todo,in_progress,done
+|           terminal:
+|             superbee_progress_status[1]: done
+|           descriptions:
+|           valueDescriptions:
+|         description: Work tracked with the later editions' workflow field.
+|         path: work-items/
+|         links:
+|           "depends on": Work Item
+|     relationships[1]:
+|       - id: "[\"outbound\",\"conventions/work-item\",\"depends on\"]"
+|         kind: outbound
+|         declaredBy: conventions/work-item
+|         path[2]: links,depends on
+|         label: depends on
+|         fromKind: Work Item
+|         toKind: Work Item
+|         fromId: conventions/work-item
+|         toId: conventions/work-item
+|     registryWarnings: []
+|     diagnostics: []
+|   modelVersion: "sha256:3a2778e3cbeb569f2f74e7e7d7faafbe24f63a7052982b0fd6594f12aa9e66c7"
+|   complete: true
+|   counts:
+|     documents: 37
+|     relationships: 5
+|   documents[37]:
+|     - id: conventions/field-note
+|       frontmatter:
+|         type: Convention
+|         title: Field Note
+|         governs: Field Note
+|         description: A dated observation that goes stale after a day.
+|         path: notes/
+|         fields:
+|           required[1]: title
+|           optional[1]: timestamp
+|         freshness_horizon: 24h
+|       version: "sha256:f50dbc81f8431e6c49c7ac11e8f55a250a98b19083f14cf869735c2d4defd162"
+|     - id: conventions/legacy-task
+|       frontmatter:
+|         type: Convention
+|         title: Legacy Task
+|         governs: Legacy Task
+|         description: Work tracked with the first edition's workflow field.
+|         path: legacy-tasks/
+|         fields:
+|           required[2]: title,status
+|           values:
+|             status[3]: todo,doing,done
+|           terminal:
+|             status[1]: done
+|       version: "sha256:3e4dcb8c77b777460921bc3b7b962fc5bb300ec433e151c5ac611f4ed7ea9cb4"
+|     - id: conventions/work-item
+|       frontmatter:
+|         type: Convention
+|         title: Work Item
+|         governs: Work Item
+|         description: Work tracked with the later editions' workflow field.
+|         path: work-items/
+|         links:
+|           "depends on": Work Item
+|         fields:
+|           required[2]: title,superbee_progress_status
+|           optional[1]: priority
+|           values:
+|             superbee_progress_status[3]: todo,in_progress,done
+|           terminal:
+|             superbee_progress_status[1]: done
+|       version: "sha256:49023791baf2cfdb8250aee28a9013839d4fbe9ba1c11b2fd39bb3692127ec38"
+|     - id: docs/actor-free-form
+|       frontmatter:
+|         type: Reference
+|         title: Written by a free-form name
+|         generated:
+|           by: Sample Writer
+|         superbee_updated_by: Sample Writer
+|       version: "sha256:469426b5ef550e1c46d67edadc74702c3977aa7a0a7d9dbe1d142806b366b4c4"
+|     - id: docs/actor-human
+|       frontmatter:
+|         type: Reference
+|         title: Written by a person
+|         generated:
+|           by: "human:sample-person"
+|         superbee_updated_by: "human:sample-person"
+|       version: "sha256:ad7a49ca55a054579ee933ba7c499fea88321b120dc12f95ebfc1aa2ff151311"
+|     - id: docs/actor-producer
+|       frontmatter:
+|         type: Reference
+|         title: Written by a tool
+|         generated:
+|           by: sample-tool/1.0
+|         superbee_updated_by: sample-tool/1.0
+|       version: "sha256:a638d157a322fab5ec98fec85623400dfe887d2f7f171520c99f44bb10a62c69"
+|     - id: docs/actor-team
+|       frontmatter:
+|         type: Reference
+|         title: Written under another scheme
+|         generated:
+|           by: "team:sample-team"
+|         superbee_updated_by: "team:sample-team"
+|       version: "sha256:b512c31dc572de969577084817201a8a6bd9c401476be8e51d260e1782e117b7"
+|     - id: docs/deadline-date-only
+|       frontmatter:
+|         type: Reference
+|         title: Deadline as a date
+|         stale_after: 2026-03-01
+|       version: "sha256:55d016d25a45ba533ad2dcccae2c216881c76d71c5dc4114625387b58d1b7f2d"
+|     - id: docs/deadline-future
+|       frontmatter:
+|         type: Reference
+|         title: Deadline ahead
+|         stale_after: "2027-01-01T00:00:00Z"
+|       version: "sha256:d386b88be3f760ba88b9052901d28e197952727e0eb9f9df896b099dc4a4a320"
+|     - id: docs/deadline-invalid
+|       frontmatter:
+|         type: Reference
+|         title: Deadline not a time
+|         stale_after: soon
+|       version: "sha256:78f55206c56e30eb2f31a48723058c86c1f2deb4306f27b5669532b67bca0997"
+|     - id: docs/deadline-past
+|       frontmatter:
+|         type: Reference
+|         title: Deadline passed
+|         stale_after: "2026-03-01T00:00:00Z"
+|       version: "sha256:ea73a30369c4ae1386ba9caf981bb741a1e24928e681cdeaf2485318ad26995a"
+|     - id: docs/empty-values
+|       frontmatter:
+|         type: Reference
+|         title: Empty values
+|         description: ""
+|         tags: []
+|         stale_after: null
+|         sources: []
+|       version: "sha256:f63e683ee18ab75b099c9860ff566773c22a0adc044661a7cb2c2da4b879c7db"
+|     - id: docs/links
+|       frontmatter:
+|         type: Reference
+|         title: Links in each form
+|         resource: docs/target.md
+|         tags: "alpha, beta"
+|       version: "sha256:c1716dad47e3f18d45efb60001d60677dccf725ad8bc50e5e551ef739f8a2f8f"
+|     - id: docs/no-frontmatter
+|       frontmatter:
+|       version: "sha256:f73bcb8ddd6a4caa97e32001663c663d33ea1ceaa7298d307637dbf2698fe9c0"
+|     - id: docs/numeric-title
+|       frontmatter:
+|         type: Reference
+|         title: 42
+|       version: "sha256:add3e56f7bf5e68680c1ab4bf5debd8412042d74c139400cb39d9f9e4b7d7a2c"
+|     - id: docs/sources-author
+|       frontmatter:
+|         type: Reference
+|         title: Sources with authors
+|         sources[2]{resource,author}:
+|           "https://example.com/c","human:sample-author"
+|           "https://example.com/d",Sample Author
+|       version: "sha256:5bea52a50f55c15a3ac9d4115d16261ec3290698c3180aed270b6c458f841bda"
+|     - id: docs/sources-bare
+|       frontmatter:
+|         type: Reference
+|         title: Sources as one mapping
+|         sources:
+|           resource: "https://example.com/b"
+|           title: Source B
+|       version: "sha256:094a2a83604645326f2c0bbdc421f6cb5f7b0300d55c8a3deb35e5b5f636234b"
+|     - id: docs/sources-list
+|       frontmatter:
+|         type: Reference
+|         title: Sources as a list
+|         sources[1]{resource,title}:
+|           "https://example.com/a",Source A
+|       version: "sha256:61bf030bd3dbf510811b70820d7324b91a2bc0d90407c191587ef8719e2b85b0"
+|     - id: docs/target
+|       frontmatter:
+|         type: Reference
+|         title: Link target
+|         status: stable
+|       version: "sha256:07425564f6827c66eabcae06404c47618b1372af84acbc0b25ec7db81355ffbf"
+|     - id: docs/untyped
+|       frontmatter:
+|         title: Untyped document
+|       version: "sha256:18d679c81e0838c9a34d6fd4d71b2a609dc9bbee5aaad1b11390ed9988b4e9f3"
+|     - id: docs/usage-window
+|       frontmatter:
+|         type: Reference
+|         title: Usage window
+|         usage_window:
+|           from: 2026-01-01
+|           until: 2026-12-31
+|       version: "sha256:0c9ca08e36ec9897fe24fc8fdda4e50a25491407e9eeeac807d8244a1258665c"
+|     - id: docs/verified-current
+|       frontmatter:
+|         type: Reference
+|         title: Verified after it was written
+|         generated:
+|           by: "process:sample-importer"
+|           at: "2026-02-01T00:00:00Z"
+|         verified[1]{by,at}:
+|           "human:sample-reviewer","2026-03-01T00:00:00Z"
+|       version: "sha256:e9acb7d9dec9a65d0fa9ee4480966440b6946381bcc4040e9d9351f3f633086e"
+|     - id: docs/verified-machine
+|       frontmatter:
+|         type: Reference
+|         title: Verified by a process
+|         generated:
+|           by: "process:sample-importer"
+|           at: "2026-02-01T00:00:00Z"
+|         verified:
+|           by: "process:sample-checker"
+|           at: "2026-03-01T00:00:00Z"
+|       version: "sha256:c3e1597780accf87c055731ce4da71dba5278b1d163f444742b483487ba75eee"
+|     - id: docs/verified-stale
+|       frontmatter:
+|         type: Reference
+|         title: Verified before it was written
+|         generated:
+|           by: "process:sample-importer"
+|           at: "2026-04-01T00:00:00Z"
+|         verified[1]{by,at}:
+|           "human:sample-reviewer","2026-03-01T00:00:00Z"
+|       version: "sha256:8b6c86ee310daa385a160e6d166d67eb142e4d85563ec2e28ba28724b5624430"
+|     - id: legacy-tasks/first
+|       frontmatter:
+|         type: Legacy Task
+|         title: First legacy task
+|         status: todo
+|       version: "sha256:e568a94963e1d87e7dbf93da92c101ed3b680ceb6387171faddfcb6a74678a1c"
+|     - id: legacy-tasks/second
+|       frontmatter:
+|         type: Legacy Task
+|         title: Second legacy task
+|         status: done
+|       version: "sha256:53bc6a49e2508779cc4aa020314c72897af93536b1a71818c9ad0454a8b02a88"
+|     - id: notes/generated-date-only
+|       frontmatter:
+|         type: Field Note
+|         title: "Generated at, date only"
+|         generated:
+|           by: "process:sample-importer"
+|           at: 2026-01-15
+|       version: "sha256:e5d55a082e2d1bd28945315e837e6312fd775804da87a634c16f6206d32f4443"
+|     - id: notes/generated-invalid
+|       frontmatter:
+|         type: Field Note
+|         title: "Generated at, not a time"
+|         generated:
+|           by: "process:sample-importer"
+|           at: yesterday
+|       version: "sha256:784c23569fe3385351e9fd0093659707e79f91bb9ce322a7e69bbf286ef8d001"
+|     - id: notes/generated-no-zone
+|       frontmatter:
+|         type: Field Note
+|         title: "Generated at, no zone"
+|         generated:
+|           by: "process:sample-importer"
+|           at: "2026-01-15T10:00:00"
+|       version: "sha256:29a5905ba29849011a8e91fa52de522fa15cceef59ccd03c6c43e6486092791f"
+|     - id: notes/generated-offset
+|       frontmatter:
+|         type: Field Note
+|         title: "Generated at, with offset"
+|         generated:
+|           by: "process:sample-importer"
+|           at: "2026-01-15T10:00:00+02:00"
+|       version: "sha256:56b5384d101bbbe09775f9f1c1b4f6e2324a1b25191b3d9ee4add63787b67476"
+|     - id: notes/generated-yaml-native
+|       frontmatter:
+|         type: Field Note
+|         title: "Generated at, YAML timestamp"
+|         generated:
+|           by: "process:sample-importer"
+|           at: "2026-01-15T10:00:00Z"
+|       version: "sha256:365e0b41816d967052bf5cf4d8c668f465d3a2c46d6193f59e9b951dcdaa44c0"
+|     - id: notes/generated-zulu
+|       frontmatter:
+|         type: Field Note
+|         title: "Generated at, UTC"
+|         generated:
+|           by: "process:sample-importer"
+|           at: "2026-01-15T10:00:00Z"
+|         superbee_updated_by: "process:sample-importer"
+|       version: "sha256:9ccdcd64d1b6329d7be7a5c3f0d4e1fce4e0e87be078ddd411c956e7a8641331"
+|     - id: notes/legacy-timestamp
+|       frontmatter:
+|         type: Field Note
+|         title: Legacy timestamp
+|         actor: Sample Writer
+|         timestamp: "2026-01-10T08:00:00.000Z"
+|       version: "sha256:153dea7034d478b615cbb349782fb407fb604aedd93e2ce1849d78e4c910f79c"
+|     - id: notes/legacy-timestamp-native
+|       frontmatter:
+|         type: Field Note
+|         title: "Legacy timestamp, YAML native"
+|         timestamp: "2026-01-10T08:00:00.000Z"
+|       version: "sha256:10d506203f3c06d1a21c3966fc4275e2125a7b95363c07bfaf3cb524557d7c3c"
+|     - id: notes/recent
+|       frontmatter:
+|         type: Field Note
+|         title: Recent note
+|         generated:
+|           by: "process:sample-importer"
+|           at: "2026-06-01T06:00:00Z"
+|         timestamp: "2026-06-01T06:00:00.000Z"
+|       version: "sha256:9c2d53f1463b8bf1ba1f7902f0ed4db6990a6bb1f5e5f2cea3bf8eed74958b36"
+|     - id: work-items/first
+|       frontmatter:
+|         type: Work Item
+|         title: First work item
+|         superbee_progress_status: todo
+|       version: "sha256:6c7e2224fb7dae560a0207a8440b05f3d6664a0ebfad41689be06b31a25e40eb"
+|     - id: work-items/second
+|       frontmatter:
+|         type: Work Item
+|         title: Second work item
+|         superbee_progress_status: in_progress
+|       version: "sha256:f3e73d07f3d7056c303fa574e135540e3ac391a08b6b6fb671346d418241e49b"
+|   relationships[5]{from,to,text,href}:
+|     docs/links,docs/target,target,target.md
+|     docs/links,docs/target,root target,/docs/target.md
+|     docs/links,docs/untyped,untyped,untyped.md
+|     docs/links,docs/missing,missing,missing.md
+|     work-items/second,work-items/first,first,first.md
+|   readIdentity: "sha256:abd089cced347a5b1f0242f67ad33977c5e77d81819a5ef96868725d4ffa8019"
+-- stderr: empty
+-- files: unchanged
+
+== 35 op-relationships-clean: superbee op run documents.relationships.v1 --input "{\"documentId\":\"docs/links\"}"
+exit 0
+-- stdout
+| ok: true
+| operationId: documents.relationships.v1
+| data:
+|   links[3]{documentId,title,label,direction}:
+|     docs/target,Link target,target,outgoing
+|     docs/target,Link target,root target,outgoing
+|     docs/untyped,Untyped document,untyped,outgoing
+-- stderr: empty
+-- files: unchanged
+
+== 36 write-new: superbee doc write docs/new-note --type Reference --title "New note" --body "Links to [target](target.md).\n"
+exit 0
+-- stdout
+| doc: written
+| changed: true
+| id: docs/new-note
+| type: Reference
+| timestamp: "2026-06-01T12:35:00.000Z"
+| version: "sha256:8b8be9a73d3246c57b64bd10ebc96d59dd0632e213a7133851cf39391bd213f3"
+| help[1]: npx --no-install superbee doc read docs/new-note
+-- stderr: empty
+-- files
+A docs/new-note.md sha256:8b8be9a73d3246c57b64bd10ebc96d59dd0632e213a7133851cf39391bd213f3 141 bytes
+  | ---
+  | type: Reference
+  | title: New note
+  | actor: 'process:edition-harness'
+  | timestamp: '2026-06-01T12:35:00.000Z'
+  | ---
+  | Links to [target](target.md).
+
+== 37 write-existing: superbee doc write docs/target --type Reference --title "Replaced target" --body "Replaced.\n"
+exit 0
+-- stdout
+| doc: written
+| changed: true
+| id: docs/target
+| type: Reference
+| timestamp: "2026-06-01T12:36:00.000Z"
+| version: "sha256:233b1be9c2a0f504e88583d38d9662f2a8360cab5b5354c50a950311474e3886"
+| dropped_fields[1]: status
+| note: "'doc write' is a FULL replace and dropped 1 frontmatter field(s) not re-supplied: status. To change fields while preserving the rest (e.g. a status set by 'doc update' or 'new'), use 'npx --no-install superbee doc update docs/target' instead."
+| help[1]: npx --no-install superbee doc read docs/target
+-- stderr: empty
+-- files
+M docs/target.md sha256:233b1be9c2a0f504e88583d38d9662f2a8360cab5b5354c50a950311474e3886 128 bytes
+  | ---
+  | type: Reference
+  | title: Replaced target
+  | actor: 'process:edition-harness'
+  | timestamp: '2026-06-01T12:36:00.000Z'
+  | ---
+  | Replaced.
+
+== 38 update-body-meaningful: superbee doc update docs/target --body-file {{inputs}}/meaningful.md
+exit 0
+-- stdout
+| doc: updated
+| id: docs/target
+| type: Reference
+| timestamp: "2026-06-01T12:37:00.000Z"
+| changed: true
+| version: "sha256:693cd774f40703a33ca2003b21555841002ef74f9f8c07911596007fd2a35905"
+| help[1]: npx --no-install superbee doc read docs/target
+-- stderr: empty
+-- files
+M docs/target.md sha256:693cd774f40703a33ca2003b21555841002ef74f9f8c07911596007fd2a35905 180 bytes
+  | ---
+  | type: Reference
+  | title: Replaced target
+  | actor: 'process:edition-harness'
+  | timestamp: '2026-06-01T12:37:00.000Z'
+  | ---
+  | The target of every link. *Emphasis* stays.
+  | 
+  | A new paragraph.
+
+== 39 update-body-formatting-only: superbee doc update docs/target --body-file {{inputs}}/formatting-only.md
+exit 0
+-- stdout
+| doc: updated
+| id: docs/target
+| type: Reference
+| timestamp: "2026-06-01T12:38:00.000Z"
+| changed: true
+| version: "sha256:79d38adf295dde5989f670593602713a39ebc010ea9e8c3fa774eae3dc4abe35"
+| help[1]: npx --no-install superbee doc read docs/target
+-- stderr: empty
+-- files
+M docs/target.md sha256:79d38adf295dde5989f670593602713a39ebc010ea9e8c3fa774eae3dc4abe35 180 bytes
+  | ---
+  | type: Reference
+  | title: Replaced target
+  | actor: 'process:edition-harness'
+  | timestamp: '2026-06-01T12:38:00.000Z'
+  | ---
+  | The target of every link. _Emphasis_ stays.
+  | 
+  | A new paragraph.
+
+== 40 update-title-legacy: superbee doc update notes/legacy-timestamp --title "Legacy timestamp, renamed"
+exit 0
+-- stdout
+| doc: updated
+| id: notes/legacy-timestamp
+| type: Field Note
+| timestamp: "2026-06-01T12:39:00.000Z"
+| changed: true
+| version: "sha256:3418bff37537f319c27031deaae21c2ce19eccf590f6618e64973d0ceda8ded4"
+| help[1]: npx --no-install superbee doc read notes/legacy-timestamp
+-- stderr: empty
+-- files
+M notes/legacy-timestamp.md sha256:3418bff37537f319c27031deaae21c2ce19eccf590f6618e64973d0ceda8ded4 168 bytes
+  | ---
+  | type: Field Note
+  | title: 'Legacy timestamp, renamed'
+  | actor: 'process:edition-harness'
+  | timestamp: '2026-06-01T12:39:00.000Z'
+  | ---
+  | First-edition attribution and clock.
+
+== 41 update-unchanged: superbee doc update notes/legacy-timestamp --title "Legacy timestamp, renamed"
+exit 0
+-- stdout
+| doc: updated
+| id: notes/legacy-timestamp
+| type: Field Note
+| timestamp: "2026-06-01T12:39:00.000Z"
+| changed: false
+| version: "sha256:3418bff37537f319c27031deaae21c2ce19eccf590f6618e64973d0ceda8ded4"
+| help[1]: npx --no-install superbee doc read notes/legacy-timestamp
+-- stderr: empty
+-- files: unchanged
+
+== 42 update-title-generated: superbee doc update notes/generated-zulu --title "Generated at, renamed"
+exit 0
+-- stdout
+| doc: updated
+| id: notes/generated-zulu
+| type: Field Note
+| timestamp: "2026-06-01T12:41:00.000Z"
+| changed: true
+| version: "sha256:fa2db2301a1fd9269652db46daa8cc560ac93c8f7f731c4f2fc7b6e5fd9c787c"
+| help[1]: npx --no-install superbee doc read notes/generated-zulu
+-- stderr: empty
+-- files
+M notes/generated-zulu.md sha256:fa2db2301a1fd9269652db46daa8cc560ac93c8f7f731c4f2fc7b6e5fd9c787c 265 bytes
+  | ---
+  | type: Field Note
+  | title: 'Generated at, renamed'
+  | generated:
+  |   by: 'process:sample-importer'
+  |   at: '2026-01-15T10:00:00Z'
+  | superbee_updated_by: 'process:sample-importer'
+  | actor: 'process:edition-harness'
+  | timestamp: '2026-06-01T12:41:00.000Z'
+  | ---
+  | Clock with a zone.
+
+== 43 update-version-conflict: superbee doc update docs/target --title Conflict --expected-version sha256:0000000000000000000000000000000000000000000000000000000000000000
+exit 5
+-- stdout
+| error:
+|   code: STALE_HEAD
+|   message: "'docs/target' has moved since --expected-version sha256:0000000000000000000000000000000000000000000000000000000000000000 was read (current: sha256:79d38adf295dde5989f670593602713a39ebc010ea9e8c3fa774eae3dc4abe35) — re-read and retry with the current version."
+|   details:
+|     expected: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+|     actual: "sha256:79d38adf295dde5989f670593602713a39ebc010ea9e8c3fa774eae3dc4abe35"
+|   help: npx --no-install superbee doc read docs/target
+-- stderr: empty
+-- files: unchanged
+
+== 44 update-missing: superbee doc update docs/missing --title Missing
+exit 6
+-- stdout
+| error:
+|   code: NOT_FOUND
+|   message: no concept document at id 'docs/missing'
+|   help: npx --no-install superbee list
+-- stderr: empty
+-- files: unchanged
+
+== 45 update-free-form-actor: superbee doc update docs/actor-free-form --title "Free-form, renamed"
+exit 0
+-- stdout
+| doc: updated
+| id: docs/actor-free-form
+| type: Reference
+| timestamp: "2026-06-01T12:44:00.000Z"
+| changed: true
+| version: "sha256:43339310f567ac40c97eccbae579d2d1e7ec47850a0402dbc2406b9ea5cff0b2"
+| help[1]: npx --no-install superbee doc read docs/actor-free-form
+-- stderr: empty
+-- files
+M docs/actor-free-form.md sha256:43339310f567ac40c97eccbae579d2d1e7ec47850a0402dbc2406b9ea5cff0b2 206 bytes
+  | ---
+  | type: Reference
+  | title: 'Free-form, renamed'
+  | generated:
+  |   by: Sample Writer
+  | superbee_updated_by: Sample Writer
+  | actor: 'process:edition-harness'
+  | timestamp: '2026-06-01T12:44:00.000Z'
+  | ---
+  | Free-form actor.
+
+== 46 field-set-stale-after: superbee doc field set docs/target stale_after 2026-09-01T00:00:00Z
+exit 2
+-- stdout
+| error:
+|   code: USAGE
+|   message: 'stale_after' requires OKF v0.2 or v0.3.
+|   help: npx --no-install superbee doc field set --help
+-- stderr: empty
+-- files: unchanged
+
+== 47 field-set-stale-after-date: superbee doc field set docs/deadline-future stale_after 2027-02-01
+exit 2
+-- stdout
+| error:
+|   code: USAGE
+|   message: 'stale_after' requires OKF v0.2 or v0.3.
+|   help: npx --no-install superbee doc field set --help
+-- stderr: empty
+-- files: unchanged
+
+== 48 field-set-lifecycle-status: superbee doc field set docs/target status deprecated
+exit 2
+-- stdout
+| error:
+|   code: USAGE
+|   message: "Unsupported set field 'status'; supported fields: description, resource, title, type."
+|   details:
+|     reason: unsupported-set-field
+|     field: status
+|     supportedFields[4]: description,resource,title,type
+|   help: npx --no-install superbee doc field set --help
+-- stderr: empty
+-- files: unchanged
+
+== 49 field-add-tag: superbee doc field add docs/target tags gamma
+exit 0
+-- stdout
+| doc: field
+| id: docs/target
+| field: tags
+| operation: add
+| changed: true
+| version: "sha256:0d9ca544e6e2c638bfc95718689cfe9c280ff3480762c7993a66d2984a2f0f0e"
+| scope:
+|   field: tags
+|   action: add
+|   outcome: added
+| help[1]: npx --no-install superbee doc read docs/target --dir=<tmp>/bundles/okf-0.1
+-- stderr: empty
+-- files
+M docs/target.md sha256:0d9ca544e6e2c638bfc95718689cfe9c280ff3480762c7993a66d2984a2f0f0e 196 bytes
+  | ---
+  | type: Reference
+  | title: Replaced target
+  | actor: 'process:edition-harness'
+  | tags:
+  |   - gamma
+  | timestamp: '2026-06-01T12:48:00.000Z'
+  | ---
+  | The target of every link. _Emphasis_ stays.
+  | 
+  | A new paragraph.
+
+== 50 field-add-source: superbee doc field add docs/target sources --from-file {{inputs}}/source.yaml
+exit 2
+-- stdout
+| error:
+|   code: USAGE
+|   message: sources actions require OKF v0.2 or v0.3.
+|   help: npx --no-install superbee doc field add --help
+-- stderr: empty
+-- files: unchanged
+
+== 51 verify-stale: superbee doc verify docs/verified-stale --actor human:sample-reviewer
+exit 2
+-- stdout
+| error:
+|   code: USAGE
+|   message: doc verify requires OKF v0.2 or v0.3; this bundle declares OKF 0.1. Verification events and trust tiers are not defined for that edition.
+|   help: npx --no-install superbee status --dir <path>
+-- stderr: empty
+-- files: unchanged
+
+== 52 verify-scheme-actor: superbee doc verify docs/target --actor team:sample-team
+exit 2
+-- stdout
+| error:
+|   code: USAGE
+|   message: doc verify requires OKF v0.2 or v0.3; this bundle declares OKF 0.1. Verification events and trust tiers are not defined for that edition.
+|   help: npx --no-install superbee status --dir <path>
+-- stderr: empty
+-- files: unchanged
+
+== 53 verify-free-form-actor: superbee doc verify docs/target --actor "Sample Reviewer"
+exit 2
+-- stdout
+| error:
+|   code: USAGE
+|   message: doc verify requires OKF v0.2 or v0.3; this bundle declares OKF 0.1. Verification events and trust tiers are not defined for that edition.
+|   help: npx --no-install superbee status --dir <path>
+-- stderr: empty
+-- files: unchanged
+
+== 54 link-add: superbee link add docs/new-note docs/untyped --text "see also"
+exit 0
+-- stdout
+| link: added
+| from: docs/new-note
+| to: docs/untyped
+| href: untyped.md
+| text: see also
+| changed: true
+| help[1]: npx --no-install superbee link show docs/untyped
+-- stderr: empty
+-- files
+M docs/new-note.md sha256:e0ca805bb199cb5594216fada4c15b72c7fff46cbd648c5f35062e1fc6cf29d6 165 bytes
+  | ---
+  | type: Reference
+  | title: New note
+  | actor: 'process:edition-harness'
+  | timestamp: '2026-06-01T12:53:00.000Z'
+  | ---
+  | Links to [target](target.md).
+  | 
+  | [see also](untyped.md)
+
+== 55 new-work-item: superbee new "Work Item" work-items/third --title "Third work item" --superbee_progress_status todo --link "depends on=work-items/first"
+exit 0
+-- stdout
+| new: written
+| kind: Work Item
+| id: work-items/third
+| type: Work Item
+| timestamp: "2026-06-01T12:54:00.000Z"
+| links[1]{type,target,changed,href}:
+|   depends on,work-items/first,true,first.md
+| version: "sha256:cd73dbc832b463ff9bad8552957069d470d3d7813d994b43ea4ff95f12701cde"
+| help[1]: npx --no-install superbee doc read work-items/third
+-- stderr: empty
+-- files
+A work-items/third.md sha256:cd73dbc832b463ff9bad8552957069d470d3d7813d994b43ea4ff95f12701cde 172 bytes
+  | ---
+  | type: Work Item
+  | title: Third work item
+  | superbee_progress_status: todo
+  | actor: 'process:edition-harness'
+  | timestamp: '2026-06-01T12:54:00.000Z'
+  | ---
+  | [depends on](first.md)
+
+== 56 new-work-item-invalid: superbee new "Work Item" work-items/invalid --title Invalid --superbee_progress_status unknown
+exit 2
+-- stdout
+| error:
+|   code: USAGE
+|   message: "'work-items/invalid' does not satisfy the 'Work Item' kind: 'superbee_progress_status' value 'unknown' is not one of the allowed values for 'Work Item': todo, in_progress, done."
+|   details:
+|     violations[1]{code,message,field,severity}:
+|       KIND_FIELD_VALUE,"'superbee_progress_status' value 'unknown' is not one of the allowed values for 'Work Item': todo, in_progress, done.",superbee_progress_status,warning
+|   help: npx --no-install superbee new 'Work Item' --help --dir '<tmp>/bundles/okf-0.1'
+-- stderr: empty
+-- files: unchanged
+
+== 57 new-legacy-task: superbee new "Legacy Task" legacy-tasks/third --title "Third legacy task" --status todo
+exit 0
+-- stdout
+| new: written
+| kind: Legacy Task
+| id: legacy-tasks/third
+| type: Legacy Task
+| timestamp: "2026-06-01T12:56:00.000Z"
+| version: "sha256:670af104d431b6548c6bb63f295a02c483b43f2e91dfb38e4e63c755b27866b6"
+| help[1]: npx --no-install superbee doc read legacy-tasks/third
+-- stderr: empty
+-- files
+A legacy-tasks/third.md sha256:670af104d431b6548c6bb63f295a02c483b43f2e91dfb38e4e63c755b27866b6 136 bytes
+  | ---
+  | type: Legacy Task
+  | title: Third legacy task
+  | status: todo
+  | actor: 'process:edition-harness'
+  | timestamp: '2026-06-01T12:56:00.000Z'
+  | ---
+  | 
+
+== 58 new-field-note: superbee new "Field Note" notes/new --title "New field note"
+exit 0
+-- stdout
+| new: written
+| kind: Field Note
+| id: notes/new
+| type: Field Note
+| timestamp: "2026-06-01T12:57:00.000Z"
+| version: "sha256:0a4c3a539db78225b27b83ef6ec49764ec0a37a88695e4b4e6bc956e77a5776d"
+| help[1]: npx --no-install superbee doc read notes/new
+-- stderr: empty
+-- files
+A notes/new.md sha256:0a4c3a539db78225b27b83ef6ec49764ec0a37a88695e4b4e6bc956e77a5776d 119 bytes
+  | ---
+  | type: Field Note
+  | title: New field note
+  | actor: 'process:edition-harness'
+  | timestamp: '2026-06-01T12:57:00.000Z'
+  | ---
+  | 
+
+== 59 update-work-item-status: superbee doc update work-items/first --superbee_progress_status done
+exit 0
+-- stdout
+| doc: updated
+| id: work-items/first
+| type: Work Item
+| timestamp: "2026-06-01T12:58:00.000Z"
+| changed: true
+| version: "sha256:fe1db1122e4c4f68dbf981d470ef1b57410c2dc2fb1d6c6652b83c64ed3cc8b0"
+| help[1]: npx --no-install superbee doc read work-items/first
+-- stderr: empty
+-- files
+M work-items/first.md sha256:fe1db1122e4c4f68dbf981d470ef1b57410c2dc2fb1d6c6652b83c64ed3cc8b0 155 bytes
+  | ---
+  | type: Work Item
+  | title: First work item
+  | superbee_progress_status: done
+  | actor: 'process:edition-harness'
+  | timestamp: '2026-06-01T12:58:00.000Z'
+  | ---
+  | Open.
+
+== 60 update-legacy-task-status: superbee doc update legacy-tasks/first --status done
+exit 0
+-- stdout
+| doc: updated
+| id: legacy-tasks/first
+| type: Legacy Task
+| timestamp: "2026-06-01T12:59:00.000Z"
+| changed: true
+| version: "sha256:cde0b7cc503b483189ebe639579965ab56380a90b5b87625c6415e4420f83021"
+| help[1]: npx --no-install superbee doc read legacy-tasks/first
+-- stderr: empty
+-- files
+M legacy-tasks/first.md sha256:cde0b7cc503b483189ebe639579965ab56380a90b5b87625c6415e4420f83021 141 bytes
+  | ---
+  | type: Legacy Task
+  | title: First legacy task
+  | status: done
+  | actor: 'process:edition-harness'
+  | timestamp: '2026-06-01T12:59:00.000Z'
+  | ---
+  | Open.
+
+== 61 kind-field-add: superbee kind field "Work Item" add estimate
+exit 0
+-- stdout
+| kind: Work Item
+| changed: true
+| action: add
+| field: estimate
+| convention: conventions/work-item
+| required[2]: title,superbee_progress_status
+| optional[2]: priority,estimate
+| values:
+|   superbee_progress_status[3]: todo,in_progress,done
+| help[1]: npx --no-install superbee kinds
+-- stderr: empty
+-- files
+M conventions/work-item.md sha256:556452c6f7b3d0b1f5334da9acba1befca099ab138c66f3e7de2dc09296b474f 524 bytes
+  | ---
+  | type: Convention
+  | title: Work Item
+  | governs: Work Item
+  | description: Work tracked with the later editions' workflow field.
+  | path: work-items/
+  | links:
+  |   depends on: Work Item
+  | fields:
+  |   required:
+  |     - title
+  |     - superbee_progress_status
+  |   optional:
+  |     - priority
+  |     - estimate
+  |   values:
+  |     superbee_progress_status:
+  |       - todo
+  |       - in_progress
+  |       - done
+  |   terminal:
+  |     superbee_progress_status:
+  |       - done
+  | timestamp: '2026-06-01T13:00:00.000Z'
+  | ---
+  | # Work Item
+  | 
+  | Workflow state lives in superbee_progress_status.
+
+== 62 kind-field-values: superbee kind field "Legacy Task" add status --values "todo,doing,done,dropped"
+exit 0
+-- stdout
+| kind: Legacy Task
+| changed: true
+| action: add
+| field: status
+| convention: conventions/legacy-task
+| required[1]: title
+| optional[1]: progress_status
+| values:
+|   progress_status[4]: todo,doing,done,dropped
+| help[1]: npx --no-install superbee kinds
+-- stderr: empty
+-- files
+M conventions/legacy-task.md sha256:ee588789e41206f1e04e5ea2d135d9a47cddc8fc0b20603831d30bdba18e798a 409 bytes
+  | ---
+  | type: Convention
+  | title: Legacy Task
+  | governs: Legacy Task
+  | description: Work tracked with the first edition's workflow field.
+  | path: legacy-tasks/
+  | fields:
+  |   required:
+  |     - title
+  |   values:
+  |     status:
+  |       - todo
+  |       - doing
+  |       - done
+  |       - dropped
+  |   terminal:
+  |     status:
+  |       - done
+  |   optional:
+  |     - status
+  | timestamp: '2026-06-01T13:01:00.000Z'
+  | ---
+  | # Legacy Task
+  | 
+  | Workflow state lives in status.
+
+== 63 deps-add: superbee deps add shared --bundle-id sample-shared-bundle
+exit 0
+-- stdout
+| dependency: added
+| alias: shared
+| bundle_id: sample-shared-bundle
+| source: null
+| pin: null
+| path: null
+| doc: docs/dependencies
+| created: true
+| changed: true
+| version: "sha256:2608122a09493f0bc887e65bc9869059b456398840ccf3e6c9809d7a5ad14e04"
+| help[2]: npx --no-install superbee status --with shared=<path>,npx --no-install superbee link add <from> <id> --bundle shared
+-- stderr: empty
+-- files
+A docs/dependencies.md sha256:2608122a09493f0bc887e65bc9869059b456398840ccf3e6c9809d7a5ad14e04 186 bytes
+  | ---
+  | type: Bundle Dependencies
+  | title: Dependencies
+  | dependencies:
+  |   shared:
+  |     bundle_id: sample-shared-bundle
+  | actor: 'process:edition-harness'
+  | timestamp: '2026-06-01T13:02:00.000Z'
+  | ---
+  | 
+
+== 64 promote-blob: superbee promote {{inputs}}/promoted.txt --doc-key assets/promoted.txt
+exit 0
+-- stdout
+| promote: written
+| route: blob
+| key: assets/promoted.txt
+| content_type: text/plain; charset=utf-8
+| version: "sha256:bdeefb496a15ad901049ec7f7f588f315f2ce800e3faa775a8a787207023a827"
+| size_bytes: 16
+| help[1]: npx --no-install superbee pull --doc-key assets/promoted.txt --out <path>
+-- stderr: empty
+-- files
+A assets/promoted.txt sha256:bdeefb496a15ad901049ec7f7f588f315f2ce800e3faa775a8a787207023a827 16 bytes
+  | Promoted bytes.
+
+== 65 delete: superbee doc delete docs/new-note
+exit 0
+-- stdout
+| doc: deleted
+| id: docs/new-note
+| deleted: true
+| help[1]: npx --no-install superbee list
+-- stderr: empty
+-- files
+D docs/new-note.md
+
+== 66 delete-missing: superbee doc delete docs/new-note
+exit 0
+-- stdout
+| doc: deleted
+| id: docs/new-note
+| deleted: false
+| help[1]: npx --no-install superbee list
+-- stderr: empty
+-- files: unchanged
+
+== 67 op-create: superbee op run documents.create.v1 --input "{\"documentId\":\"docs/op-created\",\"expectAbsent\":true,\"frontmatter\":{\"type\":\"Reference\",\"title\":\"Created by operation\"},\"body\":\"See [links](links.md).\\n\"}"
+exit 0
+-- stdout
+| ok: true
+| operationId: documents.create.v1
+| data:
+|   documentId: docs/op-created
+|   version: "sha256:894e172b7449b784e0287c97df585cfca3b070316f17276472f623cd5f39cf74"
+|   changed: true
+|   links:
+|     count: 1
+|     targets[1]: docs/links
+|     truncated: false
+-- stderr: empty
+-- files
+A docs/op-created.md sha256:894e172b7449b784e0287c97df585cfca3b070316f17276472f623cd5f39cf74 146 bytes
+  | ---
+  | type: Reference
+  | title: Created by operation
+  | actor: 'process:edition-harness'
+  | timestamp: '2026-06-01T13:06:00.000Z'
+  | ---
+  | See [links](links.md).
+
+== 68 op-create-existing: superbee op run documents.create.v1 --input "{\"documentId\":\"docs/op-created\",\"expectAbsent\":true,\"frontmatter\":{\"type\":\"Reference\",\"title\":\"Again\"},\"body\":\"Again.\\n\"}"
+exit 5
+-- stdout
+| ok: false
+| operationId: documents.create.v1
+| error:
+|   code: document_exists
+|   message: The document already exists; read it before making changes.
+|   retryable: false
+|   writeState: not_applied
+|   currentVersion: "sha256:894e172b7449b784e0287c97df585cfca3b070316f17276472f623cd5f39cf74"
+-- stderr: empty
+-- files: unchanged
+
+== 69 op-update: superbee op run documents.update.v1 --input "{\"documentId\":\"docs/op-created\",\"setFields\":{\"title\":\"Updated by operation\"}}"
+exit 0
+-- stdout
+| ok: true
+| operationId: documents.update.v1
+| data:
+|   documentId: docs/op-created
+|   version: "sha256:b7b9fe1ba66bea3dd1d1fcaff13cd331ea27af462964fb95d7a66c573331ff39"
+|   changed: true
+|   links:
+|     count: 1
+|     targets[1]: docs/links
+|     truncated: false
+-- stderr: empty
+-- files
+M docs/op-created.md sha256:b7b9fe1ba66bea3dd1d1fcaff13cd331ea27af462964fb95d7a66c573331ff39 146 bytes
+  | ---
+  | type: Reference
+  | title: Updated by operation
+  | actor: 'process:edition-harness'
+  | timestamp: '2026-06-01T13:08:00.000Z'
+  | ---
+  | See [links](links.md).
+
+== 70 op-update-invalid: superbee op run documents.update.v1 --input "{\"documentId\":\"docs/op-created\",\"setFields\":{\"stale_after\":\"later\"}}"
+exit 0
+-- stdout
+| ok: true
+| operationId: documents.update.v1
+| data:
+|   documentId: docs/op-created
+|   version: "sha256:71b3fd2b34078325b02dedf95d453f7c908baa03e6fba7ca99b3a276c3449e22"
+|   changed: true
+|   links:
+|     count: 1
+|     targets[1]: docs/links
+|     truncated: false
+-- stderr: empty
+-- files
+M docs/op-created.md sha256:71b3fd2b34078325b02dedf95d453f7c908baa03e6fba7ca99b3a276c3449e22 165 bytes
+  | ---
+  | type: Reference
+  | title: Updated by operation
+  | actor: 'process:edition-harness'
+  | stale_after: later
+  | timestamp: '2026-06-01T13:09:00.000Z'
+  | ---
+  | See [links](links.md).
+
+== 71 op-verify: superbee op run documents.verify.v1 --input "{\"documentId\":\"docs/op-created\"}"
+exit 1
+-- stdout
+| ok: false
+| operationId: documents.verify.v1
+| error:
+|   code: verification_unsupported
+|   message: This bundle's OKF edition defines no verification events (they need OKF 0.2 or 0.3); nothing was saved.
+|   retryable: false
+|   writeState: not_applied
+-- stderr: empty
+-- files: unchanged
+
+== 72 op-link-add: superbee op run links.add.v1 --input "{\"documentId\":\"docs/op-created\",\"to\":\"docs/target\",\"text\":\"cites\"}"
+exit 0
+-- stdout
+| ok: true
+| operationId: links.add.v1
+| data:
+|   documentId: docs/op-created
+|   version: "sha256:110cd113190656b3f611d74a6b6dcc1189553de54e9e9d1816a3a5b948516c3c"
+|   changed: true
+|   to: docs/target
+|   href: target.md
+|   text: cites
+-- stderr: empty
+-- files
+M docs/op-created.md sha256:110cd113190656b3f611d74a6b6dcc1189553de54e9e9d1816a3a5b948516c3c 185 bytes
+  | ---
+  | type: Reference
+  | title: Updated by operation
+  | actor: 'process:edition-harness'
+  | stale_after: later
+  | timestamp: '2026-06-01T13:11:00.000Z'
+  | ---
+  | See [links](links.md).
+  | 
+  | [cites](target.md)
+
+== 73 op-replace: superbee op run documents.replace.v1 --input "{\"documentId\":\"docs/op-created\",\"expectedVersion\":\"{{version:docs/op-created.md}}\",\"frontmatter\":{\"type\":\"Reference\",\"title\":\"Replaced by operation\"},\"body\":\"Replaced. See [links](links.md); cites [target](target.md).\\n\"}"
+exit 2
+-- stdout
+| ok: false
+| operationId: documents.replace.v1
+| error:
+|   code: validation_failed
+|   message: The candidate or bundle conventions failed validation; no change was saved.
+|   retryable: false
+|   writeState: not_applied
+|   diagnostics:
+|     version: 2
+|     items[1]{code,severity,message}:
+|       BODY_LINK_REMOVAL,error,The edit removes an existing link. Keep each link's target (its text may change); removing a link needs the person's approval.
+|     truncated: false
+-- stderr: empty
+-- files: unchanged
+
+== 74 op-replace-conflict: superbee op run documents.replace.v1 --input "{\"documentId\":\"docs/op-created\",\"expectedVersion\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"frontmatter\":{\"type\":\"Reference\",\"title\":\"Conflict\"},\"body\":\"Conflict.\\n\"}"
+exit 5
+-- stdout
+| ok: false
+| operationId: documents.replace.v1
+| error:
+|   code: version_conflict
+|   message: The document changed; read it and reconcile your changes before trying again.
+|   retryable: false
+|   writeState: not_applied
+|   currentVersion: "sha256:110cd113190656b3f611d74a6b6dcc1189553de54e9e9d1816a3a5b948516c3c"
+-- stderr: empty
+-- files: unchanged
+
+== 75 op-kind-field: superbee op run kinds.change-field.v1 --input "{\"kind\":\"Work Item\",\"field\":\"owner\",\"action\":\"add\"}"
+exit 0
+-- stdout
+| ok: true
+| operationId: kinds.change-field.v1
+| data:
+|   documentId: conventions/work-item
+|   version: "sha256:8afaab81456703220e1e955e625504fd5963980b2636fdd2c365f7581c335f72"
+|   changed: true
+|   kind: Work Item
+|   field: owner
+|   instancesChecked: 0
+-- stderr: empty
+-- files
+M conventions/work-item.md sha256:8afaab81456703220e1e955e625504fd5963980b2636fdd2c365f7581c335f72 569 bytes
+  | ---
+  | type: Convention
+  | title: Work Item
+  | governs: Work Item
+  | description: Work tracked with the later editions' workflow field.
+  | path: work-items/
+  | links:
+  |   depends on: Work Item
+  | fields:
+  |   required:
+  |     - title
+  |     - superbee_progress_status
+  |   optional:
+  |     - priority
+  |     - estimate
+  |     - owner
+  |   values:
+  |     superbee_progress_status:
+  |       - todo
+  |       - in_progress
+  |       - done
+  |   terminal:
+  |     superbee_progress_status:
+  |       - done
+  | actor: 'process:edition-harness'
+  | timestamp: '2026-06-01T13:00:00.000Z'
+  | ---
+  | # Work Item
+  | 
+  | Workflow state lives in superbee_progress_status.
+
+== 76 op-delete: superbee op run documents.delete.v1 --input "{\"documentId\":\"docs/op-created\",\"expectedVersion\":\"{{version:docs/op-created.md}}\"}"
+exit 0
+-- stdout
+| ok: true
+| operationId: documents.delete.v1
+| data:
+|   documentId: docs/op-created
+|   version: "sha256:9c346ebbe677c39b53c8af6058785119d53b28b89b8af38253872a0072722c18"
+|   deletedVersion: "sha256:110cd113190656b3f611d74a6b6dcc1189553de54e9e9d1816a3a5b948516c3c"
+|   changed: true
+|   deleted: true
+-- stderr: empty
+-- files
+D docs/op-created.md
+
+== 77 op-delete-missing: superbee op run documents.delete.v1 --input "{\"documentId\":\"docs/op-created\",\"expectedVersion\":\"{{version:docs/op-created.md}}\"}"
+exit 0
+-- stdout
+| ok: true
+| operationId: documents.delete.v1
+| data:
+|   documentId: docs/op-created
+|   changed: false
+|   deleted: true
+-- stderr: empty
+-- files: unchanged
+
+== 78 recipe-add-builtin: superbee recipe add context-notes
+exit 0
+-- stdout
+| recipe: added
+| id: context-notes
+| version: "1"
+| source: "builtin:context-notes"
+| changed: true
+| stamp: current
+| docs[1]{id,changed}:
+|   conventions/context-note,true
+| counts:
+|   created: 1
+|   existing: 0
+|   legacy_present: 0
+|   migration_required: 0
+| help[2]: npx --no-install superbee recipes,npx --no-install superbee kinds
+-- stderr: empty
+-- files
+A conventions/context-note.md sha256:ba78ed60932a2eee087e9592ce42697d909e326d7146f8b5930de65ff0bad08e 3092 bytes
+  | ---
+  | type: Convention
+  | title: Context Note
+  | governs: Context Note
+  | path: context-notes/
+  | fields:
+  |   required:
+  |     - title
+  |     - timestamp
+  |   optional:
+  |     - description
+  |     - tags
+  | sections:
+  |   - Summary
+  | freshness_horizon: 24h
+  | browse_collapsed: true
+  | x_recipe:
+  |   id: context-notes
+  |   version: '1'
+  |   of: 1
+  |   source_digest: 'sha256:37730a877d861cb33c1dfb2a9d32d46f229bd22ece00f1708082894a46ca20c5'
+  |   definition: 'sha256:85441e77dad26187f6aed3a2a820cc5edbe175c77384e9044eb072d56331c9ba'
+  |   digest_rules: 1
+  | actor: 'process:edition-harness'
+  | timestamp: '2026-06-01T13:17:00.000Z'
+  | ---
+  | # Context Note
+  | 
+  | An agent's cross-session orientation note: what happened, what was decided, and what's still open. Create one with `new "Context Note" <id>` (scaffolds the `# Summary` section under `context-notes/`), read it with `doc read`, and edit it with `doc update` / `doc write`. This recipe retains `timestamp` as an explicit compatibility field and uses the Superbee-specific `freshness_horizon` Kind extension so `superbee status` can surface notes older than 24h. In an OKF v0.2 bundle, `generated.at` remains the standard meaningful-change clock when provenance is present.
+  | 
+  | ## Declaring a kind convention
+  | 
+  | A kind convention is a plain OKF doc (`type: Convention`) living under `conventions/`. Its FRONTMATTER is the only part core parses (this prose is not). Supported frontmatter keys:
+  | 
+  | - `governs` (required, non-empty) — the `type` value this convention governs.
+  | - `title` (optional) — display title; defaults to `governs`.
+  | - `description` (optional) — the kind's purpose and intended use.
+  | - `path` (optional) — canonical bundle-relative path prefix instances are scaffolded under (e.g. `roadmap/`).
+  | - `fields.required` — list of field names an instance MUST carry (non-empty).
+  | - `fields.optional` — list of field names an instance MAY carry.
+  | - `fields.descriptions` — a MAP of `field name -> human guidance` for declared fields.
+  | - `fields.values` — a MAP of `field name -> list of allowed values`. This is the ONLY place an enum constraint goes — never a top-level `enum:`/`enums:`/`values:`/`constraints:` key, and never a field named directly at the top level either.
+  | - `sections` — list of expected level-1 (`# Heading`) body-section names. Declare only the headings EVERY instance must carry (this Context Note kind declares just `Summary`, the one section `new "Context Note"` scaffolds and every instance carries).
+  | - `freshness_horizon` — a Superbee Kind extension using `<n>(m|h|d)`, e.g. `24h`, `30d`, `15m`.
+  | 
+  | Worked example (a `Roadmap Item` kind, with an enum-restricted field and expected sections):
+  | 
+  | ```yaml
+  | ---
+  | type: Convention
+  | title: Roadmap Item
+  | governs: Roadmap Item
+  | description: A durable line of work that groups related tasks.
+  | path: roadmap/
+  | fields:
+  |   required: [title, status]
+  |   optional: [horizon]
+  |   values:
+  |     status: [planned, active, done]
+  |   descriptions:
+  |     title: A concise summary of the outcome.
+  |     status: The roadmap item's current workflow progress.
+  |     horizon: The expected delivery window.
+  | sections: [Why, "Done when"]
+  | freshness_horizon: 30d
+  | ---
+  | ```
+
+== 79 new-context-note: superbee new "Context Note" context-notes/first --title "First context note"
+exit 0
+-- stdout
+| new: written
+| kind: Context Note
+| id: context-notes/first
+| type: Context Note
+| timestamp: "2026-06-01T13:18:00.000Z"
+| version: "sha256:c7bf79f4b00aff7b08fd9f9978c93342ecf0c81945648f3413990340b7d41a63"
+| help[1]: npx --no-install superbee doc read context-notes/first
+-- stderr: empty
+-- files
+A context-notes/first.md sha256:c7bf79f4b00aff7b08fd9f9978c93342ecf0c81945648f3413990340b7d41a63 134 bytes
+  | ---
+  | type: Context Note
+  | title: First context note
+  | actor: 'process:edition-harness'
+  | timestamp: '2026-06-01T13:18:00.000Z'
+  | ---
+  | # Summary
+
+== 80 recipe-add-workflow: superbee recipe add work-tracking
+exit 0
+-- stdout
+| recipe: added
+| id: work-tracking
+| version: "1"
+| source: "builtin:work-tracking"
+| changed: true
+| stamp: current
+| docs[1]{id,changed}:
+|   conventions/task,true
+| counts:
+|   created: 1
+|   existing: 0
+|   legacy_present: 0
+|   migration_required: 0
+| help[2]: npx --no-install superbee recipes,npx --no-install superbee kinds
+-- stderr: empty
+-- files
+A conventions/task.md sha256:dd7fab3b8d0088775e822b75d36aefa7d8ca6bcc2bfa49fe5f9ec5c5048db6da 1827 bytes
+  | ---
+  | type: Convention
+  | title: Task
+  | governs: Task
+  | description: >-
+  |   A concrete unit of work that can be claimed, prioritized, assigned, and
+  |   completed.
+  | path: tasks/
+  | links:
+  |   depends on: Task
+  | claim:
+  |   owner_field: assignee
+  |   state_field: progress_status
+  | fields:
+  |   required:
+  |     - title
+  |     - status
+  |   optional:
+  |     - priority
+  |     - assignee
+  |     - description
+  |   values:
+  |     status:
+  |       - todo
+  |       - in_progress
+  |       - blocked
+  |       - done
+  |       - canceled
+  |   terminal:
+  |     status:
+  |       - done
+  |       - canceled
+  |   descriptions:
+  |     title: A concise human-readable summary of the work.
+  |     status: The task's current workflow state.
+  |     priority: >-
+  |       Relative urgency used to order the work; follow the bundle's adopted
+  |       priority scale.
+  |     assignee: The person or agent currently responsible for the task.
+  |     description: 'The task''s scope, context, acceptance criteria, and other working details.'
+  | freshness_horizon: 30d
+  | x_recipe:
+  |   id: work-tracking
+  |   version: '1'
+  |   of: 1
+  |   source_digest: 'sha256:4884432c1481ee81929d31f22ce0f5c2f1c7f7757610359a9bd43c707522b5fb'
+  |   definition: 'sha256:072415036283b2d9ebc58b6f455d380489be12d82a92005bb2dcca30ed31e8cd'
+  |   digest_rules: 1
+  | actor: 'process:edition-harness'
+  | timestamp: '2026-06-01T13:19:00.000Z'
+  | ---
+  | # Task
+  | 
+  | A unit of work, composed entirely from lite primitives — no bespoke task engine.
+  | A task is a `type: Task` doc; its logical `progress_status` is a validated enum; its DEPENDENCIES are
+  | typed `depends on` cross-links to prerequisite task docs (the declared link type —
+  | the link graph IS the DAG, and `link show <id> --text "depends on"` shows both
+  | directions); an atomic CLAIM is a compare-and-swap write flipping `progress_status` to
+  | `in_progress` (a second claimer gets a VersionConflict). Query with `list --type Task`;
+  | lint/orphans/staleness via `status`.
+
+== 81 recipe-evolve-preview: superbee recipe evolve work-tracking
+exit 0
+-- stdout
+| recipe: evolution plan
+| id: work-tracking
+| version: "1"
+| source: "builtin:work-tracking"
+| okf_version: "0.1"
+| ready: true
+| changed: false
+| writes: 0
+| plan_token: "sha256:74dcb0171473f093457a2209b4756e1c0eaa89ded564652e9affb2e81ee1a2e0"
+| definitions[1]:
+|   - id: conventions/task
+|     governs: Task
+|     action: unchanged
+|     stamp: current
+|     expected_version: "sha256:dd7fab3b8d0088775e822b75d36aefa7d8ca6bcc2bfa49fe5f9ec5c5048db6da"
+|     desired_version: "sha256:6fc64eebf56b3be22807271db3a74a04bf30bf02f163e8f8fbe5711f86c5cb36"
+|     added_paths: []
+| counts:
+|   definitions: 1
+|   updates: 0
+|   stamp_writes: 0
+|   unchanged: 1
+|   missing: 0
+|   instances_checked: 0
+|   blockers: 0
+| blockers: []
+| blockers_shown: 0
+| help[2]: npx --no-install superbee recipe evolve 'work-tracking' --dir '<tmp>/bundles/okf-0.1',npx --no-install superbee kinds
+-- stderr: empty
+-- files: unchanged
+
+== 82 recipe-retirement-scan: superbee recipe evolve work-tracking --retirement-scan
+exit 0
+-- stdout
+| recipe: declaration retirement inspection
+| id: work-tracking
+| version: "1"
+| source: "builtin:work-tracking"
+| source_digest: "sha256:4884432c1481ee81929d31f22ce0f5c2f1c7f7757610359a9bd43c707522b5fb"
+| scope: observed-local-concepts-and-supplied-structural-consumers
+| can_apply: false
+| apply_blocker: RETIREMENT_APPLY_NOT_IMPLEMENTED
+| analysis: complete
+| declarations: []
+| blockers: []
+| local:
+|   complete: true
+|   consistency: observed-stable-reads-not-an-atomic-snapshot
+|   target_root: <tmp>/bundles/okf-0.1
+|   okf_version: "0.1"
+|   root_index_version: "sha256:aa7d0707923055e628cf769ffe107d60453bbfa21e3c37c1bd987eacde50045b"
+|   initial_ids[44]: context-notes/first,conventions/context-note,conventions/field-note,conventions/legacy-task,conventions/task,conventions/work-item,docs/actor-free-form,docs/actor-human,docs/actor-producer,docs/actor-team,docs/deadline-date-only,docs/deadline-future,docs/deadline-invalid,docs/deadline-past,docs/dependencies,docs/empty-values,docs/links,docs/no-frontmatter,docs/numeric-title,docs/sources-author,docs/sources-bare,docs/sources-list,docs/target,docs/untyped,docs/usage-window,docs/verified-current,docs/verified-machine,docs/verified-stale,legacy-tasks/first,legacy-tasks/second,legacy-tasks/third,notes/generated-date-only,notes/generated-invalid,notes/generated-no-zone,notes/generated-offset,notes/generated-yaml-native,notes/generated-zulu,notes/legacy-timestamp,notes/legacy-timestamp-native,notes/new,notes/recent,work-items/first,work-items/second,work-items/third
+|   final_ids[44]: context-notes/first,conventions/context-note,conventions/field-note,conventions/legacy-task,conventions/task,conventions/work-item,docs/actor-free-form,docs/actor-human,docs/actor-producer,docs/actor-team,docs/deadline-date-only,docs/deadline-future,docs/deadline-invalid,docs/deadline-past,docs/dependencies,docs/empty-values,docs/links,docs/no-frontmatter,docs/numeric-title,docs/sources-author,docs/sources-bare,docs/sources-list,docs/target,docs/untyped,docs/usage-window,docs/verified-current,docs/verified-machine,docs/verified-stale,legacy-tasks/first,legacy-tasks/second,legacy-tasks/third,notes/generated-date-only,notes/generated-invalid,notes/generated-no-zone,notes/generated-offset,notes/generated-yaml-native,notes/generated-zulu,notes/legacy-timestamp,notes/legacy-timestamp-native,notes/new,notes/recent,work-items/first,work-items/second,work-items/third
+|   inventory[44]{id,version}:
+|     context-notes/first,"sha256:c7bf79f4b00aff7b08fd9f9978c93342ecf0c81945648f3413990340b7d41a63"
+|     conventions/context-note,"sha256:ba78ed60932a2eee087e9592ce42697d909e326d7146f8b5930de65ff0bad08e"
+|     conventions/field-note,"sha256:f50dbc81f8431e6c49c7ac11e8f55a250a98b19083f14cf869735c2d4defd162"
+|     conventions/legacy-task,"sha256:ee588789e41206f1e04e5ea2d135d9a47cddc8fc0b20603831d30bdba18e798a"
+|     conventions/task,"sha256:dd7fab3b8d0088775e822b75d36aefa7d8ca6bcc2bfa49fe5f9ec5c5048db6da"
+|     conventions/work-item,"sha256:8afaab81456703220e1e955e625504fd5963980b2636fdd2c365f7581c335f72"
+|     docs/actor-free-form,"sha256:43339310f567ac40c97eccbae579d2d1e7ec47850a0402dbc2406b9ea5cff0b2"
+|     docs/actor-human,"sha256:ad7a49ca55a054579ee933ba7c499fea88321b120dc12f95ebfc1aa2ff151311"
+|     docs/actor-producer,"sha256:a638d157a322fab5ec98fec85623400dfe887d2f7f171520c99f44bb10a62c69"
+|     docs/actor-team,"sha256:b512c31dc572de969577084817201a8a6bd9c401476be8e51d260e1782e117b7"
+|     docs/deadline-date-only,"sha256:55d016d25a45ba533ad2dcccae2c216881c76d71c5dc4114625387b58d1b7f2d"
+|     docs/deadline-future,"sha256:d386b88be3f760ba88b9052901d28e197952727e0eb9f9df896b099dc4a4a320"
+|     docs/deadline-invalid,"sha256:78f55206c56e30eb2f31a48723058c86c1f2deb4306f27b5669532b67bca0997"
+|     docs/deadline-past,"sha256:ea73a30369c4ae1386ba9caf981bb741a1e24928e681cdeaf2485318ad26995a"
+|     docs/dependencies,"sha256:2608122a09493f0bc887e65bc9869059b456398840ccf3e6c9809d7a5ad14e04"
+|     docs/empty-values,"sha256:f63e683ee18ab75b099c9860ff566773c22a0adc044661a7cb2c2da4b879c7db"
+|     docs/links,"sha256:c1716dad47e3f18d45efb60001d60677dccf725ad8bc50e5e551ef739f8a2f8f"
+|     docs/no-frontmatter,"sha256:f73bcb8ddd6a4caa97e32001663c663d33ea1ceaa7298d307637dbf2698fe9c0"
+|     docs/numeric-title,"sha256:add3e56f7bf5e68680c1ab4bf5debd8412042d74c139400cb39d9f9e4b7d7a2c"
+|     docs/sources-author,"sha256:5bea52a50f55c15a3ac9d4115d16261ec3290698c3180aed270b6c458f841bda"
+|     docs/sources-bare,"sha256:094a2a83604645326f2c0bbdc421f6cb5f7b0300d55c8a3deb35e5b5f636234b"
+|     docs/sources-list,"sha256:61bf030bd3dbf510811b70820d7324b91a2bc0d90407c191587ef8719e2b85b0"
+|     docs/target,"sha256:0d9ca544e6e2c638bfc95718689cfe9c280ff3480762c7993a66d2984a2f0f0e"
+|     docs/untyped,"sha256:18d679c81e0838c9a34d6fd4d71b2a609dc9bbee5aaad1b11390ed9988b4e9f3"
+|     docs/usage-window,"sha256:0c9ca08e36ec9897fe24fc8fdda4e50a25491407e9eeeac807d8244a1258665c"
+|     docs/verified-current,"sha256:e9acb7d9dec9a65d0fa9ee4480966440b6946381bcc4040e9d9351f3f633086e"
+|     docs/verified-machine,"sha256:c3e1597780accf87c055731ce4da71dba5278b1d163f444742b483487ba75eee"
+|     docs/verified-stale,"sha256:8b6c86ee310daa385a160e6d166d67eb142e4d85563ec2e28ba28724b5624430"
+|     legacy-tasks/first,"sha256:cde0b7cc503b483189ebe639579965ab56380a90b5b87625c6415e4420f83021"
+|     legacy-tasks/second,"sha256:53bc6a49e2508779cc4aa020314c72897af93536b1a71818c9ad0454a8b02a88"
+|     legacy-tasks/third,"sha256:670af104d431b6548c6bb63f295a02c483b43f2e91dfb38e4e63c755b27866b6"
+|     notes/generated-date-only,"sha256:e5d55a082e2d1bd28945315e837e6312fd775804da87a634c16f6206d32f4443"
+|     notes/generated-invalid,"sha256:784c23569fe3385351e9fd0093659707e79f91bb9ce322a7e69bbf286ef8d001"
+|     notes/generated-no-zone,"sha256:29a5905ba29849011a8e91fa52de522fa15cceef59ccd03c6c43e6486092791f"
+|     notes/generated-offset,"sha256:56b5384d101bbbe09775f9f1c1b4f6e2324a1b25191b3d9ee4add63787b67476"
+|     notes/generated-yaml-native,"sha256:365e0b41816d967052bf5cf4d8c668f465d3a2c46d6193f59e9b951dcdaa44c0"
+|     notes/generated-zulu,"sha256:fa2db2301a1fd9269652db46daa8cc560ac93c8f7f731c4f2fc7b6e5fd9c787c"
+|     notes/legacy-timestamp,"sha256:3418bff37537f319c27031deaae21c2ce19eccf590f6618e64973d0ceda8ded4"
+|     notes/legacy-timestamp-native,"sha256:10d506203f3c06d1a21c3966fc4275e2125a7b95363c07bfaf3cb524557d7c3c"
+|     notes/new,"sha256:0a4c3a539db78225b27b83ef6ec49764ec0a37a88695e4b4e6bc956e77a5776d"
+|     notes/recent,"sha256:9c2d53f1463b8bf1ba1f7902f0ed4db6990a6bb1f5e5f2cea3bf8eed74958b36"
+|     work-items/first,"sha256:fe1db1122e4c4f68dbf981d470ef1b57410c2dc2fb1d6c6652b83c64ed3cc8b0"
+|     work-items/second,"sha256:f3e73d07f3d7056c303fa574e135540e3ac391a08b6b6fb671346d418241e49b"
+|     work-items/third,"sha256:cd73dbc832b463ff9bad8552957069d470d3d7813d994b43ea4ff95f12701cde"
+|   issues: []
+|   verdict: complete-clean
+|   observation_digest: "<digest over the absolute bundle path>"
+| consumers:
+|   status: unassessed
+|   scope: supplied-declared-structural-only
+|   model: final-selected-source-hypothesis
+|   binding_issues: []
+|   unsupported_semantics[3]: enum-value-compatibility,type-compatibility,write-intent-compatibility
+| external_consumers: unknown-unenumerated-offline-and-arbitrary-code
+| proposed_definitions[1]{id,definition_digest,hypothetical_content_version}:
+|   conventions/task,"sha256:072415036283b2d9ebc58b6f455d380489be12d82a92005bb2dcca30ed31e8cd","sha256:2556864c8824229c3bb31bda4d44b21f866f0a7812e74cea03e22a2242d72417"
+-- stderr: empty
+-- files: unchanged
+
+== 83 op-recipe-preview-install: superbee op run recipes.preview-install.v1 --input "{\"recipe\":\"work-tracking\"}"
+exit 0
+-- stdout
+| ok: true
+| operationId: recipes.preview-install.v1
+| data:
+|   recipe: work-tracking
+|   title: Work Tracking
+|   version: "1"
+|   preparedAt: "2026-06-01T13:22:00.000Z"
+|   status: already_installed
+|   targets[1]{id,type,title,action}:
+|     conventions/task,Convention,Task,already_installed
+|   blockers: []
+|   applyAllowed: false
+-- stderr: empty
+-- files: unchanged
+
+== 84 new-recipe-task: superbee new Task tasks/first --title "First recipe task" --progress_status todo
+exit 0
+-- stdout
+| new: written
+| kind: Task
+| id: tasks/first
+| type: Task
+| timestamp: "2026-06-01T13:23:00.000Z"
+| version: "sha256:820f8cd9f78152e3ee1c9cba03c0c9b7f3575c7aca0e0bf6b7511592f7b52823"
+| help[2]: npx --no-install superbee doc read tasks/first,"link to a Task: npx --no-install superbee link add tasks/first 'tasks/<task>' --text 'depends on'"
+-- stderr: empty
+-- files
+A tasks/first.md sha256:820f8cd9f78152e3ee1c9cba03c0c9b7f3575c7aca0e0bf6b7511592f7b52823 129 bytes
+  | ---
+  | type: Task
+  | title: First recipe task
+  | status: todo
+  | actor: 'process:edition-harness'
+  | timestamp: '2026-06-01T13:23:00.000Z'
+  | ---
+  | 
+
+== 85 index-check: superbee index generate --check
+exit 5
+-- stdout
+| error:
+|   code: CONFLICT
+|   message: "portable index generation refused: existing index files were not generated by Superbee"
+|   details:
+|     index: checked
+|     clean: false
+|     writes: 0
+|     display_name: okf-0.1
+|     scanned: 45
+|     targets: 8
+|     created:
+|       shown: 7
+|       total: 7
+|       rows[7]{path}:
+|         context-notes/index.md
+|         conventions/index.md
+|         docs/index.md
+|         legacy-tasks/index.md
+|         notes/index.md
+|         tasks/index.md
+|         work-items/index.md
+|     updated:
+|       shown: 0
+|       total: 0
+|       rows: []
+|     unchanged:
+|       shown: 0
+|       total: 0
+|       rows: []
+|     adopted:
+|       shown: 0
+|       total: 0
+|       rows: []
+|     refused:
+|       shown: 1
+|       total: 1
+|       rows[1]{path}:
+|         index.md
+|   help: npx --no-install superbee index generate --force --dir '<tmp>/bundles/okf-0.1'
+-- stderr: empty
+-- files: unchanged
+
+== 86 index-generate: superbee index generate
+exit 5
+-- stdout
+| error:
+|   code: CONFLICT
+|   message: "portable index generation refused: existing index files were not generated by Superbee"
+|   details:
+|     index: refused
+|     clean: false
+|     writes: 0
+|     display_name: okf-0.1
+|     scanned: 45
+|     targets: 8
+|     created:
+|       shown: 7
+|       total: 7
+|       rows[7]{path}:
+|         context-notes/index.md
+|         conventions/index.md
+|         docs/index.md
+|         legacy-tasks/index.md
+|         notes/index.md
+|         tasks/index.md
+|         work-items/index.md
+|     updated:
+|       shown: 0
+|       total: 0
+|       rows: []
+|     unchanged:
+|       shown: 0
+|       total: 0
+|       rows: []
+|     adopted:
+|       shown: 0
+|       total: 0
+|       rows: []
+|     refused:
+|       shown: 1
+|       total: 1
+|       rows[1]{path}:
+|         index.md
+|   help: npx --no-install superbee index generate --check --dir '<tmp>/bundles/okf-0.1'
+-- stderr: empty
+-- files: unchanged
+
+== 87 index-generate-force: superbee index generate --force
+exit 0
+-- stdout
+| index: generated
+| changed: true
+| writes: 8
+| display_name: okf-0.1
+| scanned: 45
+| targets: 8
+| created:
+|   shown: 7
+|   total: 7
+|   rows[7]{path}:
+|     context-notes/index.md
+|     conventions/index.md
+|     docs/index.md
+|     legacy-tasks/index.md
+|     notes/index.md
+|     tasks/index.md
+|     work-items/index.md
+| updated:
+|   shown: 0
+|   total: 0
+|   rows: []
+| unchanged:
+|   shown: 0
+|   total: 0
+|   rows: []
+| adopted:
+|   shown: 1
+|   total: 1
+|   rows[1]{path}:
+|     index.md
+| refused:
+|   shown: 0
+|   total: 0
+|   rows: []
+| completed:
+|   shown: 8
+|   total: 8
+|   rows[8]{path}:
+|     context-notes/index.md
+|     conventions/index.md
+|     docs/index.md
+|     legacy-tasks/index.md
+|     notes/index.md
+|     tasks/index.md
+|     work-items/index.md
+|     index.md
+| pending:
+|   shown: 0
+|   total: 0
+|   rows: []
+| help[1]: npx --no-install superbee index generate --check --dir '<tmp>/bundles/okf-0.1'
+-- stderr: empty
+-- files
+A context-notes/index.md sha256:f31658d5674a484fcbca93d16e1413d9c25accc8f449c204fcb21f83594f00f8 110 bytes
+  | <!-- agentstate-lite:generated-index:v1 -->
+  | # context-notes
+  | 
+  | # Context Note
+  | 
+  | * [First context note](first.md)
+A conventions/index.md sha256:9a16964d451d76fcaf2d2b68b648c18d0de95f4fcca2ba529ac81cbed8dbe489 463 bytes
+  | <!-- agentstate-lite:generated-index:v1 -->
+  | # conventions
+  | 
+  | # Convention
+  | 
+  | * [Context Note](context-note.md)
+  | * [Field Note](field-note.md) - A dated observation that goes stale after a day.
+  | * [Legacy Task](legacy-task.md) - Work tracked with the first edition's workflow field.
+  | * [Task](task.md) - A concrete unit of work that can be claimed, prioritized, assigned, and completed.
+  | * [Work Item](work-item.md) - Work tracked with the later editions' workflow field.
+A docs/index.md sha256:4e9cdc1e43f91390773f8fe343605d5eb447d7ee7292863a90a50d3091c2cc7e 997 bytes
+  | <!-- agentstate-lite:generated-index:v1 -->
+  | # docs
+  | 
+  | # Bundle Dependencies
+  | 
+  | * [Dependencies](dependencies.md)
+  | 
+  | # Concept
+  | 
+  | * [Untyped document](untyped.md)
+  | * [no-frontmatter](no-frontmatter.md)
+  | 
+  | # Reference
+  | 
+  | * [Deadline ahead](deadline-future.md)
+  | * [Deadline as a date](deadline-date-only.md)
+  | * [Deadline not a time](deadline-invalid.md)
+  | * [Deadline passed](deadline-past.md)
+  | * [Empty values](empty-values.md)
+  | * [Free-form, renamed](actor-free-form.md)
+  | * [Links in each form](links.md)
+  | * [Replaced target](target.md)
+  | * [Sources as a list](sources-list.md)
+  | * [Sources as one mapping](sources-bare.md)
+  | * [Sources with authors](sources-author.md)
+  | * [Usage window](usage-window.md)
+  | * [Verified after it was written](verified-current.md)
+  | * [Verified before it was written](verified-stale.md)
+  | * [Verified by a process](verified-machine.md)
+  | * [Written by a person](actor-human.md)
+  | * [Written by a tool](actor-producer.md)
+  | * [Written under another scheme](actor-team.md)
+  | * [numeric-title](numeric-title.md)
+M index.md sha256:4009e73c091134f145b5e36e4ebd43ede7a51f18928428bb7641a9b92c4568df 332 bytes
+  | ---
+  | okf_version: '0.1'
+  | ---
+  | <!-- agentstate-lite:generated-index:v1 -->
+  | # okf-0.1
+  | 
+  | # Subdirectories
+  | 
+  | * [context-notes](context-notes/index.md)
+  | * [conventions](conventions/index.md)
+  | * [docs](docs/index.md)
+  | * [legacy-tasks](legacy-tasks/index.md)
+  | * [notes](notes/index.md)
+  | * [tasks](tasks/index.md)
+  | * [work-items](work-items/index.md)
+A legacy-tasks/index.md sha256:61f8faeec923a6495fb8fb95d56cfefc33466ea6d5ff8028d8e624b509cb453e 173 bytes
+  | <!-- agentstate-lite:generated-index:v1 -->
+  | # legacy-tasks
+  | 
+  | # Legacy Task
+  | 
+  | * [First legacy task](first.md)
+  | * [Second legacy task](second.md)
+  | * [Third legacy task](third.md)
+A notes/index.md sha256:3738c8b9f085dfa14f82c02a708088ed71f15ec6ffe80ffccdc5edba8c9d6065 540 bytes
+  | <!-- agentstate-lite:generated-index:v1 -->
+  | # notes
+  | 
+  | # Field Note
+  | 
+  | * [Generated at, YAML timestamp](generated-yaml-native.md)
+  | * [Generated at, date only](generated-date-only.md)
+  | * [Generated at, no zone](generated-no-zone.md)
+  | * [Generated at, not a time](generated-invalid.md)
+  | * [Generated at, renamed](generated-zulu.md)
+  | * [Generated at, with offset](generated-offset.md)
+  | * [Legacy timestamp, YAML native](legacy-timestamp-native.md)
+  | * [Legacy timestamp, renamed](legacy-timestamp.md)
+  | * [New field note](new.md)
+  | * [Recent note](recent.md)
+A tasks/index.md sha256:461164d5f7f65791f88067c4dfc407073fa030fc3cd3e2bdd8919bd8a58e4b2b 93 bytes
+  | <!-- agentstate-lite:generated-index:v1 -->
+  | # tasks
+  | 
+  | # Task
+  | 
+  | * [First recipe task](first.md)
+A work-items/index.md sha256:0495caf71515d138f0735d3b76596b5e54f6bc2d8929e5e77b3b535468fa1946 163 bytes
+  | <!-- agentstate-lite:generated-index:v1 -->
+  | # work-items
+  | 
+  | # Work Item
+  | 
+  | * [First work item](first.md)
+  | * [Second work item](second.md)
+  | * [Third work item](third.md)
+
+== 88 final-status: superbee status --json --limit 100
+exit 0
+-- stdout (one line of compact JSON, shown indented)
+| {
+|   "home": "local",
+|   "sync": "none (local only)",
+|   "docs": 45,
+|   "kinds": 5,
+|   "malformed": 0,
+|   "kind_warnings": 0,
+|   "unresolved_links": 1,
+|   "orphans": 33,
+|   "stale": 6,
+|   "no_timestamp": 1,
+|   "registry_warnings": 0,
+|   "link_type_violations": 0,
+|   "missing_expected_links": 0,
+|   "cross_bundle_links": 0,
+|   "cross_bundle_unresolved": 0,
+|   "cross_bundle_unchecked": 0,
+|   "conformance_debt": 0,
+|   "okf_upgrade": {
+|     "current_version": "0.1",
+|     "target_version": "0.2",
+|     "readiness": "blocked",
+|     "blocker": "workflow_status_collision",
+|     "recommended_logical_field": "progress_status",
+|     "status_field_kinds": 2,
+|     "affected_documents": 4,
+|     "status_field_rows": {
+|       "shown": 2,
+|       "total": 2,
+|       "rows": [
+|         {
+|           "kind": "Legacy Task",
+|           "convention": "conventions/legacy-task",
+|           "declaration": "enumerated",
+|           "incompatible_values": [
+|             "todo",
+|             "doing",
+|             "done",
+|             "dropped"
+|           ],
+|           "observed_incompatible_values": [
+|             "done",
+|             "todo"
+|           ],
+|           "affected_documents": 3
+|         },
+|         {
+|           "kind": "Task",
+|           "convention": "conventions/task",
+|           "declaration": "enumerated",
+|           "incompatible_values": [
+|             "todo",
+|             "in_progress",
+|             "blocked",
+|             "done",
+|             "canceled"
+|           ],
+|           "observed_incompatible_values": [
+|             "todo"
+|           ],
+|           "affected_documents": 1
+|         }
+|       ]
+|     },
+|     "note": "This bundle remains a supported OKF v0.1 bundle. Superbee can author and mutate v0.2, but changing index.md alone is not a migration: OKF v0.2 reserves top-level status for draft|stable|deprecated, while the listed kinds use it for workflow state.",
+|     "help": [
+|       "Model workflow progress as logical progress_status across conventions, documents, Views, and saved queries before changing okf_version.",
+|       "Superbee does not currently perform this multi-file migration automatically."
+|     ]
+|   },
+|   "unresolved": {
+|     "shown": 1,
+|     "total": 1,
+|     "rows": [
+|       {
+|         "from": "docs/links",
+|         "href": "missing.md"
+|       }
+|     ]
+|   },
+|   "orphan_docs": {
+|     "shown": 33,
+|     "total": 33,
+|     "rows": [
+|       {
+|         "id": "context-notes/first",
+|         "type": "Context Note"
+|       },
+|       {
+|         "id": "docs/actor-free-form",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/actor-human",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/actor-producer",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/actor-team",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/deadline-date-only",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/deadline-future",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/deadline-invalid",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/deadline-past",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/empty-values",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/no-frontmatter",
+|         "type": ""
+|       },
+|       {
+|         "id": "docs/numeric-title",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/sources-author",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/sources-bare",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/sources-list",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/usage-window",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/verified-current",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/verified-machine",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/verified-stale",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "legacy-tasks/first",
+|         "type": "Legacy Task"
+|       },
+|       {
+|         "id": "legacy-tasks/second",
+|         "type": "Legacy Task"
+|       },
+|       {
+|         "id": "legacy-tasks/third",
+|         "type": "Legacy Task"
+|       },
+|       {
+|         "id": "notes/generated-date-only",
+|         "type": "Field Note"
+|       },
+|       {
+|         "id": "notes/generated-invalid",
+|         "type": "Field Note"
+|       },
+|       {
+|         "id": "notes/generated-no-zone",
+|         "type": "Field Note"
+|       },
+|       {
+|         "id": "notes/generated-offset",
+|         "type": "Field Note"
+|       },
+|       {
+|         "id": "notes/generated-yaml-native",
+|         "type": "Field Note"
+|       },
+|       {
+|         "id": "notes/generated-zulu",
+|         "type": "Field Note"
+|       },
+|       {
+|         "id": "notes/legacy-timestamp",
+|         "type": "Field Note"
+|       },
+|       {
+|         "id": "notes/legacy-timestamp-native",
+|         "type": "Field Note"
+|       },
+|       {
+|         "id": "notes/new",
+|         "type": "Field Note"
+|       },
+|       {
+|         "id": "notes/recent",
+|         "type": "Field Note"
+|       },
+|       {
+|         "id": "tasks/first",
+|         "type": "Task"
+|       }
+|     ],
+|     "help": "npx --no-install superbee link add <from> <id>  — link each listed doc into the graph, or 'npx --no-install superbee doc delete <id>' if it is unintended"
+|   },
+|   "stale_docs": {
+|     "shown": 6,
+|     "total": 6,
+|     "rows": [
+|       {
+|         "id": "notes/generated-date-only",
+|         "age_ms": 11885220000,
+|         "horizon_ms": 86400000
+|       },
+|       {
+|         "id": "notes/generated-no-zone",
+|         "age_ms": 11849220000,
+|         "horizon_ms": 86400000
+|       },
+|       {
+|         "id": "notes/generated-offset",
+|         "age_ms": 11856420000,
+|         "horizon_ms": 86400000
+|       },
+|       {
+|         "id": "notes/generated-yaml-native",
+|         "age_ms": 11849220000,
+|         "horizon_ms": 86400000
+|       },
+|       {
+|         "id": "notes/generated-zulu",
+|         "age_ms": 11849220000,
+|         "horizon_ms": 86400000
+|       },
+|       {
+|         "id": "notes/legacy-timestamp-native",
+|         "age_ms": 12288420000,
+|         "horizon_ms": 86400000
+|       }
+|     ]
+|   },
+|   "no_timestamp_docs": {
+|     "shown": 1,
+|     "total": 1,
+|     "rows": [
+|       {
+|         "id": "notes/generated-invalid",
+|         "type": "Field Note"
+|       }
+|     ]
+|   },
+|   "dependencies": {
+|     "shown": 1,
+|     "total": 1,
+|     "rows": [
+|       {
+|         "alias": "shared",
+|         "bundle_id": "sample-shared-bundle",
+|         "state": "unbound",
+|         "bound": null,
+|         "pin": null
+|       }
+|     ]
+|   }
+| }
+-- stderr: empty
+-- files: unchanged
+
+== 89 final-list: superbee list --limit 100
+exit 0
+-- stdout
+| count: 45
+| docs[45]{id,type,title,timestamp}:
+|   tasks/first,Task,First recipe task,"2026-06-01T13:23:00.000Z"
+|   conventions/task,Convention,Task,"2026-06-01T13:19:00.000Z"
+|   context-notes/first,Context Note,First context note,"2026-06-01T13:18:00.000Z"
+|   conventions/context-note,Convention,Context Note,"2026-06-01T13:17:00.000Z"
+|   docs/dependencies,Bundle Dependencies,Dependencies,"2026-06-01T13:02:00.000Z"
+|   conventions/legacy-task,Convention,Legacy Task,"2026-06-01T13:01:00.000Z"
+|   conventions/work-item,Convention,Work Item,"2026-06-01T13:00:00.000Z"
+|   legacy-tasks/first,Legacy Task,First legacy task,"2026-06-01T12:59:00.000Z"
+|   work-items/first,Work Item,First work item,"2026-06-01T12:58:00.000Z"
+|   notes/new,Field Note,New field note,"2026-06-01T12:57:00.000Z"
+|   legacy-tasks/third,Legacy Task,Third legacy task,"2026-06-01T12:56:00.000Z"
+|   work-items/third,Work Item,Third work item,"2026-06-01T12:54:00.000Z"
+|   docs/target,Reference,Replaced target,"2026-06-01T12:48:00.000Z"
+|   docs/actor-free-form,Reference,"Free-form, renamed","2026-06-01T12:44:00.000Z"
+|   notes/legacy-timestamp,Field Note,"Legacy timestamp, renamed","2026-06-01T12:39:00.000Z"
+|   notes/recent,Field Note,Recent note,"2026-06-01T06:00:00Z"
+|   docs/verified-stale,Reference,Verified before it was written,"2026-04-01T00:00:00Z"
+|   docs/verified-current,Reference,Verified after it was written,"2026-02-01T00:00:00Z"
+|   docs/verified-machine,Reference,Verified by a process,"2026-02-01T00:00:00Z"
+|   notes/generated-no-zone,Field Note,"Generated at, no zone","2026-01-15T10:00:00"
+|   notes/generated-yaml-native,Field Note,"Generated at, YAML timestamp","2026-01-15T10:00:00Z"
+|   notes/generated-zulu,Field Note,"Generated at, renamed","2026-01-15T10:00:00Z"
+|   notes/generated-offset,Field Note,"Generated at, with offset","2026-01-15T10:00:00+02:00"
+|   notes/generated-date-only,Field Note,"Generated at, date only",2026-01-15
+|   notes/legacy-timestamp-native,Field Note,"Legacy timestamp, YAML native","2026-01-10T08:00:00.000Z"
+|   conventions/field-note,Convention,Field Note,""
+|   docs/actor-human,Reference,Written by a person,""
+|   docs/actor-producer,Reference,Written by a tool,""
+|   docs/actor-team,Reference,Written under another scheme,""
+|   docs/deadline-date-only,Reference,Deadline as a date,""
+|   docs/deadline-future,Reference,Deadline ahead,""
+|   docs/deadline-invalid,Reference,Deadline not a time,""
+|   docs/deadline-past,Reference,Deadline passed,""
+|   docs/empty-values,Reference,Empty values,""
+|   docs/links,Reference,Links in each form,""
+|   docs/no-frontmatter,"",no-frontmatter,""
+|   docs/numeric-title,Reference,numeric-title,""
+|   docs/sources-author,Reference,Sources with authors,""
+|   docs/sources-bare,Reference,Sources as one mapping,""
+|   docs/sources-list,Reference,Sources as a list,""
+|   docs/untyped,"",Untyped document,""
+|   docs/usage-window,Reference,Usage window,""
+|   legacy-tasks/second,Legacy Task,Second legacy task,""
+|   notes/generated-invalid,Field Note,"Generated at, not a time",yesterday
+|   work-items/second,Work Item,Second work item,""
+| help[2]: npx --no-install superbee doc read <id>,npx --no-install superbee link show <id>
+-- stderr: empty
+-- files: unchanged
+
+== 90 final-link-list: superbee link list
+exit 0
+-- stdout
+| count: 6
+| edges[6]{from,to,text}:
+|   docs/links,docs/missing,missing
+|   docs/links,docs/target,root target
+|   docs/links,docs/target,target
+|   docs/links,docs/untyped,untyped
+|   work-items/second,work-items/first,first
+|   work-items/third,work-items/first,depends on
+-- stderr: empty
+-- files: unchanged
+
+== 91 final-history: superbee doc history docs/target
+exit 0
+-- stdout
+| id: docs/target
+| count: 1
+| versions[1]{version,actor,timestamp}:
+|   "sha256:0d9ca544e6e2c638bfc95718689cfe9c280ff3480762c7993a66d2984a2f0f0e","process:edition-harness","2026-06-01T12:48:00.000Z"
+| help[2]: "Local bundle: current version only; no prior versions are retained.","npx --no-install superbee doc update docs/target --expected-version sha256:0d9ca544e6e2c638bfc95718689cfe9c280ff3480762c7993a66d2984a2f0f0e"
+-- stderr: empty
+-- files: unchanged
+
+== 92 init-default-edition: superbee init --dir {{bundle}}/fresh-bundle
+exit 0
+-- stdout
+| init: ok
+| root: <tmp>/bundles/okf-0.1/fresh-bundle
+| recipe: context-notes
+| help[2]: "npx --no-install superbee new \"Context Note\" <id> --title <title> --dir '<tmp>/bundles/okf-0.1/fresh-bundle'",npx --no-install superbee recipes --dir '<tmp>/bundles/okf-0.1/fresh-bundle'
+-- stderr: empty
+-- files
+A fresh-bundle/conventions/context-note.md sha256:39502d72f48b1d4e9260b6c3a8eea3fab4fc256e6a6e0cb41b6013146081bc33 3075 bytes
+  | ---
+  | type: Convention
+  | title: Context Note
+  | governs: Context Note
+  | path: context-notes/
+  | fields:
+  |   required:
+  |     - title
+  |     - timestamp
+  |   optional:
+  |     - description
+  |     - tags
+  | sections:
+  |   - Summary
+  | freshness_horizon: 24h
+  | browse_collapsed: true
+  | x_recipe:
+  |   id: context-notes
+  |   version: '1'
+  |   of: 1
+  |   source_digest: 'sha256:37730a877d861cb33c1dfb2a9d32d46f229bd22ece00f1708082894a46ca20c5'
+  |   definition: 'sha256:149644135a61d9f30e79359ba2fbec698161da7d3bde30c2282f2bb92c3fddf3'
+  |   digest_rules: 1
+  | ---
+  | # Context Note
+  | 
+  | An agent's cross-session orientation note: what happened, what was decided, and what's still open. Create one with `new "Context Note" <id>` (scaffolds the `# Summary` section under `context-notes/`), read it with `doc read`, and edit it with `doc update` / `doc write`. This recipe retains `timestamp` as an explicit compatibility field and uses the Superbee-specific `freshness_horizon` Kind extension so `superbee status` can surface notes older than 24h. In an OKF v0.2 bundle, `generated.at` remains the standard meaningful-change clock when provenance is present.
+  | 
+  | ## Declaring a kind convention
+  | 
+  | A kind convention is a plain OKF doc (`type: Convention`) living under `conventions/`. Its FRONTMATTER is the only part core parses (this prose is not). Supported frontmatter keys:
+  | 
+  | - `governs` (required, non-empty) — the `type` value this convention governs.
+  | - `title` (optional) — display title; defaults to `governs`.
+  | - `description` (optional) — the kind's purpose and intended use.
+  | - `path` (optional) — canonical bundle-relative path prefix instances are scaffolded under (e.g. `roadmap/`).
+  | - `fields.required` — list of field names an instance MUST carry (non-empty).
+  | - `fields.optional` — list of field names an instance MAY carry.
+  | - `fields.descriptions` — a MAP of `field name -> human guidance` for declared fields.
+  | - `fields.values` — a MAP of `field name -> list of allowed values`. This is the ONLY place an enum constraint goes — never a top-level `enum:`/`enums:`/`values:`/`constraints:` key, and never a field named directly at the top level either.
+  | - `sections` — list of expected level-1 (`# Heading`) body-section names. Declare only the headings EVERY instance must carry (this Context Note kind declares just `Summary`, the one section `new "Context Note"` scaffolds and every instance carries).
+  | - `freshness_horizon` — a Superbee Kind extension using `<n>(m|h|d)`, e.g. `24h`, `30d`, `15m`.
+  | 
+  | Worked example (a `Roadmap Item` kind, with an enum-restricted field and expected sections):
+  | 
+  | ```yaml
+  | ---
+  | type: Convention
+  | title: Roadmap Item
+  | governs: Roadmap Item
+  | description: A durable line of work that groups related tasks.
+  | path: roadmap/
+  | fields:
+  |   required: [title, superbee_progress_status]
+  |   optional: [horizon]
+  |   values:
+  |     superbee_progress_status: [planned, active, done]
+  |   descriptions:
+  |     title: A concise summary of the outcome.
+  |     superbee_progress_status: The roadmap item's current workflow progress.
+  |     horizon: The expected delivery window.
+  | sections: [Why, "Done when"]
+  | freshness_horizon: 30d
+  | ---
+  | ```
+A fresh-bundle/index.md sha256:a2478f384c8966ed68ceaf0034e4ba478c7dd8fbf86d5a6f517fa0ed93b1e7ab 120 bytes
+  | ---
+  | okf_version: '0.3'
+  | ---
+  | <!-- agentstate-lite:generated-index:v1 -->
+  | # fresh-bundle
+  | 
+  | An Open Knowledge Format bundle.

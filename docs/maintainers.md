@@ -250,6 +250,15 @@ tail. Report the command, exact tested commit or tree state, and observed exit c
 relative links, and wrapped lists must round-trip without being reformatted into a Superbee-only
 shape.
 
+`packages/cli/test/edition-comparison.test.ts` is the behavior-preservation check for Core and CLI
+changes. It generates sample bundles in every edition case (OKF 0.1, 0.2, 0.3, no `okf_version`,
+unquoted, padded, unknown, malformed root, no root), runs a fixed list of reads, writes, refusals,
+recipe, index and operation commands against each, and compares exit codes, output and resulting
+files byte for byte with `packages/cli/test/fixtures/edition-comparison/`. It runs inside the CLI
+suite (the `runtime` shards) after `npm run build`. When a change is meant to alter behavior,
+re-record with `npm run test:edition-baseline -w @superbee/cli` and commit the records, so the
+pull request diff shows exactly what moved.
+
 ## Build and package
 
 All seven public packages (`@superbee/core`, `operations`, `view-host`,
