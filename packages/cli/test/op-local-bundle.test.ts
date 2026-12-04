@@ -255,7 +255,8 @@ test("op run creates a document on a local bundle, attributed to SUPERBEE_ACTOR,
     writeState: "not_applied",
     currentVersion: version,
   });
-  assert.equal(again.error?.code, "RUNTIME");
+  assert.equal(again.error?.code, "ALREADY_EXISTS");
+  assert.equal(again.error?.exitCode, 5);
   assert.equal((await new FilesystemBackend(where.dir).read("tasks/c")).version, version);
 });
 
@@ -306,7 +307,8 @@ test("op run updates, replaces and deletes a document on a local bundle at the v
     writeState: "not_applied",
     currentVersion: afterUpdate.version,
   });
-  assert.equal(stale.error?.code, "RUNTIME");
+  assert.equal(stale.error?.code, "STALE_HEAD");
+  assert.equal(stale.error?.exitCode, 5);
 
   const replaced = await answer("documents.replace.v1", {
     documentId: "tasks/b",

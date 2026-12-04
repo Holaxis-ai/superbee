@@ -19,22 +19,11 @@ import { backendFor } from "@superbee/core/bundle-ops";
 import { DocumentReplaceRefusedError } from "@superbee/core/document-replace-rules";
 import { KindAuthoringError, prepareKindDismissal } from "@superbee/core/kind-authoring";
 import { VersionConflict } from "@superbee/core/storage";
-import {
-  KIND_DRAFT_MAX_INSTANCES,
-  OperationRefusal,
-  kindsApplyDraft,
-  documentsCreate,
-  isReservedGovernedType,
-  kindsPreviewDraft,
-  parseInput,
-  runParsed,
-  type Operation,
-} from "@superbee/operations";
-import type { z } from "zod";
+import { KIND_DRAFT_MAX_INSTANCES, kindsApplyDraft, documentsCreate, isReservedGovernedType, kindsPreviewDraft } from "@superbee/operations";
 import { openBundle } from "../bundle.js";
 import { CliError, classifyBundleError } from "../errors.js";
 import { cliInvocation } from "../invocation.js";
-import { cliOperationContext, guardedForWrites, operationFailure } from "../local-operations.js";
+import { guardedForWrites, runWhole, type RefusalWords } from "../local-operations.js";
 import { commandFragment, commandQuoted, commandToken, type CommandText } from "../command-text.js";
 import { render, resolveMode, type OutputFlags } from "../output.js";
 
@@ -52,30 +41,13 @@ function targetSuffix(values: Pick<KindDraftFlags, "dir">): CommandText {
   return suffix;
 }
 
-/** Runs `operation` on `input` as the contract parses it; a refused input is the caller's to fix. */
-async function run<I extends z.ZodObject, D extends z.ZodObject, P extends object>(
-  operation: Operation<string, I, D, P, string>,
-  ports: P,
-  input: z.input<I>,
-): Promise<z.output<D>> {
-  const context = cliOperationContext();
-  const parsed = parseInput(operation, input, context);
-  if (!parsed.ok) {
-    const issues = (parsed.answer.error.inputIssues as readonly { path: string }[] | undefined)?.map((issue) => issue.path) ?? [];
-    throw new CliError("USAGE", `${parsed.answer.error.message}${issues.length > 0 ? ` (${issues.join(", ")})` : ""}`);
-  }
-  return runParsed(operation, ports, parsed.input, context);
-}
-
-/** The CLI error for an operation's refusal of a draft or a dismissal: Core's authoring refusal
- * worded with the command that recovers, a taken id, a redraft that lost its compare-and-swap,
- * the instance bound; anything else as the CLI words the failure behind it. */
-function authoringCliError(error: unknown, type: string, values: KindDraftFlags): CliError {
+/** The CLI error for an operation's refusal (`code`) of a draft or a dismissal, from the failure
+ * behind it: Core's authoring refusal worded with the command that recovers, a taken id, a redraft
+ * that lost its compare-and-swap, the instance bound; anything else as the CLI words the failure. */
+function authoringCliError(cause: unknown, code: string, type: string, values: KindDraftFlags): CliError {
   const inv = cliInvocation(), suffix = targetSuffix(values);
   const redraft = commandFragment`${inv} kind draft ${commandQuoted(type)}${suffix}`;
   const kinds = commandFragment`${inv} kinds${suffix}`;
-  if (!(error instanceof OperationRefusal)) return classifyBundleError(error);
-  const cause = error.cause;
   if (cause instanceof KindAuthoringError) {
     const id = cause.details.id;
     switch (cause.reason) {
@@ -91,11 +63,11 @@ function authoringCliError(error: unknown, type: string, values: KindDraftFlags)
       case "dismiss-governed": return new CliError("USAGE", `'${type}' is governed by '${id}' — dismiss records a decline for an UNGOVERNED type; a declared Kind is a decision already made`, { help: kinds });
     }
   }
-  if (error.code === "result_too_large") {
+  if (code === "result_too_large") {
     return new CliError("USAGE", `'${type}' has more documents than a draft reads (${KIND_DRAFT_MAX_INSTANCES.toLocaleString("en-US")}); nothing was written`);
   }
   const documentId = cause instanceof VersionConflict ? cause.id : undefined;
-  if (error.code === "document_exists") {
+  if (code === "document_exists") {
     // No governance claim without evidence: create-only sees only the conflict, and the occupying
     // doc may be a convention governing a DIFFERENT type (slug collision) rather than a
     // concurrently created Kind for this one.
@@ -105,12 +77,15 @@ function authoringCliError(error: unknown, type: string, values: KindDraftFlags)
       { help: kinds },
     );
   }
-  if (error.code === "version_conflict" && documentId !== undefined) {
+  if (code === "version_conflict" && documentId !== undefined) {
     return new CliError("STALE_HEAD", `'${documentId}' changed during redraft. Inspect a fresh plan before applying.`, { help: redraft });
   }
-  const failure = operationFailure(error);
-  return failure instanceof CliError ? failure : classifyBundleError(failure);
+  return classifyBundleError(cause);
 }
+
+/** A draft's or a dismissal's refusal, said by `authoringCliError`. */
+const authoringWords = (type: string, values: KindDraftFlags): RefusalWords => (failure, { code }) =>
+  authoringCliError(failure, code, type, values);
 
 export async function kindDraftCommand(
   type: string,
@@ -123,12 +98,7 @@ export async function kindDraftCommand(
 
   // Print the plan when nothing is to be applied.
   if (values.apply === undefined) {
-    let plan;
-    try {
-      plan = await run(kindsPreviewDraft, { store: backendFor(bundle) }, { kind: type });
-    } catch (error) {
-      throw authoringCliError(error, type, values);
-    }
+    const plan = await runWhole(kindsPreviewDraft, { store: backendFor(bundle) }, { kind: type }, authoringWords(type, values));
     const candidate: Record<string, unknown> = {
       convention: plan.documentId,
       governs: plan.kind,
@@ -179,16 +149,12 @@ export async function kindDraftCommand(
   }
 
   // Apply: the operation makes the plan again and saves it only if the token still matches.
-  let applied;
-  try {
-    applied = await run(
-      kindsApplyDraft,
-      { store: backendFor(guardedForWrites(bundle)), ...(values.actor ? { actor: values.actor.trim() } : {}) },
-      { kind: type, planToken: values.apply },
-    );
-  } catch (error) {
-    throw authoringCliError(error, type, values);
-  }
+  const applied = await runWhole(
+    kindsApplyDraft,
+    { store: backendFor(guardedForWrites(bundle)), ...(values.actor ? { actor: values.actor.trim() } : {}) },
+    { kind: type, planToken: values.apply },
+    authoringWords(type, values),
+  );
   const receipt: Record<string, unknown> = {
     draft: applied.kind,
     applied: true,
@@ -227,7 +193,7 @@ export async function kindDismissCommand(
   try {
     prepared = await prepareKindDismissal(bundle, type, values.reason === undefined ? {} : { reason: values.reason });
   } catch (error) {
-    if (error instanceof KindAuthoringError) throw authoringCliError(new OperationRefusal("kind_governed", undefined, undefined, { cause: error }), type, values);
+    if (error instanceof KindAuthoringError) throw authoringCliError(error, "kind_governed", type, values);
     throw error;
   }
   if (!prepared.options?.buildCandidate) {
@@ -236,25 +202,21 @@ export async function kindDismissCommand(
   const candidate = await prepared.options.buildCandidate(undefined, {} as never);
   // `documents.create.v1` with the local door's Convention rule: no second Kind for a type a Kind
   // governs under any near-miss spelling, and none for the model's own types.
-  let created;
-  try {
-    created = await run(
-      documentsCreate,
-      {
-        store: backendFor(guardedForWrites(bundle)),
-        rules: ["convention_schema"] as const,
-        ...(values.actor ? { actor: values.actor.trim() } : {}),
-      },
-      { documentId: prepared.id, expectAbsent: true, frontmatter: candidate.frontmatter, body: candidate.body },
-    );
-  } catch (error) {
-    const cause = error instanceof OperationRefusal ? error.cause : undefined;
-    if (cause instanceof DocumentReplaceRefusedError && cause.refusal.reason === "convention_overwrite") {
-      const governs = cause.refusal.governs;
-      throw new CliError("USAGE", `'${type}' is governed by '${cause.refusal.id}'${governs !== undefined && governs !== type ? ` (as '${governs}')` : ""} — dismiss records a decline for an UNGOVERNED type; nothing was written`, { help: commandFragment`${inv} kinds${suffix}` });
-    }
-    throw authoringCliError(error, type, values);
-  }
+  const created = await runWhole(
+    documentsCreate,
+    {
+      store: backendFor(guardedForWrites(bundle)),
+      rules: ["convention_schema"] as const,
+      ...(values.actor ? { actor: values.actor.trim() } : {}),
+    },
+    { documentId: prepared.id, expectAbsent: true, frontmatter: candidate.frontmatter, body: candidate.body },
+    (failure, { code }) => {
+      if (!(failure instanceof DocumentReplaceRefusedError && failure.refusal.reason === "convention_overwrite"))
+        return authoringCliError(failure, code, type, values);
+      const governs = failure.refusal.governs;
+      return new CliError("USAGE", `'${type}' is governed by '${failure.refusal.id}'${governs !== undefined && governs !== type ? ` (as '${governs}')` : ""} — dismiss records a decline for an UNGOVERNED type; nothing was written`, { help: commandFragment`${inv} kinds${suffix}` });
+    },
+  );
   stdout(
     render(
       {

@@ -356,3 +356,30 @@ test("a write that saved is never answered as stopped, nor as nothing saved when
     });
   }
 });
+
+test("a door's own bounds and its `thrown` hook: Infinity measures nothing, and the failure behind a refusal reaches the door", async () => {
+  const store = new MemoryBackend();
+  const body = "x".repeat(1024 * 1024 + 1);
+  await store.write("notes/big", { id: "notes/big", frontmatter: { type: "Note" }, body });
+  // Over the contract's 1 MiB answer bound: refused with it, answered with a door bound of Infinity.
+  assert.equal(((await runOperation(documentsRead, { documentId: "notes/big" }, { store }, context())) as any).error.code, "result_too_large");
+  const whole = await runOperation(documentsRead, { documentId: "notes/big" }, { store }, context(), {
+    maximumInputBytes: Infinity,
+    maximumOutputBytes: Infinity,
+  });
+  assert.ok(whole.ok && whole.data.document.body.startsWith(body));
+  // Past the canonical JSON's value bound too: an unmeasured answer is only checked against its schema.
+  const many = { type: "Note", items: Array.from({ length: 10_001 }, (_, index) => index) };
+  await store.write("notes/many", { id: "notes/many", frontmatter: many, body: "" });
+  assert.equal(((await runOperation(documentsRead, { documentId: "notes/many" }, { store }, context())) as any).error.code, "result_too_large");
+  assert.ok((await runOperation(documentsRead, { documentId: "notes/many" }, { store }, context(), { maximumOutputBytes: Infinity })).ok);
+  // The error the read threw, before it became the refusal.
+  const thrown: unknown[] = [];
+  const missing = await runOperation(documentsRead, { documentId: "notes/absent" }, { store }, context(), { thrown: (error) => thrown.push(error) });
+  assert.equal((missing as any).error.code, "document_not_found");
+  assert.equal(thrown.length, 1);
+  assert.equal((thrown[0] as { code?: string }).code, "ENOENT");
+  // A refused input threw nothing.
+  await runOperation(documentsRead, { documentId: "../x" }, { store }, context(), { thrown: (error) => thrown.push(error) });
+  assert.equal(thrown.length, 1);
+});

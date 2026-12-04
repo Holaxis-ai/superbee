@@ -11,16 +11,20 @@ import {
   VIEWS_PAGE_SIZE,
   answerSchema,
   jsonSchema,
+  runOperation,
   runParsed,
   viewsList,
+  type Operation,
   type OperationAnswer,
   type OperationContext,
+  type RefusalAnswer,
   type ViewRow,
 } from "@superbee/operations";
 import { localOperations, localPorts, type LocalPorts } from "@superbee/operations/local";
 import { operationTool, type OperationTool } from "@superbee/operations/tools";
+import type { z } from "zod";
 import { assertActorAcceptedByBundle } from "./actor.js";
-import { CliError } from "./errors.js";
+import { CliError, type CliErrorCode } from "./errors.js";
 import { LocalSearch, type LocalSearchDeps } from "./local-search.js";
 import { operationsDoorRecipeSources } from "./recipe-resolver.js";
 
@@ -92,11 +96,24 @@ export function localRelationshipScope(root: string): string {
   return `local-${versionOfBytes(root).replace(/^sha256:/, "").slice(0, 32)}`;
 }
 
-/** The exit a refusal takes: the caller's input, a missing document, or anything else. */
-export function refusalCode(code: string): "USAGE" | "NOT_FOUND" | "RUNTIME" {
-  if (code === "invalid_input" || code === "result_too_large") return "USAGE";
-  return code === "document_not_found" ? "NOT_FOUND" : "RUNTIME";
-}
+/** The CLI code, and so the exit, each refusal code takes, the same for every command and `op run`:
+ * the caller's input, a missing document, a lost compare-and-swap or a taken id. Anything else is
+ * RUNTIME. */
+const REFUSAL_CLI_CODES: ReadonlyMap<string, CliErrorCode> = new Map<string, CliErrorCode>([
+  ["invalid_input", "USAGE"],
+  ["result_too_large", "USAGE"],
+  ["validation_failed", "USAGE"],
+  ["field_action_refused", "USAGE"],
+  ["body_edit_mismatch", "USAGE"],
+  ["document_id_not_canonical", "USAGE"],
+  ["document_id_collision", "USAGE"],
+  ["document_not_found", "NOT_FOUND"],
+  ["version_conflict", "STALE_HEAD"],
+  ["definition_incompatible", "STALE_HEAD"],
+  ["document_exists", "ALREADY_EXISTS"],
+]);
+
+export const refusalCliCode = (code: string): CliErrorCode => REFUSAL_CLI_CODES.get(code) ?? "RUNTIME";
 
 /** A local operation offered as a tool: its row in `@superbee/operations/tools` and the JSON
  * Schemas a door advertises (the bare contract's: a door adds its own keys, such as `bundleId`). */
@@ -187,13 +204,55 @@ export function guardedForWrites(bundle: Bundle): Bundle {
  * What an operation's refusal means to a CLI command that words Core's failures: the failure behind
  * it (Core's error, or the checkout guard's `CliError`), so the command words it as it did before
  * it ran the operation. A refusal with nothing behind it is the operation's own rule, said with the
- * operation's words and the exit its code takes. Anything else is returned as thrown.
+ * operation's words and the CLI code its code takes. Anything else is returned as thrown.
  */
 export function operationFailure(error: unknown): unknown {
   if (!(error instanceof OperationRefusal)) return error;
   if (error.cause !== undefined) return error.cause;
   const issues = error.details?.inputIssues as readonly { readonly message: string }[] | undefined;
-  return new CliError(refusalCode(error.code), error.answerMessage ?? issues?.[0]?.message ?? error.code);
+  return new CliError(refusalCliCode(error.code), error.answerMessage ?? issues?.[0]?.message ?? error.code);
+}
+
+/** How a command says a refusal: `failure` is what `cliErrorFor` found behind it; `refusal` is the
+ * answer's, and whether the operation threw it. */
+export type RefusalWords = (failure: unknown, refusal: RefusalAnswer["error"] & { readonly thrown: boolean }) => unknown;
+
+/**
+ * The CLI error a refused run means. What the operation threw goes to `words` as the failure behind
+ * the refusal (`operationFailure`), so the command says it as it always has. A refused input or
+ * answer has nothing behind it: it is said with the operation's words, naming the inputs refused,
+ * and the CLI code its code takes. `words` defaults to the failure as it is.
+ */
+export function cliErrorFor(answer: RefusalAnswer, thrown: { readonly error: unknown } | undefined, words: RefusalWords = (failure) => failure): unknown {
+  const { code, message, inputIssues } = answer.error;
+  const paths = (inputIssues as readonly { readonly path: string }[] | undefined)?.map((issue) => issue.path) ?? [];
+  const failure = thrown
+    ? operationFailure(thrown.error)
+    : new CliError(refusalCliCode(code), `${message}${paths.length > 0 ? ` (${paths.join(", ")})` : ""}`);
+  return words(failure, { ...answer.error, thrown: thrown !== undefined });
+}
+
+/**
+ * Runs `operation` whole on `input`, as every door runs it (the input parsed against its contract,
+ * the answer checked against its own), over `ports`, and answers its data. A command reads and
+ * prints whatever size it is given, as it always has: no byte bound. A refusal is thrown as
+ * `cliErrorFor` says it with `words`.
+ */
+export async function runWhole<I extends z.ZodObject, D extends z.ZodObject, P extends object>(
+  operation: Operation<string, I, D, P, string>,
+  ports: P,
+  input: z.input<I>,
+  words?: RefusalWords,
+  context: OperationContext = cliOperationContext(),
+): Promise<z.output<D>> {
+  let thrown = undefined as { readonly error: unknown } | undefined;
+  const answer = await runOperation(operation, input, ports, context, {
+    maximumInputBytes: Infinity,
+    maximumOutputBytes: Infinity,
+    thrown: (error) => (thrown = { error }),
+  });
+  if (answer.ok) return answer.data;
+  throw cliErrorFor(answer, thrown, words);
 }
 
 /**

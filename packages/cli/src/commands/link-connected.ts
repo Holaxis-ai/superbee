@@ -3,14 +3,14 @@
 // `op run` run, so the answer is the operation's own.
 import { parseArgs } from "node:util";
 import { SearchBroadQueryError, SearchInputError, SearchLimitError } from "@superbee/core/search";
-import { documentsConnected, runParsed } from "@superbee/operations";
+import { documentsConnected } from "@superbee/operations";
 import { parseLeafOrUsage } from "../args.js";
 import { openBundle } from "../bundle.js";
 import { CLI_LEAVES } from "../command-spec.js";
 import { resolveConceptIdCliArgument } from "../concept-id.js";
 import { CliError } from "../errors.js";
 import { cliInvocation } from "../invocation.js";
-import { cliOperationContext, localBundlePorts, operationFailure } from "../local-operations.js";
+import { localBundlePorts, runWhole } from "../local-operations.js";
 import { SearchCorpusTooLargeError, type LocalSearchDeps } from "../local-search.js";
 import { render, renderUsage, resolveMode } from "../output.js";
 
@@ -79,19 +79,18 @@ export async function linkConnected(argv: string[], stdout: (s: string) => void,
   const ports = localBundlePorts(bundle, { search: local });
   let answer;
   try {
-    answer = await runParsed(documentsConnected, ports, input.data, cliOperationContext());
-  } catch (error) {
-    const failure = operationFailure(error);
     // Search's own failures are worded as 'superbee search' words them.
-    if (failure instanceof SearchBroadQueryError) throw new CliError("SEARCH_TOO_BROAD", failure.message);
-    if (failure instanceof SearchCorpusTooLargeError)
-      throw new CliError("SEARCH_TOO_LARGE", failure.message, {
-        details: { limit: failure.limit, index: failure.indexReason },
-        ...(failure.help === undefined ? {} : { help: failure.help }),
-      });
-    if (failure instanceof SearchInputError || failure instanceof SearchLimitError)
-      throw new CliError("USAGE", failure.message, { help: `${cliInvocation()} link connected --help` });
-    throw failure;
+    answer = await runWhole(documentsConnected, ports, input.data, (failure) => {
+      if (failure instanceof SearchBroadQueryError) return new CliError("SEARCH_TOO_BROAD", failure.message);
+      if (failure instanceof SearchCorpusTooLargeError)
+        return new CliError("SEARCH_TOO_LARGE", failure.message, {
+          details: { limit: failure.limit, index: failure.indexReason },
+          ...(failure.help === undefined ? {} : { help: failure.help }),
+        });
+      if (failure instanceof SearchInputError || failure instanceof SearchLimitError)
+        return new CliError("USAGE", failure.message, { help: `${cliInvocation()} link connected --help` });
+      return failure;
+    });
   } finally {
     ports.close();
   }

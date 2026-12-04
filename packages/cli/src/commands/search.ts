@@ -1,9 +1,9 @@
 import { parseArgs } from "node:util";
 import { SEARCH_LIMITS, validateSearchRequest, SearchBroadQueryError, SearchInputError, SearchLimitError } from "@superbee/core/search";
-import { OperationRefusal, documentsSearch, runParsed } from "@superbee/operations";
+import { documentsSearch } from "@superbee/operations";
 import { openBundle } from "../bundle.js";
 import { SearchCorpusTooLargeError, type LocalSearchDeps } from "../local-search.js";
-import { cliOperationContext, localBundlePorts } from "../local-operations.js";
+import { localBundlePorts, runWhole } from "../local-operations.js";
 import { parseLeafOrUsage } from "../args.js";
 import { CLI_LEAVES } from "../command-spec.js";
 import { CliError } from "../errors.js";
@@ -57,20 +57,13 @@ export async function search(argv: string[], deps: { stdout?: (s: string) => voi
     const ports = localBundlePorts(bundle, deps.local === undefined ? {} : { search: deps.local });
     let result;
     try {
-      result = await runParsed(
-        documentsSearch,
-        ports,
-        {
-          ...requestFields,
-          match: request.match ?? "auto",
-          limit: request.limit ?? SEARCH_LIMITS.defaultRows,
-          ...(facets === undefined ? {} : { facets: [...facets] }),
-        },
-        cliOperationContext(),
-      );
-    } catch (error) {
-      // The operation refuses with Core's error as the cause; this command words Core's errors itself.
-      throw error instanceof OperationRefusal && error.cause !== undefined ? error.cause : error;
+      // A refusal is Core's error, which this command words itself.
+      result = await runWhole(documentsSearch, ports, {
+        ...requestFields,
+        match: request.match ?? "auto",
+        limit: request.limit ?? SEARCH_LIMITS.defaultRows,
+        ...(facets === undefined ? {} : { facets: [...facets] }),
+      });
     } finally {
       ports.close();
     }
