@@ -36,7 +36,7 @@ import {
   type Frontmatter,
 } from "@superbee/core";
 import { assertResolvedLocalRouteIdentity, boardAttributionForRoute, openBundle, resolveLocalBundleRoute, type BoardAttribution } from "../bundle.js";
-import { mutateDoc } from "../mutate.js";
+import { firePostPersist, mutationCliError, runUpdate, runWholeWrite, type MutateResult } from "../mutate.js";
 import { boardPostPersistHook } from "../board-attribution.js";
 import { assertActorAcceptedByBundle, resolveActor } from "../actor.js";
 import { render, type OutputMode } from "../output.js";
@@ -257,40 +257,46 @@ export async function artifact(argv: string[], deps: Partial<ArtifactCliDeps> = 
     throw new CliError("RUNTIME", `could not write the artifact blob '${entryKey}': ${err instanceof Error ? err.message : String(err)}`);
   }
 
-  // 2. Create the record (create-only CAS; strict validation applies only if an Artifact convention is declared).
+  // 2. Create the record with `documents.create.v1` (create-only CAS; strict validation applies only if an
+  // Artifact convention is declared).
   const frontmatter: Frontmatter = { type: "Artifact", title, entry: entryKey, entry_version: entryVersion };
   const description = (values.description as string | undefined)?.trim();
   if (description) frontmatter.description = description;
   let createdId: string;
   try {
     if (route) await assertResolvedLocalRouteIdentity(route);
-    const result = await mutateDoc({
-      bundle,
-      id,
-      mode: "create-only",
-      registry,
-      strict: true,
-      helpOnKindReject: `${cliInvocation()} kinds`,
-      actor,
-      persistActor: true,
-      onPersisted: boardPostPersistHook(attribution, actor),
-      buildCandidate: (_existing, context) => ({
-        frontmatter: {
-          ...frontmatter,
-          [progressStatusStorageField(context.okfVersion)!]: "active",
+    let result: MutateResult;
+    try {
+      ({ result } = await runWholeWrite({
+        bundle,
+        id,
+        registry,
+        ...(actor === undefined ? {} : { actor }),
+        mode: "create-only",
+        document: (_existing, edition) => ({
+          frontmatter: { ...frontmatter, [progressStatusStorageField(edition)!]: "active" },
+          body,
+        }),
+      }));
+    } catch (error) {
+      throw await mutationCliError(error, {
+        bundle,
+        id,
+        mode: "create-only",
+        registry,
+        helpOnKindReject: `${cliInvocation()} kinds`,
+        errors: {
+          // The id is free by construction (record + blob both checked), so this only fires on a race
+          // with a concurrent writer. The catch below owns the orphaned-blob note uniformly.
+          alreadyExists: () => new CliError("ALREADY_EXISTS", `'${id}' was created concurrently by another writer.`),
         },
-        body,
-      }),
-      errors: {
-        // The id is free by construction (record + blob both checked), so this only fires on a race
-        // with a concurrent writer. The catch below owns the orphaned-blob note uniformly.
-        alreadyExists: () => new CliError("ALREADY_EXISTS", `'${id}' was created concurrently by another writer.`),
-      },
-    });
+      });
+    }
+    if (result.changed) await firePostPersist(boardPostPersistHook(attribution, actor));
     createdId = result.doc.id;
   } catch (err) {
-    // The blob is written but the record is not — NAME the orphan and point at recovery. mutateDoc
-    // always throws a CliError, so we preserve its code (exit taxonomy) and APPEND the orphan context
+    // The blob is written but the record is not — NAME the orphan and point at recovery. The wording
+    // above always throws a CliError, so we preserve its code (exit taxonomy) and APPEND the orphan context
     // rather than rethrowing it untouched. A re-run
     // picks a fresh id (the orphan's blob key is now 'taken'); the stray bytes stay deletable.
     const code = err instanceof CliError ? err.code : "RUNTIME";
@@ -302,35 +308,23 @@ export async function artifact(argv: string[], deps: Partial<ArtifactCliDeps> = 
     );
   }
 
-  // 3. Supersede the prior — NON-fatal: the new artifact (and its link) are already written, so a
-  // failure here NAMES itself in the receipt rather than losing the create.
+  // 3. Supersede the prior with `documents.update.v1`, which checks the result against its Kind —
+  // NON-fatal: the new artifact (and its link) are already written, so a failure here NAMES itself
+  // in the receipt rather than losing the create.
   let supersedeNote: string | undefined;
   if (supersedes) {
     try {
       if (route) await assertResolvedLocalRouteIdentity(route);
-      await mutateDoc({
+      const { result } = await runUpdate({
         bundle,
         id: supersedes,
-        mode: "patch",
         registry,
-        strict: false,
-        helpOnKindReject: `${cliInvocation()} kinds`,
-        actor,
-        persistActor: true,
-        onPersisted: boardPostPersistHook(attribution, actor),
-        buildCandidate: (existingDoc, context) => {
-          // patch mode guarantees the target exists; narrow it so the required Frontmatter.type carries over.
-          if (!existingDoc) throw new CliError("NOT_FOUND", `'${supersedes}' does not exist`);
-          return {
-            frontmatter: {
-              ...existingDoc.frontmatter,
-              [progressStatusStorageField(context.okfVersion)!]: "superseded",
-            },
-            body: existingDoc.body,
-          };
-        },
-        errors: {},
+        ...(actor === undefined ? {} : { actor }),
+        change: (_existing, edition) => ({ setFields: { [progressStatusStorageField(edition)!]: "superseded" } }),
+      }).catch(async (error: unknown) => {
+        throw await mutationCliError(error, { bundle, id: supersedes, mode: "patch", registry, helpOnKindReject: `${cliInvocation()} kinds`, errors: {} });
       });
+      if (result.changed) await firePostPersist(boardPostPersistHook(attribution, actor));
     } catch (err) {
       supersedeNote = `FAILED to mark '${supersedes}' superseded: ${err instanceof Error ? err.message : String(err)} — the new artifact and its 'supersedes' link are written; inspect '${supersedes}' and retry the update using its declared workflow field.`;
     }

@@ -4,7 +4,7 @@ import { BodyReplaceError, guardBodyReplace as coreGuard, type OkfDocument } fro
 import { bodyReplaceCases } from "../../core/test/body-replace-cases.js";
 import { bodyReplaceCliError, guardBodyReplace } from "../src/body-replace-guards.js";
 import { CliError } from "../src/errors.js";
-import { mutateDoc } from "../src/mutate.js";
+import { mutationCliError, runUpdate } from "../src/mutate.js";
 import { MemoryBackend } from "@superbee/core/memory-backend";
 for (const row of bodyReplaceCases) test(`CLI/core agreement: ${row.name}`, () => {
   const existing: OkfDocument = { id: "a", frontmatter: { type: "Note" }, body: row.existing };
@@ -19,12 +19,13 @@ for (const row of bodyReplaceCases) test(`CLI/core agreement: ${row.name}`, () =
   assert.match(projected.message, row.reason === "dropped_links" ? /Pass --replace-links/ : /Read the COMPLETE body first/);
   assert.throws(() => guardBodyReplace(bundle, existing, row.next), (e: unknown) => e instanceof CliError && e.message === projected.message && JSON.stringify(e.details) === JSON.stringify(projected.details));
 });
-test("CLI mutation forwards explicit loss posture and translates core refusal", async () => {
-  const backend = new MemoryBackend(), bundle = { root: "/unused", backend };
+test("CLI update forwards explicit loss posture and words core refusal", async () => {
+  const backend = new MemoryBackend(), bundle = { root: "/unused", backend }, registry = { kinds: new Map(), warnings: [] };
   await backend.write("a", { id: "a", frontmatter: { type: "Note" }, body: "[edge](b.md)" });
-  const opts = { bundle, id: "a", mode: "patch" as const, registry: { kinds: new Map(), warnings: [] }, strict: false, helpOnKindReject: "kinds", errors: {}, buildCandidate: (existing: OkfDocument | undefined) => ({ frontmatter: existing!.frontmatter, body: "removed deliberately" }) };
-  await assert.rejects(() => mutateDoc(opts), (e: unknown) => e instanceof CliError && e.code === "USAGE" && e.message.includes("--replace-links"));
-  assert.equal((await mutateDoc({ ...opts, bodyReplace: { replaceLinks: true } })).changed, true);
+  const run = { bundle, id: "a", registry, change: () => ({ setFields: {}, body: "removed deliberately" }) };
+  const words = (error: unknown) => mutationCliError(error, { bundle, id: "a", mode: "patch", registry, helpOnKindReject: "kinds", errors: {} });
+  await assert.rejects(() => runUpdate(run).catch(async (e: unknown) => { throw await words(e); }), (e: unknown) => e instanceof CliError && e.code === "USAGE" && e.message.includes("--replace-links"));
+  assert.equal((await runUpdate({ ...run, links: "replace" })).result.changed, true);
 });
 test("a dropped cross-bundle link is named by its okf: target with the --bundle recovery", () => {
   const existing: OkfDocument = { id: "a", frontmatter: { type: "Design" }, body: "[part of](okf://plan/roadmap.md)" };

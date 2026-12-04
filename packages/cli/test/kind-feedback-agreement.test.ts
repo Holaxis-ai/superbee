@@ -9,7 +9,6 @@ import { doc } from "../src/commands/doc.js";
 import { status } from "../src/commands/status.js";
 import { recipe } from "../src/commands/recipe.js";
 import { CliError } from "../src/errors.js";
-import { mutateDoc } from "../src/mutate.js";
 import { DOC_WRITE_USAGE, DOC_UPDATE_USAGE } from "../src/commands/doc/common.js";
 async function json(command: typeof newCommand | typeof doc | typeof status | typeof recipe, args: string[]) {
   let out = ""; await command([...args, "--json"], { stdout: s => { out += s; } }); return JSON.parse(out);
@@ -74,11 +73,8 @@ for (const edition of ["0.1", "0.2"] as const) {
       // Every update is strict (decided 2026-12-01): the same finding refuses, every time.
       const update = await rejected(doc, ["update", "tasks/write", "--title", "A", ...suffix]);
       const strict = await rejected(doc, ["update", "tasks/write", "--title", "A", ...suffix]);
-      const registry = await loadKinds(bundle); let hooks = 0;
-      const seam = await mutateDoc({ bundle, id: "tasks/write", registry, strict: false, mode: "overwrite", helpOnKindReject: "fix", errors: {}, onPersisted: () => { hooks++; }, buildCandidate: () => ({ frontmatter: structuredClone(head.doc.frontmatter), body: head.doc.body }) });
-      const patchSeam = await mutateDoc({ bundle, id: "tasks/write", registry, strict: false, mode: "patch", helpOnKindReject: "fix", errors: {}, onPersisted: () => { hooks++; }, buildCandidate: () => ({ frontmatter: structuredClone(head.doc.frontmatter), body: head.doc.body }) });
       const blockers = await blockedEvolution(dir);
-      const groups: ValidationWarning[][] = [patchSeam.warnings, newWarnings, update, strict, seam.warnings, ...(row.value === undefined ? [write] : [])];
+      const groups: ValidationWarning[][] = [newWarnings, update, strict, ...(row.value === undefined ? [write] : [])];
       for (const warnings of groups) {
         const warning = warnings.find(w => w.code === row.code); assert.ok(warning, JSON.stringify(warnings));
         assert.equal(warning.field, "progress_status");
@@ -99,7 +95,6 @@ for (const edition of ["0.1", "0.2"] as const) {
       assert.equal(blockers[0]?.code, "RECIPE_EVOLUTION_INSTANCE_INVALID");
       assert.equal(blockers[0]?.field, "progress_status");
       assert.equal(blockers[0]?.message, update.find((w: ValidationWarning) => w.code === row.code)?.message);
-      assert.equal(seam.changed, false); assert.equal(hooks, 0);
       assert.deepEqual(await readFile(path.join(dir, "tasks/write.md")), before);
       assert.equal((await readDocVersioned(bundle, "tasks/write")).version, head.version);
     } finally { await rm(dir, { recursive: true, force: true }); }

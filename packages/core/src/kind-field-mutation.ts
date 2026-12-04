@@ -148,7 +148,7 @@ export function prepareKindFieldMutation(existing: OkfDocument, input: KindField
       // Every OTHER sibling key — `terminal` today, any future declaration key — passes through
       // VERBATIM, matching the registry's lenient-parse posture: an unrelated `kind field` edit
       // must never destroy a declaration it doesn't understand (regression-pinned in
-      // kind.test.ts). `changed`/no-op detection is `mutateDoc`'s job (structural comparison
+      // kind.test.ts). `changed`/no-op detection is Core's mutation's job (structural comparison
       // against the existing doc, ignoring timestamp — this command never refreshes it).
       const newFields: Record<string, unknown> = { ...fieldsObj };
       if (required.length > 0) newFields.required = required;
