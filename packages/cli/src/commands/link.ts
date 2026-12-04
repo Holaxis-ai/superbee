@@ -84,7 +84,7 @@ import {
   type LinkAddPorts,
   type SavedWrite,
 } from "@superbee/operations";
-import { cliOperationContext, guardedForWrites, operationFailure } from "../local-operations.js";
+import { cliOperationContext, guardedForWrites, operationFailure, runWhole } from "../local-operations.js";
 import { commandQuoted, commandToken } from "../command-text.js";
 import { linkConnected } from "./link-connected.js";
 
@@ -555,11 +555,7 @@ async function appendLink(bundle: Bundle, input: LinkAppendInput): Promise<LinkA
   };
   const { target } = input;
   const link = target.kind === "local" ? { to: target.to } : { to: target.id, alias: target.alias };
-  try {
-    await runParsed(linksAdd, ports, { documentId: input.from, ...link, text: input.text }, cliOperationContext());
-  } catch (error) {
-    throw operationFailure(error);
-  }
+  await runWhole(linksAdd, ports, { documentId: input.from, ...link, text: input.text });
   if (saved === undefined) throw new Error("The link was added without reporting what it saved.");
   return { saved, sourceType: docType(saved.doc) };
 }

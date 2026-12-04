@@ -29,10 +29,10 @@ import {
   type KindRegistry,
 } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
-import { kindsChangeField, OperationRefusal, runParsed, type KindChangePorts, type SavedWrite } from "@superbee/operations";
+import { kindsChangeField, OperationRefusal, type KindChangePorts, type SavedWrite } from "@superbee/operations";
 import { openBundle } from "../bundle.js";
 import { CliError } from "../errors.js";
-import { cliOperationContext, guardedForWrites, operationFailure } from "../local-operations.js";
+import { guardedForWrites, runWhole } from "../local-operations.js";
 import { commandFragment, commandLiteral, commandQuoted, commandToken, joinCommandTokens, type CommandText } from "../command-text.js";
 import { parseSelectorOrUsage, type SelectorResolution } from "../args.js";
 import { CLI_LEAVES } from "../command-spec.js";
@@ -363,13 +363,9 @@ async function changeKindField(
   };
   const { required, values, type, ...change } = input.change;
   const optional = { ...(required === undefined ? {} : { required }), ...(values === undefined ? {} : { values }), ...(type === undefined ? {} : { type }) };
-  try {
-    await runParsed(kindsChangeField, ports, { ...change, ...optional }, cliOperationContext());
-  } catch (error) {
-    // Existing instances would not satisfy the change: the operation's own finding, said by the command.
-    if (error instanceof OperationRefusal && error.code === "definition_incompatible" && error.cause === undefined) throw error;
-    throw operationFailure(error);
-  }
+  // Existing instances would not satisfy the change: the operation's own finding, said by the command.
+  const ownFinding = (error: unknown) => error instanceof OperationRefusal && error.code === "definition_incompatible" && error.cause === undefined;
+  await runWhole(kindsChangeField, ports, { ...change, ...optional }, (failure, { error }) => (ownFinding(error) ? error : failure));
   if (saved === undefined) throw new Error("The Kind was changed without reporting what it saved.");
   return saved;
 }

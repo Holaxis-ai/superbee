@@ -82,3 +82,14 @@ test("runWhole answers the data whatever its size, and throws what the words mak
     { message: "document_not_found: ENOENT" },
   );
 });
+
+test("an input over a contract's size limit is refused in plain words: which input, its size and the limit", () => {
+  const said = (input: Record<string, unknown>) => (cliErrorFor(refused("invalid_input"), undefined, undefined, input) as CliError).message;
+  assert.equal(said({ documentId: "a/".repeat(300) + "b" }), "Nothing was written: the document id is 601 bytes long; the limit is 512 bytes.");
+  assert.equal(said({ kind: "k", field: "f".repeat(257), values: Array.from({ length: 65 }, (_, i) => `v${i}`) }), "Nothing was written: the field name is 257 bytes long; the limit is 256 bytes; 65 values were given; the limit is 64.");
+  assert.equal(said({ recipe: "r".repeat(1025) }), "Nothing was written: the recipe id is 1025 bytes long; the limit is 1,024 bytes.");
+  assert.equal(said({ documentId: "a", frontmatter: Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`f${i}`, i])) }), "Nothing was written: the frontmatter has 33 fields; the limit is 32.");
+  assert.equal((cliErrorFor(refused("invalid_input"), undefined, undefined, { text: "é".repeat(513) }) as CliError).exitCode, EXIT.USAGE);
+  // Within every limit, the operation's own words, as before.
+  assert.equal(said({ documentId: "a" }), "The invalid_input message.");
+});

@@ -49,7 +49,8 @@ import {
   type Version,
 } from "@superbee/core";
 import { backendFor, readDocVersioned } from "@superbee/core/bundle-ops";
-import type { FieldAction } from "@superbee/core/document-field-actions";
+import { prepareDocumentAssignments, prepareDocumentFieldAction, type FieldAction } from "@superbee/core/document-field-actions";
+import { assertTypedListPatch } from "@superbee/core/document-mutation";
 import { assertOkfMutationVersion, type OkfAuthoringVersion } from "@superbee/core/okf-authoring";
 import { readRawFilesystemDocument } from "@superbee/core/publication-filesystem";
 import {
@@ -311,9 +312,9 @@ export interface UpdateRun {
 /**
  * Changes part of a stored document with `documents.update.v1`. Core's own checks run first, in its
  * order and words, as its patch ran them: the edition gate with the caller's version, the read (a
- * safe id, never a bundle's own file, absent is not found) and the caller's version. The command
- * decides the change over that read; the whole operation checks it and saves at the version read.
- * Words nothing: the failure behind a refusal (Core's error, or the checkout guard's) reaches the
+ * safe id, never a bundle's own file, absent is not found), the caller's version, then the change
+ * the command decides over that read, checked as Core builds it. The operation then saves at the
+ * version read. Words nothing: the failure behind a refusal (Core's error, or the checkout guard's) reaches the
  * caller as thrown, as do the command's own refusals from `change`.
  */
 export async function runUpdate(run: UpdateRun): Promise<OperationWritten> {
@@ -324,6 +325,12 @@ export async function runUpdate(run: UpdateRun): Promise<OperationWritten> {
     const { doc: existing, version } = await readStored(bundle, id);
     if (expectedVersion !== undefined && version !== expectedVersion) throw new VersionConflict(id, expectedVersion, version);
     const change = await run.change(structuredClone(existing), edition);
+    if ("fieldAction" in change) prepareDocumentFieldAction(existing, change.fieldAction, { registry, okfVersion: edition });
+    else {
+      const kind = registry.kinds.get(String(existing.frontmatter.type));
+      if (kind) for (const field of Object.keys(change.setFields)) assertTypedListPatch(kind, field);
+      prepareDocumentAssignments(existing, change.setFields);
+    }
     const { ports, written } = writePorts(bundle, registry, run.actor, run);
     const thrown: { error?: unknown } = {};
     try {
@@ -414,6 +421,8 @@ export async function runWholeWrite(run: WholeWriteRun): Promise<OperationWritte
       }
     }
     const { frontmatter, body } = await run.document(stored === undefined ? undefined : structuredClone(stored.doc), edition);
+    // Parsing the input drops a `__proto__` field, which the operation refuses: refuse it as it does.
+    if (Object.hasOwn(frontmatter, "__proto__")) throw new CliError("USAGE", "A field name is empty, reserved or longer than 256 bytes.");
     const { ports, written } = writePorts(bundle, registry, run.actor, run);
     const thrown: { error?: unknown } = {};
     try {
