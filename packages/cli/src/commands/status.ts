@@ -112,12 +112,13 @@ Category semantics (one line each):
                       Repair from evidence of the intended instant, or remove the optional field.
   no_timestamp       A governed doc with no usable timestamp (missing OR malformed) — it cannot be
                       judged stale or fresh at all, so it is counted separately from 'stale'.
-  trust              OKF v0.2 trust tiers (SPEC 5.3) counted once per doc from its 'verified'
+  trust              OKF v0.2 and v0.3 trust tiers (SPEC 5.3) counted once per doc from its 'verified'
                       events: 'human_reviewed' (a human:<id> verifier), 'machine_confirmed' (only
                       process:/producer verifiers), 'unverified' (no events). A bare single-event
-                      mapping counts as one event. Present on a v0.2 bundle with at least one doc;
+                      mapping counts as one event; on v0.3 only events at or after generated.at
+                      count. Present on a v0.2 or v0.3 bundle with at least one doc;
                       a v0.1 bundle defines no trust family. See 'doc verify' to add an event.
-  registry_warnings  Malformed conventions or v0.2 workflow status collisions — a problem in
+  registry_warnings  Malformed conventions or v0.2/v0.3 workflow status collisions — a problem in
                       the schema declaration, not in a doc that kind governs.
   link_type_violations  An edge whose text EXACTLY matches a declared typed-edge vocabulary entry
                       in its source Kind's 'links' map but the actual target doc's type

@@ -14,7 +14,7 @@ Repeat a flag to set an array value (e.g. --tag a --tag b). Validation is STRICT
 To ADD a field: npx --no-install superbee kind field Venue add <name> [--required] [--values <a,b,c>].
 
 Options:
-  --stale-after <iso>  Expiration instant (OKF v0.2 only); valid date, time, and zone required
+  --stale-after <iso>  Expiration instant (OKF v0.2 and v0.3); date, time, and zone (v0.3 also accepts a date)
   --actor <name>   Attribute the write (overrides SUPERBEE_ACTOR).
                    OKF 0.2 and 0.3 bundles need human:<id>, process:<id>, or <producer>/<version> (e.g. openai/codex)
   --body <markdown>

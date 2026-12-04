@@ -14,7 +14,7 @@ export function resolveOkfAuthoringVersion(requested?: string): OkfAuthoringVers
   const version = requested ?? DEFAULT_OKF_AUTHORING_VERSION;
   if (!canAuthor(version)) {
     throw new InvalidInputError(
-      `Unsupported OKF authoring version '${version}'. This build can author ${SUPPORTED_OKF_AUTHORING_VERSIONS.join(" and ")}; ` +
+      `Unsupported OKF authoring version '${version}'. This build can author ${SUPPORTED_EDITIONS_TEXT}; ` +
         "bundles declaring other versions can still be read or transported.",
     );
   }
