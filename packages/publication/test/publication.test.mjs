@@ -595,7 +595,8 @@ test("an aliased or symlinked root is refused with the resolved path to pass ins
 test("capture reads the root edition as Core does: an unquoted known number is that edition", async () => {
   const { root } = await fixture();
   try {
-    for (const [declared, edition] of [["0.2", "0.2"], ["0.3", "0.3"], ["0.4", "0.4"], ["''", "0.1"]]) {
+    // A padded value is not exactly an edition, so it is read as written: an unknown edition.
+    for (const [declared, edition] of [["0.2", "0.2"], ["0.3", "0.3"], ["0.4", "0.4"], ["''", "0.1"], ["'  '", "0.1"], ["' 0.2 '", " 0.2 "]]) {
       await writeFile(path.join(root, "index.md"), `---\nokf_version: ${declared}\n---\n# Fixture\n`, "utf8");
       const snapshot = await capturePublicationSnapshot({ schema: PUBLICATION_SNAPSHOT_V1, source: { kind: "filesystem", root } });
       assert.equal(snapshot.manifest.source.okfEdition, edition, declared);

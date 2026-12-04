@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { applyDocumentTransfer, planDocumentTransfer } from "../src/document-transfer.js";
 import { mutateDocument, type DocumentMutationInput } from "../src/document-mutation.js";
 import { validatePreparedBodyDelivery } from "../src/governed-body-write.js";
-import { buildKindRegistry } from "../src/kinds.js";
+import { buildKindRegistry, progressStatusStorageField } from "../src/kinds.js";
 import { MemoryBackend } from "../src/memory-backend.js";
 import { bundleTrustTierCounts } from "../src/verification.js";
 import { versionOfBytes } from "../src/versioning.js";
@@ -130,4 +130,16 @@ test("edition support: governed body delivery", () => {
     try { validatePreparedBodyDelivery(envelope(values[edition])); } catch (error) { got = (error as Error).message; }
     assert.equal(got, expected[edition], edition);
   }
+});
+
+test("a padded root value is an unknown edition everywhere, as for writes", async () => {
+  // The root reader returns a padded value as written; writes refuse it as an unknown edition.
+  const backend = new MemoryBackend();
+  await backend.writeReserved("", "index.md", "---\nokf_version: ' 0.2 '\n---\n# Root\n");
+  const got = await outcome(() => mutateDocument({ bundle: { root: "/padded", backend }, id: "notes/b", registry: buildKindRegistry([], []), mode: "create-only", strict: false,
+    buildCandidate: () => ({ frontmatter: { type: "Note", title: "B" }, body: "" }) }));
+  assert.equal(got, "This bundle declares OKF edition ' 0.2 ', which this version of Superbee does not know. It can still read the bundle but will not write to it; it writes OKF 0.1, 0.2 and 0.3.");
+  // So the workflow-progress field has no storage coordinate, as for '0.4'; a blank value declares nothing.
+  assert.deepEqual([" 0.2 ", "0.2 ", "0.4", "0.2", "0.3", "0.1", "  ", "", undefined].map(progressStatusStorageField),
+    [undefined, undefined, undefined, "superbee_progress_status", "superbee_progress_status", "status", "status", "status", "status"]);
 });

@@ -165,7 +165,7 @@ exit 0
 exit 0
 -- stdout
 | count: 2
-| docs[2]{id,title,progress_status,priority}:
+| docs[2]{id,title,superbee_progress_status,priority}:
 |   work-items/first,First work item,todo,""
 |   work-items/second,Second work item,in_progress,""
 | skipped[1]{id,reason}:
@@ -1492,14 +1492,11 @@ exit 2
 -- files: unchanged
 
 == 84 recipe-evolve-preview: superbee recipe evolve work-tracking
-exit 1
+exit 2
 -- stdout
 | error:
-|   code: RUNTIME
-|   message: The operation could not be completed.
-|   details:
-|     code: internal_error
-|   help: the plan is too large to present; evolve from a recipe that changes fewer definitions at a time
+|   code: USAGE
+|   message: recipe 'work-tracking' cannot target unsupported OKF mutation version ' 0.2'
 -- stderr: empty
 -- files: unchanged
 
