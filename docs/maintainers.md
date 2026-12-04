@@ -123,9 +123,8 @@ opens the PR immediately after the branch push so its run starts pre-merge valid
 the same SHA duplicate coverage. Every proof checkout binds `github.sha` explicitly. Queue runs do
 not cancel each other through PR cancellation rules.
 
-One gate job reports a single verdict under three names: `CI required lanes`, which the merge
-queue requires, and `gate (node 22)` and `gate (node 26)`, which branch protection still requires.
-It fails unless every lane succeeded.
+One gate job reports a single verdict, `CI required lanes`, which the merge queue and branch
+protection require. It fails unless every lane succeeded.
 
 | Lane | Local command | CI job | Node |
 | --- | --- | --- | --- |

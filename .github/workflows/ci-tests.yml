@@ -251,15 +251,11 @@ jobs:
           node scripts/verify-npm-package-windows.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-  # One verdict under three names: the merge queue requires `CI required lanes`; branch protection
-  # still requires the two `gate (node N)` names.
+  # One verdict over every lane: the merge queue and branch protection require `CI required lanes`.
   gate:
-    name: ${{ matrix.check }}
+    name: CI required lanes
     needs: [runtime, aliasing-host, distribution, browser, smoke-node-22, windows-installed]
     if: ${{ always() }}
-    strategy:
-      matrix:
-        check: [CI required lanes, gate (node 22), gate (node 26)]
     permissions: {}
     runs-on: ubuntu-latest
     timeout-minutes: 5
