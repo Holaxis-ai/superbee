@@ -37,7 +37,7 @@ import { isPresent, type KindRegistry } from "../kinds.js";
 import { isManagedDocumentMetadataField } from "../managed-document-metadata.js";
 import { okfRows, okfValuesEqual } from "../okf-authored-values.js";
 import { assertSafeConceptId } from "../paths.js";
-import { isOkfActor } from "../okf-actor.js";
+import { authoredOkfActorForms, isOkfActor } from "../okf-actor.js";
 import { matchesSourceIdentity } from "../query-filter.js";
 import type { OkfDocument } from "../types.js";
 import { VersionConflict } from "../versioning.js";
@@ -347,10 +347,13 @@ async function editionOf(bundle: ApplyContext["content"]["bundle"]): Promise<Ove
 
 export async function applyRecordOverlay(plan: OverlayPlan, ctx: ApplyContext): Promise<OverlayReceipt> {
   const { content, ops, policy, actor, overlays, hooks = {} } = ctx;
-  if (!isOkfActor(actor)) throw new OverlayRefusal(REFUSAL_CODES.INVALID_INPUT, "record-overlay writes need an OKF actor (human:<id>, process:<id> or producer/version)");
   validatePlan(plan);
   const contentEdition = await editionOf(content.bundle);
   const opsEdition = ops.bundle === content.bundle ? contentEdition : await editionOf(ops.bundle);
+  // The actor writes to both bundles, so it must be an actor in each one's edition.
+  for (const edition of new Set([contentEdition, opsEdition])) {
+    if (!isOkfActor(actor, edition)) throw new OverlayRefusal(REFUSAL_CODES.INVALID_INPUT, `record-overlay writes need an OKF actor (${authoredOkfActorForms(edition)})`);
+  }
   const derive = hooks.deriveFields;
   let listFields: ReadonlySet<string> = new Set();
   // Owned and derived fields matter only to owned-field steps; a plan of Signal steps alone (a
