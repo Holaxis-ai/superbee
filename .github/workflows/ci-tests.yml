@@ -1,26 +1,14 @@
 name: CI tests
 
-# Runtime-sensitive suites run identically on Node 22 and 26 (four CLI shards each), then once more on
-# Node 24.22.1/macOS so that tests whose native branch only executes on a case-aliasing filesystem run.
-# Distribution, browser/UI, local release policy, and exhaustive target proofs are
-# platform-independent lanes on one supported runtime. Native Windows board sync consumes the
-# same first-party tarball as the engines-floor proof. Required lanes run in full except on a
-# first-attempt main push with verified identical-source queue evidence.
-# Dependent proof jobs still run after a failed source decision, and stop on workflow cancellation.
-# The independently required engines-floor smoke needs no source decision.
-#
-# Branch-protection migration is additive. Observe `CI required lanes` on an exact SHA, add its
-# app-bound context, then remove the two legacy `gate (node N)` requirements. Roll back by restoring
-# the legacy requirements before removing the canonical one. The compatibility jobs stay until a
-# later workflow cleanup. Queue candidates run the same full proof on their integration SHA.
-# Live queue enforcement is separate from this workflow capability; see infrastructure/github-ci.
+# Every pull request and every merge-queue candidate runs the full suite. A push to main does not
+# run it again: main moves to the exact commit the merge queue tested, and that run's
+# `CI required lanes` check is recorded on the commit, which is what release.yml reads. For a
+# commit that reached main another way, dispatch this workflow by hand before tagging it.
 on:
   pull_request:
-  push:
-    branches: [main]
-  workflow_dispatch:
   merge_group:
     types: [checks_requested]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -33,75 +21,14 @@ env:
   SUPERBEE_NO_AUTOPULL: 1
 
 jobs:
-  source-decision:
-    name: exact-source queue proof decision
-    permissions:
-      contents: read
-      actions: read
-      checks: read
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      reuse: ${{ steps.decision.outputs.reuse }}
-      proof: ${{ steps.decision.outputs.proof }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24.22.1
-      - name: Verify native exact-source queue proof
-        id: decision
-        run: node scripts/ci-queue-proof.mjs decision >> "$GITHUB_OUTPUT"
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-
-  # CLI shards build independently; common workspace tests and typechecking run once per Node.
+  # On each Node line: the CLI suite in four shards, and once every other workspace plus typechecks.
   runtime:
-    needs: source-decision
-    if: ${{ !cancelled() && !(needs.source-decision.result == 'success' && needs.source-decision.outputs.reuse == 'true') }}
-    name: runtime compatibility (node ${{ matrix.node-version }}, shard ${{ matrix.shard }}/4)
+    name: runtime (node ${{ matrix.node-version }}, ${{ matrix.part }})
     strategy:
       fail-fast: false
       matrix:
         node-version: [22, 26]
-        shard: [1, 2, 3, 4]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      SUPERBEE_TEST_EXPECT_ALIASING_HOST: "0"
-      SUPERBEE_TEST_EXPECT_PRIVILEGED_LINUX: "1"
-      SUPERBEE_TEST_SHARD: ${{ matrix.shard }}/4
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-          ref: ${{ github.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: ${{ matrix.node-version }}
-          cache: npm
-      - name: Check package version sources before installation
-        run: npm run check:package-versions
-      - run: npm ci
-      - name: Confirm the runner filesystem does not alias case
-        run: mkdir -p "$RUNNER_TEMP/host-probe" && touch "$RUNNER_TEMP/host-probe/probe-name" && test ! -e "$RUNNER_TEMP/host-probe/PROBE-NAME"
-      - name: Confirm passwordless sudo for the real-uid and bind-mount rows
-        run: sudo -n true
-      - name: Run the identical runtime-sensitive contract
-        run: npm run ci:runtime-cli
-
-  runtime-common:
-    needs: source-decision
-    if: ${{ !cancelled() && !(needs.source-decision.result == 'success' && needs.source-decision.outputs.reuse == 'true') }}
-    name: common runtime contracts (node ${{ matrix.node-version }})
-    strategy:
-      fail-fast: false
-      matrix:
-        node-version: [22, 26]
+        part: [1/4, 2/4, 3/4, 4/4, common]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -120,12 +47,19 @@ jobs:
       - run: npm ci
       - name: Confirm the runner filesystem does not alias case
         run: mkdir -p "$RUNNER_TEMP/host-probe" && touch "$RUNNER_TEMP/host-probe/probe-name" && test ! -e "$RUNNER_TEMP/host-probe/PROBE-NAME"
-      - name: Run common workspace contracts and remaining typechecks
+      - name: Run one CLI shard
+        if: matrix.part != 'common'
+        env:
+          SUPERBEE_TEST_EXPECT_PRIVILEGED_LINUX: "1"
+          SUPERBEE_TEST_SHARD: ${{ matrix.part }}
+        run: |
+          sudo -n true
+          npm run ci:runtime-cli
+      - name: Run every other workspace and the remaining typechecks
+        if: matrix.part == 'common'
         run: npm run ci:runtime-common
 
   aliasing-host:
-    needs: source-decision
-    if: ${{ !cancelled() && !(needs.source-decision.result == 'success' && needs.source-decision.outputs.reuse == 'true') }}
     name: host-class proofs on an aliasing host (macos, node 24.22.1)
     runs-on: macos-latest
     timeout-minutes: 30
@@ -149,11 +83,9 @@ jobs:
         run: npm run ci:aliasing-host
 
   distribution:
-    needs: source-decision
-    if: ${{ !cancelled() && !(needs.source-decision.result == 'success' && needs.source-decision.outputs.reuse == 'true') }}
-    name: distribution package and installed behavior
+    name: distribution package and repository scripts
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -167,10 +99,9 @@ jobs:
         run: npm run check:package-versions
       - run: npm ci
       - run: npm run ci:distribution
+      - run: npm run ci:scripts
 
   browser:
-    needs: source-decision
-    if: ${{ !cancelled() && !(needs.source-decision.result == 'success' && needs.source-decision.outputs.reuse == 'true') }}
     name: browser and UI
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -229,30 +160,6 @@ jobs:
           for (const [artifact, mode] of required) await access(artifact, mode);
           NODE
       - run: npm run ci:browser
-
-  scripts:
-    needs: source-decision
-    if: ${{ !cancelled() && !(needs.source-decision.result == 'success' && needs.source-decision.outputs.reuse == 'true') }}
-    name: repository scripts and CI topology
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-          ref: ${{ github.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24.22.1
-          cache: npm
-      - name: Check package version sources before installation
-        run: npm run check:package-versions
-      - run: npm ci
-      - run: npm run ci:scripts
-      - name: Verify GitHub Action upstream correspondence
-        run: npm run verify:action-upstreams
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
 
   smoke-node-22:
     name: installed-package smoke on the engines floor (node 22.14.0)
@@ -317,8 +224,7 @@ jobs:
 
   windows-installed:
     name: installed-package board sync (windows, node 22.17.0)
-    needs: [source-decision, smoke-node-22]
-    if: ${{ !cancelled() && needs.smoke-node-22.result == 'success' && !(needs.source-decision.result == 'success' && needs.source-decision.outputs.reuse == 'true') }}
+    needs: smoke-node-22
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
@@ -345,74 +251,22 @@ jobs:
           node scripts/verify-npm-package-windows.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-  required:
-    name: CI required lanes
-    needs: [source-decision, runtime, runtime-common, aliasing-host, smoke-node-22, windows-installed, distribution, browser, scripts]
+  # One verdict under three names: the merge queue requires `CI required lanes`; branch protection
+  # still requires the two `gate (node N)` names.
+  gate:
+    name: ${{ matrix.check }}
+    needs: [runtime, aliasing-host, distribution, browser, smoke-node-22, windows-installed]
     if: ${{ always() }}
-    permissions:
-      contents: read
-      actions: read
-      checks: read
+    strategy:
+      matrix:
+        check: [CI required lanes, gate (node 22), gate (node 26)]
+    permissions: {}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-          ref: ${{ github.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24.22.1
-      - name: Verify complete current or reused CI proof
-        run: node scripts/ci-queue-proof.mjs aggregate >> "$GITHUB_STEP_SUMMARY"
+      - name: Require every lane to succeed
         env:
-          REQUIRED_RESULTS_JSON: ${{ toJSON(needs) }}
-          GITHUB_TOKEN: ${{ github.token }}
-
-  compatibility-gate-node-22:
-    name: gate (node 22)
-    needs: [source-decision, runtime, runtime-common, aliasing-host, smoke-node-22, windows-installed, distribution, browser, scripts]
-    if: ${{ always() }}
-    permissions:
-      contents: read
-      actions: read
-      checks: read
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-          ref: ${{ github.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24.22.1
-      - name: Verify complete current or reused CI proof
-        run: node scripts/ci-queue-proof.mjs aggregate >> "$GITHUB_STEP_SUMMARY"
-        env:
-          REQUIRED_RESULTS_JSON: ${{ toJSON(needs) }}
-          GITHUB_TOKEN: ${{ github.token }}
-
-  compatibility-gate-node-26:
-    name: gate (node 26)
-    needs: [source-decision, runtime, runtime-common, aliasing-host, smoke-node-22, windows-installed, distribution, browser, scripts]
-    if: ${{ always() }}
-    permissions:
-      contents: read
-      actions: read
-      checks: read
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-          ref: ${{ github.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24.22.1
-      - name: Verify complete current or reused CI proof
-        run: node scripts/ci-queue-proof.mjs aggregate >> "$GITHUB_STEP_SUMMARY"
-        env:
-          REQUIRED_RESULTS_JSON: ${{ toJSON(needs) }}
-          GITHUB_TOKEN: ${{ github.token }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          printf '%s' "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          printf '%s' "$RESULTS" | jq -e 'length > 0 and all(.[]; .result == "success")' > /dev/null

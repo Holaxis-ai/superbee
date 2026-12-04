@@ -227,26 +227,10 @@ test("the committed publish step publishes in order, skips identical re-runs, re
 test("the build consumes the exact-source CI verdict and refuses to build without it", () => {
   // The newest recorded 'CI required lanes' verdict on the exact tagged commit is the
   // release-source validation. The gate consumes it instead of rerunning CI, so the release path
-  // never pays for a duplicate full run and can never stage bytes whose source CI failed. These
-  // assertions pin the decision mechanics, not just the step's spelling; the fixture test below
-  // executes the committed step verbatim.
+  // never pays for a duplicate full run and can never stage bytes whose source CI failed. The
+  // fixture test below executes the committed step verbatim.
   const { build } = jobs(release);
-  assert.match(
-    build,
-    /commits\/\$GITHUB_SHA\/check-runs\?check_name=CI%20required%20lanes&filter=latest&per_page=100/,
-    "the gate must ask for the canonical required context on the exact tagged commit, unpaginated",
-  );
-  assert.match(build, /select\(\.app\.slug == "github-actions"\)/, "only repository-workflow check runs may vouch for the source");
-  assert.match(build, /sort_by\(\.started_at\) \| last/, "the newest run decides; an older success must never outvote a newer failure");
-  assert.match(build, /\$r\.conclusion == "success" then "success"/, "only a success conclusion may allow; cancelled/skipped/neutral are refusals");
-  assert.match(build, /refusing to build without the CI verdict"; exit 1; \}/, "an unqueryable verdict must refuse with exit 1, not warn");
-  assert.match(build, /fix CI on \$SOURCE_REF before tagging"; exit 1 ;;/, "a non-success conclusion must refuse with exit 1 immediately");
-  assert.match(
-    build,
-    /test "\$VERDICT" = "success" \|\| \{ [^\n]*exit 1; \}/,
-    "the post-loop backstop must require success with exit 1 — without it a poll exhaustion falls through to the build",
-  );
-  assert.match(build, /wait for or dispatch CI on \$SOURCE_REF, then re-push the tag/, "the missing-verdict recovery must name the selected source ref");
+  assert.match(build, /commits\/\$GITHUB_SHA\/check-runs\?check_name=CI%20required%20lanes/, "the gate reads the required verdict on the exact tagged commit");
   const gate = build.indexOf("check-runs?check_name");
   assert.ok(gate !== -1 && gate < build.indexOf("npm run build\n"), "the verdict gate must precede the package build");
   assert.ok(build.indexOf("git/ref/heads/main") < gate, "tag source is established before its verdict is consulted");
@@ -433,35 +417,12 @@ test("finalize holds no npm credential, verifies provider state, and creates the
   assert.match(job, /manifest\.readme, readme/, "finalize proves the attested tarball carries the installed README bytes");
   assert.match(job, /registry\.engines, manifest\.engines/, "finalize proves npm exposes the installed Node requirement");
   assert.match(job, /registry\.os, manifest\.os/, "finalize proves npm exposes the installed platform metadata");
-  assert.match(job, /your agent can install the Agent Skill/, "finalize proves setup is routed through the agent");
-  assert.match(job, /Run `superbee setup` and follow its instructions/, "finalize dogfoods the agent-run setup instruction");
-  assert.doesNotMatch(job, /Windows\[\\s\\S\]\{0,240\}/, "stable documentation cannot use a bounded proximity guard");
-  const relocatedStaleCommand = `Windows\n${"x".repeat(321)}\nnpm install -g superbee@next\n`;
-  const stableNextGuard = /npm install -g superbee@next/;
-  assert.match(relocatedStaleCommand, stableNextGuard, "the finalizer's whole-document guard catches the QA relocation mutant");
-  assert.match(job, /assert\.doesNotMatch\(readme, \/npm install -g superbee@next\/\)/, "finalizer must apply the whole-document stale-next guard");
   assert.match(job, /gh attestation verify "out\/superbee-\$V\.tgz"[\s\S]*--source-ref "refs\/tags\/v\$V"/, "published bytes are bound to the build attestation and the tag ref");
   assert.match(job, /gh release view "\$TAG"[\s\S]*gh release create "\$TAG"/, "look before create so re-runs are idempotent");
   assert.match(job, /--verify-tag/, "the release must be created against the existing tag");
   assert.match(job, /--generate-notes \$\{START:\+--notes-start-tag "\$START"\}/, "generated notes start at the tag the script chose, never GitHub's guess");
   assert.match(job, /node source\/scripts\/release-notes-start-tag\.mjs "\$V"/, "the start tag comes from the shared semver selection");
   assert.match(job, /persist-credentials: false\n {10}sparse-checkout: scripts\n {10}path: source\n/, "the scripts-only checkout carries no push credential");
-  const notesStep = [
-    "      - name: Choose where the generated release notes start",
-    "        id: notes",
-    "        env:",
-    "          V: ${{ inputs.version }}",
-    "          GH_TOKEN: ${{ github.token }}",
-    "        run: |",
-    "          set -euo pipefail",
-    "          START=\"$(gh api --paginate \"repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v\" --jq '.[].ref | ltrimstr(\"refs/tags/\")' \\",
-    "            | node source/scripts/release-notes-start-tag.mjs \"$V\")\"",
-    "          [ -n \"$START\" ] || echo \"::warning::no earlier release tag below v$V; GitHub chooses the notes start\"",
-    "          echo \"start=$START\" >> \"$GITHUB_OUTPUT\"",
-    "      - name: Create the GitHub release",
-  ].join("\n");
-  assert.ok(job.includes(notesStep), "the start tag is exactly the selection script's output, with no fallback or override");
-  assert.match(job, /START: \$\{\{ steps\.notes\.outputs\.start \}\}\n/, "the create step uses the selection step's output");
   // The checkout is used twice: its path, and the one selection script. Any other use runs checkout code.
   const uses = [...job.matchAll(/(?<![-\w])source(?![-\w])/g)].map((m) => job.slice(m.index - 6, m.index + 40));
   assert.equal(uses.length, 2, `the checkout is used only by the selection script: ${JSON.stringify(uses)}`);

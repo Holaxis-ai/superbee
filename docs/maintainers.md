@@ -114,78 +114,49 @@ only an identical `tsc --noEmit` check is satisfied by the preceding compilation
 
 Two validations exist, and each needs exactly one run. PR validation (`pull_request`) proves the
 proposed change against its base before merge. Release-source validation is the newest recorded
-`CI required lanes` verdict on the exact tagged commit — ordinarily the `push` run on the merged
-`main` commit; `release.yml` consumes that verdict fail-closed instead of rerunning CI. The
-maintainer, orchestrator, or solo agent opens the PR immediately after the branch push so its run
-starts pre-merge validation. Dispatch `CI tests` on a branch only when no PR will exist promptly,
-since a PR run and a branch dispatch on the same SHA duplicate coverage. One run can satisfy both
-validations only when the merged SHA equals the validated SHA. Merge-group CI evaluates GitHub's
-candidate integration SHA; do not substitute its verdict for a different final merge/tag SHA. CI and CodeQL
-support `merge_group: checks_requested`, with the same full lanes and required status names as PR
-runs. A first-attempt main push may reuse a complete successful queue proof only on the identical
-source SHA through `scripts/ci-queue-proof.mjs`; unknown or unavailable proof runs full CI. The
-engines-floor smoke always executes. Manual dispatch and push rerun attempts always execute full
-CI. Every proof checkout binds `github.sha` explicitly. Queue runs do not cancel each
-other through PR cancellation rules.
-`scripts/ci-lanes.json` records queue capability only. Live activation is verified by the read-only
-`infrastructure/github-ci` preflight and recorded in the project bundle. The maintainers'
-infrastructure runbook, kept outside this repository, owns the settings rollout after these
-workflows and current-main status evidence exist.
+`CI required lanes` verdict on the exact tagged commit — ordinarily the merge-queue run, because
+`main` moves to the exact commit the queue tested; `release.yml` consumes that verdict fail-closed
+instead of rerunning CI. A push to `main` does not run CI again. For a commit that reached `main`
+another way, dispatch `CI tests` on it before tagging. The maintainer, orchestrator, or solo agent
+opens the PR immediately after the branch push so its run starts pre-merge validation. Dispatch
+`CI tests` on a branch only when no PR will exist promptly, since a PR run and a branch dispatch on
+the same SHA duplicate coverage. Every proof checkout binds `github.sha` explicitly. Queue runs do
+not cancel each other through PR cancellation rules.
 
-The canonical and both legacy engine gates call the same queue-aware wrapper from the candidate
-checkout. It uses the strict `.github/actions/ci-gate` evaluator for ordinary full results; reuse
-requires complete native queue-run/job/check association, unchanged newest-run and attempt identity,
-successful current engines-floor smoke, and no newer pending or unsuccessful manual/main-push
-run on that source. The current push cannot veto itself. A stale aggregate refuses with full-dispatch
-recovery.
-The complete explicit policy must agree with every required lane. Consumer repositories pin the
-shared action to a reviewed full SHA and retain their own lane/scope wiring tests. The scripts lane
-runs the queue-proof fixtures, shared evaluator suite and engine readiness tests. Terraform validation and
-mocked-provider tests run outside this repository.
+One gate job reports a single verdict under three names: `CI required lanes`, which the merge
+queue requires, and `gate (node 22)` and `gate (node 26)`, which branch protection still requires.
+It fails unless every lane succeeded.
 
-The finite product-validation lane projection below is checked against `scripts/ci-lanes.json`, root
-package scripts, and `.github/workflows/ci-tests.yml`. Change the executable topology first, then
-update this table in the same unit. Hosted security analysis is projected separately below because
-it uploads findings to GitHub code scanning and has a schedule independent of the product gate.
-
-<!-- contributing-ci-lanes:start -->
 | Lane | Local command | CI job | Node |
 | --- | --- | --- | --- |
-| runtime | `npm run ci:runtime-cli` | `runtime` | 22, 26 (4 shards each) |
-| runtime-common | `npm run ci:runtime-common` | `runtime-common` | 22, 26 |
+| runtime | `npm run ci:runtime-cli` (4 shards) and `npm run ci:runtime-common` | `runtime` | 22, 26 |
 | aliasing-host | `npm run ci:aliasing-host` | `aliasing-host` | 24.22.1 |
-| distribution | `npm run ci:distribution` | `distribution` | 24.22.1 |
+| distribution and scripts | `npm run ci:distribution` and `npm run ci:scripts` | `distribution` | 24.22.1 |
 | browser | `npm run ci:browser` | `browser` | 24.22.1 |
-| scripts | `npm run ci:scripts` | `scripts` | 24.22.1 |
 | smoke-node-22 | workflow only | `smoke-node-22` | 22.14.0 |
 | windows-installed | workflow only | `windows-installed` | 22.17.0 |
-<!-- contributing-ci-lanes:end -->
 
-The `runtime` job runs four CLI shards per Node version. Each shard builds, then assigns the
-caller's discovered test files by descending estimated duration to the least-loaded shard, with
+On each Node version the `runtime` job runs four CLI shards and one common part. Each shard
+builds, then assigns the caller's discovered test files by descending estimated duration to the least-loaded shard, with
 stable filename/index tie breaks. `packages/cli/scripts/test-durations.json` records timing
 provenance and a positive fallback for new files; weights affect scheduling only. Refresh estimates
 from exact-SHA CI timings after large suite changes. Each crash scenario has its own test file and
 process. Reproduce a CLI shard with `SUPERBEE_TEST_SHARD=1/4 npm run ci:runtime-cli`.
 
-The independent required `runtime-common` job builds, runs remaining post-build typechecks, and
-discovers every non-CLI workspace test script once per Node version. It excludes the CLI by package
-identity and fails if workspace patterns change without an updated discovery rule. Without a shard
+The common part builds, runs remaining post-build typechecks, and discovers every non-CLI
+workspace test script once per Node version. It excludes the CLI by package identity and fails if workspace patterns change without an updated discovery rule. Without a shard
 variable, `npm run ci:runtime` remains the complete local runtime command, including every workspace.
 An explicitly empty `SUPERBEE_TEST_SHARD` is invalid; unset it to run the complete suite.
 
 CodeQL runs in `.github/workflows/codeql.yml` on pull requests to `main`, pushes to `main`, merge-group
 candidates, a weekly schedule, and manual dispatch. Its JavaScript/TypeScript configuration is
-`.github/codeql/codeql-config.yml`; both surfaces are pinned by `scripts/ci-lanes.json` and
-`scripts/workflow-codeql-topology.test.mjs`. Every action in the CodeQL workflow is pinned to a
-full commit SHA because the analysis jobs upload security results and also run unattended.
+`.github/codeql/codeql-config.yml`. Every action in the CodeQL workflow is pinned to a full commit
+SHA because the analysis jobs upload security results and also run unattended.
 
-<!-- contributing-codeql-analysis:start -->
 | Analysis | Source scope | Build mode | Query coverage | Threat model |
 | --- | --- | --- | --- | --- |
-| JavaScript/TypeScript | `packages`, `scripts`, `.github/actions/ci-gate`, `infrastructure/github-ci`; excludes dependencies, `dist`, tests, e2e, fixtures | `none` | default + `security-extended` | remote + local (beta) |
+| JavaScript/TypeScript | `packages`, `scripts`; excludes dependencies, `dist`, tests, e2e, fixtures | `none` | default + `security-extended` | remote + local (beta) |
 | GitHub Actions | `.github/workflows` | `none` | default + `security-extended` | CodeQL Actions defaults |
-<!-- contributing-codeql-analysis:end -->
 
 `CodeQL required analyses` fails unless both analyses complete successfully. That status proves
 extraction, query execution, and result upload; it does not mean the result contains no alerts.
@@ -231,32 +202,10 @@ filing anything.
 ### GitHub Action pin renewal
 
 Every remote action reference uses a full lowercase commit SHA plus its exact `vX.Y.Z` release
-in a same-line comment. Workflow files own the version and SHA inventory.
-`scripts/ci-lanes.json` owns the reviewed allowlist of exact `owner/repo[/subpath]` identities.
-New identities require an explicit policy edit and review. Referenced local actions must be
-repository-contained composites; their nested action references follow the same policy. Reusable
-workflows and local JavaScript or Docker actions require a separately reviewed policy extension.
-
+in a same-line comment; `scripts/workflow-action-pins.test.mjs` checks this for every workflow.
 Dependabot checks root workflows weekly and groups `github/codeql-action*` updates into one PR.
 CodeQL `init` and `analyze` exchange versioned configuration, so all CodeQL steps must use the same
-commit SHA and release label. The CodeQL topology test checks this agreement without fixing a
-particular release.
-
-A renewal of an approved identity can pass with only its
-workflow SHA and version-comment edits, including removal of the last use of an old major.
-`npm run ci:scripts` runs offline syntax, identity, source-agreement, and topology tests.
-The required hosted scripts job separately runs `npm run verify:action-upstreams` on every CI
-trigger, with only the existing read-only GitHub token passed to that step. It checks every observed
-pin against the exact upstream release tag, resolves annotated tags to a commit, and checks action
-metadata at that immutable commit and approved subpath. Missing, mismatched, or unverifiable evidence
-fails the job; bounded retries handle transient API failures. Locally, run the verifier with a
-read-only `GITHUB_TOKEN` when API limits require authentication.
-
-Commit and annotated-tag signature metadata is reported as diagnostic evidence. Upstream tag
-correspondence does not establish code safety, enforce signatures, inspect transitive upstream
-dependencies, or isolate Actions before other workflow jobs execute them. Human PR review and the
-existing merge queue remain required; major renewals also need compatibility review. Refresh
-Dependabot branches after this policy lands so their checks evaluate the current validators.
+commit SHA and release label. Major renewals also need compatibility review.
 
 CI coverage and broader local reproduction commands by reach (not the default builder smoke):
 
@@ -265,14 +214,13 @@ CI coverage and broader local reproduction commands by reach (not the default bu
 | Package source or tests | `npm run ci:runtime` |
 | `package.json`, `scripts/`, or packaging code | `npm run ci:distribution` and `npm run ci:scripts` |
 | `packages/ui`, `packages/browser-local`, or embedded browser code | `npm run ci:browser` |
-| Workflow topology or `scripts/ci-lanes.json` | `npm run ci:scripts`; for CodeQL-only iteration, start with `node --test scripts/workflow-codeql-topology.test.mjs` |
 | Host-class-dependent tests (case or normalization fixtures, the identity lock) | `npm run ci:aliasing-host` |
 | `.github/workflows/release*.yml` | `npm run ci:scripts` (workflow invariant test), then one rehearsal against a disposable package before first live use |
 | `specs/tla` or `.github/workflows/tla-specs.yml` | `specs/tla/run-tlc.sh` on the touched area's configs |
 | `scripts/okf-upstream-watch.*` or `.github/workflows/okf-upstream-watch.yml` | `npm run ci:scripts`; a live `node scripts/okf-upstream-watch.mjs --dry-run` |
 
-A CI topology change must update `scripts/ci-lanes.json` and this table in the same unit; never
-add path skipping without a separately reviewed fail-closed classifier. Automatic CI runs on Linux
+A CI topology change must update the lane table above in the same unit; never add path skipping
+without a separately reviewed fail-closed classifier. Automatic CI runs on Linux
 plus the `aliasing-host` lane, which runs `npm run ci:aliasing-host` on macOS with
 `SUPERBEE_TEST_EXPECT_ALIASING_HOST=1` (the Linux runtime jobs set `0`) so tests whose native
 branch needs a case-aliasing filesystem execute and fail closed on a mismatched host. The lane's
@@ -289,7 +237,7 @@ Before each code commit, run root `npm run build` and `npm run typecheck` plus t
 tests. Documentation-only and test-only policy corrections with no consequential mechanism change
 use their relevant targeted checks under the Assurance tier below. Full repository or package
 suites are not the default local smoke; broader coverage follows the named-risk rule above. For
-exact CI lanes and reproduction components, use the table above and `scripts/ci-lanes.json`.
+exact CI lanes and reproduction components, use the lane table above.
 
 For changes to Git board state, see the [focused board-state checks](../packages/board-git/README.md#focused-board-state-checks).
 
