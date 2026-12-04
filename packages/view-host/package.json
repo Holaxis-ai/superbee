@@ -1,6 +1,6 @@
 {
   "name": "@superbee/view-host",
-  "version": "0.4.10",
+  "version": "0.4.11-pre.1",
   "type": "module",
   "description": "Browser-safe host side of the Superbee View protocol: a host that maps a sandboxed View's requests onto named operations, the View action contract, and the View frame's response headers.",
   "license": "Apache-2.0",
@@ -61,7 +61,7 @@
     "test": "node --test ./test/*.test.ts ./test/*.test.mjs"
   },
   "dependencies": {
-    "@superbee/core": "0.4.10"
+    "@superbee/core": "0.4.11-pre.1"
   },
   "devDependencies": {
     "@superbee/markdown-renderer": "*",

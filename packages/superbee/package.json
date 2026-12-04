@@ -1,6 +1,6 @@
 {
   "name": "superbee",
-  "version": "0.4.10",
+  "version": "0.4.11-pre.1",
   "type": "module",
   "description": "Superbee CLI: a local-first workspace where people and agents read and write Open Knowledge Format (OKF) markdown bundles, with Kinds, links, search and Views.",
   "keywords": [
