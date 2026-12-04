@@ -35,6 +35,14 @@ export const fieldActionSchema = z.union([
     .strict(),
   z.object({ action: z.literal("replace-all"), field: z.literal("tags"), value: z.array(z.string()) }).strict(),
   z.object({ action: z.literal("replace-all"), field: z.literal("sources"), value: z.array(sourceEntry) }).strict(),
+  // A list field the document's Kind declares (string-list or https-url-list), replaced whole.
+  z
+    .object({
+      action: z.literal("replace-all"),
+      field: z.string().refine((field) => field !== "tags" && field !== "sources"),
+      value: z.array(z.unknown()),
+    })
+    .strict(),
 ]);
 
 const correctiveText = z.string().max(256);

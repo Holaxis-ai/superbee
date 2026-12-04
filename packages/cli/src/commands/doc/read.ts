@@ -16,8 +16,8 @@ import {
   type Version,
 } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
-import { documentsRead, runParsed } from "@superbee/operations";
-import { cliOperationContext } from "../../local-operations.js";
+import { documentsRead } from "@superbee/operations";
+import { cliOperationContext, runLenient } from "../../local-operations.js";
 import { currentExistingGitBoard } from "../../runtime-context.js";
 import { openReadBundle } from "../../read-bundle.js";
 import { CliError, toExit, asHandled } from "../../errors.js";
@@ -466,7 +466,7 @@ async function docReadInner(argv: string[], deps: Partial<DocCliDeps>, boardOnly
  * operation's answer bound is not applied: a document of any size is read and paged by this command.
  */
 async function readThroughOperation(bundle: Bundle, id: string): Promise<{ doc: OkfDocument; version: Version }> {
-  const { document, version } = await runParsed(documentsRead, { store: backendFor(bundle) }, { documentId: id }, cliOperationContext());
+  const { document, version } = await runLenient(documentsRead, { store: backendFor(bundle) }, { documentId: id }, cliOperationContext());
   return { doc: document as OkfDocument, version };
 }
 

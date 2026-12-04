@@ -3,7 +3,7 @@ import { renderUsage } from "../../output.js";
 import { homedir } from "node:os";
 import { parseArgs } from "node:util";
 import { parseMarkdown, type Bundle } from "@superbee/core";
-import { documentsHistory, runParsed, HISTORY_MAX_VERSIONS } from "@superbee/operations";
+import { documentsHistory, HISTORY_MAX_VERSIONS } from "@superbee/operations";
 import { openBundle } from "../../bundle.js";
 import { CliError } from "../../errors.js";
 import { parseLeafOrUsage } from "../../args.js";
@@ -18,7 +18,7 @@ import type { CheckoutBinding } from "../../hosted/binding.js";
 import { openCheckoutConnection, type CheckoutConnection } from "../../hosted/checkout-connection.js";
 import { HISTORY_PAGE_LIMIT, readHistoryListing, type HostedHistoryVersion, type HostedOperationRefusal } from "@superbee/core/hosted-transport";
 import { attachBodyPreview } from "../../body-replace-guards.js";
-import { cliOperationContext, localBundlePorts } from "../../local-operations.js";
+import { cliOperationContext, localBundlePorts, runLenient } from "../../local-operations.js";
 
 /**
  * AXI unbounded-output guard (same class as `list`/`status`/`blobs`'s row cap): a history-keeping
@@ -179,7 +179,7 @@ async function localHistory(bundle: Bundle, id: string, limit: number): Promise<
   try {
     for (;;) {
       const remaining = limit === 0 ? HISTORY_MAX_VERSIONS : limit - versions.length;
-      const page = await runParsed(
+      const page = await runLenient(
         documentsHistory,
         ports,
         { documentId: id, limit: Math.min(remaining, HISTORY_MAX_VERSIONS), ...(before === undefined ? {} : { before }) },

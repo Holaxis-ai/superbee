@@ -80,11 +80,10 @@ import {
   documentsEdges,
   documentsRead,
   linksAdd,
-  runParsed,
   type LinkAddPorts,
   type SavedWrite,
 } from "@superbee/operations";
-import { cliOperationContext, guardedForWrites, operationFailure } from "../local-operations.js";
+import { cliOperationContext, guardedForWrites, operationFailure, runWhole, runLenient } from "../local-operations.js";
 import { commandQuoted, commandToken } from "../command-text.js";
 import { linkConnected } from "./link-connected.js";
 
@@ -555,11 +554,7 @@ async function appendLink(bundle: Bundle, input: LinkAppendInput): Promise<LinkA
   };
   const { target } = input;
   const link = target.kind === "local" ? { to: target.to } : { to: target.id, alias: target.alias };
-  try {
-    await runParsed(linksAdd, ports, { documentId: input.from, ...link, text: input.text }, cliOperationContext());
-  } catch (error) {
-    throw operationFailure(error);
-  }
+  await runWhole(linksAdd, ports, { documentId: input.from, ...link, text: input.text });
   if (saved === undefined) throw new Error("The link was added without reporting what it saved.");
   return { saved, sourceType: docType(saved.doc) };
 }
@@ -1130,7 +1125,7 @@ async function edgesThroughOperation(edges: EdgeSource, selection: EdgeRead): Pr
   try {
     let after: string | undefined;
     do {
-      const page = await runParsed(documentsEdges, { edges }, { ...selection, ...(after === undefined ? {} : { after }) }, cliOperationContext());
+      const page = await runLenient(documentsEdges, { edges }, { ...selection, ...(after === undefined ? {} : { after }) }, cliOperationContext());
       rows.push(...page.edges);
       after = page.next;
     } while (after !== undefined);
@@ -1143,7 +1138,7 @@ async function edgesThroughOperation(edges: EdgeSource, selection: EdgeRead): Pr
 /** The source document through `documents.read.v1`, or `undefined` when there is none yet. */
 async function readSource(bundle: Bundle, id: string): Promise<OkfDocument | undefined> {
   try {
-    return (await runParsed(documentsRead, { store: backendFor(bundle) }, { documentId: id }, cliOperationContext())).document as OkfDocument;
+    return (await runLenient(documentsRead, { store: backendFor(bundle) }, { documentId: id }, cliOperationContext())).document as OkfDocument;
   } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return undefined;
     throw classifyBundleError(error);

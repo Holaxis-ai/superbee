@@ -21,21 +21,20 @@ import {
   OperationRefusal,
   recipesApplyInstall,
   recipesPreviewInstall,
-  runParsed,
   type RecipeInstallApplyPorts,
 } from "@superbee/operations";
 import { CliError, classifyBundleError } from "./errors.js";
-import { cliOperationContext, guardedForWrites, operationFailure } from "./local-operations.js";
+import { guardedForWrites, operationFailure, runWhole, type RefusalWords } from "./local-operations.js";
 
 /** A preview and its apply race other writers; a lost race plans again, as often as this. */
 const ATTEMPTS = 5;
 
 /** The failure behind a refusal (Core's error, or the checkout guard's), worded as the CLI words it. */
-function failure(error: unknown): CliError {
-  let current = error;
+const said: RefusalWords = (refused, { thrown, error }) => {
+  let current = thrown ? error : refused;
   while (current instanceof OperationRefusal && current.cause !== undefined) current = current.cause;
   return classifyBundleError(operationFailure(current));
-}
+};
 
 /** A lost race: the bundle moved between the preview and the apply. Core's own refusals of the
  * recipe (a View or Reference that differs, say) are not races. */
@@ -75,12 +74,7 @@ export async function installRecipeThroughOperations(
   };
   for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
     result = undefined;
-    let plan: Awaited<ReturnType<typeof recipesPreviewInstall.run>>;
-    try {
-      plan = await runParsed(recipesPreviewInstall, ports, { recipe: reference }, cliOperationContext());
-    } catch (error) {
-      throw failure(error);
-    }
+    const plan = await runWhole(recipesPreviewInstall, ports, { recipe: reference }, said);
     // Nothing to create: Core's answer over the bundle as it is, unless the bundle moved meanwhile.
     if (plan.status === "already_installed") {
       if (result !== undefined) return result;
@@ -101,16 +95,13 @@ export async function installRecipeThroughOperations(
         details: { blockers: plan.blockers },
       });
     }
+    let raced = false;
     try {
-      await runParsed(
-        recipesApplyInstall,
-        ports,
-        { recipe: reference, preparedAt: plan.preparedAt, planToken: plan.planToken! },
-        cliOperationContext(),
-      );
+      const input = { recipe: reference, preparedAt: plan.preparedAt, planToken: plan.planToken! };
+      await runWhole(recipesApplyInstall, ports, input, (refused, refusal) => ((raced = lostRace(refusal.error)), said(refused, refusal)));
     } catch (error) {
-      if (lostRace(error)) continue;
-      throw failure(error);
+      if (raced) continue;
+      throw error;
     }
     if (result !== undefined) return result;
   }
