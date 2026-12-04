@@ -3403,3 +3403,27 @@ test("recipe evolve: CLI admits new inbound expectations as status lint, then a 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("recipes lists on a bundle of an unknown edition, marking each recipe it cannot add with the reason", async () => {
+  const dir = await tempDir();
+  try {
+    await init(["--dir", dir], { stdout: () => {} });
+    const index = path.join(dir, "index.md");
+    await writeFile(index, (await readFile(index, "utf8")).replace("okf_version: '0.3'", "okf_version: '0.4'"));
+    const listed = await runJson(recipes, ["--dir", dir]);
+    const rows = listed.recipes as Array<Record<string, unknown>>;
+    assert.ok(rows.length > 1);
+    for (const row of rows) {
+      assert.equal(row.cannot_use, "this bundle declares OKF edition '0.4', which this version of Superbee does not know, so it cannot add or evolve recipes here", String(row.name));
+      assert.equal(row.commands, undefined, String(row.name));
+    }
+    assert.equal(rows.find((row) => row.name === "context-notes")?.applied, true);
+
+    await writeFile(index, (await readFile(index, "utf8")).replace("okf_version: '0.4'", "okf_version: '0.3'"));
+    for (const row of (await runJson(recipes, ["--dir", dir])).recipes as Array<Record<string, unknown>>) {
+      assert.equal("cannot_use" in row, false, String(row.name));
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
