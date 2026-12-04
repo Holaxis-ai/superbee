@@ -13,7 +13,6 @@ import {
   prepareDocumentMutationCandidate,
 } from "../src/document-mutation.js";
 import { InvalidInputError } from "../src/errors.js";
-import { writeDocVersionedForEdition } from "../src/engine.js";
 import { MemoryBackend } from "../src/memory-backend.js";
 import { validateAgainstKind } from "../src/kinds.js";
 import { appendVerificationEvent, trustTier } from "../src/verification.js";
@@ -174,8 +173,6 @@ test("OKF 0.3 guarded mutation uses the root edition, protects reference links, 
     input: { kind: "assign", assignments: {}, body: "No reference." },
   }), /dropped_links/);
   await assert.rejects(() => writeDocVersioned(opts.bundle, patched.doc), /Unsupported OKF mutation version '0.3'/);
-  await assert.rejects(() => writeDocVersionedForEdition(backend, { ...patched.doc, body: "Blind replacement" },
-    "0.2", { expectedVersion: patched.version }), /Unsupported OKF mutation version '0.3'/);
   await assert.rejects(() => mutateDocument({
     ...opts, mode: "replace-document",
     buildCandidate: () => ({ frontmatter: { type: "Note" }, body: "Replacement" }),

@@ -42,7 +42,7 @@ import {
   type RecipeInstallResult,
 } from "@superbee/core/recipe-lifecycle";
 import type { LoadedRecipe } from "@superbee/core/recipes";
-import { InvalidInputError, VersionConflict, type OkfDocument, type StorageBackend } from "@superbee/core/storage";
+import { BundleEditionChanged, InvalidInputError, VersionConflict, type OkfDocument, type StorageBackend } from "@superbee/core/storage";
 import { versionOfBytes } from "@superbee/core/versioning";
 import type { z } from "zod";
 import { canonicalJson } from "./canonical-json.js";
@@ -351,7 +351,7 @@ function heldForSet(store: StorageBackend, files: ViewFile[]): StorageBackend {
 }
 
 /** The store, recording each write it saves (a View's entry by its path) and whether one is under
- * way. A write the store refused (a version conflict or invalid input) saved nothing, so it is no
+ * way. A write the store refused (a version conflict, a changed edition or invalid input) saved nothing, so it is no
  * longer under way: Core catches a conflict and goes on. */
 function recording(store: StorageBackend, written: { id: string; version: string }[], underWay: { writes: number }): StorageBackend {
   return new Proxy(store, {
@@ -365,7 +365,7 @@ function recording(store: StorageBackend, written: { id: string; version: string
         try {
           version = (await value.call(target, id, ...rest)) as string;
         } catch (error) {
-          if (error instanceof VersionConflict || causeOf(error, InvalidInputError)) underWay.writes -= 1;
+          if (error instanceof VersionConflict || error instanceof BundleEditionChanged || causeOf(error, InvalidInputError)) underWay.writes -= 1;
           throw error;
         }
         underWay.writes -= 1;
@@ -383,7 +383,7 @@ const RACE = "The bundle changed while the recipe was being installed. Preview t
 function knownCode(error: unknown, readLimitExceeded?: (error: unknown) => boolean): { code: string; message?: string } {
   const stopped = causeOf(error, OperationStopped);
   if (stopped) return { code: stopped.code };
-  if (error instanceof RecipeEditionChanged || error instanceof RecipeAssetConflict) return { code: "version_conflict", message: RACE };
+  if (error instanceof RecipeEditionChanged || causeOf(error, BundleEditionChanged) || error instanceof RecipeAssetConflict) return { code: "version_conflict", message: RACE };
   if (error instanceof ConnectorTargetUnsatisfied || causeOf(error, InvalidInputError)) return { code: "write_rejected" };
   if (error instanceof RecipeInputError) return { code: "recipe_invalid", message: error.message };
   const engine = engineRefusal(error);

@@ -27,6 +27,7 @@
 
 import { assertInventoryGuardBound, bindInventoryGuard, captureInventoryGuardRequest, compareInventoryPremises, guardEdition, inventoryDigest, INVENTORY_GUARD_DOMAIN, InventoryGuardUnsupported, type InventoryGuard, type InventoryGuardTarget } from "./inventory-guard.js";
 import { resolveContentType } from "./content-type.js";
+import { assertRootDeclaresEdition } from "./edition-boundary.js";
 import { readBundleOkfVersion } from "./engine.js";
 import { MalformedDocumentError, normalizeDocumentBodyForStorage, parseFrontmatter, stringifyFrontmatter, stringifyWithSerializedFrontmatter } from "./frontmatter.js";
 import { assertSafeBlobKey, assertSafeConceptId, assertSafeReservedDir, assertSafeReservedFilename, compareStorageKeys } from "./paths.js";
@@ -163,6 +164,8 @@ export class MemoryBackend implements StorageBackend {
 
   #write(id: ConceptId, doc: OkfDocument, options: WriteOptions): Version {
     assertSafeConceptId(id);
+    // Synchronous with the map update below, so no other write can change the root in between.
+    assertRootDeclaresEdition(this.reserved.get(reservedKey("", "index.md")), options.expectedEdition);
     const chain = this.chains.get(id);
     const current = chain?.[0]?.version ?? null;
     // Enforced compare-and-swap, atomic against the in-process map.
@@ -197,6 +200,7 @@ export class MemoryBackend implements StorageBackend {
 
   async delete(id: ConceptId, options: DeleteOptions = {}): Promise<boolean> {
     assertSafeConceptId(id);
+    assertRootDeclaresEdition(this.reserved.get(reservedKey("", "index.md")), options.expectedEdition);
     const chain = this.chains.get(id);
     const current = chain?.[0]?.version ?? null;
     if (current === null) return false; // absent ⇒ idempotent no-op, EVEN under CAS

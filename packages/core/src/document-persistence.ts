@@ -56,6 +56,9 @@ export async function persistDocForEdition(
     const result = await inventoryGuardFor(backend).compareInventoryAndWrite({ ...inventoryPremise, id: doc.id, expectedVersion: options.expectedVersion, doc: saved,
       options: { ...(options.actor === undefined ? {} : { actor: options.actor }), ...(options.agent === undefined ? {} : { agent: options.agent }) } });
     version = result.version;
-  } else version = await backend.write(doc.id, saved, options);
+  } else {
+    // The storage write itself refuses if the root no longer declares the edition these rules came from.
+    version = await backend.write(doc.id, saved, { ...options, expectedEdition: okfVersion });
+  }
   return { doc: saved, version };
 }

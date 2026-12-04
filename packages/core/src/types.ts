@@ -203,6 +203,13 @@ export interface WriteOptions {
    * later; every other backend ignores it. Minted once per intent and reused verbatim on retry.
    */
   requestId?: string;
+  /**
+   * OPTIONAL edition premise: the edition whose rules prepared this document. A backend that
+   * honors it reads the bundle root inside the same critical section as the write and refuses with
+   * `BundleEditionChanged`, writing nothing, when the root no longer declares it. Core's backends
+   * honor it; another backend may ignore it, and its own storage then answers for the root.
+   */
+  expectedEdition?: string;
 }
 
 /**
@@ -229,6 +236,8 @@ export interface DeleteOptions {
    * identified delete must name the revision it removes. Other backends ignore it.
    */
   requestId?: string;
+  /** OPTIONAL edition premise, checked in the delete's critical section as {@link WriteOptions.expectedEdition} is. */
+  expectedEdition?: string;
 }
 
 /** Optional backend capabilities reported without adapter-class inference. */

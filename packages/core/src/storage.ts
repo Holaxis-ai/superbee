@@ -73,4 +73,5 @@ export { assertStorableReservedWrite } from "./reserved-write.js";
 export type { BlobHead } from "./blob-contract.js";
 
 export { INVENTORY_GUARD_DOMAIN, InventoryGuardConflict, InventoryGuardUnsupported, inventoryGuardFor } from "./inventory-guard.js";
+export { BundleEditionChanged } from "./edition-boundary.js";
 export type { InventoryEntry, InventoryGuard, InventoryGuardTarget, InventoryGuardRequest, InventoryGuardResult } from "./inventory-guard.js";

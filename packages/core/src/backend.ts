@@ -51,6 +51,7 @@ import { assertStorableReservedWrite } from "./reserved-write.js";
 import { readManyExisting, type QueryOptions, type SkippedDoc } from "./document-scan.js";
 import { relationshipProjectionForEdition, resolveRelationshipSources, type RelationshipProjection, type RelationshipSource } from "./relationships.js";
 import { ConcurrentReplacementError, InvalidInputError } from "./errors.js";
+import { assertRootDeclaresEdition } from "./edition-boundary.js";
 import {
   mutateExact,
   createFilesystemMutationCoordinator,
@@ -437,6 +438,8 @@ export class FilesystemBackend implements StorageBackend {
     // and same-user cross-process; an unconditional writer holds it too so it cannot move the
     // target between another process's version check and write.
     return this.#mutateExact(rel, async (target) => {
+      // Inside the root lock every backend write, root write and sync's file moves hold.
+      assertRootDeclaresEdition(await this.#rootIndexContent(), options.expectedEdition);
       if (options.expectedVersion !== undefined) {
         const bytes = await target.current();
         const current = bytes === null ? null : versionOfBytes(bytes.toString("utf8"));
@@ -458,6 +461,7 @@ export class FilesystemBackend implements StorageBackend {
   async delete(id: ConceptId, options: DeleteOptions = {}): Promise<boolean> {
     assertSafeConceptId(id);
     return this.#mutateExact(pathFromConceptId(id), async (target) => {
+      assertRootDeclaresEdition(await this.#rootIndexContent(), options.expectedEdition);
       const bytes = await target.current();
       if (bytes === null) return false; // absent ⇒ idempotent no-op, EVEN under CAS
       const current = versionOfBytes(bytes.toString("utf8"));
@@ -523,6 +527,11 @@ export class FilesystemBackend implements StorageBackend {
     }
     ids.sort(compareStorageKeys);
     return ids;
+  }
+
+  /** The root `index.md`, read without the root lock: for a check made while the write holds it. */
+  async #rootIndexContent(): Promise<string | null> {
+    return (await FilesystemBackend.prototype.readReserved.call(this, "", "index.md"))?.content ?? null;
   }
 
   async readReserved(dir: string, name: ReservedFilename): Promise<ReservedReadResult | null> {

@@ -28,7 +28,8 @@ for (const semantic of [true, false]) test(`${semantic ? "semantic assignment" :
 // A delete runs `documents.delete.v1`. Core's edition gate runs first with the caller's version;
 // the operation reads the edition again and the target, and removes only at a version: the
 // caller's, or for an unconditional delete the one the command read just before. A stale version
-// is refused at the operation's read, before the store is asked to remove anything.
+// is refused at the operation's read, before the store is asked to remove anything. The store is
+// asked with the edition the operation checked (this root declares none: 0.1).
 for (const row of ["unconditional", "matching", "stale", "absent-with-token", "backend-failure", "throwing-hook", "unsupported-edition"] as const) {
   test(`document deletion seam: ${row} removes only at a read version and calls hooks for persisted deletes`, async () => {
     class DeleteBackend extends MemoryBackend {
@@ -69,7 +70,7 @@ for (const row of ["unconditional", "matching", "stale", "absent-with-token", "b
     // the edition to parse one): the operation's, and the command's own when the caller gave none.
     const documentReads = row === "absent-with-token" ? 0 : expectedVersion === undefined ? 2 : 1;
     assert.equal(backend.editionReads, unsupported ? 1 : 2 + documentReads);
-    assert.deepEqual(backend.calls, unsupported || row === "stale" ? [] : [{ expectedVersion: expectedVersion ?? newest }]);
+    assert.deepEqual(backend.calls, unsupported || row === "stale" ? [] : [{ expectedVersion: expectedVersion ?? newest, expectedEdition: "0.1" }]);
     const persisted = row === "unconditional" || row === "matching" || row === "throwing-hook";
     assert.equal(hooks, persisted ? 1 : 0);
     assert.equal((await backend.versions(id)).length, row === "stale" || row === "backend-failure" || unsupported ? 2 : 0);

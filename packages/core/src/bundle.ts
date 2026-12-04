@@ -45,7 +45,6 @@ export {
   writeBlob,
   writeDoc,
   writeDocVersioned,
-  writeDocVersionedForEdition,
 } from "./bundle-ops.js";
 
 setDefaultBackendFactory((root) => new FilesystemBackend(root));

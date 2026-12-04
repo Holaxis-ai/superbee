@@ -75,16 +75,6 @@ export async function writeDocVersioned(
   return engine.writeDocVersioned(backendFor(bundle), doc, options);
 }
 
-export async function writeDocVersionedForEdition(
-  bundle: Bundle,
-  doc: OkfDocument,
-  okfVersion: string,
-  options?: WriteOptions,
-  inventoryPremise?: engine.DocumentInventoryPremise,
-): Promise<engine.WriteResult> {
-  return engine.writeDocVersionedForEdition(backendFor(bundle), doc, okfVersion, options, inventoryPremise);
-}
-
 export async function writeDoc(
   bundle: Bundle,
   doc: OkfDocument,

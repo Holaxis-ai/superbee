@@ -176,8 +176,8 @@ export function localHistoryReader(store: StorageBackend): HistoryReader {
  * (`ENOENT`), never an earlier removal answered again.
  */
 export function localDocumentDeleter(store: StorageBackend): DocumentDeleter {
-  return async (id, { expectedVersion }) => {
-    if (!(await store.delete(id, { expectedVersion })))
+  return async (id, { expectedVersion, expectedEdition }) => {
+    if (!(await store.delete(id, { expectedVersion, ...(expectedEdition === undefined ? {} : { expectedEdition }) })))
       throw Object.assign(new Error(`No document '${id}'`), { code: "ENOENT" });
     const version = versionOfBytes(JSON.stringify({ deletedVersion: expectedVersion, id, superbee: "removed" }));
     return { version, deletedVersion: expectedVersion, changed: true };
