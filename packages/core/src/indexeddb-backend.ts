@@ -71,7 +71,7 @@ import {
 } from "./journaled-backend.js";
 import { assertSafeBlobKey, assertSafeConceptId, assertSafeReservedDir, assertSafeReservedFilename, compareStorageKeys, pathFromConceptId } from "./paths.js";
 import { assertStorableReservedWrite } from "./reserved-write.js";
-import { parseLeadingFrontmatter } from "./portable-frontmatter.js";
+import { okfVersionOfRootIndex } from "./portable-frontmatter.js";
 import type { OperationState } from "./uncertain-write.js";
 import { blobVersion, defaultActor, VersionConflict, versionOfBytes } from "./versioning.js";
 import type {
@@ -248,8 +248,7 @@ function sorted<T extends string>(keys: unknown[], prefix?: string): T[] {
 function editionOf(index: ReservedRecord | undefined): string | undefined {
   if (!index) return undefined;
   try {
-    const value = parseLeadingFrontmatter(index.content, "index.md").okf_version;
-    return typeof value === "string" && value.trim() !== "" ? value : undefined;
+    return okfVersionOfRootIndex(index.content);
   } catch (error) {
     if (error instanceof MalformedDocumentError) return undefined;
     throw error;

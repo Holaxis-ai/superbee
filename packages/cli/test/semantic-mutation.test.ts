@@ -63,7 +63,7 @@ for (const row of ["unconditional", "matching", "stale", "absent-with-token", "b
     });
     if (row === "stale") await assert.rejects(run, error => error === stale);
     else if (row === "backend-failure") await assert.rejects(run, (error: unknown) => error instanceof CliError && error.code === "RUNTIME" && /backend unavailable/.test(error.message));
-    else if (unsupported) await assert.rejects(run, { code: "USAGE", message: /Unsupported OKF mutation version '9.9'/ });
+    else if (unsupported) await assert.rejects(run, { code: "USAGE", message: /declares OKF edition '9.9', which this version of Superbee does not know/ });
     else assert.equal(await run(), row !== "absent-with-token");
     // Core's gate, the operation's gate, and each read of a present document (a memory store reads
     // the edition to parse one): the operation's, and the command's own when the caller gave none.
