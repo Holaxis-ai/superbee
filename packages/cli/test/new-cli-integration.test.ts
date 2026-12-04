@@ -317,9 +317,16 @@ test("built CLI new and doc write refuse a non-canonical new id with the hosted 
   }
 });
 
+/**
+ * Help lines print the bare `superbee` only when PATH reaches this build (as `npm run` does through
+ * node_modules/.bin once it is linked), else `npx --no-install superbee`. PATH is pinned so that
+ * choice never depends on how the test was started.
+ */
+const PINNED_PATH = [path.dirname(process.execPath), "/usr/bin", "/bin"].join(path.delimiter);
+
 /** The built CLI's answer to `argv` against `dir`: exit status, its `message` and `help` fields, and all it printed. */
 function runBuilt(dir: string, argv: readonly string[]): { status: number | null; message?: string; help?: string; text: string } {
-  const result = spawnSync("node", [cliBin, ...argv, "--dir", dir], { encoding: "utf8" });
+  const result = spawnSync(process.execPath, [cliBin, ...argv, "--dir", dir], { encoding: "utf8", env: { ...process.env, PATH: PINNED_PATH } });
   const text = `${result.stdout}${result.stderr}`;
   return { status: result.status, message: extractSerializedField(text, "message"), help: extractSerializedField(text, "help"), text };
 }
