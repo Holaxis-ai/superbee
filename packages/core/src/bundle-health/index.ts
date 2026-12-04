@@ -19,6 +19,7 @@ export type {
   DependencyRow,
   DocTypeRow,
   FieldValueRow,
+  IgnoredHorizonRow,
   InvalidRegistrationRow,
   KindLintRow,
   LinkTypeViolationRow,
