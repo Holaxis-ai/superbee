@@ -32,7 +32,7 @@ import type { CheckoutBinding } from "../hosted/binding.js";
 import type { HostedAccountDeps } from "../hosted/account.js";
 import { openCheckoutConnection, type CheckoutConnection } from "../hosted/checkout-connection.js";
 import { FOLDER_ANSWERED_OPERATIONS } from "../hosted/folder-answered.js";
-import { refusalCode, runLocalOperation } from "../local-operations.js";
+import { refusalCliCode, runLocalOperation } from "../local-operations.js";
 import { resolveActor } from "../actor.js";
 import { openReadBundle } from "../read-bundle.js";
 
@@ -92,7 +92,9 @@ limits or CPU/RAM/disk isolation.
 Without --local, a local or Git bundle runs the packaged reads on its own files: op list names
 them with their inputs, and op run prints the operation's answer as it gives it:
 {ok: true, operationId, data} or {ok: false, operationId, error: {code, message, retryable}}.
-A refusal exits non-zero: invalid_input and result_too_large 2, document_not_found 6, others 1.
+A refusal exits non-zero, as the commands do: document_not_found 6; version_conflict,
+definition_incompatible and document_exists 5; invalid_input, result_too_large, validation_failed,
+field_action_refused, body_edit_mismatch and document_id_* 2; others 1.
 Writes run here too, listed read_only: false: documents.create.v1 creates one new document and
 never overwrites; documents.update.v1, documents.replace.v1 and documents.delete.v1 change,
 replace or remove one at the version from your read (expectedVersion); and
@@ -428,6 +430,6 @@ async function runLocal(
   const answer = await runLocalOperation(bundle, operationId, input, actor === undefined ? {} : { actor });
   deps.stdout(render(answer, mode));
   if (!answer.ok) {
-    throw new CliError(refusalCode(answer.error.code), answer.error.message, { details: { ...answer }, handled: true });
+    throw new CliError(refusalCliCode(answer.error.code), answer.error.message, { details: { ...answer }, handled: true });
   }
 }

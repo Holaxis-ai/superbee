@@ -20,7 +20,6 @@ import { folderIdentity } from "./folder-identity.js";
 import {
   localOperationTools as localTools,
   localToolOperationIds,
-  refusalCode,
   runLocalOperation,
 } from "./local-operations.js";
 import {
@@ -267,11 +266,14 @@ function createViewWorkspace(
       ...(producer === undefined ? {} : { producer }),
       search: { stderr: searchNote },
     }) as Promise<OperationEnvelope>;
-  /** An operation's data, or its refusal thrown with the CLI's code for it. */
+  /** A read's data, or its refusal thrown with the workspace's code for it: the caller's input, a
+   * missing document, or anything else. */
   const dataOf = async (operationId: string, input: unknown) => {
     const answer = await runOperation(operationId, input);
     if (answer.ok) return answer.data;
-    throw new CliError(refusalCode(answer.error.code), answer.error.message, { details: { ...answer.error } });
+    const { code, message } = answer.error;
+    const cliCode = code === "invalid_input" || code === "result_too_large" ? "USAGE" : code === "document_not_found" ? "NOT_FOUND" : "RUNTIME";
+    throw new CliError(cliCode, message, { details: { ...answer.error } });
   };
   const pinWorkingCopy = (identity: string) => ({
     identity,

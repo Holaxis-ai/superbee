@@ -68,7 +68,8 @@ const unrun = (operation: AnyContract, code: string, error?: unknown) => {
 
 /**
  * Step 1. Bounds and parses the input. A door that accepts keys of its own passes its whole
- * input `schema` (and its bound); the parsed value then carries the door's keys too.
+ * input `schema` (and its bound); the parsed value then carries the door's keys too. A bound of
+ * `Infinity` is not measured.
  */
 export function parseInput<C extends AnyContract, S extends z.ZodType = C["input"]>(
   operation: C,
@@ -76,9 +77,9 @@ export function parseInput<C extends AnyContract, S extends z.ZodType = C["input
   context: OperationContext,
   door: { readonly schema?: S; readonly maximumInputBytes?: number } = {},
 ): { readonly ok: true; readonly input: z.output<S> } | { readonly ok: false; readonly answer: RefusalAnswer } {
+  const limit = door.maximumInputBytes ?? operation.maximumInputBytes;
   try {
-    if (byteLength(input) > (door.maximumInputBytes ?? operation.maximumInputBytes))
-      return { ok: false, answer: unrun(operation, "invalid_input") };
+    if (limit !== Infinity && byteLength(input) > limit) return { ok: false, answer: unrun(operation, "invalid_input") };
     const parsed = (door.schema ?? operation.input).parse(input) as z.output<S>;
     checkActive(context);
     return { ok: true, input: parsed };
@@ -105,7 +106,8 @@ export async function runParsed<Input extends z.ZodObject, Data extends z.ZodObj
  * door that added keys passes its own answer `schema` and bound. The data of a write has been
  * saved: a failing check then answers `write_outcome_unknown` (or `saved.code`, an outcome the
  * operation cannot vouch for) instead of a refusal that says nothing was saved, after trying
- * `saved.receipt` once to fit the bound. A door after its own write passes `saved` likewise.
+ * `saved.receipt` once to fit the bound. A door after its own write passes `saved` likewise. A
+ * bound of `Infinity` is not measured.
  */
 export function seal<Data>(
   operation: AnyContract,
@@ -130,7 +132,7 @@ export function seal<Data>(
     }
   };
   if (!schema.safeParse(answer).success) return refusal(operation, saved?.code ?? "internal_error");
-  if (fits(answer)) return answer;
+  if (limit === Infinity || fits(answer)) return answer;
   if (saved) {
     const receipt = saved.receipt && { ok: true as const, operationId: operation.id, data: saved.receipt(data) };
     return receipt && schema.safeParse(receipt).success && fits(receipt)
@@ -194,20 +196,28 @@ export function refusalFor(
 
 /**
  * Runs `operation` for a caller a door has already admitted, against ports already scoped to that
- * caller: the four steps with nothing in between. Always resolves, never throws.
+ * caller: the four steps with nothing in between. Always resolves, never throws. A door may pass
+ * its own byte bounds, and `thrown` to be handed what the operation threw before it becomes the
+ * refusal: a door in the same process that says failures its own way.
  */
 export async function runOperation<Input extends z.ZodObject, Data extends z.ZodObject, Ports extends object = StorePorts>(
   operation: Operation<string, Input, Data, Ports, string>,
   input: unknown,
   ports: Ports,
   context: OperationContext,
+  door: {
+    readonly maximumInputBytes?: number;
+    readonly maximumOutputBytes?: number;
+    readonly thrown?: (error: unknown) => void;
+  } = {},
 ): Promise<OperationAnswer<z.output<Data>>> {
-  const parsed = parseInput(operation, input, context);
+  const parsed = parseInput(operation, input, context, door);
   if (!parsed.ok) return parsed.answer;
   try {
     const data = await runParsed(operation, ports, parsed.input, context);
-    return seal(operation, data);
+    return seal(operation, data, door);
   } catch (error) {
+    door.thrown?.(error);
     return refusalFor(operation, error, context);
   }
 }

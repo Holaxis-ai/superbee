@@ -9,67 +9,35 @@
 import type { RecipeEvolutionApplyResult, RecipeEvolutionPlan } from "@superbee/core/recipe-lifecycle";
 import type { LoadedRecipe } from "@superbee/core/recipes";
 import type { StorageBackend } from "@superbee/core/storage";
-import {
-  OperationRefusal,
-  parseInput,
-  recipesApplyEvolution,
-  recipesPreviewEvolution,
-  runParsed,
-  seal,
-  type Operation,
-  type RecipeEvolutionPorts,
-  type RefusalAnswer,
-} from "@superbee/operations";
+import { recipesApplyEvolution, recipesPreviewEvolution, type RecipeEvolutionPorts } from "@superbee/operations";
 import type { z } from "zod";
 import { CliError, classifyBundleError } from "./errors.js";
-import { cliOperationContext } from "./local-operations.js";
+import { runWhole, type RefusalWords } from "./local-operations.js";
 
 type PlanData = z.output<typeof recipesPreviewEvolution.data>;
 type ApplyData = z.output<typeof recipesApplyEvolution.data>;
 
-/** Only an answer the command cannot present reaches here: one that fails its schema, or one past
- * the canonical JSON's 10,000-value bound. The local door has no byte bound of its own. */
-function refusedError({ error }: RefusalAnswer, usage: string, help: string): CliError {
-  if (error.code === "invalid_input") return new CliError("USAGE", usage);
-  return new CliError("RUNTIME", error.message, {
-    details: { code: error.code, ...(error.writeState ? { write_state: error.writeState } : {}) },
-    help,
-  });
-}
-
-async function run<I extends z.ZodObject, D extends z.ZodObject, P extends object>(
-  operation: Operation<string, I, D, P, string>,
-  ports: P,
-  input: z.input<I>,
-  usage: string,
-  help: string,
-): Promise<z.output<D>> {
-  const context = cliOperationContext();
-  const parsed = parseInput(operation, input, context);
-  if (!parsed.ok) throw refusedError(parsed.answer, usage, help);
-  let data: z.output<D>;
-  try {
-    data = await runParsed(operation, ports, parsed.input as z.output<I>, context);
-  } catch (error) {
-    throw classifyBundleError(error instanceof OperationRefusal && error.cause !== undefined ? error.cause : error);
-  }
-  // A local command prints whatever size it is given, as it always has.
-  const sealed = seal(operation, data, { maximumOutputBytes: Number.MAX_SAFE_INTEGER });
-  if (!sealed.ok) throw refusedError(sealed, usage, help);
-  return sealed.data;
-}
+/** A failure behind a refusal as `classifyBundleError` says it; a refused input as `usage`; an answer
+ * the command cannot present (one that fails its schema) with `help`. */
+const refusedWords = (usage: string, help: string): RefusalWords => (failure, { code, message, writeState, thrown }) => {
+  if (thrown) return classifyBundleError(failure);
+  if (code === "invalid_input") return new CliError("USAGE", usage);
+  return new CliError("RUNTIME", message, { details: { code, ...(writeState ? { write_state: writeState } : {}) }, help });
+};
 
 const offering = (reference: string, recipe: LoadedRecipe): RecipeEvolutionPorts["recipeSources"] => [
   { kind: "files", resolve: async (ref) => (ref === reference ? { ok: true, recipe } : null) },
 ];
 
 export async function previewRecipeEvolution(store: StorageBackend, reference: string, recipe: LoadedRecipe): Promise<RecipeEvolutionPlan> {
-  const data = await run(
+  const data = await runWhole(
     recipesPreviewEvolution,
     { store, recipeSources: offering(reference, recipe) },
     { recipe: reference },
-    "the recipe reference is longer than 1024 bytes",
-    "the plan is too large to present; evolve from a recipe that changes fewer definitions at a time",
+    refusedWords(
+      "the recipe reference is longer than 1024 bytes",
+      "the plan is too large to present; evolve from a recipe that changes fewer definitions at a time",
+    ),
   );
   return planReceipt(data);
 }
@@ -81,12 +49,14 @@ export async function applyRecipeEvolutionPlan(
   planToken: string,
   actor: string | undefined,
 ): Promise<RecipeEvolutionApplyResult> {
-  const data = await run(
+  const data = await runWhole(
     recipesApplyEvolution,
     { store, recipeSources: offering(reference, recipe), ...(actor === undefined ? {} : { actor }) },
     { recipe: reference, planToken },
-    "--apply requires the exact plan_token a 'recipe evolve' plan printed (sha256:<64 hex digits>)",
-    "the apply ran but its receipt is too large to present; run 'recipe evolve' without --apply to see the bundle as it is",
+    refusedWords(
+      "--apply requires the exact plan_token a 'recipe evolve' plan printed (sha256:<64 hex digits>)",
+      "the apply ran but its receipt is too large to present; run 'recipe evolve' without --apply to see the bundle as it is",
+    ),
   );
   return applyReceipt(data);
 }
