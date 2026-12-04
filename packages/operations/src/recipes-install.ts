@@ -23,7 +23,7 @@ import { readBundleEdition } from "@superbee/core/bundle-ops";
 import { resolveContentType, stringifyDoc } from "@superbee/core/document-codec";
 import { relationshipSource } from "@superbee/core/engine";
 import { buildKindRegistry } from "@superbee/core/kinds";
-import { SUPPORTED_OKF_AUTHORING_VERSIONS } from "@superbee/core/okf-authoring";
+import { supportsEdition } from "@superbee/core/okf-authoring";
 import { FoldedPaths } from "@superbee/core/path-fold";
 import {
   ConnectorTargetUnsatisfied,
@@ -144,8 +144,6 @@ type PreviewData = z.output<typeof recipesPreviewInstallContract.data>;
 type Target = PreviewData["targets"][number];
 type Blocker = PreviewData["blockers"][number];
 
-/** The editions Core's installer writes. */
-const CORE_EDITIONS: readonly string[] = SUPPORTED_OKF_AUTHORING_VERSIONS;
 const PREFIX: Partial<Record<Target["type"], string>> = {
   Convention: "conventions/",
   Connector: "connectors/",
@@ -201,10 +199,10 @@ async function planInstall(
   });
 
   const edition = await readBundleEdition(bundle);
-  if (!CORE_EDITIONS.includes(edition)) return blocked(["unsupported_edition"]);
+  if (!supportsEdition("write", edition)) return blocked(["unsupported_edition"]);
   let prepared: ReturnType<typeof prepareRecipeInstall>;
   try {
-    prepared = prepareRecipeInstall(recipe, { okfVersion: edition as "0.1" | "0.2" | "0.3", now: preparedAt });
+    prepared = prepareRecipeInstall(recipe, { okfVersion: edition, now: preparedAt });
   } catch (error) {
     if (!(error instanceof RecipeInputError)) throw error;
     return blocked(["invalid_artifact"]);

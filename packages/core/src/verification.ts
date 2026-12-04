@@ -13,6 +13,7 @@
  * Pure and dependency-light on purpose: the browser UI consumes it through the
  * `@superbee/core/verification` subpath without pulling the storage engine.
  */
+import { supportsEdition } from "./okf-authoring.js";
 import { InvalidInputError, OkfActorError } from "./errors.js";
 import { authoredOkfActorForms, isHumanActor, isOkfActor } from "./okf-actor.js";
 import { compareCodeUnits } from "./code-unit-order.js";
@@ -106,7 +107,7 @@ export function bundleTrustTierCounts(
   okfVersion: string | null | undefined,
   docs: readonly { frontmatter: Readonly<Record<string, unknown>> }[],
 ): TrustTierCounts | null {
-  if ((okfVersion !== "0.2" && okfVersion !== "0.3") || docs.length === 0) return null;
+  if (!supportsEdition("verification", okfVersion) || docs.length === 0) return null;
   return trustTierCounts(docs, okfVersion);
 }
 

@@ -22,7 +22,7 @@ import { compareCodePoints } from "./code-point-order.js";
 import { isStandardDocumentSetField } from "./document-field-actions.js";
 import { PROGRESS_STATUS_FIELD, isKindListField, isPresent, type KindConvention, type KindRegistry } from "./kinds.js";
 import { isManagedDocumentMetadataField } from "./managed-document-metadata.js";
-import { resolveOkfEdition } from "./okf-authoring.js";
+import { editionSupport, supportedEditionsText, resolveOkfEdition } from "./okf-authoring.js";
 import { overlayCanonicalJson, same } from "./record-overlay/canonical.js";
 import { OverlayRefusal, REFUSAL_CODES } from "./record-overlay/errors.js";
 import { NEVER_OWNED, readOverlayPolicy, workStateFields } from "./record-overlay/policy.js";
@@ -916,8 +916,9 @@ export function bindSourceFeed(
   const policy = readOverlayPolicy(feed, { targetKind: kind! });
   const ownedLists = policy.owned_fields.filter((field) => policy.list_fields?.includes(field));
   const edition = resolveOkfEdition(options.okfVersion);
-  if (ownedLists.length && edition === "0.1") {
-    refuse("owned_fields", `owned list fields need an OKF v0.2 or v0.3 bundle, and this bundle is v${edition}: ${ownedLists.join(", ")}`, { fields: ownedLists, okf_version: edition });
+  // An unknown edition is the write path's to refuse.
+  if (ownedLists.length && editionSupport("owned-list-fields", edition) === "unsupported") {
+    refuse("owned_fields", `owned list fields need an OKF ${supportedEditionsText("owned-list-fields", "or", "v")} bundle, and this bundle is v${edition}: ${ownedLists.join(", ")}`, { fields: ownedLists, okf_version: edition });
   }
   const result = { policy: { ...policy, target_kind: bound.target_kind, completeness: bound.completeness }, source: bound, kind: kind!, parameters, resource };
   if (bound.request?.read_policy !== undefined) {

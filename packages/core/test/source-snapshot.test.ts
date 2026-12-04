@@ -276,3 +276,16 @@ test("snapshot admission cannot consume a protected qualified page checkpoint", 
   await assert.rejects(run(b, input(2), state, async () => { commits++; }), code("SNAPSHOT_STATE_INVALID"));
   assert.equal(commits, 0); assert.deepEqual(await state.read(b.policy.feed), checkpoint);
 });
+
+test("edition support: a snapshot source that owns a list field needs OKF 0.2 or 0.3", () => {
+  const values: Record<string, string | undefined> = { "0.1": "0.1", "0.2": "0.2", "0.3": "0.3", undeclared: undefined, unknown: "0.4" };
+  // An unknown edition is the write path's to refuse: the binder leaves it through, as before.
+  const expected: Record<string, string> = { "0.1": "SNAPSHOT_DECLARATION_INVALID", "0.2": "ok", "0.3": "ok", undeclared: "SNAPSHOT_DECLARATION_INVALID", unknown: "ok" };
+  for (const [edition, okfVersion] of Object.entries(values)) {
+    let got = "ok";
+    try { bindSnapshotSource(declaration(), registry, { okfVersion: okfVersion as "0.2" }); } catch (error) { got = (error as SnapshotRefusal).code; }
+    assert.equal(got, expected[edition], edition);
+    // Without a list field among the owned fields, every edition binds.
+    bindSnapshotSource(declaration({ owned_fields: ["title", "score"] }), registry, { okfVersion: okfVersion as "0.2" });
+  }
+});

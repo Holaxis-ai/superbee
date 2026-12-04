@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { initBundle, readDoc, writeDoc } from "@superbee/core";
@@ -210,4 +210,35 @@ test("--stale-after wording names every edition that supports it, never 'v0.2 on
       return true;
     });
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("edition support: --stale-after on every edition, for write, update and new", async () => {
+  const roots: Record<string, string | null> = { "0.1": "'0.1'", "0.2": "'0.2'", "0.3": "'0.3'", undeclared: null, unknown: "'0.4'", padded: "' 0.2 '" };
+  const needs = "--stale-after requires an OKF v0.2 or v0.3 bundle; this bundle retains v0.1. Omit the flag or explicitly migrate the bundle first.";
+  const invalid = "--stale-after requires a valid ISO-8601 date and time with a zone (e.g. 2026-09-07T12:00:00Z)";
+  const unknown = (declared: string) => `This bundle declares OKF edition '${declared}', which this version of Superbee does not know. It can still read the bundle but will not write to it; it writes OKF 0.1, 0.2 and 0.3.`;
+  const all = (value: string) => ({ write: value, update: value, new: value });
+  // An instant, and a date alone (which only OKF 0.3 takes); an unknown edition is the write path's to refuse.
+  const expected: Record<string, Record<string, Record<Command, string>>> = {
+    [INSTANT]: { "0.1": all(needs), "0.2": all("ok"), "0.3": all("ok"), undeclared: all(needs), unknown: all(unknown("0.4")), padded: all(unknown(" 0.2 ")) },
+    "2026-09-01": { "0.1": all(needs), "0.2": all(invalid), "0.3": all("ok"), undeclared: all(needs), unknown: all(unknown("0.4")), padded: all(unknown(" 0.2 ")) },
+  };
+  const got: Record<string, Record<string, Record<string, string>>> = {};
+  for (const value of Object.keys(expected)) {
+    got[value] = {};
+    for (const [edition, declared] of Object.entries(roots)) {
+      got[value]![edition] = {};
+      for (const command of COMMANDS) {
+        const dir = await fixture("0.2");
+        try {
+          const index = path.join(dir, "index.md");
+          const root = await readFile(index, "utf8");
+          await writeFile(index, root.replace(/^okf_version: .*\n/m, declared === null ? "" : `okf_version: ${declared}\n`));
+          try { await run(command, dir, ["--stale-after", value]); got[value]![edition]![command] = "ok"; }
+          catch (error) { got[value]![edition]![command] = (error as Error).message; }
+        } finally { await rm(dir, { recursive: true, force: true }); }
+      }
+    }
+  }
+  assert.deepEqual(got, expected);
 });

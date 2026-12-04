@@ -1,12 +1,13 @@
 /** Types of `@superbee/core/record-overlay`. Step and result rows keep the record-bridge keys. */
 import type { DocumentMutationCandidate } from "../document-mutation.js";
 import type { KindConvention, KindRegistry } from "../kinds.js";
+import type { OkfFeatureEdition } from "../okf-authoring.js";
 import type { Bundle, ConceptId, Frontmatter, OkfDocument, Version } from "../types.js";
 import type { RefusalCode } from "./errors.js";
 import type { SourceIndex } from "./source-index.js";
 
-/** The OKF editions the overlay writes. Field actions (lists, the grouped `sources` write) need 0.2 or later. */
-export type OverlayEdition = "0.1" | "0.2" | "0.3";
+/** The OKF editions the overlay writes. */
+export type OverlayEdition = OkfFeatureEdition<"record-overlay">;
 
 /** One bundle as the overlay reads and writes it. */
 export interface OverlayBundle {

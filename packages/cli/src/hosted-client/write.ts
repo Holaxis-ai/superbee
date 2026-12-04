@@ -3,6 +3,7 @@
 // transport. The client owns only what an app without a checkout lacks: a binding (minted once
 // per client), an intent store the lookup rebuilds its request from, and the result's shape.
 import { okfVersionOfRootIndex } from "@superbee/core/engine";
+import { supportsEdition, type OkfAuthoringVersion } from "@superbee/core/okf-authoring";
 import {
   createHostedReadAdapter,
   createPortRunner,
@@ -187,7 +188,7 @@ export interface HostedWriteContext {
 /** The capabilities a write uses, from one answer: the flags and bounds, and the edition its root declares. */
 interface WriteSideAnswer {
   readonly capabilities: HostedCapabilities;
-  readonly okfVersion: "0.1" | "0.2" | "0.3" | null;
+  readonly okfVersion: OkfAuthoringVersion | null;
 }
 
 /**
@@ -238,7 +239,7 @@ export function writeSide(context: HostedWriteContext, workspace: string | null,
     // The edition from this same answer's root; the editions core parses, any other reads as
     // none, as the CLI's checkout reads it. On 0.3 the transport sends the expected-edition header.
     const edition = capabilities.root ? okfVersionOfRootIndex(capabilities.root.content) : undefined;
-    return { capabilities, okfVersion: edition === "0.1" || edition === "0.2" || edition === "0.3" ? edition : null };
+    return { capabilities, okfVersion: supportsEdition("write", edition) ? edition : null };
   });
   const side: WriteSide = { reader, answer, answeredAt: undefined };
   if (cache.ttlMs === 0) return side;

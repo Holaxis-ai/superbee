@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MemoryBackend } from "@superbee/core/memory-backend";
+import { supportedEditionsText } from "@superbee/core/okf-authoring";
 import { TRUST_TIERS as CORE_TRUST_TIERS } from "@superbee/core/verification";
 import {
   OperationRefusal,
@@ -171,4 +172,18 @@ test("the local ports run it with the door's actor; the tools table has its row;
   assert.equal((await local.answer({ documentId: "tasks/a" }, localPorts(store), context()) as any).error.code, "verifier_refused");
   assert.equal(operationTool("documents.verify.v1")?.toolName, "verify_document");
   assert.deepEqual(TRUST_TIERS, CORE_TRUST_TIERS);
+});
+
+test("edition support: verification needs OKF 0.2 or 0.3, and the refusal says so", async () => {
+  // The contract loads without Core, so its message is written out; it must name Core's list.
+  assert.equal((documentsVerifyContract.messages as Record<string, string>).verification_unsupported,
+    `This bundle's OKF edition defines no verification events (they need OKF ${supportedEditionsText("verification", "or")}); nothing was saved.`);
+  const declared: Record<string, string | undefined> = { "0.1": "0.1", "0.2": "0.2", "0.3": "0.3", undeclared: undefined, unknown: "0.4" };
+  const expected: Record<string, string> = { "0.1": "verification_unsupported", "0.2": "ok", "0.3": "ok", undeclared: "verification_unsupported", unknown: "verification_unsupported" };
+  for (const [edition, value] of Object.entries(declared)) {
+    const { store } = await bundle(value === "0.1" || value === undefined ? "0.1" : "0.2");
+    if (value !== "0.1") await store.writeReserved("", "index.md", value === undefined ? "---\ntitle: Root\n---\n" : `---\nokf_version: "${value}"\n---\n`);
+    const answer = await run(store, { documentId: "tasks/a" }) as { ok: boolean; error?: { code: string } };
+    assert.equal(answer.ok ? "ok" : answer.error!.code, expected[edition], edition);
+  }
 });

@@ -1,6 +1,6 @@
 import { renderUsage } from "../../output.js";
 import { parseArgs } from "node:util";
-import { assertTypedListPatch, FrontmatterLimitError, kindFieldInputValue, loadBoundedYaml, loadKinds, readBundleOkfVersion, resolveKindFieldCoordinate, TypedListPatchError, type Bundle, type ConceptId, type FieldActionErrorDetails, type FieldAction, type KindRegistry, type OkfAuthoringVersion, type SourceSelector, type Version } from "@superbee/core";
+import { assertTypedListPatch, FrontmatterLimitError, kindFieldInputValue, loadBoundedYaml, loadKinds, readBundleOkfVersion, resolveKindFieldCoordinate, supportsEdition, TypedListPatchError, type Bundle, type ConceptId, type FieldActionErrorDetails, type FieldAction, type KindRegistry, type OkfAuthoringVersion, type SourceSelector, type Version } from "@superbee/core";
 import { parseLeafOrUsage } from "../../args.js";
 import { CLI_LEAVES } from "../../command-spec.js";
 import { commandFragment, commandToken, commandWords } from "../../command-text.js";
@@ -116,7 +116,7 @@ export async function docField(argv: string[], deps: Partial<DocCliDeps>): Promi
   const operation = (action === "edit" ? { action, field, selector, patch: value } : action === "remove" && field === "sources" ? { action, field, selector } : { action, field, value }) as FieldAction;
   const registry = await loadKinds(bundle);
   const declared = await readBundleOkfVersion(bundle);
-  const edition = declared === "0.2" || declared === "0.3" ? declared : "0.1";
+  const edition = supportsEdition("write", declared) ? declared : "0.1";
   if (route) await assertResolvedLocalRouteIdentity(route);
   const onPersisted = boardPostPersistHook(route ? boardAttributionForRoute(route) : { kind: "none" }, actor);
   try {

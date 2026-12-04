@@ -31,6 +31,7 @@
  * through the shared document mutation policy, and no Node module is imported.
  */
 
+import { supportsEdition, supportedEditionsText, type OkfFeatureEdition } from "./okf-authoring.js";
 import { computeDroppedLinks, outboundLinks } from "./body-replace-guards.js";
 import { backendFor, readBundleEdition, readBundleOkfVersion, readDocVersioned } from "./bundle-ops.js";
 import type { BundleBinding, CommitPin } from "./cross-bundle.js";
@@ -314,7 +315,7 @@ interface SourceSnapshot {
 }
 
 /** The editions a transfer writes. Every write goes through the target edition's own mutation rules. */
-type TransferEdition = "0.1" | "0.2" | "0.3";
+type TransferEdition = OkfFeatureEdition<"import">;
 
 interface TargetSnapshot {
   okfVersion: TransferEdition;
@@ -352,8 +353,8 @@ async function readSource(binding: BundleBinding): Promise<SourceSnapshot> {
 
 async function readTarget(target: Bundle): Promise<TargetSnapshot> {
   const edition = await readBundleEdition(target);
-  if (edition !== "0.1" && edition !== "0.2" && edition !== "0.3") {
-    throw new InvalidInputError(`Unsupported OKF version '${edition}' in the target bundle. This build can write 0.1, 0.2 and 0.3 bundles.`);
+  if (!supportsEdition("import", edition)) {
+    throw new InvalidInputError(`Unsupported OKF version '${edition}' in the target bundle. This build can write ${supportedEditionsText("import", "and")} bundles.`);
   }
   const named = await readOptional(target, BUNDLE_NAME_DOC_ID);
   const bundleId = declaredBundleId(named?.doc);

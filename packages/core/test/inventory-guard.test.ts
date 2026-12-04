@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { FilesystemBackend } from "../src/backend.js";
 import { MemoryBackend } from "../src/memory-backend.js";
-import { InventoryGuardConflict, InventoryGuardUnsupported, INVENTORY_GUARD_DOMAIN, inventoryGuardFor, type InventoryGuardRequest } from "../src/inventory-guard.js";
+import { captureInventoryGuardRequest, InventoryGuardConflict, InventoryGuardUnsupported, INVENTORY_GUARD_DOMAIN, inventoryGuardFor, type InventoryGuardRequest } from "../src/inventory-guard.js";
 import { blobVersion } from "../src/versioning.js";
 import { InvalidInputError } from "../src/errors.js";
 import type { StorageBackend } from "../src/types.js";
@@ -168,5 +168,33 @@ test("filesystem readable root metadata retains exact valid UTF-8 byte version",
     assert.equal((await inventoryGuardFor(f.backend).observeTarget()).root_version, blobVersion(valid));
     assert.equal((await f.backend.readReserved("", "index.md"))!.version, blobVersion(valid));
     await inventoryGuardFor(f.backend).compareInventoryAndWrite(await request(f.backend));
+  } finally { await f.cleanup(); }
+});
+
+test("edition support: the inventory guard establishes OKF 0.1 and 0.2 roots only", async () => {
+  const roots: Record<string, string> = { "0.1": "---\nokf_version: '0.1'\n---\n", "0.2": "---\nokf_version: '0.2'\n---\n", "0.3": "---\nokf_version: '0.3'\n---\n",
+    undeclared: "---\ntitle: Root\n---\n", unknown: "---\nokf_version: '0.4'\n---\n" };
+  const refused = "Inventory guard unsupported: root_edition_unestablished";
+  const expected: Record<string, string> = { "0.1": "ok", "0.2": "ok", "0.3": refused, undeclared: refused, unknown: refused };
+  for (const [edition, root] of Object.entries(roots)) {
+    const backend = new MemoryBackend();
+    await backend.writeReserved("", "index.md", root);
+    let got = "ok";
+    try { await inventoryGuardFor(backend).observeTarget(); } catch (error) { got = (error as Error).message; }
+    assert.equal(got, expected[edition], edition);
+  }
+  // A captured request names its target's edition, and only those two are accepted.
+  const f = await fixture("memory");
+  try {
+    const input = await request(f.backend);
+    const values: Record<string, string | undefined> = { "0.1": "0.1", "0.2": "0.2", "0.3": "0.3", undeclared: undefined, unknown: "0.4" };
+    const captured: Record<string, string> = { "0.1": "ok", "0.2": "ok", "0.3": "Invalid inventory guard target.", undeclared: "Invalid inventory guard target.", unknown: "Invalid inventory guard target." };
+    for (const [edition, value] of Object.entries(values)) {
+      const target = { ...input.target, edition: value as "0.2" };
+      if (value === undefined) delete (target as { edition?: string }).edition;
+      let got = "ok";
+      try { captureInventoryGuardRequest({ ...input, target }); } catch (error) { got = (error as Error).message; }
+      assert.equal(got, captured[edition], edition);
+    }
   } finally { await f.cleanup(); }
 });

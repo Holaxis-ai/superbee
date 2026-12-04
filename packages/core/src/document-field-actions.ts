@@ -8,7 +8,7 @@ import { isKindListField, kindInputFieldNames, resolveKindFieldCoordinate, valid
 import { matchesSourceIdentity } from "./query-filter.js";
 import type { Frontmatter, OkfDocument } from "./types.js";
 import type { DocumentMutationCandidate } from "./document-mutation.js";
-import type { OkfAuthoringVersion } from "./okf-authoring.js";
+import { editionSupport, supportedEditionsText, type OkfAuthoringVersion } from "./okf-authoring.js";
 
 export type SourceEntry = { resource: string; id?: string; [property: string]: unknown };
 export type SourceSelector = { id: string; resource?: never } | { resource: string; id?: never };
@@ -74,6 +74,7 @@ export interface PreparedDocumentFieldAction {
 
 const standard = new Set(["title", "description", "type", "resource"]);
 const v02 = new Set(["status", "stale_after", "usage_window"]);
+const EXPIRY_FIELDS = new Set(["stale_after", "usage_window"]);
 export function isStandardDocumentSetField(field: string, okfVersion: OkfAuthoringVersion): boolean {
   return standard.has(field) || (okfVersion !== "0.1" && v02.has(field));
 }
@@ -163,7 +164,7 @@ function selectorIndex(rows: unknown[], selector: SourceSelector, edit: boolean)
 function admittedField(existing: OkfDocument, field: string, context: FieldActionContext, action: "set" | "unset"): { kind: KindConvention | undefined; storageField: string } {
   const kind = context.registry.kinds.get(String(existing.frontmatter.type)) ?? undefined;
   const coordinate = kind && resolveKindFieldCoordinate(context.okfVersion, kind, field);
-  if (context.okfVersion === "0.1" && (field === "stale_after" || field === "usage_window")) throw new InvalidInputError(`'${field}' requires OKF v0.2 or v0.3.`);
+  if (editionSupport("expiry", context.okfVersion) === "unsupported" && EXPIRY_FIELDS.has(field)) throw new InvalidInputError(`'${field}' requires OKF ${supportedEditionsText("expiry", "or", "v")}.`);
   if (!isStandardDocumentSetField(field, context.okfVersion) && !coordinate) {
     const supportedFields = [...new Set([
       ...standard,
@@ -171,7 +172,7 @@ function admittedField(existing: OkfDocument, field: string, context: FieldActio
       ...(kind ? kindInputFieldNames(context.okfVersion, kind) : []),
     ])].filter(name => {
       if (isManagedDocumentMetadataField(name) || name === "tags" || name === "sources") return false;
-      if (context.okfVersion === "0.1" && (name === "stale_after" || name === "usage_window")) return false;
+      if (editionSupport("expiry", context.okfVersion) === "unsupported" && EXPIRY_FIELDS.has(name)) return false;
       const storage = kind && resolveKindFieldCoordinate(context.okfVersion, kind, name);
       if (action === "unset") return name !== "type" && !(kind && kind.fields.required.includes(storage?.storageField ?? name));
       return !containsCollection(existing.frontmatter[storage?.storageField ?? name]);
@@ -242,7 +243,7 @@ export function prepareDocumentFieldAction(existing: OkfDocument, action: FieldA
   }
   if (action.field !== "tags" && action.field !== "sources") throw new InvalidInputError("add, remove and edit support only tags and sources; replace a Kind-declared list field whole with replace-all.");
   if (!["add", "remove", "edit", "replace-all", "upsert"].includes(action.action)) throw new InvalidInputError("Unknown field action.");
-  if (action.field === "sources" && context.okfVersion === "0.1") throw new InvalidInputError("sources actions require OKF v0.2 or v0.3.");
+  if (action.field === "sources" && editionSupport("sources-actions", context.okfVersion) === "unsupported") throw new InvalidInputError(`sources actions require OKF ${supportedEditionsText("sources-actions", "or", "v")}.`);
   const previous = existing.frontmatter[action.field];
   const bareSource = action.field === "sources" && context.okfVersion === "0.3" && isOkfRecord(previous);
   const previousRows = bareSource ? [previous] : previous;

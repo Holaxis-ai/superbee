@@ -249,3 +249,20 @@ test("a member a person adds to an owned list is kept: the next source change co
   assert.deepEqual((await t.w.read(ITEM)).doc.frontmatter.labels, ["bug", "mine", "\uFF5Eperf", "\u{1F600} triage"]);
   assert.equal((await t.w.contentBackend.list("signals/")).length, 1);
 });
+
+test("edition support: a feed that owns list fields needs OKF 0.2 or 0.3", async () => {
+  const w = await overlayWorld({ conventions: { "conventions/work-item": WORK_ITEM } });
+  const connector = connectorOf(CONNECTOR, w.content.registry);
+  const values: Record<string, string | undefined> = { "0.1": "0.1", "0.2": "0.2", "0.3": "0.3", undeclared: undefined, unknown: "0.4" };
+  const refused = "source-feeds/widgets-issues: owned list fields need an OKF v0.2 or v0.3 bundle, and this bundle is v0.1: labels, assignees, code_links";
+  // An unknown edition is the write path's to refuse: binding leaves it through, as before.
+  const expected: Record<string, string> = { "0.1": refused, "0.2": "ok", "0.3": "ok", undeclared: refused, unknown: "ok" };
+  for (const [edition, okfVersion] of Object.entries(values)) {
+    let got = "ok";
+    try { bindSourceFeed(connector, { id: FEED_ID, frontmatter: FEED as unknown as Frontmatter }, w.content.registry, { okfVersion: okfVersion as "0.2" }); }
+    catch (error) { got = (error as Error).message; }
+    assert.equal(got, expected[edition], edition);
+    const scalar = { ...FEED, owned_fields: ["title", "state_category", "close_reason"] };
+    bindSourceFeed(connector, { id: FEED_ID, frontmatter: scalar as unknown as Frontmatter }, w.content.registry, { okfVersion: okfVersion as "0.2" });
+  }
+});

@@ -159,3 +159,20 @@ test("the verifier refuses two entries that meet only under the full path fold",
     assert.throws(() => verifyExport(wholeArchive([first, second]), "notes.a"), (error: unknown) => error instanceof ExportArchiveError && error.problem === "unsafe_path" && error.message.includes("cannot keep apart"), `${first} and ${second}`);
   }
 });
+
+test("edition support: materializing an export takes an undeclared, OKF 0.1 or 0.2 source", async () => {
+  const parent = await mkdtemp(path.join(tmpdir(), "sb-edition-support-"));
+  try {
+    const values: Record<string, string | null> = { "0.1": "0.1", "0.2": "0.2", "0.3": "0.3", undeclared: null, unknown: "0.4" };
+    const expected: Record<string, string> = { "0.1": "ok", "0.2": "ok", "0.3": "the exported OKF edition is not supported", undeclared: "ok", unknown: "the exported OKF edition is not supported" };
+    for (const [edition, okfEdition] of Object.entries(values)) {
+      const bytes = Buffer.from("---\ntitle: A\n---\n");
+      const manifest = { format: "superbee-export/1", source: { tenantId: "tenant:a", bundleId: "notes.a", revision: 2, okfEdition }, exportedAt: "2030-01-01T00:00:00.000Z",
+        counts: { documents: 1, reserved: 0, blobs: 0 }, entries: [{ path: "notes/a.md", bytes: bytes.length, sha256: sha(bytes) }] };
+      const verified = verifyExport(zip([{ name: "notes/a.md", bytes }, { name: "superbee-export.json", bytes: Buffer.from(JSON.stringify(manifest)) }]), "notes.a");
+      let got = "ok";
+      try { await rm(await materializeExport(verified, parent), { recursive: true, force: true }); } catch (error) { got = (error as Error).message; }
+      assert.equal(got, expected[edition], edition);
+    }
+  } finally { await rm(parent, { recursive: true, force: true }); }
+});

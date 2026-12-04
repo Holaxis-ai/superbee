@@ -1,4 +1,5 @@
 /** A finite document StorageBackend over hosted's existing read and write grammars. */
+import { supportsEdition, type OkfFeatureEdition } from "../okf-authoring.js";
 import { isOkfActor } from "../okf-actor.js";
 import { stringifyDoc } from "../frontmatter.js";
 import { assertSafeConceptId, isReservedFile, pathFromConceptId } from "../paths.js";
@@ -18,7 +19,7 @@ export interface HostedDocumentScope {
   readonly registration: string;
   readonly binding: string;
   readonly workspace: string | null;
-  readonly okfVersion: "0.1" | "0.2";
+  readonly okfVersion: OkfFeatureEdition<"hosted-document-backend">;
   readonly mode: "write";
   readonly bodyPolicy: "protected";
   readonly tombstonePolicy: "refuse";
@@ -119,7 +120,7 @@ export function createHostedDocumentBackend(options: HostedDocumentBackendOption
   const scope = Object.freeze({ ...options.scope });
   if (![scope.tenant, scope.bundleId, scope.registration].every((v) => typeof v === "string" && v.length > 0) ||
       !isWriteBinding(scope.binding) || !(scope.workspace === null || typeof scope.workspace === "string" && scope.workspace.length > 0) ||
-      !["0.1", "0.2"].includes(scope.okfVersion) || scope.mode !== "write" || scope.bodyPolicy !== "protected" || scope.tombstonePolicy !== "refuse")
+      !supportsEdition("hosted-document-backend", scope.okfVersion) || scope.mode !== "write" || scope.bodyPolicy !== "protected" || scope.tombstonePolicy !== "refuse")
     throw new TypeError("Invalid hosted document scope.");
   const maximumDocuments = options.maximumDocuments;
   if (!Number.isSafeInteger(maximumDocuments) || maximumDocuments < 1) throw new TypeError("maximumDocuments must be a positive integer.");

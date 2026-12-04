@@ -4,7 +4,7 @@ import { declaredBundleId, BUNDLE_NAME_DOC_ID } from "../dependencies.js";
 import { parseMarkdown } from "../frontmatter.js";
 import { buildKindRegistry, isConventionId, kindDeprecationProblems, parseConventionDoc, inspectKindDeprecatedUsage } from "../kinds.js";
 import { isOkfRecord, okfValuesEqual } from "../okf-authored-values.js";
-import { resolveOkfEdition } from "../okf-authoring.js";
+import { supportsEdition, resolveOkfEdition } from "../okf-authoring.js";
 import { parseRecipeFiles, type LoadedRecipe } from "../recipes.js";
 import { preflightRecipeSet, recipePreflightDigest, type RecipePreflightInput, type PreflightResult } from "../recipe-set-preflight.js";
 import type { Bundle, OkfDocument, ReadResult } from "../types.js";
@@ -128,7 +128,7 @@ async function consumersFor(
   try { out.evidence_digest = recipePreflightDigest(supplied); } catch { issue("refused", "RETIREMENT_EVIDENCE_SHAPE", "input"); }
   if (out.result.issues.some(i => i.code === "INPUT_SHAPE")) { out.status = "refused"; return out; }
   const input = supplied as RecipePreflightInput;
-  if (!prepared || local.okf_version !== "0.2") issue("partial", "RETIREMENT_PREFLIGHT_EDITION_UNSUPPORTED", local.okf_version);
+  if (!prepared || !supportsEdition("recipe-retirement-consumer-preflight", local.okf_version)) issue("partial", "RETIREMENT_PREFLIGHT_EDITION_UNSUPPORTED", local.okf_version);
   if (!local.complete) issue("partial", "RETIREMENT_LOCAL_INVENTORY_UNKNOWN", "local");
   const providers = input.selected.filter(s => s.recipeId === source.id && s.release === source.version);
   if (providers.length !== 1) issue("refused", "RETIREMENT_CANDIDATE_PROVIDER", source.id);
@@ -221,7 +221,7 @@ export async function prepareRecipeDeclarationRetirement(
   const declarations: RetirementDeclaration[] = [];
   let prepared: PreparedRecipeInstall | undefined;
   try {
-    if (edition !== "0.1" && edition !== "0.2") throw new Error(`unsupported bundle edition '${edition}'`);
+    if (!supportsEdition("recipe-retirement", edition)) throw new Error(`unsupported bundle edition '${edition}'`);
     prepared = prepareRecipeInstall(source, { okfVersion: edition, now: "1970-01-01T00:00:00.000Z" });
     const comparison = materializeRecipeForEdition(structuredClone(source), edition);
     const proposed = buildKindRegistry(prepared.docs, [], { okfVersion: edition });

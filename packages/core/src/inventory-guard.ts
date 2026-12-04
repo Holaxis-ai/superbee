@@ -1,3 +1,4 @@
+import { supportsEdition, type OkfFeatureEdition } from "./okf-authoring.js";
 import { InvalidInputError } from "./errors.js";
 import { okfVersionOfRootIndex } from "./portable-frontmatter.js";
 import { assertSafeConceptId, compareStorageKeys, isReservedFile, pathFromConceptId } from "./paths.js";
@@ -12,7 +13,7 @@ export interface InventoryGuardTarget {
   adapter: "memory" | "filesystem";
   store: string;
   root_version: Version;
-  edition: "0.1" | "0.2";
+  edition: OkfFeatureEdition<"inventory-guard">;
 }
 export interface InventoryEntry { id: string; version: Version }
 export interface InventoryGuardRequest {
@@ -115,7 +116,7 @@ export function captureInventoryGuardRequest(input: InventoryGuardRequest): Inve
   if (target.contract !== "inventory-guard/v1" || target.domain !== INVENTORY_GUARD_DOMAIN || data.domain !== INVENTORY_GUARD_DOMAIN) {
     throw new InventoryGuardUnsupported("domain_or_contract");
   }
-  if (!["memory", "filesystem"].includes(String(target.adapter)) || typeof target.store !== "string" || target.store.length === 0 || !["0.1", "0.2"].includes(String(target.edition))) throw new InvalidInputError("Invalid inventory guard target.");
+  if (!["memory", "filesystem"].includes(String(target.adapter)) || typeof target.store !== "string" || target.store.length === 0 || !supportsEdition("inventory-guard", String(target.edition))) throw new InvalidInputError("Invalid inventory guard target.");
   version(target.root_version);
   if (typeof data.id !== "string") throw new InvalidInputError("Inventory guard requires a target id.");
   assertSafeConceptId(data.id);
@@ -145,10 +146,10 @@ export function captureInventoryGuardRequest(input: InventoryGuardRequest): Inve
   }
   return data as unknown as InventoryGuardRequest;
 }
-export function guardEdition(content: string | null): "0.1" | "0.2" {
+export function guardEdition(content: string | null): OkfFeatureEdition<"inventory-guard"> {
   if (content === null) throw new InventoryGuardUnsupported("root_metadata_absent");
   const edition = okfVersionOfRootIndex(content);
-  if (edition !== "0.1" && edition !== "0.2") throw new InventoryGuardUnsupported("root_edition_unestablished");
+  if (!supportsEdition("inventory-guard", edition)) throw new InventoryGuardUnsupported("root_edition_unestablished");
   return edition;
 }
 export function compareInventoryPremises(expected: InventoryGuardRequest, current: InventoryGuardTarget, inventory: InventoryEntry[]): void {

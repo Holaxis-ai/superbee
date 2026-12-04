@@ -1714,3 +1714,14 @@ test("document backend: SourceTargetDelivery preserves the prepared create throu
   assert.equal(h.calls.filter(c => c.route.endsWith("/create")).length, 1); assert.equal(h.calls.filter(c => c.route.endsWith("/replace")).length, 0);
   assert.ok(h.calls.some(c => c.route.endsWith("/outcome"))); assert.deepEqual(phases, ["initial", "recovery"]); assert.equal(mints, 1);
 });
+
+test("edition support: the hosted document backend writes OKF 0.1 and 0.2 bundles", () => {
+  const h = documentHost();
+  const values: Record<string, string | undefined> = { "0.1": "0.1", "0.2": "0.2", "0.3": "0.3", undeclared: undefined, unknown: "0.4" };
+  const expected: Record<string, string> = { "0.1": "ok", "0.2": "ok", "0.3": "Invalid hosted document scope.", undeclared: "Invalid hosted document scope.", unknown: "Invalid hosted document scope." };
+  for (const [edition, okfVersion] of Object.entries(values)) {
+    let got = "ok";
+    try { h.backend({ ...documentScope, okfVersion: okfVersion as "0.2" }); } catch (error) { got = (error as Error).message; }
+    assert.equal(got, expected[edition], edition);
+  }
+});

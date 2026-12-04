@@ -417,7 +417,7 @@ function buildSnapshot(first: RawInventory): SnapshotHandle {
     try {
       const text = new TextDecoder("utf-8", { fatal: true }).decode(rootIndex.bytes);
       parseMarkdown(text, "index.md");
-      okfEdition = okfVersionOfRootIndex(text)?.trim() ?? okfEdition;
+      okfEdition = okfVersionOfRootIndex(text) ?? okfEdition;
     } catch (error) {
       throw new PublicationError("INVALID_BUNDLE", "the bundle root index is malformed", { cause: error });
     }

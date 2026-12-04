@@ -279,7 +279,8 @@ export const SUPERBEE_PROGRESS_STATUS_FIELD = "superbee_progress_status";
 export function progressStatusStorageField(
   okfVersion: string | undefined,
 ): "status" | typeof SUPERBEE_PROGRESS_STATUS_FIELD | undefined {
-  const version = resolveOkfEdition(okfVersion?.trim() || undefined);
+  // A blank value declares nothing, as the root reader says; any other value is read exactly.
+  const version = resolveOkfEdition(okfVersion?.trim() ? okfVersion : undefined);
   if (version === "0.1") return "status";
   if (version === "0.2" || version === "0.3") return SUPERBEE_PROGRESS_STATUS_FIELD;
   return undefined;

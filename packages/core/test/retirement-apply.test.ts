@@ -255,3 +255,23 @@ test("guard-owned request bounds refuse readiness before advertising an apply to
     assert.equal((await f.bundle.backend.read("conventions/widget")).version, before);
   } finally { await f.cleanup(); }
 });
+
+test("edition support: declaration retirement inspects OKF 0.1 and 0.2 bundles; its consumer preflight only 0.2", async () => {
+  const roots: Record<string, string> = { "0.1": "0.1", "0.2": "0.2", "0.3": "0.3", undeclared: "", unknown: "0.4" };
+  const unsupported = (edition: string) => [{ code: "RETIREMENT_SOURCE_UNVERIFIABLE", id: parsedRetirementSource().id, message: `unsupported bundle edition '${edition}'` }];
+  const expected: Record<string, unknown> = { "0.1": [], "0.2": [], "0.3": unsupported("0.3"), undeclared: [], unknown: unsupported("0.4") };
+  const preflight: Record<string, boolean> = { "0.1": true, "0.2": false, "0.3": true, undeclared: true, unknown: true };
+  for (const [edition, declared] of Object.entries(roots)) {
+    const f = await setup("memory", false, "0.2");
+    try {
+      const source = parsedRetirementSource("2", true);
+      const consumerEvidence = await evidence(f.bundle, source);
+      await f.bundle.backend.writeReserved("", "index.md", declared ? `---\nokf_version: '${declared}'\n---\n` : "---\ntitle: Root\n---\n");
+      const plan = await planRecipeDeclarationRetirement(f.bundle, source, { consumerEvidence });
+      assert.deepEqual(plan.blockers.filter(b => b.code === "RETIREMENT_SOURCE_UNVERIFIABLE"), expected[edition], edition);
+      const issue = plan.consumers.binding_issues.find(i => i.code === "RETIREMENT_PREFLIGHT_EDITION_UNSUPPORTED");
+      assert.equal(issue !== undefined, preflight[edition], edition);
+      if (issue) assert.deepEqual(issue, { level: "partial", code: "RETIREMENT_PREFLIGHT_EDITION_UNSUPPORTED", at: declared || "0.1" }, edition);
+    } finally { await f.cleanup(); }
+  }
+});
