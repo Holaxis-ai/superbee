@@ -4,7 +4,7 @@ import { declaredBundleId, BUNDLE_NAME_DOC_ID } from "../dependencies.js";
 import { parseMarkdown } from "../frontmatter.js";
 import { buildKindRegistry, isConventionId, kindDeprecationProblems, parseConventionDoc, inspectKindDeprecatedUsage } from "../kinds.js";
 import { isOkfRecord, okfValuesEqual } from "../okf-authored-values.js";
-import { UNDECLARED_OKF_EDITION } from "../okf-authoring.js";
+import { resolveOkfEdition } from "../okf-authoring.js";
 import { parseRecipeFiles, type LoadedRecipe } from "../recipes.js";
 import { preflightRecipeSet, recipePreflightDigest, type RecipePreflightInput, type PreflightResult } from "../recipe-set-preflight.js";
 import type { Bundle, OkfDocument, ReadResult } from "../types.js";
@@ -205,7 +205,7 @@ export async function prepareRecipeDeclarationRetirement(
   const issues: RetirementIssue[] = [], blockers: RetirementIssue[] = [];
   const snapshots = new Map<string, ReadResult>();
   const inventory: Array<{ id: string; version: string | null }> = [];
-  let initial: string[] = [], final: string[] = [], indexVersion: string | null = null, edition = UNDECLARED_OKF_EDITION;
+  let initial: string[] = [], final: string[] = [], indexVersion: string | null = null, edition = resolveOkfEdition(undefined);
   const unknown = (code: string, id: string, error: unknown): void => { issues.push({ code, id, message: error instanceof Error ? error.message : String(error) }); };
   try { indexVersion = (await backend.readReserved("", "index.md"))?.version ?? null; edition = await readBundleEdition(selected); }
   catch (error) { unknown("RETIREMENT_EDITION_UNREADABLE", "index.md", error); }

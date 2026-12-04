@@ -13,7 +13,6 @@ import { InvalidInputError } from "./errors.js";
 import { parseMarkdown, stringifyWithData } from "./frontmatter.js";
 import { GENERATED_INDEX_MARKER } from "./index-marker.js";
 import { encodeMarkdownPathSegment } from "./links.js";
-import { UNDECLARED_OKF_EDITION } from "./okf-authoring.js";
 import { assertSafeConceptId, toPosix } from "./paths.js";
 import { parseReservedMarkdown } from "./portable-frontmatter.js";
 import type { Bundle, HeadResult, Version } from "./types.js";
@@ -238,7 +237,7 @@ function inspectExisting(dir: string, content: string): Ownership {
 
 function desiredContent(dir: string, body: string, rootPrefix?: string): string {
   if (dir !== "") return body;
-  if (rootPrefix === undefined) return stringifyWithData({ okf_version: UNDECLARED_OKF_EDITION }, body);
+  if (rootPrefix === undefined) return stringifyWithData({ okf_version: "0.1" }, body);
   // A closing fence at EOF needs a line break before the new body.
   const separator = rootPrefix.endsWith("---") ? "\n" : "";
   return rootPrefix + separator + body;

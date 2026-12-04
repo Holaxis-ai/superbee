@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { MalformedDocumentError, okfVersionOfRootIndex, readBundleEdition, readBundleOkfVersion } from "../src/engine.js";
-import { resolveOkfEdition, UNDECLARED_OKF_EDITION } from "../src/okf-authoring.js";
+import { resolveOkfEdition } from "../src/okf-authoring.js";
 import { okfVersionOfStoredRoot } from "../src/portable-frontmatter.js";
 import { FrontmatterRefusedError } from "../src/errors.js";
 import { FRONTMATTER_LIMITS } from "../src/bounded-yaml.js";
@@ -80,7 +80,6 @@ test("the inventory guard reads the edition with the same parse", () => {
 });
 
 test("one rule decides the edition: what the root declares, or 0.1 when it declares nothing", async () => {
-  assert.equal(UNDECLARED_OKF_EDITION, "0.1");
   assert.equal(resolveOkfEdition(undefined), "0.1");
   assert.equal(resolveOkfEdition(null), "0.1");
   assert.equal(resolveOkfEdition("0.2"), "0.2");

@@ -5,13 +5,15 @@ export const SUPPORTED_OKF_AUTHORING_VERSIONS = ["0.1", "0.2", "0.3"] as const;
 export const DEFAULT_OKF_AUTHORING_VERSION = "0.2";
 export type OkfAuthoringVersion = (typeof SUPPORTED_OKF_AUTHORING_VERSIONS)[number];
 /** The edition of a bundle whose root declares none: no `index.md`, no `okf_version`, or a blank one. */
-export const UNDECLARED_OKF_EDITION = "0.1";
+const UNDECLARED_OKF_EDITION = "0.1";
 
 /**
- * The one rule for a bundle's edition, from its root's declaration (`okfVersionOfRootIndex`): 0.1
- * when none is declared, else as written, so an unknown edition stays readable and unwritable.
+ * 0.1 when nothing is declared, else the value as written. This is the step 0 edition rule only
+ * when given the root reader's output (`okfVersionOfRootIndex`), which has already turned a blank
+ * value into none; given a raw frontmatter value it treats an empty or padded string as an edition.
+ * Build on `readBundleEdition`, which reads the root and applies this, rather than on this alone.
  */
-export function resolveOkfEdition<T extends string>(declared: T | null | undefined): T | typeof UNDECLARED_OKF_EDITION {
+export function resolveOkfEdition<T extends string>(declared: T | null | undefined): T | "0.1" {
   return declared ?? UNDECLARED_OKF_EDITION;
 }
 const SUPPORTED_EDITIONS_TEXT = `${SUPPORTED_OKF_AUTHORING_VERSIONS.slice(0, -1).join(", ")} and ${SUPPORTED_OKF_AUTHORING_VERSIONS.at(-1)}`;

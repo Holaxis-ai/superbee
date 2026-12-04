@@ -1093,3 +1093,18 @@ test("publish with no host names the sign-in: USAGE with a token set, AUTH_REQUI
   assert.equal(notSignedIn.details?.status, "not_signed_in");
   assert.equal(fake.requests.length, 0, "nothing is sent without a host");
 });
+
+test("publish preview: a root that declares no edition is checked as OKF 0.1", async () => {
+  const { planPublish } = await import("../src/hosted/publish-plan.js");
+  const folder = await realpath(await mkdtemp(path.join(tmpdir(), "sb-publish-undeclared-")));
+  try {
+    await mkdir(path.join(folder, "conventions"), { recursive: true });
+    await writeFile(path.join(folder, "index.md"), "---\ntitle: No edition\n---\n# Root\n");
+    // Workflow values in `status` are 0.1's shape; 0.2 and 0.3 report them as a Kind problem.
+    await writeFile(path.join(folder, "conventions", "widget.md"), "---\ntype: Convention\ntitle: Widget\ngoverns: Widget\nfields:\n  required: [title, status]\n  optional: []\n  values:\n    status: [active, done]\n---\nThe Widget kind.\n");
+    const plan = await planPublish(folder, { history: false, documentInputBytes: null });
+    assert.deepEqual(plan.blockers.filter((blocker) => blocker.reason.startsWith("kind_")), [], JSON.stringify(plan.blockers));
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});

@@ -58,7 +58,6 @@ export {
   resolveOkfEdition,
   DEFAULT_OKF_AUTHORING_VERSION,
   SUPPORTED_OKF_AUTHORING_VERSIONS,
-  UNDECLARED_OKF_EDITION,
   writeDoc,
   readDoc,
   existsDoc,
