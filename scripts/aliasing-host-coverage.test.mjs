@@ -13,7 +13,6 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const rootPkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
-const manifest = JSON.parse(readFileSync(path.join(root, "scripts", "ci-lanes.json"), "utf8"));
 
 const TEST_FILE = /\.test\.(ts|tsx|mts|cts|js|mjs|cjs)$/;
 const SKIPPED_DIRS = new Set(["node_modules", "dist", "coverage", ".turbo"]);
@@ -297,7 +296,7 @@ test("the scanner still sees the owning host-class machinery", () => {
 });
 
 test("every host-sensitive workspace test is executed by the aliasing-host lane", () => {
-  assert.equal(manifest.lanes["aliasing-host"].script, "ci:aliasing-host", "the lane manifest must run the scoped target");
+  assert.match(readFileSync(path.join(root, ".github", "workflows", "ci-tests.yml"), "utf8"), /run: npm run ci:aliasing-host$/m, "the macOS job runs the scoped target");
   const covered = laneCoveredFiles(rootPkg.scripts["ci:aliasing-host"]);
   assertLaneCoversHostSensitiveTests(detectHostSensitiveTests(), covered);
 });

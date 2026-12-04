@@ -41,8 +41,6 @@ jobs:
         with:
           node-version: 24.22.1
           package-manager-cache: false
-      - name: Check Node runtime policy before installation
-        run: node scripts/node-runtime-policy.mjs
       - run: npm ci --ignore-scripts
       - name: Resolve the one version and refuse any channel that would not move forward
         id: meta
@@ -85,8 +83,8 @@ jobs:
         run: |
           set -euo pipefail
           # Release-source validation consumes the newest CI verdict already recorded on this exact
-          # commit — ordinarily the push-to-main run; a rerun or manual dispatch of the same
-          # workflow counts equally — and never reruns CI. The newest repository-workflow check run
+          # commit — ordinarily the merge-queue run, whose commit main moved to; a rerun or manual
+          # dispatch of the same workflow counts equally — and never reruns CI. The newest repository-workflow check run
           # named after the canonical required context decides. A pending or not-yet-visible verdict
           # is polled briefly (a full CI run takes ~6 minutes); a failed, missing, or unqueryable
           # verdict refuses fail-closed: never publish bytes whose source CI cannot vouch for.

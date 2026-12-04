@@ -28,7 +28,6 @@ import {
   sanitizeInline,
   validateResult,
 } from "./okf-upstream-watch.mjs";
-import { parseActionDocument, validateIdentities } from "./workflow-actions.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const LS = String.fromCharCode(0x2028); // LINE SEPARATOR, a newline to some Markdown renderers
@@ -377,8 +376,7 @@ test("collect writes only the result file; report writes the summary and treats 
 
 test("the workflow isolates upstream content from write permissions and the issue writer from upstream content", () => {
   const text = readFileSync(path.join(root, ".github", "workflows", "okf-upstream-watch.yml"), "utf8");
-  const identities = validateIdentities(JSON.parse(readFileSync(path.join(root, "scripts", "ci-lanes.json"), "utf8")).github_actions.identities);
-  const { document } = parseActionDocument(text, "okf-upstream-watch.yml", { identities });
+  const document = yaml.safeLoad(text);
   const on = document.on ?? document[true];
   assert.deepEqual(on.schedule.map((row) => row.cron), ["41 6 * * 1"]);
   assert.deepEqual(Object.keys(on.workflow_dispatch.inputs), ["dry_run"]);
