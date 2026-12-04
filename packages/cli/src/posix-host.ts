@@ -322,13 +322,6 @@ export function createPosixPrivateStateHost(): PrivateStateHost {
     legacyRoot,
     supersededRoots,
     displayPath,
-    migrationSources(input) {
-      return [legacyRoot(input), ...supersededRoots(input)].map((root) => ({
-        root,
-        display: displayPath(input, root),
-        requiresMarker: false,
-      }));
-    },
     currentUid: () => process.getuid?.(),
     privateRead: {
       flags:
@@ -336,8 +329,6 @@ export function createPosixPrivateStateHost(): PrivateStateHost {
       inspectBeforeOpen: false,
     },
     isTransientConfigReplaceError: () => false,
-    sourceInspectionCommand: (display, detailed) =>
-      `ls -l${detailed ? "a" : "d"} ${display}`,
     bundleBoundaryRecovery: (root, inv) =>
       `${root} lives inside it — create the bundle in a project directory instead: mkdir -p ~/projects/<name> && cd ~/projects/<name> && ${inv} init --create-only --dir .superbee (move any bundle files that already exist here into that directory first)`,
   };

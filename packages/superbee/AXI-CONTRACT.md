@@ -51,23 +51,13 @@ return unstructured prose.
     running Superbee artifact before live data. Top-level help is an index; each leaf's `--help`
     describes that leaf and does not dump unrelated family commands.
 
-## Deprecation notices
+## Retired paths
 
-A path that will be removed warns first, through one owner: `packages/cli/src/deprecation-notices.ts`.
-Each table row names the old thing, its replacement, the exact fix and a stable `DEPRECATED_*` code.
-A notice is one prose line on stderr, shown at most once per process. It never touches stdout, a
-structured record or an exit code. Commands whose stderr is itself a contract carry no notice:
-`session-start` and `turn-end` (the host owns their streams), byte and raw value channels such as
-`doc read --out -` and `catalog resolve --field path` and `mcp` (their receipt or error envelope is on
-stderr) and `publish --json` (JSON progress lines). See
-`packages/cli/test/deprecation-notices.test.ts`.
-
-A retired path is refused with its exact fix, through the same owner. A retired environment name
-(`AGENTSTATE_LITE_ACTOR`, `ASLITE_NO_UPDATE_CHECK`, `AGENTSTATE_LITE_NO_AUTOPULL`) set without its
+A retired path is refused with its exact fix, through one owner:
+`packages/cli/src/deprecation-notices.ts`. A retired environment name (`AGENTSTATE_LITE_ACTOR`, `ASLITE_NO_UPDATE_CHECK`, `AGENTSTATE_LITE_NO_AUTOPULL`) set without its
 `SUPERBEE_*` replacement stops every command before any work with `USAGE`, exit 2, `details.code`
 `RETIRED_ENV` and the names in `details.retired_env`; beside its replacement it is ignored.
-`AGENTSTATE_LITE_API_KEY` has no replacement, because nothing reads an API key now: set at all, it
-refuses the same way. `AGENTSTATE_LITE_REMOTE` once chose a remote server when a bundle command had
+`AGENTSTATE_LITE_REMOTE` once chose a remote server when a bundle command had
 no `--dir`; it refuses with `RETIRED_ENV` there and is ignored beside an explicit `--dir`, as it always
 was. `SUPERBEE_API_KEY` is read by nothing and is ignored. The envelope goes where the command
 puts its errors (stderr for `mcp` and the byte and raw value channels). `session-start`,
@@ -87,16 +77,6 @@ parser reads a flag (never an option's value, never after `--`) stops the comman
 that still has the old server. A URL-valued project binding is
 refused with `RETIRED_URL_BINDING` and the file in `details.binding`; no refusal echoes the URL.
 `session-start` and `turn-end` never refuse. See `packages/cli/test/local-only-cli-integration.test.ts`.
-
-A third kind covers files the retired aslite and agentstate-lite packages left in host configuration.
-`hook install` and `skill install` remove an old hook, OpenCode plugin or `skills/aslite` folder only
-when it matches exactly what those packages wrote, and say so in the record's `notes`. Anything else
-stays, and the command prints one warning line on stderr tagged `[RETIRED_HOOK]` or
-`[RETIRED_SKILL_FOLDER]` naming the file or folder to delete. `hook status`, `skill status` and
-`setup` print the same lines. Each line appears at most once per process, never echoes a hook command
-or a secret, and never changes stdout records or the exit status. `session-start` prints none. So a
-bracketed `RETIRED_*` tag on a stderr line is a warning on a command that succeeded, while a
-`RETIRED_*` value in an error envelope's `details.code` is a refusal.
 
 ## Standing mutation invariant
 

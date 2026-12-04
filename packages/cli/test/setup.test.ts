@@ -23,18 +23,16 @@ function deps(write: (text: string) => void): SetupDeps {
     inspectSkill: () => ({
       version: "1.0.0",
       targets: { claude: "/Users/private/.claude/skills/superbee", codex: "/Users/private/.codex/skills/superbee", opencode: "/Users/private/.claude/skills/superbee" },
-      legacyTargets: { claude: "/Users/private/.claude/skills/aslite", codex: "/Users/private/.codex/skills/aslite", opencode: "/Users/private/.claude/skills/aslite" },
       hosts: {
-        claude_code: { canonical: { state: "installed", compatibility: { state: "current", reason: "current" } }, legacy: { state: "absent", compatibility: { state: "absent", reason: "absent" } } },
-        codex: { canonical: { state: "installed", compatibility: { state: "current", reason: "current" } }, legacy: { state: "absent", compatibility: { state: "absent", reason: "absent" } } },
-        opencode: { canonical: { state: "installed", compatibility: { state: "current", reason: "current" } }, legacy: { state: "absent", compatibility: { state: "absent", reason: "absent" } } },
+        claude_code: { canonical: { state: "installed", compatibility: { state: "current", reason: "current" } } },
+        codex: { canonical: { state: "installed", compatibility: { state: "current", reason: "current" } } },
+        opencode: { canonical: { state: "installed", compatibility: { state: "current", reason: "current" } } },
       },
     }),
     inspectHook: () => ({
       targets: {
         claudeSettings: "/Users/private/.claude/settings.json", codexHooks: "/Users/private/.codex/hooks.json",
         codexConfig: "/Users/private/.codex/config.toml", opencodePlugin: "/Users/private/.config/opencode/plugins/superbee.js",
-        legacyOpencodePlugin: "/Users/private/.config/opencode/plugins/aslite.js",
       },
       hosts: {
         claude_code: { installed: true, compatibility: { state: "current", reason: "current" } },
@@ -48,12 +46,7 @@ function deps(write: (text: string) => void): SetupDeps {
       id: "bnd_00000000000000000000000000000000", label: "project",
       locator: { kind: "local-path" as const, path: "/Users/private/project/.superbee" }, available: true,
     }],
-    inspectState: async () => ({ state: "ready", reason: "current", records: 0 }),
-    migrateState: async () => ({
-      schema_version: 1, status: "migrated", changed: true,
-      records: { catalog: "migrated", credentials: "absent", view_authorizations: 0, sync_state: "left_in_legacy_root", ephemeral_state: "left_in_legacy_root" },
-      legacy_preserved: true, left_behind: { roots: [], conflict_copies: 0, conflict_copies_at: [], scan: "complete", notes: [] }, next: { command: "superbee setup" },
-    }),
+    inspectState: async () => ({ state: "ready", reason: "current" }),
     hardenState: async () => ({
       schema_version: 1,
       operation: "harden-state",
@@ -118,17 +111,17 @@ test("--no-project avoids ambient project and catalog discovery and retains inte
   assert.equal(plan.workspace.catalog_access, "not_checked");
   assert.equal(plan.verify.cwd, cwd);
   assert.ok(plan.verify.command.includes("--no-project"));
-  assert.deepEqual(calls, ["project-hook", "project-hook"], "only the legacy-hook warning reads the launch folder's hook file");
+  assert.deepEqual(calls, [], "no project hook file is read without a project");
 });
 
 test("hostless recovery keeps confirmed project choice in verification rather than recovery leaf argv", async () => {
   let output = "";
   const injected = deps((text) => { output += text; });
   injected.invocation = () => "npx --no-install superbee";
-  injected.inspectState = async () => ({ state: "migratable", reason: "migration", records: 1 });
+  injected.inspectState = async () => ({ state: "repairable", reason: "loose permissions", command: "superbee setup harden-state" });
   await setup(["--project", ".", "--scope", "project", "--json"], injected);
   const plan = JSON.parse(output).setup;
-  assert.deepEqual(plan.next.command, ["npx", "--no-install", "superbee", "setup", "migrate-state"]);
+  assert.deepEqual(plan.next.command, ["npx", "--no-install", "superbee", "setup", "harden-state"]);
   assert.deepEqual(plan.verify.command, ["npx", "--no-install", "superbee", "setup", "--scope", "project", "--project", "/Users/private/project", "--json"]);
   for (const row of plan.hosts) {
     assert.equal(row.action.cwd, "/Users/private/project");
@@ -146,7 +139,7 @@ test("unconfirmed project scope asks for selection before project inspectors or 
   injected.inspectHook = (scope) => { calls.push(`hook:${scope}`); throw new Error("unreadable hook config"); };
   await setup(["--host", "codex", "--scope", "project", "--json"], injected);
   const plan = JSON.parse(output).setup;
-  assert.deepEqual(calls, ["hook:project"], "only the legacy-hook warning reads the launch directory's hook file");
+  assert.deepEqual(calls, [], "no project inspector runs before a project is chosen");
   assert.equal(plan.next.action, "choose_value");
   assert.equal(plan.next.mutates, false);
   assert.equal(plan.next.command, undefined);
@@ -207,11 +200,12 @@ test("--project resolves to an absolute folder and refuses home, its ancestors a
 test("setup rejects conflicting or misplaced project choices before invoking mutations", async () => {
   for (const args of [
     ["--project", ".", "--no-project"], ["--no-project", "--scope", "project"],
-    ...["migrate-state", "harden-state", "quarantine-state"].flatMap((leaf) => [[leaf, "--project", "."], [leaf, "--no-project"]]),
+    ...["harden-state", "quarantine-state"].flatMap((leaf) => [[leaf, "--project", "."], [leaf, "--no-project"]]),
   ]) {
     const injected = deps(() => {});
     injected.inspectState = async () => { throw new Error("invalid flags must be rejected before inspection"); };
-    injected.migrateState = async () => { throw new Error("invalid flags must not mutate"); };
+    injected.hardenState = async () => { throw new Error("invalid flags must not mutate"); };
+    injected.quarantineState = async () => { throw new Error("invalid flags must not mutate"); };
     await assert.rejects(setup(args, injected), (error: unknown) => error instanceof CliError && error.code === "USAGE");
   }
 });
@@ -245,13 +239,13 @@ test("hostless setup supplies an agent protocol and host-specific argv actions",
 test("hostless state recovery takes precedence and declares user-level approval", async () => {
   let output = "";
   const injected = deps((text) => { output += text; });
-  injected.inspectState = async () => ({ state: "migratable", reason: "validated legacy private state is ready to migrate", records: 2 });
+  injected.inspectState = async () => ({ state: "repairable", reason: "loose permissions", command: "superbee setup harden-state" });
   await setup(["--json"], injected);
   const next = (JSON.parse(output) as { setup: { next: unknown } }).setup.next;
   assert.deepEqual(next, {
     cwd: "/Users/private/project",
-    action: "run", command: ["superbee", "setup", "migrate-state"],
-    description: "Migrate validated legacy private state into Superbee's canonical user-state directory.", mutates: true,
+    action: "run", command: ["superbee", "setup", "harden-state"],
+    description: "Repair permissions on Superbee's recognized private-state directory.", mutates: true,
     approval: { required: true, reason: "This writes to the user-level Superbee private-state directory." },
   });
 });
@@ -260,10 +254,10 @@ test("hostless recovery inherits the resolved no-download launcher", async () =>
   let output = "";
   const injected = deps((text) => { output += text; });
   injected.invocation = () => "npx --no-install superbee";
-  injected.inspectState = async () => ({ state: "migratable", reason: "validated legacy private state is ready to migrate", records: 2 });
+  injected.inspectState = async () => ({ state: "repairable", reason: "loose permissions", command: "superbee setup harden-state" });
   await setup(["--json"], injected);
   const next = (JSON.parse(output) as { setup: { next: { command: string[] } } }).setup.next;
-  assert.deepEqual(next.command, ["npx", "--no-install", "superbee", "setup", "migrate-state"]);
+  assert.deepEqual(next.command, ["npx", "--no-install", "superbee", "setup", "harden-state"]);
 });
 
 test("host-scoped setup is ready only when the protocol needs no action", async () => {
@@ -344,7 +338,7 @@ test("setup validates state leaves and delegates execution to the calling agent"
   let help = "";
   await setup(["--help"], { stdout: (text) => { help += text; } });
   assert.match(help, /agent-driven workflow/);
-  assert.match(help, /setup migrate-state/);
+  assert.doesNotMatch(help, /migrate-state/);
   assert.match(help, /setup harden-state/);
   assert.match(help, /setup quarantine-state/);
   assert.match(help, /argv arrays plus mutation and approval metadata/);
@@ -378,26 +372,20 @@ test("setup executes the product-owned state recovery leaves without host infere
   }
 });
 
-test("setup projects and executes the one-shot state migration without host inference", async () => {
+test("setup names the last release that copies an older release's state, and has no migrate leaf", async () => {
   let output = "";
   const injected = deps((text) => { output += text; });
-  injected.inspectState = async () => ({ state: "migratable", reason: "validated legacy operational state is ready to migrate", records: 1 });
+  injected.inspectState = async () => ({
+    state: "blocked",
+    reason: "~/.agentstate holds private state from an older release, which this version does not copy",
+    command: "npx superbee@0.4.10 setup migrate-state",
+  });
   await setup(["--host", "codex", "--json"], injected);
-  const plan = JSON.parse(output) as { setup: { next: { command: string[]; mutates: boolean; approval: { required: boolean } } } };
-  assert.deepEqual(plan.setup.next.command, ["superbee", "setup", "migrate-state"]);
-  assert.equal(plan.setup.next.mutates, true);
-  assert.equal(plan.setup.next.approval.required, true);
-
-  output = "";
-  let called = 0;
-  injected.migrateState = async () => {
-    called += 1;
-    return deps(() => {}).migrateState("/Users/private");
-  };
-  await setup(["migrate-state", "--json"], injected);
-  assert.equal(called, 1);
-  const receipt = JSON.parse(output) as { migration: { status: string; legacy_preserved: boolean } };
-  assert.equal(receipt.migration.status, "migrated");
-  assert.equal(receipt.migration.legacy_preserved, true);
-  await assert.rejects(setup(["migrate-state", "--host", "codex"], injected), (error: unknown) => error instanceof CliError && error.code === "USAGE");
+  const plan = JSON.parse(output) as { setup: { status: string; next: { action: string; command: string[]; mutates: boolean } } };
+  assert.equal(plan.setup.status, "blocked");
+  assert.equal(plan.setup.next.action, "inspect");
+  assert.deepEqual(plan.setup.next.command, ["npx", "superbee@0.4.10", "setup", "migrate-state"]);
+  assert.equal(plan.setup.next.mutates, false);
+  await assert.rejects(setup(["migrate-state", "--json"], deps(() => {})),
+    (error: unknown) => error instanceof CliError && error.code === "USAGE" && /unknown setup subcommand: migrate-state/.test(error.message));
 });

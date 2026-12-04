@@ -1,29 +1,11 @@
-// The one owner of retired and retiring paths: a table of what is going away, what replaces it and
-// the exact fix, plus one way to emit a row, and the refusals for retired environment names, flags
-// and commands.
-//
-// A notice is one prose line on stderr, the channel `autopull.ts` already uses for notes, so stdout
-// records and exit codes never change. The channel stays closed until the CLI entry opens it for a
-// command that leaves stderr free: importing this module, a private worker and a command whose
-// stderr is itself a contract all stay silent. See {@link stderrIsReserved}.
+// The one owner of retired paths: the refusals for retired environment names, flags and commands,
+// each with its exact fix.
 import { SUPERBEE_NO_AUTOPULL_ENV } from "@superbee/board-git";
 import { SUPERBEE_ACTOR_ENV, SUPERBEE_NO_UPDATE_CHECK_ENV } from "./env-policy.js";
 import { CliError, toEnvelope } from "./errors.js";
 import { MCP_APP_INSTALL } from "./integration-guidance.js";
 import { cliInvocation } from "./invocation.js";
 import { renderErrorEnvelope } from "./output.js";
-
-export type DeprecationNoticeCode =
-  | "DEPRECATED_LEGACY_USER_STATE";
-
-export interface DeprecationNotice {
-  /** Stable identifier an agent or script can match on; the prose around it may change. */
-  readonly code: DeprecationNoticeCode;
-  readonly old: string;
-  readonly replacement: string;
-  /** The exact fix, given this executable's own command prefix. */
-  readonly fix: (cli: string) => string;
-}
 
 /** Retired environment names and the Superbee name that replaced each one. */
 export const RETIRED_ENV: readonly (readonly [retired: string, replacement: string])[] = Object.freeze([
@@ -48,45 +30,21 @@ export function retiredRemoteEnvRefusal(): CliError {
 }
 
 /**
- * Retired environment names with no replacement, because what read them was removed: why each is
- * unread, and the fix. Any presence is refused, so a stale setting cannot look like it still works.
- */
-export const RETIRED_UNUSED_ENV: readonly (readonly [retired: string, why: string, fix: (cli: string) => string])[] = Object.freeze([
-  ["AGENTSTATE_LITE_API_KEY", "nothing uses an API key", (cli: string) => `remove AGENTSTATE_LITE_API_KEY wherever it is set; it is no longer used. Hosted bundles use ${cli} login.`],
-] as const);
-
-/**
- * Retired names that are set while their replacement is not, plus any retired name with no
- * replacement: the cases where ignoring the old name would silently change behavior or mislead.
- * Presence counts, even empty; a value is never read.
+ * Retired names that are set while their replacement is not: the cases where ignoring the old name
+ * would silently change behavior. Presence counts, even empty; a value is never read.
  */
 export function retiredEnvNames(env: Readonly<Record<string, string | undefined>> = process.env): string[] {
-  return [
-    ...RETIRED_ENV.filter(([retired, replacement]) => Object.hasOwn(env, retired) && !Object.hasOwn(env, replacement)).map(([retired]) => retired),
-    ...RETIRED_UNUSED_ENV.filter(([retired]) => Object.hasOwn(env, retired)).map(([retired]) => retired),
-  ];
+  return RETIRED_ENV.filter(([retired, replacement]) => Object.hasOwn(env, retired) && !Object.hasOwn(env, replacement)).map(([retired]) => retired);
 }
 
-/** The refusal for {@link retiredEnvNames}: names only, so an API key never reaches the output. */
+/** The refusal for {@link retiredEnvNames}: names only, never a value. */
 export function retiredEnvRefusal(names: readonly string[]): CliError {
   const pairs = RETIRED_ENV.filter(([retired]) => names.includes(retired));
-  const unused = RETIRED_UNUSED_ENV.filter(([retired]) => names.includes(retired));
-  const cli = cliInvocation();
-  const sentences: string[] = [];
-  const fixes: string[] = [];
-  if (pairs.length) {
-    sentences.push(`${pairs.map(([retired]) => retired).join(" and ")} ${pairs.length === 1 ? "is" : "are"} no longer read; Superbee reads only `
-      + `${pairs.map(([, replacement]) => replacement).join(" and ")}.`);
-    const renames = pairs.map(([retired, replacement]) => `${retired} to ${replacement}`).join(" and ");
-    fixes.push(`rename ${renames} wherever it is set (shell profile, CI, hook or MCP config), same value, then run the command again.`);
-  }
-  for (const [retired, why, fix] of unused) {
-    sentences.push(`${retired} is no longer read; ${why}.`);
-    fixes.push(fix(cli));
-  }
-  return new CliError("USAGE", sentences.join(" "), {
-    help: fixes.join(" "),
-    details: { code: "RETIRED_ENV", retired_env: [...pairs, ...unused].map(([retired]) => retired) },
+  const renames = pairs.map(([retired, replacement]) => `${retired} to ${replacement}`).join(" and ");
+  return new CliError("USAGE", `${pairs.map(([retired]) => retired).join(" and ")} ${pairs.length === 1 ? "is" : "are"} no longer read; Superbee reads only `
+    + `${pairs.map(([, replacement]) => replacement).join(" and ")}.`, {
+    help: `rename ${renames} wherever it is set (shell profile, CI, hook or MCP config), same value, then run the command again.`,
+    details: { code: "RETIRED_ENV", retired_env: pairs.map(([retired]) => retired) },
   });
 }
 
@@ -218,22 +176,7 @@ export function retiredEnvHomeLine(env: Readonly<Record<string, string | undefin
   return `${refusal.message} This session skips the update check and automatic pull until it is fixed. Fix: ${refusal.help}`;
 }
 
-export const DEPRECATION_NOTICES: readonly DeprecationNotice[] = Object.freeze([
-  {
-    code: "DEPRECATED_LEGACY_USER_STATE",
-    old: "private state under ~/.agentstate or ~/.config/superbee",
-    replacement: "the canonical Superbee state root",
-    fix: (cli) => `run ${cli} setup migrate-state, which copies it and leaves the old files in place`,
-  },
-]);
-
-const ROWS = new Map(DEPRECATION_NOTICES.map((row) => [row.code, row]));
 const BYTE_CHANNEL_FLAGS = ["--out", "--body-out", "--rendered-out"];
-
-let open = false;
-let stderrErrorsAbsorbed = false;
-const shown = new Set<DeprecationNoticeCode>();
-const shownWarnings = new Set<string>();
 
 function requestsByteChannel(argv: readonly string[]): boolean {
   return argv.some((arg, index) =>
@@ -243,95 +186,4 @@ function requestsByteChannel(argv: readonly string[]): boolean {
 
 function requestsRawField(argv: readonly string[]): boolean {
   return argv.some((arg) => arg === "--field" || arg.startsWith("--field="));
-}
-
-/**
- * Commands that must carry no notice. A host runs `session-start` and `turn-end` and owns what their
- * streams mean, and neither writes to stderr today. A byte or raw value channel puts its
- * parseable receipt or error envelope on stderr, and `publish --json` puts progress there as JSON
- * lines.
- */
-export function stderrIsReserved(argv: readonly string[]): boolean {
-  const command = argv[0];
-  if (command === "session-start" || command === "turn-end") return true;
-  if (command === "publish" && argv.includes("--json")) return true;
-  if ((command === "catalog" || (command === "doc" && argv[1] === "read")) && requestsRawField(argv)) return true;
-  return requestsByteChannel(argv);
-}
-
-/** One line: control characters in a path cannot split the notice or forge another one. */
-export function renderDeprecationNotice(
-  row: DeprecationNotice,
-  cli: string,
-  locations: readonly string[] = [],
-): string {
-  const where = locations.length ? ` (${locations.join(", ")})` : "";
-  const line = `superbee: warning: ${row.old}${where} is deprecated and will be removed; use ${row.replacement} instead. Fix: ${row.fix(cli)}. [${row.code}]`;
-  return `${line.replace(/[\u0000-\u001f\u007f]/g, " ")}\n`;
-}
-
-/** Show a row at most once per process, naming where the old thing was found. Never throws. */
-export function emitDeprecationNotice(
-  code: DeprecationNoticeCode,
-  locations: readonly string[] = [],
-): void {
-  if (!open || shown.has(code)) return;
-  shown.add(code);
-  // Guidance never outranks the command: a stderr that cannot be written costs only the notice. A
-  // reader that has gone away fails asynchronously, as an `error` event that would otherwise end the
-  // process with a new exit code.
-  if (!stderrErrorsAbsorbed) {
-    stderrErrorsAbsorbed = true;
-    process.stderr.on("error", () => {});
-  }
-  try {
-    process.stderr.write(renderDeprecationNotice(ROWS.get(code)!, cliInvocation(), locations));
-  } catch {
-    // A synchronous write failure is the same case.
-  }
-}
-
-/** Something a retired package left that Superbee leaves in place because it does not match what Superbee wrote. */
-export type RetiredWarningCode = "RETIRED_HOOK" | "RETIRED_SKILL_FOLDER";
-
-export function retiredHookWarning(path: string): string {
-  return `${path} has a hook that runs aslite or agentstate-lite, and Superbee did not remove it because it was edited. It may fail or duplicate context. To remove it, delete that entry.`;
-}
-
-export function retiredPluginWarning(path: string): string {
-  return `${path} has the old agentstate-lite plugin name but does not match a file Superbee wrote, so Superbee left it. Delete it to stop it loading.`;
-}
-
-export function retiredSkillFolderWarning(dir: string, canonicalDir: string): string {
-  return `${dir} is the old aslite skill and has local edits, so Superbee left it. It teaches commands that no longer exist. Delete the folder. The current skill is at ${canonicalDir}.`;
-}
-
-export function retiredSkillFolderRemovalWarning(dir: string, canonicalDir: string): string {
-  return `The current skill is installed at ${canonicalDir}, but ${dir}, the old aslite skill, could not be fully removed. It teaches commands that no longer exist. Delete the folder.`;
-}
-
-export function retiredSkillFolderInstallWarning(dir: string, install: string): string {
-  return `${dir} is the old aslite skill. It teaches commands that no longer exist. Run ${install}, which deletes it.`;
-}
-
-/** One warning line on the notice channel, once per process per message. Never throws. */
-export function emitRetiredWarning(code: RetiredWarningCode, message: string): void {
-  const line = `superbee: warning: ${message} [${code}]`;
-  if (!open || shownWarnings.has(line)) return;
-  shownWarnings.add(line);
-  if (!stderrErrorsAbsorbed) {
-    stderrErrorsAbsorbed = true;
-    process.stderr.on("error", () => {});
-  }
-  try {
-    process.stderr.write(`${line.replace(/[\u0000-\u001f\u007f]/g, " ")}\n`);
-  } catch {
-    // A synchronous write failure costs only the warning.
-  }
-}
-
-/** The CLI entry's one call: open the channel for this command. */
-export function openDeprecationNotices(argv: readonly string[]): void {
-  if (stderrIsReserved(argv)) return;
-  open = true;
 }

@@ -11,8 +11,7 @@ import { currentHost, currentDistribution, distributionPackageName, distribution
 // semantics `hook install --scope user` uses). OpenCode reuses the Claude-compatible project path
 // and the documented global ~/.claude path. Those are one physical target unless Claude Code has
 // been explicitly relocated, in which case each host needs its own managed copy. Installs use
-// skills/superbee. An unedited skills/aslite folder left by the retired packages is deleted by
-// install; an edited one stays, with a RETIRED_SKILL_FOLDER warning.
+// skills/superbee.
 //
 // DESTRUCTIVE-WRITE DISCIPLINE (same boundary as hook.ts): install writes a manifest
 // (`.aslite-skill.json`: file list + package version + installed-by) inside the canonical folder
@@ -43,7 +42,7 @@ import { currentHost, currentDistribution, distributionPackageName, distribution
 // an empty one converges/uninstalls (rmdir); a non-empty one is a structured refusal — this tool
 // never recursive-deletes content no manifest names.
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { dirname, join } from "node:path";
@@ -79,12 +78,6 @@ import {
 import { normalizeInstallScope, type InstallScope } from "../install-scope.js";
 import { readRegularFileNoFollowSync, readRegularFileTextNoFollowSync } from "../nofollow-read.js";
 import { integrationChangeReceipt, type IntegrationHost } from "../integration-receipt.js";
-import {
-  emitRetiredWarning,
-  retiredSkillFolderInstallWarning,
-  retiredSkillFolderRemovalWarning,
-  retiredSkillFolderWarning,
-} from "../deprecation-notices.js";
 
 export { isSafeManifestEntry };
 
@@ -101,8 +94,7 @@ target unless Claude Code uses a relocated config root, so duplicate bytes are n
 normal case. Its separate SessionStart integration is the plugin written by \`hook install\`.
 
 Install writes a manifest (${"`"}.aslite-skill.json${"`"}) inside the superbee folder and refuses a
-folder it does not manage. It also deletes an unedited aslite folder left by the retired packages
-and warns about an edited one. Uninstall removes only proven-owned files and refuses foreign bytes.
+folder it does not manage. Uninstall removes only proven-owned files and refuses foreign bytes.
 Reinstall is idempotent. \`status\` reports path/state per host: absent | unmanaged | installed | stale
 (byte-compare against this executable's own shipped assets). Codex host
 discovery is verified at USER scope (codex 0.144.x) — project-scope placement follows each
@@ -123,8 +115,6 @@ The former spelling --scope global remains accepted as an alias for --scope user
 
 /** The installed skill folder name under each host's `skills/` directory. */
 export const SKILL_DIR_NAME = "superbee";
-/** The folder the retired aslite packages installed; install deletes it when it is unedited. */
-export const LEGACY_SKILL_DIR_NAME = "aslite";
 /** The install-manifest filename written inside the target folder. */
 export const SKILL_MANIFEST_FILENAME = ".aslite-skill.json";
 
@@ -240,13 +230,6 @@ export function skillTargets(
   return skillTargetsForName(SKILL_DIR_NAME, scope, deps);
 }
 
-export function legacySkillTargets(
-  scope: InstallScope,
-  deps: { cwd?: string; home?: string; env?: NodeJS.ProcessEnv; platform?: string } = {},
-): SkillTargets {
-  return skillTargetsForName(LEGACY_SKILL_DIR_NAME, scope, deps);
-}
-
 /** Resolve a possibly absent target through its nearest existing ancestor for write deduplication. */
 function skillTargetIdentity(candidate: string, platform: string = process.platform): string {
   const paths = currentHost().paths;
@@ -267,10 +250,6 @@ function skillTargetIdentity(candidate: string, platform: string = process.platf
       cursor = parent;
     }
   }
-}
-
-function skillTargetPairIdentity(canonicalDir: string, legacyDir: string, platform: string = process.platform): string {
-  return `${skillTargetIdentity(canonicalDir, platform)}\u0000${skillTargetIdentity(legacyDir, platform)}`;
 }
 
 /**
@@ -739,64 +718,6 @@ function inspectHostInstall(canonicalDir: string, assets: SkillAssets, installCo
   return { ...canonical, preflight: canonical.preflight };
 }
 
-/**
- * Whether an old aslite folder is byte for byte what its receipt recorded. Only an unedited one may
- * be deleted; a receipt without digests cannot prove that, so it counts as edited. Every file counts,
- * temp-named ones included: nothing in an old folder is treated as disposable debris.
- */
-export function retiredSkillFolderState(dir: string): "absent" | "unedited" | "edited" {
-  if (nonDirectoryRefusal(dir) !== undefined) return "edited";
-  if (!existsSync(dir)) return "absent";
-  const manifest = readManifest(dir);
-  const files = listFilesRelative(dir);
-  if (files.length === 0) return "absent";
-  if (!manifest || manifest.kind !== "v2" || !manifest.receipt_valid || manifest.file_sha256 === null) return "edited";
-  const recorded = manifest.file_sha256;
-  const onDisk = files.filter((file) => file !== SKILL_MANIFEST_FILENAME).sort();
-  const listed = [...manifest.files].sort();
-  if (onDisk.length !== listed.length || onDisk.some((file, index) => file !== listed[index])) return "edited";
-  for (const file of onDisk) {
-    const read = readRegularFileNoFollowSync(join(dir, ...file.split("/")));
-    if (read.state !== "present") return "edited";
-    if (recorded[file] !== `sha256:${createHash("sha256").update(read.bytes).digest("hex")}`) return "edited";
-  }
-  return "unedited";
-}
-
-type RetiredSkillRemoval =
-  | { outcome: "absent" | "removed" | "kept" }
-  | { outcome: "incomplete"; location: string };
-
-/**
- * Remove an unedited old aslite folder. It is renamed aside first and verified again there, so an
- * edit that lands after the first check is never deleted: a changed copy goes back where it was.
- */
-function removeRetiredSkillFolder(dir: string): RetiredSkillRemoval {
-  if (retiredSkillFolderState(dir) !== "unedited") return { outcome: existsSync(dir) ? "kept" : "absent" };
-  const aside = `${dir}.removing-${process.pid}-${Date.now().toString(36)}`;
-  try {
-    renameSync(dir, aside);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { outcome: "absent" };
-    return { outcome: "incomplete", location: dir };
-  }
-  if (retiredSkillFolderState(aside) !== "unedited") {
-    try {
-      renameSync(aside, dir);
-      return { outcome: "kept" };
-    } catch {
-      return { outcome: "incomplete", location: aside };
-    }
-  }
-  try {
-    const removed = uninstallFromDir(aside);
-    if (removed.ok && !existsSync(aside)) return { outcome: "removed" };
-  } catch {
-    // Reported below with where the remains are.
-  }
-  return { outcome: "incomplete", location: aside };
-}
-
 function statusOutput(dir: string, status: SkillStatusResult): Record<string, unknown> {
   return {
     path: collapseHomeDirectory(dir),
@@ -814,8 +735,6 @@ export interface SkillStatusInspection {
   version: string;
   scope: InstallScope;
   targets: SkillTargets;
-  /** Where the retired packages installed the skill, for the RETIRED_SKILL_FOLDER warning. */
-  legacyTargets: SkillTargets;
   hosts: { claude_code: SkillHostStatus; codex: SkillHostStatus; opencode: SkillHostStatus };
 }
 
@@ -826,7 +745,6 @@ export function inspectSkillStatus(
 ): SkillStatusInspection {
   const assets = resolveSkillAssets(deps.executable);
   const targets = skillTargets(scope, deps);
-  const legacyTargets = legacySkillTargets(scope, deps);
   const inspect = (canonicalDir: string): SkillHostStatus => ({
     canonical: skillStatusForDir(
       canonicalDir,
@@ -838,44 +756,12 @@ export function inspectSkillStatus(
     version: assets.version,
     scope,
     targets,
-    legacyTargets,
     hosts: {
       claude_code: inspect(targets.claude),
       codex: inspect(targets.codex),
       opencode: inspect(targets.opencode),
     },
   };
-}
-
-/**
- * RETIRED_SKILL_FOLDER warnings for old aslite folders: an edited one Superbee leaves, and an
- * unedited one `skill install` would delete. Read-only; it never throws.
- */
-export function emitRetiredSkillWarnings(
-  inspection: Pick<SkillStatusInspection, "scope" | "targets" | "legacyTargets">,
-  alreadyWarned: ReadonlySet<string> = new Set(),
-): void {
-  const { scope, targets, legacyTargets } = inspection;
-  const seen = new Set<string>();
-  for (const [canonicalDir, legacyDir] of [
-    [targets.claude, legacyTargets.claude],
-    [targets.codex, legacyTargets.codex],
-    [targets.opencode, legacyTargets.opencode],
-  ] as const) {
-    try {
-      const identity = skillTargetIdentity(legacyDir);
-      if (seen.has(identity) || alreadyWarned.has(legacyDir)) continue;
-      seen.add(identity);
-      const state = retiredSkillFolderState(legacyDir);
-      if (state === "edited") {
-        emitRetiredWarning("RETIRED_SKILL_FOLDER", retiredSkillFolderWarning(collapseHomeDirectory(legacyDir), collapseHomeDirectory(canonicalDir)));
-      } else if (state === "unedited") {
-        emitRetiredWarning("RETIRED_SKILL_FOLDER", retiredSkillFolderInstallWarning(collapseHomeDirectory(legacyDir), `${cliInvocation()} skill install --scope ${scope}`));
-      }
-    } catch {
-      // Guidance never outranks the command.
-    }
-  }
 }
 
 /** Injectable seams, defaulting to production. */
@@ -1009,23 +895,16 @@ export async function skill(argv: string[], deps: SkillDeps = {}): Promise<void>
       hosts[key] = { ...statusOutput(canonicalDir, status.canonical), canonical: statusOutput(canonicalDir, status.canonical) };
     }
     stdout(render({ skill: { action: "status", scope, version: inspection.version, hosts } }, mode));
-    emitRetiredSkillWarnings(inspection);
     return;
   }
 
   const targets = skillTargets(scope, deps);
-  const legacyTargets = legacySkillTargets(scope, deps);
   const hostDirs = ([
-    ["claude_code", targets.claude, legacyTargets.claude],
-    ["codex", targets.codex, legacyTargets.codex],
-    ["opencode", targets.opencode, legacyTargets.opencode],
-  ] satisfies [key: IntegrationHost, canonicalDir: string, legacyDir: string][]).map(
-    ([key, canonicalDir, legacyDir]) => ({
-      key,
-      canonicalDir,
-      legacyDir,
-      identity: skillTargetPairIdentity(canonicalDir, legacyDir, deps.platform),
-    }),
+    ["claude_code", targets.claude],
+    ["codex", targets.codex],
+    ["opencode", targets.opencode],
+  ] satisfies [key: IntegrationHost, canonicalDir: string][]).map(
+    ([key, canonicalDir]) => ({ key, canonicalDir, identity: skillTargetIdentity(canonicalDir, deps.platform) }),
   );
   const distinctHostDirs = hostDirs.filter((row, index, rows) =>
     rows.findIndex((candidate) => candidate.identity === row.identity) === index);
@@ -1049,11 +928,9 @@ export async function skill(argv: string[], deps: SkillDeps = {}): Promise<void>
       );
     }
     const refusals: string[] = [];
-    const notes: string[] = [];
-    const incompleteRemovals: { legacyDir: string; location: string; canonicalDir: string }[] = [];
     const hosts: Record<string, unknown> = {};
     const changedByHost: Partial<Record<IntegrationHost, boolean>> = {};
-    for (const { canonicalDir, legacyDir, identity } of distinctHostDirs) {
+    for (const { canonicalDir, identity } of distinctHostDirs) {
       // Any unexpected fs throw on one host becomes a structured refusal so the sibling host
       // still processes (same aggregation shape as hook install).
       let result: InstallResult;
@@ -1067,16 +944,6 @@ export async function skill(argv: string[], deps: SkillDeps = {}): Promise<void>
         refusals.push(`${collapseHomeDirectory(canonicalDir)}: ${result.reason}`);
         continue;
       }
-      // The old folder goes only once the current skill is in place, and only when unedited. A
-      // failed removal never undoes or misreports the install that already succeeded.
-      let removal: RetiredSkillRemoval;
-      try {
-        removal = removeRetiredSkillFolder(legacyDir);
-      } catch {
-        removal = { outcome: "incomplete", location: legacyDir };
-      }
-      if (removal.outcome === "removed") notes.push(`Removed old aslite skill from ${collapseHomeDirectory(legacyDir)}.`);
-      if (removal.outcome === "incomplete") incompleteRemovals.push({ legacyDir, location: removal.location, canonicalDir });
       for (const { key } of aliasesFor(identity)) {
         changedByHost[key] = result.changed;
         hosts[key] = { path: collapseHomeDirectory(canonicalDir), changed: result.changed };
@@ -1103,16 +970,11 @@ export async function skill(argv: string[], deps: SkillDeps = {}): Promise<void>
             source: collapseHomeDirectory(assets.root),
             ...lifecycle,
             hosts,
-            ...(notes.length > 0 ? { notes } : {}),
           },
         },
         mode,
       ),
     );
-    for (const { location, canonicalDir } of incompleteRemovals) {
-      emitRetiredWarning("RETIRED_SKILL_FOLDER", retiredSkillFolderRemovalWarning(collapseHomeDirectory(location), collapseHomeDirectory(canonicalDir)));
-    }
-    emitRetiredSkillWarnings({ scope, targets, legacyTargets }, new Set(incompleteRemovals.map((row) => row.legacyDir)));
     return;
   }
 

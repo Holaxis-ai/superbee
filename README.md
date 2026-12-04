@@ -32,8 +32,8 @@ npm install -g superbee
 
 This installs one self-contained executable, `superbee`, with no runtime dependencies. Stable
 releases are published on npm's `latest` tag and prereleases on `next` (`superbee@next`).
-[Install and agent setup](docs/install-and-agent-setup.md) covers Windows, the optional agent
-integrations, and upgrading from `@holaxis/aslite` (finish with `npm uninstall -g @holaxis/aslite`).
+[Install and agent setup](docs/install-and-agent-setup.md) covers Windows and the optional agent
+integrations.
 
 ## Quickstart
 

@@ -51,9 +51,9 @@ test("generated command tokenizer accepts emitted quoting and rejects shell beha
     "aslite  session-start",
     "$(which aslite) session-start",
     "aslite; session-start",
-    "/tmp/*/packages/cli/dist/agentstate-lite.mjs session-start",
-    "/tmp/?/packages/cli/dist/agentstate-lite.mjs session-start",
-    "/tmp/[ab]/packages/cli/dist/agentstate-lite.mjs session-start",
+    "/tmp/*/packages/cli/dist/superbee.mjs session-start",
+    "/tmp/?/packages/cli/dist/superbee.mjs session-start",
+    "/tmp/[ab]/packages/cli/dist/superbee.mjs session-start",
     String.raw`"\u0061slite" session-start`,
     String.raw`"aslite\nsession-start"`,
     "aslite 'unterminated",
@@ -90,21 +90,21 @@ test("shell-expansion taxonomy is unmanaged before the semantic classifier", () 
 
 test("lexical envelopes are whole-token canonical writer spellings, never shell-equivalent segmentations", () => {
   const accepted: Array<{ family: string; command: string; tokens: string[] }> = [
-    { family: "safe unquoted", command: "aslite session-start", tokens: ["aslite", "session-start"] },
+    { family: "safe unquoted", command: "superbee session-start", tokens: ["superbee", "session-start"] },
     {
       family: "current whole-token single quote",
-      command: "'/tmp/a b/packages/cli/dist/agentstate-lite.mjs' session-start",
-      tokens: ["/tmp/a b/packages/cli/dist/agentstate-lite.mjs", "session-start"],
+      command: "'/tmp/a b/packages/cli/dist/superbee.mjs' session-start",
+      tokens: ["/tmp/a b/packages/cli/dist/superbee.mjs", "session-start"],
     },
     {
       family: "current canonical embedded apostrophe",
-      command: String.raw`'/tmp/a'\''b/packages/cli/dist/agentstate-lite.mjs' session-start`,
-      tokens: ["/tmp/a'b/packages/cli/dist/agentstate-lite.mjs", "session-start"],
+      command: String.raw`'/tmp/a'\''b/packages/cli/dist/superbee.mjs' session-start`,
+      tokens: ["/tmp/a'b/packages/cli/dist/superbee.mjs", "session-start"],
     },
     {
       family: "historical whitespace-triggered JSON double quote",
-      command: '"/tmp/a b/packages/cli/dist/agentstate-lite.mjs" session-start',
-      tokens: ["/tmp/a b/packages/cli/dist/agentstate-lite.mjs", "session-start"],
+      command: '"/tmp/a b/packages/cli/dist/superbee.mjs" session-start',
+      tokens: ["/tmp/a b/packages/cli/dist/superbee.mjs", "session-start"],
     },
   ];
   for (const { family, command, tokens } of accepted) {
@@ -112,31 +112,31 @@ test("lexical envelopes are whole-token canonical writer spellings, never shell-
     assert.notEqual(classifyHookCommand(command).state, "unmanaged", family);
   }
 
-  assert.equal(renderGeneratedHookToken("aslite"), "aslite");
+  assert.equal(renderGeneratedHookToken("superbee"), "superbee");
   assert.equal(
-    renderGeneratedHookToken("/tmp/a b/packages/cli/dist/agentstate-lite.mjs"),
-    "'/tmp/a b/packages/cli/dist/agentstate-lite.mjs'",
+    renderGeneratedHookToken("/tmp/a b/packages/cli/dist/superbee.mjs"),
+    "'/tmp/a b/packages/cli/dist/superbee.mjs'",
   );
   assert.equal(
-    renderGeneratedHookToken("/tmp/a'b/packages/cli/dist/agentstate-lite.mjs"),
-    String.raw`'/tmp/a'\''b/packages/cli/dist/agentstate-lite.mjs'`,
+    renderGeneratedHookToken("/tmp/a'b/packages/cli/dist/superbee.mjs"),
+    String.raw`'/tmp/a'\''b/packages/cli/dist/superbee.mjs'`,
   );
 
-  const historicalBackslash = String.raw`/tmp/a b\c/packages/cli/dist/agentstate-lite.mjs`;
+  const historicalBackslash = String.raw`/tmp/a b\c/packages/cli/dist/superbee.mjs`;
   assert.deepEqual(
     tokenizeGeneratedHookCommand(`${JSON.stringify(historicalBackslash)} session-start`),
     [historicalBackslash, "session-start"],
   );
   for (const unsafeHistoricalValue of [
-    "/tmp/a b/$HOME/packages/cli/dist/agentstate-lite.mjs",
-    "/tmp/a b/`pwd`/packages/cli/dist/agentstate-lite.mjs",
-    "/tmp/a\nb/packages/cli/dist/agentstate-lite.mjs",
+    "/tmp/a b/$HOME/packages/cli/dist/superbee.mjs",
+    "/tmp/a b/`pwd`/packages/cli/dist/superbee.mjs",
+    "/tmp/a\nb/packages/cli/dist/superbee.mjs",
   ]) {
     const command = `${JSON.stringify(unsafeHistoricalValue)} session-start`;
     assert.equal(tokenizeGeneratedHookCommand(command), undefined, command);
   }
   assert.equal(
-    tokenizeGeneratedHookCommand(String.raw`"/tmp/a b/\$HOME/packages/cli/dist/agentstate-lite.mjs" session-start`),
+    tokenizeGeneratedHookCommand(String.raw`"/tmp/a b/\$HOME/packages/cli/dist/superbee.mjs" session-start`),
     undefined,
     "POSIX-safe escaping is not the historical JSON spelling",
   );
@@ -149,7 +149,7 @@ test("lexical envelopes are whole-token canonical writer spellings, never shell-
     "'aslite' session-start",
     '"aslite" session-start',
     "aslite 'session-start'",
-    "'/tmp/a b/'packages/cli/dist/agentstate-lite.mjs session-start",
+    "'/tmp/a b/'packages/cli/dist/superbee.mjs session-start",
   ]) {
     assert.equal(tokenizeGeneratedHookCommand(command), undefined, command);
   }
@@ -157,14 +157,14 @@ test("lexical envelopes are whole-token canonical writer spellings, never shell-
 
 test("supported quote grammar retains literal shell characters only inside managed layouts", () => {
   const table: Array<[string, string]> = [
-    ["'/tmp/{a,b}/packages/cli/dist/agentstate-lite.mjs' session-start", "legacy_identity"],
-    ['"/tmp/{a,b}/packages/cli/dist/agentstate-lite.mjs" session-start', "unmanaged"],
-    ["'/tmp/#/packages/cli/dist/agentstate-lite.mjs' session-start", "legacy_identity"],
-    ["'/tmp/~/packages/cli/dist/agentstate-lite.mjs' session-start", "legacy_identity"],
-    ["'/tmp/!/packages/cli/dist/agentstate-lite.mjs' session-start", "legacy_identity"],
-    ["'/tmp/café/packages/cli/dist/agentstate-lite.mjs' session-start", "legacy_identity"],
-    [String.raw`"/tmp/\${HOME}/packages/cli/dist/agentstate-lite.mjs" session-start`, "unmanaged"],
-    [String.raw`"/tmp/\$(pwd)/packages/cli/dist/agentstate-lite.mjs" session-start`, "unmanaged"],
+    ["'/tmp/{a,b}/packages/cli/dist/superbee.mjs' session-start", "legacy_path_bound"],
+    ['"/tmp/{a,b}/packages/cli/dist/superbee.mjs" session-start', "unmanaged"],
+    ["'/tmp/#/packages/cli/dist/superbee.mjs' session-start", "legacy_path_bound"],
+    ["'/tmp/~/packages/cli/dist/superbee.mjs' session-start", "legacy_path_bound"],
+    ["'/tmp/!/packages/cli/dist/superbee.mjs' session-start", "legacy_path_bound"],
+    ["'/tmp/café/packages/cli/dist/superbee.mjs' session-start", "legacy_path_bound"],
+    [String.raw`"/tmp/\${HOME}/packages/cli/dist/superbee.mjs" session-start`, "unmanaged"],
+    [String.raw`"/tmp/\$(pwd)/packages/cli/dist/superbee.mjs" session-start`, "unmanaged"],
     ["'echo {a,b}' session-start", "unmanaged"],
   ];
   for (const [command, state] of table) {
@@ -172,36 +172,36 @@ test("supported quote grammar retains literal shell characters only inside manag
   }
 });
 
-test("command compatibility recognizes exact generated history and rejects near-matches", () => {
+test("command compatibility recognizes exact generated forms; retired package names are foreign", () => {
   const marketplace =
     "/Users/u/.claude/plugins/cache/holaxis/agentstate-lite/1.0.147/skills/agentstate-lite/scripts/agentstate-lite.mjs";
   const table: Array<[string, string]> = [
     [stable, "current"],
     [
       "/opt/aslite/bin/node /opt/aslite/lib/node_modules/@holaxis/aslite/dist/agentstate-lite.mjs session-start",
-      "legacy_identity",
+      "unmanaged",
     ],
-    ["aslite session-start", "legacy_identity"],
-    ["agentstate-lite session-start", "legacy_identity"],
-    ["aslite", "legacy_identity"],
+    ["aslite session-start", "unmanaged"],
+    ["agentstate-lite session-start", "unmanaged"],
+    ["aslite", "unmanaged"],
     ["/usr/local/bin/aslite session-start", "unmanaged"],
-    ["/x/packages/cli/dist/agentstate-lite.mjs session-start", "legacy_identity"],
-    ["/opt/node/bin/node /x/packages/cli/dist/agentstate-lite.mjs session-start", "legacy_identity"],
+    ["/x/packages/cli/dist/agentstate-lite.mjs session-start", "unmanaged"],
+    ["/opt/node/bin/node /x/packages/cli/dist/agentstate-lite.mjs session-start", "unmanaged"],
     ["/opt/node/bin/node /x/packages/superbee/dist/superbee.mjs session-start", "current"],
     ["/opt/node/bin/node /x/packages/cli/dist/superbee.mjs session-start", "current"],
     ["node /tmp/agentstate-lite.mjs session-start", "unmanaged"],
     ["/tmp/bin/node /tmp/agentstate-lite.mjs session-start", "unmanaged"],
-    ["npx -y agentstate-lite session-start", "legacy_identity"],
-    ["npx -y agentstate-lite", "legacy_identity"],
-    [`${marketplace} session-start`, "legacy_identity"],
-    [marketplace, "legacy_identity"],
+    ["npx -y agentstate-lite session-start", "unmanaged"],
+    ["npx -y agentstate-lite", "unmanaged"],
+    [`${marketplace} session-start`, "unmanaged"],
+    [marketplace, "unmanaged"],
     [
       "/Users/u/.codex/plugins/cache/agentstate-lite/agentstate-lite/1.0.147/skills/agentstate-lite/scripts/agentstate-lite.mjs session-start",
-      "legacy_identity",
+      "unmanaged",
     ],
     [
       "/repo/plugins/agentstate-lite/skills/agentstate-lite/scripts/agentstate-lite.mjs session-start",
-      "legacy_identity",
+      "unmanaged",
     ],
     [
       "/Users/u/.claude/plugins/cache/holaxis/not-agentstate-lite/1.0.147/skills/agentstate-lite/scripts/agentstate-lite.mjs session-start",
@@ -232,12 +232,12 @@ test("command compatibility recognizes exact generated history and rejects near-
       "/opt/[ab]/bin/node /opt/[ab]/lib/node_modules/@holaxis/aslite/dist/agentstate-lite.mjs session-start",
       "unmanaged",
     ],
-    ["'/tmp/*/packages/cli/dist/agentstate-lite.mjs' session-start", "legacy_identity"],
+    ["'/tmp/*/packages/cli/dist/agentstate-lite.mjs' session-start", "unmanaged"],
     ['"/tmp/?/packages/cli/dist/agentstate-lite.mjs" session-start', "unmanaged"],
-    ["'/tmp/[ab]/packages/cli/dist/agentstate-lite.mjs' session-start", "legacy_identity"],
+    ["'/tmp/[ab]/packages/cli/dist/agentstate-lite.mjs' session-start", "unmanaged"],
     [
       "'/opt/*/bin/node' '/opt/*/lib/node_modules/@holaxis/aslite/dist/agentstate-lite.mjs' session-start",
-      "legacy_identity",
+      "unmanaged",
     ],
     ["some-tool --aslite", "unmanaged"],
   ];
@@ -269,7 +269,7 @@ test("entry compatibility owns only exact current and explicitly historical host
   });
   assert.equal(current.state, "current");
   const historical = classifyHookEntry({
-    entry: { type: "command", command: "aslite session-start", timeout: 10 },
+    entry: { type: "command", command: "superbee session-start", timeout: 10 },
     location: "session_start",
     timeoutSeconds: 10,
   });

@@ -4,8 +4,8 @@ import type { UserStateEnvironment, UserStatePolicy } from "./runtime-types.js";
 export type { UserStateEnvironment, UserStatePolicy } from "./runtime-types.js";
 // One authority for private, user-scoped CLI state.
 //
-// The selected host policy supplies Superbee's private root. The POSIX default is ~/.superbee-state. Ordinary readers never consult a
-// superseded root; only setup's explicit migration module may inspect them.
+// The selected host policy supplies Superbee's private root. The POSIX default is ~/.superbee-state. No reader consults a
+// superseded root; setup only checks whether one holds state.
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -30,14 +30,13 @@ import {
   mkdir,
   open,
   readdir,
-  readFile,
   rename,
   rmdir,
   stat,
   unlink,
 } from "node:fs/promises";
 import { homedir } from "node:os";
-import path, { dirname, isAbsolute, join, relative, sep } from "node:path";
+import path, { dirname, isAbsolute, join, relative } from "node:path";
 
 import { } from "@superbee/core";
 import { CliError } from "./errors.js";
@@ -49,8 +48,8 @@ import { CliError } from "./errors.js";
 export const SUPERBEE_USER_STATE_PATH_SEGMENTS: readonly string[] = Object.freeze([".superbee-state"]);
 
 /**
- * Superseded state roots, newest first. A root stays here while it remains a migration SOURCE, and
- * this list only ever grows: every entry is also a guarded bundle boundary.
+ * Superseded state roots, newest first. This list only ever grows: every entry is a guarded bundle
+ * boundary.
  */
 export const SUPERSEDED_USER_STATE_PATH_SEGMENTS: readonly (readonly string[])[] = Object.freeze([
   Object.freeze([".config", "superbee"]),
@@ -60,17 +59,6 @@ export const SUPERSEDED_USER_STATE_PATH_SEGMENTS: readonly (readonly string[])[]
 export const USER_STATE_DIR_DISPLAY = `~/${SUPERBEE_USER_STATE_PATH_SEGMENTS.join("/")}`;
 
 export const USER_STATE_QUARANTINE_COMMAND = "superbee setup quarantine-state";
-export const USER_STATE_HARDEN_COMMAND = "superbee setup harden-state";
-
-/**
- * `~`-relative spelling of a path under $HOME. Every refusal names a guarded root through this, so
- * no resolved private path reaches a message, a help string, or a receipt.
- */
-export function homeRelativeDisplay(home: string, target: string): string {
-  const child = relative(home, target);
-  if (child === "" || child.startsWith("..") || isAbsolute(child)) return target;
-  return `~/${child.split(sep).join("/")}`;
-}
 
 export const LEGACY_USER_STATE_DIR_NAME = ".agentstate";
 export const USER_STATE_MARKER_FILE_NAME = "state.json";
@@ -83,38 +71,21 @@ const MARKER_MAX_BYTES = 256;
 const STATE_ROOT_GITIGNORE_FILE_NAME = ".gitignore";
 const STATE_ROOT_GITIGNORE_BYTES = "*\n";
 
-/** The journal an interrupted `setup migrate-state` leaves in the canonical root. */
-export const USER_STATE_MIGRATION_JOURNAL_FILE_NAME = ".migration.json";
-
-/**
- * The one refusal for a canonical root without this product's marker. Only a root that passes
- * setup's own interrupted-migration proof is sent to `migrate-state`; anything else (including a
- * journal that proof rejects) is sent to `setup`, which diagnoses it. The proof lives in the
- * migration module, loaded here only on this refusal path; ordinary state readers stay single-root.
- */
-export async function unrecognizedStateRootError(root: string, input: UserStateInput | undefined): Promise<CliError> {
-  let interrupted = false;
-  try {
-    const { inspectUserStateMigration } = await import("./user-state-migration.js");
-    interrupted = (await inspectUserStateMigration(input ?? homedir())).state === "migratable";
-  } catch {
-    interrupted = false;
-  }
-  return stateRootRefusal(root, interrupted);
+/** The one refusal for a canonical root without this product's marker: `setup` diagnoses it. */
+function unrecognizedStateRootError(root: string): CliError {
+  return new CliError("RUNTIME", `${root} is not recognized as Superbee state.`, {
+    details: { reason: "state_root_unrecognized", path: root },
+    help: `Run \`${distributionBinName()} setup\` to see what is wrong and the fix. Then re-run this command.`,
+  });
 }
 
-function stateRootRefusal(root: string, interrupted: boolean): CliError {
-  const bin = distributionBinName();
-  return interrupted
-    ? new CliError("RUNTIME", `${root} is unfinished: a state migration was interrupted.`, {
-        details: { reason: "state_migration_interrupted", path: root },
-        help: `Run \`${bin} setup migrate-state\` to finish it. Your old state files are not changed. Then re-run this command.`,
-      })
-    : new CliError("RUNTIME", `${root} is not recognized as Superbee state.`, {
-        details: { reason: "state_root_unrecognized", path: root },
-        help: `Run \`${bin} setup\` to see what is wrong and the fix. Then re-run this command.`,
-      });
-}
+/** Setup's private-state row. `command` is the exit node, which depends on which root is at fault. */
+export type UserStateInspection =
+  | { state: "ready"; reason: string }
+  | { state: "fresh"; reason: string }
+  /** Recognized as ours, usable, and carrying repairable permission drift. Never quarantined. */
+  | { state: "repairable"; reason: string; command: string }
+  | { state: "blocked"; reason: string; command: string };
 
 export type UserStateInput=string|UserStateEnvironment;
 export class UserStatePolicyUnavailable extends Error {
@@ -270,10 +241,6 @@ async function inspectUserStateMarker(root: string, input?: UserStateInput): Pro
   }
 }
 
-export async function hasExactUserStateMarker(root: string, input?: UserStateInput): Promise<boolean> {
-  return (await inspectUserStateMarker(root, input)).recognized;
-}
-
 async function publishFileAtomic0600(
   dir: string,
   fileName: string,
@@ -326,8 +293,6 @@ export async function writeFileAtomic0600(
  * A state root that some git work tree already encloses must not be offered up by `git add -A`.
  * Written opportunistically on every ensure so roots created by earlier versions gain it, strictly
  * AFTER the ownership assertion (a foreign or half-created root never receives product bytes).
- * Migration calls it too, but only once its exact-topology assertions and journal removal are
- * complete — never during staging, which would see the file as foreign stock.
  * Inert for an ALREADY-TRACKED root, which is why it is hardening rather than the whole answer.
  */
 export async function ensureStateRootGitignore(root: string, input?: UserStateInput): Promise<void> {
@@ -402,7 +367,7 @@ async function publishCanonicalRoot(
   }
   const marker = await inspectUserStateMarker(root, input);
   if (!marker.recognized) {
-    throw await unrecognizedStateRootError(root, input);
+    throw unrecognizedStateRootError(root);
   }
 }
 
@@ -421,7 +386,7 @@ async function initializeCanonicalRoot(
 
   const marker = await inspectUserStateMarker(root, input);
   if (!marker.recognized) {
-    throw await unrecognizedStateRootError(root, input);
+    throw unrecognizedStateRootError(root);
   }
   // Ownership is proven, so drifted permissions are repaired rather than refused — the directory
   // first, so the marker is re-tightened inside an already-private root. A root already at 0700
@@ -565,10 +530,10 @@ export function ensureUserStateRootSync(input: UserStateInput = homedir()): stri
   try {
     marker = readFileSync(join(root, USER_STATE_MARKER_FILE_NAME), "utf8");
   } catch {
-    throw stateRootRefusal(root, false);
+    throw unrecognizedStateRootError(root);
   }
   if (marker !== USER_STATE_MARKER_BYTES) {
-    throw stateRootRefusal(root, false);
+    throw unrecognizedStateRootError(root);
   }
   if (currentPrivateStateHost().enforcePrivateMode) {
     chmodSync(root, DIR_MODE);
@@ -638,7 +603,7 @@ export async function inspectCanonicalUserStateRoot(input: UserStateInput = home
 
 async function assertCanonicalUserStateRootReady(input: UserStateInput): Promise<void> {
   if (await inspectCanonicalUserStateRoot(input) !== "ready") {
-    throw await unrecognizedStateRootError(canonicalUserStateDir(input), input);
+    throw unrecognizedStateRootError(canonicalUserStateDir(input));
   }
 }
 
@@ -711,7 +676,7 @@ export async function readUserStateFile(
   }
   const state = await inspectCanonicalUserStateRoot(input);
   if (state === "absent") throw missingStateError(file);
-  if (state === "conflict") throw await unrecognizedStateRootError(root, input);
+  if (state === "conflict") throw unrecognizedStateRootError(root);
   await assertPrivateDirectoryChain(root, file, input);
   return readPrivateStateFile(file, maxBytes, signal, input);
 }
@@ -974,14 +939,4 @@ export async function quarantineUserState(input: UserStateInput = homedir()): Pr
     preserved_at: userStatePathDisplay(input, preserved),
     next: { command: `${distributionBinName()} setup` },
   };
-}
-
-/** Test/migration-only helper: read the exact marker bytes without a broad directory walk. */
-export async function readUserStateMarker(input: UserStateInput = homedir()): Promise<string | null> {
-  try {
-    return await readFile(join(canonicalUserStateDir(input), USER_STATE_MARKER_FILE_NAME), "utf8");
-  } catch (error) {
-    if (errno(error) === "ENOENT") return null;
-    throw error;
-  }
 }

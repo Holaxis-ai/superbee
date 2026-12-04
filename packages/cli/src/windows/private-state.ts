@@ -62,15 +62,12 @@ export function displayPath(input: UserStateEnvironment, target: string): string
 export const windowsPrivateStateHost: PrivateStateHost = Object.freeze({
   id:'win32', enforcePrivateMode:false,
   environment:userStateEnvironment, resolvePolicy:resolveUserStatePolicy, legacyRoot, supersededRoots,
-  migrationSources: (input: UserStateEnvironment) =>
-    [...new Set([...supersededRoots(input),legacyRoot(input)])].map(root => ({root,display:displayPath(input,root),requiresMarker:root !== legacyRoot(input)})),
   displayPath, currentUid:() => undefined,
   privateRead:Object.freeze({flags:constants.O_RDONLY | constants.O_NONBLOCK, inspectBeforeOpen:true}),
   isTransientConfigReplaceError:(error: unknown) => {
     const code = error !== null && typeof error === 'object' && 'code' in error ? error.code : undefined;
     return code === 'EPERM' || code === 'EBUSY';
   },
-  sourceInspectionCommand:(_display: string, _detailed: boolean, setupCommand: string) => setupCommand,
   bundleBoundaryRecovery:(rootDisplay: string, setupCommand: string) =>
     `${rootDisplay} lives inside it — choose a project directory outside private state, open it, and run ${setupCommand} init --create-only --dir .superbee`,
 });

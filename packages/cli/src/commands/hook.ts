@@ -43,7 +43,6 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { createHash } from "node:crypto";
 import { parseArgs } from "node:util";
 import {
   computeCodexConfigUpdate,
@@ -65,7 +64,6 @@ import {
   classifyHookCommand,
   classifyHookEntry,
   isOwnedHookCompatibility,
-  isRetiredHookCommand,
   renderGeneratedHookToken,
   tokenizeGeneratedHookCommand,
   type HookCompatibility,
@@ -79,7 +77,6 @@ import { readRegularFileTextNoFollowSync } from "../nofollow-read.js";
 import { inspectHookLaunchAvailability, type HookLaunchAvailability } from "../hook-launch-availability.js";
 import { integrationChangeReceipt, type IntegrationHost } from "../integration-receipt.js";
 import { readTurnEndGitBoards, recordTurnEndGitBoards } from "./turn-end.js";
-import { emitRetiredWarning, retiredHookWarning, retiredPluginWarning } from "../deprecation-notices.js";
 
 export const HOOK_USAGE = `superbee hook — manage the SessionStart board-aware hook
 
@@ -92,9 +89,7 @@ Installs (or removes) a SessionStart hook that runs \`session-start\` — a time
 board pull, then the home view — as ambient context at the start of every agent session, for
 Claude Code, Codex, AND OpenCode. Idempotent: re-installing the same hook is a no-op; uninstalling
 an absent hook is a no-op. Re-run install after upgrading from a pre-session-start version: the
-old hook rendered the home view without pulling the board first. Install also replaces an
-unedited hook or OpenCode plugin written by aslite or agentstate-lite, and warns about an edited
-one (RETIRED_HOOK), which it leaves for you to delete.
+old hook rendered the home view without pulling the board first.
 
 For npm distribution, install must run from a verified global install (\`npm install -g
 superbee\`). One-off npx execution remains supported for read-only/trial commands but cannot
@@ -147,8 +142,6 @@ export const TURN_END_SUBCOMMAND = "turn-end";
 export const TURN_END_HOOK_TIMEOUT_SECONDS = 30;
 /** The OpenCode plugin filename (SDK naming convention for this marker) and its managed-file marker. */
 const OPENCODE_PLUGIN_FILENAME = "axi-superbee.js";
-/** Where the retired agentstate-lite packages wrote their OpenCode plugin. */
-const LEGACY_OPENCODE_PLUGIN_FILENAME = "axi-agentstate-lite.js";
 const OPENCODE_MANAGED_MARKER = `axi-sdk-js managed opencode plugin: ${HOOK_MARKER}`;
 
 /**
@@ -542,66 +535,12 @@ export function readHookStatus(settings: HookSettings): { installed: boolean; co
     : { installed: status.installed, command: status.command };
 }
 
-/** A hook command that names a retired package, however it was edited. */
-const RETIRED_NAME = /(?:^|[\s/"'\\])(?:@holaxis\/)?(?:aslite|agentstate-lite)(?:[\s/."'\\]|$)/;
-
-/**
- * Session hooks the retired packages left in one settings file: `exact` ones are unedited, and
- * `hook install` replaces them; `edited` ones name an old package but are the user's own now.
- */
-export function retiredHookEntries(settings: HookSettings): { exact: number; edited: number } {
-  const found = { exact: 0, edited: 0 };
-  const visit = (entry: HookEntry | undefined, location: "SessionStart" | "session_start", matcher?: unknown) => {
-    if (typeof entry?.command !== "string") return;
-    const owned = isOwnedHookCompatibility(
-      classifyHookEntry({ entry, location, matcher, timeoutSeconds: HOOK_TIMEOUT_SECONDS }),
-    );
-    const tokens = tokenizeGeneratedHookCommand(entry.command);
-    if (owned && tokens && isRetiredHookCommand(tokens)) found.exact += 1;
-    else if (!owned && RETIRED_NAME.test(entry.command)) found.edited += 1;
-  };
-  const hooks = settings.hooks;
-  if (Array.isArray(hooks?.SessionStart)) {
-    for (const group of hooks.SessionStart) {
-      if (Array.isArray(group?.hooks)) for (const entry of group.hooks) visit(entry, "SessionStart", group.matcher);
-    }
-  }
-  if (Array.isArray(hooks?.session_start)) for (const entry of hooks.session_start) visit(entry, "session_start");
-  return found;
-}
-
-/**
- * The RETIRED_HOOK warnings for one scope: edited old hooks and an edited old OpenCode plugin,
- * which Superbee leaves in place. Read-only and lenient; it never throws.
- */
-export function retiredHookWarnings(targets: HookTargets): string[] {
-  const warnings: string[] = [];
-  try {
-    for (const path of [targets.claudeSettings, targets.codexHooks]) {
-      if (retiredHookEntries(readSettings(path)).edited > 0) warnings.push(retiredHookWarning(collapseHomeDirectory(path)));
-    }
-    const plugin = readOpenCodeHookStatus(targets.legacyOpencodePlugin);
-    if (plugin.compatibility.state === "unmanaged") {
-      warnings.push(retiredPluginWarning(collapseHomeDirectory(targets.legacyOpencodePlugin)));
-    }
-  } catch {
-    // Guidance never outranks the command.
-  }
-  return warnings;
-}
-
-/** Show {@link retiredHookWarnings} on stderr. */
-export function emitRetiredHookWarnings(targets: HookTargets): void {
-  for (const warning of retiredHookWarnings(targets)) emitRetiredWarning("RETIRED_HOOK", warning);
-}
-
 /** The per-runtime target files for one resolved scope. */
 export interface HookTargets {
   claudeSettings: string;
   codexHooks: string;
   codexConfig: string;
   opencodePlugin: string;
-  legacyOpencodePlugin: string;
 }
 
 function targetsForBase(base: string, platform: string = process.platform): HookTargets {
@@ -611,7 +550,6 @@ function targetsForBase(base: string, platform: string = process.platform): Hook
     codexHooks: paths.join(base, ".codex", "hooks.json"),
     codexConfig: paths.join(base, ".codex", "config.toml"),
     opencodePlugin: paths.join(base, ".config", "opencode", "plugins", OPENCODE_PLUGIN_FILENAME),
-    legacyOpencodePlugin: paths.join(base, ".config", "opencode", "plugins", LEGACY_OPENCODE_PLUGIN_FILENAME),
   };
 }
 
@@ -630,7 +568,6 @@ export function globalHookTargets(
     codexHooks: paths.join(codexHome, "hooks.json"),
     codexConfig: paths.join(codexHome, "config.toml"),
     opencodePlugin: paths.join(opencodeHome, "plugins", OPENCODE_PLUGIN_FILENAME),
-    legacyOpencodePlugin: paths.join(opencodeHome, "plugins", LEGACY_OPENCODE_PLUGIN_FILENAME),
   };
 }
 
@@ -862,30 +799,6 @@ export function buildOpenCodePluginSource(
   });
 }
 
-/**
- * SHA-256 of each OpenCode plugin source the retired aslite and agentstate-lite packages wrote, with
- * the per-install `command` and `commandArgs` values blanked by {@link retiredPluginDigest}. A match
- * whose command is a retired hook command is an unedited old plugin, which `hook install` removes.
- */
-const RETIRED_OPENCODE_PLUGIN_SHA256: readonly string[] = [
-  "9a899eff9dc60e0210a40920a48b43b03396a7cc99d29cd97a76367ef8237fa0", // last args-aware generator
-  "d1780ea788f726cfcd985fdf7f8192a2acdc3a27318c6283315e64b8c03dfd1c", // published @holaxis/aslite pre.3
-  "5fa68b3da72d36d648f05c99b01303695f1f671aa4203d5316b5c7c374586a18", // pre-argv axi-sdk-js generator
-];
-
-/** Blanks a per-install line only when its whole value is JSON, so code appended to it changes the digest. */
-function retiredPluginDigest(source: string): string {
-  const blanked = source.replace(/^const (command|commandArgs) = (.*);$/gm, (line, name: string, value: string) => {
-    try {
-      JSON.parse(value);
-      return `const ${name} = <>;`;
-    } catch {
-      return line;
-    }
-  });
-  return createHash("sha256").update(blanked).digest("hex");
-}
-
 interface OpenCodeHookStatus {
   installed: boolean;
   compatibility: HookCompatibility;
@@ -977,22 +890,6 @@ function readOpenCodeHookStatus(path: string, expectedSource?: string): OpenCode
     return { installed: true, compatibility, command: launchCommand };
   }
 
-  if (
-    typeof command === "string" &&
-    (args === undefined || (Array.isArray(args) && args.every((arg) => typeof arg === "string"))) &&
-    RETIRED_OPENCODE_PLUGIN_SHA256.includes(retiredPluginDigest(comparableSource)) &&
-    isRetiredHookCommand([command, ...((args ?? []) as string[])])
-  ) {
-    return {
-      installed: true,
-      compatibility: {
-        state: "legacy_identity",
-        reason: "recognized OpenCode plugin written by aslite or agentstate-lite; hook install removes it",
-        remedy: `re-run \`${distributionBinName()} hook install\` from the durable global npm installation`,
-      },
-    };
-  }
-
   return {
     installed: false,
     compatibility: {
@@ -1000,39 +897,6 @@ function readOpenCodeHookStatus(path: string, expectedSource?: string): OpenCode
       reason: "plugin file does not exactly match a known generated source",
     },
   };
-}
-
-function readOpenCodeTargetsStatus(
-  targets: HookTargets,
-  expectedSource?: string,
-): OpenCodeHookStatus {
-  const canonical = readOpenCodeHookStatus(targets.opencodePlugin, expectedSource);
-  const legacy = readOpenCodeHookStatus(targets.legacyOpencodePlugin);
-  const owned = [canonical, legacy].filter((status) => status.installed);
-  if (owned.length > 1) {
-    return {
-      installed: true,
-      compatibility: {
-        state: "stale",
-        reason: "found both canonical and legacy generated OpenCode plugins; exactly one is expected",
-        remedy: `re-run \`${distributionBinName()} hook install\` from the durable global npm installation`,
-      },
-    };
-  }
-  if (owned.length === 1) return owned[0]!;
-  if (
-    canonical.compatibility.state === "unmanaged" ||
-    legacy.compatibility.state === "unmanaged"
-  ) {
-    return {
-      installed: false,
-      compatibility: {
-        state: "unmanaged",
-        reason: "OpenCode plugin files exist, but none is an exact generated form",
-      },
-    };
-  }
-  return canonical;
 }
 
 function openCodeClaimPath(path: string): string {
@@ -1114,7 +978,7 @@ export function hookNeedsUpdate(bases?: string[], deps: HookLocationDeps = {}): 
       const s = readHookCompatibilityStatus(readSettings(p));
       if (s.installed && s.compatibility.state !== "current") return true;
     }
-    const opencode = readOpenCodeTargetsStatus(targets);
+    const opencode = readOpenCodeHookStatus(targets.opencodePlugin);
     if (opencode.installed && opencode.compatibility.state !== "current") return true;
   }
   return false;
@@ -1133,7 +997,7 @@ export function hookInstalled(bases?: string[], deps: HookLocationDeps = {}): bo
     for (const p of [targets.claudeSettings, targets.codexHooks]) {
       if (readHookCompatibilityStatus(readSettings(p)).installed) return true;
     }
-    if (readOpenCodeTargetsStatus(targets).installed) return true;
+    if (readOpenCodeHookStatus(targets.opencodePlugin).installed) return true;
   }
   return false;
 }
@@ -1194,8 +1058,8 @@ export function inspectHookStatus(
   };
   const claude = inspectSettingsTarget(targets.claudeSettings);
   const codex = inspectSettingsTarget(targets.codexHooks);
-  const opencode = readOpenCodeTargetsStatus(
-    targets,
+  const opencode = readOpenCodeHookStatus(
+    targets.opencodePlugin,
     expectedLaunch
       ? buildOpenCodePluginSource(expectedLaunch.program, expectedLaunch.args)
       : undefined,
@@ -1288,7 +1152,6 @@ export async function hook(argv: string[], deps: Partial<HookDeps> = {}): Promis
 
   if (sub === "status") {
     const inspection = inspectHookStatus(scope, deps);
-    emitRetiredHookWarnings(inspection.targets);
     const { claude_code: claude, codex, opencode } = inspection.hosts;
     stdout(
       render(
@@ -1387,8 +1250,6 @@ export async function hook(argv: string[], deps: Partial<HookDeps> = {}): Promis
       });
     }
     const command = launch.command;
-    const notes: string[] = [];
-    const replacedOld = (path: string) => notes.push(`Removed old aslite hook from ${collapseHomeDirectory(path)}. Installed superbee hook.`);
     const stopHosts: IntegrationHost[] = [];
     const changedByHost: Partial<Record<IntegrationHost, boolean>> = {};
     // Claude Code settings.json + Codex hooks.json: OUR SDK-modeled pure updater, recognizing
@@ -1423,7 +1284,6 @@ export async function hook(argv: string[], deps: Partial<HookDeps> = {}): Promis
           changed = changed || stopChanged;
         }
         if (changed) writeSettings(target, updated);
-        if (retiredHookEntries(read.settings).exact > 0) replacedOld(target);
         if (wantsStop) stopHosts.push(host);
         changedByHost[host] = changed;
       } catch (err) {
@@ -1447,11 +1307,7 @@ export async function hook(argv: string[], deps: Partial<HookDeps> = {}): Promis
       if (currentStatus.compatibility.state === "unmanaged") {
         refusals.push(`${collapseHomeDirectory(targets.opencodePlugin)}: refusing to overwrite unmanaged OpenCode plugin`);
       } else {
-        const installed = installOpenCodePlugin(targets.opencodePlugin, next);
-        if (currentStatus.compatibility.state === "legacy_identity") replacedOld(targets.opencodePlugin);
-        const removedLegacy = removeOwnedOpenCodePlugin(targets.legacyOpencodePlugin);
-        if (removedLegacy) replacedOld(targets.legacyOpencodePlugin);
-        changedByHost.opencode = installed || removedLegacy;
+        changedByHost.opencode = installOpenCodePlugin(targets.opencodePlugin, next);
       }
     } catch (err) {
       failTarget(targets.opencodePlugin, err);
@@ -1493,7 +1349,6 @@ export async function hook(argv: string[], deps: Partial<HookDeps> = {}): Promis
           }
         : { installed: false, opt_in: `${cliInvocation()} hook install --turn-end-sync` },
       ...lifecycle,
-      ...(notes.length > 0 ? { notes } : {}),
       targets: {
         claude_code: collapseHomeDirectory(targets.claudeSettings),
         codex: collapseHomeDirectory(targets.codexHooks),
@@ -1501,7 +1356,6 @@ export async function hook(argv: string[], deps: Partial<HookDeps> = {}): Promis
       },
     };
     stdout(render({ hook: out }, mode));
-    emitRetiredHookWarnings(targets);
     return;
   }
 
@@ -1535,13 +1389,11 @@ export async function hook(argv: string[], deps: Partial<HookDeps> = {}): Promis
     );
     return;
   }
-  for (const path of [targets.opencodePlugin, targets.legacyOpencodePlugin]) {
-    const openCodeStatus = readOpenCodeHookStatus(path);
-    if (openCodeStatus.installed) {
-      changed = removeOwnedOpenCodePlugin(path) || changed;
-    } else if (openCodeStatus.compatibility.state === "unmanaged") {
-      notes.push(`preserved unmanaged OpenCode plugin: ${collapseHomeDirectory(path)}`);
-    }
+  const openCodeStatus = readOpenCodeHookStatus(targets.opencodePlugin);
+  if (openCodeStatus.installed) {
+    changed = removeOwnedOpenCodePlugin(targets.opencodePlugin) || changed;
+  } else if (openCodeStatus.compatibility.state === "unmanaged") {
+    notes.push(`preserved unmanaged OpenCode plugin: ${collapseHomeDirectory(targets.opencodePlugin)}`);
   }
   stdout(
     render(

@@ -50,7 +50,7 @@ test("hook launch availability agrees across status and setup without changing g
         const plan = buildSetupPlan({
           host, scope: "project",
           distribution: { allowed: true, state: "durable_global", reason: "durable", persistent: true },
-          state: { state: "ready", reason: "current", records: 0 },
+          state: { state: "ready", reason: "current" },
           skill: { canonical: { state: "installed" } },
           hook: observed,
           workspace: { bundle: "selected", catalog: "ready", selected_registered: true },
@@ -65,7 +65,7 @@ test("hook launch availability agrees across status and setup without changing g
           const overlap = buildSetupPlan({
             host, scope: "user",
             distribution: { allowed: true, state: "durable_global", reason: "durable", persistent: true },
-            state: { state: "ready", reason: "current", records: 0 },
+            state: { state: "ready", reason: "current" },
             skill: { canonical: { state: "installed" } },
             hook: { ...observed, launchAvailability: { state: "available", reason: "user launch files are accessible" } },
             projectHook: observed,
@@ -119,7 +119,7 @@ test("missing user launch files never bypass project hook overlap or inspection 
     const input: SetupPlanInput = {
       host, scope: "user",
       distribution: { allowed: true, state: "durable_global", reason: "durable", persistent: true },
-      state: { state: "ready", reason: "current", records: 0 },
+      state: { state: "ready", reason: "current" },
       skill: { canonical: { state: "installed" } },
       hook: {
         installed: true, compatibility: { state: "current", reason: "generated" },

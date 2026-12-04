@@ -18,7 +18,6 @@ import {
   realpathSync,
   rmSync,
   statSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -204,7 +203,7 @@ const RECOVERABILITY_ROWS: readonly RecoverabilityRow[] = [
         new RegExp(`preserved_at: .*${quarantined[0]!}/\\.superbee-state`),
         "the CLI receipt names the preserved root",
       );
-      const rerun = runCli(["setup", "migrate-state", "--json"], { cwd: f.project, home: f.home });
+      const rerun = runCli(["setup", "--host", "codex", "--json"], { cwd: f.project, home: f.home });
       assert.equal(rerun.status, 0, "the rerun the remedy points at must now succeed");
     },
   },
@@ -213,7 +212,7 @@ const RECOVERABILITY_ROWS: readonly RecoverabilityRow[] = [
     arrange: (f) => {
       rmSync(path.join(f.stateRoot, "state.json"), { force: true });
     },
-    trigger: () => ({ argv: ["setup", "migrate-state", "--json"], commandLine: "superbee setup migrate-state --json" }),
+    trigger: () => ({ argv: ["setup", "harden-state", "--json"], commandLine: "superbee setup harden-state --json" }),
     expectStatus: 5,
     help: /help: superbee setup/,
     remedy: () => ({ command: "superbee setup" }),
@@ -285,51 +284,6 @@ const RECOVERABILITY_ROWS: readonly RecoverabilityRow[] = [
       assert.equal(statSync(path.join(f.stateRoot, "state.json")).mode & 0o777, 0o600, "the marker mode is repaired");
       const listed = runCli(["catalog", "list", "--json"], { cwd: f.project, home: f.home });
       assert.equal(listed.status, 0, "and the records stay reachable THROUGH the product");
-    },
-  },
-  {
-    // The migration SOURCE side of the same property: `~/.agentstate -> ~/dotfiles/agentstate` is
-    // an ordinary dotfile layout, and reporting it as absent abandoned everything it held.
-    label: "R8 — a migration source that exists but is not a real directory",
-    arrange: (f) => {
-      rmSync(f.stateRoot, { recursive: true, force: true });
-      const real = path.join(f.home, "dotfiles", "agentstate");
-      mkdirSync(real, { recursive: true, mode: 0o700 });
-      chmodSync(real, 0o700);
-      for (const [name, bytes] of [["catalog.json", CATALOG_BYTES], ["okf-config.json", CREDENTIAL_BYTES]] as const) {
-        writeFileSync(path.join(real, name), bytes, { mode: 0o600 });
-        chmodSync(path.join(real, name), 0o600);
-      }
-      symlinkSync(real, path.join(f.home, ".agentstate"), "dir");
-    },
-    trigger: () => ({
-      argv: ["setup", "migrate-state", "--json"],
-      commandLine: "superbee setup migrate-state --json",
-    }),
-    expectStatus: 5,
-    help: /help: ls -ld ~\/\.agentstate/,
-    inspectRefusal: (output) => {
-      assert.match(output, /legacy operational state at ~\/\.agentstate exists but is not a real directory/);
-      assert.doesNotMatch(output, /nothing_to_migrate/, "detected uncertainty must never read as absence");
-    },
-    remedy: (output) => {
-      const start = output.indexOf("help: ") + "help: ".length;
-      const end = output.indexOf("\n", start);
-      return { command: output.slice(start, end === -1 ? undefined : end).trim() };
-    },
-    // The exit node here is an inspection: what to do with a symlinked dotfile root is the
-    // operator's decision, and no rearrangement of their $HOME may be prescribed for them.
-    effect: "guidance-only",
-    verify: (f) => {
-      const real = path.join(f.home, "dotfiles", "agentstate");
-      assert.equal(readFileSync(path.join(real, "okf-config.json"), "utf8"), CREDENTIAL_BYTES, "sources are preserved");
-      assert.equal(readFileSync(path.join(real, "catalog.json"), "utf8"), CATALOG_BYTES);
-      assert.equal(existsSync(f.stateRoot), false, "a blocked source never claims the canonical root");
-      const conducted = runCli(["setup", "--host", "codex", "--json"], { cwd: f.project, home: f.home });
-      const row = stateRow(conducted.stdout);
-      assert.equal(row.state, "blocked", "the conductor agrees with the leaf");
-      assert.match(row.reason, /~\/\.agentstate/, "and the reason names the root that is blocking");
-      assert.doesNotMatch(row.command ?? "", /\.superbee-state/, "never the other root's exit node");
     },
   },
 ];
@@ -428,7 +382,7 @@ test("recoverability: every row in the table is accounted for", () => {
   assert.equal(labels.length, new Set(labels).size, "duplicate rows");
   assert.deepEqual(
     labels.map((label) => label.slice(0, 2)),
-    ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8"],
+    ["R1", "R2", "R3", "R4", "R5", "R6", "R7"],
     "the table covers the specification's section 8 in order; a new refusal appends a row",
   );
 });

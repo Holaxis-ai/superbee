@@ -1,23 +1,23 @@
 import { renderUsage } from "../output.js";
-// `superbee setup` — one read-only AXI conductor plus one explicit, bounded state-migration leaf.
+// `superbee setup` — one read-only AXI conductor plus the private-state recovery leaves.
 
 import { assertLocalCreationProject, resolveOnboardingRoute } from "../local-onboarding.js";
-import { currentExistingGitBoard } from "../runtime-context.js";
-import { statSync } from "node:fs";
+import { currentExistingGitBoard, distributionBinName } from "../runtime-context.js";
+import { lstatSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { unsafeProjectDir } from "../no-bundle-guidance.js";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { parseSelectorOrUsage } from "../args.js";
 import { CONVENTIONAL_BUNDLE_DIR_NAME, LEGACY_CONVENTIONAL_BUNDLE_DIR_NAME, ownConventionalBoardRoot, resolveLocalBundleTarget, resolveProjectBinding, samePhysicalPath, type LocalBundleTarget } from "../bundle.js";
 import { cliVersion } from "../build-identity.js";
 import { detectBoardChannel } from "../board-runtime.js";
 import type { ChannelDetection } from "@superbee/board-git";
-import { catalogLabelCandidates, listCatalogEntries, type CatalogEntryView } from "../catalog.js";
+import { CATALOG_FILE_NAME, catalogLabelCandidates, listCatalogEntries, type CatalogEntryView } from "../catalog.js";
 import { CLI_LEAVES } from "../command-spec.js";
 import { commandToken } from "../command-text.js";
 import { CliError } from "../errors.js";
-import { emitDeprecationNotice } from "../deprecation-notices.js";
+import { CRED_FILE_NAME } from "../credentials.js";
 import { SETUP_HOSTS, type SetupHost, type SetupHostId } from "../setup-hosts.js";
 import { MCP_APP_INSTALL } from "../integration-guidance.js";
 import { normalizeInstallScope, type InstallScope } from "../install-scope.js";
@@ -40,27 +40,26 @@ import {
   type SetupSkillHostState,
   type SetupWorkspaceState,
 } from "../setup-plan.js";
-import { emitRetiredHookWarnings, inspectHookStatus, type HookStatusInspection } from "./hook.js";
+import { inspectHookStatus, type HookStatusInspection } from "./hook.js";
 import { setupHosted } from "./setup-hosted.js";
-import { emitRetiredSkillWarnings, inspectSkillStatus, type SkillStatusInspection } from "./skill.js";
+import { inspectSkillStatus, type SkillStatusInspection } from "./skill.js";
 import {
   hardenUserState,
+  inspectCanonicalUserStateRootDetail,
+  legacyUserStateDir,
   quarantineUserState,
+  resolveUserStatePolicy,
+  supersededUserStateDirs,
+  userStatePathDisplay,
+  type UserStateInspection,
   type UserStateRecoveryReceipt,
 } from "../user-state.js";
-import {
-  inspectUserStateMigration,
-  migrateUserState,
-  type UserStateMigrationInspection,
-  type UserStateMigrationReceipt,
-} from "../user-state-migration.js";
 
 export const SETUP_USAGE = `superbee setup: inspect setup readiness and return the next action for the calling agent
 
 Usage:
   superbee setup [--host codex|claude-code|claude-desktop|opencode]
                  [--scope project|user] [--project <dir> | --no-project] [--json]
-  superbee setup migrate-state [--json]
   superbee setup harden-state [--json]
   superbee setup quarantine-state [--json]
   superbee setup hosted [--url <hosted-url>] [--workspace <id>] [--json]
@@ -89,12 +88,6 @@ ${MCP_APP_INSTALL.guide}
 
 Without --host, the command reports private-state health plus the four bounded supported host
 surfaces. A required state remedy comes first; otherwise the calling agent selects the exact host.
-
-When setup reports validated legacy operational state, migrate-state copies only the private
-catalog, remote credentials, and immutable View approvals into Superbee's canonical state root.
-It never moves bundles or deletes legacy bytes. Sync state and sync conflict copies are not copied;
-they stay in the legacy folder, and the receipt's left_behind names where. The explicit command is
-the authorization event.
 
 A catalog entry preserves a workspace for explicit selection; it never selects that workspace
 as the current project's context. Do not read, write, orient from, or sync a cataloged workspace
@@ -141,10 +134,8 @@ export interface SetupInspection {
   hook?: HookStatusInspection;
   projectHook?: HookStatusInspection;
   projectHookUnavailable?: boolean;
-  /** The launch directory's project hook, read only to warn about a legacy hook; never planned on. */
-  launchProjectHook?: HookStatusInspection;
   workspace: SetupWorkspaceState;
-  state: UserStateMigrationInspection;
+  state: UserStateInspection;
 }
 
 export interface SetupDeps {
@@ -157,8 +148,7 @@ export interface SetupDeps {
   resolveBundle: (startDir: string) => Promise<LocalBundleTarget>;
   inspectBoard: (startDir: string) => Promise<ChannelDetection>;
   listCatalog: (home: string) => Promise<CatalogEntryView[]>;
-  inspectState: (home: string) => Promise<UserStateMigrationInspection>;
-  migrateState: (home: string) => Promise<UserStateMigrationReceipt>;
+  inspectState: (home: string) => Promise<UserStateInspection>;
   hardenState: (home: string) => Promise<UserStateRecoveryReceipt>;
   quarantineState: (home: string) => Promise<UserStateRecoveryReceipt>;
   invocation: () => string;
@@ -323,15 +313,6 @@ async function inspectAll(
       }
     }
   }
-  let launchProjectHook: HookStatusInspection | undefined;
-  // Without a chosen project folder, the launch folder's hook still loads, so it is read to warn.
-  if (projectSelection !== "confirmed" && !projectHook && targets.some((target) => target.id !== "claude-desktop")) {
-    try {
-      launchProjectHook = deps.inspectHook("project");
-    } catch {
-      launchProjectHook = undefined;
-    }
-  }
   const state = await deps.inspectState(deps.home());
   return {
     distribution: deps.inspectDistribution(),
@@ -339,19 +320,53 @@ async function inspectAll(
     hook,
     projectHook,
     projectHookUnavailable,
-    launchProjectHook,
     workspace,
     state,
   };
 }
 
-/** What only setup can see: old host configuration that no ordinary command ever reads. */
-function emitSetupDeprecationNotices(inspection: SetupInspection): void {
-  for (const hook of [inspection.hook, inspection.projectHook ?? inspection.launchProjectHook]) {
-    if (hook) emitRetiredHookWarnings(hook.targets);
+/** The last release whose `setup migrate-state` copies private state from an older location. */
+const LAST_MIGRATING_RELEASE = "superbee@0.4.10";
+const OLDER_STATE_RECORDS = [CATALOG_FILE_NAME, CRED_FILE_NAME, "view-authorizations"];
+
+/**
+ * The private-state row of setup. State an older release kept elsewhere (`~/.agentstate`, or a
+ * pre-release `~/.config/superbee`) is not read or copied: while no current root exists, setup stops
+ * and names the last release that copies it.
+ */
+export async function inspectUserState(home: string): Promise<UserStateInspection> {
+  const policy = resolveUserStatePolicy(home);
+  if (policy.state === "blocked") {
+    return { state: "blocked", reason: policy.reason ?? "the selected host private-state location is unavailable", command: "superbee setup" };
   }
-  if (inspection.skill) emitRetiredSkillWarnings(inspection.skill);
-  if (inspection.state.state === "migratable") emitDeprecationNotice("DEPRECATED_LEGACY_USER_STATE");
+  const canonical = await inspectCanonicalUserStateRootDetail(home);
+  if (canonical.state === "ready") {
+    return canonical.hardening === "loose"
+      ? { state: "repairable", reason: "the canonical Superbee user-state root is recognized but its permissions are group- or world-accessible", command: `${distributionBinName()} setup harden-state` }
+      : { state: "ready", reason: "the canonical Superbee user-state root is ready" };
+  }
+  if (canonical.state === "conflict") {
+    return { state: "blocked", reason: "the canonical Superbee user-state root is unrecognized", command: `${distributionBinName()} setup quarantine-state` };
+  }
+  for (const root of [legacyUserStateDir(home), ...supersededUserStateDirs(home)]) {
+    if (OLDER_STATE_RECORDS.some((name) => pathExists(join(root, name)))) {
+      return {
+        state: "blocked",
+        reason: `${userStatePathDisplay(home, root)} holds private state from an older release, which this version does not copy; copy it with the last release that does, or move that folder aside to start fresh`,
+        command: `npx ${LAST_MIGRATING_RELEASE} setup migrate-state`,
+      };
+    }
+  }
+  return { state: "fresh", reason: "no Superbee user-state root exists yet" };
+}
+
+function pathExists(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const LOCAL_SETUP_USAGE = "superbee setup [--project <folder> | --no-project] [--json]\nChoose a folder for a local bundle, then follow each action from its cwd. Existing standalone Git boards can be listed and read.";
@@ -431,24 +446,16 @@ export async function setup(argv: string[], injected: Partial<SetupDeps> = {}): 
           kind: "selected",
           leaf: CLI_LEAVES.setup,
           data: [],
-          payload: { action: "inspect" as "inspect" | "migrate" | "harden" | "quarantine" },
+          payload: { action: "inspect" as "inspect" | "harden" | "quarantine" },
         };
       }
       const [subcommand, ...data] = positionals;
-      if (subcommand === "migrate-state") {
-        return {
-          kind: "selected",
-          leaf: CLI_LEAVES.setupMigrateState,
-          data,
-          payload: { action: "migrate" as "inspect" | "migrate" | "harden" | "quarantine" },
-        };
-      }
       if (subcommand === "harden-state") {
         return {
           kind: "selected",
           leaf: CLI_LEAVES.setupHardenState,
           data,
-          payload: { action: "harden" as "inspect" | "migrate" | "harden" | "quarantine" },
+          payload: { action: "harden" as "inspect" | "harden" | "quarantine" },
         };
       }
       if (subcommand === "quarantine-state") {
@@ -456,7 +463,7 @@ export async function setup(argv: string[], injected: Partial<SetupDeps> = {}): 
           kind: "selected",
           leaf: CLI_LEAVES.setupQuarantineState,
           data,
-          payload: { action: "quarantine" as "inspect" | "migrate" | "harden" | "quarantine" },
+          payload: { action: "quarantine" as "inspect" | "harden" | "quarantine" },
         };
       }
       return { kind: "unknown", token: subcommand };
@@ -509,8 +516,7 @@ export async function setup(argv: string[], injected: Partial<SetupDeps> = {}): 
     resolveBundle: injected.resolveBundle ?? ((startDir) => resolveLocalBundleTarget(undefined, startDir)),
     inspectBoard: injected.inspectBoard ?? inspectSetupBoard,
     listCatalog: injected.listCatalog ?? listCatalogEntries,
-    inspectState: injected.inspectState ?? inspectUserStateMigration,
-    migrateState: injected.migrateState ?? migrateUserState,
+    inspectState: injected.inspectState ?? inspectUserState,
     hardenState: injected.hardenState ?? hardenUserState,
     quarantineState: injected.quarantineState ?? quarantineUserState,
     invocation: injected.invocation ?? cliInvocation,
@@ -527,9 +533,7 @@ export async function setup(argv: string[], injected: Partial<SetupDeps> = {}): 
       });
     }
     try {
-      if (parsed.selection.payload.action === "migrate") {
-        stdout(render({ migration: await deps.migrateState(deps.home()) }, resolveMode(values)));
-      } else if (parsed.selection.payload.action === "harden") {
+      if (parsed.selection.payload.action === "harden") {
         stdout(render({ state_recovery: await deps.hardenState(deps.home()) }, resolveMode(values)));
       } else {
         stdout(render({ state_recovery: await deps.quarantineState(deps.home()) }, resolveMode(values)));
@@ -545,12 +549,10 @@ export async function setup(argv: string[], injected: Partial<SetupDeps> = {}): 
   if (requestedHost) {
     const target = SETUP_HOSTS.find((candidate) => candidate.id === requestedHost)!;
     const inspection = await inspectAll(scope, [target], deps, projectSelection);
-    emitSetupDeprecationNotices(inspection);
     stdout(render({ setup: planForHost(inspection, requestedHost, scope, deps.invocation().split(/\s+/), projectSelection, cwd, cwdOfferable) }, resolveMode(values)));
     return;
   }
   const inspection = await inspectAll(scope, SETUP_HOSTS, deps, projectSelection);
-  emitSetupDeprecationNotices(inspection);
   const invocation = deps.invocation().split(/\s+/);
   const state = setupStateCapability(inspection.state);
   const stateNext = setupNextForCapability(state, invocation, cwd);

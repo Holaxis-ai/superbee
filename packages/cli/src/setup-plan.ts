@@ -13,7 +13,7 @@ import type { InstallScope } from "./install-scope.js";
 import type { HookCompatibility } from "./hook-compatibility.js";
 import type { HookLaunchAvailability } from "./hook-launch-availability.js";
 import type { SkillCompatibilityState, SkillState } from "./skill-compatibility.js";
-import type { UserStateMigrationInspection } from "./user-state-migration.js";
+import type { UserStateInspection } from "./user-state.js";
 
 export type SetupRequirement = "required" | "recommended" | "not_applicable";
 export type SetupCapabilityState = "ready" | "needs_action" | "blocked" | "not_applicable";
@@ -101,7 +101,7 @@ export interface SetupPlanInput {
     readonly persistent: boolean;
     readonly failure?: PersistentInstallAuthorityFailure;
   };
-  readonly state: UserStateMigrationInspection;
+  readonly state: UserStateInspection;
   readonly skill?: SetupSkillHostState;
   readonly hook?: SetupHookHostState;
   readonly projectHook?: SetupHookHostState;
@@ -113,22 +113,13 @@ export interface SetupPlanInput {
   readonly version?: string;
 }
 
-export function setupStateCapability(state: UserStateMigrationInspection): SetupCapability {
+export function setupStateCapability(state: UserStateInspection): SetupCapability {
   if (state.state === "ready" || state.state === "fresh") {
     return {
       id: "state",
       requirement: "required",
       state: "ready",
       reason: state.reason,
-    };
-  }
-  if (state.state === "migratable") {
-    return {
-      id: "state",
-      requirement: "required",
-      state: "needs_action",
-      reason: state.reason,
-      command: "superbee setup migrate-state",
     };
   }
   // A root this product RECOGNIZES is repaired, never quarantined: it may hold the only copy of
@@ -182,8 +173,7 @@ function mutatesCapability(capability: SetupCapability): boolean {
   if (capability.id === "bundle") return command.startsWith("superbee init ") || command.startsWith("superbee sync ");
   if (capability.id === "catalog") return command.startsWith("superbee catalog add ");
   if (capability.id === "state") {
-    return command.startsWith("superbee setup migrate-state")
-      || command.startsWith("superbee setup harden-state")
+    return command.startsWith("superbee setup harden-state")
       || command.startsWith("superbee setup quarantine-state")
       || command.startsWith("chmod ")
       || command.includes(" mv ");
@@ -219,7 +209,6 @@ function actionDescription(capability: SetupCapability): string {
   const command = capability.command ?? "";
   if (command.startsWith("superbee skill install")) return "Install Superbee's Agent Skill for the selected scope.";
   if (command.startsWith("superbee hook install")) return "Install Superbee's SessionStart hook for the selected scope.";
-  if (command.startsWith("superbee setup migrate-state")) return "Migrate validated legacy private state into Superbee's canonical user-state directory.";
   if (command.startsWith("superbee setup harden-state")) return "Repair permissions on Superbee's recognized private-state directory.";
   if (command.startsWith("superbee setup quarantine-state")) return "Preserve unrecognized private state by moving it aside before setup continues.";
   if (command.startsWith("npm install ")) return "Install Superbee into the user's global npm prefix.";
