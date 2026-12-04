@@ -214,22 +214,53 @@ export function operationFailure(error: unknown): unknown {
 }
 
 /** How a command says a refusal: `failure` is what `cliErrorFor` found behind it; `refusal` is the
- * answer's, and whether the operation threw it. */
-export type RefusalWords = (failure: unknown, refusal: RefusalAnswer["error"] & { readonly thrown: boolean }) => unknown;
+ * answer's, whether the operation threw it, and what it threw (`error`). */
+export type RefusalWords = (
+  failure: unknown,
+  refusal: RefusalAnswer["error"] & { readonly thrown: boolean; readonly error?: unknown },
+) => unknown;
+
+const utf8Bytes = (value: unknown) => (typeof value === "string" ? new TextEncoder().encode(value).byteLength : 0);
+const longest = (values: unknown) => (Array.isArray(values) ? Math.max(0, ...values.map(utf8Bytes)) : 0);
+const countOf = (value: unknown) => (value !== null && typeof value === "object" ? Object.keys(value).length : 0);
+
+/** The contracts' size limits a local command can exceed, each said in plain words when `input` is
+ * over it: the input, how big it is, and the limit. */
+const INPUT_LIMITS: readonly ((input: Record<string, unknown>) => string | undefined)[] = [
+  ({ documentId: id }) => (utf8Bytes(id) > 512 ? `the document id is ${utf8Bytes(id)} bytes long; the limit is 512 bytes` : undefined),
+  ({ kind }) => (utf8Bytes(kind) > 256 ? `the Kind name is ${utf8Bytes(kind)} bytes long; the limit is 256 bytes` : undefined),
+  ({ field }) => (utf8Bytes(field) > 256 ? `the field name is ${utf8Bytes(field)} bytes long; the limit is 256 bytes` : undefined),
+  ({ values }) => (Array.isArray(values) && values.length > 64 ? `${values.length} values were given; the limit is 64` : undefined),
+  ({ values }) => (longest(values) > 256 ? `a value is ${longest(values)} bytes long; the limit is 256 bytes` : undefined),
+  ({ recipe }) => (utf8Bytes(recipe) > 1024 ? `the recipe id is ${utf8Bytes(recipe)} bytes long; the limit is 1,024 bytes` : undefined),
+  ({ frontmatter }) => (countOf(frontmatter) > 32 ? `the frontmatter has ${countOf(frontmatter)} fields; the limit is 32` : undefined),
+  ({ setFields }) => (countOf(setFields) > 32 ? `${countOf(setFields)} fields were given; the limit is 32` : undefined),
+];
 
 /**
  * The CLI error a refused run means. What the operation threw goes to `words` as the failure behind
  * the refusal (`operationFailure`), so the command says it as it always has. A refused input or
- * answer has nothing behind it: it is said with the operation's words, naming the inputs refused,
- * and the CLI code its code takes. `words` defaults to the failure as it is.
+ * answer has nothing behind it: an input over one of the contract's size limits is said in plain
+ * words (USAGE); anything else with the operation's words, naming the inputs refused, and the CLI
+ * code its code takes. `words` defaults to the failure as it is.
  */
-export function cliErrorFor(answer: RefusalAnswer, thrown: { readonly error: unknown } | undefined, words: RefusalWords = (failure) => failure): unknown {
+export function cliErrorFor(
+  answer: RefusalAnswer,
+  thrown: { readonly error: unknown } | undefined,
+  words: RefusalWords = (failure) => failure,
+  input?: unknown,
+): unknown {
   const { code, message, inputIssues } = answer.error;
   const paths = (inputIssues as readonly { readonly path: string }[] | undefined)?.map((issue) => issue.path) ?? [];
+  const over = code === "invalid_input" && input !== null && typeof input === "object"
+    ? INPUT_LIMITS.map((limit) => limit(input as Record<string, unknown>)).filter((said) => said !== undefined)
+    : [];
   const failure = thrown
     ? operationFailure(thrown.error)
-    : new CliError(refusalCliCode(code), `${message}${paths.length > 0 ? ` (${paths.join(", ")})` : ""}`);
-  return words(failure, { ...answer.error, thrown: thrown !== undefined });
+    : over.length > 0
+      ? new CliError("USAGE", `Nothing was written: ${over.join("; ")}.`)
+      : new CliError(refusalCliCode(code), `${message}${paths.length > 0 ? ` (${paths.join(", ")})` : ""}`);
+  return words(failure, { ...answer.error, thrown: thrown !== undefined, ...(thrown ? { error: thrown.error } : {}) });
 }
 
 /**
@@ -252,7 +283,7 @@ export async function runWhole<I extends z.ZodObject, D extends z.ZodObject, P e
     thrown: (error) => (thrown = { error }),
   });
   if (answer.ok) return answer.data;
-  throw cliErrorFor(answer, thrown, words);
+  throw cliErrorFor(answer, thrown, words, input);
 }
 
 /**

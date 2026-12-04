@@ -49,8 +49,7 @@ import {
   type Version,
 } from "@superbee/core";
 import { backendFor, readDocVersioned } from "@superbee/core/bundle-ops";
-import { prepareDocumentAssignments, prepareDocumentFieldAction, type FieldAction } from "@superbee/core/document-field-actions";
-import { assertTypedListPatch } from "@superbee/core/document-mutation";
+import type { FieldAction } from "@superbee/core/document-field-actions";
 import { assertOkfMutationVersion, type OkfAuthoringVersion } from "@superbee/core/okf-authoring";
 import { readRawFilesystemDocument } from "@superbee/core/publication-filesystem";
 import {
@@ -65,9 +64,10 @@ import {
   type SavedWrite,
 } from "@superbee/operations";
 import { CliError, classifyBundleError } from "./errors.js";
-import { cliOperationContext, guardedForWrites, localBundlePorts, operationFailure } from "./local-operations.js";
+import { cliOperationContext, guardedForWrites, localBundlePorts, operationFailure, runWhole, type RefusalWords } from "./local-operations.js";
 import { kindConformanceCliError } from "./kind-write.js";
 import { bodyReplaceCliError, type BodyReplacePosture } from "./body-replace-guards.js";
+import type { z } from "zod";
 
 export type MutateMode = DocumentMutationMode;
 
@@ -193,6 +193,8 @@ export async function runDelete(opts: { bundle: Bundle; id: ConceptId; expectedV
     const version = expectedVersion ?? (await storedVersion(backendFor(bundle), bundle.root, id));
     if (version === undefined) return false;
     try {
+      // The inner step, not the whole operation: a delete is how a document the contract's input
+      // bounds refuse (an id over 512 bytes) is removed, so it stays as lenient as the reads.
       // A document already gone answers ok with `changed: false`: nothing was removed.
       const { changed } = await runParsed(documentsDelete, ports, { documentId: id, expectedVersion: version }, cliOperationContext());
       return changed;
@@ -271,8 +273,11 @@ function writePorts(bundle: Bundle, registry: KindRegistry, actor: string | unde
  * most when another writer changes the document in between (Core's mutation default). */
 const WRITE_ATTEMPTS = 5;
 
-/** Whether `error` is a conflict a write decided over its own read retries: never one at the
- * caller's version, never past the attempts. */
+/** Words a whole run's refusal as the failure behind it, keeping what the operation threw in `into`. */
+const keepThrown = (into: { error?: unknown }): RefusalWords => (failure, { error }) => ((into.error = error), failure);
+
+/** Whether `error`, what a write's operation threw, is a conflict a write decided over its own read
+ * retries: never one at the caller's version, never past the attempts. */
 const retriesConflict = (error: unknown, codes: readonly string[], callerVersion: Version | undefined, attempt: number) =>
   error instanceof OperationRefusal && codes.includes(error.code) && callerVersion === undefined && attempt < WRITE_ATTEMPTS;
 
@@ -306,10 +311,10 @@ export interface UpdateRun {
 /**
  * Changes part of a stored document with `documents.update.v1`. Core's own checks run first, in its
  * order and words, as its patch ran them: the edition gate with the caller's version, the read (a
- * safe id, never a bundle's own file, absent is not found), the caller's version, then the change
- * the command decides over that read, checked as Core builds it. The operation then saves at the
- * version read. Words nothing: the failure behind a refusal (Core's error, or the checkout guard's)
- * reaches the caller as thrown, as do the command's own refusals from `change`.
+ * safe id, never a bundle's own file, absent is not found) and the caller's version. The command
+ * decides the change over that read; the whole operation checks it and saves at the version read.
+ * Words nothing: the failure behind a refusal (Core's error, or the checkout guard's) reaches the
+ * caller as thrown, as do the command's own refusals from `change`.
  */
 export async function runUpdate(run: UpdateRun): Promise<OperationWritten> {
   const { bundle, id, registry, expectedVersion } = run;
@@ -319,22 +324,15 @@ export async function runUpdate(run: UpdateRun): Promise<OperationWritten> {
     const { doc: existing, version } = await readStored(bundle, id);
     if (expectedVersion !== undefined && version !== expectedVersion) throw new VersionConflict(id, expectedVersion, version);
     const change = await run.change(structuredClone(existing), edition);
-    if ("fieldAction" in change) prepareDocumentFieldAction(existing, change.fieldAction, { registry, okfVersion: edition });
-    else {
-      const kind = registry.kinds.get(String(existing.frontmatter.type));
-      if (kind) for (const field of Object.keys(change.setFields)) assertTypedListPatch(kind, field);
-      prepareDocumentAssignments(existing, change.setFields);
-    }
     const { ports, written } = writePorts(bundle, registry, run.actor, run);
+    const thrown: { error?: unknown } = {};
     try {
-      // A field action is Core's: the CLI also replaces a Kind's declared list field whole, which the
-      // contract's schema (tags and sources) does not name. `runParsed` takes the input as given.
-      const input = { documentId: id, expectedVersion: expectedVersion ?? version, ...change } as Parameters<typeof documentsUpdate.run>[1];
-      await runParsed(documentsUpdate, ports, input, cliOperationContext());
+      const input = { documentId: id, expectedVersion: expectedVersion ?? version, ...change } as z.input<typeof documentsUpdate.input>;
+      await runWhole(documentsUpdate, ports, input, keepThrown(thrown));
       return written();
     } catch (error) {
-      if (retriesConflict(error, ["version_conflict"], expectedVersion, attempt)) continue;
-      throw operationFailure(error);
+      if (retriesConflict(thrown.error, ["version_conflict"], expectedVersion, attempt)) continue;
+      throw error;
     }
   }
 }
@@ -361,14 +359,10 @@ export interface VerifyRun {
 export async function runVerify(run: VerifyRun): Promise<OperationWritten> {
   const { bundle, id, registry, actor, expectedVersion } = run;
   const { ports, written } = writePorts(bundle, registry, actor, {});
-  try {
-    const input = { documentId: id, ...(expectedVersion === undefined ? {} : { expectedVersion }) };
-    const clock = run.clock;
-    await runParsed(documentsVerify, { ...ports, ...(clock === undefined ? {} : { clock: () => clock }) }, input, cliOperationContext());
-    return written();
-  } catch (error) {
-    throw operationFailure(error);
-  }
+  const input = { documentId: id, ...(expectedVersion === undefined ? {} : { expectedVersion }) };
+  const clock = run.clock;
+  await runWhole(documentsVerify, { ...ports, ...(clock === undefined ? {} : { clock: () => clock }) }, input);
+  return written();
 }
 
 /** What `doc write` saves: a document's whole authored frontmatter and body. */
@@ -421,21 +415,22 @@ export async function runWholeWrite(run: WholeWriteRun): Promise<OperationWritte
     }
     const { frontmatter, body } = await run.document(stored === undefined ? undefined : structuredClone(stored.doc), edition);
     const { ports, written } = writePorts(bundle, registry, run.actor, run);
+    const thrown: { error?: unknown } = {};
     try {
       if (stored === undefined) {
-        await runParsed(documentsCreate, ports, { documentId: id, expectAbsent: true, frontmatter, body }, cliOperationContext());
+        await runWhole(documentsCreate, ports, { documentId: id, expectAbsent: true, frontmatter, body }, keepThrown(thrown));
       } else {
         const input = { documentId: id, expectedVersion: run.expectedVersion ?? stored.version, frontmatter, body };
-        await runParsed(documentsReplace, ports, input, cliOperationContext());
+        await runWhole(documentsReplace, ports, input, keepThrown(thrown));
       }
       return written();
     } catch (error) {
-      const raced = mode === "overwrite" && retriesConflict(error, ["document_exists", "document_not_found", "version_conflict"], run.expectedVersion, attempt);
+      const raced = mode === "overwrite" && retriesConflict(thrown.error, ["document_exists", "document_not_found", "version_conflict"], run.expectedVersion, attempt);
       if (raced) continue;
       // Removed under the last attempt's replace: a change the write lost, as Core's overwrite says it.
-      if (mode === "overwrite" && error instanceof OperationRefusal && error.code === "document_not_found")
+      if (mode === "overwrite" && thrown.error instanceof OperationRefusal && thrown.error.code === "document_not_found")
         throw new VersionConflict(id, run.expectedVersion ?? stored?.version ?? null, null);
-      throw operationFailure(error);
+      throw error;
     }
   }
 }

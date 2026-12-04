@@ -107,6 +107,23 @@ test("a field action changes tags alone and reports its scope", async () => {
   assert.deepEqual((await store.read("tasks/b")).doc.frontmatter.tags, ["home", "garden"]);
 });
 
+test("replace-all takes a list field the Kind declares, as well as tags and sources, and nothing it refused before", async () => {
+  const { store } = await bundle();
+  const labelled = { ...TASK, fields: { ...TASK.fields, optional: ["owner", "labels"], types: { labels: "string-list" } } };
+  await store.write("conventions/task", { id: "conventions/task", frontmatter: labelled, body: "" });
+  const version = await store.write("tasks/c", { id: "tasks/c", frontmatter: { type: "Task", title: "C", stage: "open", labels: ["a"] }, body: "" });
+  const answer = await run(store, { documentId: "tasks/c", expectedVersion: version, fieldAction: { action: "replace-all", field: "labels", value: ["b", "c"] } });
+  assert.equal(answer.ok, true);
+  assert.deepEqual((await store.read("tasks/c")).doc.frontmatter.labels, ["b", "c"]);
+  const accepts = (fieldAction: unknown) => documentsUpdateContract.input.safeParse({ documentId: "tasks/c", fieldAction }).success;
+  assert.equal(accepts({ action: "replace-all", field: "tags", value: ["x"] }), true);
+  assert.equal(accepts({ action: "replace-all", field: "sources", value: [{ resource: "https://example.com" }] }), true);
+  assert.equal(accepts({ action: "replace-all", field: "tags", value: [1] }), false);
+  assert.equal(accepts({ action: "replace-all", field: "sources", value: [{}] }), false);
+  assert.equal(accepts({ action: "replace-all", field: "labels", value: "b" }), false);
+  assert.equal(accepts({ action: "replace-all", field: "labels", value: ["b"], extra: 1 }), false);
+});
+
 test("a stale version is version_conflict with the current one, and nothing changes", async () => {
   const { store, version } = await bundle();
   await run(store, { documentId: "tasks/b", expectedVersion: version, setFields: { owner: "ada" } });
