@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MemoryBackend, readDocVersioned, writeDocVersioned, type DeleteOptions, type OkfDocument, type WriteOptions, type Version, type Bundle } from "@superbee/core";
-import { deleteMutatedDoc, mutateDoc } from "../src/mutate.js";
+import { deleteMutatedDoc, runUpdate, runWholeWrite } from "../src/mutate.js";
 import { CliError } from "../src/errors.js";
 
 class RaceBackend extends MemoryBackend {
@@ -16,10 +16,10 @@ for (const semantic of [true, false]) test(`${semantic ? "semantic assignment" :
   const bundle: Bundle = { root: "/unused", backend };
   await writeDocVersioned(bundle, { id: "a", frontmatter: { type: "Note", title: "A" }, body: "old\n" });
   backend.race = { id: "a", frontmatter: { type: "Note", title: "Other" }, body: "[New evidence](b.md)\n" };
-  const base = { bundle, id: "a", registry: { kinds: new Map(), warnings: [] }, strict: false, helpOnKindReject: "superbee kinds", errors: {} };
-  await assert.rejects(() => mutateDoc(semantic
-    ? { ...base, mode: "patch", input: { kind: "assign", assignments: { title: "Mine" }, body: "new\n" } }
-    : { ...base, mode: "replace-document", buildCandidate: () => ({ frontmatter: { type: "Note", title: "Mine" }, body: "new\n" }) }), /link/i);
+  const base = { bundle, id: "a", registry: { kinds: new Map(), warnings: [] } };
+  await assert.rejects(() => semantic
+    ? runUpdate({ ...base, change: () => ({ setFields: { title: "Mine" }, body: "new\n" }) })
+    : runWholeWrite({ ...base, mode: "overwrite", document: () => ({ frontmatter: { type: "Note", title: "Mine" }, body: "new\n" }) }), /link/i);
   const current = await readDocVersioned(bundle, "a");
   assert.equal(current.doc.body, "[New evidence](b.md)\n");
   assert.equal(current.doc.frontmatter.title, "Other");

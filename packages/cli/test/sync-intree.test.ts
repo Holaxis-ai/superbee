@@ -36,7 +36,7 @@ import { doc } from "../src/commands/doc.js";
 import { deleteCommand } from "../src/commands/delete.js";
 import { maybeAutoPull } from "../src/autopull.js";
 import { boardPostPersistHook } from "../src/board-attribution.js";
-import { mutateDoc } from "../src/mutate.js";
+import { firePostPersist, runUpdate, runWholeWrite } from "../src/mutate.js";
 import { CliError } from "../src/errors.js";
 import { cliInvocation } from "../src/invocation.js";
 import { readSyncState } from "../src/cursor.js";
@@ -586,38 +586,25 @@ test("hook: a THROWING post-persist hook can never fail a successful write; a no
     let fired = 0;
 
     // A throwing hook: the write still succeeds.
-    const result = await mutateDoc({
+    const { result } = await runWholeWrite({
       bundle,
       id: "notes/a",
       mode: "create-only",
       registry: EMPTY_REGISTRY,
-      strict: false,
-      helpOnKindReject: "x",
-      buildCandidate: () => ({ frontmatter: { type: "Note", title: "A" }, body: "hello" }),
-      onPersisted: () => {
-        fired += 1;
-        throw new Error("hook exploded");
-      },
-      errors: {},
+      document: () => ({ frontmatter: { type: "Note", title: "A" }, body: "hello" }),
     });
+    const hook = () => {
+      fired += 1;
+      throw new Error("hook exploded");
+    };
+    if (result.changed) await firePostPersist(hook);
     assert.equal(result.doc.id, "notes/a");
     assert.equal(fired, 1, "the hook fired exactly once, after the persist");
 
-    // A no-op patch never invokes the hook.
+    // A no-op update never invokes the hook.
     fired = 0;
-    const noop = await mutateDoc({
-      bundle,
-      id: "notes/a",
-      mode: "patch",
-      registry: EMPTY_REGISTRY,
-      strict: false,
-      helpOnKindReject: "x",
-      buildCandidate: (existing) => ({ frontmatter: { ...existing!.frontmatter }, body: existing!.body }),
-      onPersisted: () => {
-        fired += 1;
-      },
-      errors: {},
-    });
+    const { result: noop } = await runUpdate({ bundle, id: "notes/a", registry: EMPTY_REGISTRY, change: () => ({ setFields: { title: "A" } }) });
+    if (noop.changed) await firePostPersist(hook);
     assert.equal(noop.changed, false);
     assert.equal(fired, 0, "no-op writes never fire the post-persist hook");
 

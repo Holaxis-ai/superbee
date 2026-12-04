@@ -429,8 +429,7 @@ test("link add: environment attribution reaches local content; a no-op never rew
 // `addLink` (the core link-add mutation `link add`/`new --link` both call) now rides core's shared
 // read-decide-CAS-retry primitive instead of a hand-rolled loop. These tests
 // exercise it directly against a `MemoryBackend` bundle (real enforced CAS), with a `backend.write`
-// wrapper that injects a competing write exactly when our own write attempts to land — the same
-// mechanism `doc.test.ts`'s coupleRead racer tests use for `mutateDoc`.
+// wrapper that injects a competing write exactly when our own write attempts to land.
 
 test("link add: a competing writer adds the SAME link before our own write lands — converges to changed:false, no duplicate link, no timestamp re-refresh on the retry", async () => {
   const backend = new MemoryBackend();

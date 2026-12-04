@@ -75,9 +75,8 @@ import {
   DOC_READ_PREVIEW_BYTES,
   BODY_PREVIEW_TRUNCATION_MARKER,
   BODY_PREVIEW_TRUNCATION_SIGNATURE,
-  guardDroppedLinks,
 } from "../src/body-replace-guards.js";
-import { mutateDoc } from "../src/mutate.js";
+import { runUpdate, runWholeWrite } from "../src/mutate.js";
 import { DOC_READ_USAGE } from "../src/commands/doc/common.js";
 import { CliError } from "../src/errors.js";
 import { cliInvocation } from "../src/invocation.js";
@@ -716,213 +715,15 @@ test("doc write --body \"\" on a linked doc STILL requires --replace-links (blan
   }
 });
 
-// ── Link-drop guard: P1 review fix — coupling the guard's read to a CAS write ──────────────────────
-//
-// `doc write`'s link-drop guard used to peek the existing doc ONCE, then hand off to `mutateDoc`'s
-// "overwrite" mode, which wrote UNCONDITIONALLY (no CAS). A concurrent writer landing between that
-// peek and the write (e.g. another agent adding a link, or even creating the doc from scratch) was
-// silently clobbered — the guard's decision was correct for the STALE snapshot it saw, but the doc it
-// actually overwrote on disk was a different, newer one. `mutateDoc`'s "overwrite" mode now ALWAYS
-// couples the read to the write (mutation-boundary consolidation, decision 7.1: the old
-// `coupleRead: false` — "the --replace-links path" — posture is retired; `--replace-links` narrows
-// only the link-drop guard's OWN decision now, never the CAS): it re-reads the CURRENT doc immediately
-// before each write attempt and hands it to `buildCandidate`, retrying bounded on a `VersionConflict`.
-// These tests exercise `mutateDoc` directly (mirroring this file's other "mutate-level thread-through
-// proof" tests) with a `MemoryBackend` (real enforced CAS) and a backend.write wrapper that injects a
-// concurrent write at the exact moment our own write attempts to land — the same mechanism a
-// genuinely concurrent agent would race through, made deterministic.
-
-test("mutateDoc overwrite: a concurrent writer's link addition between the read and the write is never silently clobbered — VersionConflict retries, re-reads, and buildCandidate (the guard) sees the FRESH doc", async () => {
-  const backend = new MemoryBackend();
-  const bundle: Bundle = { root: "mem://couple-read-existing-race", backend };
-  await writeDoc(bundle, {
-    id: "a",
-    frontmatter: { type: "Concept", title: "A", timestamp: OLD_TS },
-    body: "Intro.\n\n[x](x.md)\n",
-  });
-  const registry = await loadKinds(bundle);
-
-  // The FIRST time our own write attempts a real (non-null) CAS write for 'a', inject a race: a
-  // separate writer adds a 'y' link FIRST, using the SAME expected version (it wins), so our own
-  // write's token is now stale and conflicts.
-  const originalWrite = backend.write.bind(backend);
-  let injected = false;
-  backend.write = (async (id: string, d: OkfDocument, options?: { expectedVersion?: Version | null }) => {
-    if (id === "a" && !injected && options?.expectedVersion) {
-      injected = true;
-      const current = await backend.read("a");
-      await originalWrite(
-        "a",
-        { ...current.doc, body: `${current.doc.body.replace(/\s*$/, "")}\n\n[y](y.md)\n` },
-        { expectedVersion: options.expectedVersion },
-      );
-    }
-    return originalWrite(id, d, options);
-  }) as typeof backend.write;
-
-  const seenExisting: (OkfDocument | undefined)[] = [];
-  await assert.rejects(
-    () =>
-      mutateDoc({
-        bundle,
-        id: "a",
-        mode: "overwrite",
-        registry,
-        strict: false,
-        compareTimestamp: true,
-        helpOnKindReject: "kinds",
-        buildCandidate: (existing) => {
-          seenExisting.push(existing);
-          // The REAL guard, exactly as `doc write` calls it — our candidate body only ever mentions x.
-          if (existing) guardDroppedLinks(bundle, existing, "Intro.\n\n[x](x.md)\n", false);
-          return { frontmatter: { type: "Concept", title: "A", timestamp: T }, body: "Intro.\n\n[x](x.md)\n" };
-        },
-        errors: {},
-      }),
-    (err: unknown) => {
-      assert.ok(err instanceof CliError);
-      assert.equal(err.code, "USAGE");
-      assert.match(err.message, /drop 1 outbound link/);
-      assert.match(err.message, /'y' -> y/);
-      return true;
-    },
-  );
-
-  // buildCandidate ran twice: once against the pre-race snapshot (1 link), once against the FRESH,
-  // post-race doc (2 links) — proving the retry re-reads rather than reusing the stale snapshot.
-  assert.equal(seenExisting.length, 2);
-  assert.equal(parseLinks(bundle, seenExisting[0]!).length, 1);
-  assert.equal(parseLinks(bundle, seenExisting[1]!).length, 2);
-
-  // The concurrently-added y link survived on disk — our own write never landed.
-  const after = await readDoc(bundle, "a");
-  assert.deepEqual(
-    parseLinks(bundle, after).map((l) => l.to).sort(),
-    ["x", "y"],
-  );
-});
-
-test("mutateDoc overwrite: the absent -> concurrently-created race is caught too — a create conflicts, re-reads, and the guard sees the NEW doc's links", async () => {
-  const backend = new MemoryBackend();
-  const bundle: Bundle = { root: "mem://couple-read-absent-race", backend };
-  const registry = await loadKinds(bundle);
-
-  // The FIRST time our own write attempts an expect-absent CREATE (expectedVersion: null) for 'a',
-  // inject a concurrent CREATE of 'a' from scratch, WITH a link — so our own create now conflicts
-  // (the doc exists where we expected absence).
-  const originalWrite = backend.write.bind(backend);
-  let injected = false;
-  backend.write = (async (id: string, d: OkfDocument, options?: { expectedVersion?: Version | null }) => {
-    if (id === "a" && !injected && options?.expectedVersion === null) {
-      injected = true;
-      await originalWrite(
-        "a",
-        { id: "a", frontmatter: { type: "Concept", timestamp: OLD_TS }, body: "Concurrently created.\n\n[z](z.md)\n" },
-        { expectedVersion: null },
-      );
-    }
-    return originalWrite(id, d, options);
-  }) as typeof backend.write;
-
-  const seenExisting: (OkfDocument | undefined)[] = [];
-  await assert.rejects(
-    () =>
-      mutateDoc({
-        bundle,
-        id: "a",
-        mode: "overwrite",
-        registry,
-        strict: false,
-        helpOnKindReject: "kinds",
-        buildCandidate: (existing) => {
-          seenExisting.push(existing);
-          if (existing) guardDroppedLinks(bundle, existing, "Fresh content, no links.", false);
-          return { frontmatter: { type: "Concept", timestamp: T }, body: "Fresh content, no links." };
-        },
-        errors: {},
-      }),
-    (err: unknown) => {
-      assert.ok(err instanceof CliError);
-      assert.equal(err.code, "USAGE");
-      assert.match(err.message, /drop 1 outbound link/);
-      assert.match(err.message, /'z' -> z/);
-      return true;
-    },
-  );
-
-  // First attempt genuinely saw absence; the retry saw the concurrently-created doc (with its link).
-  assert.equal(seenExisting.length, 2);
-  assert.equal(seenExisting[0], undefined);
-  assert.ok(seenExisting[1]);
-  assert.equal(parseLinks(bundle, seenExisting[1]!).length, 1);
-
-  // The concurrently-created doc (and its link) survived — our own create never landed.
-  const after = await readDoc(bundle, "a");
-  assert.equal(parseLinks(bundle, after).length, 1);
-});
-
-test("mutateDoc overwrite: the historical '--replace-links' shape (a candidate that ignores `existing` entirely, e.g. a deliberate blind overwrite) is STILL CAS-coupled now — decision 7.1: `--replace-links` narrows the link-drop guard's own check, it no longer buys an unconditional write; a concurrent writer's change is retried against, not silently clobbered", async () => {
-  const backend = new MemoryBackend();
-  const bundle: Bundle = { root: "mem://replace-links-still-coupled", backend };
-  await writeDoc(bundle, {
-    id: "a",
-    frontmatter: { type: "Concept", timestamp: OLD_TS },
-    body: "Intro.\n\n[x](x.md)\n",
-  });
-  const registry = await loadKinds(bundle);
-
-  // Inject a concurrent writer's change (an UNRELATED title edit — the shape a competing `doc
-  // update` would make) the FIRST time our own write attempts a real CAS write for 'a'.
-  const originalWrite = backend.write.bind(backend);
-  let injected = false;
-  backend.write = (async (id: string, d: OkfDocument, options?: { expectedVersion?: Version | null }) => {
-    if (id === "a" && !injected && options?.expectedVersion) {
-      injected = true;
-      const current = await backend.read("a");
-      await originalWrite(
-        "a",
-        { ...current.doc, frontmatter: { ...current.doc.frontmatter, title: "Raced title" } },
-        { expectedVersion: options.expectedVersion },
-      );
-    }
-    return originalWrite(id, d, options);
-  }) as typeof backend.write;
-
-  let buildCandidateCalls = 0;
-  const result = await mutateDoc({
-    bundle,
-    id: "a",
-    mode: "overwrite",
-    registry,
-    strict: false,
-    helpOnKindReject: "kinds",
-    // The historical --replace-links candidate: ignores `existing` entirely, a deliberate blind
-    // overwrite of frontmatter+body. The link drop is declared to the seam (which enforces the
-    // guard on every caller now) exactly as the verb's flag would declare it.
-    bodyReplace: { replaceLinks: true },
-    buildCandidate: () => {
-      buildCandidateCalls++;
-      return { frontmatter: { type: "Concept", timestamp: T }, body: "Blind overwrite, no links." };
-    },
-    errors: {},
-  });
-  // Re-read and retried (unlike the old coupleRead:false posture, which never re-read at all) — the
-  // conflict from the competing writer's title edit forced a second attempt.
-  assert.equal(buildCandidateCalls, 2);
-  // Our own overwrite still landed — --replace-links means "I accept dropping MY OWN read's links",
-  // not "skip CAS": the FINAL write is still the caller's full replace, exactly as before.
-  assert.equal(result.doc.body, "Blind overwrite, no links.\n");
-});
-
 // ── Defect B (mutation-boundary consolidation): doc write's guards rode a single stale upfront peek ─
 //
-// `doc write` used to read the existing doc ONCE, before `mutateDoc` ever ran, and evaluate the
+// `doc write` used to read the existing doc ONCE, before the write ran, and evaluate the
 // schema-loss refusal, the F1 body-blank refusal, and the dropped_fields receipt against that ONE
 // snapshot — only the link-drop guard (inside `buildCandidate`) re-evaluated per CAS attempt. A
 // competing writer landing between that peek and the eventual write could slip past a guard that
 // decided from stale bytes, or make the dropped_fields receipt understate what the write actually
 // clobbered. Fix B moves all three into `buildCandidate`, so every attempt sees the version-matched
-// `fresh` read `mutateDoc`'s CAS retry is actually about to replace. Each test below injects a
+// `fresh` read the write's CAS retry is actually about to replace. Each test below injects a
 // competing write deterministically (the same backend.write wrapper technique used throughout this
 // file) and is confirmed to FAIL against the pre-fix doc/write.ts (reproducing the exact defect) and
 // PASS with the fix.
@@ -1073,19 +874,16 @@ test("doc write --actor: accepted over a filesystem bundle (no crash)", async ()
   }
 });
 
-test("doc write --actor: recorded in version history on a PERSISTING backend (MemoryBackend, mutate-level thread-through proof)", async () => {
+test("doc write --actor: recorded in version history on a PERSISTING backend (MemoryBackend, operation thread-through proof)", async () => {
   const bundle: Bundle = { root: "mem://doc-write-actor-test", backend: new MemoryBackend() };
   const registry = await loadKinds(bundle);
-  const result = await mutateDoc({
+  const { result } = await runWholeWrite({
     bundle,
     id: "concepts/a",
     mode: "overwrite",
     registry,
-    strict: false,
-    helpOnKindReject: "kinds",
     actor: "alice",
-    buildCandidate: () => ({ frontmatter: { type: "Concept", timestamp: T }, body: "b" }),
-    errors: {},
+    document: () => ({ frontmatter: { type: "Concept" }, body: "b" }),
   });
   assert.ok(result.doc);
   const history = await docVersions(bundle, "concepts/a");
@@ -2220,25 +2018,11 @@ test("doc update --expected-version: a stale token on an otherwise-unchanged (no
   }
 });
 
-test("doc update --actor: recorded in version history on a PERSISTING backend (MemoryBackend, mutate-level thread-through proof)", async () => {
+test("doc update --actor: recorded in version history on a PERSISTING backend (MemoryBackend, operation thread-through proof)", async () => {
   const bundle: Bundle = { root: "mem://doc-update-actor-test", backend: new MemoryBackend() };
   await writeDoc(bundle, { id: "tasks/x", frontmatter: { type: "Task", title: "X", status: "todo", timestamp: T }, body: "" });
   const registry = await loadKinds(bundle);
-  const result = await mutateDoc({
-    bundle,
-    id: "tasks/x",
-    mode: "patch",
-    onAbsent: "fail",
-    registry,
-    strict: false,
-    helpOnKindReject: "kinds",
-    actor: "alice",
-    buildCandidate: (existing) => ({
-      frontmatter: { ...existing!.frontmatter, status: "in_progress" },
-      body: existing!.body,
-    }),
-    errors: {},
-  });
+  const { result } = await runUpdate({ bundle, id: "tasks/x", registry, actor: "alice", change: () => ({ setFields: { status: "in_progress" } }) });
   assert.equal(result.changed, true);
   const history = await docVersions(bundle, "tasks/x");
   assert.equal(history[0]!.actor, "alice");
@@ -2973,70 +2757,6 @@ test("truncated-preview guard: does NOT fire on legitimate edits — a short rew
     await cleanup();
   }
 });
-
-// ── Body-replace guards live in the mutation seam, not in the verbs ────────────────────────────
-//
-// `guardTruncatedBodyPreview` and `guardDroppedLinks` used to be called by each verb's own
-// `buildCandidate` — an opt-in per verb, which is exactly how `promote` shipped without the link
-// guard. `mutateDoc` now enforces both on every attempt's candidate; a verb only declares its
-// posture (`bodyReplace`). The probe below is a caller that never mentions a guard.
-
-test("mutateDoc seam: the body-replace guards fire for a caller that never calls one — a preview slice and a link drop are refused, the stored doc stays byte-identical, and the declared posture opts out", async () => {
-  const backend = new MemoryBackend();
-  const bundle: Bundle = { root: "mem://seam-guards", backend };
-  await writeDoc(bundle, { id: "docs/long", frontmatter: { type: "Note", title: "Long", timestamp: T }, body: LONG_PAGE_BODY });
-  await writeDoc(bundle, { id: "docs/linked", frontmatter: { type: "Note", title: "Linked", timestamp: T }, body: "Intro.\n\n[x](x.md)\n" });
-  const registry = await loadKinds(bundle);
-  const patch = (id: string, body: string, bodyReplace?: { acceptTruncatedBody?: boolean; replaceLinks?: boolean }) =>
-    mutateDoc({
-      bundle,
-      id,
-      mode: "patch",
-      onAbsent: "fail",
-      registry,
-      strict: false,
-      helpOnKindReject: "kinds",
-      ...(bodyReplace ? { bodyReplace } : {}),
-      // No guard call anywhere in this candidate — the seam must supply it.
-      buildCandidate: (existing) => ({ frontmatter: { ...existing!.frontmatter }, body }),
-      errors: {},
-    });
-
-  // Clause 2 of the preview guard: the stored body's exact preview slice.
-  await assert.rejects(
-    () => patch("docs/long", LONG_PAGE_BODY.slice(0, 1000)),
-    (err: unknown) => {
-      assert.ok(err instanceof CliError);
-      assert.equal(err.code, "USAGE");
-      assert.equal(err.details?.reason, "stored_body_preview");
-      return true;
-    },
-  );
-  assert.equal((await readDoc(bundle, "docs/long")).body, LONG_PAGE_BODY, "the refusal wrote nothing");
-
-  // The link-drop guard, same caller.
-  await assert.rejects(
-    () => patch("docs/linked", "No links here.\n"),
-    (err: unknown) => {
-      assert.ok(err instanceof CliError);
-      assert.equal(err.code, "USAGE");
-      assert.deepEqual(err.details?.dropped_links, [{ to: "docs/x", text: "x" }]);
-      return true;
-    },
-  );
-  assert.equal((await readDoc(bundle, "docs/linked")).body, "Intro.\n\n[x](x.md)\n", "the refusal wrote nothing");
-
-  // An unchanged body is not a replace: no posture needed, neither guard consulted.
-  const same = await patch("docs/linked", "Intro.\n\n[x](x.md)\n");
-  assert.equal(same.changed, false);
-
-  // The declared posture is the only way through, and it is per guard.
-  const dropped = await patch("docs/linked", "No links here.\n", { replaceLinks: true });
-  assert.equal(dropped.doc.body, "No links here.\n");
-  const truncated = await patch("docs/long", LONG_PAGE_BODY.slice(0, 1000), { acceptTruncatedBody: true });
-  assert.equal(truncated.doc.body, `${LONG_PAGE_BODY.slice(0, 1000)}\n`);
-});
-
 // ── The guards' "same body?" short-circuit ignored the body's STORAGE shape ─────────────────
 // A byte-storing adapter re-parses what it wrote, so its reads carry the serializer's trailing
 // newline. A body of exactly BODY_PREVIEW_LIMIT characters with no trailing newline is therefore

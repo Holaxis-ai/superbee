@@ -36,7 +36,7 @@ import {
   type Frontmatter,
 } from "@superbee/core";
 import { assertResolvedLocalRouteIdentity, boardAttributionForRoute, openBundle, resolveLocalBundleRoute, type BoardAttribution } from "../bundle.js";
-import { firePostPersist, mutateDoc, mutationCliError, runWholeWrite, type MutateResult } from "../mutate.js";
+import { firePostPersist, mutationCliError, runUpdate, runWholeWrite, type MutateResult } from "../mutate.js";
 import { boardPostPersistHook } from "../board-attribution.js";
 import { assertActorAcceptedByBundle, resolveActor } from "../actor.js";
 import { render, type OutputMode } from "../output.js";
@@ -308,35 +308,23 @@ export async function artifact(argv: string[], deps: Partial<ArtifactCliDeps> = 
     );
   }
 
-  // 3. Supersede the prior — NON-fatal: the new artifact (and its link) are already written, so a
-  // failure here NAMES itself in the receipt rather than losing the create.
+  // 3. Supersede the prior with `documents.update.v1`, which checks the result against its Kind —
+  // NON-fatal: the new artifact (and its link) are already written, so a failure here NAMES itself
+  // in the receipt rather than losing the create.
   let supersedeNote: string | undefined;
   if (supersedes) {
     try {
       if (route) await assertResolvedLocalRouteIdentity(route);
-      await mutateDoc({
+      const { result } = await runUpdate({
         bundle,
         id: supersedes,
-        mode: "patch",
         registry,
-        strict: false,
-        helpOnKindReject: `${cliInvocation()} kinds`,
-        actor,
-        persistActor: true,
-        onPersisted: boardPostPersistHook(attribution, actor),
-        buildCandidate: (existingDoc, context) => {
-          // patch mode guarantees the target exists; narrow it so the required Frontmatter.type carries over.
-          if (!existingDoc) throw new CliError("NOT_FOUND", `'${supersedes}' does not exist`);
-          return {
-            frontmatter: {
-              ...existingDoc.frontmatter,
-              [progressStatusStorageField(context.okfVersion)!]: "superseded",
-            },
-            body: existingDoc.body,
-          };
-        },
-        errors: {},
+        ...(actor === undefined ? {} : { actor }),
+        change: (_existing, edition) => ({ setFields: { [progressStatusStorageField(edition)!]: "superseded" } }),
+      }).catch(async (error: unknown) => {
+        throw await mutationCliError(error, { bundle, id: supersedes, mode: "patch", registry, helpOnKindReject: `${cliInvocation()} kinds`, errors: {} });
       });
+      if (result.changed) await firePostPersist(boardPostPersistHook(attribution, actor));
     } catch (err) {
       supersedeNote = `FAILED to mark '${supersedes}' superseded: ${err instanceof Error ? err.message : String(err)} — the new artifact and its 'supersedes' link are written; inspect '${supersedes}' and retry the update using its declared workflow field.`;
     }

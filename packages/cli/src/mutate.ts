@@ -6,12 +6,11 @@
  * help text, and the best-effort board attribution hook. Core enforces body-replace
  * guards on every fresh candidate. `doc field` and `doc update` run `documents.update.v1`
  * (`runUpdate`), `doc verify` runs `documents.verify.v1` (`runVerify`) and a delete runs
- * `documents.delete.v1` (`runDelete`): the operations hosted and the local app run too. A
- * command's run step calls `runMutation`, `runUpdate`, `runVerify` or `runDelete`, which
- * word nothing; its print step words their failures with `mutationCliError` or `deleteCliError`.
- * `mutateDoc` and `deleteMutatedDoc` do both at once. `runMutation` (and so `mutateDoc`) calls
- * Core's `mutateDocument` directly; the write-path boundary test keeps that to the commands it
- * names, and every other CLI write runs an operation.
+ * `documents.delete.v1` (`runDelete`), and a whole document is created or replaced with
+ * `documents.create.v1` or `documents.replace.v1` (`runWholeWrite`): the operations hosted and the
+ * local app run too. A command's run step calls `runWholeWrite`, `runUpdate`, `runVerify` or
+ * `runDelete`, which word nothing; its print step words their failures with `mutationCliError` or
+ * `deleteCliError`. `deleteMutatedDoc` does both at once.
  */
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -29,17 +28,13 @@ import {
   KindConformanceError,
   KindFieldMutationConflict,
   MalformedDocumentError,
-  mutateDocument,
   projectKindValidationWarnings,
   readDoc,
   VersionConflict,
   versionOfBytes,
   type Bundle,
   type ConceptId,
-  type DocumentMutationCandidate,
-  type DocumentMutationContext,
   type DocumentMutationMode,
-  type MutateDocumentOptions,
   type FieldActionScope,
   type Frontmatter,
   type KindRegistry,
@@ -66,62 +61,16 @@ import {
 import { CliError, classifyBundleError } from "./errors.js";
 import { cliOperationContext, guardedForWrites, localBundlePorts, operationFailure, runWhole, type RefusalWords, runLenient } from "./local-operations.js";
 import { kindConformanceCliError } from "./kind-write.js";
-import { bodyReplaceCliError, type BodyReplacePosture } from "./body-replace-guards.js";
+import { bodyReplaceCliError } from "./body-replace-guards.js";
 import type { z } from "zod";
 
 export type MutateMode = DocumentMutationMode;
-
-/** The frontmatter and body a CLI verb wants persisted; the service supplies the id. */
-export interface MutateCandidate extends DocumentMutationCandidate {
-  frontmatter: Frontmatter;
-}
 
 /** Structured CLI errors for the conflict shapes a verb can hit. */
 export interface MutateErrorHooks {
   notFound?: () => CliError;
   alreadyExists?: (err: VersionConflict) => CliError;
   staleHead?: (err: VersionConflict) => CliError;
-}
-
-export interface MutateDocOptions {
-  bundle: Bundle;
-  id: ConceptId;
-  mode: MutateMode;
-  registry: KindRegistry;
-  strict: boolean;
-  /** Fallback `help` for a kind rejection whose violations name no completable field (see `kindConformanceCliError`). */
-  helpOnKindReject: string;
-  /** Recovery actions available in the explicit standalone board scope. */
-  scopedRecovery?: { updateHelp: string; readHelp: (id: ConceptId) => string };
-  buildCandidate?: (
-    existing: OkfDocument | undefined,
-    context: DocumentMutationContext,
-  ) => MutateCandidate | Promise<MutateCandidate>;
-  input?: MutateDocumentOptions["input"];
-  onAbsent?: "fail" | "create";
-  maxAttempts?: number;
-  compareTimestamp?: boolean;
-  actor?: string;
-  persistActor?: boolean;
-  expectedVersion?: Version;
-  /**
-   * The verb's body-replace posture — its `--replace-links` opt-out (and `promote`'s own flags).
-   * The truncated-preview and link-drop guards run on EVERY attempt's candidate whose body differs
-   * from the version-matched stored body, whether or not this is set: a verb declares what it
-   * accepts, it never decides whether to guard. Omit on a verb that never replaces a body; both
-   * guards are no-ops on an unchanged body.
-   */
-  bodyReplace?: BodyReplacePosture;
-  /**
-   * Seed the v0.2 generation clock on a create lacking a usable time (default true). A caller
-   * writing a DEFINITION - a kind convention adopted from a recipe source - passes false, because
-   * `sameInstalledDoc` strips `generated.at` but not an engine-seeded `generated.by`, so a seeded
-   * clock would make an untouched install report as drifted.
-   */
-  seedGenerationClock?: boolean;
-  /** Best-effort CLI orchestration hook; it never changes mutation success. */
-  onPersisted?: () => void | Promise<void>;
-  errors: MutateErrorHooks;
 }
 
 export interface MutateResult {
@@ -460,11 +409,20 @@ async function storedForMode(bundle: Bundle, id: ConceptId, mode: MutateMode): P
   }
 }
 
-/** The CLI wording a verb gives a failed mutation, and the run it words. */
-export type MutationWording = Pick<MutateDocOptions, "bundle" | "id" | "mode" | "registry" | "helpOnKindReject" | "scopedRecovery" | "errors"> & {
+/** The CLI wording a verb gives a failed mutation, and the write it words. */
+export interface MutationWording {
+  bundle: Bundle;
+  id: ConceptId;
+  mode: MutateMode;
+  registry: KindRegistry;
+  /** Fallback `help` for a kind rejection whose violations name no completable field (see `kindConformanceCliError`). */
+  helpOnKindReject: string;
+  /** Recovery actions available in the explicit standalone board scope. */
+  scopedRecovery?: { updateHelp: string; readHelp: (id: ConceptId) => string };
+  errors: MutateErrorHooks;
   /** The command refuses every Kind finding: a Kind refusal says nothing was written and how to fix it. */
   strictWrite?: boolean;
-};
+}
 
 /**
  * The CLI error for a mutation Core refused or failed: body-replace guards, Kind conformance,
@@ -490,54 +448,4 @@ export async function mutationCliError(error: unknown, opts: MutationWording): P
     return opts.errors.staleHead?.(error) ?? new CliError("STALE_HEAD", error.message);
   }
   return classifyBundleError(error);
-}
-
-/** What a run step hands Core's document mutation: everything but the CLI's wording and hooks. */
-export type MutationRun = Omit<MutateDocOptions, "helpOnKindReject" | "scopedRecovery" | "onPersisted" | "errors">;
-
-/**
- * Core's document mutation with the result's Kind warnings projected for the bundle's edition. It
- * prints nothing and words nothing: Core's errors, and whatever `buildCandidate` or `input` throws,
- * reach the caller unchanged.
- */
-export async function runMutation(opts: MutationRun): Promise<MutateResult> {
-  let okfVersion: DocumentMutationContext["okfVersion"] | undefined;
-  const result = await mutateDocument({
-    ...(opts.seedGenerationClock === undefined ? {} : { seedGenerationClock: opts.seedGenerationClock }),
-    bundle: opts.bundle,
-    id: opts.id,
-    mode: opts.mode,
-    registry: opts.registry,
-    strict: opts.strict,
-    buildCandidate: opts.buildCandidate,
-    input: opts.input,
-    assertCandidate: (existing, candidate, context) => {
-      okfVersion = context.okfVersion;
-
-    },
-    bodyReplace: opts.bodyReplace,
-    onAbsent: opts.onAbsent,
-    maxAttempts: opts.maxAttempts,
-    compareTimestamp: opts.compareTimestamp,
-    actor: opts.actor,
-    persistActor: opts.persistActor,
-    expectedVersion: opts.expectedVersion,
-  });
-
-  const kind = opts.registry.kinds.get(String(result.doc.frontmatter.type));
-  return kind && result.warnings.length > 0
-    ? { ...result, warnings: projectKindValidationWarnings(okfVersion, kind, result.warnings) }
-    : result;
-}
-
-/** {@link runMutation} worded for the CLI, firing the verb's post-persist hook after a change. */
-export async function mutateDoc(opts: MutateDocOptions): Promise<MutateResult> {
-  let result: MutateResult;
-  try {
-    result = await runMutation(opts);
-  } catch (error) {
-    throw await mutationCliError(error, opts);
-  }
-  if (result.changed) await firePostPersist(opts.onPersisted);
-  return result;
 }
