@@ -12,6 +12,7 @@
  */
 import { parseMarkdown } from "./frontmatter.js";
 import { MalformedDocumentError } from "./frontmatter-contract.js";
+import { SUPPORTED_OKF_AUTHORING_VERSIONS } from "./okf-authoring.js";
 import { RecipeInputError } from "./recipe-lifecycle/errors.js";
 import { assertRecipeStorable, prepareRecipeInstall } from "./recipe-lifecycle/install.js";
 import { legacyEntryAlias, legacyRegistryAlias } from "./recipe-lifecycle/legacy-aliases.js";
@@ -618,9 +619,9 @@ export async function resolveIndexRecipe(index: RecipeIndex, recipeId: string, r
   const actual = recipeSourceDigest(recipe);
   if (actual !== entry.source_digest) return mismatch("source_digest", `expected ${entry.source_digest}, computed ${actual}`);
   // A verified recipe must also be storable, so a cookbook cannot pass here and then fail between two
-  // member installs. The target's edition is unknown here, so it must hold for both.
+  // member installs. The target's edition is unknown here, so it must hold for every edition written.
   try {
-    for (const okfVersion of ["0.2", "0.1"] as const) assertRecipeStorable(recipe, okfVersion);
+    for (const okfVersion of SUPPORTED_OKF_AUTHORING_VERSIONS) assertRecipeStorable(recipe, okfVersion);
   } catch (error) {
     if (error instanceof MalformedDocumentError) return refusedFrontmatter(error);
     if (error instanceof RecipeInputError) {
