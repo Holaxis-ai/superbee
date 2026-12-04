@@ -96,12 +96,6 @@ const runtimeDependencyFields = [
   "bundleDependencies",
 ];
 
-/** Independently project the canonical private-state root used by the installed CLI. */
-export function expectedPrivateStateRoot(home, platform = process.platform) {
-  assertPosixProofPlatform(platform);
-  return path.join(home, ".superbee-state");
-}
-
 function npmPrefixShimSource(prefix) {
   return `#!/usr/bin/env node
 if (process.argv.slice(2).join(" ") === "prefix --global") {
@@ -599,7 +593,6 @@ async function runInstalledProof(spec) {
       SUPERBEE_NO_UPDATE_CHECK: "1",
       SUPERBEE_NO_TURN_SYNC: "1",
     } });
-    const canonicalState = expectedPrivateStateRoot(home, process.platform, commandEnv);
     for (const command of target.expected_commands) await assertCommandInBin(command, commandEnv, binDir);
     for (const absent of ["superbee", "aslite", "agentstate-lite"].filter((command) => !target.expected_commands.includes(command))) {
       const resolved = await resolveCommandOnPath(absent, commandEnv);
@@ -1226,11 +1219,6 @@ async function runInstalledProof(spec) {
     assert.equal(skillInstall.skill.changed, true, "first skill install must report changed");
     for (const host of [".claude", ".codex"]) {
       const dir = path.join(project, host, "skills", "superbee");
-      await assert.rejects(
-        stat(path.join(project, host, "skills", "aslite")),
-        /ENOENT/,
-        `${host}/skills/aslite must not be created by a fresh install`,
-      );
       const installedSkillMd = await readFile(path.join(dir, "SKILL.md"));
       assert.ok(
         installedSkillMd.equals(await readFile(path.join(committedSkillRoot, "SKILL.md"))),
@@ -1316,7 +1304,6 @@ async function runInstalledProof(spec) {
     );
     for (const dir of [relocatedClaude, relocatedCodex]) {
       await stat(path.join(dir, "skills", "superbee", "SKILL.md"));
-      await assert.rejects(stat(path.join(dir, "skills", "aslite")), /ENOENT/);
     }
     const userStatus = parseJson(
       (
@@ -1371,66 +1358,6 @@ async function runInstalledProof(spec) {
       (group.hooks ?? []).map((h) => h.command),
     );
     assert.deepEqual(remaining, [], "hook uninstall must remove the managed SessionStart hook");
-
-    if (target.package.name === SUCCESSOR_PACKAGE_NAME) {
-      // Installed one-shot state proof: a clean HOME first reached ordinary setup above, then
-      // exact validated legacy state causes setup to emit one command. Execute those emitted
-      // tokens character-for-character, prove source preservation, and prove ordinary setup
-      // continues from the canonical root rather than reading legacy state ambiently.
-      const legacyState = path.join(home, ".agentstate");
-      const legacyCatalog = `${JSON.stringify({
-        schema_version: 1,
-        entries: [{
-          id: "bnd_00000000000000000000000000000001",
-          label: "quickstart",
-          locator: { kind: "local-path", path: bundle },
-        }],
-      }, null, 2)}\n`;
-      await mkdir(legacyState, { mode: 0o700 });
-      await writeFile(path.join(legacyState, "catalog.json"), legacyCatalog, { mode: 0o600 });
-      const legacySetup = parseJson(
-        (await runCli(target.preferred_command, ["setup", "--host", "claude-code", "--json"], {
-          cwd: scratch, env: { CLAUDE_CONFIG_DIR: "" },
-        })).stdout,
-        "setup with legacy user state",
-      );
-      const migrationAction = legacySetup.setup.next;
-      assert.deepEqual(migrationAction, {
-        action: "run",
-        cwd: scratch,
-        command: ["superbee", "setup", "migrate-state"],
-        description: "Migrate validated legacy private state into Superbee's canonical user-state directory.",
-        mutates: true,
-        approval: {
-          required: true,
-          reason: "This writes to the user-level Superbee private-state directory.",
-        },
-      });
-      const [migrationBin, ...migrationArgs] = migrationAction.command;
-      assert.equal(migrationBin, target.preferred_command);
-      const migrationOutput = (await runCli(migrationBin, migrationArgs, { cwd: migrationAction.cwd })).stdout;
-      assert.match(migrationOutput, /^migration:/);
-      assert.match(migrationOutput, /status: migrated/);
-      assert.equal(await readFile(path.join(legacyState, "catalog.json"), "utf8"), legacyCatalog);
-      assert.equal(
-        await readFile(path.join(canonicalState, "catalog.json"), "utf8"),
-        legacyCatalog,
-      );
-      assert.equal(
-        await readFile(path.join(canonicalState, "state.json"), "utf8"),
-        '{"product":"superbee","schema_version":1}\n',
-      );
-      const setupAfterMigration = parseJson(
-        (await runCli(legacySetup.setup.verify.command[0], legacySetup.setup.verify.command.slice(1), {
-          cwd: legacySetup.setup.verify.cwd, env: { CLAUDE_CONFIG_DIR: "" },
-        })).stdout,
-        "setup after one-shot state migration",
-      );
-      assert.deepEqual(
-        setupAfterMigration.setup.next.command,
-        ["superbee", "skill", "install", "--scope", "user"],
-      );
-    }
 
     return {
       mode: spec.mode,

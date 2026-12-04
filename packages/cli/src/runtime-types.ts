@@ -150,11 +150,6 @@ export interface UserStatePolicy {
   readonly displayRoot: string;
   readonly reason?: string;
 }
-export interface MigrationSourceDescriptor {
-  readonly root: string;
-  readonly display: string;
-  readonly requiresMarker: boolean;
-}
 export interface PrivateStateHost {
   readonly id: string;
   readonly enforcePrivateMode: boolean;
@@ -162,9 +157,6 @@ export interface PrivateStateHost {
   resolvePolicy(input: UserStateEnvironment): UserStatePolicy;
   legacyRoot(input: UserStateEnvironment): string;
   supersededRoots(input: UserStateEnvironment): readonly string[];
-  migrationSources(
-    input: UserStateEnvironment,
-  ): readonly MigrationSourceDescriptor[];
   displayPath(input: UserStateEnvironment, target: string): string;
   currentUid(): number | undefined;
   readonly privateRead: {
@@ -172,11 +164,6 @@ export interface PrivateStateHost {
     readonly inspectBeforeOpen: boolean;
   };
   isTransientConfigReplaceError(error: unknown): boolean;
-  sourceInspectionCommand(
-    display: string,
-    detailed: boolean,
-    setupCommand: string,
-  ): string;
   bundleBoundaryRecovery(rootDisplay: string, invocationPrefix: string): string;
 }
 /**

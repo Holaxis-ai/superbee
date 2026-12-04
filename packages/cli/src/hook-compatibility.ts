@@ -4,7 +4,6 @@ import { currentHost, distributionLayouts, distributionBinName } from "./runtime
 export type HookCompatibilityState =
   | "current"
   | "stale"
-  | "legacy_identity"
   | "legacy_path_bound"
   | "absent"
   | "unmanaged";
@@ -43,7 +42,7 @@ export function renderGeneratedHookToken(value:string,_platform?:string):string 
 function result(
   state: HookCompatibilityState,
   reason: string,
-  remedy: string | undefined = state === "stale" || state === "legacy_identity" || state === "legacy_path_bound"
+  remedy: string | undefined = state === "stale" || state === "legacy_path_bound"
     ? currentRemedy()
     : undefined,
 ): HookCompatibility {
@@ -64,38 +63,6 @@ function isCanonicalAbsolutePath(value: string): boolean { return currentHost().
 
 function isSuperbeeDistribution(): boolean { return distributionBinName() === "superbee"; }
 
-// The hook commands the retired aslite and agentstate-lite packages wrote, kept so `hook install`
-// replaces an unedited one instead of leaving a second hook beside it. A path entry matches the end
-// of an absolute path, run directly or through an absolute Node runtime. Any form may end in
-// `session-start`; the forms without it predate that subcommand.
-const RETIRED_HOOK_BINS: readonly string[] = ["aslite", "agentstate-lite"];
-const RETIRED_HOOK_NPX_PACKAGES: readonly string[] = ["agentstate-lite", "@holaxis/agentstate-lite"];
-const RETIRED_HOOK_ENTRIES: readonly RegExp[] = [
-  /\/node_modules\/@holaxis\/aslite\/dist\/(?:agentstate-lite|superbee)\.mjs$/,
-  /\/node_modules\/aslite\/dist\/superbee\.mjs$/,
-  /\/node_modules\/agentstate-lite\/dist\/(?:agentstate-lite|superbee)\.mjs$/,
-  /\/packages\/cli\/dist\/agentstate-lite\.mjs$/,
-  /\/\.(?:claude|codex)\/plugins\/cache\/[^/]+\/agentstate-lite\/[^/]+\/skills\/agentstate-lite\/scripts\/agentstate-lite\.mjs$/,
-  /\/plugins\/agentstate-lite\/skills\/agentstate-lite\/scripts\/agentstate-lite\.mjs$/,
-];
-
-function isRetiredHookEntry(value: string): boolean {
-  if (!isCanonicalAbsolutePath(value)) return false;
-  const portable = value.replaceAll("\\", "/");
-  return RETIRED_HOOK_ENTRIES.some((entry) => entry.test(portable));
-}
-
-/** Whether decoded hook tokens are exactly a command the retired packages wrote. */
-export function isRetiredHookCommand(tokens: readonly string[]): boolean {
-  if (!isSuperbeeDistribution()) return false;
-  const launch = tokens.at(-1) === "session-start" ? tokens.slice(0, -1) : tokens;
-  if (launch.length === 1) return RETIRED_HOOK_BINS.includes(launch[0]!) || isRetiredHookEntry(launch[0]!);
-  if (launch.length === 2) {
-    return isCanonicalAbsolutePath(launch[0]!) && currentHost().isNodeRuntimePath(launch[0]!) && isRetiredHookEntry(launch[1]!);
-  }
-  return launch.length === 3 && launch[0] === "npx" && launch[1] === "-y" && RETIRED_HOOK_NPX_PACKAGES.includes(launch[2]!);
-}
-
 /** The running distribution's own entry: from its npm install, or a source build of this repo. */
 function canonicalExecutableLayout(value: string): "npm" | "local_dev" | undefined {
   if (!isCanonicalAbsolutePath(value)) return undefined;
@@ -115,9 +82,6 @@ export function classifyHookCommand(
   if (!lexical) return result("unmanaged", "command is outside the generated-command grammar");
   const tokens = lexical.map(({ value }) => value);
 
-  if (isRetiredHookCommand(tokens)) {
-    return result("legacy_identity", "recognized hook written by aslite or agentstate-lite; hook install replaces it");
-  }
   if (
     tokens.length === 3 &&
     tokens[2] === "session-start" &&

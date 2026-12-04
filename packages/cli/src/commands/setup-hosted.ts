@@ -1,5 +1,5 @@
 // `superbee setup hosted` — sign in to hosted Superbee and choose the default hosted workspace in
-// one step. The explicit leaf is the authorization event, like `setup migrate-state`; bare `setup`
+// one step. The explicit leaf is the authorization event, like `setup harden-state`; bare `setup`
 // stays read-only.
 //
 // Sign-in is the ordinary device flow: without a session this returns AUTH_REQUIRED (exit 4) with

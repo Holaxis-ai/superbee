@@ -169,7 +169,6 @@ export const BEHAVIOR_ASSIGNMENTS = [
   selector("skillStatus", "leading-required", 0),
   selector("skillUninstall", "leading-required", 0),
   selector("setup", "leading-navigation", 0),
-  selector("setupMigrateState", "leading-navigation", 0),
   selector("setupHardenState", "leading-navigation", 0),
   selector("setupQuarantineState", "leading-navigation", 0),
   ordinary("setupHosted", 0),

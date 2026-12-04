@@ -1,8 +1,8 @@
-const DIRECT = "/tmp/x/packages/cli/dist/agentstate-lite.mjs";
+const DIRECT = "/tmp/x/packages/cli/dist/superbee.mjs";
 const directWith = (segment: string): string =>
-  `/tmp/${segment}/packages/cli/dist/agentstate-lite.mjs session-start`;
+  `/tmp/${segment}/packages/cli/dist/superbee.mjs session-start`;
 const nodeWith = (segment: string): string =>
-  `/opt/${segment}/bin/node /opt/${segment}/lib/node_modules/@holaxis/aslite/dist/agentstate-lite.mjs session-start`;
+  `/opt/${segment}/bin/node /opt/${segment}/lib/node_modules/superbee/dist/superbee.mjs session-start`;
 
 /** Shell-active or grammar-foreign strings that must never establish destructive ownership. */
 export const SHELL_FOREIGN_COMMANDS: ReadonlyArray<{ family: string; command: string }> = [
@@ -22,7 +22,7 @@ export const SHELL_FOREIGN_COMMANDS: ReadonlyArray<{ family: string; command: st
   { family: "bracket pathname expansion", command: directWith("[ab]") },
   { family: "brace list expansion", command: directWith("{a,b}") },
   { family: "brace sequence expansion", command: directWith("{1..2}") },
-  { family: "tilde expansion", command: "~/packages/cli/dist/agentstate-lite.mjs session-start" },
+  { family: "tilde expansion", command: "~/packages/cli/dist/superbee.mjs session-start" },
   { family: "history expansion", command: directWith("!1") },
   { family: "history quick substitution", command: directWith("^old^new^") },
   { family: "unterminated single quote", command: `'${DIRECT} session-start` },
@@ -36,41 +36,41 @@ export const SHELL_FOREIGN_COMMANDS: ReadonlyArray<{ family: string; command: st
 
 /** Shell-equivalent argv spellings that no current or historical hook writer emitted. */
 export const LEXICAL_ENVELOPE_FOREIGN_COMMANDS: ReadonlyArray<{ family: string; command: string }> = [
-  { family: "empty single quotes inside binary", command: "a''slite session-start" },
-  { family: "empty single quotes inside subcommand", command: "aslite s''ession-start" },
-  { family: "empty double quotes inside subcommand", command: 'aslite s""ession-start' },
+  { family: "empty single quotes inside binary", command: "super''bee session-start" },
+  { family: "empty single quotes inside subcommand", command: "superbee s''ession-start" },
+  { family: "empty double quotes inside subcommand", command: 'superbee s""ession-start' },
   {
     family: "single-quoted direct prefix with unquoted suffix",
-    command: "'/tmp/x/packages/cli/dist/'agentstate-lite.mjs session-start",
+    command: "'/tmp/x/packages/cli/dist/'superbee.mjs session-start",
   },
   {
     family: "double-quoted direct prefix with unquoted suffix",
-    command: '"/tmp/x/packages/cli/dist/"agentstate-lite.mjs session-start',
+    command: '"/tmp/x/packages/cli/dist/"superbee.mjs session-start',
   },
   {
     family: "single-quoted Node prefixes with unquoted suffixes",
     command:
-      "'/opt/aslite/bin/'node '/opt/aslite/lib/node_modules/@holaxis/aslite/dist/'agentstate-lite.mjs session-start",
+      "'/opt/sb/bin/'node '/opt/sb/lib/node_modules/superbee/dist/'superbee.mjs session-start",
   },
   {
     family: "double-quoted Node prefixes with unquoted suffixes",
     command:
-      '"/opt/aslite/bin/"node "/opt/aslite/lib/node_modules/@holaxis/aslite/dist/"agentstate-lite.mjs session-start',
+      '"/opt/sb/bin/"node "/opt/sb/lib/node_modules/superbee/dist/"superbee.mjs session-start',
   },
   {
     family: "canonical first Node token plus partial second token",
     command:
-      "/opt/aslite/bin/node '/opt/aslite/lib/node_modules/@holaxis/aslite/dist/'agentstate-lite.mjs session-start",
+      "/opt/sb/bin/node '/opt/sb/lib/node_modules/superbee/dist/'superbee.mjs session-start",
   },
   {
     family: "historical double envelopes in a never-historical Node layout",
     command:
-      '"/opt/as lite/bin/node" "/opt/as lite/lib/node_modules/@holaxis/aslite/dist/agentstate-lite.mjs" session-start',
+      '"/opt/as lite/bin/node" "/opt/as lite/lib/node_modules/superbee/dist/superbee.mjs" session-start',
   },
 ];
 
 export const localDevExecutable = (segment: string): string =>
-  `/tmp/x${segment}x/packages/cli/dist/agentstate-lite.mjs`;
+  `/tmp/x${segment}x/packages/cli/dist/superbee.mjs`;
 
 export const stableNodePair = (segment: string): [string, string] => [
   `/opt/x${segment}x/bin/node`,
@@ -90,32 +90,32 @@ export const NONCANONICAL_MANAGED_PATH_CASES: ReadonlyArray<{
   {
     family: "npm pair with current-directory segments",
     program: "/opt/npm/./bin/node",
-    args: ["/opt/npm/./lib/node_modules/@holaxis/aslite/dist/agentstate-lite.mjs", "session-start"],
+    args: ["/opt/npm/./lib/node_modules/superbee/dist/superbee.mjs", "session-start"],
   },
   {
     family: "npm pair with duplicate separators",
     program: "/opt/npm//bin/node",
-    args: ["/opt/npm//lib/node_modules/@holaxis/aslite/dist/agentstate-lite.mjs", "session-start"],
+    args: ["/opt/npm//lib/node_modules/superbee/dist/superbee.mjs", "session-start"],
   },
   {
     family: "npm pair with parent-directory segments",
     program: "/opt/npm/a/../bin/node",
-    args: ["/opt/npm/a/../lib/node_modules/@holaxis/aslite/dist/agentstate-lite.mjs", "session-start"],
+    args: ["/opt/npm/a/../lib/node_modules/superbee/dist/superbee.mjs", "session-start"],
   },
   {
     family: "direct npm entry with current-directory segment",
-    program: "/opt/npm/./lib/node_modules/@holaxis/aslite/dist/agentstate-lite.mjs",
+    program: "/opt/npm/./lib/node_modules/superbee/dist/superbee.mjs",
     args: ["session-start"],
   },
   {
     family: "direct local-dev entry with duplicate separator",
-    program: "/workspace/agentstate-lite//packages/cli/dist/agentstate-lite.mjs",
+    program: "/workspace/superbee//packages/cli/dist/superbee.mjs",
     args: ["session-start"],
   },
   {
     family: "noncanonical runtime with canonical local-dev entry",
     program: "/opt/runtime/./bin/node",
-    args: ["/workspace/agentstate-lite/packages/cli/dist/agentstate-lite.mjs", "session-start"],
+    args: ["/workspace/superbee/packages/cli/dist/superbee.mjs", "session-start"],
   },
 ].map((fixture) => ({ ...fixture, command: [fixture.program, ...fixture.args].join(" ") }));
 
@@ -123,7 +123,7 @@ export const NONCANONICAL_MANAGED_PATH_CASES: ReadonlyArray<{
 export const NODE_PACKAGE_PAIR_CASES: ReadonlyArray<{
   family: string;
   command: string;
-  state: "current" | "legacy_identity" | "legacy_path_bound" | "unmanaged";
+  state: "current" | "legacy_path_bound" | "unmanaged";
 }> = [
   {
     family: "same-prefix npm A",
@@ -151,15 +151,9 @@ export const NODE_PACKAGE_PAIR_CASES: ReadonlyArray<{
     state: "unmanaged",
   },
   {
-    family: "legacy scoped npm package remains owned but upgradeable",
+    family: "a retired package name is not a Node pair",
     command:
       "/opt/aslite/bin/node /opt/aslite/lib/node_modules/@holaxis/aslite/dist/agentstate-lite.mjs session-start",
-    state: "legacy_identity",
-  },
-  {
-    family: "historical unscoped npm package is not a current Node pair",
-    command:
-      "/opt/aslite/bin/node /opt/aslite/lib/node_modules/aslite/dist/agentstate-lite.mjs session-start",
     state: "unmanaged",
   },
   {

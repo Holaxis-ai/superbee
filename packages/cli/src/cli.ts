@@ -66,7 +66,7 @@ import { cliInvocation } from "./invocation.js";
 import { PUBLIC_COMMAND_NAMES, type PublicCommandName } from "./command-spec.js";
 import { parseArgs } from "node:util";
 import { commandWords } from "./command-text.js";
-import { isRetiredCommand, openDeprecationNotices, refuseLeadingRetiredFlag, refuseRetiredEnv, refuseRetiredInput } from "./deprecation-notices.js";
+import { isRetiredCommand, refuseLeadingRetiredFlag, refuseRetiredEnv, refuseRetiredInput } from "./deprecation-notices.js";
 import { currentExistingGitBoard } from "./runtime-context.js";
 export { cliVersion } from "./build-identity.js";
 
@@ -301,7 +301,6 @@ export async function main(argv: string[]): Promise<void> {
   // Bare `axi` (no args): the offline-safe home view — identity header, live local state, and the
   // command reference. Always exits 0.
   if (command === undefined) {
-    openDeprecationNotices(argv);
     await home(argv);
     return;
   }
@@ -328,7 +327,6 @@ export async function main(argv: string[]): Promise<void> {
     // dir) instead of erroring. A real leading flag before a
     // command (`--dir x list`) or an unknown flag (`--bogus`) still gets the actionable USAGE hint.
     if (isGlobalOnlyHomeInvocation(argv)) {
-      openDeprecationNotices(argv);
       await home(argv);
       return;
     }
@@ -361,7 +359,6 @@ export async function main(argv: string[]): Promise<void> {
 
   // The hook commands own their streams and must not fail a session; home shows the fix instead.
   if (command !== "session-start" && command !== "turn-end" && refuseRetiredEnv(argv)) return;
-  openDeprecationNotices(argv);
   await runAxiCli({
     argv,
     description: DESCRIPTION,

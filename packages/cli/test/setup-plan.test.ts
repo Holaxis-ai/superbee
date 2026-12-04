@@ -11,7 +11,7 @@ function input(overrides: Partial<SetupPlanInput> = {}): SetupPlanInput {
   return {
     host: "codex", scope: "user",
     distribution: { allowed: true, state: "durable_global", reason: "durable", persistent: true },
-    state: { state: "ready", reason: "current", records: 0 }, skill: CURRENT_SKILL, hook: CURRENT_HOOK,
+    state: { state: "ready", reason: "current" }, skill: CURRENT_SKILL, hook: CURRENT_HOOK,
     workspace: { bundle: "selected", catalog: "ready", selected_registered: true }, version: VERSION, ...overrides,
   };
 }
@@ -63,16 +63,6 @@ test("OpenCode treats the managed Claude-compatible Skill as a required host cap
 });
 
 test("mutating setup actions are argv-based and declare their approval scope", () => {
-  const migration = next(buildSetupPlan(input({
-    state: { state: "migratable", reason: "validated legacy operational state is ready to migrate", records: 2 },
-    skill: { canonical: { state: "absent" } },
-  })));
-  assert.deepEqual(migration, {
-    action: "run", command: ["superbee", "setup", "migrate-state"],
-    description: "Migrate validated legacy private state into Superbee's canonical user-state directory.", mutates: true,
-    approval: { required: true, reason: "This writes to the user-level Superbee private-state directory." },
-  });
-
   const projectSkill = next(buildSetupPlan(input({
     scope: "project", skill: { canonical: { state: "absent" } },
   })));
@@ -104,7 +94,6 @@ test("fallback invocation rewrites executable heads, not operands or private-sta
     state: {
       state: "blocked",
       reason: "the canonical Superbee user-state root is unrecognized",
-      records: 0,
       command: USER_STATE_QUARANTINE_COMMAND,
     },
   })));
@@ -116,7 +105,7 @@ test("fallback invocation rewrites executable heads, not operands or private-sta
   const shellRecovery = next(buildSetupPlan(input({
     invocation,
     state: {
-      state: "blocked", reason: "the canonical Superbee user-state root is unrecognized", records: 0,
+      state: "blocked", reason: "the canonical Superbee user-state root is unrecognized",
       command: 'superbee_quarantine="$(mktemp -d ~/.superbee-state.unrecognized.XXXXXX)" && mv ~/.superbee-state "$superbee_quarantine"/ && superbee setup',
     },
   })));
@@ -128,16 +117,16 @@ test("fallback invocation rewrites executable heads, not operands or private-sta
   assert.equal(shellRecovery.mutates, true);
   assert.equal(shellRecovery.approval.required, true);
 
-  const inspect = next(buildSetupPlan(input({
+  const older = next(buildSetupPlan(input({
     state: {
-      state: "blocked", reason: "legacy operational state at ~/.agentstate exists but is not a real directory", records: 0,
-      command: "ls -ld ~/.agentstate",
+      state: "blocked", reason: "~/.agentstate holds private state from an older release, which this version does not copy",
+      command: "npx superbee@0.4.10 setup migrate-state",
     },
   })));
-  assert.deepEqual(inspect, {
-    action: "inspect", command: ["sh", "-c", "ls -ld ~/.agentstate"],
-    description: "legacy operational state at ~/.agentstate exists but is not a real directory", mutates: false,
-    approval: { required: false, reason: null },
+  assert.deepEqual(older, {
+    action: "inspect", command: ["npx", "superbee@0.4.10", "setup", "migrate-state"],
+    description: "~/.agentstate holds private state from an older release, which this version does not copy", mutates: true,
+    approval: { required: true, reason: "This writes to the user-level Superbee private-state directory." },
   });
 });
 
@@ -146,7 +135,6 @@ test("recognized state-permission repair remains a user-approved mutation", () =
     state: {
       state: "repairable",
       reason: "the canonical Superbee user-state root is recognized but its permissions are group- or world-accessible",
-      records: 0,
       command: "superbee setup harden-state",
     },
   })));

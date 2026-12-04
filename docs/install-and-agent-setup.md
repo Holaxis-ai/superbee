@@ -50,13 +50,12 @@ from a laptop does not work in a container. Configure the hook inside the enviro
 startup in a fresh session. Startup pulls are best-effort; check an explicit `superbee sync`
 receipt to confirm that edits were published.
 
-## Upgrading from `@holaxis/aslite`
+## Coming from `@holaxis/aslite`
 
-Superbee was previously published as `@holaxis/aslite` (AgentState Lite). Install `superbee`
-alongside it, have your agent run `superbee setup` to migrate the integrations, then run
-`npm uninstall -g @holaxis/aslite`. If setup returns `superbee setup migrate-state`, that command
-copies validated older records into Superbee's private state folder and keeps every original byte;
-it does not move project bundles.
+Superbee was previously published as `@holaxis/aslite` (AgentState Lite). Run
+`npm uninstall -g @holaxis/aslite` and delete any hook, OpenCode plugin or `skills/aslite` folder it
+installed, then run `superbee setup`. Private state it kept in `~/.agentstate` is not read; setup
+names the last release that copies it, `npx superbee@0.4.10 setup migrate-state`.
 
 Existing `.agentstate-lite/` bundles keep working. Rename a `.agentstate.json` binding to
 `.superbee.json` (same contents), and rename the old environment variables

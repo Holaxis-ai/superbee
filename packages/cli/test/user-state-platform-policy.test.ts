@@ -32,7 +32,6 @@ import {
   readUserStateFile,
   type UserStateEnvironment,
 } from "../src/user-state.js";
-import { migrationSourceRoots } from "../src/user-state-migration.js";
 
 function status(
   shape: "directory" | "file" | "link",

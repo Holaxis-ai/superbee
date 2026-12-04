@@ -26,4 +26,4 @@ export function createWindowsCliRuntime(distribution: CliDistribution): CliRunti
 
 export { createCliRuntime, createPosixCliRuntime } from './runtime.js';
 export { HostCommandError } from './host-command-error.js';
-export type { CliRuntime, CliRuntimeOptions, CliDistribution, DistributionInstallLayout, HostCommands, PrivateStateHost, FilesystemHostPolicy, BoardHostPolicy, HostCommandEnvironment, ResolvedHostCommand, HostCommandDeps, LexicalHookToken, UserStateEnvironment, UserStatePolicy, MigrationSourceDescriptor } from './runtime-types.js';
+export type { CliRuntime, CliRuntimeOptions, CliDistribution, DistributionInstallLayout, HostCommands, PrivateStateHost, FilesystemHostPolicy, BoardHostPolicy, HostCommandEnvironment, ResolvedHostCommand, HostCommandDeps, LexicalHookToken, UserStateEnvironment, UserStatePolicy } from './runtime-types.js';

@@ -28,8 +28,6 @@
     "test/ui-proxy.test.ts",
     "test/update-check.test.ts",
     "test/update-orientation.test.ts",
-    "test/user-state-migration-interruption.test.ts",
-    "test/user-state-migration.test.ts",
     "test/version.test.ts"
   ]
 }

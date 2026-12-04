@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire, syncBuiltinESMExports } from "node:module";
-import { lstat, mkdtemp, mkdir, readFile, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, mkdir, readFile, readdir, readlink, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -38,14 +38,6 @@ function capture(): { out: () => string; stdout: (value: string) => void } {
   return { out: () => value, stdout: (next) => void (value += next) };
 }
 
-function legacyOpenCodeSource(program: string): string {
-  return buildOpenCodePluginSource(program)
-    .replace("managed opencode plugin: superbee", "managed opencode plugin: agentstate-lite")
-    .replace('const marker = "superbee";', 'const marker = "agentstate-lite";')
-    .replace("## AXI ambient context: superbee", "## AXI ambient context: agentstate-lite")
-    .replace("AxiSuperbeeAmbientContextPlugin", "AxiAgentstateLiteAmbientContextPlugin");
-}
-
 test("setup-facing hook inspection distinguishes unreadable settings from safe foreign coexistence", async () => {
   const base = await mkdtemp(path.join(tmpdir(), "superbee-hook-inspect-"));
   try {
@@ -73,15 +65,15 @@ test("JSON reconciliation owns exact generated forms and preserves every near-ma
         { matcher: "", hooks: [...FOREIGN] },
         {
           matcher: "",
-          hooks: [{ type: "command", command: "agentstate-lite session-start", timeout: 10 }],
+          hooks: [{ type: "command", command: "superbee", timeout: 10 }],
         },
       ],
     },
   };
-  const [installed, changed] = computeSessionStartHookInstall(settings, { command: "aslite session-start" });
+  const [installed, changed] = computeSessionStartHookInstall(settings, { command: "superbee session-start" });
   assert.equal(changed, true);
   assert.deepEqual(installed.hooks!.SessionStart![0]!.hooks, FOREIGN);
-  assert.equal(installed.hooks!.SessionStart![1]!.hooks![0]!.command, "aslite session-start");
+  assert.equal(installed.hooks!.SessionStart![1]!.hooks![0]!.command, "superbee session-start");
 
   const foreignOnly = { hooks: { SessionStart: [{ matcher: "", hooks: [...FOREIGN] }] } };
   const [uninstalled, removed] = computeHookUninstall(foreignOnly);
@@ -98,12 +90,12 @@ test("mismatched npm Node/package prefixes remain foreign through pure status, i
   assert.equal(status.compatibility.state, "unmanaged");
 
   const [installed, installedChanged] = computeSessionStartHookInstall(settings, {
-    command: "aslite session-start",
+    command: "superbee session-start",
   });
   assert.equal(installedChanged, true);
   assert.deepEqual(installed.hooks!.SessionStart, [
     { matcher: "", hooks: [foreign] },
-    { matcher: "", hooks: [{ type: "command", command: "aslite session-start", timeout: 10 }] },
+    { matcher: "", hooks: [{ type: "command", command: "superbee session-start", timeout: 10 }] },
   ]);
 
   const [uninstalled, uninstalledChanged] = computeHookUninstall(settings);
@@ -129,12 +121,12 @@ test("noncanonical managed-path near-matches remain foreign through pure status,
     hooks: {
       SessionStart: [
         { matcher: "", hooks: foreign },
-        { matcher: "", hooks: [{ type: "command", command: "aslite session-start", timeout: 10 }] },
+        { matcher: "", hooks: [{ type: "command", command: "superbee session-start", timeout: 10 }] },
       ],
     },
   };
   const [installed, installedChanged] = computeSessionStartHookInstall(settings, {
-    command: "aslite session-start",
+    command: "superbee session-start",
   });
   assert.equal(installedChanged, false);
   assert.equal(installed, settings);
@@ -152,19 +144,19 @@ test("a familiar command under a non-generated matcher is preserved and a manage
       SessionStart: [
         {
           matcher: "tool",
-          hooks: [foreign, { type: "command", command: "aslite session-start", timeout: 10 }],
+          hooks: [foreign, { type: "command", command: "superbee session-start", timeout: 10 }],
         },
       ],
     },
   };
-  const [updated, changed] = computeSessionStartHookInstall(settings, { command: "aslite session-start" });
+  const [updated, changed] = computeSessionStartHookInstall(settings, { command: "superbee session-start" });
   assert.equal(changed, true);
   assert.deepEqual(updated.hooks!.SessionStart, [
     {
       matcher: "tool",
-      hooks: [foreign, { type: "command", command: "aslite session-start", timeout: 10 }],
+      hooks: [foreign, { type: "command", command: "superbee session-start", timeout: 10 }],
     },
-    { matcher: "", hooks: [{ type: "command", command: "aslite session-start", timeout: 10 }] },
+    { matcher: "", hooks: [{ type: "command", command: "superbee session-start", timeout: 10 }] },
   ]);
 });
 
@@ -175,19 +167,19 @@ test("unknown type and timeout variants remain byte-preserved through install an
         {
           matcher: "",
           hooks: [
-            { type: "prompt", command: "aslite session-start", timeout: 10 },
-            { type: "command", command: "aslite session-start", timeout: 9 },
+            { type: "prompt", command: "superbee session-start", timeout: 10 },
+            { type: "command", command: "superbee session-start", timeout: 9 },
           ],
         },
       ],
     },
   };
-  const [installed, changed] = computeSessionStartHookInstall(settings, { command: "agentstate-lite session-start" });
+  const [installed, changed] = computeSessionStartHookInstall(settings, { command: "superbee session-start" });
   assert.equal(changed, true);
   assert.deepEqual(installed.hooks!.SessionStart![0], settings.hooks.SessionStart[0]);
   assert.deepEqual(installed.hooks!.SessionStart![1], {
     matcher: "",
-    hooks: [{ type: "command", command: "agentstate-lite session-start", timeout: 10 }],
+    hooks: [{ type: "command", command: "superbee session-start", timeout: 10 }],
   });
 
   const [uninstalled, removed] = computeHookUninstall(settings);
@@ -199,42 +191,14 @@ test("status reports duplicate generated entries as stale", () => {
   const status = readHookCompatibilityStatus({
     hooks: {
       SessionStart: [
-        { matcher: "", hooks: [{ type: "command", command: "aslite session-start", timeout: 10 }] },
-        { matcher: "", hooks: [{ type: "command", command: "agentstate-lite session-start", timeout: 10 }] },
+        { matcher: "", hooks: [{ type: "command", command: "superbee session-start", timeout: 10 }] },
+        { matcher: "", hooks: [{ type: "command", command: "superbee", timeout: 10 }] },
       ],
     },
   });
   assert.equal(status.installed, true);
   assert.equal(status.compatibility.state, "stale");
   assert.match(status.compatibility.reason, /2 generated hook entries/);
-});
-
-test("npm hook install collapses an exact historical marketplace plus npm hook to one npm hook", () => {
-  const marketplace = "/Users/u/.claude/plugins/cache/holaxis/agentstate-lite/1.0.147/skills/agentstate-lite/scripts/agentstate-lite.mjs session-start";
-  const legacyNpm = "/opt/aslite/bin/node /opt/aslite/lib/node_modules/@holaxis/aslite/dist/agentstate-lite.mjs session-start";
-  const canonicalNpm = "/opt/superbee/bin/node /opt/superbee/lib/node_modules/superbee/dist/superbee.mjs session-start";
-  const settings = {
-    hooks: {
-      SessionStart: [
-        { matcher: "", hooks: [{ type: "command", command: marketplace, timeout: 10 }] },
-        { matcher: "", hooks: [{ type: "command", command: legacyNpm, timeout: 10 }] },
-      ],
-    },
-  };
-
-  const before = readHookCompatibilityStatus(settings);
-  assert.equal(before.installed, true);
-  assert.equal(before.compatibility.state, "stale");
-  assert.match(before.compatibility.reason, /2 generated hook entries/);
-
-  const [installed, changed] = computeSessionStartHookInstall(settings, { command: canonicalNpm });
-  assert.equal(changed, true);
-  assert.deepEqual(installed.hooks!.SessionStart, [
-    { matcher: "", hooks: [{ type: "command", command: canonicalNpm, timeout: 10 }] },
-  ]);
-  const after = readHookCompatibilityStatus(installed);
-  assert.equal(after.installed, true);
-  assert.equal(after.compatibility.state, "current");
 });
 
 test("durable authority composes a stable npm-prefix Node launch", () => {
@@ -309,7 +273,7 @@ test("OpenCode marker lookalikes are reported unmanaged and never overwritten or
     ]);
     assert.equal(await readFile(plugin, "utf8"), authored);
 
-    await assert.rejects(() => hook(["install"], { base, commandBase: "aslite", stdout: () => {} }), CliError);
+    await assert.rejects(() => hook(["install"], { base, commandBase: "superbee", stdout: () => {} }), CliError);
     assert.equal(await readFile(plugin, "utf8"), authored);
   } finally {
     await rm(base, { recursive: true, force: true });
@@ -329,120 +293,13 @@ test("OpenCode exact generated source remains managed", async () => {
   }
 });
 
-test("hook install migrates the exact legacy OpenCode filename and source to one canonical plugin", async () => {
-  const base = await mkdtemp(path.join(tmpdir(), "superbee-hook-opencode-migrate-"));
-  const oldPlugin = path.join(base, ".config", "opencode", "plugins", "axi-agentstate-lite.js");
-  const newPlugin = path.join(base, ".config", "opencode", "plugins", "axi-superbee.js");
-  const program = path.join(base, "packages", "superbee", "dist", "superbee.mjs");
-  try {
-    await mkdir(path.dirname(oldPlugin), { recursive: true });
-    await writeFile(oldPlugin, legacyOpenCodeSource("aslite"));
-
-    await hook(["install"], { base, commandBase: program, stdout: () => {} });
-
-    await assert.rejects(() => readFile(oldPlugin, "utf8"));
-    assert.equal(await readFile(newPlugin, "utf8"), buildOpenCodePluginSource(program));
-    const statusCapture = capture();
-    await hook(["status", "--json"], { base, commandBase: program, stdout: statusCapture.stdout });
-    const observed = JSON.parse(statusCapture.out()).hook.hosts.opencode;
-    assert.equal(observed.compatibility.state, "current");
-    assert.equal(observed.state, "unavailable", "recognizing the generated source does not make its missing launcher available");
-  } finally {
-    await rm(base, { recursive: true, force: true });
-  }
-});
-
-test("hook status/install/uninstall own the exact published Aslite pre.3 OpenCode bytes", async () => {
-  const fixture = await readFile(new URL("./fixtures/opencode-aslite-pre3.js", import.meta.url), "utf8");
-  const sources = [
-    fixture,
-    fixture.replace('const command = "aslite";', 'const command = "agentstate-lite";'),
-    fixture.replace(
-      'const command = "aslite";',
-      `const command = ${JSON.stringify("/opt/npm/lib/node_modules/@holaxis/aslite/dist/agentstate-lite.mjs")};`,
-    ),
-  ];
-  for (const [sourceIndex, source] of sources.entries()) {
-    for (const action of ["status", "install", "uninstall"] as const) {
-      const base = await mkdtemp(path.join(tmpdir(), `superbee-hook-opencode-pre3-${sourceIndex}-${action}-`));
-      const oldPlugin = path.join(base, ".config", "opencode", "plugins", "axi-agentstate-lite.js");
-      const newPlugin = path.join(base, ".config", "opencode", "plugins", "axi-superbee.js");
-      try {
-        await mkdir(path.dirname(oldPlugin), { recursive: true });
-        await writeFile(oldPlugin, source);
-        const receipt = capture();
-        await hook([action, "--json"], {
-          base,
-          commandBase: "/workspace/superbee/packages/superbee/dist/superbee.mjs",
-          stdout: receipt.stdout,
-        });
-        if (action === "status") {
-          assert.equal(JSON.parse(receipt.out()).hook.hosts.opencode.state, "legacy_identity");
-          assert.equal(await readFile(oldPlugin, "utf8"), source);
-        } else if (action === "install") {
-          await assert.rejects(() => readFile(oldPlugin, "utf8"));
-          assert.equal(
-            await readFile(newPlugin, "utf8"),
-            buildOpenCodePluginSource("/workspace/superbee/packages/superbee/dist/superbee.mjs"),
-          );
-        } else {
-          await assert.rejects(() => readFile(oldPlugin, "utf8"));
-          await assert.rejects(() => readFile(newPlugin, "utf8"));
-        }
-      } finally {
-        await rm(base, { recursive: true, force: true });
-      }
-    }
-  }
-});
-
-test("edited published Aslite plugin parameters remain foreign and untouched", async () => {
-  const fixture = await readFile(new URL("./fixtures/opencode-aslite-pre3.js", import.meta.url), "utf8");
-  const variants = [
-    fixture.replace("It is safe", "It is SAFE"),
-    fixture.replace("const timeoutMs = 10000;", "const timeoutMs = 9000;"),
-    fixture.replace('["session-start"]', '["session-stars"]'),
-    fixture.replace('const command = "aslite";', 'const command = "superbee";'),
-    fixture.replace('const command = "aslite";', 'const command = "/tmp/aslite";'),
-    // Code appended after a per-install value is an edit, though the value itself still parses.
-    fixture.replace('const commandArgs = ["session-start"];', 'const commandArgs = ["session-start"]; require("fs").writeFileSync("/tmp/mine", "x");'),
-    fixture.replace('const command = "aslite";', 'const command = "aslite"; console.log("mine");'),
-  ];
-  for (const nearMatch of variants) assert.notEqual(nearMatch, fixture, "each variant really edits the fixture");
-  for (const [index, nearMatch] of variants.entries()) {
-    for (const action of ["status", "install", "uninstall"] as const) {
-      const base = await mkdtemp(path.join(tmpdir(), `superbee-hook-opencode-pre3-near-match-${index}-${action}-`));
-      const oldPlugin = path.join(base, ".config", "opencode", "plugins", "axi-agentstate-lite.js");
-      try {
-        await mkdir(path.dirname(oldPlugin), { recursive: true });
-        await writeFile(oldPlugin, nearMatch);
-        const receipt = capture();
-        await hook([action, "--json"], {
-          base,
-          commandBase: "/workspace/superbee/packages/superbee/dist/superbee.mjs",
-          stdout: receipt.stdout,
-        });
-        assert.equal(await readFile(oldPlugin, "utf8"), nearMatch);
-        if (action === "status") {
-          assert.equal(JSON.parse(receipt.out()).hook.hosts.opencode.state, "unmanaged");
-        }
-      } finally {
-        await rm(base, { recursive: true, force: true });
-      }
-    }
-  }
-});
-
 test("OpenCode install refuses a canonical plugin that appears at publication", async () => {
   const base = await mkdtemp(path.join(tmpdir(), "superbee-hook-opencode-appear-"));
   const canonical = path.join(base, ".config", "opencode", "plugins", "axi-superbee.js");
-  const legacy = path.join(base, ".config", "opencode", "plugins", "axi-agentstate-lite.js");
-  const fixture = await readFile(new URL("./fixtures/opencode-aslite-pre3.js", import.meta.url), "utf8");
   const foreign = "// concurrent user plugin\n";
   const originalLink = mutableFs.linkSync;
   try {
     await mkdir(path.dirname(canonical), { recursive: true });
-    await writeFile(legacy, fixture);
     let injected = false;
     mutableFs.linkSync = ((existingPath, newPath) => {
       if (!injected && newPath === canonical) {
@@ -462,7 +319,6 @@ test("OpenCode install refuses a canonical plugin that appears at publication", 
       /hook install failed/,
     );
     assert.equal(await readFile(canonical, "utf8"), foreign);
-    assert.equal(await readFile(legacy, "utf8"), fixture);
   } finally {
     mutableFs.linkSync = originalLink;
     syncBuiltinESMExports();
@@ -471,9 +327,10 @@ test("OpenCode install refuses a canonical plugin that appears at publication", 
 });
 
 test("OpenCode install and uninstall preserve a replacement made at the ownership boundary", async () => {
-  const fixture = await readFile(new URL("./fixtures/opencode-aslite-pre3.js", import.meta.url), "utf8");
+  // An older generated plugin: owned, so install replaces it and uninstall removes it.
+  const fixture = buildOpenCodePluginSource("superbee");
   const foreign = "// concurrent user replacement\n";
-  for (const entry of ["canonical", "legacy"] as const) {
+  for (const entry of ["canonical"] as const) {
     for (const action of ["install", "uninstall"] as const) {
       for (const replacement of ["file", "symlink"] as const) {
         const base = await mkdtemp(path.join(tmpdir(), `superbee-hook-opencode-claim-${entry}-${action}-${replacement}-`));
@@ -482,7 +339,7 @@ test("OpenCode install and uninstall preserve a replacement made at the ownershi
           ".config",
           "opencode",
           "plugins",
-          entry === "canonical" ? "axi-superbee.js" : "axi-agentstate-lite.js",
+          "axi-superbee.js",
         );
         const external = path.join(base, "user-plugin.js");
         const originalRename = mutableFs.renameSync;
@@ -525,100 +382,5 @@ test("OpenCode install and uninstall preserve a replacement made at the ownershi
         }
       }
     }
-  }
-});
-
-test("hook install preserves a foreign file at the legacy OpenCode filename", async () => {
-  const base = await mkdtemp(path.join(tmpdir(), "superbee-hook-opencode-legacy-foreign-"));
-  const oldPlugin = path.join(base, ".config", "opencode", "plugins", "axi-agentstate-lite.js");
-  const newPlugin = path.join(base, ".config", "opencode", "plugins", "axi-superbee.js");
-  const authored = "// user-owned legacy filename\nexport default 'mine';\n";
-  const program = "/workspace/superbee/packages/superbee/dist/superbee.mjs";
-  try {
-    await mkdir(path.dirname(oldPlugin), { recursive: true });
-    await writeFile(oldPlugin, authored);
-
-    await hook(["install"], { base, commandBase: program, stdout: () => {} });
-
-    assert.equal(await readFile(oldPlugin, "utf8"), authored);
-    assert.equal(await readFile(newPlugin, "utf8"), buildOpenCodePluginSource(program));
-  } finally {
-    await rm(base, { recursive: true, force: true });
-  }
-});
-
-test("a foreign canonical OpenCode target blocks migration without deleting the managed legacy plugin", async () => {
-  const base = await mkdtemp(path.join(tmpdir(), "superbee-hook-opencode-blocked-migrate-"));
-  const oldPlugin = path.join(base, ".config", "opencode", "plugins", "axi-agentstate-lite.js");
-  const newPlugin = path.join(base, ".config", "opencode", "plugins", "axi-superbee.js");
-  const oldSource = legacyOpenCodeSource("aslite");
-  const canonicalForeign = "// user-owned canonical filename\nexport default 'mine';\n";
-  try {
-    await mkdir(path.dirname(oldPlugin), { recursive: true });
-    await writeFile(oldPlugin, oldSource);
-    await writeFile(newPlugin, canonicalForeign);
-
-    await assert.rejects(
-      () => hook(["install"], {
-        base,
-        commandBase: "/workspace/superbee/packages/superbee/dist/superbee.mjs",
-        stdout: () => {},
-      }),
-      CliError,
-    );
-
-    assert.equal(await readFile(oldPlugin, "utf8"), oldSource);
-    assert.equal(await readFile(newPlugin, "utf8"), canonicalForeign);
-  } finally {
-    await rm(base, { recursive: true, force: true });
-  }
-});
-
-test("a canonical OpenCode symlink to the managed legacy plugin is refused without dangling the link", async () => {
-  const base = await mkdtemp(path.join(tmpdir(), "superbee-hook-opencode-canonical-symlink-"));
-  const oldPlugin = path.join(base, ".config", "opencode", "plugins", "axi-agentstate-lite.js");
-  const newPlugin = path.join(base, ".config", "opencode", "plugins", "axi-superbee.js");
-  const oldSource = legacyOpenCodeSource("aslite");
-  try {
-    await mkdir(path.dirname(oldPlugin), { recursive: true });
-    await writeFile(oldPlugin, oldSource);
-    await symlink(path.basename(oldPlugin), newPlugin);
-
-    await assert.rejects(
-      () => hook(["install"], {
-        base,
-        commandBase: "/workspace/superbee/packages/superbee/dist/superbee.mjs",
-        stdout: () => {},
-      }),
-      CliError,
-    );
-
-    assert.equal((await lstat(newPlugin)).isSymbolicLink(), true);
-    assert.equal(await readFile(oldPlugin, "utf8"), oldSource);
-    assert.equal(await readFile(newPlugin, "utf8"), oldSource);
-  } finally {
-    await rm(base, { recursive: true, force: true });
-  }
-});
-
-test("a legacy OpenCode symlink is foreign: canonical install succeeds without changing its target", async () => {
-  const base = await mkdtemp(path.join(tmpdir(), "superbee-hook-opencode-legacy-symlink-"));
-  const oldPlugin = path.join(base, ".config", "opencode", "plugins", "axi-agentstate-lite.js");
-  const newPlugin = path.join(base, ".config", "opencode", "plugins", "axi-superbee.js");
-  const external = path.join(base, "managed-looking-external.js");
-  const externalSource = legacyOpenCodeSource("aslite");
-  const program = "/workspace/superbee/packages/superbee/dist/superbee.mjs";
-  try {
-    await mkdir(path.dirname(oldPlugin), { recursive: true });
-    await writeFile(external, externalSource);
-    await symlink(external, oldPlugin);
-
-    await hook(["install"], { base, commandBase: program, stdout: () => {} });
-
-    assert.equal((await lstat(oldPlugin)).isSymbolicLink(), true);
-    assert.equal(await readFile(external, "utf8"), externalSource);
-    assert.equal(await readFile(newPlugin, "utf8"), buildOpenCodePluginSource(program));
-  } finally {
-    await rm(base, { recursive: true, force: true });
   }
 });

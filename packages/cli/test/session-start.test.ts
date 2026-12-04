@@ -1020,7 +1020,7 @@ test("hook re-install prompt: a pre-session-start managed hook is detected and s
         {
           hooks: {
             SessionStart: [
-              { matcher: "", hooks: [{ type: "command", command: "agentstate-lite", timeout: 10 }] },
+              { matcher: "", hooks: [{ type: "command", command: "superbee", timeout: 10 }] },
             ],
           },
         },
@@ -1050,7 +1050,7 @@ test("hook re-install prompt: a pre-session-start managed hook is detected and s
 });
 
 test("sessionStartHookCommand: bare base passes through; a spaced path is quoted; plugin spawns argv", () => {
-  assert.equal(sessionStartHookCommand("aslite"), "aslite session-start");
+  assert.equal(sessionStartHookCommand("superbee"), "superbee session-start");
   const spaced = "/Users/f b/packages/superbee/dist/superbee.mjs";
   assert.equal(sessionStartHookCommand(spaced), `${renderGeneratedHookToken(spaced)} session-start`);
   const src = buildOpenCodePluginSource("/opt/bin/agentstate-lite");
@@ -1063,10 +1063,8 @@ test("writer/recognizer agreement: every reachable hookCommand() base composes a
   // the review addendum named: no channel may write a hook our own recognition would not claim.
   const reachableBases = [
     "superbee", //                                                     bare preferred bin on PATH
-    "aslite", //                                                       bare legacy alias on PATH
-    "agentstate-lite", //                                              bare legacy bin on PATH
-    "/usr/local/lib/node_modules/@holaxis/aslite/dist/agentstate-lite.mjs", // npm-dist absolute path (scoped install root)
-    "/Users/f b/node_modules/@holaxis/aslite/dist/agentstate-lite.mjs", //    absolute path WITH spaces (quoted form)
+    "/usr/local/lib/node_modules/superbee/dist/superbee.mjs", //         npm-dist absolute path
+    "/Users/f b/node_modules/superbee/dist/superbee.mjs", //             absolute path WITH spaces (quoted form)
   ];
   for (const base of reachableBases) {
     const composed = sessionStartHookCommand(base);
@@ -1098,45 +1096,35 @@ test("writer/recognizer agreement: every reachable hookCommand() base composes a
   }
 });
 
-// ── 5b. managed-hook recognition across BOTH command forms (aslite coordinate) ─
+// ── 5b. managed-hook recognition ─
 //
-// The npm coordinate rename made `aslite` the preferred bin, so a written hook command can be
-// `aslite session-start` — which the legacy `agentstate-lite` substring marker does NOT match.
-// These tests pin the two-form recognition rule and the upgrade path: install REWRITES a legacy
-// hook (no duplicate), reinstall over a correct new-form hook is a no-op, uninstall/status see
-// either form, and a foreign SessionStart hook is never touched.
+// These tests pin the recognition rule and the upgrade path: install REWRITES an older generated
+// hook (no duplicate), reinstall over a correct hook is a no-op, uninstall/status see either form,
+// and a foreign SessionStart hook is never touched.
 
-test("isManagedHookCommand: exact historical/generated tokens, never marker substrings", () => {
+test("isManagedHookCommand: exact generated tokens, never marker substrings", () => {
   // Canonical generated form.
   assert.equal(isManagedHookCommand("superbee session-start"), true);
   assert.equal(isManagedHookCommand("superbee"), true);
-  // Legacy generated forms.
-  assert.equal(isManagedHookCommand("agentstate-lite session-start"), true);
-  assert.equal(isManagedHookCommand("/opt/homebrew/bin/agentstate-lite session-start"), false);
-  assert.equal(isManagedHookCommand("npx -y agentstate-lite session-start"), true);
-  assert.equal(isManagedHookCommand('"/Users/f b/dist/agentstate-lite.mjs" session-start'), false);
-  assert.equal(isManagedHookCommand("echo agentstate-lite"), false);
-  assert.equal(isManagedHookCommand("agentstate-lite backup"), false);
-  // New form — bare historical commands remain owned but migration-required. Absolute commands
-  // are owned only at executable layouts the installer has actually emitted.
-  assert.equal(isManagedHookCommand("aslite session-start"), true);
-  assert.equal(isManagedHookCommand("aslite"), true);
-  assert.equal(isManagedHookCommand("/usr/local/bin/aslite session-start"), false);
-  assert.equal(isManagedHookCommand('"/Users/f b/bin/aslite" session-start'), false);
-  assert.equal(
-    isManagedHookCommand("/usr/local/lib/node_modules/@holaxis/aslite/dist/agentstate-lite.mjs session-start"),
-    true,
-  );
-  // Documented asymmetry: the new-form npx spelling is NOT recognized (first token `npx`) —
-  // the installer never emits an npx form, so only hand-authored hooks can hit this.
-  assert.equal(isManagedHookCommand("npx -y aslite session-start"), false);
-  assert.equal(isManagedHookCommand("npx -y @holaxis/aslite session-start"), false);
+  // The retired package names are foreign like any other command.
+  for (const command of [
+    "agentstate-lite session-start",
+    "npx -y agentstate-lite session-start",
+    "aslite session-start",
+    "aslite",
+    "/usr/local/lib/node_modules/@holaxis/aslite/dist/agentstate-lite.mjs session-start",
+  ]) assert.equal(isManagedHookCommand(command), false, command);
+  // Absolute commands are owned only at executable layouts the installer has actually emitted.
+  assert.equal(isManagedHookCommand("/usr/local/bin/superbee session-start"), false);
+  assert.equal(isManagedHookCommand('"/Users/f b/bin/superbee" session-start'), false);
+  // The installer never emits an npx form.
+  assert.equal(isManagedHookCommand("npx -y superbee session-start"), false);
   // Never a false positive on a foreign command merely containing the letters.
-  assert.equal(isManagedHookCommand("easlite session-start"), false);
-  assert.equal(isManagedHookCommand("aslite2 session-start"), false);
-  assert.equal(isManagedHookCommand("/x/easlite session-start"), false);
-  assert.equal(isManagedHookCommand("some-tool --aslite"), false);
-  assert.equal(isManagedHookCommand("echo aslite-is-not-first"), false);
+  assert.equal(isManagedHookCommand("esuperbee session-start"), false);
+  assert.equal(isManagedHookCommand("superbee2 session-start"), false);
+  assert.equal(isManagedHookCommand("/x/esuperbee session-start"), false);
+  assert.equal(isManagedHookCommand("some-tool --superbee"), false);
+  assert.equal(isManagedHookCommand("echo superbee-is-not-first"), false);
   assert.equal(isManagedHookCommand("echo hello"), false);
 });
 
@@ -1147,17 +1135,17 @@ test("computeSessionStartHookInstall: a LEGACY hook is rewritten IN PLACE — no
     hooks: {
       SessionStart: [
         { matcher: "", hooks: [{ ...FOREIGN_HOOK }] },
-        { matcher: "", hooks: [{ type: "command", command: "agentstate-lite session-start", timeout: 10 }] },
+        { matcher: "", hooks: [{ type: "command", command: "superbee", timeout: 10 }] },
       ],
     },
   };
-  const [updated, changed] = computeSessionStartHookInstall(settings, { command: "aslite session-start" });
+  const [updated, changed] = computeSessionStartHookInstall(settings, { command: "superbee session-start" });
   assert.equal(changed, true);
   const groups = updated.hooks!.SessionStart!;
   assert.equal(groups.length, 2, "no new group appended");
   assert.deepEqual(groups[0]!.hooks, [FOREIGN_HOOK], "foreign hook untouched");
   assert.deepEqual(groups[1]!.hooks, [
-    { type: "command", command: "aslite session-start", timeout: HOOK_TIMEOUT_SECONDS },
+    { type: "command", command: "superbee session-start", timeout: HOOK_TIMEOUT_SECONDS },
   ]);
 });
 
@@ -1165,39 +1153,39 @@ test("computeSessionStartHookInstall: reinstall over a correct NEW-form hook is 
   const settings = {
     hooks: {
       SessionStart: [
-        { matcher: "", hooks: [{ type: "command", command: "aslite session-start", timeout: HOOK_TIMEOUT_SECONDS }] },
+        { matcher: "", hooks: [{ type: "command", command: "superbee session-start", timeout: HOOK_TIMEOUT_SECONDS }] },
       ],
     },
   };
-  const [updated, changed] = computeSessionStartHookInstall(settings, { command: "aslite session-start" });
+  const [updated, changed] = computeSessionStartHookInstall(settings, { command: "superbee session-start" });
   assert.equal(changed, false);
   assert.equal(updated, settings, "the unchanged input object is returned");
 });
 
 test("computeSessionStartHookInstall: a legacy+new duplicate pair collapses to ONE managed hook", () => {
-  // The state an SDK-marker install would have left: a legacy hook plus an appended aslite one.
+  // The state an SDK-marker install would have left: an older hook plus an appended current one.
   const settings = {
     hooks: {
       SessionStart: [
-        { matcher: "", hooks: [{ type: "command", command: "agentstate-lite session-start", timeout: 10 }] },
-        { matcher: "", hooks: [{ ...FOREIGN_HOOK }, { type: "command", command: "aslite session-start", timeout: 10 }] },
+        { matcher: "", hooks: [{ type: "command", command: "superbee", timeout: 10 }] },
+        { matcher: "", hooks: [{ ...FOREIGN_HOOK }, { type: "command", command: "superbee session-start", timeout: 10 }] },
       ],
     },
   };
-  const [updated, changed] = computeSessionStartHookInstall(settings, { command: "aslite session-start" });
+  const [updated, changed] = computeSessionStartHookInstall(settings, { command: "superbee session-start" });
   assert.equal(changed, true);
   const groups = updated.hooks!.SessionStart!;
   const managed = groups.flatMap((g) => g.hooks ?? []).filter((h) => isManagedHookCommand(h.command ?? ""));
   assert.equal(managed.length, 1, "exactly one managed hook survives");
-  assert.equal(groups[0]!.hooks![0]!.command, "aslite session-start", "first managed hook rewritten in place");
+  assert.equal(groups[0]!.hooks![0]!.command, "superbee session-start", "first managed hook rewritten in place");
   assert.deepEqual(groups[1]!.hooks, [FOREIGN_HOOK], "foreign hook survives the duplicate sweep");
 });
 
 test("uninstall + status recognize historical and generated managed forms; a foreign hook is never touched", () => {
   for (const command of [
-    "agentstate-lite session-start",
-    "aslite session-start",
-    "/usr/local/lib/node_modules/@holaxis/aslite/dist/agentstate-lite.mjs session-start",
+    "superbee",
+    "superbee session-start",
+    "/x/packages/cli/dist/superbee.mjs session-start",
   ]) {
     const settings = {
       hooks: {
@@ -1283,11 +1271,11 @@ test("built uninstall preserves noncanonical lexical envelopes byte-for-byte for
 test("built uninstall recognizes every canonical lexical envelope", async () => {
   const base = await mkdtemp(path.join(tmpdir(), "aslite-hook-lexical-owned-"));
   const canonicalCommands = [
-    "aslite session-start",
+    "superbee session-start",
     "'/tmp/a b/packages/superbee/dist/superbee.mjs' session-start",
     String.raw`'/tmp/a'\''b/packages/superbee/dist/superbee.mjs' session-start`,
     '"/tmp/a b/packages/superbee/dist/superbee.mjs" session-start',
-    String.raw`'/opt/a'\''b/bin/node' '/opt/a'\''b/lib/node_modules/@holaxis/aslite/dist/agentstate-lite.mjs' session-start`,
+    String.raw`'/opt/a'\''b/bin/node' '/opt/a'\''b/lib/node_modules/superbee/dist/superbee.mjs' session-start`,
   ];
   const settings = JSON.stringify(
     {
@@ -1551,11 +1539,9 @@ test("hookNeedsUpdate: PATH-bound and pre-session-start hooks are flagged; a sta
     );
   };
   try {
-    await write("aslite session-start");
+    await write("superbee session-start");
     assert.equal(hookNeedsUpdate([base]), true);
-    await write("aslite"); // pre-session-start shape under the new bin name
-    assert.equal(hookNeedsUpdate([base]), true);
-    await write("/opt/aslite/bin/node /opt/aslite/lib/node_modules/@holaxis/aslite/dist/agentstate-lite.mjs session-start");
+    await write("superbee"); // pre-session-start shape
     assert.equal(hookNeedsUpdate([base]), true);
     await write("/opt/superbee/bin/node /opt/superbee/lib/node_modules/superbee/dist/superbee.mjs session-start");
     assert.equal(hookNeedsUpdate([base]), false);
@@ -1576,7 +1562,7 @@ test("hook install over a seeded legacy hook converges on disk: rewrite, idempot
           hooks: {
             SessionStart: [
               { matcher: "", hooks: [{ ...FOREIGN_HOOK }] },
-              { matcher: "", hooks: [{ type: "command", command: "agentstate-lite session-start", timeout: 10 }] },
+              { matcher: "", hooks: [{ type: "command", command: "superbee", timeout: 10 }] },
             ],
           },
         },
@@ -1646,7 +1632,7 @@ test("hook install over invalid-JSON settings: structured RUNTIME error naming t
     await writeFile(settingsPath, poisoned);
 
     await assert.rejects(
-      () => hook(["install"], { base, commandBase: "aslite", stdout: () => {} }),
+      () => hook(["install"], { base, commandBase: "superbee", stdout: () => {} }),
       (err: unknown) => {
         assert.ok(err instanceof CliError);
         assert.equal(err.code, "RUNTIME");
@@ -1679,7 +1665,7 @@ test("hook install over a present-but-non-array SessionStart: refused, file unto
     await writeFile(settingsPath, authored);
 
     await assert.rejects(
-      () => hook(["install"], { base, commandBase: "aslite", stdout: () => {} }),
+      () => hook(["install"], { base, commandBase: "superbee", stdout: () => {} }),
       (err: unknown) => {
         assert.ok(err instanceof CliError);
         assert.equal(err.code, "RUNTIME");
@@ -1752,13 +1738,13 @@ test("hook install preserves a 0600 settings.json mode while rewriting a legacy 
     await writeFile(
       settingsPath,
       JSON.stringify(
-        { hooks: { SessionStart: [{ matcher: "", hooks: [{ type: "command", command: "agentstate-lite session-start", timeout: 10 }] }] } },
+        { hooks: { SessionStart: [{ matcher: "", hooks: [{ type: "command", command: "superbee", timeout: 10 }] }] } },
         null,
         2,
       ),
     );
     await chmod(settingsPath, 0o600);
-    await hook(["install"], { base, commandBase: "aslite", stdout: () => {} });
+    await hook(["install"], { base, commandBase: "superbee", stdout: () => {} });
     const rewritten = JSON.parse(await readFile(settingsPath, "utf8"));
     assert.ok(rewritten.hooks.SessionStart[0].hooks[0].command.endsWith(" session-start"));
     assert.equal((await stat(settingsPath)).mode & 0o777, 0o600, "install must not widen a private settings file");
@@ -1801,7 +1787,7 @@ test("hook install writes THROUGH a symlinked settings.json: the link survives, 
     await writeFile(
       real,
       JSON.stringify(
-        { theme: "dark", hooks: { SessionStart: [{ matcher: "", hooks: [{ type: "command", command: "agentstate-lite session-start", timeout: 10 }] }] } },
+        { theme: "dark", hooks: { SessionStart: [{ matcher: "", hooks: [{ type: "command", command: "superbee", timeout: 10 }] }] } },
         null,
         2,
       ),
@@ -1835,7 +1821,7 @@ test("hook install refuses a DANGLING symlinked settings.json: structured failur
     await symlink(nowhere, link);
 
     await assert.rejects(
-      () => hook(["install"], { base, commandBase: "aslite", stdout: () => {} }),
+      () => hook(["install"], { base, commandBase: "superbee", stdout: () => {} }),
       (err: unknown) => {
         assert.ok(err instanceof CliError);
         assert.equal(err.code, "RUNTIME");
@@ -1865,7 +1851,7 @@ test("hook install refuses a SessionStart [null] member: exit-1 class, file unto
 
     const cap = capture();
     await assert.rejects(
-      () => hook(["install"], { base, commandBase: "aslite", stdout: cap.stdout }),
+      () => hook(["install"], { base, commandBase: "superbee", stdout: cap.stdout }),
       (err: unknown) => {
         assert.ok(err instanceof CliError);
         assert.equal(err.code, "RUNTIME");
@@ -1887,7 +1873,7 @@ test("hook install refuses a SessionStart [null] member: exit-1 class, file unto
 test("status + uninstall tolerate malformed SessionStart members: skip without throwing, honest report, never touch", async () => {
   const base = await mkdtemp(path.join(tmpdir(), "aslite-hook-tolerant-"));
   const settingsPath = path.join(base, ".claude", "settings.json");
-  const managedGroup = { matcher: "", hooks: [{ type: "command", command: "aslite session-start", timeout: 10 }] };
+  const managedGroup = { matcher: "", hooks: [{ type: "command", command: "superbee session-start", timeout: 10 }] };
   try {
     // A malformed member BESIDE a real managed hook: status must still see the managed hook.
     await mkdir(path.dirname(settingsPath), { recursive: true });
@@ -1917,7 +1903,7 @@ test("status + uninstall tolerate malformed SessionStart members: skip without t
     const [, unChanged] = computeHookUninstall({ hooks: { SessionStart: [null] } } as never);
     assert.equal(unChanged, false);
     const [installed] = computeSessionStartHookInstall({ hooks: { SessionStart: [null] } } as never, {
-      command: "aslite session-start",
+      command: "superbee session-start",
     });
     assert.deepEqual(installed.hooks!.SessionStart![0], null, "a malformed member passes through untouched");
   } finally {

@@ -11,7 +11,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  renameSync,
   writeFileSync,
   existsSync,
   lstatSync,
@@ -27,7 +26,6 @@ import path from "node:path";
 import {
   SKILL_MANIFEST_FILENAME,
   isSafeManifestEntry,
-  retiredSkillFolderState,
   resolveSkillAssets,
   skill,
   skillRefreshScopes,
@@ -100,14 +98,6 @@ function assertSameTree(a: Map<string, Buffer>, b: Map<string, Buffer>): void {
   for (const [key, bytes] of a) assert.ok(b.get(key)!.equals(bytes), `${key} bytes changed`);
 }
 
-function hostSkillDir(cwd: string, host: ".claude" | ".codex", name: "superbee" | "aslite"): string {
-  return path.join(cwd, host, "skills", name);
-}
-
-function moveCanonicalToLegacy(cwd: string, host: ".claude" | ".codex"): void {
-  renameSync(hostSkillDir(cwd, host, "superbee"), hostSkillDir(cwd, host, "aslite"));
-}
-
 test("skill install (project scope): assets + manifest land in BOTH host folders; reinstall is byte-stable and changed:false", async () => {
   const { base, executable } = scratch();
   const cwd = path.join(base, "project");
@@ -122,7 +112,6 @@ test("skill install (project scope): assets + manifest land in BOTH host folders
 
   for (const host of [".claude", ".codex"]) {
     const dir = path.join(cwd, host, "skills", "superbee");
-    assert.equal(existsSync(path.join(cwd, host, "skills", "aslite")), false);
     for (const [relative, content] of Object.entries(ASSET_FILES)) {
       assert.equal(readFileSync(path.join(dir, ...relative.split("/")), "utf8"), content);
     }
@@ -223,122 +212,6 @@ test("skill refresh scopes prescribe only a preflight-proven install", async () 
     writeFileSync(path.join(dir, "foreign.md"), "not managed\n");
     assert.deepEqual(skillRefreshScopes({ ...fixture, env: {} }), []);
   }
-});
-
-test("install deletes an unedited old aslite folder once the current skill is in place", async () => {
-  const { base, executable } = scratch();
-  const cwd = path.join(base, "project");
-  await runSkill(["install"], { cwd, executable });
-  for (const host of [".claude", ".codex"] as const) moveCanonicalToLegacy(cwd, host);
-
-  const before = await runSkill(["status"], { cwd, executable });
-  assert.equal(before.skill.hosts.claude_code.canonical.state, "absent");
-  assert.equal(before.skill.hosts.claude_code.legacy, undefined);
-  assert.equal(retiredSkillFolderState(hostSkillDir(cwd, ".claude", "aslite")), "unedited");
-
-  const receipt = await runSkill(["install"], { cwd, executable });
-  assert.deepEqual(receipt.skill.notes, [
-    `Removed old aslite skill from ${hostSkillDir(cwd, ".claude", "aslite")}.`,
-    `Removed old aslite skill from ${hostSkillDir(cwd, ".codex", "aslite")}.`,
-  ]);
-  for (const host of [".claude", ".codex"] as const) {
-    assert.equal(existsSync(hostSkillDir(cwd, host, "aslite")), false);
-    assert.ok(existsSync(path.join(hostSkillDir(cwd, host, "superbee"), "SKILL.md")));
-  }
-});
-
-test("an old aslite folder that differs from its receipt in any way is edited and stays", async () => {
-  const { base, executable } = scratch();
-  const cwd = path.join(base, "project");
-  const legacyDir = hostSkillDir(cwd, ".claude", "aslite");
-  const variants: Array<[string, () => void]> = [
-    ["a recorded file is missing", () => rmSync(path.join(legacyDir, "SKILL.md"))],
-    ["a recorded file changed", () => writeFileSync(path.join(legacyDir, "SKILL.md"), "mine\n")],
-    ["an extra file", () => writeFileSync(path.join(legacyDir, "notes.md"), "mine\n")],
-    ["a receipt without digests", () => {
-      const manifestPath = path.join(legacyDir, SKILL_MANIFEST_FILENAME);
-      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-      writeFileSync(manifestPath, JSON.stringify({ package: "aslite", version: "1.0.0", installed_by: "aslite skill install", files: manifest.files }));
-    }],
-    ["no receipt", () => rmSync(path.join(legacyDir, SKILL_MANIFEST_FILENAME))],
-    ["a temp-named file", () => writeFileSync(path.join(legacyDir, "SKILL.md.tmp-1-a-b"), "my notes\n")],
-  ];
-  for (const [label, edit] of variants) {
-    rmSync(cwd, { recursive: true, force: true });
-    await runSkill(["install"], { cwd, executable });
-    moveCanonicalToLegacy(cwd, ".claude");
-    edit();
-    const before = treeSnapshot(legacyDir);
-    assert.equal(retiredSkillFolderState(legacyDir), "edited", label);
-    const receipt = await runSkill(["install"], { cwd, executable });
-    assert.equal(receipt.skill.notes, undefined, label);
-    assertSameTree(before, treeSnapshot(legacyDir));
-    assert.ok(existsSync(path.join(hostSkillDir(cwd, ".claude", "superbee"), "SKILL.md")), label);
-  }
-});
-
-test("a foreign canonical folder blocks install and leaves an unedited old aslite folder untouched", async () => {
-  const { base, executable } = scratch();
-  const cwd = path.join(base, "project");
-  await runSkill(["install"], { cwd, executable });
-  moveCanonicalToLegacy(cwd, ".claude");
-  const canonical = hostSkillDir(cwd, ".claude", "superbee");
-  const legacy = hostSkillDir(cwd, ".claude", "aslite");
-  mkdirSync(canonical, { recursive: true });
-  writeFileSync(path.join(canonical, "SKILL.md"), "# foreign canonical skill\n");
-  const canonicalBefore = treeSnapshot(canonical);
-  const legacyBefore = treeSnapshot(legacy);
-
-  await assert.rejects(() => runSkill(["install"], { cwd, executable }), CliError);
-  assertSameTree(canonicalBefore, treeSnapshot(canonical));
-  assertSameTree(legacyBefore, treeSnapshot(legacy));
-});
-
-test("an edit that lands while the old folder is being removed is kept, before or after it moves aside", async () => {
-  const mutableFs = createRequire(import.meta.url)("node:fs") as typeof import("node:fs");
-  const original = mutableFs.renameSync;
-  for (const when of ["before", "after"] as const) {
-    const { base, executable } = scratch();
-    const cwd = path.join(base, "project");
-    await runSkill(["install"], { cwd, executable });
-    moveCanonicalToLegacy(cwd, ".claude");
-    const legacyDir = hostSkillDir(cwd, ".claude", "aslite");
-    const edit = "\nmy edit saved during install\n";
-    let fired = false;
-    mutableFs.renameSync = ((from: string, to: string) => {
-      const aside = !fired && from === legacyDir;
-      if (aside && when === "before") mutableFs.appendFileSync(path.join(from, "SKILL.md"), edit);
-      original(from, to);
-      if (aside && when === "after") mutableFs.appendFileSync(path.join(to, "SKILL.md"), edit);
-      fired ||= aside;
-    }) as typeof mutableFs.renameSync;
-    syncBuiltinESMExports();
-    try {
-      const receipt = await runSkill(["install"], { cwd, executable });
-      assert.ok(fired, when);
-      assert.equal(receipt.skill.notes, undefined, when);
-    } finally {
-      mutableFs.renameSync = original;
-      syncBuiltinESMExports();
-    }
-    assert.ok(readFileSync(path.join(legacyDir, "SKILL.md"), "utf8").endsWith(edit), when);
-    assert.deepEqual(readdirSync(path.dirname(legacyDir)).sort(), ["aslite", "superbee"], when);
-  }
-});
-
-test("a foreign aslite folder is left alone by install and uninstall", async () => {
-  const { base, executable } = scratch();
-  const cwd = path.join(base, "project");
-  const legacy = hostSkillDir(cwd, ".claude", "aslite");
-  mkdirSync(legacy, { recursive: true });
-  writeFileSync(path.join(legacy, "SKILL.md"), "# foreign legacy skill\n");
-
-  await runSkill(["install"], { cwd, executable });
-  assert.ok(existsSync(path.join(hostSkillDir(cwd, ".claude", "superbee"), "SKILL.md")));
-  assert.equal(readFileSync(path.join(legacy, "SKILL.md"), "utf8"), "# foreign legacy skill\n");
-  await runSkill(["uninstall"], { cwd, executable });
-  assert.equal(existsSync(hostSkillDir(cwd, ".claude", "superbee")), false);
-  assert.equal(readFileSync(path.join(legacy, "SKILL.md"), "utf8"), "# foreign legacy skill\n");
 });
 
 test("skill install refuses a pre-existing unmanaged folder (nothing written there); the other host is still processed", async () => {
