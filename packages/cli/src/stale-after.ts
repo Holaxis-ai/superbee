@@ -9,22 +9,24 @@ export function parseStaleAfter(raw: string | undefined): string | undefined {
   return raw;
 }
 
-/** Why the mutation's current edition refuses a `stale_after` value: it needs OKF v0.2 or v0.3, or it is not an instant. */
-export type StaleAfterEditionRefusal = "needs_v0_2" | "invalid";
+/** Why the mutation's current edition refuses a `stale_after` value: the edition does not take it, or it is not an instant. */
+export type StaleAfterEditionRefusal = { unsupported: string } | "invalid";
 
 /** Check the mutation's current edition, including every CAS retry, without wording a refusal. */
 export function staleAfterEditionRefusal(value: string | undefined, edition: string | undefined): StaleAfterEditionRefusal | undefined {
   if (value === undefined || edition === "0.3") return undefined;
   // An unknown edition is the write path's to refuse, with its own message.
-  if (editionSupport("expiry", resolveOkfEdition(edition)) === "unsupported") return "needs_v0_2";
+  const resolved = resolveOkfEdition(edition), support = editionSupport("expiry", resolved);
+  if (support === "unknown") return undefined;
+  if (support === "unsupported") return { unsupported: resolved };
   if (staleAfterInstant(value) === null) return "invalid";
   return undefined;
 }
 
 /** The `--stale-after` wording for an edition refusal. */
 export function staleAfterEditionCliError(refusal: StaleAfterEditionRefusal): CliError {
-  return refusal === "needs_v0_2"
-    ? new CliError("USAGE", `--stale-after requires an OKF ${supportedEditionsText("expiry", "or", "v")} bundle; this bundle retains v0.1. Omit the flag or explicitly migrate the bundle first.`)
+  return refusal !== "invalid"
+    ? new CliError("USAGE", `--stale-after requires an OKF ${supportedEditionsText("expiry", "or", "v")} bundle; this bundle retains v${refusal.unsupported}. Omit the flag or explicitly migrate the bundle first.`)
     : new CliError("USAGE", "--stale-after requires a valid ISO-8601 date and time with a zone (e.g. 2026-09-07T12:00:00Z)");
 }
 

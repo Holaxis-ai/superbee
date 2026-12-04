@@ -47,7 +47,7 @@ export type {
   DeleteOptions,
 } from "./types.js";
 
-export type { OkfAuthoringVersion, OkfEditionFeature, OkfFeatureEdition } from "./okf-authoring.js";
+export type { OkfAuthoringVersion, OkfFeatureEdition } from "./okf-authoring.js";
 
 // ── Contract functions ────────────────────────────────────────────────────────
 export {
@@ -58,7 +58,6 @@ export {
   resolveOkfEdition,
   DEFAULT_OKF_AUTHORING_VERSION,
   SUPPORTED_OKF_AUTHORING_VERSIONS,
-  OKF_EDITION_SUPPORT,
   editionSupport,
   supportedEditionsText,
   supportsEdition,

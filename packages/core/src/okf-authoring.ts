@@ -2,11 +2,13 @@ import { InvalidInputError } from "./errors.js";
 
 /** The editions this build writes. */
 const WRITTEN_EDITIONS = ["0.1", "0.2", "0.3"] as const;
+type Edition = (typeof WRITTEN_EDITIONS)[number];
 
 /**
  * Which OKF editions each feature supports: the one place that says so. A feature that takes only
  * some editions asks {@link editionSupport}, and a refusal that names the editions it takes words
- * them with {@link supportedEditionsText}, so a message cannot disagree with this list.
+ * them with {@link supportedEditionsText}, so a message cannot disagree with this list. Every entry
+ * names at least one edition: a feature supported on none is removed, not left empty.
  */
 export const OKF_EDITION_SUPPORT = {
   /** Writing a document at all. */
@@ -39,7 +41,7 @@ export const OKF_EDITION_SUPPORT = {
   "recipe-retirement": ["0.1", "0.2"],
   /** The consumer preflight inside a retirement inspection; on other editions the result is partial. */
   "recipe-retirement-consumer-preflight": ["0.2"],
-} as const satisfies Record<string, readonly (typeof WRITTEN_EDITIONS)[number][]>;
+} as const satisfies Record<string, readonly [Edition, ...Edition[]]>;
 export type OkfEditionFeature = keyof typeof OKF_EDITION_SUPPORT;
 export type OkfFeatureEdition<F extends OkfEditionFeature> = (typeof OKF_EDITION_SUPPORT)[F][number];
 

@@ -13,6 +13,7 @@ import { mutateDocument, type DocumentMutationInput } from "../src/document-muta
 import { validatePreparedBodyDelivery } from "../src/governed-body-write.js";
 import { buildKindRegistry, progressStatusStorageField } from "../src/kinds.js";
 import { MemoryBackend } from "../src/memory-backend.js";
+import { OKF_EDITION_SUPPORT, supportedEditionsText } from "../src/okf-authoring.js";
 import { bundleTrustTierCounts } from "../src/verification.js";
 import { versionOfBytes } from "../src/versioning.js";
 import type { Frontmatter } from "../src/types.js";
@@ -142,4 +143,11 @@ test("a padded root value is an unknown edition everywhere, as for writes", asyn
   // So the workflow-progress field has no storage coordinate, as for '0.4'; a blank value declares nothing.
   assert.deepEqual([" 0.2 ", "0.2 ", "0.4", "0.2", "0.3", "0.1", "  ", "", undefined].map(progressStatusStorageField),
     [undefined, undefined, undefined, "superbee_progress_status", "superbee_progress_status", "status", "status", "status", "status"]);
+});
+
+test("every feature names at least one edition, and the wording reads for one, two or three", () => {
+  for (const [feature, editions] of Object.entries(OKF_EDITION_SUPPORT)) assert.ok(editions.length > 0, feature);
+  assert.equal(supportedEditionsText("source-target", "or", "v"), "v0.2");
+  assert.equal(supportedEditionsText("verification", "or", "v"), "v0.2 or v0.3");
+  assert.equal(supportedEditionsText("write", "and"), "0.1, 0.2 and 0.3");
 });
