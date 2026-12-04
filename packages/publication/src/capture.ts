@@ -17,6 +17,7 @@ import {
   readRawFilesystemDocument,
   readRawFilesystemReserved,
 } from "@superbee/core/publication-filesystem";
+import { okfVersionOfRootIndex } from "@superbee/core/engine";
 import { parseRegistration, resolveDeclaredAccess } from "@superbee/core/page";
 import { renderDocumentToStaticHtml, renderMarkdownToStaticHtml } from "@superbee/markdown-renderer/static";
 import { admitActiveView } from "@superbee/view-runtime";
@@ -414,10 +415,9 @@ function buildSnapshot(first: RawInventory): SnapshotHandle {
   let okfEdition = "0.1";
   if (rootIndex) {
     try {
-      const parsed = parseMarkdown(new TextDecoder("utf-8", { fatal: true }).decode(rootIndex.bytes), "index.md");
-      if (typeof parsed.frontmatter.okf_version === "string" && parsed.frontmatter.okf_version.trim()) {
-        okfEdition = parsed.frontmatter.okf_version.trim();
-      }
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(rootIndex.bytes);
+      parseMarkdown(text, "index.md");
+      okfEdition = okfVersionOfRootIndex(text)?.trim() ?? okfEdition;
     } catch (error) {
       throw new PublicationError("INVALID_BUNDLE", "the bundle root index is malformed", { cause: error });
     }

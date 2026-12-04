@@ -112,7 +112,7 @@ write' to overwrite it outright and deliberately.
 Kind, and is also the deliberate full-replacement path for an existing document.
 
 Options:
-  --stale-after <iso>   Set the expiration instant (OKF v0.2 only), independent of Kind fields.
+  --stale-after <iso>   Set the expiration instant (OKF v0.2 and v0.3), independent of Kind fields.
                        Requires a valid date, time, and zone, e.g. 2026-09-07T12:00:00Z.
   --dir <path>          Bundle directory (default: discovered from the cwd)
   --actor <name>         Attribute this write using the bundle's compatible advisory field, used
@@ -364,7 +364,7 @@ function renderKindHelp(
       : "") +
     `To ADD a field: ${inv} kind field ${commandToken(kind.governs)} add <name> [--required] [--values <a,b,c>].\n\n` +
     `Options:\n` +
-    `  --stale-after <iso>  Expiration instant (OKF v0.2 only); valid date, time, and zone required\n` +
+    `  --stale-after <iso>  Expiration instant (OKF v0.2 and v0.3); date, time, and zone (v0.3 also accepts a date)\n` +
     `  --actor <name>   Attribute the write (overrides SUPERBEE_ACTOR).\n` +
     `                   OKF 0.2 and 0.3 bundles need human:<id>, process:<id>, or <producer>/<version> (e.g. openai/codex)\n` +
     `  --body <markdown>\n` +

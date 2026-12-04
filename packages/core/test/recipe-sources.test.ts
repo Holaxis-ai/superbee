@@ -787,3 +787,17 @@ test("pinned files that do not parse report the parser's refusal, not a digest m
   assert.equal(result.error.digest, undefined);
   assert.match(result.error.message, /recipe 'broken' from index 'alpha' does not parse/);
 });
+
+test("a verified recipe is storable on every edition the engine writes, including the default 0.3", async () => {
+  // OKF 0.3 requires sources[].author to be an actor; 0.2 does not check it.
+  const files = withInjected("site", "references/site-authoring.md", "sources:\n  - resource: https://example.com/guide\n    author: Jane Doe");
+  const parsed = parseRecipeFiles(files, "test", { okfVersion: "0.2" });
+  assert.ok(parsed.ok);
+  for (const okfVersion of ["0.1", "0.2"] as const) assertRecipeStorable(parsed.recipe, okfVersion);
+  const { entries, read } = customTree([{ id: "site", files }]);
+  const result = await resolveIndexRecipe(indexOf("alpha", entries), "site", read);
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.equal(result.error.code, "RECIPE_MALFORMED");
+  assert.match(result.error.message, /cannot install Reference 'references\/site-authoring'/);
+});

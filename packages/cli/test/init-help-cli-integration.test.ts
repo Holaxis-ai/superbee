@@ -157,7 +157,7 @@ test("built CLI: init accepts its supported authoring version and rejects false 
       );
       assert.equal(result.status, 2, result.stdout + result.stderr);
       assert.match(result.stdout, /code: USAGE/);
-      assert.match(result.stdout, /author 0\.1 and 0\.2 and 0\.3/);
+      assert.match(result.stdout, /author 0\.1, 0\.2 and 0\.3/);
       assert.match(result.stdout, /read or transported/);
       assert.equal(existsSync(target), false, `unsupported version ${JSON.stringify(requested)} must not create its target`);
     }

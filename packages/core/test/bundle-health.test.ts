@@ -85,6 +85,23 @@ test("bundle health reads OKF 0.3 trust from current verifications in a portable
   assert.deepEqual(await backend.read("concepts/release-policy"), before);
 });
 
+test("bundle health on OKF 0.3: invalid timestamps are reported; a Kind's freshness_horizon does not apply", async () => {
+  const docs = {
+    "conventions/note": convention("Note", { freshness_horizon: "24h" }),
+    "conventions/plain": convention("Plain"),
+    "notes/old": { frontmatter: { type: "Note", generated: { at: "2026-01-01T00:00:00Z" } }, body: "" },
+    "notes/bad": { frontmatter: { type: "Note", generated: { at: "yesterday" } }, body: "" },
+    "notes/date-only": { frontmatter: { type: "Note", generated: { at: "2026-10-01" } }, body: "" },
+  };
+  const v03 = await bundleHealth({ root: "/v03", backend: (await store("0.3", docs)).backend }, { now: NOW });
+  assert.deepEqual(v03.invalidTimestamps, [{ id: "notes/bad", type: "Note", field: "generated.at", value: "yesterday" }]);
+  // OKF 0.3 judges freshness by stale_after alone: the horizon is not applied.
+  assert.deepEqual(v03.stale, []);
+
+  const v02 = await bundleHealth({ root: "/v02", backend: (await store("0.2", docs)).backend }, { now: NOW });
+  assert.deepEqual(v02.stale.map((row) => row.id), ["notes/old"]);
+});
+
 test("bundle health: every section fires on an in-memory v0.2 bundle", async () => {
   const { backend } = await store("0.2", {
     "conventions/widget": convention("Widget", {

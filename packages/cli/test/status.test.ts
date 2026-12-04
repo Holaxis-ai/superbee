@@ -394,6 +394,25 @@ test("status: invalid_stale_after covers every stored shape, caps rows, preserve
   }
 });
 
+test("status on a default OKF 0.3 bundle: invalid timestamps are reported", async () => {
+  const dir = await tempDir();
+  try {
+    await init(["--dir", dir, "--json"], { stdout: () => {} });
+    await mkdir(path.join(dir, "context-notes"), { recursive: true });
+    await writeFile(path.join(dir, "context-notes/old.md"), "---\ntype: Context Note\ntitle: Old\ngenerated:\n  at: '2026-01-01T00:00:00Z'\n---\n# Summary\n\nOld.\n");
+    await writeFile(path.join(dir, "context-notes/bad.md"), "---\ntype: Context Note\ntitle: Bad\ngenerated:\n  at: 'yesterday'\n---\n# Summary\n\nBad.\n");
+    const result = await runJson(["--dir", dir]);
+    assert.equal(result.stale, 0, "OKF 0.3 judges freshness by stale_after only");
+    assert.equal(result.invalid_timestamps, 1);
+    const fields = result.invalid_timestamp_fields as { rows: unknown[]; reason: string };
+    assert.deepEqual(fields.rows, [{ id: "context-notes/bad", type: "Context Note", field: "generated.at", value: "yesterday" }]);
+    assert.match(fields.reason, /OKF 0\.3 timestamps require a date or an RFC 3339 date-time/);
+    assert.deepEqual(decode(await runToon(["--dir", dir])), result);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("status: absent and valid stale_after values omit the invalid category", async () => {
   const dir = await tempDir();
   try {

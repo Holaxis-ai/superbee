@@ -403,7 +403,9 @@ pattern for everyone. Never add a bypass to it.
 The CLI defaults new bundles to OKF v0.3. Choose v0.2 or v0.1 explicitly for older clients.
 Existing bundles keep their declared edition, with a v0.1 fallback for older bundles without a
 declaration. Core's programmatic `initBundle` keeps its v0.2 default for callers of the older
-document write API.
+document write API. The root reader is tolerant: an unquoted `okf_version: 0.2` is 0.2, and any
+other declared value that is not a known edition is an unknown edition (readable, never written),
+not 0.1. Superbee writes the value quoted.
 
 <!-- contributing-okf-matrix:start -->
 | Edition | New CLI bundle | Existing writes | Meaningful-change clock | Offline authority |

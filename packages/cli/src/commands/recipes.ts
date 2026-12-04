@@ -28,7 +28,7 @@ import { CLI_LEAVES } from "../command-spec.js";
 import { render, resolveMode } from "../output.js";
 import { cliInvocation } from "../invocation.js";
 import type { OkfDocument, ConceptId } from "@superbee/core";
-import { readBundleOkfVersion } from "@superbee/core";
+import { readBundleOkfVersion, SUPPORTED_OKF_AUTHORING_VERSIONS } from "@superbee/core";
 import { CONVENTIONS_PREFIX } from "@superbee/core/kinds";
 import { CONNECTORS_PREFIX } from "@superbee/core/system-documents";
 import {
@@ -67,7 +67,8 @@ With a bundle, 'installed' reports each recipe whose stamp ('x_recipe') a conven
 Connector under 'connectors/' carries: installed, partial, diverged or unknown, with the version it
 is at, and for a recipe with connectors how many Connectors carry its stamp ('connectors') of how
 many it declares ('connectors_of'). 'unstamped' lists the conventions and Connectors no recipe
-wrote, or conventions written before stamps.
+wrote, or conventions written before stamps. On a bundle whose OKF edition this version does not
+know, each recipe still lists, with 'cannot_use' saying why it cannot be added there.
 
 Options:
   --dir <path>          Bundle directory (default: discovered from the cwd)
@@ -206,6 +207,10 @@ export async function recipes(argv: string[], deps: Partial<RecipesCliDeps> = {}
   const okfVersion = bundle ? (await readBundleOkfVersion(bundle)) ?? "0.1" : undefined;
   const now = new Date().toISOString();
   const inv = cliInvocation();
+  // Listing is a read: an edition this build cannot write still lists, and says why no recipe can be added.
+  const cannotUse = okfVersion !== undefined && !(SUPPORTED_OKF_AUTHORING_VERSIONS as readonly string[]).includes(okfVersion)
+    ? `this bundle declares OKF edition '${okfVersion}', which this version of Superbee does not know, so it cannot add or evolve recipes here`
+    : undefined;
 
   const rows: Record<string, unknown>[] = [];
   const known: LoadedRecipe[] = [];
@@ -217,19 +222,24 @@ export async function recipes(argv: string[], deps: Partial<RecipesCliDeps> = {}
     if (!loaded.ok) continue;
     known.push(loaded.recipe);
     const drift =
-      installed !== undefined && okfVersion !== undefined
+      installed !== undefined && okfVersion !== undefined && cannotUse === undefined
         ? recipeDrifts(loaded.recipe, installed, okfVersion, now)
         : false;
     anyDrift ||= drift;
-    rows.push(
-      recipeInventoryRow(
-        loaded.recipe,
-        appliedIds === undefined ? null : isRecipeApplied(loaded.recipe, appliedIds),
-        inv,
-        { dir: values.dir },
-        drift,
-      ),
+    const row = recipeInventoryRow(
+      loaded.recipe,
+      appliedIds === undefined ? null : isRecipeApplied(loaded.recipe, appliedIds),
+      inv,
+      { dir: values.dir },
+      drift,
     );
+    if (cannotUse !== undefined) {
+      const { add_to_bundle: _unusable, ...commands } = row.commands as Record<string, string>;
+      if (Object.keys(commands).length > 0) row.commands = commands;
+      else delete row.commands;
+      row.cannot_use = cannotUse;
+    }
+    rows.push(row);
   }
 
   const addHelp = `${inv} recipe add <name-or-path>${commandTargetSuffix({ dir: values.dir })}`;

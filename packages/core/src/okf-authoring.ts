@@ -1,8 +1,10 @@
 import { InvalidInputError } from "./errors.js";
 
 export const SUPPORTED_OKF_AUTHORING_VERSIONS = ["0.1", "0.2", "0.3"] as const;
+// 0.2, unlike init's 0.3: on 0.3, writeDoc after initBundle with no edition is refused (guarded writes only).
 export const DEFAULT_OKF_AUTHORING_VERSION = "0.2";
 export type OkfAuthoringVersion = (typeof SUPPORTED_OKF_AUTHORING_VERSIONS)[number];
+const SUPPORTED_EDITIONS_TEXT = `${SUPPORTED_OKF_AUTHORING_VERSIONS.slice(0, -1).join(", ")} and ${SUPPORTED_OKF_AUTHORING_VERSIONS.at(-1)}`;
 export type OkfDocumentMutationMode = "create-only" | "overwrite" | "patch" | "replace-document";
 
 function canAuthor(version: string): version is OkfAuthoringVersion {
@@ -13,7 +15,7 @@ export function resolveOkfAuthoringVersion(requested?: string): OkfAuthoringVers
   const version = requested ?? DEFAULT_OKF_AUTHORING_VERSION;
   if (!canAuthor(version)) {
     throw new InvalidInputError(
-      `Unsupported OKF authoring version '${version}'. This build can author ${SUPPORTED_OKF_AUTHORING_VERSIONS.join(" and ")}; ` +
+      `Unsupported OKF authoring version '${version}'. This build can author ${SUPPORTED_EDITIONS_TEXT}; ` +
         "bundles declaring other versions can still be read or transported.",
     );
   }
@@ -36,7 +38,8 @@ export function assertOkfMutationVersion(
   }
   if (!canAuthor(version)) {
     throw new InvalidInputError(
-      `Unsupported OKF mutation version '${version}'. This build can mutate ${SUPPORTED_OKF_AUTHORING_VERSIONS.join(" and ")} bundles.`,
+      `This bundle declares OKF edition '${version}', which this version of Superbee does not know. ` +
+        `It can still read the bundle but will not write to it; it writes OKF ${SUPPORTED_EDITIONS_TEXT}.`,
     );
   }
 }

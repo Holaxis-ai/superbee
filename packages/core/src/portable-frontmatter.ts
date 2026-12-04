@@ -4,6 +4,7 @@ import { loadBoundedYaml } from "./bounded-yaml.js";
 import { FrontmatterRefusedError } from "./errors.js";
 import { MalformedDocumentError } from "./frontmatter-contract.js";
 import { parseFrontmatter } from "./frontmatter.js";
+import { SUPPORTED_OKF_AUTHORING_VERSIONS } from "./okf-authoring.js";
 import { splitLeadingFrontmatter } from "./frontmatter-splitter.js";
 import type { Frontmatter } from "./types.js";
 
@@ -16,13 +17,25 @@ export function parseLeadingFrontmatter(raw: string, context?: string): Frontmat
 }
 
 /**
- * The OKF edition a bundle-root `index.md` declares: its `okf_version` when that is a non-empty
- * string, else undefined. Throws {@link MalformedDocumentError} for frontmatter that does not parse.
- * Pure, so a caller that already holds the root's text needs no backend to read it.
+ * The OKF edition a bundle-root `index.md` declares, or undefined when it declares none (no key, or
+ * an empty or blank value). Throws {@link MalformedDocumentError} for frontmatter that does not
+ * parse. Pure, so a caller that already holds the root's text needs no backend to read it.
  */
 export function okfVersionOfRootIndex(content: string): string | undefined {
-  const value = parseLeadingFrontmatter(content, "index.md").okf_version;
-  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+  return okfEditionOfDeclaredValue(parseLeadingFrontmatter(content, "index.md").okf_version);
+}
+
+/**
+ * The edition an `okf_version` value names. A string is returned as written. OKF asks producers to
+ * quote the value, and readers to be tolerant, so an unquoted YAML number whose text is a known
+ * edition (`okf_version: 0.2`) is that edition. Any other present value is returned as its text,
+ * which no edition branch matches: it is an unknown edition, never the 0.1 an absent one means.
+ */
+function okfEditionOfDeclaredValue(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === "string") return value.trim() === "" ? undefined : value;
+  if (typeof value === "number" && (SUPPORTED_OKF_AUTHORING_VERSIONS as readonly string[]).includes(String(value))) return String(value);
+  return typeof value === "number" || typeof value === "boolean" ? String(value) : JSON.stringify(value);
 }
 
 /** Parse a reserved Markdown file using the same metadata rules as the edition reader. */

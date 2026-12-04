@@ -88,15 +88,17 @@ Category semantics (one line each):
                       another graph finding are excluded. Each remaining row is actionable: link
                       it into the graph or delete it if it is unintended. Self-links do not count.
   stale              A doc on/after its standard 'stale_after' instant, or a governed doc whose
-                      meaningful-change time is older than its kind's freshness horizon.
-  invalid_stale_after  A v0.2 doc carrying an unreadable 'stale_after' (including date-only values).
+                      meaningful-change time is older than its kind's freshness horizon. On
+                      v0.3 only 'stale_after' counts.
+  invalid_stale_after  A v0.2 or v0.3 doc carrying an unreadable 'stale_after' (on v0.2 including
+                      date-only values).
                       Its deadline cannot be evaluated; the stored value is preserved. Applies
                       without a Kind or horizon, including terminal and untyped docs. Omitted
                       when none are found, and always absent on v0.1. Fix with
                       'doc update <id> --stale-after <ISO-8601 instant with Z or UTC offset>'.
-  invalid_timestamps  Count of invalid standard v0.2 timestamp FIELD OCCURRENCES, not documents:
-                      generated.at, verified.at (mapping or list), stale_after, source
-                      last_modified, and shared/per-source usage_window.from/to. Bounded rows
+  invalid_timestamps  Count of invalid standard v0.2 or v0.3 timestamp FIELD OCCURRENCES, not
+                      documents: generated.at, verified.at (mapping or list), stale_after,
+                      source last_modified, and shared/per-source usage_window.from/to. Bounded rows
                       in 'invalid_timestamp_fields' name id, type, field, and the stored value.
                       Date-only, zone-less, malformed, and non-string values remain unchanged;
                       applies without a Kind or horizon, including terminal and untyped docs.
@@ -109,12 +111,13 @@ Category semantics (one line each):
                       Repair from evidence of the intended instant, or remove the optional field.
   no_timestamp       A governed doc with no usable timestamp (missing OR malformed) — it cannot be
                       judged stale or fresh at all, so it is counted separately from 'stale'.
-  trust              OKF v0.2 trust tiers (SPEC 5.3) counted once per doc from its 'verified'
+  trust              OKF v0.2 and v0.3 trust tiers (SPEC 5.3) counted once per doc from its 'verified'
                       events: 'human_reviewed' (a human:<id> verifier), 'machine_confirmed' (only
                       process:/producer verifiers), 'unverified' (no events). A bare single-event
-                      mapping counts as one event. Present on a v0.2 bundle with at least one doc;
+                      mapping counts as one event; on v0.3 only events at or after generated.at
+                      count. Present on a v0.2 or v0.3 bundle with at least one doc;
                       a v0.1 bundle defines no trust family. See 'doc verify' to add an event.
-  registry_warnings  Malformed conventions or v0.2 workflow status collisions — a problem in
+  registry_warnings  Malformed conventions or v0.2/v0.3 workflow status collisions — a problem in
                       the schema declaration, not in a doc that kind governs.
   link_type_violations  An edge whose text EXACTLY matches a declared typed-edge vocabulary entry
                       in its source Kind's 'links' map but the actual target doc's type
@@ -361,17 +364,22 @@ function statusRecord(
     };
   }
   if (stale.total > 0) out.stale_docs = stale;
+  const v03 = report.okfVersion === "0.3";
   if (invalidStaleAfter.total > 0) {
     out.invalid_stale_after_docs = {
       ...invalidStaleAfter,
-      reason: "The stale_after deadline cannot be evaluated: expected an ISO-8601 instant with Z or a UTC offset; date-only and malformed values remain stored unchanged.",
+      reason: v03
+        ? "The stale_after deadline cannot be evaluated: expected a date or an RFC 3339 date-time with Z or a UTC offset; malformed values remain stored unchanged."
+        : "The stale_after deadline cannot be evaluated: expected an ISO-8601 instant with Z or a UTC offset; date-only and malformed values remain stored unchanged.",
       help: `${cliInvocation()} doc update <id> --stale-after <ISO-8601 instant with Z or UTC offset>`,
     };
   }
   if (invalidTimestamps.total > 0) {
     out.invalid_timestamp_fields = {
       ...invalidTimestamps,
-      reason: "Standard OKF timestamps require an ISO-8601 date and time with Z or a UTC offset. Ambiguous or invalid stored values remain unchanged.",
+      reason: v03
+        ? "Standard OKF 0.3 timestamps require a date or an RFC 3339 date-time with Z or a UTC offset. Ambiguous or invalid stored values remain unchanged."
+        : "Standard OKF timestamps require an ISO-8601 date and time with Z or a UTC offset. Ambiguous or invalid stored values remain unchanged.",
       help: "Choose the intended instant and repair each named field with an explicit UTC offset.",
     };
   }

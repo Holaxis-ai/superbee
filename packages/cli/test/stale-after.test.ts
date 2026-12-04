@@ -189,3 +189,25 @@ for (const command of ["new", "update"] as const) {
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
 }
+
+test("--stale-after wording names every edition that supports it, never 'v0.2 only'", async () => {
+  const dir = await fixture("0.1");
+  try {
+    await assert.rejects(run("new", dir, ["--stale-after", INSTANT]), (err: unknown) => {
+      assert.ok(err instanceof CliError);
+      assert.match(err.message, /requires an OKF v0\.2 or v0\.3 bundle/);
+      return true;
+    });
+    for (const args of [["--help"], ["Note", "--help", "--dir", dir]]) {
+      let output = "";
+      await newCommand(args, { stdout: (s) => { output += s; } });
+      assert.match(output, /--stale-after <iso>.*OKF v0\.2 and v0\.3/);
+      assert.doesNotMatch(output, /v0\.2 only/);
+    }
+    await assert.rejects(run("new", dir, ["--stale-after", "bad"]), (err: unknown) => {
+      assert.ok(err instanceof CliError);
+      assert.match(err.message, /OKF v0\.3 bundle also accepts a date/);
+      return true;
+    });
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

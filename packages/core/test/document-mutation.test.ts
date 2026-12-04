@@ -891,8 +891,31 @@ test("mutation edition is authoritative from the bundle root and cannot be overr
       buildCandidate: () => ({ frontmatter: { type: "Note" }, body: "body" }),
       okfVersion: "0.2",
     } as MutateDocumentOptions & { okfVersion: string }),
-    (error: unknown) => error instanceof Error && /Unsupported OKF mutation version '9\.9'/.test(error.message),
+    (error: unknown) => error instanceof Error && /declares OKF edition '9\.9', which this version of Superbee does not know/.test(error.message),
   );
+});
+
+test("an unquoted okf_version number is its edition for writes; an unknown one refuses, naming it", async () => {
+  const create = (backend: MemoryBackend) => mutateDocument({
+    bundle: bundleFor(backend),
+    id: "notes/a",
+    mode: "create-only",
+    registry: EMPTY_REGISTRY,
+    strict: false,
+    buildCandidate: () => ({ frontmatter: { type: "Note" }, body: "body" }),
+  });
+  const unquoted = new MemoryBackend();
+  await unquoted.writeReserved("", "index.md", "---\nokf_version: 0.2\n---\n# Bundle\n");
+  const written = await create(unquoted);
+  assert.equal(written.doc.frontmatter.timestamp, undefined, "no 0.1 timestamp stamped on a 0.2 bundle");
+
+  for (const declared of ["0.4", "1", "[0.2]"]) {
+    const future = new MemoryBackend();
+    await future.writeReserved("", "index.md", `---\nokf_version: ${declared}\n---\n# Bundle\n`);
+    await assert.rejects(() => create(future), (error: unknown) =>
+      error instanceof InvalidInputError && error.message.includes(`declares OKF edition '${declared}', which this version of Superbee does not know`), declared);
+    assert.deepEqual(await future.list(), [], declared);
+  }
 });
 
 test("verification event data cannot select a different edition's append policy", async () => {
@@ -924,11 +947,11 @@ test("versioned authoring and deletion refuse unknown bundle editions while raw 
   const initial = await readDocVersioned(bundle, "notes/a");
   await assert.rejects(
     () => writeDocVersioned(bundle, { ...initial.doc, body: "Changed\n" }, { expectedVersion: initial.version }),
-    /Unsupported OKF mutation version '9[.]9'/,
+    /declares OKF edition '9[.]9'/,
   );
   await assert.rejects(
     () => deleteDoc(bundle, initial.doc.id, { expectedVersion: initial.version }),
-    /Unsupported OKF mutation version '9[.]9'/,
+    /declares OKF edition '9[.]9'/,
   );
   assert.equal(await readFile(file, "utf8"), source);
 });

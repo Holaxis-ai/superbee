@@ -111,7 +111,7 @@ import {
 import { mutationActorFromFrontmatter } from "./mutation-attribution.js";
 import { assertSafeBlobKey, assertSafeConceptId, assertSafeReservedDir, assertSafeReservedFilename, compareStorageKeys, pathFromConceptId } from "./paths.js";
 import { assertStorableReservedWrite } from "./reserved-write.js";
-import { parseLeadingFrontmatter } from "./portable-frontmatter.js";
+import { okfVersionOfRootIndex } from "./portable-frontmatter.js";
 import { sha256HexOfBytes } from "./sha256.js";
 import type { OperationState } from "./uncertain-write.js";
 import { blobVersion, defaultActor, VersionConflict, versionOfBytes } from "./versioning.js";
@@ -607,8 +607,7 @@ const bySequence = (a: { sequence: number }, b: { sequence: number }) => a.seque
 function editionOf(index: ReservedRecord | undefined): string | undefined {
   if (!index) return undefined;
   try {
-    const value = parseLeadingFrontmatter(index.content, "index.md").okf_version;
-    return typeof value === "string" && value.trim() !== "" ? value : undefined;
+    return okfVersionOfRootIndex(index.content);
   } catch (error) {
     if (error instanceof MalformedDocumentError) return undefined;
     throw error;

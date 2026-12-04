@@ -519,8 +519,8 @@ export async function bundleHealth(bundle: Bundle, options: BundleHealthOptions 
     if (invalidLegacy) {
       invalidLegacyTimestamps.push({ id: doc.id, type: docType(doc), field: invalidLegacy.field, value: diagnosticValue(invalidLegacy.value) });
     }
-    if (okfVersion === "0.2") {
-      for (const { field, value } of invalidOkfTimestamps(doc.frontmatter)) {
+    if (okfVersion === "0.2" || okfVersion === "0.3") {
+      for (const { field, value } of invalidOkfTimestamps(doc.frontmatter, okfVersion)) {
         invalidTimestamps.push({ id: doc.id, type: docType(doc), field, value: diagnosticValue(value) });
       }
     }

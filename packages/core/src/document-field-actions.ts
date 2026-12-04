@@ -163,7 +163,7 @@ function selectorIndex(rows: unknown[], selector: SourceSelector, edit: boolean)
 function admittedField(existing: OkfDocument, field: string, context: FieldActionContext, action: "set" | "unset"): { kind: KindConvention | undefined; storageField: string } {
   const kind = context.registry.kinds.get(String(existing.frontmatter.type)) ?? undefined;
   const coordinate = kind && resolveKindFieldCoordinate(context.okfVersion, kind, field);
-  if (context.okfVersion === "0.1" && (field === "stale_after" || field === "usage_window")) throw new InvalidInputError(`'${field}' requires OKF v0.2.`);
+  if (context.okfVersion === "0.1" && (field === "stale_after" || field === "usage_window")) throw new InvalidInputError(`'${field}' requires OKF v0.2 or v0.3.`);
   if (!isStandardDocumentSetField(field, context.okfVersion) && !coordinate) {
     const supportedFields = [...new Set([
       ...standard,

@@ -94,7 +94,7 @@ Options:
   --fields <a,b,...>   Add extra frontmatter fields to each row (comma-separated; default schema is
                        id,type,title,timestamp). ALWAYS overrides kind-aware columns below. Each cell
                        is truncated to 80 chars — long content lives in \`doc read <id>\`.
-                       'trust' is a DERIVED column: the OKF v0.2 trust tier (unverified /
+                       'trust' is a DERIVED column: the OKF v0.2/v0.3 trust tier (unverified /
                        machine-confirmed / human-reviewed) computed from each doc's 'verified'
                        events, not a stored field.${boardOnly ? "" : " See 'doc verify'."}
   --open               Exclude concepts whose OWN kind declares a terminal set of field values

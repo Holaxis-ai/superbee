@@ -1435,22 +1435,24 @@ test("recipe evolve: write-policy-invalid source metadata blocks the whole plan 
       { ...beta, frontmatter: { ...beta.frontmatter, generated: { by: "not a valid actor" } } },
     ],
   };
-  const dir = await tempDir();
-  try {
-    const bundle = await initBundle(dir);
-    await installRecipe(bundle, initial, { now: T });
-    const alphaBefore = await readDoc(bundle, "conventions/alpha");
+  for (const okfVersion of ["0.2", "0.3"]) {
+    const dir = await tempDir();
+    try {
+      const bundle = await initBundle(dir, { okfVersion });
+      await installRecipe(bundle, initial, { now: T });
+      const alphaBefore = await readDoc(bundle, "conventions/alpha");
 
-    const plan = await planRecipeEvolution(bundle, desired);
-    assert.equal(plan.ready, false);
-    assert.ok(plan.blockers.some((blocker) => blocker.code === "RECIPE_EVOLUTION_WRITE_POLICY_INVALID"));
-    await assert.rejects(
-      applyRecipeEvolution(bundle, desired, plan.plan_token),
-      (error: unknown) => classifyBundleError(error).code === "CONFLICT",
-    );
-    assert.deepEqual(await readDoc(bundle, "conventions/alpha"), alphaBefore);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
+      const plan = await planRecipeEvolution(bundle, desired);
+      assert.equal(plan.ready, false, okfVersion);
+      assert.ok(plan.blockers.some((blocker) => blocker.code === "RECIPE_EVOLUTION_WRITE_POLICY_INVALID"), okfVersion);
+      await assert.rejects(
+        applyRecipeEvolution(bundle, desired, plan.plan_token),
+        (error: unknown) => classifyBundleError(error).code === "CONFLICT",
+      );
+      assert.deepEqual(await readDoc(bundle, "conventions/alpha"), alphaBefore, okfVersion);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   }
 });
 
@@ -2910,7 +2912,12 @@ test("recipe evolve: retained local status enums are diagnosed on the prospectiv
   const backend = new MemoryBackend();
   const bundle: Bundle = { root: "mem://recipe-local-lifecycle", backend };
   await backend.writeReserved("", "index.md", "---\nokf_version: '0.2'\n---\n");
-  await installRecipe(bundle, widgetRecipe("1", widgetFields(["title"], ["status"], { status: ["investigating", "closed"] })), { now: T });
+  // Install refuses a recipe with workflow values in status, so the values are a local edit, as on
+  // a bundle that holds them from before.
+  await installRecipe(bundle, widgetRecipe("1", widgetFields(["title"], ["status"])), { now: T });
+  const installed = await backend.read("conventions/widget");
+  const fields = installed.doc.frontmatter.fields as Record<string, unknown>;
+  await backend.write("conventions/widget", { ...installed.doc, frontmatter: { ...installed.doc.frontmatter, fields: { ...fields, values: { status: ["investigating", "closed"] } } } }, { expectedVersion: installed.version });
   const desired = widgetRecipe("2", widgetFields(["title"], ["colour"]));
   const plan = await planRecipeEvolution(bundle, desired);
   assert.equal(plan.ready, false);
@@ -3394,5 +3401,29 @@ test("recipe evolve: CLI admits new inbound expectations as status lint, then a 
     assert.equal(settled.writes, 0);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("recipes lists on a bundle of an unknown edition, marking each recipe it cannot add with the reason", async () => {
+  const dir = await tempDir();
+  try {
+    await init(["--dir", dir], { stdout: () => {} });
+    const index = path.join(dir, "index.md");
+    await writeFile(index, (await readFile(index, "utf8")).replace("okf_version: '0.3'", "okf_version: '0.4'"));
+    const listed = await runJson(recipes, ["--dir", dir]);
+    const rows = listed.recipes as Array<Record<string, unknown>>;
+    assert.ok(rows.length > 1);
+    for (const row of rows) {
+      assert.equal(row.cannot_use, "this bundle declares OKF edition '0.4', which this version of Superbee does not know, so it cannot add or evolve recipes here", String(row.name));
+      assert.equal(row.commands, undefined, String(row.name));
+    }
+    assert.equal(rows.find((row) => row.name === "context-notes")?.applied, true);
+
+    await writeFile(index, (await readFile(index, "utf8")).replace("okf_version: '0.4'", "okf_version: '0.3'"));
+    for (const row of (await runJson(recipes, ["--dir", dir])).recipes as Array<Record<string, unknown>>) {
+      assert.equal("cannot_use" in row, false, String(row.name));
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });

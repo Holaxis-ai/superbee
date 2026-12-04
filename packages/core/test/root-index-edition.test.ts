@@ -35,8 +35,25 @@ test("the pure parse answers what the engine's backend read answers", async () =
   }
   assert.equal(okfVersionOfRootIndex(roots[0]!), "0.2");
   assert.equal(okfVersionOfRootIndex(roots[2]!), " 0.2 ", "the declared value is returned as written");
-  assert.equal(okfVersionOfRootIndex(roots[6]!), undefined, "a number is not an edition");
   assert.equal(await readBundleOkfVersion(new MemoryBackend()), undefined, "no root index");
+});
+
+test("an unquoted number that spells a known edition is that edition; any other value is unknown, never 0.1", () => {
+  const edition = (value: string) => okfVersionOfRootIndex(`---\nokf_version: ${value}\n---\n`);
+  assert.equal(edition("0.1"), "0.1");
+  assert.equal(edition("0.2"), "0.2");
+  assert.equal(edition("0.3"), "0.3");
+  assert.equal(edition("0.4"), "0.4", "an unknown number is kept as its text");
+  assert.equal(edition("1"), "1");
+  assert.equal(edition("'0.4'"), "0.4");
+  assert.equal(edition("true"), "true");
+  assert.equal(edition("[0.2]"), "[0.2]", "a list is not an edition, even one holding a known number");
+  assert.equal(edition("['0.2']"), '["0.2"]');
+  assert.equal(edition("{v: 0.2}"), '{"v":0.2}');
+  // Absent, empty or blank keeps its meaning: no edition declared.
+  assert.equal(edition(""), undefined);
+  assert.equal(edition("~"), undefined);
+  assert.equal(edition("''"), undefined);
 });
 
 test("frontmatter that does not parse is a MalformedDocumentError", () => {

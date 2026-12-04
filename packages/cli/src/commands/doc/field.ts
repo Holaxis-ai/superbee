@@ -40,7 +40,7 @@ Usage:
 Actions: set, add, remove, edit, replace-all
 Collections: add and remove change tags and sources; replace-all also
 replaces a field the document's Kind declares as string-list or
-https-url-list. sources requires OKF v0.2.
+https-url-list. sources requires OKF v0.2 or v0.3.
 Set supports type, title, description, resource, edition-supported status,
 stale_after and usage_window, and declared non-collection Kind fields.
 Managed provenance and verification fields are not generic set targets.

@@ -131,3 +131,19 @@ test("superseded_by, OKF 0.3's lifecycle successor, is never feed-owned: refused
   await assert.rejects(applyRecordOverlay(plan, ctxOf(w, policy)), (e: unknown) => e instanceof OverlayRefusal && e.code === "POLICY_INVALID");
   assert.deepEqual(await w.snapshot(), before);
 });
+
+test("OKF 0.3: the overlay accepts a 0.3 actor such as team:<id>, and 0.2 still refuses it, before any write", async () => {
+  for (const edition of ["0.3", "0.2"] as const) {
+    const { w, policy } = await itemWorld(edition);
+    await w.put(ITEM, { type: "Work Item", title: "Crash on save", state_category: "done", close_reason: "completed", labels: ["bug"], sources: [{ resource: PROVIDER, id: ID }] });
+    w.contentBackend.writes = [];
+    const plan = await planRecordOverlay({ content: w.content, ops: w.ops, policy, changes: [relabel()], observedAt: AT, sameBundle: true });
+    const run = applyRecordOverlay(plan, { ...ctxOf(w, policy), actor: "team:platform" });
+    if (edition === "0.3") {
+      assert.equal((await run).results[0]!.outcome, "applied");
+    } else {
+      await assert.rejects(run, (error: unknown) => error instanceof OverlayRefusal && /human:<id>, process:<id>, or <producer>\/<version>/.test(error.message));
+      assert.deepEqual(w.contentBackend.writes, []);
+    }
+  }
+});

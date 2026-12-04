@@ -254,7 +254,8 @@ is an open specification for knowledge stored as markdown files with YAML frontm
 
 Superbee writes new bundles as OKF 0.3. It reads and writes bundles that declare 0.1, 0.2 or 0.3,
 and keeps each existing bundle at its declared edition; it does not migrate bundles. A bundle with
-no declared edition is read as 0.1. To create a bundle for an older reader, pass
+no declared edition is read as 0.1. An unquoted `okf_version: 0.2` is read as 0.2. A bundle that
+declares an edition Superbee does not know can still be read, but Superbee will not write to it. To create a bundle for an older reader, pass
 `superbee init --okf-version 0.2` (or `0.1`).
 
 Superbee adds a few things on top of OKF, all stored as ordinary OKF content:

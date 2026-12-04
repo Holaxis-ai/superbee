@@ -368,7 +368,7 @@ export const CLI_COMMAND_GROUPS = [
         leaves: [publicLeaf("docVerify", "doc verify", one, undefined, DIR_SURFACE)],
         usage: "doc verify <id> --actor <n> [--at <iso-8601>] [--expected-version <v>] [--dir <path>]",
         summary:
-          "Append one OKF v0.2 verification event naming the resolved actor as verifier and report the derived trust tier (unverified / machine-confirmed / human-reviewed); body and generated provenance stay untouched",
+          "Append one OKF v0.2 or v0.3 verification event naming the resolved actor as verifier and report the derived trust tier (unverified / machine-confirmed / human-reviewed); body and generated provenance stay untouched",
       },
       {
         id: "docRead",

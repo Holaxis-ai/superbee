@@ -371,7 +371,7 @@ test("wire: direct DELETE in an unsupported edition leaves the readable document
   assert.equal(response.status, 400);
   const { error } = await response.json() as { error: { code: string; message: string } };
   assert.equal(error.code, "USAGE");
-  assert.match(error.message, /Unsupported OKF mutation version/);
+  assert.match(error.message, /which this version of Superbee does not know/);
   const after = await backend.read(id);
   assert.equal(after.version, version);
   assert.equal(after.doc.body, body);
