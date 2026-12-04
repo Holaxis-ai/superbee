@@ -2,7 +2,7 @@
  * `doc verify <id>` — the OKF v0.2 verification verb and the trust tier it surfaces.
  *
  * Runs command functions in-process against a real temp filesystem bundle (mirrors `doc.test.ts`).
- * Every write here routes through `mutateDoc`, so the body-replace guards, CAS, and attribution
+ * Every write here runs `documents.verify.v1` (`runVerify`), so the body-replace guards, CAS, and attribution
  * contracts are the ones `doc update` already proves; these tests pin what is SPECIFIC to
  * verification: the event shape, the untouched `generated` provenance, the refusals, and the tier
  * as each read surface (`status`, `list --fields trust`, `home`) derives it.

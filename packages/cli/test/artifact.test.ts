@@ -129,6 +129,47 @@ test("create --supersedes: flips the prior to superseded and links this one 'sup
   }
 });
 
+// The prior is marked superseded by `documents.update.v1`, which checks the result against the
+// prior's Kind. When it does not fit, the supersede fails on its own: the new artifact and its link
+// stay written, the receipt names the failure, and the prior is left as it was.
+async function supersedeRefusedByKind(convention: string): Promise<void> {
+  const { dir, html, cleanup } = await makeBundle("0.3");
+  try {
+    await runJson(["create", html, "--title", "Report", "--dir", dir, "--actor", "process:test"]);
+    await mkdir(path.join(dir, "conventions"), { recursive: true });
+    await writeFile(path.join(dir, "conventions", "artifact.md"), `---\ntype: Convention\ngoverns: Artifact\n${convention}---\n# Artifact\n`);
+    const before = await readFile(path.join(dir, "artifacts", "report.md"));
+    let out = "";
+    await artifact(
+      ["create", html, "--title", "Report v2", "--description", "Second", "--supersedes", "artifacts/report", "--dir", dir, "--actor", "process:test", "--json"],
+      { stdout: (s) => (out += s) },
+    ); // resolves: exit 0
+    const receipt = JSON.parse(out) as Record<string, unknown>;
+    assert.equal(receipt.artifact, "created");
+    assert.equal(receipt.id, "artifacts/report-v2");
+    assert.match(String(receipt.supersedes), /^FAILED to mark 'artifacts\/report' superseded: 'artifacts\/report' does not satisfy the 'Artifact' kind: /);
+    const after = await readFile(path.join(dir, "artifacts", "report.md"));
+    assert.ok(after.equals(before), "the prior is byte-identical");
+    assert.match(after.toString("utf8"), /superbee_progress_status: active/);
+    const nu = await readFile(path.join(dir, "artifacts", "report-v2.md"), "utf8");
+    assert.match(nu, /superbee_progress_status: active/);
+    assert.match(nu, /\[supersedes\]\(report\.md\)/);
+    assert.ok(existsSync(path.join(dir, "artifacts", "report-v2.html")), "the new bytes are written");
+  } finally {
+    await cleanup();
+  }
+}
+
+test("create --supersedes: a Kind that does not allow 'superseded' leaves the prior active; the new artifact and link are written", async () => {
+  await supersedeRefusedByKind(
+    "fields:\n  required:\n    - title\n  optional:\n    - entry\n    - entry_version\n    - description\n    - superbee_progress_status\n  values:\n    superbee_progress_status:\n      - active\n",
+  );
+});
+
+test("create --supersedes: a prior that no longer fits its Kind is left active; the new artifact and link are written", async () => {
+  await supersedeRefusedByKind("fields:\n  required:\n    - title\n    - description\n");
+});
+
 test("create --supersedes resolves path-style .md input before the exact storage seam", async () => {
   const { dir, html, cleanup } = await makeBundle();
   try {

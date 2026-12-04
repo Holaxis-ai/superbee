@@ -542,8 +542,8 @@ test("a narrowing refused over values and types names a fix per finding that wor
 // expectedVersion at all — a pure last-writer-wins race over the convention doc. Two concurrent `kind
 // field add` calls declaring DIFFERENT fields would silently lose one: both read the same starting
 // doc, both computed their own edit against it, and whichever write landed LAST won outright,
-// clobbering the other's change with no error and no warning. Now routed through `mutateDoc`'s
-// "patch" mode (a versioned read -> CAS write with a bounded conflict retry), the loser's retry
+// clobbering the other's change with no error and no warning. Now it runs `kinds.change-field.v1`,
+// Core's "patch" mode (a versioned read -> CAS write with a bounded conflict retry): the loser's retry
 // re-reads the winner's write and re-applies its OWN edit on top — both fields survive.
 
 // These two tests inject a competing write DETERMINISTICALLY at the exact moment our own write

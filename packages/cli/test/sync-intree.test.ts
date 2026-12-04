@@ -16,7 +16,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { withIsolatedUserEnv } from "./support/user-env.js";
@@ -36,12 +36,11 @@ import { doc } from "../src/commands/doc.js";
 import { deleteCommand } from "../src/commands/delete.js";
 import { maybeAutoPull } from "../src/autopull.js";
 import { boardPostPersistHook } from "../src/board-attribution.js";
-import { firePostPersist, runUpdate, runWholeWrite } from "../src/mutate.js";
 import { CliError } from "../src/errors.js";
 import { cliInvocation } from "../src/invocation.js";
-import { readSyncState } from "../src/cursor.js";
+import { defaultSyncStore, readSyncState } from "../src/cursor.js";
 import { resolveBundleKey, IN_TREE_CURSOR_TIER } from "@superbee/board-git";
-import { writeDoc, type KindRegistry } from "@superbee/core";
+import { writeDoc } from "@superbee/core";
 
 import {
   BUNDLE_DIR,
@@ -56,7 +55,6 @@ import {
 } from "../../board-git/test/git-harness.js";
 import { testInvocation } from "./support/command-prefix.js";
 
-const EMPTY_REGISTRY: KindRegistry = { kinds: new Map(), warnings: [] };
 
 // ── scaffolding (the sync.test.ts house pattern) ──────────────────────────────
 
@@ -577,35 +575,29 @@ test("delete hook: both commands retain unbound conventional board attribution w
 });
 
 test("hook: a THROWING post-persist hook can never fail a successful write; a no-op never invokes it; generic bundles get no hook", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "aslite-hook-inv-"));
+  const intree = await makeCommittedFolderTopology();
+  const { home: h, cleanup } = await tempHome();
+  const record = defaultSyncStore.recordSelfActors;
+  let fired = 0;
+  defaultSyncStore.recordSelfActors = async () => {
+    fired += 1;
+    throw new Error("hook exploded");
+  };
   try {
-    const bundleRoot = path.join(dir, "plain-bundle");
-    await mkdir(bundleRoot, { recursive: true });
-    await writeFile(path.join(bundleRoot, "index.md"), '---\nokf_version: "0.1"\n---\n');
-    const bundle = { root: bundleRoot };
-    let fired = 0;
-
-    // A throwing hook: the write still succeeds.
-    const { result } = await runWholeWrite({
-      bundle,
-      id: "notes/a",
-      mode: "create-only",
-      registry: EMPTY_REGISTRY,
-      document: () => ({ frontmatter: { type: "Note", title: "A" }, body: "hello" }),
-    });
-    const hook = () => {
-      fired += 1;
-      throw new Error("hook exploded");
-    };
-    if (result.changed) await firePostPersist(hook);
-    assert.equal(result.doc.id, "notes/a");
+    // A real command's substantive write: the hook throws, the write still succeeds.
+    await cliDocWrite(h, intree.a.board, "tasks/hooked", ["--type", "Task", "--title", "T", "--body", "b", "--actor", "mike/claude"]);
     assert.equal(fired, 1, "the hook fired exactly once, after the persist");
+    const written = await readFile(path.join(intree.a.board, "tasks", "hooked.md"), "utf8");
+    assert.match(written, /title: T/);
 
-    // A no-op update never invokes the hook.
+    // A real command's no-op update (changed: false) never invokes the hook.
     fired = 0;
-    const { result: noop } = await runUpdate({ bundle, id: "notes/a", registry: EMPTY_REGISTRY, change: () => ({ setFields: { title: "A" } }) });
-    if (noop.changed) await firePostPersist(hook);
-    assert.equal(noop.changed, false);
+    await withHome(h, () =>
+      doc(["update", "tasks/hooked", "--title", "T", "--actor", "mike/claude", "--dir", intree.a.board, "--json"], {
+        stdout: () => {},
+        readStdin: async () => undefined,
+      }),
+    );
     assert.equal(fired, 0, "no-op writes never fire the post-persist hook");
 
     // Generic (non-conventional, remote) bundles get no hook at all — zero git discovery.
@@ -613,6 +605,8 @@ test("hook: a THROWING post-persist hook can never fail a successful write; a no
     assert.equal(boardPostPersistHook({ kind: "none" }, undefined), undefined);
     assert.equal(boardPostPersistHook({ kind: "none" }, "unknown"), undefined);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    defaultSyncStore.recordSelfActors = record;
+    await cleanup();
+    await intree.cleanup();
   }
 });
