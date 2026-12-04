@@ -46,8 +46,8 @@ import { CliError, classifyBundleError } from "../errors.js";
 import { cliInvocation } from "../invocation.js";
 import { firePostPersist, mutationCliError, runWholeWrite, type MutateResult } from "../mutate.js";
 import { backendFor } from "@superbee/core/bundle-ops";
-import { MANAGED_FIELDS, documentsRead, runParsed } from "@superbee/operations";
-import { cliOperationContext } from "../local-operations.js";
+import { MANAGED_FIELDS, documentsRead } from "@superbee/operations";
+import { cliOperationContext, runLenient } from "../local-operations.js";
 import { render, renderUsage, resolveMode } from "../output.js";
 
 const READ_OPTIONS = `  --dir <path>         Bundle directory (default: discovered from the cwd)
@@ -212,10 +212,10 @@ function problemRows(problems: readonly DependencyProblem[]): Record<string, unk
 /** A declaration document and its version, read with `documents.read.v1`; `undefined` when absent. */
 async function readDeclaration(bundle: Bundle, id: string): Promise<{ doc: OkfDocument; version: string } | undefined> {
   try {
-    const { document, version } = await runParsed(documentsRead, { store: backendFor(bundle) }, { documentId: id }, cliOperationContext());
+    const { document, version } = await runLenient(documentsRead, { store: backendFor(bundle) }, { documentId: id }, cliOperationContext());
     return { doc: document as OkfDocument, version };
   } catch (err) {
-    // `runParsed` hands Core's failure through: an absent file is its ENOENT.
+    // `runLenient` hands Core's failure through: an absent file is its ENOENT.
     if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return undefined;
     throw classifyBundleError(err);
   }

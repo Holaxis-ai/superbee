@@ -59,10 +59,9 @@ import {
   QUERY_UNENCODABLE_HEAD_REASON,
   documentsQuery,
   documentsRead,
-  runParsed,
 } from "@superbee/operations";
 import { backendFor } from "@superbee/core/bundle-ops";
-import { cliOperationContext } from "../local-operations.js";
+import { cliOperationContext, runLenient } from "../local-operations.js";
 import { openReadBundle } from "../read-bundle.js";
 import { currentExistingGitBoard } from "../runtime-context.js";
 import { parseLeafOrUsage } from "../args.js";
@@ -559,7 +558,7 @@ export async function queryEveryHead(
   let after = "";
   let limit = QUERY_MAX_DOCUMENTS;
   for (;;) {
-    const page = await runParsed(documentsQuery, { store }, { ...filter, order: "id", after, limit }, context);
+    const page = await runLenient(documentsQuery, { store }, { ...filter, order: "id", after, limit }, context);
     if ((page.skipped?.length ?? 0) >= QUERY_MAX_SKIPPED) {
       if (limit > 1) {
         // The operation names a bounded number; a smaller page names the rest.
@@ -601,7 +600,7 @@ export async function readEveryDocument(bundle: Bundle, filter: QueryFilter): Pr
   const reader = async (): Promise<void> => {
     for (let i = next++; i < ids.length; i = next++) {
       try {
-        read[i] = (await runParsed(documentsRead, { store }, { documentId: ids[i]! }, context)).document as OkfDocument;
+        read[i] = (await runLenient(documentsRead, { store }, { documentId: ids[i]! }, context)).document as OkfDocument;
       } catch {
         skipped.push(ids[i]!);
       }

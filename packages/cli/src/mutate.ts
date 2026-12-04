@@ -60,12 +60,11 @@ import {
   documentsUpdate,
   documentsVerify,
   OperationRefusal,
-  runParsed,
   type LinkRemovalPorts,
   type SavedWrite,
 } from "@superbee/operations";
 import { CliError, classifyBundleError } from "./errors.js";
-import { cliOperationContext, guardedForWrites, localBundlePorts, operationFailure, runWhole, type RefusalWords } from "./local-operations.js";
+import { cliOperationContext, guardedForWrites, localBundlePorts, operationFailure, runWhole, type RefusalWords, runLenient } from "./local-operations.js";
 import { kindConformanceCliError } from "./kind-write.js";
 import { bodyReplaceCliError, type BodyReplacePosture } from "./body-replace-guards.js";
 import type { z } from "zod";
@@ -197,7 +196,7 @@ export async function runDelete(opts: { bundle: Bundle; id: ConceptId; expectedV
       // The inner step, not the whole operation: a delete is how a document the contract's input
       // bounds refuse (an id over 512 bytes) is removed, so it stays as lenient as the reads.
       // A document already gone answers ok with `changed: false`: nothing was removed.
-      const { changed } = await runParsed(documentsDelete, ports, { documentId: id, expectedVersion: version }, cliOperationContext());
+      const { changed } = await runLenient(documentsDelete, ports, { documentId: id, expectedVersion: version }, cliOperationContext());
       return changed;
     } catch (error) {
       if (error instanceof OperationRefusal) {

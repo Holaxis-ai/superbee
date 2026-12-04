@@ -71,6 +71,13 @@ export function localBundlePorts(
   };
 }
 
+/**
+ * An operation's inner run step, with no input or answer check. Local reads and delete use it on
+ * purpose: they must open or remove a document the contract would refuse (a `type` that is not
+ * text, an id over the limit), so it can be repaired. Every other write runs the whole operation.
+ */
+export const runLenient = runParsed;
+
 /** Every registered View in `bundle`, in id order: each page of `views.list.v1`, as `view list` and
  * the web launcher list them. A refusal is said as the CLI says the failure behind it. */
 export async function localViews(bundle: Bundle, context: OperationContext = cliOperationContext()): Promise<ViewRow[]> {
@@ -80,7 +87,7 @@ export async function localViews(bundle: Bundle, context: OperationContext = cli
   do {
     let page: Awaited<ReturnType<typeof viewsList.run>>;
     try {
-      page = await runParsed(viewsList, { store }, { limit: VIEWS_PAGE_SIZE, ...(after === undefined ? {} : { after }) }, context);
+      page = await runLenient(viewsList, { store }, { limit: VIEWS_PAGE_SIZE, ...(after === undefined ? {} : { after }) }, context);
     } catch (error) {
       throw operationFailure(error);
     }
@@ -234,7 +241,6 @@ const INPUT_LIMITS: readonly ((input: Record<string, unknown>) => string | undef
   ({ values }) => (longest(values) > 256 ? `a value is ${longest(values)} bytes long; the limit is 256 bytes` : undefined),
   ({ to }) => (utf8Bytes(to) > 1024 ? `the link target is ${utf8Bytes(to)} bytes long; the limit is 1,024 bytes` : undefined),
   ({ text, to }) => (text !== to && utf8Bytes(text) > 1024 ? `the link text is ${utf8Bytes(text)} bytes long; the limit is 1,024 bytes` : undefined),
-  ({ alias }) => (utf8Bytes(alias) > 256 ? `the bundle alias is ${utf8Bytes(alias)} bytes long; the limit is 256 bytes` : undefined),
   ({ recipe }) => (utf8Bytes(recipe) > 1024 ? `the recipe id is ${utf8Bytes(recipe)} bytes long; the limit is 1,024 bytes` : undefined),
   ({ frontmatter }) => (countOf(frontmatter) > 32 ? `the frontmatter has ${countOf(frontmatter)} fields; the limit is 32` : undefined),
   ({ setFields }) => (countOf(setFields) > 32 ? `${countOf(setFields)} fields were given; the limit is 32` : undefined),

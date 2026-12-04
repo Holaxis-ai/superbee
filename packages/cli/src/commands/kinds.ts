@@ -26,9 +26,9 @@ import {
   type ValidationWarning,
 } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
-import { OperationRefusal, bundlesModel, runParsed } from "@superbee/operations";
+import { OperationRefusal, bundlesModel } from "@superbee/operations";
 import { openBundle } from "../bundle.js";
-import { cliOperationContext, operationFailure } from "../local-operations.js";
+import { cliOperationContext, operationFailure, runLenient } from "../local-operations.js";
 import { readEveryDocument } from "./list.js";
 import { parseLeafOrUsage } from "../args.js";
 import { CLI_LEAVES } from "../command-spec.js";
@@ -290,7 +290,7 @@ class KindsRefusedError extends Error {
  */
 async function listKinds(bundle: Bundle, input: { coverage?: { now: Date; kind?: string } }): Promise<KindsListed> {
   const store = backendFor(bundle);
-  const { okfVersion, model } = await runParsed(bundlesModel, { store }, {}, cliOperationContext());
+  const { okfVersion, model } = await runLenient(bundlesModel, { store }, {}, cliOperationContext());
   const declared = model.kinds as unknown as ModelKind[];
   // With a declared `order` anywhere, the bundle's reading order (Core's); with none, this listing
   // keeps its sort by `governs`.

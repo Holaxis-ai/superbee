@@ -46,8 +46,8 @@ import {
   type Frontmatter,
 } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
-import { documentsRead, runParsed } from "@superbee/operations";
-import { cliOperationContext, operationFailure } from "../local-operations.js";
+import { documentsRead } from "@superbee/operations";
+import { cliOperationContext, operationFailure, runLenient } from "../local-operations.js";
 import { openBundle } from "../bundle.js";
 import { CliError, toExit, asHandled, classifyBundleError } from "../errors.js";
 import { parseLeafOrUsage } from "../args.js";
@@ -147,7 +147,7 @@ async function pullDoc(bundle: Bundle, key: string): Promise<PullResult> {
   const id = conceptIdFromPath(canonicalPath);
   let result: Awaited<ReturnType<typeof documentsRead.run>>;
   try {
-    result = await runParsed(documentsRead, { store: backendFor(bundle) }, { documentId: id }, cliOperationContext());
+    result = await runLenient(documentsRead, { store: backendFor(bundle) }, { documentId: id }, cliOperationContext());
   } catch (err) {
     throw readErrorToCliError(operationFailure(err), id);
   }
