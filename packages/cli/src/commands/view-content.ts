@@ -29,7 +29,7 @@ import {
   type HostedViewContentUpdate,
   type HostedViewCreate,
   type HostedViewCreateAccess,
-} from "@superbee/core/hosted-client";
+} from "../hosted-client/index.js";
 
 import { parseLeafOrUsage } from "../args.js";
 import { openBundle, resolveLocalBundleTarget } from "../bundle.js";

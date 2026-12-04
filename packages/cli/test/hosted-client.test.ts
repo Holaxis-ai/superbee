@@ -1,5 +1,5 @@
 /**
- * `@superbee/core/hosted-client` against the `/sync/v1` golden exchanges
+ * `@superbee/cli/hosted-client` against the `/sync/v1` golden exchanges
  * (`fixtures/hosted-sync-v1/`, copied from the hosted service): every read method's happy path through
  * the real fetch carrier, answers the contract does not admit, non-200 answers as typed errors,
  * workspace qualification, the credential provider asked once per request, and abort.
@@ -28,11 +28,11 @@ import {
   syncRoutePrefix,
   type HostedClientOptions,
 } from "../src/hosted-client/index.js";
-import { HostedCarrierError as TransportCarrierError } from "../src/hosted-transport/index.js";
-import { MalformedAnswer as RootMalformedAnswer, RemoteError as RootRemoteError } from "../src/index.js";
+import { HostedCarrierError as TransportCarrierError } from "@superbee/core/hosted-transport";
+import { MalformedAnswer as RootMalformedAnswer, RemoteError as RootRemoteError } from "@superbee/core";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const FIXTURES = path.join(HERE, "fixtures", "hosted-sync-v1");
+const FIXTURES = path.join(HERE, "../../core/test/fixtures/hosted-sync-v1");
 
 interface Exchange {
   route: string;
@@ -59,7 +59,7 @@ function host(answer: (path: string, body: Record<string, unknown>) => Response)
     const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
     sent.push({ path: pathname, body, authorization: new Headers(init?.headers).get("authorization") });
     return answer(pathname, body);
-  }) as typeof fetch;
+  }) as typeof globalThis.fetch;
   return { fetch, sent };
 }
 
@@ -153,7 +153,8 @@ test("qualifyingCarrier: only exact blob upload routes qualify one bare bundle h
       assert.equal(headers["x-SuPeRbEe-BuNdLe"], BUNDLE, "qualification never mutates the caller's reusable header record");
     }
     const carrier = qualifyingCarrier(inner, prefix, "south"), before = seen.length;
-    for (const headers of [undefined, {}, {"X-Superbee-Bundle": ""}, {"X-Superbee-Bundle": " notes.a"}, {"X-Superbee-Bundle": "notes.a "}, {"X-Superbee-Bundle": "north/notes.a"}, {"X-Superbee-Bundle": "south/notes.a"}, {"X-Superbee-Bundle": "../notes.a"}, {"X-Superbee-Bundle": "notes.a\r\nX-Other: bad"}, {"X-Superbee-Bundle": BUNDLE, "x-superbee-bundle": BUNDLE}]) {
+    const invalidHeaders: (Record<string, string> | undefined)[] = [undefined, {}, {"X-Superbee-Bundle": ""}, {"X-Superbee-Bundle": " notes.a"}, {"X-Superbee-Bundle": "notes.a "}, {"X-Superbee-Bundle": "north/notes.a"}, {"X-Superbee-Bundle": "south/notes.a"}, {"X-Superbee-Bundle": "../notes.a"}, {"X-Superbee-Bundle": "notes.a\r\nX-Other: bad"}, {"X-Superbee-Bundle": BUNDLE, "x-superbee-bundle": BUNDLE}];
+    for (const headers of invalidHeaders) {
       for (const route of ["blob-create", "blob-replace"]) await assert.rejects(carrier.bytes!(`${prefix}/${route}`, body, signal, {maximum: 1024, headers}), TypeError);
     }
     for (const route of ["blob-delete", "outcome", "write", "blob-create/extra", "blob-replace?override=1"])
@@ -562,7 +563,7 @@ test("abort: an aborted signal sends nothing, and aborting mid-request ends it a
   const hanging = (async (_input: string | URL | Request, init?: RequestInit) => {
     started();
     return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)));
-  }) as typeof fetch;
+  }) as typeof globalThis.fetch;
   const pending = clientOf(hanging, { signal: during.signal }).history(BUNDLE, { documentId: "notes/via", limit: 20 });
   await sending;
   during.abort();

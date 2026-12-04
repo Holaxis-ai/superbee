@@ -41,7 +41,7 @@ import {
 } from "@superbee/browser-local";
 import { queryHeads, listBlobs, assertSafeConceptId, conceptIdFromPath, foldPath, FilesystemMutationLockError, FrontmatterRefusedError, isConventionId, InvalidInputError, parseMarkdown, RemoteError, type JournaledBackend, type OkfAuthoringVersion } from "@superbee/core";
 import { decodePreparedBlobIntent, isOrdinaryBlobKey, type BlobIntentRecord, type BlobTargetScope } from "@superbee/core/storage";
-import { performHostedBlobDelivery } from "@superbee/core/hosted-client";
+import { performHostedBlobDelivery } from "../hosted-client/index.js";
 import { createHostedBlobReadAdapter, createHostedBlobWriteAdapter } from "@superbee/core/hosted-transport";
 import { type FileJournaledBackend, FileJournalUnavailableError } from "@superbee/core/file-journaled-backend";
 import { PushRoleStaleOwnerError } from "@superbee/core/filesystem-push-role";
@@ -62,7 +62,7 @@ import { resolveLocalBundleTarget } from "../bundle.js";
 import { parseSyncArgs } from "../commands/sync/orchestrate.js";
 import { commandFragment, commandLiteral, commandToken, type CommandText } from "../command-text.js";
 import { CliError } from "../errors.js";
-import { BLOB_UNRECORDED_REFUSAL_CODES } from "@superbee/core/hosted-client";
+import { BLOB_UNRECORDED_REFUSAL_CODES } from "../hosted-client/index.js";
 import { retirableBlobRefusal, retireBlobRefusals, BLOB_SYNC_META_KEY, recoverBlobPlacements, refreshBlobCheckout, blobHostDeletionsToken, readBlobSyncState, settleBlobSyncReceipt, projectBlobSyncReceipt, blobFrozenPhysicalMatches, decodeBlobSyncMap, readBlobConflict, resolveBlobConflict, settledBlobConflict, blobConflictMessage, type BlobConflictResolution, type BlobSyncSnapshot, type OfflineBlobAdmission, type BlobRefreshReport, type BlobCaptureContext } from "./blob-sync.js";
 import { ARTIFACT_META_PREFIX, ARTIFACT_ROWS, acknowledgedArtifactBlob, admitArtifactRecord, assertPublicationBinding, assertPublicationSource, decodePublication, initialArtifactOwner, originalArtifactRecord, publicationKey, publications, publicationScope, recoverArtifactRecord, type Publication, type InitialPlacementHold } from "./artifact.js";
 import { admitOfflineBlob } from "./blob-sync.js";

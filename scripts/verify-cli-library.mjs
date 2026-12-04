@@ -15,5 +15,8 @@ export function verifyReleaseSource(record, { root, githubSha }) {
 export async function verifyCliLibrary() {
   const root = path.resolve(import.meta.dirname, '..');
   const tarball = path.join(root, 'out/superbee-cli.tgz');
-  return proveCliTarball(tarball, { checkSource: record => verifyReleaseSource(record, { root, githubSha: process.env.GITHUB_SHA }) });
+  return proveCliTarball(tarball, {
+    coreTarball: path.join(root, 'out/superbee-core.tgz'),
+    checkSource: record => verifyReleaseSource(record, { root, githubSha: process.env.GITHUB_SHA }),
+  });
 }

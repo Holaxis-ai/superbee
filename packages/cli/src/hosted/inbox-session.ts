@@ -8,7 +8,7 @@
 import { homedir } from "node:os";
 
 import { escapeHostJson, stripHostData } from "@superbee/core";
-import type { HostedIdentity, HostedInbox } from "@superbee/core/hosted-client";
+import type { HostedIdentity, HostedInbox } from "../hosted-client/index.js";
 
 import { resolveLocalBundleTarget } from "../bundle.js";
 import { bundleHomeAt } from "../bundle-home.js";
@@ -103,7 +103,7 @@ export async function openInboxSession(
     });
   }
   const binding = explicit ? null : await checkoutOf(scope, deps);
-  const [{ createHostedInbox }, { resolveHostedVia }] = await Promise.all([import("@superbee/core/hosted-client"), import("./via.js")]);
+  const [{ createHostedInbox }, { resolveHostedVia }] = await Promise.all([import("../hosted-client/index.js"), import("./via.js")]);
   // The sign-in module reads the same environment when no test injects one.
   const via = resolveHostedVia(deps.hosted?.auth.env ?? process.env).token;
   const inboxFor = (client: HostedSyncClient, tenantId: string) => createHostedInbox(client, { tenantId, ...(via === undefined ? {} : { via }) });
@@ -197,28 +197,28 @@ export function renderInboxRecord(record: Record<string, unknown>, mode: OutputM
  * that is not an inbox failure goes through the hosted client's own translation.
  */
 export async function inboxFailure(error: unknown, session: Pick<InboxSession, "target" | "resume" | "scopeArgs">, extra: { ticketHelp?: (ticket: string) => string } = {}): Promise<unknown> {
-  const core = await import("@superbee/core/hosted-client");
+  const hostedClient = await import("../hosted-client/index.js");
   const { hostedFailure } = await import("./client.js");
   const host = session.target.origin;
-  if (core.isAttentionOutcomeUnknown(error)) {
+  if (hostedClient.isAttentionOutcomeUnknown(error)) {
     // The answer that ended the retries, when there was one: a sign-in that ended needs a login
     // before the resend, and the resend still carries the ticket.
     const cause = error.cause;
-    const after = cause instanceof core.RemoteError ? cause.code : cause instanceof core.HostedCarrierError ? cause.code : undefined;
-    const signIn = cause instanceof core.RemoteError && (cause.status === 401 || cause.code === "unauthenticated");
+    const after = cause instanceof hostedClient.RemoteError ? cause.code : cause instanceof hostedClient.HostedCarrierError ? cause.code : undefined;
+    const signIn = cause instanceof hostedClient.RemoteError && (cause.status === 401 || cause.code === "unauthenticated");
     const resend = extra.ticketHelp ? extra.ticketHelp(error.ticket) : "retry the same command";
     return new CliError("TRANSIENT", `${host} did not answer the send: it may or may not have arrived`, {
       details: { host, code: error.code, ticket: error.ticket, retryable: true, ...(after === undefined ? {} : { after }) },
       help: signIn ? `sign in again (${cliInvocation()} login --host ${commandToken(host)}), then ` + resend : resend,
     });
   }
-  if (core.isRouteNotServed(error)) {
+  if (hostedClient.isRouteNotServed(error)) {
     return new CliError("NOT_IMPLEMENTED", `${host} does not serve notifications yet`, {
       details: { host, route: error.route, status: 404 },
       help: "a later release of the host serves them",
     });
   }
-  if (core.isAttentionRefusal(error)) {
+  if (hostedClient.isAttentionRefusal(error)) {
     const details: Record<string, unknown> = { host, code: error.code, operation: error.operationId, retryable: error.retryable };
     if (error.serverTime !== undefined) details.server_time = new Date(error.serverTime).toISOString();
     const message = error.reason;
@@ -250,7 +250,7 @@ export async function inboxFailure(error: unknown, session: Pick<InboxSession, "
         return new CliError(error.retryable ? "TRANSIENT" : "RUNTIME", message, { details, ...(error.retryable ? { help: "retry the same command" } : {}) });
     }
   }
-  if (error instanceof core.RemoteError && (error.code === "feature_disabled" || error.code === "temporarily_unavailable")) {
+  if (error instanceof hostedClient.RemoteError && (error.code === "feature_disabled" || error.code === "temporarily_unavailable")) {
     const unavailable = error.code === "temporarily_unavailable";
     return new CliError(unavailable ? "TRANSIENT" : "FORBIDDEN", `${host} ${unavailable ? "is unavailable right now" : "has this sign-in turned off"} (${error.code})`, {
       details: { host, code: error.code, retryable: unavailable },

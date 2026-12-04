@@ -1,11 +1,9 @@
 /** Typed delivery of an existing frozen blob journal intent. Persistence, fresh claims and
  * checkout locking belong to the caller; this composition owns no retry or authorization policy. */
-import { blobReceipt, captureBlobDeletionHold, type BlobDeletionHold, captureBlobIntentRecord, decodePreparedBlobIntent, type BlobIntentRecord, type BlobIntentPatch, type BlobReceipt, type BlobTargetScope } from "../blob-journal.js";
-import { captureJournalValue, equalJournalValue } from "../journaled-backend.js";
-import { performUncertainWrite, type RecordedWriteOptions, type Sleep, type OperationState } from "../uncertain-write.js";
-import { classifyBlobWriteAnswer } from "../hosted-transport/answer-rows.js";
-import { isAcceptedDeletionCount } from "../hosted-transport/carrier.js";
-import type { HostedBlobWriteAdapter } from "../hosted-transport/blob-write.js";
+import { blobReceipt, captureBlobDeletionHold, type BlobDeletionHold, captureBlobIntentRecord, decodePreparedBlobIntent, type BlobIntentRecord, type BlobIntentPatch, type BlobReceipt, type BlobTargetScope } from "@superbee/core/storage";
+import { captureJournalValue, equalJournalValue } from "@superbee/core/journaled-backend";
+import { performUncertainWrite, type RecordedWriteOptions, type Sleep, type OperationState } from "@superbee/core/uncertain-write";
+import { classifyBlobWriteAnswer, isAcceptedDeletionCount, type HostedBlobWriteAdapter } from "@superbee/core/hosted-transport";
 
 export interface HostedBlobDeliveryContext {
   /** Separately trusted current checkout target, never selected from a journal record. */

@@ -77,7 +77,6 @@ const BROWSER_SUBPATHS: Array<{ module: string; symbol: string }> = [
   { module: "governed-body-write.js", symbol: "performBodyDelivery" },
   { module: "platform.js", symbol: "provenanceLabel" },
   { module: "hosted-transport/index.js", symbol: "createHostedReadAdapter" },
-  { module: "hosted-client/index.js", symbol: "createHostedClient" },
   { module: "builtin-recipes.js", symbol: "loadBuiltinRecipe" },
   { module: "recipe-sources.js", symbol: "resolveCookbook" },
   { module: "kind-authoring.js", symbol: "prepareKindDraftMutation" },

@@ -128,9 +128,9 @@ test("the egress check refuses a CommonJS module", () => {
 
 test("by default a relative import must stay inside the scanned roots", () => {
   const root = path.join(here, "fixtures/source-engine");
-  const files = [{ path: path.join(root, "planted.ts"), text: `import { a } from "./helper.js";\nimport { b } from "../../src/hosted-client/index.js";\nexport const go = () => [a, b];` }];
+  const files = [{ path: path.join(root, "planted.ts"), text: `import { a } from "./helper.js";\nimport { b } from "../../src/hosted-transport/index.js";\nexport const go = () => [a, b];` }];
   const violations = egressViolations(files, { roots: [root] });
-  assert.deepEqual(violations.map((v) => v.replace(/^.*?: /, "")), ['imports "../../src/hosted-client/index.js"']);
+  assert.deepEqual(violations.map((v) => v.replace(/^.*?: /, "")), ['imports "../../src/hosted-transport/index.js"']);
   assert.equal(egressViolations(files).length, 2, "with no roots, only scanned modules may be imported");
 });
 

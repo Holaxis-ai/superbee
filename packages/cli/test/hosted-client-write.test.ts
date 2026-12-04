@@ -23,12 +23,12 @@ import {
   HostedIntentsNotListable,
   INTENTS_NOT_LISTABLE,
 } from "../src/hosted-client/index.js";
-import { LOOKUP_PENDING, performUncertainWrite, type OperationIntent, type OperationTransport } from "../src/uncertain-write.js";
+import { LOOKUP_PENDING, performUncertainWrite, type OperationIntent, type OperationTransport } from "@superbee/core/uncertain-write";
 import { createCapabilitiesCache, hostedWrite, type HostedWriteContext } from "../src/hosted-client/write.js";
-import { createFetchCarrier, createRunDecisions } from "../src/hosted-transport/index.js";
+import { createFetchCarrier, createRunDecisions } from "@superbee/core/hosted-transport";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const FIXTURES = path.join(HERE, "fixtures", "hosted-sync-v1");
+const FIXTURES = path.join(HERE, "../../core/test/fixtures/hosted-sync-v1");
 
 interface Exchange {
   request: { headers: Record<string, string>; body: string };

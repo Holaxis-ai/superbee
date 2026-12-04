@@ -1,5 +1,5 @@
-// The CLI's side of the hosted sync route family (`/sync/v1`): core's hosted client
-// (`@superbee/core/hosted-client`) with the CLI's discovered target and signed-in bearer, and one
+// The CLI's side of the hosted sync route family (`/sync/v1`): the Hosted client
+// (`@superbee/cli/hosted-client`) with the CLI's discovered target and signed-in bearer, and one
 // translation from that client's typed failures to the CLI's error taxonomy.
 //
 // The access token is obtained before any request is built, through the sign-in module, so a
@@ -16,7 +16,7 @@ import {
   RemoteError,
   syncRoutePrefix as coreSyncRoutePrefix,
   type HostedClient,
-} from "@superbee/core/hosted-client";
+} from "../hosted-client/index.js";
 import { HostedReadAdapterError, type HostedOperationListingAnswer, type HostedOperationRun, type JsonObject } from "@superbee/core/hosted-transport";
 
 import { CliError } from "../errors.js";
@@ -25,8 +25,8 @@ import { commandToken } from "../command-text.js";
 import { hostArgument } from "../hosted-auth/session.js";
 import type { HostedTarget } from "../hosted-auth/discovery.js";
 
-// The qualifying carrier is core's; this name stays importable here for the CLI's own tests.
-export { qualifyingCarrier } from "@superbee/core/hosted-client";
+// The Hosted client owns the qualifying carrier; this name stays importable here for the CLI's own tests.
+export { qualifyingCarrier } from "../hosted-client/index.js";
 
 /** The sync family under a target's audience: `/sync/v1` for `<origin>/mcp`; any other audience is a usage error. */
 export function syncRoutePrefix(target: HostedTarget): string {
@@ -38,7 +38,7 @@ export function syncRoutePrefix(target: HostedTarget): string {
 }
 
 /**
- * Core's hosted client under the CLI's target, its failures in the CLI's words. The CLI writes
+ * The Hosted client under the CLI's target, its failures in the CLI's words. The CLI writes
  * documents and blobs through its checkout sync, so the one-call writes are not part of it.
  */
 export interface HostedSyncClient

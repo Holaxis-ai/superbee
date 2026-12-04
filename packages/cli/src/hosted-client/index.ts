@@ -1,17 +1,6 @@
 /**
- * `@superbee/core/hosted-client`: the headless client of a hosted Superbee's sync route family
- * (`/sync/v1`), a supported public API under core's normal versioning. It is runtime-neutral
- * (`fetch` and Web streams only), so it runs in Node, a browser or a Worker.
- *
- * The caller supplies the target (origin and sync prefix) and an async credential provider; the
- * client supplies identity, the bundle list, reads, history, workspace qualification, operations
- * by id, the one-call document write and the one-call blob write (`writeBlob`, journaled by
- * `driveJournaledBlob`) over `@superbee/core/hosted-transport`, and throws typed errors only.
- * `createHostedInbox` adds a person's inbox in one workspace over the same client, and
- * `readDirectory` with `matchDirectoryMember` finds a teammate where the host offers the directory.
- *
- * Export download is Node-only (its verification needs Node), so it is the separate
- * `@superbee/core/hosted-client/node`; nothing here imports it.
+ * Bearer client for Hosted's /sync/v1 routes. The caller supplies a target and credential
+ * provider. Core's Hosted transport owns the wire grammar.
  */
 export {
   bearerCredentials,
@@ -103,8 +92,8 @@ export {
   type JournaledBlobResult,
 } from "./blob-write.js";
 // The browser-safe default blob journal and the head and read shapes, re-exported (same identities).
-export { createMemoryBlobJournal, type BlobJournaledBackend, type MemoryBlobJournal } from "../blob-journal.js";
-export type { HostedBlobHead, HostedBlobHeads, HostedBlobRead } from "../hosted-transport/index.js";
+export { createMemoryBlobJournal, type BlobJournaledBackend, type MemoryBlobJournal } from "@superbee/core/storage";
+export type { HostedBlobHead, HostedBlobHeads, HostedBlobRead } from "@superbee/core/hosted-transport";
 export {
   ATTENTION_OPERATION_IDS,
   ATTENTION_REFUSAL_CODES,
@@ -166,8 +155,8 @@ export {
 } from "./directory.js";
 // The other typed failures, re-exported (same identities) so a caller can tell them apart from
 // this one subpath.
-export { MALFORMED_ANSWER, MalformedAnswer, RemoteError, isMalformedAnswer } from "../remote-error.js";
-export { HostedAnswerTooLarge, HostedCarrierError, isAnswerTooLarge } from "../hosted-transport/carrier.js";
+export { MALFORMED_ANSWER, MalformedAnswer, RemoteError, isMalformedAnswer } from "@superbee/core/remote";
+export { HostedAnswerTooLarge, HostedCarrierError, isAnswerTooLarge } from "@superbee/core/hosted-transport";
 export {
   BLOB_UNRECORDED_REFUSAL_CODES,
   performHostedBlobDelivery,

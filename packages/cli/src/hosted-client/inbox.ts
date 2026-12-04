@@ -9,11 +9,9 @@
 // nothing the host wrote (message, hint) is repeated, because a message is the host's to change and
 // a hint may grow. A request that may have reached the host and has no answer is retried with the
 // same ticket, which the host answers as a replay of the first, never as a second item.
-import type { DocumentTargetV1 } from "../artifact-contract.js";
-import { HostedCarrierError } from "../hosted-transport/carrier.js";
-import { isWorkspaceTenantId, isAgentLabelVia } from "../hosted-transport/carrier.js";
-import { REFUSAL_CODE } from "../hosted-transport/read-adapter.js";
-import { MalformedAnswer, RemoteError } from "../remote-error.js";
+import type { DocumentTargetV1 } from "@superbee/core/artifact-contract";
+import { HostedCarrierError, isAgentLabelVia, isWorkspaceTenantId, REFUSAL_CODE } from "@superbee/core/hosted-transport";
+import { MalformedAnswer, RemoteError } from "@superbee/core/remote";
 import type { HostedClient } from "./client.js";
 import { HostedRouteNotServed } from "./errors.js";
 

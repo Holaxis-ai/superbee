@@ -4,7 +4,7 @@
 // refusal that names the candidates. A match never guesses: only an exact principal id, email or
 // name names a member; two that fit equally are ambiguous, and the start of a name only suggests
 // members, because someone who turned the directory off is not there to make it ambiguous.
-import { stripHostControls } from "../host-text.js";
+import { stripHostControls } from "@superbee/core";
 import { DIRECTORY_PAGE_MAX, type DirectoryMember, type HostedInbox } from "./inbox.js";
 
 /** The most directory pages {@link readDirectory} reads by default: 2,000 members. */

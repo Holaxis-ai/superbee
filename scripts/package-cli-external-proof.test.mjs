@@ -84,7 +84,9 @@ test("packed reusable CLI is closed, inert on import, and binds commands to its 
     const alias = path.join(scratch, "alias.tgz"); await symlink(tarball, alias);
     await assert.rejects(proveCliTarball(alias, { execute }), /regular file/);
     await assert.rejects(proveCliTarball(scratch, { execute }), /regular file/);
-    await proveCliTarball(tarball, { execute });
+    const packedCore = await exec(process.execPath, [process.env.npm_execpath, "pack", "-w", "@superbee/core", "--json", "--pack-destination", scratch], { cwd: root });
+    const [core] = JSON.parse(packedCore.stdout);
+    await proveCliTarball(tarball, { execute, coreTarball: path.join(scratch, core.filename) });
     // The workspace remains good while a different retained artifact is submitted to the proof.
     const extracted = path.join(scratch, "extracted"); await mkdir(extracted);
     await exec("tar", ["-xzf", tarball, "-C", extracted]);

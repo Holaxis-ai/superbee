@@ -1,5 +1,5 @@
 /**
- * `@superbee/core/hosted-client`'s View content methods (`readViewContent`, `updateViewContent`)
+ * `@superbee/cli/hosted-client`'s View content methods (`readViewContent`, `updateViewContent`)
  * against a scripted host: the request bodies, every answer checked against the bytes it
  * describes, the operation's refusals typed with their write state, an update's lost answer as
  * `write_outcome_unknown` (never resent), a gateway without the routes, and the refusals made
@@ -40,7 +40,7 @@ function host(answer: (path: string, body: Record<string, unknown>) => Response 
     const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
     sent.push({ path: pathname, body });
     return answer(pathname, body);
-  }) as typeof fetch;
+  }) as typeof globalThis.fetch;
   return { fetch, sent };
 }
 
@@ -172,7 +172,7 @@ test("within: the View content routes name the bundle in the workspace", async (
 
 // ── createView ──────────────────────────────────────────────────────────────────────────────
 
-const GOLDEN = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "hosted-sync-v1");
+const GOLDEN = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../core/test/fixtures/hosted-sync-v1");
 const golden = (name: string) => JSON.parse(readFileSync(path.join(GOLDEN, `${name}.json`), "utf8")) as { request: { body: string }; response: { status: number; headers: Record<string, string>; body: string } };
 const answering = (name: string) => () => {
   const { response } = golden(name);

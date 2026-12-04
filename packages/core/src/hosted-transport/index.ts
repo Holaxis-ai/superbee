@@ -3,7 +3,7 @@
  * the browser working copy and the CLI checkout. The carrier seam keeps the credential
  * (cookie and CSRF, or bearer) outside; the read adapter, the answer rows and the
  * whole-document write transport are the same for every client. Hosted Superbee serves the
- * `/sync/v1` routes it targets; `@superbee/core/hosted-client` is the headless client built on it.
+ * `/sync/v1` routes it targets; `@superbee/cli/hosted-client` uses that grammar.
  */
 export * from "./attribution.js";
 export * from "./carrier.js";

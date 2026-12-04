@@ -897,8 +897,6 @@ export async function exerciseSourceEngine(): Promise<[SourceRunReceipt, Conform
     assert.deepEqual(installedManifest.exports["./artifact-contract"], { types: "./dist/artifact-contract.d.ts", default: "./dist/artifact-contract.js" });
     assert.deepEqual(installedManifest.exports["./search"], { types: "./dist/search/index.d.ts", default: "./dist/search/index.js" });
     assert.deepEqual(installedManifest.exports["./search-index"], { types: "./dist/search-index.d.ts", default: "./dist/search-index.js" });
-    assert.deepEqual(installedManifest.exports["./hosted-client"], { types: "./dist/hosted-client/index.d.ts", default: "./dist/hosted-client/index.js" });
-    assert.deepEqual(installedManifest.exports["./hosted-client/node"], { types: "./dist/hosted-client/node.d.ts", default: "./dist/hosted-client/node.js" });
     assert.deepEqual(installedManifest.exports["./recipe-lifecycle"], { types: "./dist/recipe-lifecycle/index.d.ts", default: "./dist/recipe-lifecycle/index.js" });
     assert.deepEqual(installedManifest.exports["./record-overlay"], { types: "./dist/record-overlay/index.d.ts", default: "./dist/record-overlay/index.js" });
     assert.deepEqual(installedManifest.exports["./connectors"], { types: "./dist/connectors.d.ts", default: "./dist/connectors.js" });
@@ -911,8 +909,6 @@ export async function exerciseSourceEngine(): Promise<[SourceRunReceipt, Conform
     assert.ok(installedFiles.includes("dist/recipe-set-preflight.js"));
     assert.ok(installedFiles.includes("dist/recipe-set-preflight.d.ts"));
     assert.ok(installedFiles.every((file) => file === "package.json" || file === "README.md" || file === "LICENSE" || file.startsWith("dist/")));
-    assert.ok(installedFiles.includes("dist/hosted-client/index.js"), "the hosted client subpath is packed");
-    assert.ok(installedFiles.includes("dist/hosted-client/node.js"), "the hosted client's Node-only subpath is packed");
     assert.ok(installedFiles.includes("dist/recipe-lifecycle/index.js"), "the recipe lifecycle subpath is packed");
     assert.ok(installedFiles.includes("dist/recipe-lifecycle/stamp.js"), "the recipe install stamps are packed");
     assert.ok(installedFiles.includes("dist/record-overlay/index.js"), "the record overlay subpath is packed");

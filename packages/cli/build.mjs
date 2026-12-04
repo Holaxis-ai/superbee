@@ -1,4 +1,5 @@
 import { build } from "esbuild";
+import { execFileSync } from "node:child_process";
 import { rm, mkdir, writeFile, readFile } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,6 +45,10 @@ export async function buildCliRuntime({ preparedInputs, source = currentSourceFa
     if (result.diagnostics?.length) throw new Error(ts.formatDiagnosticsWithColorAndContext(result.diagnostics, { getCanonicalFileName: p => p, getCurrentDirectory: () => root, getNewLine: () => "\n" }));
     await writeFile(resolve(root, `dist/${name}.d.ts`), result.outputText);
   }
+
+  // This opt-in entry uses its consumer's installed Core. The bundled entries above stay closed.
+  const tsc = fileURLToPath(import.meta.resolve("typescript/bin/tsc"));
+  execFileSync(process.execPath, [tsc, "-p", "tsconfig.hosted-client.json"], { cwd: root, stdio: "inherit" });
 
   await writeFile(resolve(root, "dist/embedded-engine.json"), JSON.stringify(embeddedEngineRecord({ inputs: embeddedInputs(runtimeBuild.metafile, assets.inputs), source }), null, 2) + "\n");
 

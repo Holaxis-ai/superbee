@@ -62,7 +62,7 @@ import {
   type DefinitionWrites,
   withHostStatement,
 } from "../hosted/binding.js";
-import { readBundleListing, type HostedIdentity } from "@superbee/core/hosted-client";
+import { readBundleListing, type HostedIdentity } from "../hosted-client/index.js";
 import { createHostedSyncClient, hostedFailure, syncRoutePrefix, type HostedSyncClient } from "../hosted/client.js";
 import { ambiguousBundle, HOSTED_CHECKOUT_REFUSALS, unboundCopyRefusal } from "../hosted/refusals.js";
 import { digestOf, ensureParentInside, exportFresh, findPathCollision, parentUnsafe, placeNew, ROOT_INDEX, UnsafePlacementError } from "../hosted/projection.js";

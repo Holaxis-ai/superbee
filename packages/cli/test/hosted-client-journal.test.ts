@@ -1,5 +1,5 @@
 /**
- * `openHostedClientJournal` (`@superbee/core/hosted-client/node`): the durable intent store over
+ * `openHostedClientJournal` (`@superbee/cli/hosted-client`): the durable intent store over
  * `FileJournaledBackend`. Round trips across reopen; an `unknown` document write that survives a
  * restart and settles from a new client; the marker and its refusals, including a crash between
  * the empty check and the marker write; directory privacy; the cross-process lock against a real
@@ -14,8 +14,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { FILE_JOURNAL_LOG, FILE_JOURNAL_SNAPSHOT, FileJournaledBackend } from "../src/file-journaled-backend.js";
-import { OPEN_LOG, type FileJournalHandle } from "../src/file-journaled-backend-internal.js";
+import { FILE_JOURNAL_LOG, FILE_JOURNAL_SNAPSHOT, FileJournaledBackend } from "@superbee/core/file-journaled-backend";
+import { OPEN_LOG, type FileJournalHandle } from "../../core/dist/file-journaled-backend-internal.js";
 import { bearerCredentials, createHostedClient } from "../src/hosted-client/index.js";
 import {
   FileJournalCorruptError,
@@ -30,10 +30,10 @@ import {
 } from "../src/hosted-client/node.js";
 import { openHostedClientJournalWith, type JournalTestSeam } from "../src/hosted-client/journal.js";
 import type { HostedWriteIntent } from "../src/hosted-client/write.js";
-import { JournalGuardConflict } from "../src/journaled-backend.js";
+import { JournalGuardConflict } from "@superbee/core/journaled-backend";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const FIXTURES = path.join(HERE, "fixtures", "hosted-sync-v1");
+const FIXTURES = path.join(HERE, "../../core/test/fixtures/hosted-sync-v1");
 const POSIX = process.platform !== "win32";
 const MARKER = "hosted-client.journal";
 

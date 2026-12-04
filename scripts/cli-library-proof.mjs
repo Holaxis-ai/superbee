@@ -494,9 +494,40 @@ async function provePackedViewActions({ scratch, cwd, bundle, env, run }) {
   await run([consumer, bundle, "approved"], cwd, env);
 }
 
+async function provePackedHostedClient(scratch, coreTarball, version, run) {
+  await withRetainedTarball(coreTarball, async snapshot => {
+    await run([process.env.npm_execpath, "install", "--prefer-offline", "--ignore-scripts", "--no-audit", "--no-fund", snapshot]);
+    const core = await readJson(path.join(scratch, "node_modules/@superbee/core/package.json"));
+    assert.equal(core.version, version);
+    const installed = await readJson(path.join(scratch, "package-lock.json"));
+    assert.equal(installed.packages["node_modules/@superbee/core"].version, version);
+    await writeFile(path.join(scratch, "hosted-client.mts"), `
+import assert from "node:assert/strict";
+import { bearerCredentials, createHostedClient, openHostedClientJournal, RemoteError, type HostedClient } from "@superbee/cli/hosted-client";
+import { MalformedAnswer, RemoteError as CoreRemoteError } from "@superbee/core/remote";
+const journal = await openHostedClientJournal({ directory: "hosted-journal" });
+try {
+  const client: HostedClient = createHostedClient({
+    target: { origin: "https://hosted.example.invalid", syncPrefix: "/sync/v1" },
+    credentials: bearerCredentials(() => "synthetic"),
+    intentStore: journal,
+    blobJournal: journal.blobs,
+    fetch: async () => Response.json({}),
+  });
+  assert.equal(RemoteError, CoreRemoteError);
+  await assert.rejects(client.whoami(), MalformedAnswer);
+} finally {
+  await journal.close();
+}
+`);
+    await run([path.join(root, "node_modules/typescript/bin/tsc"), "--strict", "--noEmit", "--module", "NodeNext", "--target", "ES2022", "hosted-client.mts"]);
+    await run(["--experimental-strip-types", "hosted-client.mts"]);
+  });
+}
+
 // Development tests own build/pack setup; this proof consumes the retained CLI and
 // auxiliary workspace inventory evidence without rebuilding or repacking that CLI.
-export async function proveCliTarball(tarball, { checkSource, execute = exec } = {}) {
+export async function proveCliTarball(tarball, { checkSource, coreTarball, execute = exec } = {}) {
   const scratch = await realpath(await mkdtemp(path.join(tmpdir(), "superbee-cli-consumer-")));
   const npm = process.env.npm_execpath;
   assert.ok(npm, "run through npm test:scripts or npm exec");
@@ -517,7 +548,10 @@ export async function proveCliTarball(tarball, { checkSource, execute = exec } =
       assert.equal(pkg.name, "@superbee/cli");
       assert.equal(pkg.private, undefined); assert.equal(pkg.version, workspace.version); assert.match(pkg.version, versionPattern); assert.equal(pkg.bin, undefined);
       assert.deepEqual(pkg.publishConfig, { access: "public", registry: "https://registry.npmjs.org/" });
-      for (const key of ["dependencies", "peerDependencies", "optionalDependencies"]) assert.equal(pkg[key], undefined);
+      assert.equal(pkg.dependencies, undefined);
+      assert.equal(pkg.optionalDependencies, undefined);
+      assert.deepEqual(pkg.peerDependencies, { "@superbee/core": pkg.version });
+      assert.deepEqual(pkg.peerDependenciesMeta, { "@superbee/core": { optional: true } });
       assert.ok(listing.includes("package/dist/embedded-engine.json"));
       // The record is data, read through its export without loading the library.
       await writeFile(path.join(scratch, "engine.cjs"), "process.stdout.write(JSON.stringify(require('@superbee/cli/embedded-engine.json')));\n");
@@ -745,6 +779,7 @@ export function createLocalCapabilities({invocation}) { return [{...${JSON.strin
       await assert.rejects(run([entry, "unknown-command"], cwd, env), error => error.code === 2);
       // superbee's private-state identity must not drift to the library package coordinate.
       assert.equal((await readdir(home)).some(name => name.includes("cli") || name === "@superbee"), false);
+      if (coreTarball) await provePackedHostedClient(scratch, coreTarball, pkg.version, run);
       return { record, manifest: pkg, sha256: before };
     });
   } finally { await rm(scratch, { recursive: true, force: true }); }

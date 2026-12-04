@@ -5,7 +5,7 @@
 import { homedir } from "node:os";
 
 import type { CommandText } from "../command-text.js";
-import type { HostedIdentity } from "@superbee/core/hosted-client";
+import type { HostedIdentity } from "../hosted-client/index.js";
 
 import type { HostedTarget } from "../hosted-auth/discovery.js";
 import type { HostedAccountDeps } from "./account.js";
