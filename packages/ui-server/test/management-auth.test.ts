@@ -386,12 +386,17 @@ test("document offer expiry, capacity and pending-open recovery are finite", asy
 test("live-update streams reserve a browser connection for page loads and recover capacity on close", async () => {
   const server = await boot();
   const controllers: AbortController[] = [];
+  // Hold every open stream's Response. An unread Response that becomes unreachable can be collected,
+  // and collecting it closes its connection, which frees a slot and lets the sixth stream in.
+  const streams: Response[] = [];
   const headers = { cookie: `${COOKIE}=${SESSION}` };
   try {
     for (let i = 0; i < 5; i++) {
       const controller = new AbortController();
       controllers.push(controller);
-      assert.equal((await fetch(url(server, "/events"), { headers, signal: controller.signal })).status, 200);
+      const stream = await fetch(url(server, "/events"), { headers, signal: controller.signal });
+      streams.push(stream);
+      assert.equal(stream.status, 200);
     }
     const overflow = await fetch(url(server, "/events"), { headers });
     assert.equal(overflow.status, 204);
@@ -407,9 +412,13 @@ test("live-update streams reserve a browser connection for page loads and recove
     }
     const replacement = new AbortController();
     controllers.push(replacement);
-    assert.equal((await fetch(url(server, "/events"), { headers, signal: replacement.signal })).status, 200);
+    const replaced = await fetch(url(server, "/events"), { headers, signal: replacement.signal });
+    streams.push(replaced);
+    assert.equal(replaced.status, 200);
   } finally {
     for (const controller of controllers) controller.abort();
+    // Still referenced here, so none could be collected while the test ran.
+    for (const stream of streams) await stream.body?.cancel().catch(() => {});
     await server.close();
   }
 });
