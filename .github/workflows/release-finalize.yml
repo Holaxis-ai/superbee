@@ -133,7 +133,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p libs
-          for PKG in @superbee/core @superbee/server @superbee/operations @superbee/view-host @superbee/markdown-renderer @superbee/browser-local @superbee/cli; do
+          for PKG in @superbee/core @superbee/operations @superbee/view-host @superbee/markdown-renderer @superbee/browser-local @superbee/cli; do
             settled=false
             delay=5
             for attempt in $(seq 1 14); do

@@ -199,14 +199,13 @@ Most people install only `superbee`. The other packages are libraries for buildi
 | [`superbee`](packages/superbee/README.md) | The CLI, with its Agent Skill | Everyone who uses Superbee |
 | [`@superbee/core`](packages/core/README.md) | The engine: reads and writes bundles, Kinds, links and versions | Developers embedding bundles in their own Node, browser or Worker code |
 | [`@superbee/operations`](packages/operations/README.md) | Each operation defined once, with its schemas and refusal codes | Developers building a new door, such as a server |
-| [`@superbee/server`](packages/server/README.md) | The wire protocol as a fetch-style router | Developers serving a bundle over HTTP with their own authentication |
 | [`@superbee/cli`](packages/cli/README.md) | The CLI's command runtime as a library | Tools that embed Superbee's commands |
 | [`@superbee/view-host`](packages/view-host/README.md) | The host side of the View protocol | Apps that run Views |
 | [`@superbee/browser-local`](packages/browser-local/README.md) | A browser working copy of a bundle | Browser apps that edit bundles offline |
 | [`@superbee/markdown-renderer`](packages/markdown-renderer/README.md) | Bounded markdown rendering for bundle documents | Apps that display bundle documents |
 
-All packages share one version number. Other folders under `packages/` are private workspaces
-bundled into the CLI.
+Published packages share one version number. Private workspaces under `packages/` support the
+CLI and its tests.
 
 ## Documentation
 

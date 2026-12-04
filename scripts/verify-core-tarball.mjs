@@ -9,7 +9,6 @@ import { build } from "esbuild";
 
 const execFileAsync = promisify(execFile);
 const coreTarball = path.resolve("out", "superbee-core.tgz");
-const serverTarball = path.resolve("out", "superbee-server.tgz");
 
 function npmInvocation(args) {
   const npmCli = process.env.npm_execpath?.trim();
@@ -26,20 +25,18 @@ async function sha256(file) {
   return createHash("sha256").update(await readFile(file)).digest("hex");
 }
 
-async function verifyRuntimeLibraries() {
+async function verifyCoreTarball() {
   assert.equal((await lstat(coreTarball)).isSymbolicLink(), false);
-  assert.equal((await lstat(serverTarball)).isSymbolicLink(), false);
-  const scratch = await mkdtemp(path.join(tmpdir(), "superbee-runtime-libraries-"));
+  const scratch = await mkdtemp(path.join(tmpdir(), "superbee-core-verifier-"));
   try {
     await writeFile(
       path.join(scratch, "package.json"),
       `${JSON.stringify({
-        name: "runtime-libraries-verifier",
+        name: "core-tarball-verifier",
         private: true,
         type: "module",
         dependencies: {
           "@superbee/core": `file:${coreTarball}`,
-          "@superbee/server": `file:${serverTarball}`,
         },
       }, null, 2)}\n`,
     );
@@ -49,34 +46,20 @@ async function verifyRuntimeLibraries() {
     );
 
     const scope = path.join(scratch, "node_modules", "@superbee");
-    const [coreManifest, serverManifest] = await Promise.all([
-      readFile(path.join(scope, "core", "package.json"), "utf8").then(JSON.parse),
-      readFile(path.join(scope, "server", "package.json"), "utf8").then(JSON.parse),
-    ]);
+    const coreManifest = JSON.parse(await readFile(path.join(scope, "core", "package.json"), "utf8"));
     assert.equal((await lstat(path.join(scope, "core"))).isSymbolicLink(), false);
-    assert.equal((await lstat(path.join(scope, "server"))).isSymbolicLink(), false);
     assert.equal(coreManifest.name, "@superbee/core");
-    assert.equal(serverManifest.name, "@superbee/server");
     assert.equal(coreManifest.private, undefined);
-    assert.equal(serverManifest.private, undefined);
-    assert.equal(coreManifest.version, serverManifest.version, "library versions must stay synchronized");
-    assert.equal(
-      serverManifest.dependencies?.["@superbee/core"],
-      coreManifest.version,
-      "server must depend on the exact matching core version",
-    );
-    for (const manifest of [coreManifest, serverManifest]) {
-      assert.deepEqual(manifest.repository, {
-        type: "git",
-        url: "git+https://github.com/Holaxis-ai/superbee.git",
-        directory: `packages/${manifest.name.slice("@superbee/".length)}`,
-      });
-      assert.deepEqual(manifest.publishConfig, {
-        access: "public",
-        registry: "https://registry.npmjs.org/",
-      });
-      assert.match(manifest.scripts?.prepublishOnly ?? "", /process\.exit\(1\)/);
-    }
+    assert.deepEqual(coreManifest.repository, {
+      type: "git",
+      url: "git+https://github.com/Holaxis-ai/superbee.git",
+      directory: "packages/core",
+    });
+    assert.deepEqual(coreManifest.publishConfig, {
+      access: "public",
+      registry: "https://registry.npmjs.org/",
+    });
+    assert.match(coreManifest.scripts?.prepublishOnly ?? "", /process\.exit\(1\)/);
 
     await writeFile(
       path.join(scratch, "worker-entry.js"),
@@ -86,8 +69,7 @@ import { parseMarkdown, stringifyDoc, versionFromBytes, resolveContentType } fro
 import { RemoteError } from "@superbee/core/remote";
 import { MemoryBackend } from "@superbee/core/memory-backend";
 import { mutateDocument } from "@superbee/core/document-mutation";
-import { createRouter, resolveWireRequest } from "@superbee/server/router";
-export const runtime = { createRouter, resolveWireRequest, relationshipSource, writeDocVersioned, VersionConflict, RemoteError, MemoryBackend, mutateDocument, parseMarkdown, stringifyDoc, versionFromBytes, resolveContentType };
+export const runtime = { relationshipSource, writeDocVersioned, VersionConflict, RemoteError, MemoryBackend, mutateDocument, parseMarkdown, stringifyDoc, versionFromBytes, resolveContentType };
 `,
     );
     const result = await build({
@@ -101,7 +83,6 @@ export const runtime = { createRouter, resolveWireRequest, relationshipSource, w
       logLevel: "silent",
     });
     assert.equal(result.errors.length, 0);
-    assert.ok(result.outputFiles[0].text.includes("resolveWireRequest"));
     assert.match(result.outputFiles[0].text, /mdast-util-from-markdown@\d+\./);
     assert.match(result.outputFiles[0].text, /Permission is hereby granted, free of charge/);
     assert.ok(Object.keys(result.metafile.inputs).every((name) => !name.includes("gray-matter")));
@@ -141,11 +122,10 @@ assert.equal((await backend.read(id)).doc.body.trim(), "preserved");
     return {
       version: coreManifest.version,
       core: { path: coreTarball, sha256: await sha256(coreTarball) },
-      server: { path: serverTarball, sha256: await sha256(serverTarball) },
     };
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
 }
 
-process.stdout.write(`${JSON.stringify(await verifyRuntimeLibraries(), null, 2)}\n`);
+process.stdout.write(`${JSON.stringify(await verifyCoreTarball(), null, 2)}\n`);

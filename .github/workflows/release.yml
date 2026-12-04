@@ -1,7 +1,7 @@
 name: Release (one version, one tag, every package)
 
 # Pushing `v<version>` on main's tip releases every public package at that one version. `build` is
-# the only job that runs repository code: it builds once, proves and packs all eight tarballs, and
+# the only job that runs repository code: it builds once, proves and packs all seven tarballs, and
 # records their digests. `publish` attests those exact bytes and hands each one to npm through OIDC
 # trusted publishing with provenance, in dependency order. Prereleases publish on `next` and then
 # dispatch release-finalize.yml; stable versions are only ever staged for a maintainer's
@@ -114,12 +114,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
-          for DIR in core server operations view-host markdown-renderer browser-local cli; do
+          for DIR in core operations view-host markdown-renderer browser-local cli; do
             npm pack -w "@superbee/$DIR" --ignore-scripts --json --pack-destination out > "out/$DIR-pack.json"
             test "$(node -p "require('./out/$DIR-pack.json').length")" = "1"
             mv -- "out/$(node -p "require('./out/$DIR-pack.json')[0].filename")" "out/superbee-$DIR.tgz"
           done
-          npm run verify:runtime-libraries
+          npm run verify:core-tarball
           npm run verify:cli-library
           # npm exec supplies npm_execpath, which the proof uses to pack and install as npm run would.
           npm exec -- node --test scripts/package-view-host-external-proof.test.mjs
@@ -142,7 +142,7 @@ jobs:
           set -euo pipefail
           cd out
           sha256sum superbee-*.tgz > SHA256SUMS
-          test "$(wc -l < SHA256SUMS)" -eq 8
+          test "$(wc -l < SHA256SUMS)" -eq 7
           { echo "sums<<SUMS"; cat SHA256SUMS; echo "SUMS"; } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -176,8 +176,8 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s\n' "$SUMS" > SHA256SUMS
-          test "$(wc -l < SHA256SUMS)" -eq 8
-          test "$(find out -maxdepth 1 -name '*.tgz' | wc -l)" -eq 8
+          test "$(wc -l < SHA256SUMS)" -eq 7
+          test "$(find out -maxdepth 1 -name '*.tgz' | wc -l)" -eq 7
           (cd out && sha256sum --check --strict ../SHA256SUMS)
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -219,7 +219,7 @@ jobs:
             return "$RC"
           }
           served() { NPM_CONFIG_USERCONFIG=/dev/null npm view "$1@$V" dist.integrity --registry https://registry.npmjs.org/ 2>/dev/null || true; }
-          for ENTRY in core:@superbee/core server:@superbee/server operations:@superbee/operations view-host:@superbee/view-host markdown-renderer:@superbee/markdown-renderer browser-local:@superbee/browser-local cli:@superbee/cli superbee:superbee; do
+          for ENTRY in core:@superbee/core operations:@superbee/operations view-host:@superbee/view-host markdown-renderer:@superbee/markdown-renderer browser-local:@superbee/browser-local cli:@superbee/cli superbee:superbee; do
             DIR="${ENTRY%%:*}"
             PKG="${ENTRY#*:}"
             if [ "$DIR" = superbee ]; then TGZ="superbee-$V.tgz"; else TGZ="superbee-$DIR.tgz"; fi
@@ -251,7 +251,7 @@ jobs:
             else
               # Stable versions are only ever staged. npm cannot list stages from here (listing needs
               # a login, and only publishing exchanges OIDC), so each stage ID is written the moment it
-              # exists; the approval list is written only once all eight are staged.
+              # exists; the approval list is written only once all seven are staged.
               publish npm stage publish "./out/$TGZ" --tag latest --access public --provenance --ignore-scripts --json --loglevel verbose
               cp publish.out stage.json
               STAGE_ID="$(node -e '

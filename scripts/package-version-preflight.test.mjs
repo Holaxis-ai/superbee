@@ -50,13 +50,13 @@ test('the version command moves every package, internal pin and lock record, and
 for (const [label, mutate, expected] of [
   ['one package on its own version', d => { d['packages/view-host/package.json'].version = '0.1.1-pre.3'; }, /view-host\/package.json version: found "0.1.1-pre.3"; expected .* from the release version/],
   ['a range instead of an exact pin', d => { d['packages/operations/package.json'].peerDependencies['@superbee/core'] = '>=0.2.0-pre.60 <0.3.0-0'; }, /operations\/package.json peerDependencies.@superbee\/core: found ">=0.2.0-pre.60 <0.3.0-0"/],
-  ['a stale exact pin', d => { d['packages/server/package.json'].dependencies['@superbee/core'] = '0.2.0-pre.60'; }, /server\/package.json dependencies.@superbee\/core: found "0.2.0-pre.60"/],
+  ['a stale exact pin', d => { d['packages/browser-local/package.json'].dependencies['@superbee/core'] = '0.2.0-pre.60'; }, /browser-local\/package.json dependencies.@superbee\/core: found "0.2.0-pre.60"/],
   ['a restricted package', d => { d['packages/markdown-renderer/package.json'].publishConfig.access = 'restricted'; }, /markdown-renderer\/package.json publishConfig.access:.*expected "public"/],
   ['a private package', d => { d['packages/core/package.json'].private = true; }, /core\/package.json private: expected a publishable package/],
   ['a renamed package', d => { d['packages/cli/package.json'].name = '@superbee/other'; }, /cli\/package.json name: found "@superbee\/other"; expected "@superbee\/cli"/],
   ['a malformed release version', d => { for (const file of files.slice(0, -1)) d[file].version = '01.2.3'; }, /packages\/superbee\/package.json version: expected/],
   ['stale optional peer metadata', d => { d['packages/markdown-renderer/package.json'].peerDependenciesMeta = { '@superbee/core': { optional: true } }; }, /markdown-renderer.peerDependenciesMeta: found missing/],
-  ['missing workspace', d => { delete d['package-lock.json'].packages['packages/server']; }, /missing workspace record/],
+  ['missing workspace', d => { delete d['package-lock.json'].packages['packages/operations']; }, /missing workspace record/],
   ['stale lock version', d => { d['package-lock.json'].packages['packages/core'].version = '9.0.0'; }, /packages\/core.version:.*from packages\/core\/package.json/],
   ['stale lock peer', d => { d['package-lock.json'].packages['packages/markdown-renderer'].peerDependencies['@superbee/core'] = '*'; }, /packages\/markdown-renderer.peerDependencies:.*from packages\/markdown-renderer\/package.json/],
   ['stale lock development dependency', d => { d['package-lock.json'].packages['packages/cli'].devDependencies.esbuild = '*'; }, /packages\/cli.devDependencies:.*from packages\/cli\/package.json/],
@@ -72,14 +72,14 @@ test('direct runner refuses unexpected arguments', () => {
 });
 
 test('runner always evaluates source policy and reports invalid arguments separately', t => {
-  const directory = fixture(t, d => { d['packages/server/package.json'].version = '9.0.0'; });
+  const directory = fixture(t, d => { d['packages/core/package.json'].version = '9.0.0'; });
   mkdirSync(path.join(directory, 'scripts'));
   for (const name of ['package-version-policy.mjs', 'package-version-preflight.mjs'])
     writeFileSync(path.join(directory, 'scripts', name), readFileSync(path.join(root, 'scripts', name)));
   for (const args of [[], ['--fix']]) {
     const result = spawnSync(process.execPath, [path.join(directory, 'scripts/package-version-preflight.mjs'), ...args], { encoding: 'utf8' });
     assert.equal(result.status, args.length ? 2 : 1);
-    assert.match(result.stderr, /packages\/server\/package.json version:.*from the release version/);
+    assert.match(result.stderr, /packages\/core\/package.json version:.*from the release version/);
     assert.equal(result.stderr.includes('no arguments'), args.length > 0);
     assert.equal(result.stdout, '');
   }

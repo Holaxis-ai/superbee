@@ -1,8 +1,8 @@
 # Superbee wire protocol
 
 This file is the repository authority for the currently implemented Superbee storage seam over
-HTTP. It documents the protocol implemented by `@superbee/server`; code and tests are behavior
-evidence, not separate protocol specifications.
+HTTP. The reference router in the private `packages/server` workspace helps test this protocol.
+Code and tests are behavior evidence.
 `RemoteBackend` and `createRemoteOperationTransport` below are core's internal reference client,
 exported from no package entry point: the repository's router and sync tests drive the protocol
 with them. A host reads the answers with `@superbee/core/remote` (parsers, `RemoteError`, and the
@@ -15,10 +15,10 @@ behavioral proofs change together.
 
 ## Security boundary
 
-`@superbee/server` ships no listener. A host uses `@superbee/server/router`, whose context
-resolver authenticates and authorizes the one canonical resolved bundle route, then returns a
-bundle-bound backend and trusted attribution. That router ignores client-supplied `X-Actor` and
-`X-Agent`.
+The private workspace `@superbee/server` ships no listener. Its reference router takes a context
+resolver. The resolver must authenticate and authorize the resolved bundle route, then return a
+bundle-bound backend and trusted attribution.
+The router ignores client-supplied `X-Actor` and `X-Agent`.
 
 This repository ships no listener for these routes. The local UI (`superbee ui`) does not use the
 wire: it reads bundle content through `@superbee/operations` reads.
@@ -29,7 +29,7 @@ meaning of that token.
 ## Conventions
 
 - Paths are `/v0/bundles/{bundle}/...`.
-- The Worker-safe `@superbee/server/router` subpath requires exactly `bnd_` plus 32
+- The reference router requires exactly `bnd_` plus 32
   lowercase hexadecimal characters. Its public resolver rejects labels, aliases, uppercase ids,
   percent escapes, encoded slash or backslash, and empty or repeated bundle segments before the
   trusted context resolver can run. `GET /v0/capabilities` is deployment-scoped and bypasses that
