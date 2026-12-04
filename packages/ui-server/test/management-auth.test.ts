@@ -415,9 +415,10 @@ test("live-update streams reserve a browser connection for page loads and recove
     const replaced = await fetch(url(server, "/events"), { headers, signal: replacement.signal });
     streams.push(replaced);
     assert.equal(replaced.status, 200);
-    assert.equal(streams.length, 6);
   } finally {
     for (const controller of controllers) controller.abort();
+    // Still referenced here, so none could be collected while the test ran.
+    for (const stream of streams) await stream.body?.cancel().catch(() => {});
     await server.close();
   }
 });
