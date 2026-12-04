@@ -24,7 +24,7 @@ import {
   InvalidInputError,
   isReservedFile,
   pathFromConceptId,
-  readBundleOkfVersion,
+  readBundleEdition,
   type StorageBackend,
   KindConformanceError,
   KindFieldMutationConflict,
@@ -186,7 +186,7 @@ export async function runDelete(opts: { bundle: Bundle; id: ConceptId; expectedV
   assertSafeConceptId(id);
   const rel = pathFromConceptId(id);
   if (isReservedFile(rel)) throw new InvalidInputError(`'${id}' is a reserved file (${rel}); reserved files cannot be deleted.`);
-  assertOkfMutationVersion((await readBundleOkfVersion(bundle)) ?? "0.1", "delete", expectedVersion);
+  assertOkfMutationVersion(await readBundleEdition(bundle), "delete", expectedVersion);
 
   const ports = localBundlePorts(guardedForWrites(bundle));
   for (let attempt = 1; ; attempt += 1) {
@@ -319,7 +319,7 @@ export interface UpdateRun {
 export async function runUpdate(run: UpdateRun): Promise<OperationWritten> {
   const { bundle, id, registry, expectedVersion } = run;
   for (let attempt = 1; ; attempt += 1) {
-    const edition = (await readBundleOkfVersion(bundle)) ?? "0.1";
+    const edition = await readBundleEdition(bundle);
     assertOkfMutationVersion(edition, "patch", expectedVersion);
     const { doc: existing, version } = await readStored(bundle, id);
     if (expectedVersion !== undefined && version !== expectedVersion) throw new VersionConflict(id, expectedVersion, version);
@@ -407,7 +407,7 @@ export interface WholeWriteRun {
 export async function runWholeWrite(run: WholeWriteRun): Promise<OperationWritten> {
   const { bundle, id, registry, mode } = run;
   for (let attempt = 1; ; attempt += 1) {
-    const edition = (await readBundleOkfVersion(bundle)) ?? "0.1";
+    const edition = await readBundleEdition(bundle);
     // A replace at the caller's version is Core's replace-document, which OKF 0.3 allows.
     if (run.expectedVersion !== undefined) assertOkfMutationVersion(edition, "replace-document", run.expectedVersion);
     else assertOkfMutationVersion(edition, mode);

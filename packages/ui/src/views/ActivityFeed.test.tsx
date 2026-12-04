@@ -231,6 +231,16 @@ describe("ActivityFeed live contract", () => {
     });
   }
 
+  it("reads a bundle whose root declares no edition as OKF 0.1", async () => {
+    vi.mocked(fetchKindContext).mockResolvedValue({ okfVersion: undefined, kinds: LEGACY_KINDS });
+    vi.mocked(listAllHeads).mockResolvedValueOnce([
+      head("tasks/x", { type: "Task", title: "Ship it", status: "doing-now", timestamp: "2026-07-21T10:00:00Z" }),
+    ]);
+    await renderFeed();
+    // On 0.1 a legacy Kind's `status` is its workflow progress; on 0.2 and 0.3 it is not.
+    expect(container.textContent).toContain("doing-now");
+  });
+
   it("renders rows from heads and an empty state when the bundle has none", async () => {
     vi.mocked(listAllHeads).mockResolvedValueOnce([
       head("tasks/x", { type: "Task", title: "Ship it", actor: "mike", timestamp: "2026-07-21T10:00:00Z" }),

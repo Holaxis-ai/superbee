@@ -32,7 +32,7 @@
  */
 
 import { computeDroppedLinks, outboundLinks } from "./body-replace-guards.js";
-import { backendFor, readBundleOkfVersion, readDocVersioned } from "./bundle-ops.js";
+import { backendFor, readBundleEdition, readBundleOkfVersion, readDocVersioned } from "./bundle-ops.js";
 import type { BundleBinding, CommitPin } from "./cross-bundle.js";
 import {
   BUNDLE_NAME_DOC_ID,
@@ -351,7 +351,7 @@ async function readSource(binding: BundleBinding): Promise<SourceSnapshot> {
 }
 
 async function readTarget(target: Bundle): Promise<TargetSnapshot> {
-  const edition = (await readBundleOkfVersion(target)) ?? "0.1";
+  const edition = await readBundleEdition(target);
   if (edition !== "0.1" && edition !== "0.2" && edition !== "0.3") {
     throw new InvalidInputError(`Unsupported OKF version '${edition}' in the target bundle. This build can write 0.1, 0.2 and 0.3 bundles.`);
   }

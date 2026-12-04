@@ -63,6 +63,10 @@ export async function readBundleOkfVersion(bundle: Bundle, options?: engine.Bund
   return engine.readBundleOkfVersion(backendFor(bundle), options);
 }
 
+export async function readBundleEdition(bundle: Bundle, options?: engine.BundleEditionReadOptions): Promise<string> {
+  return engine.readBundleEdition(backendFor(bundle), options);
+}
+
 export async function writeDocVersioned(
   bundle: Bundle,
   doc: OkfDocument,

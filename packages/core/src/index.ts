@@ -52,8 +52,10 @@ export type { OkfAuthoringVersion } from "./okf-authoring.js";
 // ── Contract functions ────────────────────────────────────────────────────────
 export {
   initBundle,
+  readBundleEdition,
   readBundleOkfVersion,
   resolveOkfAuthoringVersion,
+  resolveOkfEdition,
   DEFAULT_OKF_AUTHORING_VERSION,
   SUPPORTED_OKF_AUTHORING_VERSIONS,
   writeDoc,

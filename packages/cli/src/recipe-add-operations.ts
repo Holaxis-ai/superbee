@@ -13,7 +13,7 @@
 // checkout guard's) as its cause, so its CLI code and message stay the ones `classifyBundleError`
 // gives.
 import type { Bundle } from "@superbee/core";
-import { backendFor, readBundleOkfVersion } from "@superbee/core/bundle-ops";
+import { backendFor, readBundleEdition } from "@superbee/core/bundle-ops";
 import { resolveOkfAuthoringVersion } from "@superbee/core/okf-authoring";
 import { prepareRecipeInstall, RecipeLifecycleError, type RecipeInstallResult } from "@superbee/core/recipe-lifecycle";
 import type { LoadedRecipe } from "@superbee/core/recipes";
@@ -56,7 +56,7 @@ export async function installRecipeThroughOperations(
   actor: string | undefined,
 ): Promise<RecipeInstallResult> {
   try {
-    const okfVersion = resolveOkfAuthoringVersion((await readBundleOkfVersion(bundle)) ?? "0.1");
+    const okfVersion = resolveOkfAuthoringVersion(await readBundleEdition(bundle));
     prepareRecipeInstall(recipe, { okfVersion, now: new Date().toISOString() });
   } catch (error) {
     throw classifyBundleError(error);

@@ -29,6 +29,7 @@ import { formatWhen } from "./format.js";
 import { meaningfulChangeTimeValue } from "@superbee/core/meaningful-change-time";
 import { mutationActorFromFrontmatter } from "@superbee/core/mutation-attribution";
 import { projectLogicalKindFields } from "@superbee/core/kinds";
+import { resolveOkfEdition } from "@superbee/core/okf-authoring";
 import { sectionOf } from "@superbee/core/system-documents";
 
 /** How many rows the feed shows — recent pulse, not a history browser. */
@@ -135,7 +136,7 @@ export function ActivityFeed() {
   }, [queryClient]);
 
   const rows = feedQuery.data
-    ? feedRows(feedQuery.data.heads, feedQuery.data.okfVersion ?? "0.1", feedQuery.data.kinds)
+    ? feedRows(feedQuery.data.heads, resolveOkfEdition(feedQuery.data.okfVersion), feedQuery.data.kinds)
     : [];
   const fresh = freshIds(rows, previousRef.current);
 

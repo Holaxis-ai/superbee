@@ -71,7 +71,7 @@ import {
 } from "./journaled-backend.js";
 import { assertSafeBlobKey, assertSafeConceptId, assertSafeReservedDir, assertSafeReservedFilename, compareStorageKeys, pathFromConceptId } from "./paths.js";
 import { assertStorableReservedWrite } from "./reserved-write.js";
-import { okfVersionOfRootIndex } from "./portable-frontmatter.js";
+import { okfVersionOfStoredRoot } from "./portable-frontmatter.js";
 import type { OperationState } from "./uncertain-write.js";
 import { blobVersion, defaultActor, VersionConflict, versionOfBytes } from "./versioning.js";
 import type {
@@ -242,17 +242,6 @@ function sorted<T extends string>(keys: unknown[], prefix?: string): T[] {
   const out = keys.filter((key): key is T => typeof key === "string" && (!prefix || key.startsWith(prefix)));
   out.sort(compareStorageKeys);
   return out;
-}
-
-/** The okf edition declared by a bundle root, from a raw `index.md`; malformed metadata is no edition. */
-function editionOf(index: ReservedRecord | undefined): string | undefined {
-  if (!index) return undefined;
-  try {
-    return okfVersionOfRootIndex(index.content);
-  } catch (error) {
-    if (error instanceof MalformedDocumentError) return undefined;
-    throw error;
-  }
 }
 
 /**
@@ -636,7 +625,7 @@ export class IndexedDbBackend implements JournaledBackend {
       const record = records[position];
       if (!record) throw notFound(id);
       if (!editionResolved) {
-        edition = editionOf(index);
+        edition = okfVersionOfStoredRoot(index);
         editionResolved = true;
       }
       // Parse the stored serialization exactly as the filesystem adapter parses on-disk bytes,
@@ -1105,7 +1094,7 @@ export class IndexedDbBackend implements JournaledBackend {
     );
     rows.sort((a, b) => a.sequence - b.sequence);
     if (!record) return { document: null, raw: null, intents: rows, meta };
-    const { frontmatter, body } = parseMarkdown(record.raw, pathFromConceptId(id), { okfVersion: editionOf(index) });
+    const { frontmatter, body } = parseMarkdown(record.raw, pathFromConceptId(id), { okfVersion: okfVersionOfStoredRoot(index) });
     return { document: { doc: { id, frontmatter, body }, version: record.version }, raw: record.raw, intents: rows, meta };
   }
 
@@ -1210,7 +1199,7 @@ export class IndexedDbBackend implements JournaledBackend {
         const rootIndex = tx.objectStore(RESERVED).get(reservedKey("", "index.md"));
         rootIndex.onerror = () => stop(requestError(rootIndex, "IndexedDB root index read failed"));
         rootIndex.onsuccess = guard(() => {
-          edition = editionOf(rootIndex.result as ReservedRecord | undefined);
+          edition = okfVersionOfStoredRoot(rootIndex.result as ReservedRecord | undefined);
           const scan = tx.objectStore(INTENTS).getAll();
           scan.onerror = () => stop(requestError(scan, "IndexedDB journal scan failed"));
           scan.onsuccess = guard(() => {

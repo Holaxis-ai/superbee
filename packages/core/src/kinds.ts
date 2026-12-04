@@ -30,6 +30,7 @@ export { CONVENTION_TYPE, CONVENTIONS_PREFIX, isConventionId, isConventionRecord
 export { inspectKindDeprecatedUsage, kindDeprecationTransition, kindDeprecationProblems } from "./kind-deprecation.js";
 export type { KindDeprecation, DeprecatedUsage } from "./kind-deprecation.js";
 import { isOkfLifecycleStatus, OKF_LIFECYCLE_STATUSES } from "./okf-lifecycle.js";
+import { resolveOkfEdition } from "./okf-authoring.js";
 import { isUsableTimestamp } from "./frontmatter.js";
 import { parseIsoInstant } from "./verification.js";
 import type { ValidationWarning } from "./validation.js";
@@ -278,7 +279,7 @@ export const SUPERBEE_PROGRESS_STATUS_FIELD = "superbee_progress_status";
 export function progressStatusStorageField(
   okfVersion: string | undefined,
 ): "status" | typeof SUPERBEE_PROGRESS_STATUS_FIELD | undefined {
-  const version = okfVersion?.trim() || "0.1";
+  const version = resolveOkfEdition(okfVersion?.trim() || undefined);
   if (version === "0.1") return "status";
   if (version === "0.2" || version === "0.3") return SUPERBEE_PROGRESS_STATUS_FIELD;
   return undefined;

@@ -111,7 +111,7 @@ import {
 import { mutationActorFromFrontmatter } from "./mutation-attribution.js";
 import { assertSafeBlobKey, assertSafeConceptId, assertSafeReservedDir, assertSafeReservedFilename, compareStorageKeys, pathFromConceptId } from "./paths.js";
 import { assertStorableReservedWrite } from "./reserved-write.js";
-import { okfVersionOfRootIndex } from "./portable-frontmatter.js";
+import { okfVersionOfStoredRoot } from "./portable-frontmatter.js";
 import { sha256HexOfBytes } from "./sha256.js";
 import type { OperationState } from "./uncertain-write.js";
 import { blobVersion, defaultActor, VersionConflict, versionOfBytes } from "./versioning.js";
@@ -603,17 +603,6 @@ function sortedKeys<T extends string>(keys: Iterable<T>, prefix?: string): T[] {
 
 const bySequence = (a: { sequence: number }, b: { sequence: number }) => a.sequence - b.sequence;
 
-/** The okf edition declared by the bundle root's `index.md`; malformed metadata is no edition. */
-function editionOf(index: ReservedRecord | undefined): string | undefined {
-  if (!index) return undefined;
-  try {
-    return okfVersionOfRootIndex(index.content);
-  } catch (error) {
-    if (error instanceof MalformedDocumentError) return undefined;
-    throw error;
-  }
-}
-
 function headOf(id: ConceptId, record: DocumentRecord, intents: IntentRecord[], meta: Map<string, unknown>, edition: string | undefined): JournaledHead {
   const head = { id, version: record.version, updatedBy: record.updatedBy, updatedAt: record.updatedAt, raw: record.raw, intents, meta };
   let frontmatter: Frontmatter;
@@ -981,7 +970,7 @@ export class FileJournaledBackend implements JournaledBackend, BlobJournaledBack
     for (const id of ids) assertSafeConceptId(id);
     this.#assertOpen();
     const records = ids.map((id) => this.#state.documents.get(id));
-    const edition = editionOf(this.#state.reserved.get(reservedKey("", "index.md")));
+    const edition = okfVersionOfStoredRoot(this.#state.reserved.get(reservedKey("", "index.md")));
     return ids.map((id, position) => {
       const record = records[position];
       if (!record) throw notFound(id);
@@ -1241,7 +1230,7 @@ export class FileJournaledBackend implements JournaledBackend, BlobJournaledBack
       if (state.meta.has(key)) meta.set(key, structuredClone(state.meta.get(key)));
     }
     if (!record) return { document: null, raw: null, intents, meta };
-    const { frontmatter, body } = parseMarkdown(record.raw, pathFromConceptId(id), { okfVersion: editionOf(state.reserved.get(reservedKey("", "index.md"))) });
+    const { frontmatter, body } = parseMarkdown(record.raw, pathFromConceptId(id), { okfVersion: okfVersionOfStoredRoot(state.reserved.get(reservedKey("", "index.md"))) });
     return { document: { doc: { id, frontmatter, body }, version: record.version }, raw: record.raw, intents, meta };
   }
 
@@ -1252,7 +1241,7 @@ export class FileJournaledBackend implements JournaledBackend, BlobJournaledBack
     const sharedKeys = [...new Set(options.shared ?? [])];
     const project = options.project ?? ((head: JournaledHead) => head as unknown as T);
     // One synchronous pass: no mutation can apply between the first row and the last.
-    const edition = editionOf(state.reserved.get(reservedKey("", "index.md")));
+    const edition = okfVersionOfStoredRoot(state.reserved.get(reservedKey("", "index.md")));
     const byTarget = new Map<ConceptId, IntentRecord[]>();
     for (const row of documentIntents(state)) {
       const list = byTarget.get(row.target);

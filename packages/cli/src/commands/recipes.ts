@@ -28,7 +28,7 @@ import { CLI_LEAVES } from "../command-spec.js";
 import { render, resolveMode } from "../output.js";
 import { cliInvocation } from "../invocation.js";
 import type { OkfDocument, ConceptId } from "@superbee/core";
-import { readBundleOkfVersion, SUPPORTED_OKF_AUTHORING_VERSIONS } from "@superbee/core";
+import { readBundleEdition, SUPPORTED_OKF_AUTHORING_VERSIONS } from "@superbee/core";
 import { CONVENTIONS_PREFIX } from "@superbee/core/kinds";
 import { CONNECTORS_PREFIX } from "@superbee/core/system-documents";
 import {
@@ -204,7 +204,7 @@ export async function recipes(argv: string[], deps: Partial<RecipesCliDeps> = {}
   const bundle = await optionalBundle(values, resolvedDeps);
   const installed: Map<ConceptId, OkfDocument> | undefined = bundle ? await documentsUnder(bundle, CONVENTIONS_PREFIX) : undefined;
   const appliedIds = installed === undefined ? undefined : new Set(installed.keys());
-  const okfVersion = bundle ? (await readBundleOkfVersion(bundle)) ?? "0.1" : undefined;
+  const okfVersion = bundle ? await readBundleEdition(bundle) : undefined;
   const now = new Date().toISOString();
   const inv = cliInvocation();
   // Listing is a read: an edition this build cannot write still lists, and says why no recipe can be added.

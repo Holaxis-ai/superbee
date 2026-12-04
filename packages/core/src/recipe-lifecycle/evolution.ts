@@ -7,7 +7,7 @@
 // has no cross-document transaction, a postcondition reports concurrent non-target changes honestly.
 // A Connector the recipe carries is a declaration without instances: its content change replaces
 // the whole document, and only one this recipe wrote that nobody changed since.
-import { backendFor, query, readBlob, readBundleOkfVersion, readDocVersioned } from "../bundle-ops.js";
+import { backendFor, query, readBlob, readBundleEdition, readDocVersioned } from "../bundle-ops.js";
 import { checkConnectorAgainstKinds, CONNECTOR_TYPE, CONNECTORS_PREFIX } from "../connectors.js";
 import { classifyKindChanges } from "../kind-changes.js";
 import { resolveContentType } from "../content-type.js";
@@ -653,7 +653,7 @@ function retirementMergeBaseline(existing: OkfDocument, desired: OkfDocument, co
 }
 
 async function prepareRecipeEvolution(bundle: Bundle, sourceRecipe: LoadedRecipe, stage?: RetirementStage): Promise<PreparedRecipeEvolution> {
-  const okfVersion = await readBundleOkfVersion(bundle) ?? "0.1";
+  const okfVersion = await readBundleEdition(bundle);
   const recipe = materializeRecipeForEdition(sourceRecipe, okfVersion);
   const identity = recipeStampIdentity(sourceRecipe, recipe);
   const blockers: RecipeEvolutionBlocker[] = recipe.warnings.map((warning) => ({

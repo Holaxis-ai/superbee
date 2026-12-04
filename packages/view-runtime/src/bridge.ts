@@ -21,7 +21,7 @@ import {
   type RelationshipPosition,
   queryEdges,
   queryHeads,
-  readBundleOkfVersion,
+  readBundleEdition,
   readDocVersioned,
   type Bundle,
   type Frontmatter,
@@ -449,9 +449,9 @@ export class BridgeService {
         reply: errorMessage(request.bridge, request.id, "TOO_LARGE", `the graph exceeded ${GRAPH_MAX_DOCUMENTS} documents`),
       };
     }
-    const [project, declaredOkfVersion, edges] = await Promise.all([
+    const [project, okfVersion, edges] = await Promise.all([
       kindProjection(this.context),
-      readBundleOkfVersion(this.options.bundle),
+      readBundleEdition(this.options.bundle),
       queryEdges(this.options.bundle, {}, { onSkip }),
     ]);
     if (edges.length > GRAPH_MAX_RELATIONSHIPS) {
@@ -459,7 +459,6 @@ export class BridgeService {
         reply: errorMessage(request.bridge, request.id, "TOO_LARGE", `the graph exceeded ${GRAPH_MAX_RELATIONSHIPS} relationships`),
       };
     }
-    const okfVersion = declaredOkfVersion ?? "0.1";
     const includeBodies = request.includeBodies &&
       (launch.capability === "bundle-read" || launch.capability === "bundle-propose");
     const documents: { id: string; version: string; frontmatter: Frontmatter; body?: string }[] = [];

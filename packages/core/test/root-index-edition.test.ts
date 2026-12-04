@@ -6,7 +6,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { MalformedDocumentError, okfVersionOfRootIndex, readBundleOkfVersion } from "../src/engine.js";
+import { MalformedDocumentError, okfVersionOfRootIndex, readBundleEdition, readBundleOkfVersion } from "../src/engine.js";
+import { resolveOkfEdition } from "../src/okf-authoring.js";
+import { okfVersionOfStoredRoot } from "../src/portable-frontmatter.js";
 import { FrontmatterRefusedError } from "../src/errors.js";
 import { FRONTMATTER_LIMITS } from "../src/bounded-yaml.js";
 import { guardEdition, InventoryGuardUnsupported } from "../src/inventory-guard.js";
@@ -75,4 +77,39 @@ test("the inventory guard reads the edition with the same parse", () => {
     assert.throws(() => guardEdition(content), (error: unknown) => error instanceof InventoryGuardUnsupported && error.message.includes("root_edition_unestablished"), JSON.stringify(content));
   }
   assert.throws(() => guardEdition("---\nkey: [unclosed\n---\n"), MalformedDocumentError);
+});
+
+test("one rule decides the edition: what the root declares, or 0.1 when it declares nothing", async () => {
+  assert.equal(resolveOkfEdition(undefined), "0.1");
+  assert.equal(resolveOkfEdition(null), "0.1");
+  assert.equal(resolveOkfEdition("0.2"), "0.2");
+  assert.equal(resolveOkfEdition("0.4"), "0.4", "an unknown edition stays itself, so writes refuse it");
+  assert.equal(resolveOkfEdition(" 0.2 "), " 0.2 ", "a padded value is not trimmed");
+  const cases: Array<[string | undefined, string]> = [
+    [undefined, "0.1"], // no root
+    ["---\ntitle: No edition\n---\n", "0.1"], // no key
+    ["---\nokf_version: ''\n---\n", "0.1"], // blank
+    ["# No frontmatter\n", "0.1"],
+    ["---\nokf_version: 0.2\n---\n", "0.2"], // unquoted
+    ["---\nokf_version: '0.3'\n---\n", "0.3"],
+    ["---\nokf_version: ' 0.2 '\n---\n", " 0.2 "], // padded
+    ["---\nokf_version: '0.4'\n---\n", "0.4"], // unknown
+  ];
+  for (const [content, expected] of cases) {
+    const backend = new MemoryBackend();
+    if (content !== undefined) await backend.writeReserved("", "index.md", content);
+    assert.equal(await readBundleEdition(backend), expected, JSON.stringify(content));
+    assert.equal(await readBundleEdition(backend), resolveOkfEdition(await readBundleOkfVersion(backend)));
+  }
+});
+
+test("a root that does not parse: strict readers throw, tolerant readers see no edition", async () => {
+  const malformed = "---\nkey: [unclosed\n---\n";
+  const backend = new MemoryBackend();
+  await backend.writeReserved("", "index.md", malformed);
+  await assert.rejects(readBundleEdition(backend), MalformedDocumentError);
+  assert.equal(await readBundleEdition(backend, { allowMalformedRoot: true }), "0.1");
+  assert.equal(okfVersionOfStoredRoot({ content: malformed }), undefined);
+  assert.equal(okfVersionOfStoredRoot(undefined), undefined);
+  for (const content of roots) assert.equal(okfVersionOfStoredRoot({ content }), okfVersionOfRootIndex(content), JSON.stringify(content));
 });

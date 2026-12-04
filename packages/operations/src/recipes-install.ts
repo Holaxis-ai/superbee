@@ -19,7 +19,7 @@
  * plan lists those as `missingKinds`). A door that shows more than the answer carries takes Core's
  * whole result through `onInstalled`.
  */
-import { readBundleOkfVersion } from "@superbee/core/bundle-ops";
+import { readBundleEdition } from "@superbee/core/bundle-ops";
 import { resolveContentType, stringifyDoc } from "@superbee/core/document-codec";
 import { relationshipSource } from "@superbee/core/engine";
 import { buildKindRegistry } from "@superbee/core/kinds";
@@ -200,7 +200,7 @@ async function planInstall(
     creates: [],
   });
 
-  const edition = (await readBundleOkfVersion(bundle)) ?? "0.1";
+  const edition = await readBundleEdition(bundle);
   if (!CORE_EDITIONS.includes(edition)) return blocked(["unsupported_edition"]);
   let prepared: ReturnType<typeof prepareRecipeInstall>;
   try {

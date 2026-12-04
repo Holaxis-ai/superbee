@@ -13,7 +13,7 @@ import { InvalidInputError } from "./errors.js";
 import { MalformedDocumentError } from "./frontmatter-contract.js";
 import { parseLinksFromDoc, parsePathFieldLinks, resolveDocumentLinks } from "./links.js";
 import { readCommonMarkLinks } from "./markdown-syntax.js";
-import { assertOkfMutationVersion } from "./okf-authoring.js";
+import { assertOkfMutationVersion, resolveOkfEdition } from "./okf-authoring.js";
 import { parseQualifiedLinks } from "./qualified-links.js";
 import { assertSafeConceptId, isReservedFile, pathFromConceptId } from "./paths.js";
 import { okfVersionOfRootIndex } from "./portable-frontmatter.js";
@@ -66,6 +66,14 @@ export async function readBundleOkfVersion(
   }
 }
 
+/** The edition the bundle is read and written under: its root's declaration, by {@link resolveOkfEdition}. */
+export async function readBundleEdition(
+  backend: Pick<StorageBackend, "readReserved">,
+  options: BundleEditionReadOptions = {},
+): Promise<string> {
+  return resolveOkfEdition(await readBundleOkfVersion(backend, options));
+}
+
 /** Validate, normalize for the backend's bundle edition, and atomically persist a document. */
 export async function writeDocVersioned(
   backend: StorageBackend,
@@ -73,7 +81,7 @@ export async function writeDocVersioned(
   options?: WriteOptions,
 ): Promise<WriteResult> {
   const type = assertWritableConceptDocument(doc);
-  const okfVersion = (await readBundleOkfVersion(backend)) ?? "0.1";
+  const okfVersion = await readBundleEdition(backend);
   assertOkfMutationVersion(okfVersion);
   return persistDocForEdition(backend, doc, type, okfVersion, options);
 }
@@ -87,7 +95,7 @@ export async function writeDocVersionedForEdition(
   inventoryPremise?: DocumentInventoryPremise,
 ): Promise<WriteResult> {
   const type = assertWritableConceptDocument(doc);
-  const storedEdition = (await readBundleOkfVersion(backend)) ?? "0.1";
+  const storedEdition = await readBundleEdition(backend);
   assertOkfMutationVersion(storedEdition);
   if (storedEdition !== okfVersion) throw new InvalidInputError("The bundle edition changed. Retry against its current declaration.");
   return persistDocForEdition(backend, doc, type, storedEdition, options, inventoryPremise);
@@ -141,7 +149,7 @@ export async function deleteDoc(
     throw new InvalidInputError(`'${id}' is a reserved file (${rel}); reserved files cannot be deleted.`);
   }
   const deletion = options === undefined ? undefined : { ...options };
-  assertOkfMutationVersion((await readBundleOkfVersion(backend)) ?? "0.1", "delete", deletion?.expectedVersion);
+  assertOkfMutationVersion(await readBundleEdition(backend), "delete", deletion?.expectedVersion);
   return backend.delete(id, deletion);
 }
 

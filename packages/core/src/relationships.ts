@@ -1,5 +1,6 @@
 import { compareCodePoints } from "./code-point-order.js";
 import { compareCodeUnits } from "./code-unit-order.js";
+import { resolveOkfEdition } from "./okf-authoring.js";
 import type { EdgeSource } from "./edges/source.js";
 import type { ConceptId, Link, Version } from "./types.js";
 import { versionOfBytes } from "./versioning.js";
@@ -15,8 +16,7 @@ export const RELATIONSHIP_PROJECTION_VERSIONS = [legacyProjection.parserVersion,
 
 /** Reuse an identity only when both the occurrences and the endpoint decisions agree. */
 export function relationshipProjectionForEdition(edition?: string): RelationshipProjection | null {
-  switch (edition) {
-    case undefined:
+  switch (resolveOkfEdition(edition)) {
     case "0.1":
     case "0.2":
       return legacyProjection;

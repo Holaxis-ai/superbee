@@ -41,7 +41,7 @@ import { VersionConflict } from "./versioning.js";
 import {
   backendFor,
   existsDoc,
-  readBundleOkfVersion,
+  readBundleEdition,
   readDocVersioned,
 } from "./bundle-ops.js";
 import type { FieldPrecondition } from "./document-precondition.js";
@@ -493,7 +493,7 @@ export async function mutateDocument(opts: MutateDocumentOptions): Promise<Docum
   const compareTimestamp = opts.compareTimestamp ?? false;
   const persistActor = resolvePersistActor(opts);
   const seedClock = opts.seedGenerationClock ?? true;
-  const okfVersion = await readBundleOkfVersion(opts.bundle) ?? "0.1";
+  const okfVersion = await readBundleEdition(opts.bundle);
   assertOkfMutationVersion(okfVersion, opts.mode, opts.expectedVersion);
   const now = opts.now ?? (() => new Date().toISOString());
   const context: DocumentMutationContext = { okfVersion };
