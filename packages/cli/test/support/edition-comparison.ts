@@ -24,10 +24,17 @@ const loader = fileURLToPath(new URL("../ts-loader.mjs", import.meta.url));
 /** Files up to this size are shown in full; larger or binary files by hash only. */
 const SHOWN_BYTES = 16_384;
 
+/**
+ * Help lines print the bare `superbee` only when PATH reaches this build (as `npm run` does through
+ * node_modules/.bin once it is linked), else `npx --no-install superbee`. PATH is pinned so that
+ * choice never depends on how the test was started.
+ */
+const PINNED_PATH = [path.dirname(process.execPath), "/usr/bin", "/bin"].join(path.delimiter);
+
 function runWorker(request: EditionRequest, cwd: string, home: string): Promise<WorkerAnswer> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ["--import", loader, worker], {
-      cwd, env: commandEnv(home, { SUPERBEE_ACTOR: EDITION_ACTOR, TZ: "UTC", LANG: "C", LC_ALL: "C" }),
+      cwd, env: commandEnv(home, { SUPERBEE_ACTOR: EDITION_ACTOR, TZ: "UTC", LANG: "C", LC_ALL: "C", PATH: PINNED_PATH }),
       stdio: ["pipe", "pipe", "pipe", "pipe"],
     });
     const out: Buffer[] = [];
@@ -182,6 +189,10 @@ export function describeDifference(bundle: string, expected: string, actual: str
     if (a.join("\n") === b.join("\n")) continue;
     report.push(`  operation ${key}:`, ...lineDiff(a, b));
   }
-  report.push(`If the change is intended, re-record with: ${RECORD_COMMAND}`);
+  report.push(
+    "The harness runs the built CLI, which bundles Core: run `npm run build` first, or a source change is not what ran.",
+    `If the change is intended, re-record with: ${RECORD_COMMAND}`,
+    "then read the diff of packages/cli/test/fixtures/edition-comparison/ before committing it: every line that moved is a behavior change.",
+  );
   return report.join("\n");
 }

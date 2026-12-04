@@ -5,6 +5,7 @@
 assets/sample.txt sha256:0c81340438ffad63dbc2d0a849b63d7b610734eeb4340e3f8c7037ac8cbff246
 conventions/field-note.md sha256:f50dbc81f8431e6c49c7ac11e8f55a250a98b19083f14cf869735c2d4defd162
 conventions/legacy-task.md sha256:3e4dcb8c77b777460921bc3b7b962fc5bb300ec433e151c5ac611f4ed7ea9cb4
+conventions/signed-record.md sha256:4dca97da82c7045be808638a00540a2e33d78db5f09183b34108ec13d4b8318f
 conventions/work-item.md sha256:49023791baf2cfdb8250aee28a9013839d4fbe9ba1c11b2fd39bb3692127ec38
 docs/actor-free-form.md sha256:469426b5ef550e1c46d67edadc74702c3977aa7a0a7d9dbe1d142806b366b4c4
 docs/actor-human.md sha256:ad7a49ca55a054579ee933ba7c499fea88321b120dc12f95ebfc1aa2ff151311
@@ -19,6 +20,7 @@ docs/empty-values.md sha256:f63e683ee18ab75b099c9860ff566773c22a0adc044661a7cb2c
 docs/links.md sha256:c1716dad47e3f18d45efb60001d60677dccf725ad8bc50e5e551ef739f8a2f8f
 docs/no-frontmatter.md sha256:f73bcb8ddd6a4caa97e32001663c663d33ea1ceaa7298d307637dbf2698fe9c0
 docs/numeric-title.md sha256:add3e56f7bf5e68680c1ab4bf5debd8412042d74c139400cb39d9f9e4b7d7a2c
+docs/path-fields.md sha256:8155918cbb1255775d63c2a696828ef0797feef3ac22d04af07942dcc5030760
 docs/sources-author.md sha256:5bea52a50f55c15a3ac9d4115d16261ec3290698c3180aed270b6c458f841bda
 docs/sources-bare.md sha256:094a2a83604645326f2c0bbdc421f6cb5f7b0300d55c8a3deb35e5b5f636234b
 docs/sources-list.md sha256:61bf030bd3dbf510811b70820d7324b91a2bc0d90407c191587ef8719e2b85b0
@@ -112,8 +114,8 @@ exit 0
 == 07 list: superbee list --limit 100
 exit 0
 -- stdout
-| count: 37
-| docs[37]{id,type,title,timestamp}:
+| count: 39
+| docs[39]{id,type,title,timestamp}:
 |   notes/recent,Field Note,Recent note,"2026-06-01T06:00:00Z"
 |   docs/verified-stale,Reference,Verified before it was written,"2026-04-01T00:00:00Z"
 |   docs/verified-current,Reference,Verified after it was written,"2026-02-01T00:00:00Z"
@@ -124,6 +126,7 @@ exit 0
 |   notes/legacy-timestamp,Field Note,Legacy timestamp,"2026-01-10T08:00:00Z"
 |   conventions/field-note,Convention,Field Note,""
 |   conventions/legacy-task,Convention,Legacy Task,""
+|   conventions/signed-record,Convention,Signed Record,""
 |   conventions/work-item,Convention,Work Item,""
 |   docs/actor-free-form,Reference,Written by a free-form name,""
 |   docs/actor-human,Reference,Written by a person,""
@@ -137,6 +140,7 @@ exit 0
 |   docs/links,Reference,Links in each form,""
 |   docs/no-frontmatter,"",no-frontmatter,""
 |   docs/numeric-title,Reference,numeric-title,""
+|   docs/path-fields,Reference,Path fields,""
 |   docs/sources-author,Reference,Sources with authors,""
 |   docs/sources-bare,Reference,Sources as one mapping,""
 |   docs/sources-list,Reference,Sources as a list,""
@@ -185,8 +189,8 @@ exit 0
 == 10 search: superbee search target
 exit 0
 -- stdout
-| count: 2
-| docs[2]:
+| count: 3
+| docs[3]:
 |   - id: docs/target
 |     type: Reference
 |     title: Link target
@@ -203,13 +207,21 @@ exit 0
 |       - term: target
 |         fields[1]: body
 |     excerpt: "Inline: [target](target.md). Reference style: [the target][ref]. Angle brackets:…"
+|   - id: docs/path-fields
+|     type: Reference
+|     title: Path fields
+|     score: 10
+|     matched[1]:
+|       - term: target
+|         fields[1]: body
+|     excerpt: Points at the target through path fields only.
 | query:
 |   match: all
 |   fallback: false
 |   ignored: []
 | corpus:
-|   documents: 38
-|   indexed: 37
+|   documents: 40
+|   indexed: 39
 |   skipped: 1
 |   reindexPending: 0
 | skipped[1]{id,reason}:
@@ -223,12 +235,12 @@ exit 0
 -- stdout
 | home: local
 | sync: none (local only)
-| docs: 37
-| kinds: 3
+| docs: 39
+| kinds: 4
 | malformed: 1
 | kind_warnings: 0
 | unresolved_links: 1
-| orphans: 29
+| orphans: 30
 | stale: 5
 | invalid_stale_after: 3
 | invalid_timestamps: 7
@@ -240,7 +252,7 @@ exit 0
 | trust:
 |   human_reviewed: 2
 |   machine_confirmed: 1
-|   unverified: 34
+|   unverified: 36
 | conformance_debt: 0
 | malformed_docs:
 |   shown: 1
@@ -254,7 +266,7 @@ exit 0
 |     docs/links,missing.md
 | orphan_docs:
 |   shown: 20
-|   total: 29
+|   total: 30
 |   rows[20]{id,type}:
 |     docs/actor-free-form,Reference
 |     docs/actor-human,Reference
@@ -267,6 +279,7 @@ exit 0
 |     docs/empty-values,Reference
 |     docs/no-frontmatter,""
 |     docs/numeric-title,Reference
+|     docs/path-fields,Reference
 |     docs/sources-author,Reference
 |     docs/sources-bare,Reference
 |     docs/sources-list,Reference
@@ -275,7 +288,6 @@ exit 0
 |     docs/verified-machine,Reference
 |     docs/verified-stale,Reference
 |     legacy-tasks/first,Legacy Task
-|     legacy-tasks/second,Legacy Task
 |   help: "npx --no-install superbee link add <from> <id>  — link each listed doc into the graph, or 'npx --no-install superbee doc delete <id>' if it is unintended"
 | stale_docs:
 |   shown: 5
@@ -346,12 +358,12 @@ exit 0
 | {
 |   "home": "local",
 |   "sync": "none (local only)",
-|   "docs": 37,
-|   "kinds": 3,
+|   "docs": 39,
+|   "kinds": 4,
 |   "malformed": 1,
 |   "kind_warnings": 0,
 |   "unresolved_links": 1,
-|   "orphans": 29,
+|   "orphans": 30,
 |   "stale": 5,
 |   "invalid_stale_after": 3,
 |   "invalid_timestamps": 7,
@@ -363,7 +375,7 @@ exit 0
 |   "trust": {
 |     "human_reviewed": 2,
 |     "machine_confirmed": 1,
-|     "unverified": 34
+|     "unverified": 36
 |   },
 |   "conformance_debt": 0,
 |   "malformed_docs": {
@@ -387,8 +399,8 @@ exit 0
 |     ]
 |   },
 |   "orphan_docs": {
-|     "shown": 29,
-|     "total": 29,
+|     "shown": 30,
+|     "total": 30,
 |     "rows": [
 |       {
 |         "id": "docs/actor-free-form",
@@ -432,6 +444,10 @@ exit 0
 |       },
 |       {
 |         "id": "docs/numeric-title",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/path-fields",
 |         "type": "Reference"
 |       },
 |       {
@@ -667,8 +683,8 @@ exit 0
 == 13 kinds: superbee kinds
 exit 0
 -- stdout
-| count: 3
-| kinds[3]:
+| count: 4
+| kinds[4]:
 |   - governs: Field Note
 |     required[1]: title
 |     optional[1]: timestamp
@@ -685,6 +701,11 @@ exit 0
 |     terminal:
 |       status[1]: done
 |     path: legacy-tasks/
+|   - governs: Signed Record
+|     required[2]: title,actor
+|     optional: []
+|     description: A record that must name who wrote it last.
+|     path: signed/
 |   - governs: Work Item
 |     required[2]: title,progress_status
 |     optional[1]: priority
@@ -704,8 +725,8 @@ exit 0
 == 14 kinds-coverage: superbee kinds --coverage
 exit 0
 -- stdout
-| count: 3
-| kinds[3]:
+| count: 4
+| kinds[4]:
 |   - governs: Field Note
 |     required[1]: title
 |     optional[1]: timestamp
@@ -831,6 +852,61 @@ exit 0
 |       distinct_domains: 0
 |       domains_shown: 0
 |       top_domains: []
+|   - governs: Signed Record
+|     required[2]: title,actor
+|     optional: []
+|     description: A record that must name who wrote it last.
+|     path: signed/
+|     records: 0
+|     coverage:
+|       fields[2]{field,required,present,filled,sentinel,empty,rate}:
+|         actor,true,0,0,0,0,null
+|         title,true,0,0,0,0,null
+|       body_prose:
+|         filled: 0
+|         rate: null
+|     drift:
+|       undeclared: []
+|       declared_unused[2]: actor,title
+|       envelope: []
+|     links:
+|       with_links: 0
+|       typed: []
+|       untyped_citations: 0
+|       declared_never_used: []
+|       dangling: 0
+|       dangling_examples: []
+|       no_inbound: 0
+|     freshness:
+|       clock: checked_on
+|       horizon: null
+|       horizon_ms: null
+|       missing: 0
+|       invalid: 0
+|       buckets:
+|         future: 0
+|         "0-7d": 0
+|         "8-30d": 0
+|         "31-90d": 0
+|         "91-180d": 0
+|         "181-365d": 0
+|         ">365d": 0
+|       older_than_horizon: null
+|     sources:
+|       zero: 0
+|       total: 0
+|       invalid_entries: 0
+|       non_url_resources: 0
+|       per_record:
+|         "0": 0
+|         "1": 0
+|         "2": 0
+|         "3": 0
+|         "4": 0
+|         "5+": 0
+|       distinct_domains: 0
+|       domains_shown: 0
+|       top_domains: []
 |   - governs: Work Item
 |     required[2]: title,progress_status
 |     optional[1]: priority
@@ -895,7 +971,7 @@ exit 0
 |       top_domains: []
 | coverage:
 |   now: "2026-06-01T12:13:00.000Z"
-|   documents: 37
+|   documents: 39
 |   complete: false
 |   skipped_documents: 1
 |   skipped_examples[1]: docs/broken-yaml
@@ -1049,8 +1125,8 @@ exit 0
 |       add_to_bundle: npx --no-install superbee recipe add site --dir '<tmp>/bundles/unquoted-0.2'
 | installed_count: 0
 | installed: []
-| unstamped_count: 3
-| unstamped[3]: conventions/field-note,conventions/legacy-task,conventions/work-item
+| unstamped_count: 4
+| unstamped[4]: conventions/field-note,conventions/legacy-task,conventions/signed-record,conventions/work-item
 | unstamped_help: "conventions no recipe wrote, or written before recipe stamps; a 'recipe evolve' apply stamps the ones its recipe declares"
 | help[1]: npx --no-install superbee recipe add <name-or-path> --dir '<tmp>/bundles/unquoted-0.2'
 -- stderr: empty
@@ -1064,13 +1140,14 @@ exit 0
 | data:
 |   okfVersion: "0.2"
 |   rootVersion: "sha256:290de56caf0a2e1aba56241342741ee0dea04fb926eca08624e30de3d846f297"
-|   definitions[3]{documentId,version}:
+|   definitions[4]{documentId,version}:
 |     conventions/field-note,"sha256:f50dbc81f8431e6c49c7ac11e8f55a250a98b19083f14cf869735c2d4defd162"
 |     conventions/legacy-task,"sha256:3e4dcb8c77b777460921bc3b7b962fc5bb300ec433e151c5ac611f4ed7ea9cb4"
+|     conventions/signed-record,"sha256:4dca97da82c7045be808638a00540a2e33d78db5f09183b34108ec13d4b8318f"
 |     conventions/work-item,"sha256:49023791baf2cfdb8250aee28a9013839d4fbe9ba1c11b2fd39bb3692127ec38"
 |   model:
 |     schemaVersion: 0
-|     kinds[3]:
+|     kinds[4]:
 |       - id: conventions/field-note
 |         title: Field Note
 |         governs: Field Note
@@ -1099,6 +1176,18 @@ exit 0
 |           valueDescriptions:
 |         description: Work tracked with the first edition's workflow field.
 |         path: legacy-tasks/
+|       - id: conventions/signed-record
+|         title: Signed Record
+|         governs: Signed Record
+|         fields:
+|           required[2]: title,actor
+|           optional: []
+|           values:
+|           terminal:
+|           descriptions:
+|           valueDescriptions:
+|         description: A record that must name who wrote it last.
+|         path: signed/
 |       - id: conventions/work-item
 |         title: Work Item
 |         governs: Work Item
@@ -1128,7 +1217,7 @@ exit 0
 |     registryWarnings[1]{code,message,field,severity}:
 |       OKF_WORKFLOW_STATUS_COLLISION,"kind convention 'conventions/legacy-task' declares 'fields.values.status' with values outside the OKF v0.2 lifecycle (draft, stable, deprecated); instance authoring rejects those values. Move workflow state to 'superbee_progress_status' (CLI '--progress_status') and migrate its required/optional, descriptions, values, value_descriptions, terminal declarations and instances.",fields.values.status,warning
 |     diagnostics: []
-|   modelVersion: "sha256:4b02389a8f839652a918402cc870e25971f774085c6e5d7229ce45536b3bd5d5"
+|   modelVersion: "sha256:cfe1748ed13268f66c566a147d1ff4865b9be6f3fb313065df64107ced36463a"
 -- stderr: empty
 -- files: unchanged
 
@@ -1277,7 +1366,7 @@ exit 0
 | ok: true
 | operationId: documents.search.v1
 | data:
-|   hits[2]:
+|   hits[3]:
 |     - id: docs/target
 |       version: "sha256:07425564f6827c66eabcae06404c47618b1372af84acbc0b25ec7db81355ffbf"
 |       title: Link target
@@ -1298,17 +1387,27 @@ exit 0
 |         - term: target
 |           fields[1]: body
 |       excerpt: "Inline: [target](target.md). Reference style: [the target][ref]. Angle brackets: [target again](<target.md>). Bundle-absolute: [root target](/docs/target.md). To an untyped document: [untyped](untyped.md). To a missing document: [missing](missing.md). External: [example](https://example.com/page). [ref]: target.md"
+|     - id: docs/path-fields
+|       version: "sha256:8155918cbb1255775d63c2a696828ef0797feef3ac22d04af07942dcc5030760"
+|       title: Path fields
+|       type: Reference
+|       tags: []
+|       score: 10
+|       matchedTerms[1]:
+|         - term: target
+|           fields[1]: body
+|       excerpt: Points at the target through path fields only.
 |   query:
 |     requestedMatch: auto
 |     effectiveMatch: all
 |     fallbackUsed: false
 |     terms[1]: target
-|   total: 2
+|   total: 3
 |   skipped[1]{id,reason}:
 |     docs/broken-yaml,"unexpected end of the stream within a flow collection at line 2, column 1:"
 |   corpus:
-|     documents: 38
-|     indexed: 37
+|     documents: 40
+|     indexed: 39
 |     skipped: 1
 |     reindexPending: 0
 -- stderr: empty
@@ -1365,7 +1464,7 @@ exit 0
 -- stderr: empty
 -- files: unchanged
 
-== 33 delete-malformed: superbee delete --doc-key docs/broken-yaml.md
+== 33 delete-malformed: superbee delete --doc-key docs/broken-yaml.md --expected-version {{version:docs/broken-yaml.md}}
 exit 0
 -- stdout
 | delete: deleted
@@ -1385,13 +1484,14 @@ exit 0
 | data:
 |   okfVersion: "0.2"
 |   rootVersion: "sha256:290de56caf0a2e1aba56241342741ee0dea04fb926eca08624e30de3d846f297"
-|   definitions[3]{documentId,version}:
+|   definitions[4]{documentId,version}:
 |     conventions/field-note,"sha256:f50dbc81f8431e6c49c7ac11e8f55a250a98b19083f14cf869735c2d4defd162"
 |     conventions/legacy-task,"sha256:3e4dcb8c77b777460921bc3b7b962fc5bb300ec433e151c5ac611f4ed7ea9cb4"
+|     conventions/signed-record,"sha256:4dca97da82c7045be808638a00540a2e33d78db5f09183b34108ec13d4b8318f"
 |     conventions/work-item,"sha256:49023791baf2cfdb8250aee28a9013839d4fbe9ba1c11b2fd39bb3692127ec38"
 |   model:
 |     schemaVersion: 0
-|     kinds[3]:
+|     kinds[4]:
 |       - id: conventions/field-note
 |         title: Field Note
 |         governs: Field Note
@@ -1420,6 +1520,18 @@ exit 0
 |           valueDescriptions:
 |         description: Work tracked with the first edition's workflow field.
 |         path: legacy-tasks/
+|       - id: conventions/signed-record
+|         title: Signed Record
+|         governs: Signed Record
+|         fields:
+|           required[2]: title,actor
+|           optional: []
+|           values:
+|           terminal:
+|           descriptions:
+|           valueDescriptions:
+|         description: A record that must name who wrote it last.
+|         path: signed/
 |       - id: conventions/work-item
 |         title: Work Item
 |         governs: Work Item
@@ -1449,12 +1561,12 @@ exit 0
 |     registryWarnings[1]{code,message,field,severity}:
 |       OKF_WORKFLOW_STATUS_COLLISION,"kind convention 'conventions/legacy-task' declares 'fields.values.status' with values outside the OKF v0.2 lifecycle (draft, stable, deprecated); instance authoring rejects those values. Move workflow state to 'superbee_progress_status' (CLI '--progress_status') and migrate its required/optional, descriptions, values, value_descriptions, terminal declarations and instances.",fields.values.status,warning
 |     diagnostics: []
-|   modelVersion: "sha256:4b02389a8f839652a918402cc870e25971f774085c6e5d7229ce45536b3bd5d5"
+|   modelVersion: "sha256:cfe1748ed13268f66c566a147d1ff4865b9be6f3fb313065df64107ced36463a"
 |   complete: true
 |   counts:
-|     documents: 37
+|     documents: 39
 |     relationships: 5
-|   documents[37]:
+|   documents[39]:
 |     - id: conventions/field-note
 |       frontmatter:
 |         type: Convention
@@ -1481,6 +1593,16 @@ exit 0
 |           terminal:
 |             status[1]: done
 |       version: "sha256:3e4dcb8c77b777460921bc3b7b962fc5bb300ec433e151c5ac611f4ed7ea9cb4"
+|     - id: conventions/signed-record
+|       frontmatter:
+|         type: Convention
+|         title: Signed Record
+|         governs: Signed Record
+|         description: A record that must name who wrote it last.
+|         path: signed/
+|         fields:
+|           required[2]: title,actor
+|       version: "sha256:4dca97da82c7045be808638a00540a2e33d78db5f09183b34108ec13d4b8318f"
 |     - id: conventions/work-item
 |       frontmatter:
 |         type: Convention
@@ -1578,6 +1700,14 @@ exit 0
 |         type: Reference
 |         title: 42
 |       version: "sha256:add3e56f7bf5e68680c1ab4bf5debd8412042d74c139400cb39d9f9e4b7d7a2c"
+|     - id: docs/path-fields
+|       frontmatter:
+|         type: Reference
+|         title: Path fields
+|         sources[1]{resource}:
+|           target.md
+|         computation: /docs/target.md
+|       version: "sha256:8155918cbb1255775d63c2a696828ef0797feef3ac22d04af07942dcc5030760"
 |     - id: docs/sources-author
 |       frontmatter:
 |         type: Reference
@@ -1751,7 +1881,7 @@ exit 0
 |     docs/links,docs/untyped,untyped,untyped.md
 |     docs/links,docs/missing,missing,missing.md
 |     work-items/second,work-items/first,first,first.md
-|   readIdentity: "sha256:748910384b66cefaf82a2f4631c8cada2118d4e020dad95a05c1d8d63f6c1990"
+|   readIdentity: "sha256:aa22bad56bf442c04c82e5f13b4cb32d1940998861fae9f9c586faa0843857fa"
 -- stderr: empty
 -- files: unchanged
 
@@ -1768,7 +1898,29 @@ exit 0
 -- stderr: empty
 -- files: unchanged
 
-== 36 write-new: superbee doc write docs/new-note --type Reference --title "New note" --body "Links to [target](target.md).\n"
+== 36 op-relationships-path-fields: superbee op run documents.relationships.v1 --input "{\"documentId\":\"docs/path-fields\"}"
+exit 0
+-- stdout
+| ok: true
+| operationId: documents.relationships.v1
+| data:
+|   links: []
+-- stderr: empty
+-- files: unchanged
+
+== 37 link-show-path-fields: superbee link show docs/path-fields
+exit 0
+-- stdout
+| id: docs/path-fields
+| exists: true
+| outbound_count: 0
+| outbound: []
+| backlink_count: 0
+| backlinks: []
+-- stderr: empty
+-- files: unchanged
+
+== 38 write-new: superbee doc write docs/new-note --type Reference --title "New note" --body "Links to [target](target.md).\n"
 exit 0
 -- stdout
 | doc: written
@@ -1776,22 +1928,22 @@ exit 0
 | id: docs/new-note
 | type: Reference
 | timestamp: null
-| version: "sha256:db17804b51ac083aca96767f355673542761857932a70c9855483edfc8893904"
+| version: "sha256:516e7a2c543c8763b2c99d62dcd81dfb9082817b750269dbc78c89c862940f36"
 | help[1]: npx --no-install superbee doc read docs/new-note
 -- stderr: empty
 -- files
-A docs/new-note.md sha256:db17804b51ac083aca96767f355673542761857932a70c9855483edfc8893904 193 bytes
+A docs/new-note.md sha256:516e7a2c543c8763b2c99d62dcd81dfb9082817b750269dbc78c89c862940f36 193 bytes
   | ---
   | type: Reference
   | title: New note
   | generated:
   |   by: 'process:edition-harness'
-  |   at: '2026-06-01T12:35:00.000Z'
+  |   at: '2026-06-01T12:37:00.000Z'
   | superbee_updated_by: 'process:edition-harness'
   | ---
   | Links to [target](target.md).
 
-== 37 write-existing: superbee doc write docs/target --type Reference --title "Replaced target" --body "Replaced.\n"
+== 39 write-existing: superbee doc write docs/target --type Reference --title "Replaced target" --body "Replaced.\n"
 exit 0
 -- stdout
 | doc: written
@@ -1799,61 +1951,13 @@ exit 0
 | id: docs/target
 | type: Reference
 | timestamp: null
-| version: "sha256:f501a41e0c83b9a419d3dc3943cb1824fa5ec5b98835473e8f5c23572506d610"
+| version: "sha256:0c6b5e4980dfe0f9b4cf7ab457d22dec65f09494fa823e6b31fa845d31a19bd5"
 | dropped_fields[1]: status
 | note: "'doc write' is a FULL replace and dropped 1 frontmatter field(s) not re-supplied: status. To change fields while preserving the rest (e.g. a status set by 'doc update' or 'new'), use 'npx --no-install superbee doc update docs/target' instead."
 | help[1]: npx --no-install superbee doc read docs/target
 -- stderr: empty
 -- files
-M docs/target.md sha256:f501a41e0c83b9a419d3dc3943cb1824fa5ec5b98835473e8f5c23572506d610 180 bytes
-  | ---
-  | type: Reference
-  | title: Replaced target
-  | generated:
-  |   by: 'process:edition-harness'
-  |   at: '2026-06-01T12:36:00.000Z'
-  | superbee_updated_by: 'process:edition-harness'
-  | ---
-  | Replaced.
-
-== 38 update-body-meaningful: superbee doc update docs/target --body-file {{inputs}}/meaningful.md
-exit 0
--- stdout
-| doc: updated
-| id: docs/target
-| type: Reference
-| timestamp: null
-| changed: true
-| version: "sha256:d0e99cd9b5f99ac87d6ba71c6ac3e2f7d9ba8891bc7a23e57012721163e96da9"
-| help[1]: npx --no-install superbee doc read docs/target
--- stderr: empty
--- files
-M docs/target.md sha256:d0e99cd9b5f99ac87d6ba71c6ac3e2f7d9ba8891bc7a23e57012721163e96da9 232 bytes
-  | ---
-  | type: Reference
-  | title: Replaced target
-  | generated:
-  |   by: 'process:edition-harness'
-  |   at: '2026-06-01T12:37:00.000Z'
-  | superbee_updated_by: 'process:edition-harness'
-  | ---
-  | The target of every link. *Emphasis* stays.
-  | 
-  | A new paragraph.
-
-== 39 update-body-formatting-only: superbee doc update docs/target --body-file {{inputs}}/formatting-only.md
-exit 0
--- stdout
-| doc: updated
-| id: docs/target
-| type: Reference
-| timestamp: null
-| changed: true
-| version: "sha256:afd079c881ef1eac13f993bdae7c4e895170d6b0e10ffd9a80cc4ef5dfde29ec"
-| help[1]: npx --no-install superbee doc read docs/target
--- stderr: empty
--- files
-M docs/target.md sha256:afd079c881ef1eac13f993bdae7c4e895170d6b0e10ffd9a80cc4ef5dfde29ec 232 bytes
+M docs/target.md sha256:0c6b5e4980dfe0f9b4cf7ab457d22dec65f09494fa823e6b31fa845d31a19bd5 180 bytes
   | ---
   | type: Reference
   | title: Replaced target
@@ -1862,11 +1966,59 @@ M docs/target.md sha256:afd079c881ef1eac13f993bdae7c4e895170d6b0e10ffd9a80cc4ef5
   |   at: '2026-06-01T12:38:00.000Z'
   | superbee_updated_by: 'process:edition-harness'
   | ---
+  | Replaced.
+
+== 40 update-body-meaningful: superbee doc update docs/target --body-file {{inputs}}/meaningful.md
+exit 0
+-- stdout
+| doc: updated
+| id: docs/target
+| type: Reference
+| timestamp: null
+| changed: true
+| version: "sha256:0775d2e2c77a80063786e862dffa7a9379256bdbe0b814dd5357247b7d7a01ba"
+| help[1]: npx --no-install superbee doc read docs/target
+-- stderr: empty
+-- files
+M docs/target.md sha256:0775d2e2c77a80063786e862dffa7a9379256bdbe0b814dd5357247b7d7a01ba 232 bytes
+  | ---
+  | type: Reference
+  | title: Replaced target
+  | generated:
+  |   by: 'process:edition-harness'
+  |   at: '2026-06-01T12:39:00.000Z'
+  | superbee_updated_by: 'process:edition-harness'
+  | ---
+  | The target of every link. *Emphasis* stays.
+  | 
+  | A new paragraph.
+
+== 41 update-body-formatting-only: superbee doc update docs/target --body-file {{inputs}}/formatting-only.md
+exit 0
+-- stdout
+| doc: updated
+| id: docs/target
+| type: Reference
+| timestamp: null
+| changed: true
+| version: "sha256:8eb72b0341d436a548a8398df9559b2528e0f855ef6f84e9e4a2e304cf0ac159"
+| help[1]: npx --no-install superbee doc read docs/target
+-- stderr: empty
+-- files
+M docs/target.md sha256:8eb72b0341d436a548a8398df9559b2528e0f855ef6f84e9e4a2e304cf0ac159 232 bytes
+  | ---
+  | type: Reference
+  | title: Replaced target
+  | generated:
+  |   by: 'process:edition-harness'
+  |   at: '2026-06-01T12:40:00.000Z'
+  | superbee_updated_by: 'process:edition-harness'
+  | ---
   | The target of every link. _Emphasis_ stays.
   | 
   | A new paragraph.
 
-== 40 update-title-legacy: superbee doc update notes/legacy-timestamp --title "Legacy timestamp, renamed"
+== 42 update-title-legacy: superbee doc update notes/legacy-timestamp --title "Legacy timestamp, renamed"
 exit 0
 -- stdout
 | doc: updated
@@ -1874,11 +2026,11 @@ exit 0
 | type: Field Note
 | timestamp: "2026-01-10T08:00:00Z"
 | changed: true
-| version: "sha256:18fd12d49bfdd130883319a63dda4358835e47c25d3627dcfa26468bf6afe13c"
+| version: "sha256:b19c4a8d35885e286aebb628a0054f626b3db9b85566fef27f32848b35350e3f"
 | help[1]: npx --no-install superbee doc read notes/legacy-timestamp
 -- stderr: empty
 -- files
-M notes/legacy-timestamp.md sha256:18fd12d49bfdd130883319a63dda4358835e47c25d3627dcfa26468bf6afe13c 275 bytes
+M notes/legacy-timestamp.md sha256:b19c4a8d35885e286aebb628a0054f626b3db9b85566fef27f32848b35350e3f 275 bytes
   | ---
   | type: Field Note
   | title: 'Legacy timestamp, renamed'
@@ -1886,12 +2038,12 @@ M notes/legacy-timestamp.md sha256:18fd12d49bfdd130883319a63dda4358835e47c25d362
   | timestamp: '2026-01-10T08:00:00Z'
   | generated:
   |   by: 'process:edition-harness'
-  |   at: '2026-06-01T12:39:00.000Z'
+  |   at: '2026-06-01T12:41:00.000Z'
   | superbee_updated_by: 'process:edition-harness'
   | ---
   | First-edition attribution and clock.
 
-== 41 update-unchanged: superbee doc update notes/legacy-timestamp --title "Legacy timestamp, renamed"
+== 43 update-unchanged: superbee doc update notes/legacy-timestamp --title "Legacy timestamp, renamed"
 exit 0
 -- stdout
 | doc: updated
@@ -1899,12 +2051,12 @@ exit 0
 | type: Field Note
 | timestamp: "2026-01-10T08:00:00Z"
 | changed: false
-| version: "sha256:18fd12d49bfdd130883319a63dda4358835e47c25d3627dcfa26468bf6afe13c"
+| version: "sha256:b19c4a8d35885e286aebb628a0054f626b3db9b85566fef27f32848b35350e3f"
 | help[1]: npx --no-install superbee doc read notes/legacy-timestamp
 -- stderr: empty
 -- files: unchanged
 
-== 42 update-title-generated: superbee doc update notes/generated-zulu --title "Generated at, renamed"
+== 44 update-title-generated: superbee doc update notes/generated-zulu --title "Generated at, renamed"
 exit 0
 -- stdout
 | doc: updated
@@ -1912,35 +2064,35 @@ exit 0
 | type: Field Note
 | timestamp: null
 | changed: true
-| version: "sha256:b80df2eeb40c2d7fddc7d3b9789a5a8e1bfacbb52fdc0b4b1e1c63ea015638e2"
+| version: "sha256:926562a60d56e0f868ab726640e2e59a152eb19d25fd0b2b486927948f1f65b2"
 | help[1]: npx --no-install superbee doc read notes/generated-zulu
 -- stderr: empty
 -- files
-M notes/generated-zulu.md sha256:b80df2eeb40c2d7fddc7d3b9789a5a8e1bfacbb52fdc0b4b1e1c63ea015638e2 198 bytes
+M notes/generated-zulu.md sha256:926562a60d56e0f868ab726640e2e59a152eb19d25fd0b2b486927948f1f65b2 198 bytes
   | ---
   | type: Field Note
   | title: 'Generated at, renamed'
   | generated:
   |   by: 'process:edition-harness'
-  |   at: '2026-06-01T12:41:00.000Z'
+  |   at: '2026-06-01T12:43:00.000Z'
   | superbee_updated_by: 'process:edition-harness'
   | ---
   | Clock with a zone.
 
-== 43 update-version-conflict: superbee doc update docs/target --title Conflict --expected-version sha256:0000000000000000000000000000000000000000000000000000000000000000
+== 45 update-version-conflict: superbee doc update docs/target --title Conflict --expected-version sha256:0000000000000000000000000000000000000000000000000000000000000000
 exit 5
 -- stdout
 | error:
 |   code: STALE_HEAD
-|   message: "'docs/target' has moved since --expected-version sha256:0000000000000000000000000000000000000000000000000000000000000000 was read (current: sha256:afd079c881ef1eac13f993bdae7c4e895170d6b0e10ffd9a80cc4ef5dfde29ec) — re-read and retry with the current version."
+|   message: "'docs/target' has moved since --expected-version sha256:0000000000000000000000000000000000000000000000000000000000000000 was read (current: sha256:8eb72b0341d436a548a8398df9559b2528e0f855ef6f84e9e4a2e304cf0ac159) — re-read and retry with the current version."
 |   details:
 |     expected: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-|     actual: "sha256:afd079c881ef1eac13f993bdae7c4e895170d6b0e10ffd9a80cc4ef5dfde29ec"
+|     actual: "sha256:8eb72b0341d436a548a8398df9559b2528e0f855ef6f84e9e4a2e304cf0ac159"
 |   help: npx --no-install superbee doc read docs/target
 -- stderr: empty
 -- files: unchanged
 
-== 44 update-missing: superbee doc update docs/missing --title Missing
+== 46 update-missing: superbee doc update docs/missing --title Missing
 exit 6
 -- stdout
 | error:
@@ -1950,7 +2102,7 @@ exit 6
 -- stderr: empty
 -- files: unchanged
 
-== 45 update-free-form-actor: superbee doc update docs/actor-free-form --title "Free-form, renamed"
+== 47 update-free-form-actor: superbee doc update docs/actor-free-form --title "Free-form, renamed"
 exit 0
 -- stdout
 | doc: updated
@@ -1958,22 +2110,22 @@ exit 0
 | type: Reference
 | timestamp: null
 | changed: true
-| version: "sha256:9eb1ef7696353a9d3397ba1b240af97fc16dde97b30ede1911288220151d20cb"
+| version: "sha256:4d6ccdfd032ec0341dc01d0bdb27810880108ce339b9c18e15fc16681fb0d55c"
 | help[1]: npx --no-install superbee doc read docs/actor-free-form
 -- stderr: empty
 -- files
-M docs/actor-free-form.md sha256:9eb1ef7696353a9d3397ba1b240af97fc16dde97b30ede1911288220151d20cb 192 bytes
+M docs/actor-free-form.md sha256:4d6ccdfd032ec0341dc01d0bdb27810880108ce339b9c18e15fc16681fb0d55c 192 bytes
   | ---
   | type: Reference
   | title: 'Free-form, renamed'
   | generated:
   |   by: 'process:edition-harness'
-  |   at: '2026-06-01T12:44:00.000Z'
+  |   at: '2026-06-01T12:46:00.000Z'
   | superbee_updated_by: 'process:edition-harness'
   | ---
   | Free-form actor.
 
-== 46 field-set-stale-after: superbee doc field set docs/target stale_after 2026-09-01T00:00:00Z
+== 48 field-set-stale-after: superbee doc field set docs/target stale_after 2026-09-01T00:00:00Z
 exit 0
 -- stdout
 | doc: field
@@ -1981,7 +2133,7 @@ exit 0
 | field: stale_after
 | operation: set
 | changed: true
-| version: "sha256:7c1b47b0a65d619c1194b9cfac08212fc4360c2d3b327740774c285d0c82bd9c"
+| version: "sha256:a5a25a384105bead02685c47f1a812273c4ed3d5a4ce9d51d5ca1fbda8d64e8e"
 | scope:
 |   field: stale_after
 |   action: set
@@ -1989,13 +2141,13 @@ exit 0
 | help[1]: npx --no-install superbee doc read docs/target --dir=<tmp>/bundles/unquoted-0.2
 -- stderr: empty
 -- files
-M docs/target.md sha256:7c1b47b0a65d619c1194b9cfac08212fc4360c2d3b327740774c285d0c82bd9c 268 bytes
+M docs/target.md sha256:a5a25a384105bead02685c47f1a812273c4ed3d5a4ce9d51d5ca1fbda8d64e8e 268 bytes
   | ---
   | type: Reference
   | title: Replaced target
   | generated:
   |   by: 'process:edition-harness'
-  |   at: '2026-06-01T12:45:00.000Z'
+  |   at: '2026-06-01T12:47:00.000Z'
   | superbee_updated_by: 'process:edition-harness'
   | stale_after: '2026-09-01T00:00:00Z'
   | ---
@@ -2003,7 +2155,7 @@ M docs/target.md sha256:7c1b47b0a65d619c1194b9cfac08212fc4360c2d3b327740774c285d
   | 
   | A new paragraph.
 
-== 47 field-set-stale-after-date: superbee doc field set docs/deadline-future stale_after 2027-02-01
+== 49 field-set-stale-after-date: superbee doc field set docs/deadline-future stale_after 2027-02-01
 exit 2
 -- stdout
 | error:
@@ -2013,7 +2165,7 @@ exit 2
 -- stderr: empty
 -- files: unchanged
 
-== 48 field-set-lifecycle-status: superbee doc field set docs/target status deprecated
+== 50 field-set-lifecycle-status: superbee doc field set docs/target status deprecated
 exit 0
 -- stdout
 | doc: field
@@ -2021,7 +2173,7 @@ exit 0
 | field: status
 | operation: set
 | changed: true
-| version: "sha256:bc2820311c0779e5665d7dfe99c60cb31e3e58816ec0dcd6fba173cf78e67b44"
+| version: "sha256:f456be9fcd7d313a0793172e8a7e73783e9b7d4361287bec6513ea176d36c04c"
 | scope:
 |   field: status
 |   action: set
@@ -2029,13 +2181,13 @@ exit 0
 | help[1]: npx --no-install superbee doc read docs/target --dir=<tmp>/bundles/unquoted-0.2
 -- stderr: empty
 -- files
-M docs/target.md sha256:bc2820311c0779e5665d7dfe99c60cb31e3e58816ec0dcd6fba173cf78e67b44 287 bytes
+M docs/target.md sha256:f456be9fcd7d313a0793172e8a7e73783e9b7d4361287bec6513ea176d36c04c 287 bytes
   | ---
   | type: Reference
   | title: Replaced target
   | generated:
   |   by: 'process:edition-harness'
-  |   at: '2026-06-01T12:47:00.000Z'
+  |   at: '2026-06-01T12:49:00.000Z'
   | superbee_updated_by: 'process:edition-harness'
   | stale_after: '2026-09-01T00:00:00Z'
   | status: deprecated
@@ -2044,7 +2196,7 @@ M docs/target.md sha256:bc2820311c0779e5665d7dfe99c60cb31e3e58816ec0dcd6fba173cf
   | 
   | A new paragraph.
 
-== 49 field-add-tag: superbee doc field add docs/target tags gamma
+== 51 field-add-tag: superbee doc field add docs/target tags gamma
 exit 0
 -- stdout
 | doc: field
@@ -2052,7 +2204,7 @@ exit 0
 | field: tags
 | operation: add
 | changed: true
-| version: "sha256:b28f88dbfcecdeea4cd84f78d8fa6a62d00a238cbe4a66aedfde9ac4a660f26b"
+| version: "sha256:42022ad81adbc13dd9d636ecae14ea19e252ad881c59c83008796c1588f83aa5"
 | scope:
 |   field: tags
 |   action: add
@@ -2060,13 +2212,13 @@ exit 0
 | help[1]: npx --no-install superbee doc read docs/target --dir=<tmp>/bundles/unquoted-0.2
 -- stderr: empty
 -- files
-M docs/target.md sha256:b28f88dbfcecdeea4cd84f78d8fa6a62d00a238cbe4a66aedfde9ac4a660f26b 303 bytes
+M docs/target.md sha256:42022ad81adbc13dd9d636ecae14ea19e252ad881c59c83008796c1588f83aa5 303 bytes
   | ---
   | type: Reference
   | title: Replaced target
   | generated:
   |   by: 'process:edition-harness'
-  |   at: '2026-06-01T12:48:00.000Z'
+  |   at: '2026-06-01T12:50:00.000Z'
   | superbee_updated_by: 'process:edition-harness'
   | stale_after: '2026-09-01T00:00:00Z'
   | status: deprecated
@@ -2077,7 +2229,7 @@ M docs/target.md sha256:b28f88dbfcecdeea4cd84f78d8fa6a62d00a238cbe4a66aedfde9ac4
   | 
   | A new paragraph.
 
-== 50 field-add-source: superbee doc field add docs/target sources --from-file {{inputs}}/source.yaml
+== 52 field-add-source: superbee doc field add docs/target sources --from-file {{inputs}}/source.yaml
 exit 0
 -- stdout
 | doc: field
@@ -2085,7 +2237,7 @@ exit 0
 | field: sources
 | operation: add
 | changed: true
-| version: "sha256:0511ad4232d7c6dc2ebb2bcd26ffa1935f5c75e2adaa767b1c9c33a4a0346d26"
+| version: "sha256:018b286963464df612e44e7d8e3f2a3279296d6560df0891fb10de267d8f1a36"
 | scope:
 |   field: sources
 |   action: add
@@ -2093,13 +2245,13 @@ exit 0
 | help[1]: npx --no-install superbee doc read docs/target --dir=<tmp>/bundles/unquoted-0.2
 -- stderr: empty
 -- files
-M docs/target.md sha256:0511ad4232d7c6dc2ebb2bcd26ffa1935f5c75e2adaa767b1c9c33a4a0346d26 370 bytes
+M docs/target.md sha256:018b286963464df612e44e7d8e3f2a3279296d6560df0891fb10de267d8f1a36 370 bytes
   | ---
   | type: Reference
   | title: Replaced target
   | generated:
   |   by: 'process:edition-harness'
-  |   at: '2026-06-01T12:49:00.000Z'
+  |   at: '2026-06-01T12:51:00.000Z'
   | superbee_updated_by: 'process:edition-harness'
   | stale_after: '2026-09-01T00:00:00Z'
   | status: deprecated
@@ -2113,7 +2265,7 @@ M docs/target.md sha256:0511ad4232d7c6dc2ebb2bcd26ffa1935f5c75e2adaa767b1c9c33a4
   | 
   | A new paragraph.
 
-== 51 verify-stale: superbee doc verify docs/verified-stale --actor human:sample-reviewer
+== 53 verify-stale: superbee doc verify docs/verified-stale --actor human:sample-reviewer
 exit 0
 -- stdout
 | doc: verified
@@ -2122,13 +2274,13 @@ exit 0
 | trust: human-reviewed
 | verified:
 |   count: 2
-|   latest_at: "2026-06-01T12:50:00.000Z"
+|   latest_at: "2026-06-01T12:52:00.000Z"
 | changed: true
-| version: "sha256:7a55787380f23f64abc24001185cd2eb9e3c57dd0c5764492b1631fd0f2bf595"
+| version: "sha256:47a0b6b5221241df0fa58899c60e4b5416a136ee0ec64e524f677b9c09535c0d"
 | help[1]: npx --no-install superbee doc read docs/verified-stale
 -- stderr: empty
 -- files
-M docs/verified-stale.md sha256:7a55787380f23f64abc24001185cd2eb9e3c57dd0c5764492b1631fd0f2bf595 352 bytes
+M docs/verified-stale.md sha256:47a0b6b5221241df0fa58899c60e4b5416a136ee0ec64e524f677b9c09535c0d 352 bytes
   | ---
   | type: Reference
   | title: Verified before it was written
@@ -2139,12 +2291,12 @@ M docs/verified-stale.md sha256:7a55787380f23f64abc24001185cd2eb9e3c57dd0c576449
   |   - by: 'human:sample-reviewer'
   |     at: '2026-03-01T00:00:00Z'
   |   - by: 'human:sample-reviewer'
-  |     at: '2026-06-01T12:50:00.000Z'
+  |     at: '2026-06-01T12:52:00.000Z'
   | superbee_updated_by: 'human:sample-reviewer'
   | ---
   | Reviewed before the last change.
 
-== 52 verify-scheme-actor: superbee doc verify docs/target --actor team:sample-team
+== 54 verify-scheme-actor: superbee doc verify docs/target --actor team:sample-team
 exit 2
 -- stdout
 | error:
@@ -2156,7 +2308,7 @@ exit 2
 -- stderr: empty
 -- files: unchanged
 
-== 53 verify-free-form-actor: superbee doc verify docs/target --actor "Sample Reviewer"
+== 55 verify-free-form-actor: superbee doc verify docs/target --actor "Sample Reviewer"
 exit 2
 -- stdout
 | error:
@@ -2168,7 +2320,7 @@ exit 2
 -- stderr: empty
 -- files: unchanged
 
-== 54 link-add: superbee link add docs/new-note docs/untyped --text "see also"
+== 56 link-add: superbee link add docs/new-note docs/untyped --text "see also"
 exit 0
 -- stdout
 | link: added
@@ -2180,20 +2332,20 @@ exit 0
 | help[1]: npx --no-install superbee link show docs/untyped
 -- stderr: empty
 -- files
-M docs/new-note.md sha256:8a067db645c24165aefa029b925ce44a17f094d3089cea8deecbd4919d29b659 217 bytes
+M docs/new-note.md sha256:698f593b5d8f896f37b644eb30436607830395f7c2814c29592305f38c5a567e 217 bytes
   | ---
   | type: Reference
   | title: New note
   | generated:
   |   by: 'process:edition-harness'
-  |   at: '2026-06-01T12:53:00.000Z'
+  |   at: '2026-06-01T12:55:00.000Z'
   | superbee_updated_by: 'process:edition-harness'
   | ---
   | Links to [target](target.md).
   | 
   | [see also](untyped.md)
 
-== 55 new-work-item: superbee new "Work Item" work-items/third --title "Third work item" --superbee_progress_status todo --link "depends on=work-items/first"
+== 57 new-work-item: superbee new "Work Item" work-items/third --title "Third work item" --superbee_progress_status todo --link "depends on=work-items/first"
 exit 0
 -- stdout
 | new: written
@@ -2203,23 +2355,23 @@ exit 0
 | timestamp: null
 | links[1]{type,target,changed,href}:
 |   depends on,work-items/first,true,first.md
-| version: "sha256:b3204860384866dbd7954b3f04c48a9794539ff1f79f8f273b11b3d8bb0fc624"
+| version: "sha256:df3554faba35ec5748c22676b054a5b74071b8e99e39e7f427f2ff0462bee553"
 | help[1]: npx --no-install superbee doc read work-items/third
 -- stderr: empty
 -- files
-A work-items/third.md sha256:b3204860384866dbd7954b3f04c48a9794539ff1f79f8f273b11b3d8bb0fc624 224 bytes
+A work-items/third.md sha256:df3554faba35ec5748c22676b054a5b74071b8e99e39e7f427f2ff0462bee553 224 bytes
   | ---
   | type: Work Item
   | title: Third work item
   | superbee_progress_status: todo
   | generated:
   |   by: 'process:edition-harness'
-  |   at: '2026-06-01T12:54:00.000Z'
+  |   at: '2026-06-01T12:56:00.000Z'
   | superbee_updated_by: 'process:edition-harness'
   | ---
   | [depends on](first.md)
 
-== 56 new-work-item-invalid: superbee new "Work Item" work-items/invalid --title Invalid --superbee_progress_status unknown
+== 58 new-work-item-invalid: superbee new "Work Item" work-items/invalid --title Invalid --superbee_progress_status unknown
 exit 2
 -- stdout
 | error:
@@ -2232,7 +2384,7 @@ exit 2
 -- stderr: empty
 -- files: unchanged
 
-== 57 new-legacy-task: superbee new "Legacy Task" legacy-tasks/third --title "Third legacy task" --status todo
+== 59 new-legacy-task: superbee new "Legacy Task" legacy-tasks/third --title "Third legacy task" --status todo
 exit 2
 -- stdout
 | error:
@@ -2241,7 +2393,31 @@ exit 2
 -- stderr: empty
 -- files: unchanged
 
-== 58 new-field-note: superbee new "Field Note" notes/new --title "New field note"
+== 60 new-signed-record: superbee new "Signed Record" signed/first --title "First signed record"
+exit 0
+-- stdout
+| new: written
+| kind: Signed Record
+| id: signed/first
+| type: Signed Record
+| timestamp: null
+| version: "sha256:c7645ce3cd24cb2ca9af5d650ac3298bd6c27ab28e0c4e78c5b80d53edf33c49"
+| help[1]: npx --no-install superbee doc read signed/first
+-- stderr: empty
+-- files
+A signed/first.md sha256:c7645ce3cd24cb2ca9af5d650ac3298bd6c27ab28e0c4e78c5b80d53edf33c49 212 bytes
+  | ---
+  | type: Signed Record
+  | title: First signed record
+  | generated:
+  |   by: 'process:edition-harness'
+  |   at: '2026-06-01T12:59:00.000Z'
+  | superbee_updated_by: 'process:edition-harness'
+  | actor: 'process:edition-harness'
+  | ---
+  | 
+
+== 61 new-field-note: superbee new "Field Note" notes/new --title "New field note"
 exit 0
 -- stdout
 | new: written
@@ -2249,22 +2425,22 @@ exit 0
 | id: notes/new
 | type: Field Note
 | timestamp: null
-| version: "sha256:f389620a8cdfc06eeee4d485f33f37be1841071a9c2267f33c0785b043105dc1"
+| version: "sha256:969692de5f404c34d308b4ca6053483762c9c36de3d3293eb33861f0eaeea1b2"
 | help[1]: npx --no-install superbee doc read notes/new
 -- stderr: empty
 -- files
-A notes/new.md sha256:f389620a8cdfc06eeee4d485f33f37be1841071a9c2267f33c0785b043105dc1 171 bytes
+A notes/new.md sha256:969692de5f404c34d308b4ca6053483762c9c36de3d3293eb33861f0eaeea1b2 171 bytes
   | ---
   | type: Field Note
   | title: New field note
   | generated:
   |   by: 'process:edition-harness'
-  |   at: '2026-06-01T12:57:00.000Z'
+  |   at: '2026-06-01T13:00:00.000Z'
   | superbee_updated_by: 'process:edition-harness'
   | ---
   | 
 
-== 59 update-work-item-status: superbee doc update work-items/first --superbee_progress_status done
+== 62 update-work-item-status: superbee doc update work-items/first --superbee_progress_status done
 exit 0
 -- stdout
 | doc: updated
@@ -2272,23 +2448,23 @@ exit 0
 | type: Work Item
 | timestamp: null
 | changed: true
-| version: "sha256:35ff7d759a04cf9bb7325ea48e952f142df1ebece6d7f24a3491c80eeaf8f4f8"
+| version: "sha256:6c6bb0684ff596aecb6225740484c1d842cd0528258fd313d5f3f031b648d484"
 | help[1]: npx --no-install superbee doc read work-items/first
 -- stderr: empty
 -- files
-M work-items/first.md sha256:35ff7d759a04cf9bb7325ea48e952f142df1ebece6d7f24a3491c80eeaf8f4f8 207 bytes
+M work-items/first.md sha256:6c6bb0684ff596aecb6225740484c1d842cd0528258fd313d5f3f031b648d484 207 bytes
   | ---
   | type: Work Item
   | title: First work item
   | superbee_progress_status: done
   | generated:
   |   by: 'process:edition-harness'
-  |   at: '2026-06-01T12:58:00.000Z'
+  |   at: '2026-06-01T13:01:00.000Z'
   | superbee_updated_by: 'process:edition-harness'
   | ---
   | Open.
 
-== 60 update-legacy-task-status: superbee doc update legacy-tasks/first --status done
+== 63 update-legacy-task-status: superbee doc update legacy-tasks/first --status done
 exit 2
 -- stdout
 | error:
@@ -2297,7 +2473,7 @@ exit 2
 -- stderr: empty
 -- files: unchanged
 
-== 61 kind-field-add: superbee kind field "Work Item" add estimate
+== 64 kind-field-add: superbee kind field "Work Item" add estimate
 exit 0
 -- stdout
 | kind: Work Item
@@ -2312,7 +2488,7 @@ exit 0
 | help[1]: npx --no-install superbee kinds
 -- stderr: empty
 -- files
-M conventions/work-item.md sha256:070d2d9501af75ba56354c7d67c67acc3ea7eea54e620cdbbd409f8025092b5f 555 bytes
+M conventions/work-item.md sha256:36356f3f157b71f06aa573b46e17dfab4208794ad9d420ca9236039a8db2735e 555 bytes
   | ---
   | type: Convention
   | title: Work Item
@@ -2338,13 +2514,13 @@ M conventions/work-item.md sha256:070d2d9501af75ba56354c7d67c67acc3ea7eea54e620c
   |       - done
   | generated:
   |   by: 'process:superbee'
-  |   at: '2026-06-01T13:00:00.000Z'
+  |   at: '2026-06-01T13:03:00.000Z'
   | ---
   | # Work Item
   | 
   | Workflow state lives in superbee_progress_status.
 
-== 62 kind-field-values: superbee kind field "Legacy Task" add status --values "todo,doing,done,dropped"
+== 65 kind-field-values: superbee kind field "Legacy Task" add status --values "todo,doing,done,dropped"
 exit 0
 -- stdout
 | kind: Legacy Task
@@ -2359,7 +2535,7 @@ exit 0
 | help[1]: npx --no-install superbee kinds
 -- stderr: empty
 -- files
-M conventions/legacy-task.md sha256:0a40a40e65fd249bdef13b00bb8d9ac88f1376edac9f5e9e2285b3c6dfc16f1b 440 bytes
+M conventions/legacy-task.md sha256:7435d8812ed98350a59e6d2e2e85a18a42fadd385733f3ce74e6a6f92f9899e8 440 bytes
   | ---
   | type: Convention
   | title: Legacy Task
@@ -2382,13 +2558,13 @@ M conventions/legacy-task.md sha256:0a40a40e65fd249bdef13b00bb8d9ac88f1376edac9f
   |     - status
   | generated:
   |   by: 'process:superbee'
-  |   at: '2026-06-01T13:01:00.000Z'
+  |   at: '2026-06-01T13:04:00.000Z'
   | ---
   | # Legacy Task
   | 
   | Workflow state lives in status.
 
-== 63 deps-add: superbee deps add shared --bundle-id sample-shared-bundle
+== 66 deps-add: superbee deps add shared --bundle-id sample-shared-bundle
 exit 0
 -- stdout
 | dependency: added
@@ -2400,11 +2576,11 @@ exit 0
 | doc: docs/dependencies
 | created: true
 | changed: true
-| version: "sha256:b786ee92f5d2836de15614b73d03a3347fc19b87acf26b856d3d4f6bdfddc187"
+| version: "sha256:06410bd544c19a813477b037a167983f193238f0d2909b7a0f1f908b61ad64ee"
 | help[2]: npx --no-install superbee status --with shared=<path>,npx --no-install superbee link add <from> <id> --bundle shared
 -- stderr: empty
 -- files
-A docs/dependencies.md sha256:b786ee92f5d2836de15614b73d03a3347fc19b87acf26b856d3d4f6bdfddc187 238 bytes
+A docs/dependencies.md sha256:06410bd544c19a813477b037a167983f193238f0d2909b7a0f1f908b61ad64ee 238 bytes
   | ---
   | type: Bundle Dependencies
   | title: Dependencies
@@ -2413,12 +2589,12 @@ A docs/dependencies.md sha256:b786ee92f5d2836de15614b73d03a3347fc19b87acf26b856d
   |     bundle_id: sample-shared-bundle
   | generated:
   |   by: 'process:edition-harness'
-  |   at: '2026-06-01T13:02:00.000Z'
+  |   at: '2026-06-01T13:05:00.000Z'
   | superbee_updated_by: 'process:edition-harness'
   | ---
   | 
 
-== 64 promote-blob: superbee promote {{inputs}}/promoted.txt --doc-key assets/promoted.txt
+== 67 promote-blob: superbee promote {{inputs}}/promoted.txt --doc-key assets/promoted.txt
 exit 0
 -- stdout
 | promote: written
@@ -2433,7 +2609,7 @@ exit 0
 A assets/promoted.txt sha256:bdeefb496a15ad901049ec7f7f588f315f2ce800e3faa775a8a787207023a827 16 bytes
   | Promoted bytes.
 
-== 65 delete: superbee doc delete docs/new-note
+== 68 delete: superbee doc delete docs/new-note
 exit 0
 -- stdout
 | doc: deleted
@@ -2444,7 +2620,7 @@ exit 0
 -- files
 D docs/new-note.md
 
-== 66 delete-missing: superbee doc delete docs/new-note
+== 69 delete-missing: superbee doc delete docs/new-note
 exit 0
 -- stdout
 | doc: deleted
@@ -2454,14 +2630,14 @@ exit 0
 -- stderr: empty
 -- files: unchanged
 
-== 67 op-create: superbee op run documents.create.v1 --input "{\"documentId\":\"docs/op-created\",\"expectAbsent\":true,\"frontmatter\":{\"type\":\"Reference\",\"title\":\"Created by operation\"},\"body\":\"See [links](links.md).\\n\"}"
+== 70 op-create: superbee op run documents.create.v1 --input "{\"documentId\":\"docs/op-created\",\"expectAbsent\":true,\"frontmatter\":{\"type\":\"Reference\",\"title\":\"Created by operation\"},\"body\":\"See [links](links.md).\\n\"}"
 exit 0
 -- stdout
 | ok: true
 | operationId: documents.create.v1
 | data:
 |   documentId: docs/op-created
-|   version: "sha256:06d7f07b72b52aacdb10db39f7d517e77b024db3216354c62283fdf53cde64b8"
+|   version: "sha256:70eec4d77b88ff1051dde45cfb078dbfba018942f5d0f87dd597db0dbe9c2b5f"
 |   changed: true
 |   links:
 |     count: 1
@@ -2469,18 +2645,18 @@ exit 0
 |     truncated: false
 -- stderr: empty
 -- files
-A docs/op-created.md sha256:06d7f07b72b52aacdb10db39f7d517e77b024db3216354c62283fdf53cde64b8 198 bytes
+A docs/op-created.md sha256:70eec4d77b88ff1051dde45cfb078dbfba018942f5d0f87dd597db0dbe9c2b5f 198 bytes
   | ---
   | type: Reference
   | title: Created by operation
   | generated:
   |   by: 'process:edition-harness'
-  |   at: '2026-06-01T13:06:00.000Z'
+  |   at: '2026-06-01T13:09:00.000Z'
   | superbee_updated_by: 'process:edition-harness'
   | ---
   | See [links](links.md).
 
-== 68 op-create-existing: superbee op run documents.create.v1 --input "{\"documentId\":\"docs/op-created\",\"expectAbsent\":true,\"frontmatter\":{\"type\":\"Reference\",\"title\":\"Again\"},\"body\":\"Again.\\n\"}"
+== 71 op-create-existing: superbee op run documents.create.v1 --input "{\"documentId\":\"docs/op-created\",\"expectAbsent\":true,\"frontmatter\":{\"type\":\"Reference\",\"title\":\"Again\"},\"body\":\"Again.\\n\"}"
 exit 5
 -- stdout
 | ok: false
@@ -2490,18 +2666,18 @@ exit 5
 |   message: The document already exists; read it before making changes.
 |   retryable: false
 |   writeState: not_applied
-|   currentVersion: "sha256:06d7f07b72b52aacdb10db39f7d517e77b024db3216354c62283fdf53cde64b8"
+|   currentVersion: "sha256:70eec4d77b88ff1051dde45cfb078dbfba018942f5d0f87dd597db0dbe9c2b5f"
 -- stderr: empty
 -- files: unchanged
 
-== 69 op-update: superbee op run documents.update.v1 --input "{\"documentId\":\"docs/op-created\",\"setFields\":{\"title\":\"Updated by operation\"}}"
+== 72 op-update: superbee op run documents.update.v1 --input "{\"documentId\":\"docs/op-created\",\"setFields\":{\"title\":\"Updated by operation\"}}"
 exit 0
 -- stdout
 | ok: true
 | operationId: documents.update.v1
 | data:
 |   documentId: docs/op-created
-|   version: "sha256:df33eb72d5ffd8039c6fc11af417ce0c256dff5cf4f357b5f67734489de0675d"
+|   version: "sha256:56fdfa10edab667449956ae6ddd95b78d837f04ac2dc48aa6fba7ace64b9cc4c"
 |   changed: true
 |   links:
 |     count: 1
@@ -2509,18 +2685,18 @@ exit 0
 |     truncated: false
 -- stderr: empty
 -- files
-M docs/op-created.md sha256:df33eb72d5ffd8039c6fc11af417ce0c256dff5cf4f357b5f67734489de0675d 198 bytes
+M docs/op-created.md sha256:56fdfa10edab667449956ae6ddd95b78d837f04ac2dc48aa6fba7ace64b9cc4c 198 bytes
   | ---
   | type: Reference
   | title: Updated by operation
   | generated:
   |   by: 'process:edition-harness'
-  |   at: '2026-06-01T13:08:00.000Z'
+  |   at: '2026-06-01T13:11:00.000Z'
   | superbee_updated_by: 'process:edition-harness'
   | ---
   | See [links](links.md).
 
-== 70 op-update-invalid: superbee op run documents.update.v1 --input "{\"documentId\":\"docs/op-created\",\"setFields\":{\"stale_after\":\"later\"}}"
+== 73 op-update-invalid: superbee op run documents.update.v1 --input "{\"documentId\":\"docs/op-created\",\"setFields\":{\"stale_after\":\"later\"}}"
 exit 2
 -- stdout
 | ok: false
@@ -2533,50 +2709,22 @@ exit 2
 -- stderr: empty
 -- files: unchanged
 
-== 71 op-verify: superbee op run documents.verify.v1 --input "{\"documentId\":\"docs/op-created\"}"
+== 74 op-verify: superbee op run documents.verify.v1 --input "{\"documentId\":\"docs/op-created\"}"
 exit 0
 -- stdout
 | ok: true
 | operationId: documents.verify.v1
 | data:
 |   documentId: docs/op-created
-|   version: "sha256:f4de67c4a30f46e639cd871b5dcc70290492a6b8f6159115be4cfad25446a420"
+|   version: "sha256:2fa7eb12a50ec3e4f623df4879e33c782fa8a3331eadb97cf0976a5279ae8f9f"
 |   changed: true
 |   trust: machine-confirmed
 |   verified:
 |     count: 1
-|     latestAt: "2026-06-01T13:10:00.000Z"
+|     latestAt: "2026-06-01T13:13:00.000Z"
 -- stderr: empty
 -- files
-M docs/op-created.md sha256:f4de67c4a30f46e639cd871b5dcc70290492a6b8f6159115be4cfad25446a420 277 bytes
-  | ---
-  | type: Reference
-  | title: Updated by operation
-  | generated:
-  |   by: 'process:edition-harness'
-  |   at: '2026-06-01T13:08:00.000Z'
-  | superbee_updated_by: 'process:edition-harness'
-  | verified:
-  |   - by: 'process:edition-harness'
-  |     at: '2026-06-01T13:10:00.000Z'
-  | ---
-  | See [links](links.md).
-
-== 72 op-link-add: superbee op run links.add.v1 --input "{\"documentId\":\"docs/op-created\",\"to\":\"docs/target\",\"text\":\"cites\"}"
-exit 0
--- stdout
-| ok: true
-| operationId: links.add.v1
-| data:
-|   documentId: docs/op-created
-|   version: "sha256:8cc406baaf2aa754833d1e3b699c0fc6030460a7a45f7baaae47f5d170ab8359"
-|   changed: true
-|   to: docs/target
-|   href: target.md
-|   text: cites
--- stderr: empty
--- files
-M docs/op-created.md sha256:8cc406baaf2aa754833d1e3b699c0fc6030460a7a45f7baaae47f5d170ab8359 297 bytes
+M docs/op-created.md sha256:2fa7eb12a50ec3e4f623df4879e33c782fa8a3331eadb97cf0976a5279ae8f9f 277 bytes
   | ---
   | type: Reference
   | title: Updated by operation
@@ -2586,13 +2734,41 @@ M docs/op-created.md sha256:8cc406baaf2aa754833d1e3b699c0fc6030460a7a45f7baaae47
   | superbee_updated_by: 'process:edition-harness'
   | verified:
   |   - by: 'process:edition-harness'
-  |     at: '2026-06-01T13:10:00.000Z'
+  |     at: '2026-06-01T13:13:00.000Z'
+  | ---
+  | See [links](links.md).
+
+== 75 op-link-add: superbee op run links.add.v1 --input "{\"documentId\":\"docs/op-created\",\"to\":\"docs/target\",\"text\":\"cites\"}"
+exit 0
+-- stdout
+| ok: true
+| operationId: links.add.v1
+| data:
+|   documentId: docs/op-created
+|   version: "sha256:73b1bfd382f9e7167526aa08ff1ef93c23216371b6ac2b712a3adcaef7cf822d"
+|   changed: true
+|   to: docs/target
+|   href: target.md
+|   text: cites
+-- stderr: empty
+-- files
+M docs/op-created.md sha256:73b1bfd382f9e7167526aa08ff1ef93c23216371b6ac2b712a3adcaef7cf822d 297 bytes
+  | ---
+  | type: Reference
+  | title: Updated by operation
+  | generated:
+  |   by: 'process:edition-harness'
+  |   at: '2026-06-01T13:14:00.000Z'
+  | superbee_updated_by: 'process:edition-harness'
+  | verified:
+  |   - by: 'process:edition-harness'
+  |     at: '2026-06-01T13:13:00.000Z'
   | ---
   | See [links](links.md).
   | 
   | [cites](target.md)
 
-== 73 op-replace: superbee op run documents.replace.v1 --input "{\"documentId\":\"docs/op-created\",\"expectedVersion\":\"{{version:docs/op-created.md}}\",\"frontmatter\":{\"type\":\"Reference\",\"title\":\"Replaced by operation\"},\"body\":\"Replaced. See [links](links.md); cites [target](target.md).\\n\"}"
+== 76 op-replace: superbee op run documents.replace.v1 --input "{\"documentId\":\"docs/op-created\",\"expectedVersion\":\"{{version:docs/op-created.md}}\",\"frontmatter\":{\"type\":\"Reference\",\"title\":\"Replaced by operation\"},\"body\":\"Replaced. See [links](links.md); cites [target](target.md).\\n\"}"
 exit 2
 -- stdout
 | ok: false
@@ -2610,7 +2786,7 @@ exit 2
 -- stderr: empty
 -- files: unchanged
 
-== 74 op-replace-conflict: superbee op run documents.replace.v1 --input "{\"documentId\":\"docs/op-created\",\"expectedVersion\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"frontmatter\":{\"type\":\"Reference\",\"title\":\"Conflict\"},\"body\":\"Conflict.\\n\"}"
+== 77 op-replace-conflict: superbee op run documents.replace.v1 --input "{\"documentId\":\"docs/op-created\",\"expectedVersion\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"frontmatter\":{\"type\":\"Reference\",\"title\":\"Conflict\"},\"body\":\"Conflict.\\n\"}"
 exit 5
 -- stdout
 | ok: false
@@ -2620,25 +2796,25 @@ exit 5
 |   message: The document changed; read it and reconcile your changes before trying again.
 |   retryable: false
 |   writeState: not_applied
-|   currentVersion: "sha256:8cc406baaf2aa754833d1e3b699c0fc6030460a7a45f7baaae47f5d170ab8359"
+|   currentVersion: "sha256:73b1bfd382f9e7167526aa08ff1ef93c23216371b6ac2b712a3adcaef7cf822d"
 -- stderr: empty
 -- files: unchanged
 
-== 75 op-kind-field: superbee op run kinds.change-field.v1 --input "{\"kind\":\"Work Item\",\"field\":\"owner\",\"action\":\"add\"}"
+== 78 op-kind-field: superbee op run kinds.change-field.v1 --input "{\"kind\":\"Work Item\",\"field\":\"owner\",\"action\":\"add\"}"
 exit 0
 -- stdout
 | ok: true
 | operationId: kinds.change-field.v1
 | data:
 |   documentId: conventions/work-item
-|   version: "sha256:f092da66807bd62d43b4769fe093bfce07fac34e76a848c5d2c8205771a34fbd"
+|   version: "sha256:3d863b1c1296360d9053d37bcccfe04f1a7519577071b0094b3207ae525e38ca"
 |   changed: true
 |   kind: Work Item
 |   field: owner
 |   instancesChecked: 0
 -- stderr: empty
 -- files
-M conventions/work-item.md sha256:f092da66807bd62d43b4769fe093bfce07fac34e76a848c5d2c8205771a34fbd 621 bytes
+M conventions/work-item.md sha256:3d863b1c1296360d9053d37bcccfe04f1a7519577071b0094b3207ae525e38ca 621 bytes
   | ---
   | type: Convention
   | title: Work Item
@@ -2665,29 +2841,29 @@ M conventions/work-item.md sha256:f092da66807bd62d43b4769fe093bfce07fac34e76a848
   |       - done
   | generated:
   |   by: 'process:edition-harness'
-  |   at: '2026-06-01T13:14:00.000Z'
+  |   at: '2026-06-01T13:17:00.000Z'
   | superbee_updated_by: 'process:edition-harness'
   | ---
   | # Work Item
   | 
   | Workflow state lives in superbee_progress_status.
 
-== 76 op-delete: superbee op run documents.delete.v1 --input "{\"documentId\":\"docs/op-created\",\"expectedVersion\":\"{{version:docs/op-created.md}}\"}"
+== 79 op-delete: superbee op run documents.delete.v1 --input "{\"documentId\":\"docs/op-created\",\"expectedVersion\":\"{{version:docs/op-created.md}}\"}"
 exit 0
 -- stdout
 | ok: true
 | operationId: documents.delete.v1
 | data:
 |   documentId: docs/op-created
-|   version: "sha256:ef91666ece9ce34987bae92bab570b1b1ebe999fc32ebd9622582ded1c26b6bf"
-|   deletedVersion: "sha256:8cc406baaf2aa754833d1e3b699c0fc6030460a7a45f7baaae47f5d170ab8359"
+|   version: "sha256:4a8142e5df9a4d4eb5688688a9c0c04020454e023eca275374962921233b8d16"
+|   deletedVersion: "sha256:73b1bfd382f9e7167526aa08ff1ef93c23216371b6ac2b712a3adcaef7cf822d"
 |   changed: true
 |   deleted: true
 -- stderr: empty
 -- files
 D docs/op-created.md
 
-== 77 op-delete-missing: superbee op run documents.delete.v1 --input "{\"documentId\":\"docs/op-created\",\"expectedVersion\":\"{{version:docs/op-created.md}}\"}"
+== 80 op-delete-missing: superbee op run documents.delete.v1 --input "{\"documentId\":\"docs/op-created\",\"expectedVersion\":\"{{version:docs/op-created.md}}\"}"
 exit 0
 -- stdout
 | ok: true
@@ -2699,7 +2875,7 @@ exit 0
 -- stderr: empty
 -- files: unchanged
 
-== 78 recipe-add-builtin: superbee recipe add context-notes
+== 81 recipe-add-builtin: superbee recipe add context-notes
 exit 0
 -- stdout
 | recipe: added
@@ -2786,30 +2962,30 @@ A conventions/context-note.md sha256:8d5060a4ac9c31577c3eb81fbfff2fd461dd57c0deb
   | ---
   | ```
 
-== 79 new-context-note: superbee new "Context Note" context-notes/first --title "First context note"
+== 82 new-context-note: superbee new "Context Note" context-notes/first --title "First context note"
 exit 0
 -- stdout
 | new: written
 | kind: Context Note
 | id: context-notes/first
 | type: Context Note
-| timestamp: "2026-06-01T13:18:00.000Z"
-| version: "sha256:e8a7a5d8543978f909e347916ed53aabc48abb2444d94d030bab2e32fd60582f"
+| timestamp: "2026-06-01T13:21:00.000Z"
+| version: "sha256:8aa053168ae9329fc850391c9114bec013ef20cf5f02bfffd52de05f62812a7d"
 | help[1]: npx --no-install superbee doc read context-notes/first
 -- stderr: empty
 -- files
-A context-notes/first.md sha256:e8a7a5d8543978f909e347916ed53aabc48abb2444d94d030bab2e32fd60582f 191 bytes
+A context-notes/first.md sha256:8aa053168ae9329fc850391c9114bec013ef20cf5f02bfffd52de05f62812a7d 191 bytes
   | ---
   | type: Context Note
   | title: First context note
   | generated:
   |   by: 'process:edition-harness'
   | superbee_updated_by: 'process:edition-harness'
-  | timestamp: '2026-06-01T13:18:00.000Z'
+  | timestamp: '2026-06-01T13:21:00.000Z'
   | ---
   | # Summary
 
-== 80 recipe-add-workflow: superbee recipe add work-tracking
+== 83 recipe-add-workflow: superbee recipe add work-tracking
 exit 0
 -- stdout
 | recipe: added
@@ -2889,7 +3065,7 @@ A conventions/task.md sha256:05da61c6f787fd80234a5d1c6ac0395ccb107bc6a21cc791cf6
   | `in_progress` (a second claimer gets a VersionConflict). Query with `list --type Task`;
   | lint/orphans/staleness via `status`.
 
-== 81 recipe-evolve-preview: superbee recipe evolve work-tracking
+== 84 recipe-evolve-preview: superbee recipe evolve work-tracking
 exit 0
 -- stdout
 | recipe: evolution plan
@@ -2923,7 +3099,7 @@ exit 0
 -- stderr: empty
 -- files: unchanged
 
-== 82 recipe-retirement-scan: superbee recipe evolve work-tracking --retirement-scan
+== 85 recipe-retirement-scan: superbee recipe evolve work-tracking --retirement-scan
 exit 0
 -- stdout
 | recipe: declaration retirement inspection
@@ -2944,16 +3120,17 @@ exit 0
 |   target_root: <tmp>/bundles/unquoted-0.2
 |   okf_version: "0.2"
 |   root_index_version: "sha256:290de56caf0a2e1aba56241342741ee0dea04fb926eca08624e30de3d846f297"
-|   initial_ids[43]: context-notes/first,conventions/context-note,conventions/field-note,conventions/legacy-task,conventions/task,conventions/work-item,docs/actor-free-form,docs/actor-human,docs/actor-producer,docs/actor-team,docs/deadline-date-only,docs/deadline-future,docs/deadline-invalid,docs/deadline-past,docs/dependencies,docs/empty-values,docs/links,docs/no-frontmatter,docs/numeric-title,docs/sources-author,docs/sources-bare,docs/sources-list,docs/target,docs/untyped,docs/usage-window,docs/verified-current,docs/verified-machine,docs/verified-stale,legacy-tasks/first,legacy-tasks/second,notes/generated-date-only,notes/generated-invalid,notes/generated-no-zone,notes/generated-offset,notes/generated-yaml-native,notes/generated-zulu,notes/legacy-timestamp,notes/legacy-timestamp-native,notes/new,notes/recent,work-items/first,work-items/second,work-items/third
-|   final_ids[43]: context-notes/first,conventions/context-note,conventions/field-note,conventions/legacy-task,conventions/task,conventions/work-item,docs/actor-free-form,docs/actor-human,docs/actor-producer,docs/actor-team,docs/deadline-date-only,docs/deadline-future,docs/deadline-invalid,docs/deadline-past,docs/dependencies,docs/empty-values,docs/links,docs/no-frontmatter,docs/numeric-title,docs/sources-author,docs/sources-bare,docs/sources-list,docs/target,docs/untyped,docs/usage-window,docs/verified-current,docs/verified-machine,docs/verified-stale,legacy-tasks/first,legacy-tasks/second,notes/generated-date-only,notes/generated-invalid,notes/generated-no-zone,notes/generated-offset,notes/generated-yaml-native,notes/generated-zulu,notes/legacy-timestamp,notes/legacy-timestamp-native,notes/new,notes/recent,work-items/first,work-items/second,work-items/third
-|   inventory[43]{id,version}:
-|     context-notes/first,"sha256:e8a7a5d8543978f909e347916ed53aabc48abb2444d94d030bab2e32fd60582f"
+|   initial_ids[46]: context-notes/first,conventions/context-note,conventions/field-note,conventions/legacy-task,conventions/signed-record,conventions/task,conventions/work-item,docs/actor-free-form,docs/actor-human,docs/actor-producer,docs/actor-team,docs/deadline-date-only,docs/deadline-future,docs/deadline-invalid,docs/deadline-past,docs/dependencies,docs/empty-values,docs/links,docs/no-frontmatter,docs/numeric-title,docs/path-fields,docs/sources-author,docs/sources-bare,docs/sources-list,docs/target,docs/untyped,docs/usage-window,docs/verified-current,docs/verified-machine,docs/verified-stale,legacy-tasks/first,legacy-tasks/second,notes/generated-date-only,notes/generated-invalid,notes/generated-no-zone,notes/generated-offset,notes/generated-yaml-native,notes/generated-zulu,notes/legacy-timestamp,notes/legacy-timestamp-native,notes/new,notes/recent,signed/first,work-items/first,work-items/second,work-items/third
+|   final_ids[46]: context-notes/first,conventions/context-note,conventions/field-note,conventions/legacy-task,conventions/signed-record,conventions/task,conventions/work-item,docs/actor-free-form,docs/actor-human,docs/actor-producer,docs/actor-team,docs/deadline-date-only,docs/deadline-future,docs/deadline-invalid,docs/deadline-past,docs/dependencies,docs/empty-values,docs/links,docs/no-frontmatter,docs/numeric-title,docs/path-fields,docs/sources-author,docs/sources-bare,docs/sources-list,docs/target,docs/untyped,docs/usage-window,docs/verified-current,docs/verified-machine,docs/verified-stale,legacy-tasks/first,legacy-tasks/second,notes/generated-date-only,notes/generated-invalid,notes/generated-no-zone,notes/generated-offset,notes/generated-yaml-native,notes/generated-zulu,notes/legacy-timestamp,notes/legacy-timestamp-native,notes/new,notes/recent,signed/first,work-items/first,work-items/second,work-items/third
+|   inventory[46]{id,version}:
+|     context-notes/first,"sha256:8aa053168ae9329fc850391c9114bec013ef20cf5f02bfffd52de05f62812a7d"
 |     conventions/context-note,"sha256:8d5060a4ac9c31577c3eb81fbfff2fd461dd57c0deb8cd485ec7f383be4e4193"
 |     conventions/field-note,"sha256:f50dbc81f8431e6c49c7ac11e8f55a250a98b19083f14cf869735c2d4defd162"
-|     conventions/legacy-task,"sha256:0a40a40e65fd249bdef13b00bb8d9ac88f1376edac9f5e9e2285b3c6dfc16f1b"
+|     conventions/legacy-task,"sha256:7435d8812ed98350a59e6d2e2e85a18a42fadd385733f3ce74e6a6f92f9899e8"
+|     conventions/signed-record,"sha256:4dca97da82c7045be808638a00540a2e33d78db5f09183b34108ec13d4b8318f"
 |     conventions/task,"sha256:05da61c6f787fd80234a5d1c6ac0395ccb107bc6a21cc791cf6203783db9247a"
-|     conventions/work-item,"sha256:f092da66807bd62d43b4769fe093bfce07fac34e76a848c5d2c8205771a34fbd"
-|     docs/actor-free-form,"sha256:9eb1ef7696353a9d3397ba1b240af97fc16dde97b30ede1911288220151d20cb"
+|     conventions/work-item,"sha256:3d863b1c1296360d9053d37bcccfe04f1a7519577071b0094b3207ae525e38ca"
+|     docs/actor-free-form,"sha256:4d6ccdfd032ec0341dc01d0bdb27810880108ce339b9c18e15fc16681fb0d55c"
 |     docs/actor-human,"sha256:ad7a49ca55a054579ee933ba7c499fea88321b120dc12f95ebfc1aa2ff151311"
 |     docs/actor-producer,"sha256:a638d157a322fab5ec98fec85623400dfe887d2f7f171520c99f44bb10a62c69"
 |     docs/actor-team,"sha256:b512c31dc572de969577084817201a8a6bd9c401476be8e51d260e1782e117b7"
@@ -2961,20 +3138,21 @@ exit 0
 |     docs/deadline-future,"sha256:d386b88be3f760ba88b9052901d28e197952727e0eb9f9df896b099dc4a4a320"
 |     docs/deadline-invalid,"sha256:78f55206c56e30eb2f31a48723058c86c1f2deb4306f27b5669532b67bca0997"
 |     docs/deadline-past,"sha256:ea73a30369c4ae1386ba9caf981bb741a1e24928e681cdeaf2485318ad26995a"
-|     docs/dependencies,"sha256:b786ee92f5d2836de15614b73d03a3347fc19b87acf26b856d3d4f6bdfddc187"
+|     docs/dependencies,"sha256:06410bd544c19a813477b037a167983f193238f0d2909b7a0f1f908b61ad64ee"
 |     docs/empty-values,"sha256:f63e683ee18ab75b099c9860ff566773c22a0adc044661a7cb2c2da4b879c7db"
 |     docs/links,"sha256:c1716dad47e3f18d45efb60001d60677dccf725ad8bc50e5e551ef739f8a2f8f"
 |     docs/no-frontmatter,"sha256:f73bcb8ddd6a4caa97e32001663c663d33ea1ceaa7298d307637dbf2698fe9c0"
 |     docs/numeric-title,"sha256:add3e56f7bf5e68680c1ab4bf5debd8412042d74c139400cb39d9f9e4b7d7a2c"
+|     docs/path-fields,"sha256:8155918cbb1255775d63c2a696828ef0797feef3ac22d04af07942dcc5030760"
 |     docs/sources-author,"sha256:5bea52a50f55c15a3ac9d4115d16261ec3290698c3180aed270b6c458f841bda"
 |     docs/sources-bare,"sha256:094a2a83604645326f2c0bbdc421f6cb5f7b0300d55c8a3deb35e5b5f636234b"
 |     docs/sources-list,"sha256:61bf030bd3dbf510811b70820d7324b91a2bc0d90407c191587ef8719e2b85b0"
-|     docs/target,"sha256:0511ad4232d7c6dc2ebb2bcd26ffa1935f5c75e2adaa767b1c9c33a4a0346d26"
+|     docs/target,"sha256:018b286963464df612e44e7d8e3f2a3279296d6560df0891fb10de267d8f1a36"
 |     docs/untyped,"sha256:18d679c81e0838c9a34d6fd4d71b2a609dc9bbee5aaad1b11390ed9988b4e9f3"
 |     docs/usage-window,"sha256:0c9ca08e36ec9897fe24fc8fdda4e50a25491407e9eeeac807d8244a1258665c"
 |     docs/verified-current,"sha256:e9acb7d9dec9a65d0fa9ee4480966440b6946381bcc4040e9d9351f3f633086e"
 |     docs/verified-machine,"sha256:c3e1597780accf87c055731ce4da71dba5278b1d163f444742b483487ba75eee"
-|     docs/verified-stale,"sha256:7a55787380f23f64abc24001185cd2eb9e3c57dd0c5764492b1631fd0f2bf595"
+|     docs/verified-stale,"sha256:47a0b6b5221241df0fa58899c60e4b5416a136ee0ec64e524f677b9c09535c0d"
 |     legacy-tasks/first,"sha256:e568a94963e1d87e7dbf93da92c101ed3b680ceb6387171faddfcb6a74678a1c"
 |     legacy-tasks/second,"sha256:53bc6a49e2508779cc4aa020314c72897af93536b1a71818c9ad0454a8b02a88"
 |     notes/generated-date-only,"sha256:e5d55a082e2d1bd28945315e837e6312fd775804da87a634c16f6206d32f4443"
@@ -2982,14 +3160,15 @@ exit 0
 |     notes/generated-no-zone,"sha256:29a5905ba29849011a8e91fa52de522fa15cceef59ccd03c6c43e6486092791f"
 |     notes/generated-offset,"sha256:56b5384d101bbbe09775f9f1c1b4f6e2324a1b25191b3d9ee4add63787b67476"
 |     notes/generated-yaml-native,"sha256:365e0b41816d967052bf5cf4d8c668f465d3a2c46d6193f59e9b951dcdaa44c0"
-|     notes/generated-zulu,"sha256:b80df2eeb40c2d7fddc7d3b9789a5a8e1bfacbb52fdc0b4b1e1c63ea015638e2"
-|     notes/legacy-timestamp,"sha256:18fd12d49bfdd130883319a63dda4358835e47c25d3627dcfa26468bf6afe13c"
+|     notes/generated-zulu,"sha256:926562a60d56e0f868ab726640e2e59a152eb19d25fd0b2b486927948f1f65b2"
+|     notes/legacy-timestamp,"sha256:b19c4a8d35885e286aebb628a0054f626b3db9b85566fef27f32848b35350e3f"
 |     notes/legacy-timestamp-native,"sha256:10d506203f3c06d1a21c3966fc4275e2125a7b95363c07bfaf3cb524557d7c3c"
-|     notes/new,"sha256:f389620a8cdfc06eeee4d485f33f37be1841071a9c2267f33c0785b043105dc1"
+|     notes/new,"sha256:969692de5f404c34d308b4ca6053483762c9c36de3d3293eb33861f0eaeea1b2"
 |     notes/recent,"sha256:9c2d53f1463b8bf1ba1f7902f0ed4db6990a6bb1f5e5f2cea3bf8eed74958b36"
-|     work-items/first,"sha256:35ff7d759a04cf9bb7325ea48e952f142df1ebece6d7f24a3491c80eeaf8f4f8"
+|     signed/first,"sha256:c7645ce3cd24cb2ca9af5d650ac3298bd6c27ab28e0c4e78c5b80d53edf33c49"
+|     work-items/first,"sha256:6c6bb0684ff596aecb6225740484c1d842cd0528258fd313d5f3f031b648d484"
 |     work-items/second,"sha256:f3e73d07f3d7056c303fa574e135540e3ac391a08b6b6fb671346d418241e49b"
-|     work-items/third,"sha256:b3204860384866dbd7954b3f04c48a9794539ff1f79f8f273b11b3d8bb0fc624"
+|     work-items/third,"sha256:df3554faba35ec5748c22676b054a5b74071b8e99e39e7f427f2ff0462bee553"
 |   issues: []
 |   verdict: unknown
 |   observation_digest: "<digest over the absolute bundle path>"
@@ -3005,7 +3184,7 @@ exit 0
 -- stderr: empty
 -- files: unchanged
 
-== 83 op-recipe-preview-install: superbee op run recipes.preview-install.v1 --input "{\"recipe\":\"work-tracking\"}"
+== 86 op-recipe-preview-install: superbee op run recipes.preview-install.v1 --input "{\"recipe\":\"work-tracking\"}"
 exit 0
 -- stdout
 | ok: true
@@ -3014,7 +3193,7 @@ exit 0
 |   recipe: work-tracking
 |   title: Work Tracking
 |   version: "1"
-|   preparedAt: "2026-06-01T13:22:00.000Z"
+|   preparedAt: "2026-06-01T13:25:00.000Z"
 |   status: already_installed
 |   targets[1]{id,type,title,action}:
 |     conventions/task,Convention,Task,already_installed
@@ -3023,7 +3202,7 @@ exit 0
 -- stderr: empty
 -- files: unchanged
 
-== 84 new-recipe-task: superbee new Task tasks/first --title "First recipe task" --progress_status todo
+== 87 new-recipe-task: superbee new Task tasks/first --title "First recipe task" --progress_status todo
 exit 0
 -- stdout
 | new: written
@@ -3031,23 +3210,23 @@ exit 0
 | id: tasks/first
 | type: Task
 | timestamp: null
-| version: "sha256:4b2fe3f982edb95467548605e305c9cd1a68c54d32c72e458d33d69b9c0a342b"
+| version: "sha256:df3f63f32cef5de5d012435f068adc697c0ce2cdc8614e5f548fdb38bac9e5c6"
 | help[2]: npx --no-install superbee doc read tasks/first,"link to a Task: npx --no-install superbee link add tasks/first 'tasks/<task>' --text 'depends on'"
 -- stderr: empty
 -- files
-A tasks/first.md sha256:4b2fe3f982edb95467548605e305c9cd1a68c54d32c72e458d33d69b9c0a342b 199 bytes
+A tasks/first.md sha256:df3f63f32cef5de5d012435f068adc697c0ce2cdc8614e5f548fdb38bac9e5c6 199 bytes
   | ---
   | type: Task
   | title: First recipe task
   | superbee_progress_status: todo
   | generated:
   |   by: 'process:edition-harness'
-  |   at: '2026-06-01T13:23:00.000Z'
+  |   at: '2026-06-01T13:26:00.000Z'
   | superbee_updated_by: 'process:edition-harness'
   | ---
   | 
 
-== 85 index-check: superbee index generate --check
+== 88 index-check: superbee index generate --check
 exit 5
 -- stdout
 | error:
@@ -3058,17 +3237,18 @@ exit 5
 |     clean: false
 |     writes: 0
 |     display_name: unquoted-0.2
-|     scanned: 44
-|     targets: 8
+|     scanned: 47
+|     targets: 9
 |     created:
-|       shown: 7
-|       total: 7
-|       rows[7]{path}:
+|       shown: 8
+|       total: 8
+|       rows[8]{path}:
 |         context-notes/index.md
 |         conventions/index.md
 |         docs/index.md
 |         legacy-tasks/index.md
 |         notes/index.md
+|         signed/index.md
 |         tasks/index.md
 |         work-items/index.md
 |     updated:
@@ -3092,7 +3272,7 @@ exit 5
 -- stderr: empty
 -- files: unchanged
 
-== 86 index-generate: superbee index generate
+== 89 index-generate: superbee index generate
 exit 5
 -- stdout
 | error:
@@ -3103,17 +3283,18 @@ exit 5
 |     clean: false
 |     writes: 0
 |     display_name: unquoted-0.2
-|     scanned: 44
-|     targets: 8
+|     scanned: 47
+|     targets: 9
 |     created:
-|       shown: 7
-|       total: 7
-|       rows[7]{path}:
+|       shown: 8
+|       total: 8
+|       rows[8]{path}:
 |         context-notes/index.md
 |         conventions/index.md
 |         docs/index.md
 |         legacy-tasks/index.md
 |         notes/index.md
+|         signed/index.md
 |         tasks/index.md
 |         work-items/index.md
 |     updated:
@@ -3137,24 +3318,25 @@ exit 5
 -- stderr: empty
 -- files: unchanged
 
-== 87 index-generate-force: superbee index generate --force
+== 90 index-generate-force: superbee index generate --force
 exit 0
 -- stdout
 | index: generated
 | changed: true
-| writes: 8
+| writes: 9
 | display_name: unquoted-0.2
-| scanned: 44
-| targets: 8
+| scanned: 47
+| targets: 9
 | created:
-|   shown: 7
-|   total: 7
-|   rows[7]{path}:
+|   shown: 8
+|   total: 8
+|   rows[8]{path}:
 |     context-notes/index.md
 |     conventions/index.md
 |     docs/index.md
 |     legacy-tasks/index.md
 |     notes/index.md
+|     signed/index.md
 |     tasks/index.md
 |     work-items/index.md
 | updated:
@@ -3175,14 +3357,15 @@ exit 0
 |   total: 0
 |   rows: []
 | completed:
-|   shown: 8
-|   total: 8
-|   rows[8]{path}:
+|   shown: 9
+|   total: 9
+|   rows[9]{path}:
 |     context-notes/index.md
 |     conventions/index.md
 |     docs/index.md
 |     legacy-tasks/index.md
 |     notes/index.md
+|     signed/index.md
 |     tasks/index.md
 |     work-items/index.md
 |     index.md
@@ -3200,7 +3383,7 @@ A context-notes/index.md sha256:f31658d5674a484fcbca93d16e1413d9c25accc8f449c204
   | # Context Note
   | 
   | * [First context note](first.md)
-A conventions/index.md sha256:9a16964d451d76fcaf2d2b68b648c18d0de95f4fcca2ba529ac81cbed8dbe489 463 bytes
+A conventions/index.md sha256:3fdb10c75268b68a03c24d1024156e7de24856165f4d663609c0d28bdff20909 544 bytes
   | <!-- agentstate-lite:generated-index:v1 -->
   | # conventions
   | 
@@ -3209,9 +3392,10 @@ A conventions/index.md sha256:9a16964d451d76fcaf2d2b68b648c18d0de95f4fcca2ba529a
   | * [Context Note](context-note.md)
   | * [Field Note](field-note.md) - A dated observation that goes stale after a day.
   | * [Legacy Task](legacy-task.md) - Work tracked with the first edition's workflow field.
+  | * [Signed Record](signed-record.md) - A record that must name who wrote it last.
   | * [Task](task.md) - A concrete unit of work that can be claimed, prioritized, assigned, and completed.
   | * [Work Item](work-item.md) - Work tracked with the later editions' workflow field.
-A docs/index.md sha256:4e9cdc1e43f91390773f8fe343605d5eb447d7ee7292863a90a50d3091c2cc7e 997 bytes
+A docs/index.md sha256:4bcff07d48ff88a262ea79bf8d9dd332207073b2f227997f3ae250b26694ccc2 1029 bytes
   | <!-- agentstate-lite:generated-index:v1 -->
   | # docs
   | 
@@ -3233,6 +3417,7 @@ A docs/index.md sha256:4e9cdc1e43f91390773f8fe343605d5eb447d7ee7292863a90a50d309
   | * [Empty values](empty-values.md)
   | * [Free-form, renamed](actor-free-form.md)
   | * [Links in each form](links.md)
+  | * [Path fields](path-fields.md)
   | * [Replaced target](target.md)
   | * [Sources as a list](sources-list.md)
   | * [Sources as one mapping](sources-bare.md)
@@ -3245,7 +3430,7 @@ A docs/index.md sha256:4e9cdc1e43f91390773f8fe343605d5eb447d7ee7292863a90a50d309
   | * [Written by a tool](actor-producer.md)
   | * [Written under another scheme](actor-team.md)
   | * [numeric-title](numeric-title.md)
-M index.md sha256:643b27613ee62e26bf43c6697751434d5d3870385961edea4cb3be3ddcb63f3a 337 bytes
+M index.md sha256:adf4922bd29d44a08bf744437b8a3339084fea925b4d8fc0b60ea9c4c58c85e6 365 bytes
   | ---
   | okf_version: '0.1'
   | ---
@@ -3259,6 +3444,7 @@ M index.md sha256:643b27613ee62e26bf43c6697751434d5d3870385961edea4cb3be3ddcb63f
   | * [docs](docs/index.md)
   | * [legacy-tasks](legacy-tasks/index.md)
   | * [notes](notes/index.md)
+  | * [signed](signed/index.md)
   | * [tasks](tasks/index.md)
   | * [work-items](work-items/index.md)
 A legacy-tasks/index.md sha256:f44c364c12f3a4065e641c62b756753755ce5686a1ebd4a767681ee4a93e5d93 141 bytes
@@ -3285,6 +3471,13 @@ A notes/index.md sha256:3738c8b9f085dfa14f82c02a708088ed71f15ec6ffe80ffccdc5edba
   | * [Legacy timestamp, renamed](legacy-timestamp.md)
   | * [New field note](new.md)
   | * [Recent note](recent.md)
+A signed/index.md sha256:0975841111185d696adefd7e4c0ed0e67d5a486b82a44b920dfaaf8fcca08e9a 105 bytes
+  | <!-- agentstate-lite:generated-index:v1 -->
+  | # signed
+  | 
+  | # Signed Record
+  | 
+  | * [First signed record](first.md)
 A tasks/index.md sha256:461164d5f7f65791f88067c4dfc407073fa030fc3cd3e2bdd8919bd8a58e4b2b 93 bytes
   | <!-- agentstate-lite:generated-index:v1 -->
   | # tasks
@@ -3302,18 +3495,18 @@ A work-items/index.md sha256:0495caf71515d138f0735d3b76596b5e54f6bc2d8929e5e77b3
   | * [Second work item](second.md)
   | * [Third work item](third.md)
 
-== 88 final-status: superbee status --json --limit 100
+== 91 final-status: superbee status --json --limit 100
 exit 0
 -- stdout (one line of compact JSON, shown indented)
 | {
 |   "home": "local",
 |   "sync": "none (local only)",
-|   "docs": 44,
-|   "kinds": 5,
+|   "docs": 47,
+|   "kinds": 6,
 |   "malformed": 0,
 |   "kind_warnings": 0,
 |   "unresolved_links": 1,
-|   "orphans": 32,
+|   "orphans": 34,
 |   "stale": 5,
 |   "no_timestamp": 1,
 |   "registry_warnings": 0,
@@ -3370,8 +3563,8 @@ exit 0
 |     ]
 |   },
 |   "orphan_docs": {
-|     "shown": 32,
-|     "total": 32,
+|     "shown": 34,
+|     "total": 34,
 |     "rows": [
 |       {
 |         "id": "context-notes/first",
@@ -3419,6 +3612,10 @@ exit 0
 |       },
 |       {
 |         "id": "docs/numeric-title",
+|         "type": "Reference"
+|       },
+|       {
+|         "id": "docs/path-fields",
 |         "type": "Reference"
 |       },
 |       {
@@ -3498,6 +3695,10 @@ exit 0
 |         "type": "Field Note"
 |       },
 |       {
+|         "id": "signed/first",
+|         "type": "Signed Record"
+|       },
+|       {
 |         "id": "tasks/first",
 |         "type": "Task"
 |       }
@@ -3510,27 +3711,27 @@ exit 0
 |     "rows": [
 |       {
 |         "id": "notes/generated-date-only",
-|         "age_ms": 11885220000,
+|         "age_ms": 11885400000,
 |         "horizon_ms": 86400000
 |       },
 |       {
 |         "id": "notes/generated-no-zone",
-|         "age_ms": 11849220000,
+|         "age_ms": 11849400000,
 |         "horizon_ms": 86400000
 |       },
 |       {
 |         "id": "notes/generated-offset",
-|         "age_ms": 11856420000,
+|         "age_ms": 11856600000,
 |         "horizon_ms": 86400000
 |       },
 |       {
 |         "id": "notes/generated-yaml-native",
-|         "age_ms": 11849220000,
+|         "age_ms": 11849400000,
 |         "horizon_ms": 86400000
 |       },
 |       {
 |         "id": "notes/legacy-timestamp-native",
-|         "age_ms": 12288420000,
+|         "age_ms": 12288600000,
 |         "horizon_ms": 86400000
 |       }
 |     ]
@@ -3562,23 +3763,24 @@ exit 0
 -- stderr: empty
 -- files: unchanged
 
-== 89 final-list: superbee list --limit 100
+== 92 final-list: superbee list --limit 100
 exit 0
 -- stdout
-| count: 44
-| docs[44]{id,type,title,timestamp}:
-|   tasks/first,Task,First recipe task,"2026-06-01T13:23:00.000Z"
-|   context-notes/first,Context Note,First context note,"2026-06-01T13:18:00.000Z"
-|   conventions/work-item,Convention,Work Item,"2026-06-01T13:14:00.000Z"
-|   docs/dependencies,Bundle Dependencies,Dependencies,"2026-06-01T13:02:00.000Z"
-|   conventions/legacy-task,Convention,Legacy Task,"2026-06-01T13:01:00.000Z"
-|   work-items/first,Work Item,First work item,"2026-06-01T12:58:00.000Z"
-|   notes/new,Field Note,New field note,"2026-06-01T12:57:00.000Z"
-|   work-items/third,Work Item,Third work item,"2026-06-01T12:54:00.000Z"
-|   docs/target,Reference,Replaced target,"2026-06-01T12:49:00.000Z"
-|   docs/actor-free-form,Reference,"Free-form, renamed","2026-06-01T12:44:00.000Z"
-|   notes/generated-zulu,Field Note,"Generated at, renamed","2026-06-01T12:41:00.000Z"
-|   notes/legacy-timestamp,Field Note,"Legacy timestamp, renamed","2026-06-01T12:39:00.000Z"
+| count: 47
+| docs[47]{id,type,title,timestamp}:
+|   tasks/first,Task,First recipe task,"2026-06-01T13:26:00.000Z"
+|   context-notes/first,Context Note,First context note,"2026-06-01T13:21:00.000Z"
+|   conventions/work-item,Convention,Work Item,"2026-06-01T13:17:00.000Z"
+|   docs/dependencies,Bundle Dependencies,Dependencies,"2026-06-01T13:05:00.000Z"
+|   conventions/legacy-task,Convention,Legacy Task,"2026-06-01T13:04:00.000Z"
+|   work-items/first,Work Item,First work item,"2026-06-01T13:01:00.000Z"
+|   notes/new,Field Note,New field note,"2026-06-01T13:00:00.000Z"
+|   signed/first,Signed Record,First signed record,"2026-06-01T12:59:00.000Z"
+|   work-items/third,Work Item,Third work item,"2026-06-01T12:56:00.000Z"
+|   docs/target,Reference,Replaced target,"2026-06-01T12:51:00.000Z"
+|   docs/actor-free-form,Reference,"Free-form, renamed","2026-06-01T12:46:00.000Z"
+|   notes/generated-zulu,Field Note,"Generated at, renamed","2026-06-01T12:43:00.000Z"
+|   notes/legacy-timestamp,Field Note,"Legacy timestamp, renamed","2026-06-01T12:41:00.000Z"
 |   notes/recent,Field Note,Recent note,"2026-06-01T06:00:00Z"
 |   docs/verified-stale,Reference,Verified before it was written,"2026-04-01T00:00:00Z"
 |   docs/verified-current,Reference,Verified after it was written,"2026-02-01T00:00:00Z"
@@ -3590,6 +3792,7 @@ exit 0
 |   notes/legacy-timestamp-native,Field Note,"Legacy timestamp, YAML native","2026-01-10T08:00:00.000Z"
 |   conventions/context-note,Convention,Context Note,""
 |   conventions/field-note,Convention,Field Note,""
+|   conventions/signed-record,Convention,Signed Record,""
 |   conventions/task,Convention,Task,""
 |   docs/actor-human,Reference,Written by a person,""
 |   docs/actor-producer,Reference,Written by a tool,""
@@ -3602,6 +3805,7 @@ exit 0
 |   docs/links,Reference,Links in each form,""
 |   docs/no-frontmatter,"",no-frontmatter,""
 |   docs/numeric-title,Reference,numeric-title,""
+|   docs/path-fields,Reference,Path fields,""
 |   docs/sources-author,Reference,Sources with authors,""
 |   docs/sources-bare,Reference,Sources as one mapping,""
 |   docs/sources-list,Reference,Sources as a list,""
@@ -3615,7 +3819,7 @@ exit 0
 -- stderr: empty
 -- files: unchanged
 
-== 90 final-link-list: superbee link list
+== 93 final-link-list: superbee link list
 exit 0
 -- stdout
 | count: 6
@@ -3629,18 +3833,18 @@ exit 0
 -- stderr: empty
 -- files: unchanged
 
-== 91 final-history: superbee doc history docs/target
+== 94 final-history: superbee doc history docs/target
 exit 0
 -- stdout
 | id: docs/target
 | count: 1
 | versions[1]{version,actor,timestamp}:
-|   "sha256:0511ad4232d7c6dc2ebb2bcd26ffa1935f5c75e2adaa767b1c9c33a4a0346d26","process:edition-harness","2026-06-01T12:49:00.000Z"
-| help[2]: "Local bundle: current version only; no prior versions are retained.","npx --no-install superbee doc update docs/target --expected-version sha256:0511ad4232d7c6dc2ebb2bcd26ffa1935f5c75e2adaa767b1c9c33a4a0346d26"
+|   "sha256:018b286963464df612e44e7d8e3f2a3279296d6560df0891fb10de267d8f1a36","process:edition-harness","2026-06-01T12:51:00.000Z"
+| help[2]: "Local bundle: current version only; no prior versions are retained.","npx --no-install superbee doc update docs/target --expected-version sha256:018b286963464df612e44e7d8e3f2a3279296d6560df0891fb10de267d8f1a36"
 -- stderr: empty
 -- files: unchanged
 
-== 92 init-default-edition: superbee init --dir {{bundle}}/fresh-bundle
+== 95 init-default-edition: superbee init --dir {{bundle}}/fresh-bundle
 exit 0
 -- stdout
 | init: ok

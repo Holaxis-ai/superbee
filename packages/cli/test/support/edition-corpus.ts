@@ -91,6 +91,19 @@ fields:
       - done
 `, "# Work Item\n\nWorkflow state lives in superbee_progress_status.\n"),
 
+  // A Kind that requires the first edition's attribution field on every edition (D2).
+  "conventions/signed-record.md": fm(`
+type: Convention
+title: Signed Record
+governs: Signed Record
+description: A record that must name who wrote it last.
+path: signed/
+fields:
+  required:
+    - title
+    - actor
+`, "# Signed Record\n\nCarries actor on every edition.\n"),
+
   // Clocks in each accepted and refused form (D3, D5, D6, D7), all older than the Kind's horizon.
   "notes/generated-zulu.md": fm(`
 type: Field Note
@@ -306,6 +319,14 @@ type: Reference
 title: Link target
 status: stable
 `, "The target of every link. *Emphasis* stays.\n"),
+  // Path fields that resolve on 0.3: a relative source and a bundle-absolute computation (D16).
+  "docs/path-fields.md": fm(`
+type: Reference
+title: Path fields
+sources:
+  - resource: target.md
+computation: /docs/target.md
+`, "Points at the target through path fields only.\n"),
   "docs/untyped.md": fm(`
 title: Untyped document
 `, "No type, so not a concept on every edition.\n"),
@@ -397,9 +418,11 @@ export const EDITION_OPERATIONS: readonly { readonly id: string; readonly argv: 
   { id: "op-history", argv: ["op", "run", "documents.history.v1", "--input", '{"documentId":"docs/target"}'] },
   { id: "op-views", argv: ["op", "run", "views.list.v1"] },
   // The contract refuses a bundle holding a malformed document; remove it and read the graph again.
-  { id: "delete-malformed", argv: ["delete", "--doc-key", "docs/broken-yaml.md"] },
+  { id: "delete-malformed", argv: ["delete", "--doc-key", "docs/broken-yaml.md", "--expected-version", "{{version:docs/broken-yaml.md}}"] },
   { id: "op-graph-clean", argv: ["op", "run", "bundles.graph.v1"] },
   { id: "op-relationships-clean", argv: ["op", "run", "documents.relationships.v1", "--input", '{"documentId":"docs/links"}'] },
+  { id: "op-relationships-path-fields", argv: ["op", "run", "documents.relationships.v1", "--input", '{"documentId":"docs/path-fields"}'] },
+  { id: "link-show-path-fields", argv: ["link", "show", "docs/path-fields"] },
 
   // Writes through the commands.
   { id: "write-new", argv: ["doc", "write", "docs/new-note", "--type", "Reference", "--title", "New note", "--body", "Links to [target](target.md).\n"] },
@@ -424,6 +447,7 @@ export const EDITION_OPERATIONS: readonly { readonly id: string; readonly argv: 
   { id: "new-work-item", argv: ["new", "Work Item", "work-items/third", "--title", "Third work item", "--superbee_progress_status", "todo", "--link", "depends on=work-items/first"] },
   { id: "new-work-item-invalid", argv: ["new", "Work Item", "work-items/invalid", "--title", "Invalid", "--superbee_progress_status", "unknown"] },
   { id: "new-legacy-task", argv: ["new", "Legacy Task", "legacy-tasks/third", "--title", "Third legacy task", "--status", "todo"] },
+  { id: "new-signed-record", argv: ["new", "Signed Record", "signed/first", "--title", "First signed record"] },
   { id: "new-field-note", argv: ["new", "Field Note", "notes/new", "--title", "New field note"] },
   { id: "update-work-item-status", argv: ["doc", "update", "work-items/first", "--superbee_progress_status", "done"] },
   { id: "update-legacy-task-status", argv: ["doc", "update", "legacy-tasks/first", "--status", "done"] },
