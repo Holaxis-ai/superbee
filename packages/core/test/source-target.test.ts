@@ -452,3 +452,16 @@ test("a permanent overlay hold retains the whole qualified group and discards it
   assert.ok(saved.pending_commit); assert.deepEqual(saved.records, old.records); assert.deepEqual(saved.cursor, old.cursor);
   assert.deepEqual(adapter.snapshot(), accepted); assert.equal(adapter.stagedSnapshot(), null);
 });
+
+test("edition support: a source target binds only an OKF 0.2 content bundle", async () => {
+  const w = await world();
+  const values: Record<string, string | undefined> = { "0.1": "0.1", "0.2": "0.2", "0.3": "0.3", undeclared: undefined, unknown: "0.4" };
+  const expected: Record<string, string> = { "0.1": "source target binding/Kind/edition mismatch", "0.2": "ok", "0.3": "source target binding/Kind/edition mismatch",
+    undeclared: "source target binding/Kind/edition mismatch", unknown: "source target binding/Kind/edition mismatch" };
+  for (const [edition, okfVersion] of Object.entries(values)) {
+    let got = "ok";
+    try { await w.adapter({ overlay: { content: { bundle: w.bundle, registry: w.registry, okfVersion: okfVersion as "0.2" }, policy: w.bound.policy, actor: "process:synthetic", overlays: await buildSourceIndex(w.bundle) } }); }
+    catch (error) { got = (error as Error).message; }
+    assert.equal(got, expected[edition], edition);
+  }
+});

@@ -271,3 +271,35 @@ test("a v0.2 step removing an optional owned list writes unset and the key is go
   const fm = (await w.read(ITEM)).doc.frontmatter as Record<string, unknown>;
   assert.deepEqual([Object.hasOwn(fm, "labels"), fm.assignees], [false, ["kai", "sam"]]);
 });
+
+test("edition support: the record overlay writes OKF 0.1, 0.2 and 0.3; its list and grouped sources writes need 0.2 or 0.3", async () => {
+  const roots: Record<string, [built: "0.1" | "0.2" | "0.3", root: string | undefined]> = {
+    "0.1": ["0.1", undefined], "0.2": ["0.2", undefined], "0.3": ["0.3", undefined],
+    undeclared: ["0.1", "---\ntitle: Root\n---\n# overlay-content\n"], unknown: ["0.2", "---\nokf_version: '0.4'\n---\n# overlay-content\n"],
+  };
+  const held = (field: string) => `INVALID_INPUT: ${field === "sources" ? "the grouped sources write needs an OKF v0.2 or v0.3 bundle" : "an owned list field is written by field actions, which need an OKF v0.2 or v0.3 bundle"} ${JSON.stringify({ reason: "grouped-shape-needs-v0.2", field })}`;
+  const expected: Record<string, [list: string, grouped: string]> = {
+    "0.1": [held("labels"), held("sources")], "0.2": ["applied", "applied"], "0.3": ["applied", "applied"],
+    undeclared: [held("labels"), held("sources")],
+    unknown: ["record-overlay writes OKF 0.1, 0.2 and 0.3 bundles, not 0.4", "record-overlay writes OKF 0.1, 0.2 and 0.3 bundles, not 0.4"],
+  };
+  for (const [edition, [built, root]] of Object.entries(roots)) {
+    const w = await overlayWorld({ edition: built, conventions: { "conventions/work-item": WORK_ITEM } });
+    const kind = w.content.registry.kinds.get("Work Item")!;
+    const policy = readOverlayPolicy({ id: FEED, frontmatter: { url: PROVIDER, target_kind: "Work Item", owned_fields: OWNED } as unknown as Frontmatter }, { targetKind: kind });
+    const steps = [ownedStep, (v: Version) => ownedStep(v, { title: { from: "Crash on save", to: "Renamed" } }, { sources: { number: 42 } } as never)];
+    const got: string[] = [];
+    for (const [index, step] of steps.entries()) {
+      const version = await w.put(`${ITEM}-${index}`, itemDoc({ labels: ["a"] }));
+      if (root !== undefined) await w.contentBackend.writeReserved("", "index.md", root);
+      const planned = index === 0 ? ownedStep(version, { labels: { from: ["a"], to: ["a", "b"] } }, { target: `${ITEM}-${index}` }) : { ...step(version), target: `${ITEM}-${index}` } as OverlayStep;
+      try {
+        const r = await applyRecordOverlay(planOf([planned]), ctxOf(w, policy));
+        const first = r.results[0]!;
+        got.push(first.outcome === "refused" ? `${first.code}: ${first.message} ${JSON.stringify(first.details)}` : first.outcome);
+      } catch (error) { got.push((error as Error).message); }
+      if (root !== undefined) await w.contentBackend.writeReserved("", "index.md", `---\nokf_version: '${built}'\n---\n# overlay-content\n`);
+    }
+    assert.deepEqual(got, expected[edition], edition);
+  }
+});

@@ -172,3 +172,16 @@ test("the local ports run it with the door's actor; the tools table has its row;
   assert.equal(operationTool("documents.verify.v1")?.toolName, "verify_document");
   assert.deepEqual(TRUST_TIERS, CORE_TRUST_TIERS);
 });
+
+test("edition support: verification needs OKF 0.2 or 0.3, and the refusal says so", async () => {
+  assert.equal((documentsVerifyContract.messages as Record<string, string>).verification_unsupported,
+    "This bundle's OKF edition defines no verification events (they need OKF 0.2 or 0.3); nothing was saved.");
+  const declared: Record<string, string | undefined> = { "0.1": "0.1", "0.2": "0.2", "0.3": "0.3", undeclared: undefined, unknown: "0.4" };
+  const expected: Record<string, string> = { "0.1": "verification_unsupported", "0.2": "ok", "0.3": "ok", undeclared: "verification_unsupported", unknown: "verification_unsupported" };
+  for (const [edition, value] of Object.entries(declared)) {
+    const { store } = await bundle(value === "0.1" || value === undefined ? "0.1" : "0.2");
+    if (value !== "0.1") await store.writeReserved("", "index.md", value === undefined ? "---\ntitle: Root\n---\n" : `---\nokf_version: "${value}"\n---\n`);
+    const answer = await run(store, { documentId: "tasks/a" }) as { ok: boolean; error?: { code: string } };
+    assert.equal(answer.ok ? "ok" : answer.error!.code, expected[edition], edition);
+  }
+});

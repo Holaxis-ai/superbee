@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { initBundle, readDoc, writeDoc } from "@superbee/core";
@@ -210,4 +210,32 @@ test("--stale-after wording names every edition that supports it, never 'v0.2 on
       return true;
     });
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("edition support: --stale-after on every edition, for write, update and new", async () => {
+  const roots: Record<string, string | null> = { "0.1": "'0.1'", "0.2": "'0.2'", "0.3": "'0.3'", undeclared: null, unknown: "'0.4'" };
+  const needs = "--stale-after requires an OKF v0.2 or v0.3 bundle; this bundle retains v0.1. Omit the flag or explicitly migrate the bundle first.";
+  const unknown = "This bundle declares OKF edition '0.4', which this version of Superbee does not know. It can still read the bundle but will not write to it; it writes OKF 0.1, 0.2 and 0.3.";
+  const expected: Record<string, Record<Command, string>> = {
+    "0.1": { write: needs, update: needs, new: needs },
+    "0.2": { write: "ok", update: "ok", new: "ok" },
+    "0.3": { write: "ok", update: "ok", new: "ok" },
+    undeclared: { write: needs, update: needs, new: needs },
+    unknown: { write: unknown, update: unknown, new: needs },
+  };
+  const got: Record<string, Record<string, string>> = {};
+  for (const [edition, declared] of Object.entries(roots)) {
+    got[edition] = {};
+    for (const command of COMMANDS) {
+      const dir = await fixture("0.2");
+      try {
+        const index = path.join(dir, "index.md");
+        const root = await readFile(index, "utf8");
+        await writeFile(index, root.replace(/^okf_version: .*\n/m, declared === null ? "" : `okf_version: ${declared}\n`));
+        try { await run(command, dir, ["--stale-after", INSTANT]); got[edition]![command] = "ok"; }
+        catch (error) { got[edition]![command] = (error as Error).message; }
+      } finally { await rm(dir, { recursive: true, force: true }); }
+    }
+  }
+  assert.deepEqual(got, expected);
 });

@@ -1203,3 +1203,15 @@ test("edition: on an OKF 0.3 bundle a replace carries the expected-edition heade
     assert.equal(replace!.expectedOkfVersion, okfVersion === "0.3" ? "0.3" : null, okfVersion);
   }
 });
+
+test("edition support: the hosted write side knows OKF 0.1, 0.2 and 0.3; only a 0.3 replace names its edition", async () => {
+  // An undeclared root is a blank value; an unknown one is any other.
+  const values: Record<string, string> = { "0.1": "0.1", "0.2": "0.2", "0.3": "0.3", undeclared: "", unknown: "0.4" };
+  for (const [edition, okfVersion] of Object.entries(values)) {
+    const host = fakeHost({ okfVersion });
+    const base = host.seed("notes/one", "one");
+    const replaced = await clientOf(host.fetch).write(BUNDLE, { id: "notes/one", document: doc("one edited"), expectedVersion: base });
+    assert.equal(replaced.status, "committed", edition);
+    assert.equal(writes(host.sent)[0]!.expectedOkfVersion, edition === "0.3" ? "0.3" : null, edition);
+  }
+});

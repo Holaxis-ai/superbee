@@ -77,3 +77,19 @@ test("a failed commit reports the overlay's typed refusal and keeps other thrown
  assert.deepEqual(commitRefusal(new OverlayRefusal("POLICY_INVALID","owned-field steps need the policy's provider identity",{reason:"Not A Token!"})),{code:"POLICY_INVALID",message:"owned-field steps need the policy's provider identity"});
  assert.deepEqual(commitRefusal(new Error("provider text https://private.example/secret")),{code:"unclassified"});
 });
+
+test("edition support: local source runs bind and store OKF 0.1, 0.2 and 0.3 bundles",()=>fixture(async f=>{
+ const values:Record<string,string|undefined>={"0.1":"0.1","0.2":"0.2","0.3":"0.3",undeclared:undefined,unknown:"0.4"};
+ const refused='Local source operation refused (okf_edition_unsupported): source feeds write OKF 0.1, 0.2 and 0.3 bundles, and this bundle declares OKF "0.4".';
+ const bound:Record<string,string>={"0.1":"0.1","0.2":"0.2","0.3":"0.3",undeclared:"0.1",unknown:refused};
+ const stored:Record<string,string>={"0.1":"ok","0.2":"ok","0.3":"ok",undeclared:"state_invalid",unknown:"state_invalid"};
+ for(const [edition,value] of Object.entries(values)){
+  let got:string;try{got=sourceEdition(value);}catch(error){got=(error as Error).message;}
+  assert.equal(got,bound[edition],edition);
+  const consent={v:1,acquisition:"local-snapshot",root:f.root,feed:"feeds/one",document_version:"fixture",core_binding_digest:`sha256:${"a".repeat(64)}`,edition:value,bounds:{input_bytes:2097152,records:10000,envelope_bytes:4194304}};
+  const e={...f.envelope,binding:{...f.envelope.binding,consent,digest:sourceDigest(consent)}};
+  await writeFile(join(canonicalUserStateDir(f.home),f.file),JSON.stringify(e),{mode:0o600});
+  try{await readSourceEnvelope(f.file,f.home);got="ok";}catch(error){got=String((error as {details?:{reason:string}}).details?.reason);}
+  assert.equal(got,stored[edition],edition);
+ }
+}));
