@@ -6,7 +6,7 @@
 // control and format characters removed (escaped under --json), and the record says so.
 import { parseArgs } from "node:util";
 
-import type { InboxEntry, InboxItemState, InboxListInput, InboxProducerFacts, InboxThread } from "@superbee/core/hosted-client";
+import type { InboxEntry, InboxItemState, InboxListInput, InboxProducerFacts, InboxThread } from "../hosted-client/index.js";
 
 import { parseLeafOrUsage } from "../args.js";
 import { CLI_LEAVES } from "../command-spec.js";

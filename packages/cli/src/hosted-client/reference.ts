@@ -5,7 +5,7 @@
 // by the host among the person's own workspaces. The bundle id part is held to the one rule
 // `isHostedBundleId` states, so a reference never carries an id a bare one could not.
 
-import { isHostedBundleId } from "../dependencies.js";
+import { isHostedBundleId } from "@superbee/core/dependencies";
 
 /** One lowercase DNS label: the host's workspace slug grammar. */
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;

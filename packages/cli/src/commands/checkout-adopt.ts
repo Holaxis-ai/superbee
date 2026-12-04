@@ -51,7 +51,7 @@ import {
   type CheckoutBinding,
 } from "../hosted/binding.js";
 import { relocateCatalogEntry } from "../catalog.js";
-import { readBundleListing } from "@superbee/core/hosted-client";
+import { readBundleListing } from "../hosted-client/index.js";
 import { syncRoutePrefix } from "../hosted/client.js";
 import { parseHostedBundleReference } from "../hosted/reference.js";
 import { recordPulled } from "../hosted/freshness.js";

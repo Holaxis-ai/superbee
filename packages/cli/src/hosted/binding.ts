@@ -140,7 +140,7 @@ export function checkoutLockName(canonicalPath: string): string {
 }
 
 /** `sha256:<hex>` of the checkout id: the recovery binding's `installation`, never the id itself. */
-export { checkoutBindingDigest } from "@superbee/core/hosted-client";
+export { checkoutBindingDigest } from "../hosted-client/index.js";
 
 export function newCheckoutId(): string {
   return randomUUID();

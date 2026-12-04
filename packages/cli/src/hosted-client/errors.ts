@@ -1,4 +1,4 @@
-import { RemoteError } from "../remote-error.js";
+import { RemoteError } from "@superbee/core/remote";
 
 /** The code of {@link HostedRouteNotServed}. */
 export const ROUTE_NOT_SERVED = "ROUTE_NOT_SERVED";

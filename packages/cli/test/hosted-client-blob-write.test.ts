@@ -1,3 +1,4 @@
+/// <reference lib="es2024.promise" />
 /**
  * `HostedClient.writeBlob`, `deleteBlob`, `lookupBlobWrite`, `settleBlobWrite`, `forgetBlobWrite`,
  * `heldBlobWrites`, `blobHeads`, `blobHead` and `readBlob`, and their owner `driveJournaledBlob`.
@@ -30,14 +31,14 @@ import {
 } from "../src/hosted-client/index.js";
 import { openHostedClientJournalWith } from "../src/hosted-client/journal.js";
 import { HostedClientJournalError } from "../src/hosted-client/node.js";
-import { checkBlobAdmission, isOrdinaryBlobKey, prepareBlobIntent, type BlobIntentRecord, type BlobTargetScope } from "../src/blob-journal.js";
-import { FILE_JOURNAL_LOG, FILE_JOURNAL_SNAPSHOT, FileJournaledBackend } from "../src/file-journaled-backend.js";
-import { OPEN_LOG, type FileJournalHandle } from "../src/file-journaled-backend-internal.js";
-import { IntentStateConflict, JournalGuardConflict } from "../src/journaled-backend.js";
-import { createFetchCarrier, decodeHostedCapabilities } from "../src/hosted-transport/index.js";
+import { checkBlobAdmission, isOrdinaryBlobKey, prepareBlobIntent, type BlobIntentRecord, type BlobTargetScope } from "@superbee/core/storage";
+import { FILE_JOURNAL_LOG, FILE_JOURNAL_SNAPSHOT, FileJournaledBackend } from "@superbee/core/file-journaled-backend";
+import { OPEN_LOG, type FileJournalHandle } from "../../core/dist/file-journaled-backend-internal.js";
+import { IntentStateConflict, JournalGuardConflict } from "@superbee/core/journaled-backend";
+import { createFetchCarrier, decodeHostedCapabilities } from "@superbee/core/hosted-transport";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const FIXTURES = path.join(HERE, "fixtures", "hosted-sync-v1");
+const FIXTURES = path.join(HERE, "../../core/test/fixtures/hosted-sync-v1");
 interface Exchange {
   route: string;
   request: { headers: Record<string, string>; body?: string; bodyBase64?: string };
@@ -973,7 +974,7 @@ test("forget: only an unknown write, only after one lookup answers absent; a fou
     const client = clientOf(fetch, { blobJournal });
     assert.deepEqual(await client.forgetBlobWrite(pending.requestId), { requestId: pending.requestId, key: CAFE, operation: "replace", status: "kept", reason: "not_unknown", state: "pending" });
     assert.equal((await client.forgetBlobWrite(inFlight.requestId)).status, "kept");
-    assert.deepEqual(sent, []);
+    assert.equal(sent.length, 0);
     assert.deepEqual(await client.forgetBlobWrite(absentRow.requestId), { requestId: absentRow.requestId, key: CAFE, operation: "create", status: "forgotten" });
     assert.deepEqual(blobRoutes(sent), ["outcome"]);
     assert.equal(sent.find((s) => s.route === "outcome")!.headers.get("x-superbee-checkout"), FIXTURE_BINDING);
@@ -1182,7 +1183,7 @@ test("credentials: a credential header fetch cannot carry is denied before sendi
   const host = fakeHost();
   let bad = false;
   const blobJournal = createMemoryBlobJournal();
-  const client = clientOf(host.fetch, { blobJournal, credentials: async () => (bad ? { "bad header": "x" } : { Authorization: "Bearer ok" }) });
+  const client = clientOf(host.fetch, { blobJournal, credentials: async (): Promise<Record<string, string>> => (bad ? { "bad header": "x" } : { Authorization: "Bearer ok" }) });
   await client.blobHeads(BUNDLE);
   bad = true;
   await assert.rejects(client.writeBlob(BUNDLE, { key: "a.svg", bytes: text("1"), contentType: SVG, expectAbsent: true }), (error: unknown) => error instanceof HostedBlobWriteNotSent && error.reason === "credentials_unavailable" && error.held);

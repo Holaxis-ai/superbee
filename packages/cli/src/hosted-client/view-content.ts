@@ -11,11 +11,11 @@
 // read's html against its version and byte count, an update's version against the html sent), so
 // a stored page is never reported under a version it does not have. Uploading never approves
 // execution: that stays a separate act (a hosted app slot's approval, a site's pin).
-import { isAnyEntryKey, isAnyRegistryId, isViewEntryKey, isViewRegistryId, parseRegistration, VIEW_ENTRY_PREFIX, VIEW_REGISTRY_PREFIX } from "../page.js";
-import { malformed } from "../remote-error.js";
-import { sha256HexOfBytes } from "../sha256.js";
-import { REFUSAL_CODE } from "../hosted-transport/index.js";
-import { stripHostText } from "../host-text.js";
+import { isAnyEntryKey, isAnyRegistryId, isViewEntryKey, isViewRegistryId, parseRegistration, VIEW_ENTRY_PREFIX, VIEW_REGISTRY_PREFIX } from "@superbee/core/page";
+import { malformed } from "@superbee/core/remote";
+import { blobVersion, isContentVersion } from "@superbee/core/versioning";
+import { REFUSAL_CODE } from "@superbee/core/hosted-transport";
+import { stripHostText } from "@superbee/core";
 
 export const VIEW_CONTENT_READ_OPERATION = "views.content.read.v1";
 export const VIEW_CONTENT_UPDATE_OPERATION = "views.content.update.v1";
@@ -42,19 +42,18 @@ export const VIEW_DESCRIPTION_MAX_CHARS = 320;
 export const VIEW_CREATE_ACCESS = ["bundle-read", "none"] as const;
 export type HostedViewCreateAccess = (typeof VIEW_CREATE_ACCESS)[number];
 
-const VERSION = /^sha256:[0-9a-f]{64}$/;
 const REQUEST_ID = /^[\x21-\x7e]{1,256}$/;
 const CONTENT_TYPE = /^[\x20-\x7e]{1,256}$/;
 const REFUSAL_MESSAGE_CHARS = 500;
 
 /** True for a version token in the content-version grammar (`sha256:` and 64 lowercase hex digits). */
 export function isViewContentVersion(value: unknown): value is string {
-  return typeof value === "string" && VERSION.test(value);
+  return isContentVersion(value);
 }
 
 /** The version of a page's exact UTF-8 bytes. */
 export function viewContentVersion(bytes: Uint8Array): string {
-  return `sha256:${sha256HexOfBytes(bytes)}`;
+  return blobVersion(bytes);
 }
 
 export interface HostedViewContentReadRequest {

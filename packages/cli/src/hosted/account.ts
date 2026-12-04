@@ -14,7 +14,7 @@ import { cliInvocation } from "../invocation.js";
 import { defaultHostedAuthDeps, ensureHostedAccessToken, hostArgument, requireHostedBundleHost, SignedOutError, workspaceForNamedHost, type HostedAuthDeps } from "../hosted-auth/session.js";
 import { resolveHostedTarget, type HostedTarget } from "../hosted-auth/discovery.js";
 import type { CheckoutBinding } from "./binding.js";
-import type { HostedIdentity, HostedWorkspace } from "@superbee/core/hosted-client";
+import type { HostedIdentity, HostedWorkspace } from "../hosted-client/index.js";
 import { createHostedSyncClient, type HostedSyncClient } from "./client.js";
 import { readDefaultWorkspace } from "./defaults.js";
 import { hostedBundleReferenceText, type HostedBundleReference } from "./reference.js";

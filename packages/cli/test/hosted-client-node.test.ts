@@ -1,5 +1,5 @@
 /**
- * `@superbee/core/hosted-client/node`: `downloadExport` against the `/sync/v1/export` golden
+ * `@superbee/cli/hosted-client`: `downloadExport` against the `/sync/v1/export` golden
  * exchanges (`fixtures/hosted-sync-v1/`): a whole archive from a host from before paging, a paged
  * export joined, a stream stopped part way, a tampered entry and a digest mismatch, an answer past
  * what an export carries, a host without the route, the host's refusals, and abort. None of them
@@ -21,10 +21,10 @@ import {
   isHostedExportError,
   MAX_EXPORT_BYTES,
 } from "../src/hosted-client/node.js";
-import { crc32, exportProvenance, readStoredZip, verifyExport } from "../src/portable-export.js";
+import { crc32, exportProvenance, readStoredZip, verifyExport } from "@superbee/core/portable-export";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const FIXTURES = path.join(HERE, "fixtures", "hosted-sync-v1");
+const FIXTURES = path.join(HERE, "../../core/test/fixtures/hosted-sync-v1");
 const ORIGIN = "https://hosted.example";
 const BUNDLE = "notes.a";
 
@@ -69,7 +69,7 @@ function host(answer: (n: number, body: Record<string, unknown>) => Response) {
     const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
     sent.push({ path: new URL(String(input)).pathname, body });
     return answer(sent.length, body);
-  }) as typeof fetch;
+  }) as typeof globalThis.fetch;
   return { fetch, sent };
 }
 

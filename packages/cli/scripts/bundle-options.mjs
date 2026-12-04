@@ -38,10 +38,6 @@ export const workspaceAliases = {
       "@superbee/core/file-journaled-backend": r("../core/src/file-journaled-backend.ts"),
       "@superbee/core/filesystem-push-role": r("../core/src/filesystem-push-role.ts"),
       "@superbee/core/governed-body-write": r("../core/src/governed-body-write.ts"),
-      // The Node-only subpath needs its own entry, or the `hosted-client` alias would read it as
-      // that file with `/node` appended. esbuild matches the longest alias, so order is irrelevant.
-      "@superbee/core/hosted-client/node": r("../core/src/hosted-client/node.ts"),
-      "@superbee/core/hosted-client": r("../core/src/hosted-client/index.ts"),
       "@superbee/core/hosted-transport": r("../core/src/hosted-transport/index.ts"),
       "@superbee/core/indexeddb-backend": r("../core/src/indexeddb-backend.ts"),
       "@superbee/core/journaled-backend": r("../core/src/journaled-backend.ts"),

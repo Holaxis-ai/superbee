@@ -62,8 +62,8 @@ import {
   type ArchiveEntry,
   type VerifiedExport,
 } from "../hosted/export-archive.js";
-import { isMalformedAnswer, isRouteNotServed } from "@superbee/core/hosted-client";
-import { downloadExport, EXPORT_WINDOW_MS, isHostedExportError } from "@superbee/core/hosted-client/node";
+import { isMalformedAnswer, isRouteNotServed } from "../hosted-client/index.js";
+import { downloadExport, EXPORT_WINDOW_MS, isHostedExportError } from "../hosted-client/node.js";
 
 export { IN_PLACE_STAGING } from "../hosted/export-archive.js";
 

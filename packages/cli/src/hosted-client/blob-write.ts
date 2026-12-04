@@ -3,16 +3,18 @@
 // journaled sequence (admit, durable claim, delivery, persisted patch, retirement) over the pure
 // blob transition rules in `blob-journal.ts` and `performHostedBlobDelivery`; the client methods
 // below add only the capability gate, scope, serialization and the result's shape.
-import type { BlobHead } from "../blob-contract.js";
 import {
   BlobAdmissionConflict,
   blobIntentResendable,
   blobNonExecutionPatch,
   checkBlobAdmission,
   decodePreparedBlobIntent,
+  isContentVersion,
+  isWriteRequestId,
   prepareBlobIntent,
   type BlobAdmissionCheck,
   type BlobDeletionHold,
+  type BlobHead,
   type BlobIntentPatch,
   type BlobIntentRecord,
   type BlobJournalGuard,
@@ -22,29 +24,27 @@ import {
   type BlobReceipt,
   type BlobTargetScope,
   type PreparedBlobIntent,
-} from "../blob-journal.js";
-import { isHostedBundleId } from "../dependencies.js";
-import { captureJournalValue, equalJournalValue, JournalGuardConflict, type MetaRecord } from "../journaled-backend.js";
-import { RemoteError } from "../remote-error.js";
-import { sha256HexOfBytes } from "../sha256.js";
-import type { OperationState, Sleep } from "../uncertain-write.js";
-import { mintRequestId } from "../uncertain-write.js";
-import { isContentVersion } from "../version-transport.js";
-import { isAgentLabelVia, isWriteBinding, isWriteRequestId } from "../write-identity.js";
-import type { Version } from "../types.js";
+  type Version,
+} from "@superbee/core/storage";
+import { isHostedBundleId } from "@superbee/core/dependencies";
+import { captureJournalValue, equalJournalValue, JournalGuardConflict, type MetaRecord } from "@superbee/core/journaled-backend";
+import { RemoteError } from "@superbee/core/remote";
+import { blobVersion } from "@superbee/core/versioning";
+import { mintRequestId, type OperationState, type Sleep } from "@superbee/core/uncertain-write";
 import {
   createHostedBlobReadAdapter,
   createHostedBlobWriteAdapter,
   HostedCarrierError,
   HostedReadAdapterError,
   isAcceptedDeletionCount,
+  isAgentLabelVia,
   type BlobWriteExpected,
   type HostedBlobHeads,
   type HostedBlobRead,
   type HostedBlobWriteAdapter,
   type HostedCapabilities,
   type HostedCarrier,
-} from "../hosted-transport/index.js";
+} from "@superbee/core/hosted-transport";
 import { performHostedBlobDelivery, type HostedBlobDeliveryOutcome, type HostedBlobDeliveryResult } from "./blob-delivery.js";
 import { HostedBlobWritesNotServed, HostedRouteNotServed } from "./errors.js";
 import { dropWriteSide, untilAborted, writeSide, writeSignal, type HostedWriteContext, type WriteSide } from "./write.js";
@@ -313,7 +313,7 @@ async function drive(journal: BlobJournaledBackend, context: JournaledBlobContex
       lifetime: undefined as AbortSignal | undefined,
     };
     const identity = prepared.identity;
-    const identityValid = isWriteRequestId(identity.requestId) && isWriteBinding(identity.binding) && (identity.via === undefined || isAgentLabelVia(identity.via));
+    const identityValid = isWriteRequestId(identity.requestId) && isContentVersion(identity.binding) && (identity.via === undefined || isAgentLabelVia(identity.via));
     /** Why a send that never reached the host did not: `undefined` when it may have. */
     const notDispatched = (): BlobNotDispatchedCode | undefined => {
       const seen = probe.settled ?? { calls: probe.calls, denied: undefined, ended: false };
@@ -858,7 +858,7 @@ export function hostedWriteBlob(context: HostedBlobContext, bundleId: string, in
   if (options.acceptDeletes !== undefined) throw new TypeError("acceptDeletes belongs only to a delete");
   // Copied before any await, so a caller mutating its buffer cannot change what is recorded.
   const copy = new Uint8Array(bytes);
-  const version = `sha256:${sha256HexOfBytes(copy)}` as Version;
+  const version = blobVersion(copy);
   const intent: BlobWriteExpected = creates
     ? { operationId: "blobs.create.v1", key, expectedVersion: null, expectedContentType: null, version, contentType }
     : { operationId: "blobs.replace.v1", key, expectedVersion: input.expected!.version, expectedContentType: input.expected!.contentType, version, contentType };

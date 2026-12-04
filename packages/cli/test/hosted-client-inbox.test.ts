@@ -1,5 +1,5 @@
 /**
- * `createHostedInbox` (`@superbee/core/hosted-client`) against the attention routes' wire as the
+ * `createHostedInbox` (`@superbee/cli/hosted-client`) against the attention routes' wire as the
  * hosted gateway serves it (`POST <prefix>/attention/<operationId>`, `Superbee-Workspace`, the
  * catalog's `{ ok, operationId, data | error }`): each method's route and body, the typed refusals
  * in this client's own words, the workspace header's uniform refusal, a gateway from before the

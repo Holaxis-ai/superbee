@@ -2,7 +2,7 @@
  * The hosted client's durable intent store: a {@link HostedIntentStore} over a private
  * `FileJournaledBackend` directory, so a process that exits with a write `unknown` finds it again
  * (`heldWrites`) and settles it (`settleWrite`) after a restart. Node only; reached through
- * `@superbee/core/hosted-client/node`.
+ * `@superbee/cli/hosted-client`.
  *
  * The directory holds the backend's own log and snapshot, in its supported on-disk format. Each
  * held document write is one meta row, `hosted-client.write.<requestId>`, each held blob write
@@ -19,10 +19,10 @@ import {
   FILE_JOURNAL_SNAPSHOT,
   FileJournaledBackend,
   type FileJournaledBackendOptions,
-} from "../file-journaled-backend.js";
+} from "@superbee/core/file-journaled-backend";
 import type { HostedIntentStore, HostedWriteIntent } from "./write.js";
-import { captureJournalValue, JournalGuardConflict } from "../journaled-backend.js";
-import { decodePreparedBlobIntent, type BlobJournaledBackend, type BlobJournalMutationOptions } from "../blob-journal.js";
+import { captureJournalValue, JournalGuardConflict } from "@superbee/core/journaled-backend";
+import { decodePreparedBlobIntent, type BlobJournaledBackend, type BlobJournalMutationOptions } from "@superbee/core/storage";
 
 /** The marker row's key. */
 export const HOSTED_CLIENT_JOURNAL_MARKER = "hosted-client.journal";

@@ -1,13 +1,7 @@
 /**
- * `@superbee/core/hosted-client/node`: the hosted client's Node-only half, a supported public API
- * under core's normal versioning. It holds the durable intent store (`openHostedClientJournal`,
- * in `journal.ts`), and it downloads a hosted bundle's portable export
- * (`<prefix>/export`) and verifies it with `@superbee/core/portable-export`, whose digests and
- * file placement need Node, so it is kept off the browser-safe `@superbee/core/hosted-client`.
- *
- * The result is a verified export or a typed failure, never files: a stopped, tampered or
- * oversized export is refused before anything is returned, and placing the verified entries is
- * the caller's (`materializeExport`, or its own staging).
+ * Open the Hosted client's durable journal or download and verify a portable export.
+ * Both use Core's Node implementations. Downloading returns verified entries without placing
+ * files. The caller decides how to materialize them.
  */
 import {
   ExportArchiveError,
@@ -15,12 +9,12 @@ import {
   MAX_EXPORT_BYTES,
   verifyExport,
   type VerifiedExport,
-} from "../portable-export.js";
-import { RemoteError } from "../remote-error.js";
+} from "@superbee/core/portable-export";
+import { RemoteError } from "@superbee/core/remote";
 import type { HostedClient } from "./client.js";
 import { HostedRouteNotServed } from "./errors.js";
 
-export { ExportArchiveError, MAX_EXPORT_BYTES, type VerifiedExport } from "../portable-export.js";
+export { ExportArchiveError, MAX_EXPORT_BYTES, type VerifiedExport } from "@superbee/core/portable-export";
 export {
   HOSTED_CLIENT_JOURNAL_COMPACT_FLOOR_BYTES,
   HOSTED_CLIENT_JOURNAL_SCHEMA_VERSION,
@@ -32,8 +26,8 @@ export {
   type HostedClientJournalProblem,
 } from "./journal.js";
 // The journal's other typed failures, re-exported (same identities) so a caller can tell them apart.
-export { FileJournalCorruptError, FileJournalFormatError, FileJournalUnavailableError } from "../file-journaled-backend.js";
-export { FilesystemMutationLockError } from "../filesystem-lock.js";
+export { FileJournalCorruptError, FileJournalFormatError, FileJournalUnavailableError } from "@superbee/core/file-journaled-backend";
+export { FilesystemMutationLockError } from "@superbee/core";
 
 /**
  * The host's export window: an export (or one page of a paged one) is answered within 60 s. A

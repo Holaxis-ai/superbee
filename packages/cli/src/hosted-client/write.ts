@@ -2,7 +2,7 @@
 // expected version, settled through the shared uncertain-write primitive over the whole-document
 // transport. The client owns only what an app without a checkout lacks: a binding (minted once
 // per client), an intent store the lookup rebuilds its request from, and the result's shape.
-import { okfVersionOfRootIndex } from "../engine.js";
+import { okfVersionOfRootIndex } from "@superbee/core/engine";
 import {
   createHostedReadAdapter,
   createPortRunner,
@@ -13,8 +13,8 @@ import {
   type HostedReadRoutes,
   type HostedRunDecisions,
   type WriteErrorCode,
-} from "../hosted-transport/index.js";
-import type { Version } from "../types.js";
+} from "@superbee/core/hosted-transport";
+import { isContentVersion, type Version } from "@superbee/core/storage";
 import {
   mintRequestId,
   performUncertainWrite,
@@ -22,9 +22,8 @@ import {
   type OperationState,
   type OperationTransport,
   type Outcome,
-} from "../uncertain-write.js";
-import { isContentVersion } from "../version-transport.js";
-import { versionOfBytes } from "../versioning.js";
+} from "@superbee/core/uncertain-write";
+import { versionOfBytes } from "@superbee/core/versioning";
 
 /** What one write asks: a create of an absent document, or a replace at exactly `expectedVersion`. */
 export type HostedWriteInput =

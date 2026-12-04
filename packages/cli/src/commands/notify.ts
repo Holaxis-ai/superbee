@@ -6,8 +6,8 @@
 import { parseArgs } from "node:util";
 
 import { stripHostText } from "@superbee/core";
-import { HOSTED_PRINCIPAL_ID } from "@superbee/core/hosted-client";
-import type { AttentionRequestInput, DirectoryListing, DirectoryMatchBy, DirectoryMember, InboxAppMeta, InboxRecipient, PersonItemKind } from "@superbee/core/hosted-client";
+import { HOSTED_PRINCIPAL_ID } from "../hosted-client/index.js";
+import type { AttentionRequestInput, DirectoryListing, DirectoryMatchBy, DirectoryMember, InboxAppMeta, InboxRecipient, PersonItemKind } from "../hosted-client/index.js";
 
 import { parseLeafOrUsage } from "../args.js";
 import { CLI_LEAVES } from "../command-spec.js";
@@ -269,12 +269,12 @@ async function recipientOf(argument: string, session: InboxSession, commandFor: 
       { reason: "recipient", recipient: argument.includes("@") ? "email" : "malformed" },
     );
   }
-  const core = await import("@superbee/core/hosted-client");
+  const hostedClient = await import("../hosted-client/index.js");
   let listing: DirectoryListing;
   try {
-    listing = await core.readDirectory(session.inbox);
+    listing = await hostedClient.readDirectory(session.inbox);
   } catch (error) {
-    if (core.isAttentionRefusal(error) && error.code === "not_found") {
+    if (hostedClient.isAttentionRefusal(error) && error.code === "not_found") {
       throw new CliError("FORBIDDEN", "this sign-in cannot list the workspace's teammates", {
         details: { host: session.target.origin, code: error.code, operation: error.operationId, reason: "directory_unavailable" },
         help: "name the recipient by principal id, or self",
@@ -290,11 +290,11 @@ async function recipientOf(argument: string, session: InboxSession, commandFor: 
       read: members.length,
     });
   }
-  const match = core.matchDirectoryMember(members, argument);
+  const match = hostedClient.matchDirectoryMember(members, argument);
   if (match.outcome === "matched") return { principalId: match.member.principalId, name: shownName(match.member), by: match.by };
 
   const sorted = [...(match.outcome === "none" ? members : match.candidates)].sort((a, b) =>
-    core.directoryNameKey(a.displayName ?? a.principalId).localeCompare(core.directoryNameKey(b.displayName ?? b.principalId)),
+    hostedClient.directoryNameKey(a.displayName ?? a.principalId).localeCompare(hostedClient.directoryNameKey(b.displayName ?? b.principalId)),
   );
   const shown = sorted.slice(0, CANDIDATES_SHOWN);
   const candidates = shown.map((member) => ({

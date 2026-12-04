@@ -187,7 +187,7 @@ test("N4: filesystem imports stay in named Node adapters, and the backend reache
   // client's journal only inspects the log store's own directory (its privacy, its file sizes).
   // The local search index keeps one derived file outside the bundle and refuses a path inside it;
   // it reads and stamps documents only through the backend.
-  assert.deepEqual(fsImporters, ["file-journaled-backend.ts", "filesystem-identity.ts", "filesystem-lock.ts", "hosted-client/journal.ts", "local-search-index.ts", "portable-export.ts"]);
+  assert.deepEqual(fsImporters, ["file-journaled-backend.ts", "filesystem-identity.ts", "filesystem-lock.ts", "local-search-index.ts", "portable-export.ts"]);
 
   const backend = importSpecifiers(await parse("backend.ts"));
   for (const banned of [...FS_SPECIFIERS, "node:crypto", "crypto", "./filesystem-lock.js"]) {
