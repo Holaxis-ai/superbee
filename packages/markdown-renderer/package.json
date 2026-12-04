@@ -1,6 +1,6 @@
 {
   "name": "@superbee/markdown-renderer",
-  "version": "0.4.11-pre.1",
+  "version": "0.4.11-pre.2",
   "type": "module",
   "description": "Bounded Markdown rendering for Superbee human interfaces.",
   "license": "Apache-2.0",
@@ -36,7 +36,7 @@
     "test": "node --test ./test/*.test.mjs"
   },
   "peerDependencies": {
-    "@superbee/core": "0.4.11-pre.1",
+    "@superbee/core": "0.4.11-pre.2",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
