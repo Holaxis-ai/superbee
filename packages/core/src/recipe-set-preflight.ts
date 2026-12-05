@@ -6,7 +6,7 @@ import { isBundleAlias } from './dependencies.js';
 import { assertSafeConceptId } from './paths.js';
 import { prepareRecipeInstall, inspectRecipeInstallTarget, definitionDigest, type PreparedRecipeInstall } from './recipe-lifecycle/index.js';
 import { sha256Hex } from './versioning.js';
-import type { OkfAuthoringVersion } from './okf-authoring.js';
+import type { OkfFeatureEdition } from './okf-authoring.js';
 import type { OkfDocument } from './types.js';
 export const RECIPE_PREFLIGHT_SCHEMA = 'recipe-set-preflight/v1' as const;
 export const RECIPE_PREFLIGHT_DIGEST_SCHEME = 'fixture-envelope-v1/utf16-code-unit-sorted-keys-and-file-paths/sha256' as const;
@@ -318,7 +318,7 @@ function assets(prepared: PreparedRecipeInstall): Map<string, OkfDocument | stri
 }
 /** Async for a uniform portable consumer contract; performs no IO, writes, or permission checks.
  * Observed definitions are compared in `okfVersion`, the edition of the bundle they come from. */
-export async function preflightRecipeSet(value: unknown, { okfVersion = '0.2' }: { okfVersion?: OkfAuthoringVersion } = {}): Promise<PreflightResult> {
+export async function preflightRecipeSet(value: unknown, { okfVersion = '0.2' }: { okfVersion?: OkfFeatureEdition<'recipe-retirement-consumer-preflight'> } = {}): Promise<PreflightResult> {
     let malformed: string[];
     try { malformed = shape(value); } catch { malformed = ['input']; }
     if (malformed.length)
