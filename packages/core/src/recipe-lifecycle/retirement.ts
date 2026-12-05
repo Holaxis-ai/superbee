@@ -124,18 +124,21 @@ async function consumersFor(
     unsupported_semantics: ["enum-value-compatibility", "type-compatibility", "write-intent-compatibility"] };
   if (!present) return out;
   const issue = (level: "partial" | "refused", code: string, at: string): void => { out.binding_issues.push({ level, code, at }); };
-  out.result = await preflightRecipeSet(supplied);
+  // Supplied definitions are compared in the bundle's edition; an unsupported one keeps 0.2 and is partial.
+  const edition = prepared && supportsEdition("recipe-retirement-consumer-preflight", local.okf_version) ? local.okf_version : undefined;
+  const okfVersion = edition ?? "0.2";
+  out.result = await preflightRecipeSet(supplied, { okfVersion });
   try { out.evidence_digest = recipePreflightDigest(supplied); } catch { issue("refused", "RETIREMENT_EVIDENCE_SHAPE", "input"); }
   if (out.result.issues.some(i => i.code === "INPUT_SHAPE")) { out.status = "refused"; return out; }
   const input = supplied as RecipePreflightInput;
-  if (!prepared || !supportsEdition("recipe-retirement-consumer-preflight", local.okf_version)) issue("partial", "RETIREMENT_PREFLIGHT_EDITION_UNSUPPORTED", local.okf_version);
+  if (!edition) issue("partial", "RETIREMENT_PREFLIGHT_EDITION_UNSUPPORTED", local.okf_version);
   if (!local.complete) issue("partial", "RETIREMENT_LOCAL_INVENTORY_UNKNOWN", "local");
   const providers = input.selected.filter(s => s.recipeId === source.id && s.release === source.version);
   if (providers.length !== 1) issue("refused", "RETIREMENT_CANDIDATE_PROVIDER", source.id);
   const provider = providers[0];
   if (provider && !provider.artifact) issue("partial", "RETIREMENT_CANDIDATE_ARTIFACT_UNAVAILABLE", provider.key);
   else if (provider?.artifact) {
-    const parsed = parseRecipeFiles(provider.artifact.files, "retirement:supplied-candidate", { okfVersion: "0.2" });
+    const parsed = parseRecipeFiles(provider.artifact.files, "retirement:supplied-candidate", { okfVersion });
     if (!parsed.ok || recipeSourceDigest(parsed.recipe) !== recipeSourceDigest(source)) issue("refused", "RETIREMENT_CANDIDATE_SOURCE_MISMATCH", provider.key);
   }
   if (provider && prepared) {
@@ -148,7 +151,7 @@ async function consumersFor(
       for (const def of observed.definitions) {
         const wanted = expected.find(d => d.id === def.id);
         try {
-          const actual = { id: def.id, ...parseMarkdown(def.bytes, def.id, { okfVersion: "0.2" }) };
+          const actual = { id: def.id, ...parseMarkdown(def.bytes, def.id, { okfVersion }) };
           if (!wanted || definitionDigest(actual) !== definitionDigest(wanted)) issue("refused", "RETIREMENT_CANDIDATE_DEFINITION", `${observed.id}:${def.id}`);
         } catch { issue("refused", "RETIREMENT_CANDIDATE_DEFINITION", `${observed.id}:${def.id}`); }
       }
@@ -164,9 +167,9 @@ async function consumersFor(
       for (const file of docs) {
         const wanted = expected.get(file.path);
         try {
-          const actual = { id: file.path.slice(0, -3), ...parseMarkdown(file.bytes, undefined, { okfVersion: "0.2" }) };
+          const actual = { id: file.path.slice(0, -3), ...parseMarkdown(file.bytes, undefined, { okfVersion }) };
           const candidate = candidateOwned(prepared).some(d => `${d.id}.md` === file.path);
-          if (!wanted || (candidate ? !sameInstalledDoc(actual, wanted, "0.2") : contentVersion(actual) !== contentVersion(wanted))) issue("refused", "RETIREMENT_LOCAL_PLACEMENT_CONTENT", file.path);
+          if (!wanted || (candidate ? !sameInstalledDoc(actual, wanted, okfVersion) : contentVersion(actual) !== contentVersion(wanted))) issue("refused", "RETIREMENT_LOCAL_PLACEMENT_CONTENT", file.path);
         } catch { issue("refused", "RETIREMENT_LOCAL_PLACEMENT_CONTENT", file.path); }
       }
       // Concept inventory does not establish ordinary blob bytes. Preserve that missing scope.

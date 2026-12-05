@@ -4,6 +4,9 @@
 `recipePreflightDigest(value)`. It is an opt-in, browser-safe, asynchronous read-only
 checker over caller-supplied JSON evidence. It does not fetch, install, evolve or
 select recipes, resolve dependencies, read bundles, or grant permissions.
+Observed definitions are compared as the recipe installs into an OKF 0.2 bundle;
+pass `preflightRecipeSet(input, { okfVersion: "0.1" })` for evidence observed in a
+0.1 bundle.
 
 A `valid` result means only that the declared structural checks passed on the
 supplied snapshots. It is not general compatibility, runtime usability, publisher

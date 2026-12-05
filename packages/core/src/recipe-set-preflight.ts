@@ -6,6 +6,7 @@ import { isBundleAlias } from './dependencies.js';
 import { assertSafeConceptId } from './paths.js';
 import { prepareRecipeInstall, inspectRecipeInstallTarget, definitionDigest, type PreparedRecipeInstall } from './recipe-lifecycle/index.js';
 import { sha256Hex } from './versioning.js';
+import type { OkfFeatureEdition } from './okf-authoring.js';
 import type { OkfDocument } from './types.js';
 export const RECIPE_PREFLIGHT_SCHEMA = 'recipe-set-preflight/v1' as const;
 export const RECIPE_PREFLIGHT_DIGEST_SCHEME = 'fixture-envelope-v1/utf16-code-unit-sorted-keys-and-file-paths/sha256' as const;
@@ -315,8 +316,9 @@ function assets(prepared: PreparedRecipeInstall): Map<string, OkfDocument | stri
             OkfDocument | string
         ][])]);
 }
-/** Async for a uniform portable consumer contract; performs no IO, writes, or permission checks. */
-export async function preflightRecipeSet(value: unknown): Promise<PreflightResult> {
+/** Async for a uniform portable consumer contract; performs no IO, writes, or permission checks.
+ * Observed definitions are compared in `okfVersion`, the edition of the bundle they come from. */
+export async function preflightRecipeSet(value: unknown, { okfVersion = '0.2' }: { okfVersion?: OkfFeatureEdition<'recipe-retirement-consumer-preflight'> } = {}): Promise<PreflightResult> {
     let malformed: string[];
     try { malformed = shape(value); } catch { malformed = ['input']; }
     if (malformed.length)
@@ -361,7 +363,7 @@ export async function preflightRecipeSet(value: unknown): Promise<PreflightResul
             if (recipePreflightDigest(f.bytes) !== f.digest)
                 issue('refused', 'FILE_DIGEST', `${s.key}:${f.path}`);
         try {
-            const p = parseRecipeFiles(s.artifact.files, `${s.publisher}/${s.recipeId}@${s.release}`, { okfVersion: '0.2' });
+            const p = parseRecipeFiles(s.artifact.files, `${s.publisher}/${s.recipeId}@${s.release}`, { okfVersion });
             if (!p.ok) {
                 issue('refused', p.error.code, s.key);
                 continue;
@@ -374,7 +376,7 @@ export async function preflightRecipeSet(value: unknown): Promise<PreflightResul
             const registry = buildKindRegistry(p.recipe.docs);
             for (const w of registry.warnings)
                 issue(modelDiagnosticLevel(w.code), w.code, s.key);
-            recipes.set(s.key, { ...s, parsed: p.recipe, prepared: prepareRecipeInstall(p.recipe, { okfVersion: '0.2', now: '1970-01-01T00:00:00.000Z' }) });
+            recipes.set(s.key, { ...s, parsed: p.recipe, prepared: prepareRecipeInstall(p.recipe, { okfVersion, now: '1970-01-01T00:00:00.000Z' }) });
         }
         catch {
             issue('refused', 'PARSE_FAILURE', s.key);
@@ -419,7 +421,7 @@ export async function preflightRecipeSet(value: unknown): Promise<PreflightResul
                 continue;
             }
             try {
-                const doc = { id: d.id, ...parseMarkdown(d.bytes, d.id, { okfVersion: '0.2' }) };
+                const doc = { id: d.id, ...parseMarkdown(d.bytes, d.id, { okfVersion }) };
                 const checked = inspectRecipeInstallTarget(doc, desired, s.prepared);
                 if (definitionDigest(doc) !== definitionDigest(desired))
                     issue('refused', 'LOCAL_ADAPTATION', `${o.id}:${d.id}`);
@@ -471,7 +473,7 @@ export async function preflightRecipeSet(value: unknown): Promise<PreflightResul
         const documents: OkfDocument[] = [];
         for (const file of placement.files.filter(f => f.path.startsWith(CONVENTIONS_PREFIX) && f.path.endsWith('.md'))) {
             try {
-                documents.push({ id: file.path.slice(0, -3), ...parseMarkdown(file.bytes, undefined, { okfVersion: '0.2' }) });
+                documents.push({ id: file.path.slice(0, -3), ...parseMarkdown(file.bytes, undefined, { okfVersion }) });
             }
             catch {
                 issue('refused', 'OBSERVATION_PARSE', `${placement.id}:${file.path}`);
@@ -510,7 +512,7 @@ export async function preflightRecipeSet(value: unknown): Promise<PreflightResul
                 }
                 else {
                     try {
-                        const doc = { id: path.slice(0, -3), ...parseMarkdown(actual, undefined, { okfVersion: '0.2' }) };
+                        const doc = { id: path.slice(0, -3), ...parseMarkdown(actual, undefined, { okfVersion }) };
                         if (definitionDigest(doc) !== definitionDigest(expected as OkfDocument))
                             issue('refused', 'LOCAL_ADAPTATION', `${scope}:${path}`);
                         // The installer stamps owned definitions, but not View registry documents.

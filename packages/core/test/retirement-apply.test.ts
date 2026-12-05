@@ -16,7 +16,8 @@ import { stringifyDoc } from "../src/frontmatter.js";
 import { InvalidInputError } from "../src/errors.js";
 import type { Bundle, StorageBackend } from "../src/types.js";
 import type { LoadedRecipe } from "../src/recipes.js";
-import { parsedRetirementSource, retirementFiles } from "./fixtures/recipe-retirement.js";
+import { parsedRetirementSource, retirementFiles, retirementSource } from "./fixtures/recipe-retirement.js";
+import { parseRecipeFiles } from "../src/recipes.js";
 
 const scope = INVENTORY_GUARD_DOMAIN;
 function sourcePair(version = "1", retire = false): LoadedRecipe {
@@ -34,10 +35,10 @@ async function setup(kind: "memory" | "filesystem" = "memory", paired = false, e
   return { bundle, directory, cleanup: () => fs.rm(directory, { recursive: true, force: true }) };
 }
 const state = async (backend: StorageBackend) => Promise.all((await backend.list()).map(id => backend.read(id)));
-async function evidence(bundle: Bundle, source: LoadedRecipe, required = "category"): Promise<RecipePreflightInput> {
+async function evidence(bundle: Bundle, source: LoadedRecipe, required = "category", okfVersion: "0.1" | "0.2" = "0.2"): Promise<RecipePreflightInput> {
   const scan = await planRecipeDeclarationRetirement(bundle, source);
   const artifact = { identity: { publisher: "fixtures", recipeId: source.id, release: source.version }, files: retirementFiles(source).map(file => ({ ...file, digest: recipePreflightDigest(file.bytes) })) };
-  const installation = prepareRecipeInstall(source, { okfVersion: "0.2", now: "1970-01-01T00:00:00.000Z" });
+  const installation = prepareRecipeInstall(source, { okfVersion, now: "1970-01-01T00:00:00.000Z" });
   const definitions = installation.docs.map(doc => ({ id: doc.id, bytes: stringifyDoc(doc.frontmatter, doc.body) }));
   const requirements = [{ id: "use", provider: "candidate", kind: "Widget", required: true, fields: [required] }];
   const consumer = { id: "tool", owner: "candidate", requirements, descriptorDigest: recipePreflightDigest({ id: "tool", owner: "candidate", requirements }) };
@@ -256,11 +257,11 @@ test("guard-owned request bounds refuse readiness before advertising an apply to
   } finally { await f.cleanup(); }
 });
 
-test("edition support: declaration retirement inspects OKF 0.1 and 0.2 bundles; its consumer preflight only 0.2", async () => {
+test("edition support: declaration retirement and its consumer preflight inspect OKF 0.1 and 0.2 bundles", async () => {
   const roots: Record<string, string> = { "0.1": "0.1", "0.2": "0.2", "0.3": "0.3", undeclared: "", unknown: "0.4" };
   const unsupported = (edition: string) => [{ code: "RETIREMENT_SOURCE_UNVERIFIABLE", id: parsedRetirementSource().id, message: `unsupported bundle edition '${edition}'` }];
   const expected: Record<string, unknown> = { "0.1": [], "0.2": [], "0.3": unsupported("0.3"), undeclared: [], unknown: unsupported("0.4") };
-  const preflight: Record<string, boolean> = { "0.1": true, "0.2": false, "0.3": true, undeclared: true, unknown: true };
+  const preflight: Record<string, boolean> = { "0.1": false, "0.2": false, "0.3": true, undeclared: false, unknown: true };
   for (const [edition, declared] of Object.entries(roots)) {
     const f = await setup("memory", false, "0.2");
     try {
@@ -274,4 +275,22 @@ test("edition support: declaration retirement inspects OKF 0.1 and 0.2 bundles; 
       if (issue) assert.deepEqual(issue, { level: "partial", code: "RETIREMENT_PREFLIGHT_EDITION_UNSUPPORTED", at: declared || "0.1" }, edition);
     } finally { await f.cleanup(); }
   }
+});
+
+test("0.1: supplied consumer evidence is compared in the bundle's edition, so a clean preflight can certify a stage", async () => {
+  // 0.1 stores progress status as `status`; evidence shaped for 0.2 does not describe this bundle.
+  const withStatus = (version: string, retire: boolean): LoadedRecipe => {
+    const source = retirementSource(version, retire), fields = source.docs[0]!.frontmatter.fields as any;
+    fields.optional.push("progress_status"); fields.values.progress_status = ["todo", "done"];
+    const parsed = parseRecipeFiles(retirementFiles(source), `test:status:${version}`, { okfVersion: "0.2" });
+    if (!parsed.ok) throw new Error(parsed.error.message); return parsed.recipe;
+  };
+  const backend = new MemoryBackend(); await backend.writeReserved("", "index.md", "---\nokf_version: '0.1'\n---\n");
+  const bundle = { root: "memory://retirement-0.1", backend }; await installRecipe(bundle, withStatus("1", false));
+  const source = withStatus("2", true), consumerEvidence = await evidence(bundle, source, "category", "0.1");
+  const plan = await planRecipeDeclarationRetirementApply(bundle, source, { scope, consumerEvidence });
+  assert.equal(plan.consumers.status, "valid", JSON.stringify(plan.consumers)); assert.equal(plan.ready_for_next_stage, true, JSON.stringify(plan.blockers));
+  const shapedFor02 = await planRecipeDeclarationRetirement(bundle, source, { consumerEvidence: await evidence(bundle, source, "category", "0.2") });
+  assert.equal(shapedFor02.consumers.status, "refused");
+  assert.equal((await applyRecipeDeclarationRetirement(bundle, source, plan.plan_token!, { scope, consumerEvidence })).complete, true);
 });
