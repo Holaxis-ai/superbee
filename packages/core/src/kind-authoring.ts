@@ -312,6 +312,7 @@ import type { MutateDocumentOptions } from "./document-mutation.js";
 import type { Bundle, Frontmatter, Link, Version } from "./types.js";
 import type { KindRegistry } from "./kinds.js";
 
+/** `edition-changed` is no longer raised (storage refuses a stale apply); kept so code naming it compiles. */
 export type KindAuthoringFailure = "already-governed" | "no-instances" | "plan-changed" | "edition-changed" | "redraft-changed" | "dismiss-governed";
 /** Adapters render recovery commands from these typed facts, never from parsed prose. */
 export class KindAuthoringError extends Error {
@@ -586,12 +587,11 @@ export function prepareKindDraftMutation(bundle: Bundle, plan: KindDraftPlan, ex
       seedGenerationClock: !plan.catalog, bundle, id: plan.candidateDoc.id,
       mode: plan.redraftOver ? "replace-document" : "create-only",
       expectedVersion: plan.redraftVersion,
-      registry: plan.registry, strict: false, actor: options.actor, now: options.now,
+      registry: plan.registry, okfVersion: plan.okfVersion, strict: false, actor: options.actor, now: options.now,
       ...(options.producer === undefined ? {} : { producer: options.producer }),
       // An accepted redraft replaces the decline prose; report any removed links explicitly.
       bodyReplace: { replaceLinks: true },
-      buildCandidate: (existing, context) => {
-        if (context.okfVersion !== plan.okfVersion) throw new KindAuthoringError("edition-changed", plan.type);
+      buildCandidate: (existing) => {
         prepared.droppedLinks = existing ? droppedLinks(bundle, existing, plan.candidateDoc.body) : [];
         return { frontmatter: structuredClone(plan.candidateDoc.frontmatter), body: plan.candidateDoc.body };
       },

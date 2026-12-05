@@ -58,7 +58,6 @@ function authoringCliError(cause: unknown, code: string, type: string, values: K
       }
       case "no-instances": return new CliError("USAGE", `no documents of type '${type}' exist in this bundle — there is nothing to infer a Kind from`, { help: `${inv} list${suffix}` });
       case "plan-changed": return new CliError("STALE_HEAD", `kind draft plan changed (expected ${cause.details.expected}, current ${cause.details.current}); inspect a fresh plan before applying`, { details: { expected_plan: cause.details.expected, current_plan: cause.details.current }, help: redraft });
-      case "edition-changed": return new CliError("STALE_HEAD", `the bundle format changed while applying the '${type}' draft — inspect a fresh plan before applying`, { help: redraft });
       case "redraft-changed": return new CliError("STALE_HEAD", `'${id}' is no longer a declaration-free convention governing '${type}' — inspect a fresh plan against the current bundle`, { help: redraft });
       case "dismiss-governed": return new CliError("USAGE", `'${type}' is governed by '${id}' — dismiss records a decline for an UNGOVERNED type; a declared Kind is a decision already made`, { help: kinds });
     }

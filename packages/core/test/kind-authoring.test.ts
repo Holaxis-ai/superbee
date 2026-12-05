@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { InvalidInputError } from "../src/errors.js";
 import { VersionConflict } from "../src/versioning.js";
+import { BundleEditionChanged } from "../src/edition-boundary.js";
 import { MemoryBackend } from "../src/memory-backend.js";
 import { mutateDocument } from "../src/document-mutation.js";
 import { builtinNames, builtinRecipeFiles, loadBuiltinRecipe } from "../src/builtin-recipes.js";
@@ -202,8 +203,11 @@ test("shared mutation spec refuses a changed edition and preserves racing Kind e
   const { redraftVersion: _version, ...unboundPlan } = plan;
   assert.throws(() => prepareKindDraftMutation(bundle, unboundPlan, plan.token), InvalidInputError);
   const prepared = prepareKindDraftMutation(bundle, plan, plan.token);
+  // The apply writes on its plan's edition; the root moved after the plan was made, so storage refuses.
   await backend.writeReserved("", "index.md", "---\nokf_version: '0.1'\n---\n");
-  await assert.rejects(() => mutateDocument(prepared.options), refusal("edition-changed"));
+  const before = (await backend.read(plan.candidateDoc.id)).version;
+  await assert.rejects(() => mutateDocument(prepared.options), BundleEditionChanged);
+  assert.equal((await backend.read(plan.candidateDoc.id)).version, before);
   await backend.writeReserved("", "index.md", "---\nokf_version: '0.2'\n---\n");
   const id = plan.candidateDoc.id;
   const current = (await backend.read(id)).doc;

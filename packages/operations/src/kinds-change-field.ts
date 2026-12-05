@@ -116,7 +116,7 @@ export const kindsChangeField = defineOperation<
   let constructing = false;
   try {
     stillActive(context);
-    edition = await bundleEdition(backend);
+    edition = await bundleEdition(backend, ports.edition);
     registry = await writeKinds(ports, backend);
     stillActive(context);
     const target = registry.kinds.get(governs);
@@ -134,6 +134,7 @@ export const kindsChangeField = defineOperation<
       bundle: { root: "/", backend },
       id: target.id,
       registry,
+      okfVersion,
       mode: "patch",
       onAbsent: "fail",
       ...(expectedVersion === undefined ? {} : { expectedVersion }),
@@ -153,7 +154,6 @@ export const kindsChangeField = defineOperation<
             ...(required === undefined ? {} : { required }),
             ...(values === undefined ? {} : { values: [...values] }),
             ...(type === undefined ? {} : { type }),
-            okfVersion,
           },
         };
       },

@@ -13,6 +13,7 @@ import {
   prepareDocumentMutationCandidate,
 } from "../src/document-mutation.js";
 import { InvalidInputError } from "../src/errors.js";
+import { BundleEditionChanged } from "../src/edition-boundary.js";
 import { MemoryBackend } from "../src/memory-backend.js";
 import { validateAgainstKind } from "../src/kinds.js";
 import { appendVerificationEvent, trustTier } from "../src/verification.js";
@@ -861,33 +862,31 @@ test("v0.2 freshness creation preserves an explicit usable legacy clock without 
   assert.equal(result.doc.frontmatter.generated, undefined);
 });
 
-test("mutation edition is authoritative from the bundle root and cannot be overridden by a caller hint", async () => {
+test("mutation edition: the root stays authoritative; a caller's edition the root does not declare is refused at storage", async () => {
+  // A caller may pass the edition it already read (`okfVersion`); one the root does not declare
+  // decides nothing that is saved: the write is refused and nothing is written.
   const v01Backend = new MemoryBackend();
   await v01Backend.writeReserved("", "index.md", "---\nokf_version: '0.1'\n---\n# Bundle\n");
-  const v01 = await mutateDocument({
-    bundle: bundleFor(v01Backend),
+  const options = (backend: MemoryBackend): MutateDocumentOptions => ({
+    bundle: bundleFor(backend),
     id: "notes/a",
     mode: "create-only",
     registry: EMPTY_REGISTRY,
     strict: false,
     buildCandidate: () => ({ frontmatter: { type: "Note" }, body: "body" }),
-    // Runtime callers can always supply undeclared object keys; the authority must ignore them.
     okfVersion: "0.2",
-  } as MutateDocumentOptions & { okfVersion: string });
+  });
+  await assert.rejects(() => mutateDocument(options(v01Backend)), (error: unknown) => error instanceof BundleEditionChanged && error.actual === "0.1");
+  assert.equal(await v01Backend.exists("notes/a"), false);
+  const v01 = await mutateDocument({ ...options(v01Backend), okfVersion: undefined });
   assert.equal(typeof v01.doc.frontmatter.timestamp, "string");
 
   const futureBackend = new MemoryBackend();
   await futureBackend.writeReserved("", "index.md", "---\nokf_version: '9.9'\n---\n# Bundle\n");
+  await assert.rejects(() => mutateDocument(options(futureBackend)), (error: unknown) => error instanceof BundleEditionChanged && error.actual === "9.9");
+  assert.equal(await futureBackend.exists("notes/a"), false);
   await assert.rejects(
-    () => mutateDocument({
-      bundle: bundleFor(futureBackend),
-      id: "notes/a",
-      mode: "create-only",
-      registry: EMPTY_REGISTRY,
-      strict: false,
-      buildCandidate: () => ({ frontmatter: { type: "Note" }, body: "body" }),
-      okfVersion: "0.2",
-    } as MutateDocumentOptions & { okfVersion: string }),
+    () => mutateDocument({ ...options(futureBackend), okfVersion: undefined }),
     (error: unknown) => error instanceof Error && /declares OKF edition '9\.9', which this version of Superbee does not know/.test(error.message),
   );
 });

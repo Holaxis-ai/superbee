@@ -9,7 +9,7 @@ import { renderUsage } from "../output.js";
 import { parseArgs } from "node:util";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { loadKinds, resolveOkfAuthoringVersion } from "@superbee/core";
+import { loadKinds, readBundleEdition, resolveOkfAuthoringVersion } from "@superbee/core";
 import { BUNDLE_DIR, BUNDLE_DIRS } from "@superbee/board-git";
 import { configuredInitBundle as initBundle } from "../filesystem-runtime.js";
 import { assertPlainInitTarget, assertResolvedLocalRouteIdentity, resolveLocalBundleRoute, resolveProjectBinding, TOP_LEVEL_BUNDLE_MOVE, withCreateOnlyTarget } from "../bundle.js";
@@ -207,12 +207,13 @@ export async function init(argv: string[], deps: Partial<InitCliDeps> = {}): Pro
     if (boundRoute) await assertResolvedLocalRouteIdentity(boundRoute);
     // The same install operations `recipe add` runs; their failures arrive as the CliError
     // `recipe add` reports.
-    const result = await installRecipeThroughOperations(bundle, loadedRecipe.recipe, undefined);
+    const edition = await readBundleEdition(bundle);
+    const result = await installRecipeThroughOperations(bundle, loadedRecipe.recipe, undefined, edition);
     recipeApplied = result.id;
     selectedRecipeKinds = loadedRecipe.recipe.governs;
     // Duplicate-`governs` against the TARGET bundle (approved §B decision 8(ii)), same as
     // `recipe add` — surfaced via the EXISTING `loadKinds` machinery, no new conflict machinery.
-    const registry = await loadKinds(bundle);
+    const registry = await loadKinds(bundle, { okfVersion: edition });
     const dupWarnings = registry.warnings.filter((w) => w.code === "KIND_DUPLICATE_GOVERNS");
     warnings = [...result.warnings, ...dupWarnings];
   }

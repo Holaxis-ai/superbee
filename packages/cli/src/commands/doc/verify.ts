@@ -143,7 +143,7 @@ export async function docVerify(argv: string[], deps: Partial<DocCliDeps>): Prom
     clock = new Date(ms);
   }
 
-  const registry = await loadKinds(bundle);
+  const registry = await loadKinds(bundle, { okfVersion });
   if (route) await assertResolvedLocalRouteIdentity(route);
   let result: MutateResult;
   try {
@@ -151,6 +151,7 @@ export async function docVerify(argv: string[], deps: Partial<DocCliDeps>): Prom
       bundle,
       id,
       registry,
+      edition: okfVersion,
       actor,
       ...(expectedVersion === undefined ? {} : { expectedVersion: expectedVersion.trim() as Version }),
       ...(clock === undefined ? {} : { clock }),

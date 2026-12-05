@@ -8,7 +8,7 @@ import {
   KindConformanceError,
   loadKinds,
   readDoc,
-  readBundleOkfVersion,
+  readBundleEdition,
   type Bundle,
   type ConceptId,
   type DocumentReplaceRefusal,
@@ -63,6 +63,8 @@ interface DocWriteInput {
   id: ConceptId;
   mode: "create-only" | "overwrite";
   registry: KindRegistry;
+  /** The edition the mode was chosen on. */
+  edition: string;
   actor?: string;
   /** The person approved dropping links (`--replace-links`). */
   replaceLinks: boolean;
@@ -115,6 +117,7 @@ async function writeDocument(bundle: Bundle, input: DocWriteInput): Promise<DocW
     bundle,
     id,
     registry: input.registry,
+    edition: input.edition,
     ...(actor === undefined ? {} : { actor }),
     mode: input.mode,
     ...(input.replaceLinks ? { links: "replace" as const } : {}),
@@ -359,8 +362,9 @@ export async function docWrite(argv: string[], deps: Partial<DocCliDeps>): Promi
   // defaulting `frontmatter.timestamp` first so a kind that requires `timestamp` validates against
   // the value that will actually be persisted. A conventions-free
   // bundle (no Convention docs) loads an empty registry, so this is a no-op.
-  const registry = await loadKinds(bundle);
-  const createOnly = values["create-only"] || (await readBundleOkfVersion(bundle)) === "0.3";
+  const edition = await readBundleEdition(bundle);
+  const registry = await loadKinds(bundle, { okfVersion: edition });
+  const createOnly = values["create-only"] || edition === "0.3";
   const mode = createOnly ? "create-only" : "overwrite";
 
   await assertResolvedLocalRouteIdentity(route);
@@ -375,6 +379,7 @@ export async function docWrite(argv: string[], deps: Partial<DocCliDeps>): Promi
       id,
       mode,
       registry,
+      edition,
       actor,
       replaceLinks,
       frontmatter,

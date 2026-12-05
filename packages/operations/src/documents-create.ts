@@ -105,13 +105,14 @@ export const documentsCreate = defineOperation<
     const other = await collision(store, await store.list(), id);
     if (other !== undefined) throw notApplied("document_id_collision", {}, aliasOf(pathFromConceptId(id), other));
     stillActive(context);
-    const edition = await bundleEdition(backend);
+    const edition = await bundleEdition(backend, ports.edition);
     registry = await writeKinds(ports, backend);
     stillActive(context);
     const result = await mutateDocument({
       bundle: { root: "/", backend },
       id,
       registry,
+      okfVersion: edition,
       mode: "create-only",
       strict: true,
       ...(actor === undefined ? {} : { actor }),

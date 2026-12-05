@@ -64,7 +64,7 @@ export const documentsVerify = defineOperation<
   let prior: OkfDocument | undefined;
   try {
     stillActive(context);
-    edition = await bundleEdition(backend);
+    edition = await bundleEdition(backend, ports.edition);
     if (!supportsEdition("verification", edition)) throw unsupported();
     if (!isOkfActor(actor, edition)) throw verifierRefused();
     // A verification is a person's act: a door writing for its person through an agent cannot
@@ -78,16 +78,15 @@ export const documentsVerify = defineOperation<
       bundle: { root: "/", backend },
       id,
       registry,
+      okfVersion: edition,
       mode: "patch",
       onAbsent: "fail",
       ...(expectedVersion === undefined ? {} : { expectedVersion }),
       strict: true,
       actor,
       now,
-      input: (_existing, { okfVersion }) => {
+      input: () => {
         stillActive(context);
-        // The edition read above may have changed by this attempt's read.
-        if (!supportsEdition("verification", okfVersion)) throw unsupported();
         return { kind: "verify" as const, event: { by: actor, at } };
       },
       // Core calls this on each candidate it could save (one per attempt), before the Kind check.

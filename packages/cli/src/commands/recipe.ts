@@ -20,7 +20,7 @@ import type { RecipeInstallDeps } from "./recipe-install.js";
 // special-casing — which is what makes recipe application generic rather than a one-off
 // `init`-only special case.
 import { parseArgs } from "node:util";
-import { loadKinds } from "@superbee/core";
+import { loadKinds, readBundleEdition } from "@superbee/core";
 import { openBundle } from "../bundle.js";
 import { assertActorAcceptedByBundle, resolveActor } from "../actor.js";
 import { CliError, classifyBundleError } from "../errors.js";
@@ -364,7 +364,8 @@ async function recipeAdd(argv: string[], stdout: (s: string) => void, indexDeps:
   // Every cookbook member is checked before the first write.
   for (const recipe of recipes) await assertRecipeAllowedInHostedCheckout("recipe add", values.dir, recipe);
   const bundle = await openBundle(values.dir);
-  await assertActorAcceptedByBundle(bundle, actor);
+  const edition = await readBundleEdition(bundle);
+  await assertActorAcceptedByBundle(bundle, actor, edition);
   const target: CommandText = values.dir !== undefined
     ? commandFragment` --dir ${commandQuoted(values.dir)}`
     : commandLiteral("");
@@ -375,7 +376,7 @@ async function recipeAdd(argv: string[], stdout: (s: string) => void, indexDeps:
     for (const [position, entry] of indexed.recipes.entries()) {
       let receipt: Record<string, unknown>;
       try {
-        receipt = await installReceipt(bundle, entry.recipe, actor, undefined);
+        receipt = await installReceipt(bundle, entry.recipe, actor, edition, undefined);
       } catch (error) {
         if (!(error instanceof CliError)) throw error;
         throw new CliError(error.code, error.message, {
@@ -420,7 +421,7 @@ async function recipeAdd(argv: string[], stdout: (s: string) => void, indexDeps:
   }
 
   const evolve = indexed ? undefined : `${cliInvocation()} recipe evolve ${commandQuoted(ref)}${target}`;
-  const receipt = await installReceipt(bundle, recipes[0]!, actor, evolve);
+  const receipt = await installReceipt(bundle, recipes[0]!, actor, edition, evolve);
   if (indexed) {
     const entry = indexed.recipes[0]!;
     stdout(render({ ...receipt, source_digest: entry.source_digest, designation: entry.designation, maintainer: entry.maintainer, designation_note: INDEX_DESIGNATION_NOTE, index: { source: indexed.source, location: indexed.location } }, resolveMode(values)));
@@ -504,16 +505,17 @@ async function installReceipt(
   bundle: Awaited<ReturnType<typeof openBundle>>,
   recipe: LoadedRecipe,
   actor: string | undefined,
+  edition: string,
   evolve: string | undefined,
 ): Promise<Record<string, unknown>> {
   // The install operations run Core's installer and hand back its whole result; a failure arrives
   // as the CliError Core's typed error has always mapped to.
-  const result: RecipeInstallResult = await installRecipeThroughOperations(bundle, recipe, actor);
+  const result: RecipeInstallResult = await installRecipeThroughOperations(bundle, recipe, actor, edition);
 
   // Duplicate-`governs` against the TARGET bundle (approved §B decision 8(ii)) is surfaced via the
   // EXISTING `loadKinds` machinery, post-apply — no new conflict machinery. A doc that lost its
   // expect-absent CAS race because ANOTHER doc already governs the same type shows up here.
-  const registry = await loadKinds(bundle);
+  const registry = await loadKinds(bundle, { okfVersion: edition });
   const dupWarnings = registry.warnings.filter((w) => w.code === "KIND_DUPLICATE_GOVERNS");
   const warnings = [...result.warnings, ...dupWarnings];
 

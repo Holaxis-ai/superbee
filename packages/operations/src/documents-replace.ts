@@ -72,7 +72,7 @@ export const documentsReplace = defineOperation<
   let prior: OkfDocument | undefined;
   try {
     stillActive(context);
-    edition = await bundleEdition(backend);
+    edition = await bundleEdition(backend, ports.edition);
     registry = await writeKinds(ports, backend);
     stillActive(context);
     const now = writeClock(ports, context);
@@ -80,6 +80,7 @@ export const documentsReplace = defineOperation<
       bundle: { root: "/", backend },
       id,
       registry,
+      okfVersion: edition,
       mode: "replace-document",
       onAbsent: "fail",
       expectedVersion,
