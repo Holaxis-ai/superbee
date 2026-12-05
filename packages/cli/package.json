@@ -1,6 +1,6 @@
 {
   "name": "@superbee/cli",
-  "version": "0.4.11-pre.3",
+  "version": "0.4.11-pre.4",
   "type": "module",
   "description": "Superbee's command runtime as a library, for tools that embed Superbee commands. To use Superbee, install the `superbee` package.",
   "license": "Apache-2.0",
@@ -83,7 +83,7 @@
     "zod": "4.6.7"
   },
   "peerDependencies": {
-    "@superbee/core": "0.4.11-pre.3"
+    "@superbee/core": "0.4.11-pre.4"
   },
   "peerDependenciesMeta": {
     "@superbee/core": {
