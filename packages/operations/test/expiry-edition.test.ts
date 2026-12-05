@@ -68,10 +68,10 @@ test("a 0.1 document that already holds the expiry fields keeps them through oth
   const store = new MemoryBackend();
   await store.writeReserved("", "index.md", "---\nokf_version: '0.1'\n---\n");
   const held = { type: "Note", title: "A", ...FIELDS };
-  let version = await store.write("notes/a", { id: "notes/a", frontmatter: held, body: "Body.\n" });
+  await store.write("notes/a", { id: "notes/a", frontmatter: held, body: "Body.\n" });
   const updated = await runOperation(documentsUpdate, { documentId: "notes/a", setFields: { title: "A2" } }, { store, actor: "human:ada" }, context());
   assert.equal(updated.ok, true, JSON.stringify(updated));
-  ({ version } = await store.read("notes/a"));
+  const { version } = await store.read("notes/a");
   const replaced = await runOperation(documentsReplace, { documentId: "notes/a", expectedVersion: version, frontmatter: { ...held, title: "A3" }, body: "Body.\n" }, { store, actor: "human:ada" }, context());
   assert.equal(replaced.ok, true, JSON.stringify(replaced));
   const { doc } = await store.read("notes/a");
