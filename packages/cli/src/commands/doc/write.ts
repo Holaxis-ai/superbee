@@ -42,7 +42,7 @@ import { resolveOnboardingRoute } from "../../local-onboarding.js";
 import { docReadCommand } from "../../doc-read-command.js";
 import { commandLiteral, commandToken, joinCommandTokens, type CommandText } from "../../command-text.js";
 import { kindConformanceCliError, kindRefusalFields } from "../../kind-write.js";
-import { parseStaleAfter, staleAfterEditionCliError, staleAfterEditionRefusal, type StaleAfterEditionRefusal } from "../../stale-after.js";
+import { parseStaleAfter, staleAfterCliError } from "../../stale-after.js";
 
 /** `doc write`'s wording for the refusal of a Convention whose schema the write would drop. */
 function docWriteRefusal(refusal: DocumentReplaceRefusal): CliError {
@@ -72,7 +72,6 @@ interface DocWriteInput {
   body: string;
   /** False when no body source was given (an empty stdin counts as none). */
   bodySupplied: boolean;
-  staleAfter?: string;
 }
 
 interface DocWritten {
@@ -83,10 +82,8 @@ interface DocWritten {
   prior?: OkfDocument;
 }
 
-/** An input the bundle's edition refuses, judged on each attempt; `doc write` words it. */
-type DocWriteInputRefusal =
-  | { reason: "stale_after"; refusal: StaleAfterEditionRefusal }
-  | { reason: "body_missing" };
+/** An input the stored document refuses, judged on each attempt; `doc write` words it. */
+type DocWriteInputRefusal = { reason: "body_missing" };
 
 class DocWriteInputRefusedError extends Error {
   readonly refusal: DocWriteInputRefusal;
@@ -100,14 +97,13 @@ class DocWriteInputRefusedError extends Error {
 /**
  * Create or wholly replace one document with the write operations (`runWholeWrite`): a create, or
  * in "overwrite" mode a replace at the version read, which keeps the stored managed frontmatter.
- * Every read-dependent decision (this command's edition refusals, dropped fields, an existing doc
- * written with no body source, F1, P1 data loss) and the operation's Convention rule (`doc write`
- * has no governs/fields flags, so it would drop the schema and un-declare the kind) are judged
- * against EACH attempt's read, never a stale one from before a concurrent writer's change. A new
- * doc always passes them.
+ * Every read-dependent decision (dropped fields, an existing doc written with no body source, F1,
+ * P1 data loss) and the operation's Convention rule (`doc write` has no governs/fields flags, so it
+ * would drop the schema and un-declare the kind) are judged against EACH attempt's read, never a
+ * stale one from before a concurrent writer's change. A new doc always passes them.
  *
- * Words nothing: Core's errors, the whole-replace refusals and this command's edition refusals
- * reach the caller as thrown.
+ * Words nothing: Core's errors, the whole-replace refusals and this command's own refusals reach
+ * the caller as thrown.
  */
 async function writeDocument(bundle: Bundle, input: DocWriteInput): Promise<DocWritten> {
   const { id, frontmatter, actor } = input;
@@ -121,9 +117,7 @@ async function writeDocument(bundle: Bundle, input: DocWriteInput): Promise<DocW
     ...(actor === undefined ? {} : { actor }),
     mode: input.mode,
     ...(input.replaceLinks ? { links: "replace" as const } : {}),
-    document: (fresh, okfVersion) => {
-      const staleAfter = staleAfterEditionRefusal(input.staleAfter, okfVersion);
-      if (staleAfter !== undefined) throw new DocWriteInputRefusedError({ reason: "stale_after", refusal: staleAfter });
+    document: (fresh) => {
       // Replacing an existing doc needs a body source: `--body ""` blanks it on purpose.
       if (fresh && !input.bodySupplied) throw new DocWriteInputRefusedError({ reason: "body_missing" });
 
@@ -220,9 +214,9 @@ async function docWriteCliError(
   retry: DocWriteRetry,
 ): Promise<CliError> {
   if (error instanceof KindConformanceError) return kindRefusalCliError(error, bundle, registry, retry);
+  const staleAfter = staleAfterCliError(error, retry.options["--stale-after"]);
+  if (staleAfter) return staleAfter;
   if (error instanceof DocWriteInputRefusedError) {
-    const refusal = error.refusal;
-    if (refusal.reason === "stale_after") return staleAfterEditionCliError(refusal.refusal);
     return new CliError(
       "USAGE",
       `'${id}' already exists and no body source was given (--body, --body-file, or piped stdin): ` +
@@ -385,7 +379,6 @@ export async function docWrite(argv: string[], deps: Partial<DocCliDeps>): Promi
       frontmatter,
       body,
       bodySupplied: bodySourceGiven,
-      staleAfter,
     });
   } catch (error) {
     // The same write again, as typed, without where it ran and how it prints (as every hint here).

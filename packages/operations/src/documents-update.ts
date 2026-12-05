@@ -247,12 +247,12 @@ export const documentsUpdate = defineOperation<
       // attempt; a concurrent write answers `version_conflict`; without, one per attempt), after
       // its own body guard and before the Kind check. The door's check answers before this
       // write's own.
-      assertCandidate: async (existing, candidate) => {
+      assertCandidate: async (existing, candidate, { okfVersion }) => {
         stillActive(context);
         if (!existing) return;
         prior = existing;
         await checkCandidate(ports, existing, { id, ...candidate }, context);
-        await assertBundleRules(ports, backend, existing, { id, ...candidate }, "setFields");
+        await assertBundleRules(ports, backend, existing, { id, ...candidate }, "setFields", okfVersion);
       },
     });
     await reportSaved(ports, { ...result, ...(prior ? { prior } : {}), edition });

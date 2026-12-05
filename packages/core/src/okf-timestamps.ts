@@ -1,5 +1,5 @@
 /** Known OKF timestamp slots shared by authored-write validation and read-only diagnostics. */
-import { InvalidInputError } from "./errors.js";
+import { OkfTimestampRefusedError } from "./errors.js";
 import { parseIsoInstant, parseOkfTimestamp } from "./verification.js";
 
 import { isAbsentOkfValue, isOkfRecord as record, okfValuesEqual as equal, authoredOkfRows, type OkfRecord as RecordValue } from "./okf-authored-values.js";
@@ -51,5 +51,5 @@ export function assertAuthoredOkfTimestamps(frontmatter: RecordValue, existing?:
   const requirement = okfVersion === "0.3"
     ? "a valid date or RFC 3339 date-time (e.g. 2026-09-08 or 2026-09-08T18:30:00Z)"
     : "a valid ISO-8601 date and time with an explicit UTC offset (e.g. 2026-09-08T18:30:00Z or 2026-09-08T12:30:00-06:00)";
-  throw new InvalidInputError(`OKF v${okfVersion} ${first.field} requires ${requirement}`);
+  throw new OkfTimestampRefusedError(first.field, `OKF v${okfVersion} ${first.field} requires ${requirement}`);
 }

@@ -175,9 +175,11 @@ test("the local ports run it with the door's actor; the tools table has its row;
 });
 
 test("edition support: verification needs OKF 0.2 or 0.3, and the refusal says so", async () => {
-  // The contract loads without Core, so its message is written out; it must name Core's list.
+  // The contract and tool table load without Core, so their words are written out; they must name Core's list.
   assert.equal((documentsVerifyContract.messages as Record<string, string>).verification_unsupported,
     `This bundle's OKF edition defines no verification events (they need OKF ${supportedEditionsText("verification", "or")}); nothing was saved.`);
+  // So does the tool's description, which doors publish as is.
+  assert.ok(operationTool("documents.verify.v1")!.description.endsWith(` Needs an OKF ${supportedEditionsText("verification", "or")} bundle.`));
   const declared: Record<string, string | undefined> = { "0.1": "0.1", "0.2": "0.2", "0.3": "0.3", undeclared: undefined, unknown: "0.4" };
   const expected: Record<string, string> = { "0.1": "verification_unsupported", "0.2": "ok", "0.3": "ok", undeclared: "verification_unsupported", unknown: "verification_unsupported" };
   for (const [edition, value] of Object.entries(declared)) {

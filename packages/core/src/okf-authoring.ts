@@ -1,4 +1,5 @@
 import { InvalidInputError } from "./errors.js";
+import { okfValuesEqual } from "./okf-authored-values.js";
 
 /** The editions this build writes. */
 const WRITTEN_EDITIONS = ["0.1", "0.2", "0.3"] as const;
@@ -64,6 +65,36 @@ export function supportsEdition<F extends OkfEditionFeature>(feature: F, edition
 export function supportedEditionsText(feature: OkfEditionFeature, join: "and" | "or", prefix: "" | "v" = ""): string {
   const names = OKF_EDITION_SUPPORT[feature].map((edition) => `${prefix}${edition}`);
   return names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} ${join} ${names.at(-1)}`;
+}
+
+/** The fields the `expiry` feature owns. */
+export const EXPIRY_FIELDS: ReadonlySet<string> = new Set(["stale_after", "usage_window"]);
+
+/** A write that sets `field` on a bundle whose edition does not define it. */
+export class EditionUnsupportedFieldError extends InvalidInputError {
+  readonly field: string;
+  readonly edition: string;
+  constructor(field: string, edition: string) {
+    super(`'${field}' requires OKF ${supportedEditionsText("expiry", "or", "v")}.`);
+    this.name = "EditionUnsupportedFieldError";
+    this.field = field;
+    this.edition = edition;
+  }
+}
+
+/**
+ * Refuses a candidate that sets or changes an expiry field on an edition without expiry. A value
+ * the stored document already has, unchanged, is kept; removing one is allowed. Authoring runs it:
+ * the document write operations and field actions. Raw `mutateDocument` does not, so paths that
+ * copy documents (import, recipes, record overlay, sync pull) carry the field through as stored.
+ */
+export function assertExpiryFields(edition: string, candidate: Readonly<Record<string, unknown>>, stored?: Readonly<Record<string, unknown>>): void {
+  if (editionSupport("expiry", edition) !== "unsupported") return;
+  for (const field of EXPIRY_FIELDS) {
+    if (!Object.hasOwn(candidate, field)) continue;
+    if (stored && Object.hasOwn(stored, field) && okfValuesEqual(stored[field], candidate[field])) continue;
+    throw new EditionUnsupportedFieldError(field, edition);
+  }
 }
 
 export const SUPPORTED_OKF_AUTHORING_VERSIONS = OKF_EDITION_SUPPORT.write;

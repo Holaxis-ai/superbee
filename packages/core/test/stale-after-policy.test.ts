@@ -47,7 +47,7 @@ test("authored changes reject invalid deadlines, preserve unchanged legacy value
   }
 });
 
-test("v0.1 authored mutations retain legacy extension behavior", async () => {
+test("raw v0.1 mutations carry stale_after as an extension (copy paths; authoring refuses it in the operations and field actions)", async () => {
   const { bundle } = await fixture("0.1");
   await mutate(bundle, "create-only", fm => ({ ...fm, stale_after: "2020-01-01" }));
   const changed = await mutate(bundle, "patch", fm => ({ ...fm, stale_after: "anything" }));

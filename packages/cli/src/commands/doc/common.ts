@@ -1,3 +1,4 @@
+import { supportedEditionsText } from "@superbee/core";
 import { currentHost } from "../../runtime-context.js";
 // Shared surface for the `doc` verb modules (write/update/read/history/delete): the help text, the
 // deps interface, the stdin-detection helper, and the error-classification helper used by ≥2 verbs.
@@ -98,7 +99,7 @@ Options:
   --description <d>    One-sentence summary
   --resource <uri>     Canonical URI of the underlying asset
   --tag <t>            A tag (repeatable)
-  --stale-after <iso>  Expiration in OKF 0.2 or 0.3. Use a date and time with a zone,
+  --stale-after <iso>  Expiration in OKF ${supportedEditionsText("expiry", "or")}. Use a date and time with a zone,
                        e.g. 2026-09-07T12:00:00Z. OKF 0.3 also accepts a date alone.
   --body <s>           Markdown body inline
   --body-file <path>   Read the markdown body from a file (else: piped stdin). Writing over an
@@ -137,7 +138,7 @@ Examples:
 const UPDATE_FIELD_OPTIONS = `  --title <t>            Replace the title
   --description <d>      Replace the description
   --type <t>             Replace the type
-  --stale-after <iso>    Set expiration in OKF 0.2 or 0.3. Use a date and time with a zone,
+  --stale-after <iso>    Set expiration in OKF ${supportedEditionsText("expiry", "or")}. Use a date and time with a zone,
                          e.g. 2026-09-07T12:00:00Z. OKF 0.3 also accepts a date alone.
                          Omit to preserve the existing value.
   --body <s>             Replace the body inline`;
@@ -349,7 +350,7 @@ is current if it was recorded at or after the last meaningful content change. Ea
 remain in the document's history. Current human verifications yield 'human-reviewed'.
 Other current verifications yield 'machine-confirmed'. Without a current event, the tier is 'unverified'.
 
-Requires an OKF 0.2 or 0.3 bundle and an explicit verifier. Like every write, the document must
+Requires an OKF ${supportedEditionsText("verification", "or")} bundle and an explicit verifier. Like every write, the document must
 satisfy its Kind, or nothing is written.
 
 Options:

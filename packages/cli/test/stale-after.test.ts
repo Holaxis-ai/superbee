@@ -76,11 +76,25 @@ for (const command of COMMANDS) {
       await assert.rejects(run(command, dir, ["--stale-after", INSTANT]), (err: unknown) => {
         assert.ok(err instanceof CliError);
         assert.equal(err.code, "USAGE");
-        assert.match(err.message, /0\.2/);
+        assert.equal(err.message, "--stale-after requires an OKF v0.2 or v0.3 bundle; this bundle retains v0.1. Omit the flag or explicitly migrate the bundle first.");
         return true;
       });
       assert.equal(await readFile(path.join(dir, "existing.md"), "utf8"), before);
       await assert.rejects(readFile(path.join(dir, "created.md")), { code: "ENOENT" });
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+}
+
+for (const command of COMMANDS) {
+  test(`${command}: a date alone on OKF 0.2 is refused in the flag's words`, async () => {
+    const dir = await fixture();
+    try {
+      await assert.rejects(run(command, dir, ["--stale-after", "2026-09-07"]), (err: unknown) => {
+        assert.ok(err instanceof CliError);
+        assert.equal(err.code, "USAGE");
+        assert.equal(err.message, "--stale-after requires a valid ISO-8601 date and time with a zone (e.g. 2026-09-07T12:00:00Z)");
+        return true;
+      });
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
 }

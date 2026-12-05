@@ -1,6 +1,6 @@
 import { renderUsage } from "../../output.js";
 import { parseArgs } from "node:util";
-import { assertTypedListPatch, FrontmatterLimitError, kindFieldInputValue, loadBoundedYaml, loadKinds, readBundleEdition, resolveKindFieldCoordinate, TypedListPatchError, type Bundle, type ConceptId, type FieldActionErrorDetails, type FieldAction, type KindRegistry, type SourceSelector, type Version } from "@superbee/core";
+import { assertTypedListPatch, FrontmatterLimitError, kindFieldInputValue, loadBoundedYaml, loadKinds, readBundleEdition, resolveKindFieldCoordinate, supportedEditionsText, TypedListPatchError, type Bundle, type ConceptId, type FieldActionErrorDetails, type FieldAction, type KindRegistry, type SourceSelector, type Version } from "@superbee/core";
 import { parseLeafOrUsage } from "../../args.js";
 import { CLI_LEAVES } from "../../command-spec.js";
 import { commandFragment, commandToken, commandWords } from "../../command-text.js";
@@ -40,7 +40,7 @@ Usage:
 Actions: set, add, remove, edit, replace-all
 Collections: add and remove change tags and sources; replace-all also
 replaces a field the document's Kind declares as string-list or
-https-url-list. sources requires OKF v0.2 or v0.3.
+https-url-list. sources requires OKF ${supportedEditionsText("sources-actions", "or", "v")}.
 Set supports type, title, description, resource, edition-supported status,
 stale_after and usage_window, and declared non-collection Kind fields.
 Managed provenance and verification fields are not generic set targets.

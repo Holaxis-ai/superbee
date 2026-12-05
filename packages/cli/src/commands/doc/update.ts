@@ -51,7 +51,7 @@ import { docReadCommand } from "../../doc-read-command.js";
 import { commandLiteral, commandToken } from "../../command-text.js";
 import { currentExistingGitBoard } from "../../runtime-context.js";
 import { scopedHostedCheckoutRoute, withScopedHostedCheckoutMutation } from "../../local-onboarding.js";
-import { parseStaleAfter, staleAfterEditionCliError, staleAfterEditionRefusal, type StaleAfterEditionRefusal } from "../../stale-after.js";
+import { parseStaleAfter, staleAfterCliError } from "../../stale-after.js";
 
 const UPDATE_HELP = commandLiteral("doc update --help");
 
@@ -410,6 +410,8 @@ export async function docUpdate(argv: string[], deps: Partial<DocCliDeps>): Prom
   };
   /** `doc update`'s wording for what its run step threw. */
   const docUpdateCliError = async (error: unknown): Promise<CliError> => {
+    const staleAfterRefused = staleAfterCliError(error, staleAfter);
+    if (staleAfterRefused) return staleAfterRefused;
     // The operation's Convention rule refuses with Core's whole-replace error behind it; an update
     // words it as an update.
     if (error instanceof DocumentReplaceRefusedError && error.refusal.reason === "convention_overwrite")
@@ -417,8 +419,6 @@ export async function docUpdate(argv: string[], deps: Partial<DocCliDeps>): Prom
     if (error instanceof DocUpdateRefusedError) {
       const refusal = error.refusal;
       switch (refusal.reason) {
-        case "stale_after":
-          return staleAfterEditionCliError(refusal.refusal);
         case "ungoverned": {
           // A `Convention` doc IS the schema, so its `fields`/`governs`/enum keys are not patchable as
           // "kind fields" — signpost the sanctioned schema-edit path here too (cold-start study r3: the
@@ -529,9 +529,8 @@ interface DocUpdateInput {
   kindFields: ReadonlyMap<string, string>;
 }
 
-/** A patch the current document, its Kind or the bundle's edition refuses; `doc update` words it. */
+/** A patch the current document or its Kind refuses; `doc update` words it. */
 type DocUpdateRefusal =
-  | { reason: "stale_after"; refusal: StaleAfterEditionRefusal }
   /** No Kind governs the result type, so no kind field can be patched; `governedKind` names the
    * Kind a Convention governs, or a placeholder. */
   | { reason: "ungoverned"; resultType: string; governedKind: string }
@@ -567,8 +566,6 @@ async function updateDocument(bundle: Bundle, input: DocUpdateInput): Promise<Op
     ...(input.expectedVersion === undefined ? {} : { expectedVersion: input.expectedVersion as Version }),
     ...(input.replaceLinks ? { links: "replace" as const } : {}),
     change: async (existing, okfVersion) => {
-      const staleAfterRefusal = staleAfterEditionRefusal(staleAfter, okfVersion);
-      if (staleAfterRefusal !== undefined) throw new DocUpdateRefusedError({ reason: "stale_after", refusal: staleAfterRefusal });
       const nextFrontmatter: Record<string, unknown> = {};
       if (staleAfter !== undefined) nextFrontmatter.stale_after = staleAfter;
       if (input.title !== undefined) nextFrontmatter.title = input.title;

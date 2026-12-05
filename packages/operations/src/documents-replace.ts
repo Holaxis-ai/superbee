@@ -99,12 +99,12 @@ export const documentsReplace = defineOperation<
       // Core calls this on the one candidate it could save (with `expectedVersion` there is one
       // attempt; a concurrent write answers `version_conflict`), after its own body guard and
       // before the Kind check. The door's check answers before this write's own.
-      assertCandidate: async (existing, candidate) => {
+      assertCandidate: async (existing, candidate, { okfVersion }) => {
         stillActive(context);
         if (!existing) return;
         prior = existing;
         await checkCandidate(ports, existing, { id, ...candidate }, context);
-        await assertBundleRules(ports, backend, existing, { id, ...candidate }, "frontmatter");
+        await assertBundleRules(ports, backend, existing, { id, ...candidate }, "frontmatter", okfVersion);
       },
     });
     await reportSaved(ports, { ...result, ...(prior ? { prior } : {}), edition });
