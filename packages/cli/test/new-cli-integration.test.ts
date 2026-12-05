@@ -118,7 +118,7 @@ test("built CLI new maps logical progress_status to the producer-qualified v0.2 
   const dir = await mkdtemp(path.join(tmpdir(), "superbee-progress-v02-new-"));
   try {
     const bundle: Bundle = { root: dir };
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeFile(path.join(dir, "index.md"), "---\nokf_version: '0.2'\n---\n# Bundle\n", "utf8");
     await writeDoc(bundle, {
       id: "conventions/task",

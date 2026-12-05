@@ -204,7 +204,7 @@ test("non-board bundle: a plain local bundle outside any board repo never fires"
   const dir = await mkdtemp(path.join(tmpdir(), "aslite-autopull-plain-"));
   const homeDir = await tempHome();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const outcome = await withHome(homeDir, () => maybeAutoPull(dir, { env: {}, now: at(0) }));
     assert.equal(outcome, "no-board");
   } finally {
@@ -219,7 +219,7 @@ test("bundle scope: a read of an UNRELATED bundle inside a board-sharing repo do
   try {
     // A second, unrelated bundle committed inside clone B's project tree.
     const other = path.join(topo.b.root, "docs-bundle");
-    await initBundle(other);
+    await initBundle(other, { okfVersion: "0.2" });
     const outcome = await withHome(homeB, () => maybeAutoPull(other, { env: {}, now: at(0) }));
     assert.equal(outcome, "different-bundle");
     assert.equal(await withHome(homeB, () => readCache(resolveBundleKey(topo.b.board))), null);
@@ -330,7 +330,7 @@ test("inline freshness e2e: a stale B's `list` serves A's pushed doc in the SAME
 test("wiring: list / status / doc read / link show invoke the trigger; doc write / link add never do", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "aslite-autopull-wiring-"));
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc({ root: dir }, { id: "notes/a", frontmatter: { type: "Note", title: "A" }, body: "# A\n" });
     const calls: string[] = [];
     const spy = (name: string) => async (d?: string) => {
@@ -531,7 +531,7 @@ test("detection cost: 0 spawns on non-board paths; exactly ONE (remote get-url) 
   const plain = await mkdtemp(path.join(tmpdir(), "aslite-autopull-cost-"));
   const homeDir = await tempHome();
   try {
-    await initBundle(plain);
+    await initBundle(plain, { okfVersion: "0.2" });
     // Seed a fresh cache on the provisioned clone BEFORE the shim starts counting.
     assert.equal(
       await withHome(homeDir, () => maybeAutoPull(topoProvisioned.b.board, { env: {}, now: at(0) })),

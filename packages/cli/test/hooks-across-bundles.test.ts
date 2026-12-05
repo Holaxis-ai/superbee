@@ -55,7 +55,7 @@ test("session-start lists the other catalog bundles with home and freshness, and
   const home = await tempDir("sb-hab-home-");
   try {
     const personal = path.join(home, "personal-bundle");
-    await initBundle(personal);
+    await initBundle(personal, { okfVersion: "0.2" });
     await addCatalogEntry("personal", personal, { home });
     await addCatalogEntry("team", topo.b.board, { home });
     await addCatalogEntry("here", topo.a.board, { home });
@@ -100,7 +100,7 @@ test("a hosted checkout in the catalog reads as hosted with its last pull; a mis
     });
     await checkout([BUNDLE, "--host", HOST, "--dir", "team", "--json"], { stdout: () => {}, auth, cwd, fetch: host.fetch });
     const missing = path.join(home, "moved-away");
-    await initBundle(missing);
+    await initBundle(missing, { okfVersion: "0.2" });
     await addCatalogEntry("moved", missing, { home });
     await rm(missing, { recursive: true, force: true });
     host.requests.length = 0;
@@ -253,7 +253,7 @@ test("turn-end --git-boards skips Git entirely when nothing changed and the last
 
     // An unshared board or a plain local bundle is not a shared Git board.
     const local = await tempDir("sb-hab-local-");
-    await initBundle(local);
+    await initBundle(local, { okfVersion: "0.2" });
     assert.equal(await sharedGitBoardAt(local, home), null);
     await rm(local, { recursive: true, force: true });
   } finally {
@@ -466,7 +466,7 @@ test("the listing stops probing at its deadline and keeps every label", async ()
   try {
     for (const label of ["a", "b", "c"]) {
       const dir = path.join(home, label);
-      await initBundle(dir);
+      await initBundle(dir, { okfVersion: "0.2" });
       await addCatalogEntry(label, dir, { home });
     }
     const rows = await otherCatalogBundles(null, { home, deadlineMs: 0 });
@@ -480,7 +480,7 @@ test("a Git-only user with no hooks installed sees no change: home lists labels 
   const home = await tempDir("sb-hab-plain-home-");
   try {
     const personal = path.join(home, "personal-bundle");
-    await initBundle(personal);
+    await initBundle(personal, { okfVersion: "0.2" });
     await addCatalogEntry("personal", personal, { home });
     const { home: renderHome } = await import("../src/commands/home.js");
     const out: string[] = [];

@@ -63,7 +63,7 @@ test("OKF 0.3 authored fields accept dates and scheme actors through the shared 
   const document = { type: "Note", generated: { by: "team:review", at: "2026-09-08" },
     sources: { resource: "./evidence.md", author: "provider:research" }, stale_after: null };
   assert.doesNotThrow(() => assertAuthoredOkfStandardFields(document, undefined, { okfVersion: "0.3" }));
-  assert.throws(() => assertAuthoredOkfStandardFields(document), /generated\.by/);
+  assert.throws(() => assertAuthoredOkfStandardFields(document, undefined, { okfVersion: "0.2" }), /generated\.by/);
   assert.throws(() => assertAuthoredOkfStandardFields({ ...document, sources: { resource: "./evidence.md", author: "missing-scheme" } }, undefined, { okfVersion: "0.3" }), /sources\.author/);
 });
 

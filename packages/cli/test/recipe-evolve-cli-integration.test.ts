@@ -89,7 +89,7 @@ async function exerciseExactApply(launcher: string[], expectedPrefix: string): P
     "---\n# Widget\n";
 
   try {
-    await initBundle(bundleDir);
+    await initBundle(bundleDir, { okfVersion: "0.2" });
     await mkdir(path.dirname(conventionPath), { recursive: true });
     await writeFile(path.join(recipeDir, "recipe.md"), manifest("1"), "utf8");
     await writeFile(conventionPath, convention(false), "utf8");

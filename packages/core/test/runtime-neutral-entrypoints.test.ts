@@ -105,8 +105,8 @@ test("portable operation leaves preserve legacy identity and authoring version v
   assert.equal(fields.prepareDocumentFieldAction, legacy.prepareDocumentFieldAction);
   assert.equal(fields.FieldActionError, legacy.FieldActionError);
   assert.equal(loadKinds, legacy.loadKinds);
-  assert.equal(portable.DEFAULT_OKF_AUTHORING_VERSION, "0.2");
-  assert.equal(portable.resolveOkfAuthoringVersion(), "0.2");
+  assert.equal(portable.DEFAULT_OKF_AUTHORING_VERSION, "0.3");
+  assert.equal(portable.resolveOkfAuthoringVersion(), "0.3");
   for (const version of ["0.1", "0.2", "0.3"]) assert.equal(portable.resolveOkfAuthoringVersion(version), version);
   for (const version of ["", "0.4", " 0.2", "0.2 "]) {
     assert.throws(() => portable.resolveOkfAuthoringVersion(version), (error: unknown) => {

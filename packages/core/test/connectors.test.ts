@@ -809,7 +809,7 @@ test("no top-level key a Connector adds is an OKF field, so the engine writes th
     isStandardDocumentSetField(key, "0.1") || isStandardDocumentSetField(key, "0.2") || isManagedDocumentMetadataField(key) || NEVER_OWNED.has(key)
     || probes.some((value) => {
       try {
-        assertAuthoredOkfStandardFields({ type: "Connector", title: "Probe", [key]: value });
+        assertAuthoredOkfStandardFields({ type: "Connector", title: "Probe", [key]: value }, undefined, { okfVersion: "0.2" });
         return false;
       } catch {
         return true;

@@ -84,7 +84,7 @@ test("built CLI: raw doc-read channels route early missing-id and unknown-option
 test("built CLI: doc write guard refuses to blank an EXISTING doc's body when stdin is redirected from /dev/null (agent-harness shape — no TTY, no real pipe, isTTY undefined)", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(
       { root: dir },
       { id: "concepts/a", frontmatter: { type: "Concept", title: "A", timestamp: OLD_TS }, body: "Original body." },
@@ -119,7 +119,7 @@ test("built CLI: doc write guard refuses to blank an EXISTING doc's body when st
 test("built CLI: a REAL non-empty stdin pipe (Node child_process 'pipe' stdio) still works as an explicit body source and replaces an EXISTING doc's body", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(
       { root: dir },
       { id: "concepts/b", frontmatter: { type: "Concept", timestamp: OLD_TS }, body: "Original body." },
@@ -151,7 +151,7 @@ test("built CLI: a REAL non-empty stdin pipe (Node child_process 'pipe' stdio) s
 test("built CLI: a REAL shell pipe (printf 'x' | agentstate-lite …, a genuine POSIX FIFO) still works as an explicit body source", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(
       { root: dir },
       { id: "concepts/c", frontmatter: { type: "Concept", timestamp: OLD_TS }, body: "Original body." },
@@ -192,7 +192,7 @@ test("built CLI: a REAL shell pipe (printf 'x' | agentstate-lite …, a genuine 
 test("built CLI: a FIELD-ONLY `doc update` (--title/--description, no --body/--body-file) never touches stdin — completes promptly even when stdin is an OPEN pipe that is never written to or closed", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(
       { root: dir },
       { id: "concepts/d", frontmatter: { type: "Concept", title: "Old Title", timestamp: OLD_TS }, body: "Original body." },
@@ -250,7 +250,7 @@ test("built CLI: a FIELD-ONLY `doc update` (--title/--description, no --body/--b
 test("built CLI: `doc update` with NO other field flags still accepts a real piped stdin body as a last-resort body source (preserves `cat body.md | … doc update <id>`)", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(
       { root: dir },
       { id: "concepts/e", frontmatter: { type: "Concept", title: "T", timestamp: OLD_TS }, body: "Original body." },
@@ -291,7 +291,7 @@ test("built CLI: `doc update` with NO other field flags still accepts a real pip
 test("built CLI: `doc write` with NO body source completes PROMPTLY (does not hang) when stdin is an OPEN pipe that is never written to or closed — the live-reproduced hang this fix closes", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     // A BRAND-NEW id — a new doc with no body source is always a valid creation (no F1 guard to
     // interfere), isolating the assertion to the stdin-probe bound itself.
     const child = spawn(
@@ -339,7 +339,7 @@ test("built CLI: `doc write` with NO body source completes PROMPTLY (does not ha
 test("built CLI: a legit piped body arriving AFTER the first-byte bound has started (a slow multi-chunk write spanning well past it) is still read to completion, byte-exact — the bound only guards the FIRST byte, never an in-progress transfer", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const child = spawn(
       "node",
       [cliBin, "doc", "write", "concepts/slow-pipe", "--type", "Concept", "--dir", dir, "--json"],
@@ -384,7 +384,7 @@ test("built CLI: a legit piped body arriving AFTER the first-byte bound has star
 test("built CLI: `--body \"\"` (explicit empty) never consults stdin — a byte sitting in an open, never-closed pipe on fd 0 neither contaminates the body nor hangs the process", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const child = spawn(
       "node",
       [cliBin, "doc", "write", "concepts/explicit-empty", "--type", "Concept", "--body", "", "--dir", dir, "--json"],
@@ -433,7 +433,7 @@ test("built CLI: `--body \"\"` (explicit empty) never consults stdin — a byte 
 test("built CLI: a NEW-doc `doc write` with stdin from /dev/null (no real data source — never probed, never timed out) succeeds with NO silent-stdin note", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     // stdio: ["ignore", …] = /dev/null on fd 0 — a character device `hasRealStdinInput` rejects
     // up front, so the bounded probe (and its timeout sentinel) never runs at all.
     const result = spawnSync(
@@ -458,7 +458,7 @@ test("built CLI: a NEW-doc `doc write` with stdin from /dev/null (no real data s
 test("built CLI: `doc update` with NO field flags and an OPEN-never-written pipe on stdin exits PROMPTLY with USAGE (never hangs) and NAMES the silent-stdin condition — the same signal doc write's receipt carries", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(
       { root: dir },
       { id: "concepts/no-fields", frontmatter: { type: "Concept", title: "T", timestamp: OLD_TS }, body: "Original body." },
@@ -579,7 +579,7 @@ test("built CLI: `doc read --help`'s documented safe-edit-cycle example, extract
   const dir = path.join(scratch, "bundle");
   const bodyOutTarget = path.join(scratch, "body.md");
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(
       { root: dir },
       { id: "concepts/a", frontmatter: { type: "Concept", title: "A", timestamp: OLD_TS }, body: "Original body." },

@@ -64,7 +64,7 @@ async function fixture(): Promise<{ dir: string; home: string; cleanup: () => Pr
   const dir = path.join(root, "bundle");
   const home = path.join(root, "home");
   await mkdir(home);
-  const bundle = await initBundle(dir);
+  const bundle = await initBundle(dir, { okfVersion: "0.2" });
   const docs: [string, { type: string } & Record<string, unknown>, string][] = [
     ["notes/alpha", { type: "Note", title: "Alpha hive", tags: ["blue", "bees"] }, "alpha honey ".repeat(30)],
     ["notes/beta", { type: "Note", title: "Beta", tags: ["blue"] }, "beta alpha jars"],

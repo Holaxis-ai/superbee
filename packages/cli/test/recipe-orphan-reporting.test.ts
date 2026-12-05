@@ -19,7 +19,7 @@ test("CLI projects Core's retained definitions and truthful guidance through pla
   const source = path.join(root, "recipe");
   const manifest = (references: boolean) => `---\ntype: Recipe\nid: cli-orphans\ntitle: CLI orphan fixture\nversion: "${references ? "1" : "2"}"\nsummary: Synthetic reporting fixture\ncontent_policy: definitions-only\n${references ? "references: [references/guide.md]\n" : ""}---\n`;
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await mkdir(path.join(source, "conventions"), { recursive: true });
     await mkdir(path.join(source, "references"));
     await writeFile(path.join(source, "recipe.md"), manifest(true));

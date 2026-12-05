@@ -325,7 +325,7 @@ test("initialization lease releases before the catalog lock is acquired", async 
   let lockPath: string | undefined;
   try {
     const bundle = path.join(scratch, "bundle");
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     const canonicalBundle = await realpath(bundle);
     const creator = spawnChild("creator", home);
     children.push(creator);

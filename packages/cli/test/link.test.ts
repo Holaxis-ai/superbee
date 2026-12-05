@@ -512,7 +512,7 @@ test("link add: a competing writer makes an UNRELATED change before our own writ
 test("link show --limit caps the outbound/backlink lists; counts stay the true totals (A5)", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-link-test-"));
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, { id: "hub", frontmatter: { type: "Concept", title: "Hub", timestamp: OLD_TS }, body: "" });
     for (let i = 0; i < 4; i++) {
       await writeDoc(bundle, { id: `t${i}`, frontmatter: { type: "Concept", title: `T${i}`, timestamp: OLD_TS }, body: "" });
@@ -533,7 +533,7 @@ test("link show --limit caps the outbound/backlink lists; counts stay the true t
 test("link show: backlink rows carry the citing link's text (typed-edge reading v0, rung a)", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-link-test-"));
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, { id: "target", frontmatter: { type: "Concept", title: "Target", timestamp: OLD_TS }, body: "" });
     await writeDoc(bundle, { id: "citer", frontmatter: { type: "Concept", title: "Citer", timestamp: OLD_TS }, body: "" });
     await linkAdd(dir, ["citer", "target", "--text", "depends on"]);
@@ -549,7 +549,7 @@ test("link show: backlink rows carry the citing link's text (typed-edge reading 
 test("link show --text: filters BOTH outbound links and backlinks to an exact text match; counts are the filtered totals (typed-edge reading v0, rung b)", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-link-test-"));
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     for (const id of ["hub", "t0", "t1", "citer"]) {
       await writeDoc(bundle, { id, frontmatter: { type: "Concept", title: id, timestamp: OLD_TS }, body: "" });
     }
@@ -599,7 +599,7 @@ test("link show --text: filters BOTH outbound links and backlinks to an exact te
 test("link show --text zero-match: help names the distinct link texts present (near-miss hint); a linkless doc keeps the plain definitive-empty message", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-link-test-"));
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     for (const id of ["hub", "t0", "t1", "citer", "lone"]) {
       await writeDoc(bundle, { id, frontmatter: { type: "Concept", title: id, timestamp: OLD_TS }, body: "" });
     }
@@ -631,7 +631,7 @@ test("link show --text zero-match: help names the distinct link texts present (n
 test("link show --text '' (empty/blank value): USAGE error, exit 2", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-link-test-"));
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await assert.rejects(
       () => link(["show", "hub", "--text", "  ", "--dir", dir, "--json"], { stdout: () => {} }),
       (err: unknown) => {
@@ -854,7 +854,7 @@ test("link add: a reserved-filename target is still rejected before any target-e
 test("link add: an absent target ALSO carries a type-conformance warning when --text matches a declared type — both warnings coexist in the SAME warnings[] array (one convention, not two)", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-link-test-"));
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "conventions/box",
       frontmatter: {
@@ -885,7 +885,7 @@ test("link add: an absent target ALSO carries a type-conformance warning when --
 test("link add: a wrong target for the declaring source Kind attaches a warnings[] to the success envelope, exit 0 (the link is already written)", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-link-test-"));
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     // A GENERIC vocabulary (not Task/Roadmap Item), pinning that nothing is hardcoded: 'Box'
     // declares 'contains' -> 'Crate'.
     await writeDoc(bundle, {
@@ -931,7 +931,7 @@ test("link add: a wrong target for the declaring source Kind attaches a warnings
 test("link add: a same-spelling-different-case link type warns naming the declared spelling (case-variant near miss) — no edit-distance matching", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-link-test-"));
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "conventions/box",
       frontmatter: {
@@ -973,7 +973,7 @@ test("link add: a same-spelling-different-case link type warns naming the declar
 test("link add: an untyped link (text matching no declared type, in any casing) never warns", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-link-test-"));
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "conventions/box",
       frontmatter: {
@@ -999,7 +999,7 @@ test("link add: an untyped link (text matching no declared type, in any casing) 
 test("link add: the idempotent no-op path (changed:false) performs no registry load and no type-conformance check — no warnings key even for an already-violating edge", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-link-test-"));
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "conventions/box",
       frontmatter: {
@@ -1041,7 +1041,7 @@ test("link add: a conventions-free bundle (no kind declares any links) never war
 test("link show --text (no value at all): USAGE error, exit 2 — a bare parseArgs failure, not a bare TypeError", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-link-test-"));
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await assert.rejects(
       () => link(["show", "hub", "--dir", dir, "--json", "--text"], { stdout: () => {} }),
       (err: unknown) => {
@@ -1063,7 +1063,7 @@ test("link show --text (no value at all): USAGE error, exit 2 — a bare parseAr
  * links between the same from/to (per-literal-link counting). */
 async function makeEdgeFixtureBundle(): Promise<{ dir: string; cleanup: () => Promise<void> }> {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-link-list-test-"));
-  const bundle = await initBundle(dir);
+  const bundle = await initBundle(dir, { okfVersion: "0.2" });
   await writeDoc(bundle, {
     id: "tasks/a",
     frontmatter: { type: "Task", title: "A", timestamp: OLD_TS },
@@ -1133,7 +1133,7 @@ test("the prefix rule is confined to `link list` and never leaks into `link show
 test("link show tasks/ stays backlink_count 0 even when a doc literally named 'tasks' exists with real incoming edges (no alias); link show tasks returns THOSE backlinks; link list --to tasks/ still prefix-matches the tasks/* family only", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-link-list-test-"));
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, { id: "tasks", frontmatter: { type: "Task", title: "Tasks (bare)", timestamp: OLD_TS }, body: "" });
     await writeDoc(bundle, { id: "tasks/a", frontmatter: { type: "Task", title: "A", timestamp: OLD_TS }, body: "" });
     await writeDoc(bundle, {
@@ -1257,7 +1257,7 @@ test("link list: dangling edges (target has no document) are included", async ()
 test("link list --limit: caps the returned rows; count stays the true total; a truncated result carries a --limit 0 help hint", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-link-list-test-"));
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, { id: "hub", frontmatter: { type: "T", timestamp: OLD_TS }, body: "" });
     let body = "";
     for (let i = 0; i < 5; i++) {
@@ -1292,7 +1292,7 @@ test("link list --limit 0: unlimited (no cap, no truncation help)", async () => 
 test("link list --text '' (empty/blank value): USAGE error, exit 2", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-link-list-test-"));
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await assert.rejects(
       () => link(["list", "--text", "  ", "--dir", dir, "--json"], { stdout: () => {} }),
       (err: unknown) => {
@@ -1310,7 +1310,7 @@ test("link list --text '' (empty/blank value): USAGE error, exit 2", async () =>
 test("link list --from '' (empty/blank value): USAGE error, exit 2 — never silently matches nothing", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-link-list-test-"));
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await assert.rejects(
       () => link(["list", "--from", "  ", "--dir", dir, "--json"], { stdout: () => {} }),
       (err: unknown) => {
@@ -1328,7 +1328,7 @@ test("link list --from '' (empty/blank value): USAGE error, exit 2 — never sil
 test("link list --to '' (empty/blank value): USAGE error, exit 2 — never silently matches nothing", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-link-list-test-"));
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await assert.rejects(
       () => link(["list", "--to", "", "--dir", dir, "--json"], { stdout: () => {} }),
       (err: unknown) => {
@@ -1357,7 +1357,7 @@ test("link list --from/--to: whitespace is trimmed off a real value (not just de
 test("link list resolves .md convenience before exact core filtering, preserving distinct canonical ids", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-link-id-test-"));
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "hub",
       frontmatter: { type: "T", timestamp: OLD_TS },
@@ -1380,7 +1380,7 @@ test("link list resolves .md convenience before exact core filtering, preserving
 test("link list --limit not-a-number: USAGE error, exit 2", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-link-list-test-"));
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await assert.rejects(
       () => link(["list", "--limit", "abc", "--dir", dir, "--json"], { stdout: () => {} }),
       (err: unknown) => {
@@ -1398,7 +1398,7 @@ test("link list --limit not-a-number: USAGE error, exit 2", async () => {
 test("link list on an empty bundle: count 0, empty edges array, no error", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-link-list-test-"));
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const result = await linkList(dir, []);
     assert.equal(result.count, 0);
     assert.deepEqual(result.edges, []);
@@ -1411,7 +1411,7 @@ test("link list on an empty bundle: count 0, empty edges array, no error", async
 test("link list unknown subcommand message names 'list' among the known subcommands", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-link-list-test-"));
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await assert.rejects(
       () => link(["bogus", "--dir", dir, "--json"], { stdout: () => {} }),
       (err: unknown) => {

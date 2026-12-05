@@ -299,7 +299,7 @@ test("probe: link add over a backend whose write fails ENOSPC is RUNTIME (exit 1
 test("probe: a missing document through the real `doc read` is NOT_FOUND (exit 6) naming the id", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "aslite-boundary-notfound-"));
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await assert.rejects(
       () => doc(["read", "missing/doc", "--dir", dir, "--json"], {}),
       (err: unknown) =>
@@ -316,7 +316,7 @@ test("probe: a missing document through the real `doc read` is NOT_FOUND (exit 6
 test("probe: core's typed input rejections stay USAGE (exit 2) through real commands", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "aslite-boundary-usage-"));
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     // Traversal id -> core InvalidInputError -> USAGE.
     await assert.rejects(
       () => doc(["write", "../evil", "--type", "Concept", "--body", "x", "--dir", dir, "--json"], {}),
@@ -335,7 +335,7 @@ test("probe: core's typed input rejections stay USAGE (exit 2) through real comm
 test("probe: an unreadable promote SOURCE (EISDIR/EACCES) is RUNTIME (exit 1); only a MISSING one is USAGE", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "aslite-boundary-promote-"));
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     // EISDIR: the named source exists but is a directory — an I/O failure, not user input.
     const subdir = path.join(dir, "not-a-file");
     await mkdir(subdir);
@@ -375,7 +375,7 @@ test("probe: a local EACCES on the doc-write path is RUNTIME (exit 1), not USAGE
   }
   const dir = await mkdtemp(path.join(tmpdir(), "aslite-boundary-eacces-"));
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await chmod(dir, 0o555); // read-only bundle root: the temp-file write fails EACCES
     await assert.rejects(
       () => doc(["write", "blocked", "--type", "Concept", "--body", "x", "--dir", dir, "--json"], {}),
@@ -422,7 +422,7 @@ test("probe (built CLI): recipe add <path> over a different existing View blob e
   const root = await mkdtemp(path.join(tmpdir(), "aslite-boundary-recipe-blob-"));
   try {
     const bundle = path.join(root, "bundle");
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     await mkdir(path.join(bundle, "views", "review-workflow"), { recursive: true });
     await writeFile(path.join(bundle, "views", "review-workflow", "reviews.html"), "<p>bundle author's page</p>");
     const { status, stdout } = runBuiltCli(["recipe", "add", REVIEW_WORKFLOW_RECIPE, "--dir", bundle]);
@@ -440,7 +440,7 @@ test("probe (built CLI): recipe add <path> and init --recipe <path> with a dual-
   try {
     const recipePath = await dualProgressRecipe(root);
     const bundle = path.join(root, "bundle");
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     const added = runBuiltCli(["recipe", "add", recipePath, "--dir", bundle]);
     assert.equal(added.status, EXIT.USAGE, added.stdout);
     assert.match(added.stdout, /^  code: USAGE$/m);

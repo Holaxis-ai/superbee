@@ -193,13 +193,16 @@ local projects and standalone Git boards. Library consumers on Windows supply an
 retain the backend and host policy selected during initialization:
 
 ```ts
-import { initBundle, readDoc, writeDoc } from '@superbee/core';
+import { initBundle, loadKinds, mutateDocument, readDoc } from '@superbee/core';
 
-const bundle = await initBundle('./knowledge'); // Default filesystem: macOS/Linux.
-await writeDoc(bundle, {
+const bundle = await initBundle('./knowledge'); // Default filesystem: macOS/Linux. New bundles are OKF 0.3.
+await mutateDocument({
+  bundle,
   id: 'notes/example',
-  frontmatter: { type: 'Note', title: 'Example' },
-  body: 'Shared knowledge.\n',
+  mode: 'create-only', // OKF 0.3 writes are guarded; writeDoc's unguarded overwrite is for 0.1 and 0.2.
+  registry: await loadKinds(bundle),
+  strict: false,
+  buildCandidate: () => ({ frontmatter: { type: 'Note', title: 'Example' }, body: 'Shared knowledge.\n' }),
 });
 const document = await readDoc(bundle, 'notes/example');
 ```

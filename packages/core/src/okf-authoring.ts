@@ -98,8 +98,7 @@ export function assertExpiryFields(edition: string, candidate: Readonly<Record<s
 }
 
 export const SUPPORTED_OKF_AUTHORING_VERSIONS = OKF_EDITION_SUPPORT.write;
-// 0.2, unlike init's 0.3: on 0.3, writeDoc after initBundle with no edition is refused (guarded writes only).
-export const DEFAULT_OKF_AUTHORING_VERSION = "0.2";
+export const DEFAULT_OKF_AUTHORING_VERSION = "0.3";
 export type OkfAuthoringVersion = (typeof SUPPORTED_OKF_AUTHORING_VERSIONS)[number];
 /** The edition of a bundle whose root declares none: no `index.md`, no `okf_version`, or a blank one. */
 const UNDECLARED_OKF_EDITION = "0.1";

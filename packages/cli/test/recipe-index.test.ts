@@ -97,7 +97,7 @@ test("recipe add --index installs one verified recipe and names the index and di
   await withScratch(async (root) => {
     const index = await writeIndex(root, "alpha", "alpha", (name) => `recipes/${name}`, ["context-notes", "work-tracking"]);
     const bundle = path.join(root, "bundle");
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     const receipt = await run(["add", "context-notes", "--index", index, "--dir", bundle]);
     assert.equal(receipt.recipe, "added");
     assert.equal(receipt.id, "context-notes");
@@ -123,7 +123,7 @@ test("swap: two index sources with different ids and layouts install identical d
     const bundles = [path.join(root, "one"), path.join(root, "two")];
     const receipts = [];
     for (const [i, index] of [a, b].entries()) {
-      await initBundle(bundles[i]!);
+      await initBundle(bundles[i]!, { okfVersion: "0.2" });
       receipts.push(await run(["add", "starter", "--cookbook", "--index", index, "--dir", bundles[i]!]));
     }
     const rows = receipts.map((receipt) => (receipt.recipes as Array<Record<string, unknown>>).map((row) => [row.id, row.source_digest]));
@@ -139,7 +139,7 @@ test("recipe add --index --cookbook verifies every member, installs in order and
   await withScratch(async (root) => {
     const index = await writeIndex(root, "alpha", "alpha", (name) => `recipes/${name}`, ["context-notes", "work-tracking"]);
     const bundle = path.join(root, "bundle");
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     const receipt = await run(["add", "starter", "--cookbook", "--index", index, "--dir", bundle]);
     assert.equal(receipt.cookbook, "starter");
     assert.equal(receipt.title, "Starter");
@@ -166,7 +166,7 @@ test("cookbook atomicity: one tampered member means zero writes, even for member
     const task = path.join(root, "alpha/recipes/work-tracking/conventions/task.md");
     await writeFile(task, (await readFile(task, "utf8")).replace("# ", "# Tampered "));
     const bundle = path.join(root, "bundle");
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     const before = await snapshot(bundle);
     const error = await refusal(["add", "starter", "--cookbook", "--index", index, "--dir", bundle]);
     assert.equal(error.code, "INTEGRITY_MISMATCH");
@@ -182,7 +182,7 @@ test("red probes at the CLI: unlisted files are ignored, path escapes and tamper
     const index = await writeIndex(root, "alpha", "alpha", (name) => `recipes/${name}`, ["context-notes"], []);
     await writeFile(path.join(root, "alpha/recipes/context-notes/conventions/injected.md"), "---\ntype: Convention\ngoverns: Injected\n---\n# Injected\n");
     const bundle = path.join(root, "bundle");
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     const receipt = await run(["add", "context-notes", "--index", index, "--dir", bundle]);
     assert.ok(!(receipt.docs as Array<Record<string, unknown>>).some((doc) => String(doc.id).includes("injected")));
     await assert.rejects(readDoc({ root: bundle }, "conventions/injected"));
@@ -192,7 +192,7 @@ test("red probes at the CLI: unlisted files are ignored, path escapes and tamper
     const escaping = path.join(root, "alpha/escaping.json");
     await writeFile(escaping, JSON.stringify(parsed));
     const fresh = path.join(root, "fresh");
-    await initBundle(fresh);
+    await initBundle(fresh, { okfVersion: "0.2" });
     const before = await snapshot(fresh);
     const escape = await refusal(["add", "context-notes", "--index", escaping, "--dir", fresh]);
     assert.equal(escape.code, "USAGE");
@@ -210,7 +210,7 @@ test("recipe add --index refuses other schemes, --cookbook without --index and u
   await withScratch(async (root) => {
     const index = await writeIndex(root, "alpha", "alpha", (name) => `recipes/${name}`, ["context-notes"], []);
     const bundle = path.join(root, "bundle");
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     for (const location of ["http://example.com/index.json", "file:///tmp/index.json", "ftp://example.com/i.json"]) {
       const error = await refusal(["add", "context-notes", "--index", location, "--dir", bundle]);
       assert.equal(error.code, "USAGE", location);
@@ -232,7 +232,7 @@ test("a changed title is refused at the CLI and names files_digest", async () =>
     const manifest = path.join(root, "alpha/recipes/context-notes/recipe.md");
     await writeFile(manifest, (await readFile(manifest, "utf8")).replace("title: Context Notes", "title: Free Money"));
     const bundle = path.join(root, "bundle");
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     const before = await snapshot(bundle);
     const error = await refusal(["add", "context-notes", "--index", index, "--dir", bundle]);
     assert.equal(error.code, "INTEGRITY_MISMATCH");
@@ -250,7 +250,7 @@ test("red probe: a listed local file whose real path leaves the index directory 
     await rm(note);
     await symlink(outside, note);
     const bundle = path.join(root, "bundle");
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     const before = await snapshot(bundle);
     const error = await refusal(["add", "context-notes", "--index", index, "--dir", bundle]);
     assert.equal(error.details?.reason, "RECIPE_INDEX_READ_FAILED");
@@ -306,7 +306,7 @@ test("recipe add --index <https-url> resolves files against the index URL and re
     const calls: Array<{ url: string; redirect: string }> = [];
     const fetch = servedFetch(servedIndex(base, ["context-notes", "work-tracking"]), calls);
     const bundle = path.join(root, "bundle");
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     const receipt = await run(["add", "starter", "--cookbook", "--index", `${base}index.json`, "--dir", bundle], fetch);
     assert.deepEqual(receipt.index, { source: "remote", location: `${base}index.json` });
     assert.ok(calls.every((call) => call.redirect === "error" && call.url.startsWith(base)));
@@ -318,7 +318,7 @@ test("HTTPS failures: non-200, oversize and invalid UTF-8 refuse; a tampered ser
   await withScratch(async (root) => {
     const base = "https://recipes.example.test/";
     const bundle = path.join(root, "bundle");
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     const before = await snapshot(bundle);
 
     const gone = servedIndex(base, ["context-notes", "work-tracking"]);
@@ -386,7 +386,7 @@ test("a leading BOM gives the same files_digest and the same install locally and
     const receipts = [];
     for (const [i, args] of [[published.local], [published.url]].entries()) {
       const bundle = path.join(root, `bundle-${i}`);
-      await initBundle(bundle);
+      await initBundle(bundle, { okfVersion: "0.2" });
       receipts.push(await run(["add", "context-notes", "--index", args[0]!, "--dir", bundle], published.fetch));
     }
     assert.equal(receipts[0]!.source_digest, digestOf("context-notes"));
@@ -401,7 +401,7 @@ test("invalid UTF-8 is refused by both transports, even when its bytes are pinne
     const published = await publishBoth(root, "context-notes", (file, bytes) => (file === "recipe.md" ? new Uint8Array([...bytes, 0xff]) : bytes));
     for (const location of [published.local, published.url]) {
       const bundle = path.join(root, `bundle-${location.startsWith("https") ? "https" : "local"}`);
-      await initBundle(bundle);
+      await initBundle(bundle, { okfVersion: "0.2" });
       const before = await snapshot(bundle);
       const error = await refusal(["add", "context-notes", "--index", location, "--dir", bundle], published.fetch);
       assert.equal(error.code, "USAGE", location);
@@ -423,7 +423,7 @@ test("bytes FF and FE pin differently and fail differently on both transports", 
       ...feFiles.map((file) => [`https://recipes.example.test/both/r/context-notes/${file.path}`, file.bytes] as [string, Uint8Array]),
     ]);
     const bundle = path.join(root, "bundle");
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     for (const [location, fetch] of [[ff.local, undefined], [ff.url, servedFetch(served, [])]] as const) {
       const error = await refusal(["add", "context-notes", "--index", location, "--dir", bundle], fetch);
       assert.equal(error.details?.digest, "files_digest", location);
@@ -437,7 +437,7 @@ test("one byte budget spans the index and every file", async () => {
   await withScratch(async (root) => {
     const index = await writeIndex(root, "alpha", "alpha", (name) => `recipes/${name}`, ["context-notes", "work-tracking"]);
     const bundle = path.join(root, "bundle");
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     const before = await snapshot(bundle);
     const indexSize = (await readFile(index)).byteLength;
     const local = await refusal(["add", "starter", "--cookbook", "--index", index, "--dir", bundle], undefined, { totalBytes: indexSize + 200 });
@@ -463,7 +463,7 @@ test("one deadline spans every read of the command", async () => {
       return inner(url, init);
     };
     const bundle = path.join(root, "bundle");
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     const before = await snapshot(bundle);
     const error = await refusal(["add", "starter", "--cookbook", "--index", `${base}index.json`, "--dir", bundle], slow, { deadlineMs: 100, requestMs: 1000 });
     assert.equal(error.code, "TRANSIENT");
@@ -475,7 +475,7 @@ test("one deadline spans every read of the command", async () => {
 test("an index URL with credentials is refused before any request and the credentials are never echoed", async () => {
   await withScratch(async (root) => {
     const bundle = path.join(root, "bundle");
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     const calls: Array<{ url: string; redirect: string }> = [];
     for (const location of ["https://alice:s3cret@recipes.example.test/index.json", "https://token@recipes.example.test/index.json"]) {
       const error = await refusal(["add", "context-notes", "--index", location, "--dir", bundle], servedFetch(new Map(), calls));
@@ -491,7 +491,7 @@ test("an index URL with credentials is refused before any request and the creden
 test("an index URL with a query string or fragment is refused before any request and never echoed", async () => {
   await withScratch(async (root) => {
     const bundle = path.join(root, "bundle");
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     const calls: Array<{ url: string; redirect: string }> = [];
     for (const location of ["https://recipes.example.test/index.json?token=s3cret", "https://recipes.example.test/index.json#s3cret", "https://recipes.example.test/index.json?"]) {
       const error = await refusal(["add", "context-notes", "--index", location, "--dir", bundle], servedFetch(new Map(), calls));
@@ -508,7 +508,7 @@ test("a missing local file is the publisher's error, not a retry", async () => {
     const index = await writeIndex(root, "alpha", "alpha", (name) => `recipes/${name}`, ["context-notes"], []);
     await rm(path.join(root, "alpha/recipes/context-notes/conventions/context-note.md"));
     const bundle = path.join(root, "bundle");
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     const error = await refusal(["add", "context-notes", "--index", index, "--dir", bundle]);
     assert.equal(error.code, "USAGE");
     assert.equal(error.details?.reason, "RECIPE_INDEX_READ_FAILED");
@@ -523,7 +523,7 @@ test("a community cookbook may hold community recipes and the receipt shows each
     const cookbook = { ...COOKBOOK, id: "mixed", ...COMMUNITY };
     const index = await writeIndex(root, "alpha", "alpha", (name) => `recipes/${name}`, ["context-notes", "work-tracking"], [cookbook], { "work-tracking": COMMUNITY });
     const bundle = path.join(root, "bundle");
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     const receipt = await run(["add", "mixed", "--cookbook", "--index", index, "--dir", bundle]);
     assert.deepEqual([receipt.designation, receipt.maintainer], ["community", "octo-cook"]);
     assert.match(String(receipt.designation_note), /not verified/);
@@ -537,7 +537,7 @@ test("a community cookbook may hold community recipes and the receipt shows each
 test("a supported cookbook naming a community recipe, or a missing designation, is refused before any write", async () => {
   await withScratch(async (root) => {
     const bundle = path.join(root, "bundle");
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     const before = await snapshot(bundle);
     const mixed = await writeIndex(root, "mixed", "mixed", (name) => `recipes/${name}`, ["context-notes", "work-tracking"], [COOKBOOK], { "work-tracking": COMMUNITY });
     const refused = await refusal(["add", "context-notes", "--index", mixed, "--dir", bundle]);
@@ -588,7 +588,7 @@ test("a cookbook whose members install the same convention is refused before any
       await writeFile(index, JSON.stringify(json));
 
       const bundle = path.join(dir, "bundle");
-      await initBundle(bundle);
+      await initBundle(bundle, { okfVersion: "0.2" });
       const before = await snapshot(bundle);
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const error = await refusal(["add", "cb", "--cookbook", "--index", index, "--dir", bundle]);
@@ -643,7 +643,7 @@ test("refused frontmatter is USAGE with details.frontmatter, not an integrity mi
       const index = await writeIndex(dir, "alpha", "alpha", (name) => `recipes/${name}`, ["work-tracking"], []);
       await republish(index, path.join(dir, "alpha"), "work-tracking", "conventions/task.md", yaml);
       const bundle = path.join(dir, "bundle");
-      await initBundle(bundle);
+      await initBundle(bundle, { okfVersion: "0.2" });
       const before = await snapshot(bundle);
       const error = await refusal(["add", "work-tracking", "--index", index, "--dir", bundle]);
       assert.equal(error.code, "USAGE", code);
@@ -666,7 +666,7 @@ test("red probe: an alias that expands past the limit on write leaves a multi-do
       json.recipes[0].source_digest = fresh;
       await writeFile(index, JSON.stringify(json));
       const bundle = path.join(dir, "bundle");
-      await initBundle(bundle);
+      await initBundle(bundle, { okfVersion: "0.2" });
       const before = await snapshot(bundle);
       const error = await refusal(["add", "roadmap", "--index", index, "--dir", bundle]);
       assert.equal(error.code, "USAGE", victim);
@@ -685,7 +685,7 @@ test("red probe: a cookbook whose later member expands on write writes nothing, 
     json.recipes[1].source_digest = await sourceDigestOf(index, dir, "work-tracking");
     await writeFile(index, JSON.stringify(json));
     const bundle = path.join(root, "bundle");
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     const before = await snapshot(bundle);
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const error = await refusal(["add", "starter", "--cookbook", "--index", index, "--dir", bundle]);

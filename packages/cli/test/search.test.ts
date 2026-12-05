@@ -16,7 +16,7 @@ async function run(args: string[]) { let output = ""; await search([...args, "--
 test("search CLI pages filtered local text, shows facets, and sees unsent file edits", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "superbee-search-"));
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     for (let i = 0; i < 3; i++) await writeDoc(bundle, { id: `notes/${i}`, frontmatter: { type: "Note", title: "Alpha", tags: ["blue"] }, body: "alpha ".repeat(50) });
     const args = ["alpha", "--dir", dir, "--type", "Note", "--tag", "blue", "--prefix", "notes/", "--facets", "type,tags", "--limit", "1"];
     const first = await run(args);

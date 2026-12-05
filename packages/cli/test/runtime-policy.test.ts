@@ -212,7 +212,7 @@ test("configured initialization and direct locks retain the supplied core policy
   const root = join(home, "bundle");
   try {
     const bundle = await runWithRuntime(context, () =>
-      configuredInitBundle(root),
+      configuredInitBundle(root, { okfVersion: "0.2" }),
     );
     assert.ok(bundle.backend);
     const again = runWithRuntime(context, () => configuredBundle(root));
@@ -314,11 +314,11 @@ test("MCP list/open and retained backend/authorization callbacks keep constructi
   }
   const a = context("A"), b = context("B");
   await runWithRuntime(a, async () => {
-    await configuredInitBundle(join(home, "bundle-A"));
+    await configuredInitBundle(join(home, "bundle-A"), { okfVersion: "0.2" });
     await addCatalogEntry("selected-a", join(home, "bundle-A"), { home });
   });
   await runWithRuntime(b, async () => {
-    await configuredInitBundle(join(home, "bundle-B"));
+    await configuredInitBundle(join(home, "bundle-B"), { okfVersion: "0.2" });
     await addCatalogEntry("selected-b", join(home, "bundle-B"), { home });
   });
   const resolver = runWithRuntime(a, () => createCatalogWorkspaceResolver({ home }));

@@ -30,7 +30,7 @@ test("abandon is rejected outside ui stop before opening a bundle or listener", 
 
 async function makeFixtureBundle(): Promise<{ dir: string; cleanup: () => Promise<void> }> {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-ui-test-"));
-  await initBundle(dir);
+  await initBundle(dir, { okfVersion: "0.2" });
   return { dir, cleanup: () => rm(dir, { recursive: true, force: true }) };
 }
 
@@ -174,7 +174,7 @@ test("managed worker preserves an indexless project-binding boundary beside an i
     { root: project },
     { id: "docs/root-only", frontmatter: { type: "Doc", title: "Root only" }, body: "# Root only" },
   );
-  await initBundle(path.join(project, ".superbee"));
+  await initBundle(path.join(project, ".superbee"), { okfVersion: "0.2" });
   await writeFile(path.join(project, ".superbee.json"), JSON.stringify({ bundle: "." }));
   const env = {
     ...process.env,
@@ -605,7 +605,7 @@ test("ui --dir over a CONVENTIONAL bundle: /__ui/config names the PROJECT (paren
   const tmp = await mkdtemp(path.join(tmpdir(), "agentstate-lite-ui-name-"));
   const bundleRoot = path.join(tmp, "my-project", CONVENTIONAL_BUNDLE_DIR_NAME);
   await mkdir(bundleRoot, { recursive: true });
-  await initBundle(bundleRoot);
+  await initBundle(bundleRoot, { okfVersion: "0.2" });
   try {
     let out = "";
     let resolveShutdown!: () => void;

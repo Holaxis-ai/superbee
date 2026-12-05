@@ -23,7 +23,7 @@ async function run(
 test("writes echo the governing Kind's value description when they set a described value", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "superbee-value-guidance-"));
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc({ root: dir }, {
       id: "conventions/task",
       frontmatter: {

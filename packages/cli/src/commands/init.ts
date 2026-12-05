@@ -9,7 +9,7 @@ import { renderUsage } from "../output.js";
 import { parseArgs } from "node:util";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { loadKinds, readBundleEdition, resolveOkfAuthoringVersion } from "@superbee/core";
+import { DEFAULT_OKF_AUTHORING_VERSION, loadKinds, readBundleEdition, resolveOkfAuthoringVersion } from "@superbee/core";
 import { BUNDLE_DIR, BUNDLE_DIRS } from "@superbee/board-git";
 import { configuredInitBundle as initBundle } from "../filesystem-runtime.js";
 import { assertPlainInitTarget, assertResolvedLocalRouteIdentity, resolveLocalBundleRoute, resolveProjectBinding, TOP_LEVEL_BUNDLE_MOVE, withCreateOnlyTarget } from "../bundle.js";
@@ -25,7 +25,6 @@ import { currentExistingGitBoard } from "../runtime-context.js";
 import { assertLocalCreationProject } from "../local-onboarding.js";
 
 const LOCAL_INIT_USAGE = "superbee init --create-only --recipe none --dir .superbee [--json]";
-const DEFAULT_NEW_BUNDLE_EDITION = "0.3";
 
 export const INIT_USAGE = `superbee init — create (or open) an OKF knowledge bundle
 
@@ -36,7 +35,7 @@ Options:
   --dir <path>            Directory to init the bundle in (default: the current directory; inside
                            a Git work tree, its top-level .superbee/ folder, which
                            'sync --establish' shares, unless the current directory is a bundle)
-  --okf-version <v>       New bundle edition (default: ${DEFAULT_NEW_BUNDLE_EDITION}). Choose 0.2 or 0.1 for older clients.
+  --okf-version <v>       New bundle edition (default: ${DEFAULT_OKF_AUTHORING_VERSION}). Choose 0.2 or 0.1 for older clients.
   --recipe <name-or-path> Apply a recipe on create (default: context-notes; 'none' for a bare
                            bundle) — a built-in name or a path to a recipe folder; see
                            'superbee recipes' to list built-ins
@@ -159,7 +158,7 @@ export async function init(argv: string[], deps: Partial<InitCliDeps> = {}): Pro
   // with NOTHING created — under --create-only the old ordering left a bundle behind and wedged
   // the retry at exit 5. Resolution needs no bundle; APPLICATION still runs after create.
   const createOnly = Boolean(values["create-only"]);
-  const okfVersion = resolveOkfAuthoringVersion(values["okf-version"]?.trim() ?? DEFAULT_NEW_BUNDLE_EDITION);
+  const okfVersion = resolveOkfAuthoringVersion(values["okf-version"]?.trim());
   const recipeRef = values.recipe?.trim() || DEFAULT_RECIPE_REF;
   let loadedRecipe: Awaited<ReturnType<typeof resolveRecipe>> | undefined;
   if (recipeRef !== "none") {

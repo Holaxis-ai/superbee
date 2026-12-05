@@ -1757,7 +1757,7 @@ test("doc update on a Convention doc signposts the schema-edit path, not a dead-
 test("doc write REFUSES to overwrite a kind convention — it would silently drop the schema and un-declare the kind (cold-start study #3)", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(
       { root: dir },
       {
@@ -1794,7 +1794,7 @@ test("doc write REFUSES to overwrite a kind convention — it would silently dro
 test("doc update: repeated kind-declared assignments name the arity error", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(
       { root: dir },
       {

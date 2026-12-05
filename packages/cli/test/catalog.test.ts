@@ -27,8 +27,8 @@ async function fixture(): Promise<{ root: string; home: string; first: string; s
   const first = path.join(root, "first");
   const second = path.join(root, "second");
   await mkdir(home);
-  await initBundle(first);
-  await initBundle(second);
+  await initBundle(first, { okfVersion: "0.2" });
+  await initBundle(second, { okfVersion: "0.2" });
   return { root, home, first, second };
 }
 
@@ -324,7 +324,7 @@ test("concurrent in-process removals and additions serialize without a lost upda
     const entries = [];
     for (let index = 0; index < 6; index += 1) {
       const bundle = path.join(f.root, `b-${index}`);
-      await initBundle(bundle);
+      await initBundle(bundle, { okfVersion: "0.2" });
       entries.push((await addCatalogEntry(`keep-${index}`, bundle, { home: f.home, createId: () => id(String(index + 1)) })).entry);
     }
     const drop = entries.slice(0, 3);
@@ -384,10 +384,10 @@ test("explicit relocation revalidates target and entry after waiting for the cat
         home: f.home,
         sleep: async () => {
           assert.equal(changed, false); changed = true;
-          if (change === "target-link") { await rm(linked); await initBundle(f.first); await symlink(f.first, linked, "dir"); }
-          if (change === "target-folder") { await rename(f.second, `${f.second}-away`); await initBundle(f.second); }
+          if (change === "target-link") { await rm(linked); await initBundle(f.first, { okfVersion: "0.2" }); await symlink(f.first, linked, "dir"); }
+          if (change === "target-folder") { await rename(f.second, `${f.second}-away`); await initBundle(f.second, { okfVersion: "0.2" }); }
           if (change === "selected-entry") { const state = await loadCatalog(f.home); state.entries[0]!.label = "changed"; await writeFile(catalogPath(f.home), JSON.stringify(state)); before = await readFile(catalogPath(f.home)); }
-          if (change === "old-restored") await initBundle(f.first);
+          if (change === "old-restored") await initBundle(f.first, { okfVersion: "0.2" });
           await rm(lock);
         },
       }), (error: unknown) => error instanceof CliError && error.code === "CONFLICT");

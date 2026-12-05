@@ -171,8 +171,8 @@ test("catalog workspace resolver refuses a real rename-and-symlink retarget duri
   const slot = path.join(base, "slot");
   const moved = path.join(base, "moved");
   const foreign = path.join(base, "foreign");
-  await initBundle(slot);
-  await initBundle(foreign);
+  await initBundle(slot, { okfVersion: "0.2" });
+  await initBundle(foreign, { okfVersion: "0.2" });
   await addCatalogEntry("planning", slot, { home });
   t.after(async () => {
     await rm(base, { recursive: true, force: true });

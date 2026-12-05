@@ -105,7 +105,7 @@ function freshMemoryBundle(): Bundle {
 
 async function freshFsBundle(): Promise<Bundle> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aslite-heads-"));
-  return initBundle(dir);
+  return initBundle(dir, { okfVersion: "0.2" });
 }
 
 /** A `RemoteBackend` over an in-process router (no sockets), with every request path

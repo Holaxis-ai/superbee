@@ -109,7 +109,7 @@ function plantEstablishMarker(root: string, commit: string): void {
  * bundle, attach a local branch to that commit, then provision it at the conventional path.
  */
 async function handBuildLocalOnlyBoard(repo: BoardRepo, id: string, body: string): Promise<void> {
-  await initBundle(repo.board);
+  await initBundle(repo.board, { okfVersion: "0.2" });
   await writeBoardDoc(repo, id, { frontmatter: { type: "Note", title: id }, body });
   const snapshot = snapshotBundleCommit(repo.root, repo.board);
   await rm(repo.board, { recursive: true, force: false });
@@ -617,7 +617,7 @@ test("symlink regression: establish never follows a conventional-path symlink or
   const { home, cleanup } = await tempHome();
   const external = await mkdtemp(path.join(tmpdir(), "aslite-establish-external-"));
   try {
-    await initBundle(external);
+    await initBundle(external, { okfVersion: "0.2" });
     await writeFile(path.join(external, "secret.md"), "external bytes must stay put\n");
     await symlink(external, topo.a.board, "dir");
 
@@ -863,7 +863,7 @@ test("an unproven pre-existing backup blocks before publication", async () => {
   try {
     await initPlainBundleDir(topo.a);
     const backup = `${topo.a.board}.establish-backup`;
-    await initBundle(backup);
+    await initBundle(backup, { okfVersion: "0.2" });
 
     const { err } = await runSync(home, ["--establish", "--dir", topo.a.root]);
     assert.equal(err?.code, "RUNTIME");
@@ -1097,7 +1097,7 @@ test("establish over a bundle made at the work tree's top names the move into .s
   const topo = await makeGreenfieldTopology();
   const { home, cleanup } = await tempHome();
   try {
-    await initBundle(topo.a.root);
+    await initBundle(topo.a.root, { okfVersion: "0.2" });
     const { err } = await runSync(home, ["--establish", "--dir", topo.a.root]);
     assert.equal(err?.code, "RUNTIME");
     assert.match(err?.message ?? "", /top folder is itself a bundle.*move the bundle at the work tree's top into \.superbee\//);

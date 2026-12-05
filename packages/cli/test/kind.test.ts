@@ -43,7 +43,7 @@ function patchLocalWrites(wrap: (originalWrite: WriteFn, backend: FilesystemBack
 
 async function seeded(): Promise<{ dir: string; cleanup: () => Promise<void> }> {
   const dir = await mkdtemp(path.join(tmpdir(), "aslite-kind-test-"));
-  await initBundle(dir);
+  await initBundle(dir, { okfVersion: "0.2" });
   await installRecipe({ root: dir }, CONTEXT_NOTES_RECIPE); // declares the Context Note kind
   return { dir, cleanup: () => rm(dir, { recursive: true, force: true }) };
 }
@@ -114,7 +114,7 @@ test("kind field add --values sets an enum and preserves governs/path (whole-con
 test("kind field keeps progress_status logical while materializing the current storage coordinate", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "superbee-kind-progress-test-"));
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc({ root: dir }, {
       id: "conventions/task",
       frontmatter: {
@@ -372,7 +372,7 @@ test("kind field preserves fields.* siblings it does not own: terminal (and unkn
   // pinned here with a deliberately-unrecognized `experimental` sibling alongside `terminal`.
   const dir = await mkdtemp(path.join(tmpdir(), "aslite-kind-terminal-test-"));
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(
       { root: dir },
       {
@@ -728,7 +728,7 @@ test("kind redraft refuses a concurrent declaration-bearing replacement", async 
   const bundle: Bundle = { root: dir };
   let restore = (): void => {};
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, { id: "plans/a", frontmatter: { type: "Plan", title: "A" }, body: "# Summary\n\nplan\n" });
     await writeDoc(bundle, { id: "conventions/plan", frontmatter: { type: "Convention", title: "Plan", governs: "Plan" }, body: "Dismissed\n" });
     const proposal = await runKind(["draft", "Plan", "--dir", dir]);

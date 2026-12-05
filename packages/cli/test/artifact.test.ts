@@ -16,11 +16,11 @@ import { artifact, slugifyTitle, firstFreeId } from "../src/commands/artifact.js
 import { openBundle } from "../src/bundle.js";
 
 async function makeBundle(
-  okfVersion?: "0.1" | "0.2" | "0.3",
+  okfVersion: "0.1" | "0.2" | "0.3" = "0.2",
 ): Promise<{ dir: string; html: string; cleanup: () => Promise<void> }> {
   const top = await mkdtemp(path.join(tmpdir(), "aslite-artifact-"));
   const dir = path.join(top, "b");
-  await initBundle(dir, okfVersion ? { okfVersion } : undefined); // deliberately NO Artifact convention
+  await initBundle(dir, { okfVersion }); // deliberately NO Artifact convention
   const html = path.join(top, "report.html");
   await writeFile(html, "<!doctype html><h1>hi</h1>");
   return { dir, html, cleanup: () => rm(top, { recursive: true, force: true }) };

@@ -264,7 +264,7 @@ try {
     enforcePrivateMode: true, isTransientOpenError: () => false,
     isReplacementConflict: () => false, isDirectoryContentionError: () => false,
   });
-  const bundle = await runtime.initBundle(root);
+  const bundle = await runtime.initBundle(root, { okfVersion: "0.2" });
   if (!(bundle.backend instanceof FilesystemBackend)) throw new Error("runtime lost its backend");
   await writeDoc(bundle, { id: "filesystem/proof", frontmatter: { type: "Proof" }, body: "works" });
   if ((await readDoc(bundle, "filesystem/proof")).body.trim() !== "works") throw new Error("filesystem engine failed");
@@ -427,7 +427,7 @@ export { SUPPORTED_OKF_AUTHORING_VERSIONS, DEFAULT_OKF_AUTHORING_VERSION, resolv
   let refused = false;
   try { Operations.resolveOkfAuthoringVersion("0.4"); } catch (error) { refused = error.name === "InvalidInputError"; }
   return refused && result.candidate.frontmatter.title === "After" && registry.kinds.size === 0 &&
-    Operations.resolveOkfAuthoringVersion() === "0.2" && Operations.resolveOkfAuthoringVersion("0.3") === "0.3" &&
+    Operations.resolveOkfAuthoringVersion() === "0.3" && Operations.resolveOkfAuthoringVersion("0.2") === "0.2" &&
     Operations.isOkfActor("openai/codex") &&
     Operations.OkfActorError.prototype instanceof Error && Operations.FieldActionError.prototype instanceof Error;
 })()`, { TextEncoder, TextDecoder, structuredClone }, { timeout: 5000 }), true);

@@ -48,7 +48,7 @@ const AGREEMENT_ROWS: AgreementRow[] = [
 async function makeBundle(): Promise<{ bundle: Bundle; cleanup: () => Promise<void> }> {
   const dir = await mkdtemp(path.join(tmpdir(), "aslite-query-agreement-"));
   const bundle: Bundle = { root: dir };
-  await initBundle(dir);
+  await initBundle(dir, { okfVersion: "0.2" });
   await writeDoc(bundle, {
     id: "conventions/task",
     frontmatter: {
@@ -161,7 +161,7 @@ test("CLI list order and View bridge order: \"newest\" agree row-for-row", async
   const dir = await mkdtemp(path.join(tmpdir(), "aslite-query-newest-agreement-"));
   const bundle: Bundle = { root: dir };
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "conventions/task",
       frontmatter: {

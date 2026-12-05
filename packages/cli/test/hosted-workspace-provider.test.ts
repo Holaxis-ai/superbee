@@ -449,7 +449,7 @@ test("a local bundle in the catalog stays writable through the provider", async 
   const home = await mkdtemp(path.join(tmpdir(), "sb-workspace-local-home-"));
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "sb-workspace-local-bundle-")));
   const { initBundle } = await import("@superbee/core");
-  await initBundle(root);
+  await initBundle(root, { okfVersion: "0.2" });
   await addCatalogEntry("local", root, { home });
   const context = await createCatalogWorkspaceResolver({ home }).open("local");
   await writeDoc(context.bundle, { id: "notes/ok", frontmatter: { type: "Note", title: "OK" }, body: "" });
@@ -475,7 +475,7 @@ test("catalog list names each entry's home, and a hosted entry's host, bundle an
 test("checkout takes the next free catalog label when the bundle id is already a label", async () => {
   const { initBundle } = await import("@superbee/core");
   const other = await realpath(await mkdtemp(path.join(tmpdir(), "sb-workspace-other-")));
-  await initBundle(other);
+  await initBundle(other, { okfVersion: "0.2" });
   const { home, folder, receipt } = await hostedCheckout(async (dir) => void (await addCatalogEntry(BUNDLE, other, { home: dir })));
   assert.equal((receipt.catalog as { label: string }).label, `${BUNDLE}-2`);
   const entries = await listCatalogEntries(home);

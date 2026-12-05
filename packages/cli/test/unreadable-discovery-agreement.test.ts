@@ -14,7 +14,7 @@ import {indexCommand} from '../src/commands/index.js';
 for(const row of unreadableDocuments)test(`discovery agrees on ${row.name} and visibly incomplete indexes`,async()=>{
   const dir=await mkdtemp(path.join(tmpdir(),'superbee-discovery-agreement-'));
   try{
-    const bundle=await initBundle(dir);
+    const bundle=await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle,{id:'good',frontmatter:{type:'Note',title:'Alpha'},body:'alpha\n\n[related](other.md)\n'});
     await writeDoc(bundle,{id:'other',frontmatter:{type:'Note'},body:'alpha'});
     await writeDoc(bundle,{id:'nested/bad',frontmatter:{type:'Note'},body:'alpha'});

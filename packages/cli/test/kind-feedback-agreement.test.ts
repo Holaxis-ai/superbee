@@ -104,7 +104,7 @@ for (const edition of ["0.1", "0.2"] as const) {
 test("same-value dynamic update rejects other missing requirements; help gives supported field authoring", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sb-kind-dynamic-"));
   try {
-    const bundle = { root: dir }; await initBundle(dir);
+    const bundle = { root: dir }; await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, { id: "conventions/listing", frontmatter: { type: "Convention", governs: "Listing", fields: { required: ["title", "listing_status", "owner"], values: { listing_status: ["open", "closed"] } } }, body: "" });
     await writeDoc(bundle, { id: "listings/a", frontmatter: { type: "Listing", title: "A", listing_status: "open" }, body: "hi" });
     const before = await readFile(path.join(dir, "listings/a.md"));
@@ -120,7 +120,7 @@ test("retyping projects the resulting Kind in its refusal while core keeps stora
   const dir = await mkdtemp(path.join(tmpdir(), "sb-kind-retype-"));
   try {
     const bundle = { root: dir };
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, { id: "conventions/task", frontmatter: { type: "Convention", governs: "Task", fields: { required: ["title", "superbee_progress_status"], values: { superbee_progress_status: ["todo", "done"] } } }, body: "" });
     await writeDoc(bundle, { id: "notes/a", frontmatter: { type: "Note", title: "A" }, body: "hi" });
     const refused = await rejected(doc, ["update", "notes/a", "--type", "Task", "--dir", dir]);

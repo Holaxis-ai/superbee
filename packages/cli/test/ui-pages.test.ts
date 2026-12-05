@@ -176,7 +176,7 @@ const SHELL_FETCH = { headers: { cookie: `aslite_ui_session=${SECRET}`, "x-reque
 
 async function bootPagesServer(): Promise<{ handle: UiServerHandle; origin: string; dir: string; cleanup: () => Promise<void> }> {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-ui-pages-"));
-  await initBundle(dir);
+  await initBundle(dir, { okfVersion: "0.2" });
   const bundle: Bundle = { root: dir };
   // A registered page at the LEGACY locations (blob + its type:View registry doc — old folders
   // stay recognized), plus an OFF-LIMITS blob that is NOT a page — the A1 confinement must
@@ -439,7 +439,7 @@ test("ONE-PREDICATE: serve-time re-verification rides the same predicate — an 
 test("LOCATION-SURVIVAL: the watcher's snapshot covers views/ blobs — a views/ hot-reload is observable, legacy-located pages/ unchanged", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-ui-views-watch-"));
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const bundle: Bundle = { root: dir };
     await writeBlob(bundle, "pages/legacy.html", Buffer.from("<p>legacy</p>"), "text/html; charset=utf-8");
     await writeBlob(bundle, "views/board.html", Buffer.from("<p>v1</p>"), "text/html; charset=utf-8");
@@ -462,7 +462,7 @@ test("LOCATION-SURVIVAL: the watcher's snapshot covers views/ blobs — a views/
 test("LOCATION-SURVIVAL: the dir-mode watcher EMITS a hot-reload change for a rewritten views/ blob", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-ui-views-emit-"));
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const bundle: Bundle = { root: dir };
     await writeBlob(bundle, "views/board.html", Buffer.from("<p>v1</p>"), "text/html; charset=utf-8");
 
@@ -803,7 +803,7 @@ async function bootWithHeldPut(hold: (release: () => void) => Promise<void> | vo
   putEntered: Promise<void>;
 }> {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-ui-drain-"));
-  await initBundle(dir);
+  await initBundle(dir, { okfVersion: "0.2" });
   const bundle: Bundle = { root: dir };
   let signalEntered!: () => void;
   const putEntered = new Promise<void>((resolve) => (signalEntered = resolve));

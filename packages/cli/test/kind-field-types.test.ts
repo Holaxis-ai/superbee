@@ -26,7 +26,7 @@ const T = "2026-10-03T00:00:00Z";
 
 async function placeBundle(): Promise<{ dir: string; bundle: Bundle; cleanup: () => Promise<void> }> {
   const dir = await mkdtemp(path.join(tmpdir(), "superbee-kind-field-types-"));
-  await initBundle(dir);
+  await initBundle(dir, { okfVersion: "0.2" });
   const bundle: Bundle = { root: dir };
   await writeDoc(bundle, {
     id: "conventions/place",

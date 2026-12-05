@@ -408,10 +408,9 @@ pattern for everyone. Never add a bypass to it.
 
 ## OKF compatibility
 
-The CLI defaults new bundles to OKF v0.3. Choose v0.2 or v0.1 explicitly for older clients.
-Existing bundles keep their declared edition, with a v0.1 fallback for older bundles without a
-declaration. Core's programmatic `initBundle` keeps its v0.2 default for callers of the older
-document write API. The root reader is tolerant: an unquoted `okf_version: 0.2` is 0.2, and any
+New bundles default to OKF v0.3, from Core's `initBundle` and the CLI alike. Choose v0.2 or v0.1
+explicitly for older clients or for Core's `writeDoc`, which v0.3 refuses. Existing bundles keep
+their declared edition, with a v0.1 fallback for older bundles without a declaration. The root reader is tolerant: an unquoted `okf_version: 0.2` is 0.2, and any
 other declared value that is not a known edition is an unknown edition (readable, never written),
 not 0.1. Superbee writes the value quoted.
 

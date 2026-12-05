@@ -76,7 +76,7 @@ test("promote attribution: the store sets managed frontmatter across edition, ac
 test("promote uses shared actor validation before document or blob writes", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "promote-actor-refusal-"));
   try {
-    const bundle = await initBundle(path.join(dir, "bundle"));
+    const bundle = await initBundle(path.join(dir, "bundle"), { okfVersion: "0.2" });
     const file = path.join(dir, "input"); await writeFile(file, "---\ntype: Spec\n---\n# Input\n");
     for (const key of ["spec.md", "blob.bin"]) for (const actor of ["", " ", "bare-name"]) {
       await assert.rejects(run([file, "--doc-key", key, "--dir", bundle.root, "--actor", actor]), /empty value|not an OKF actor/);
