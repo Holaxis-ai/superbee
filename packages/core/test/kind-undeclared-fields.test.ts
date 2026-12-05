@@ -74,7 +74,7 @@ test("undeclared_fields parses, warns on a bad value, round-trips and survives k
   assert.ok(bad.ok);
   assert.equal(bad.kind.undeclaredFields, undefined);
   assert.ok(bad.warnings.some((w) => w.field === "undeclared_fields"));
-  const edited = prepareKindFieldMutation(doc("error"), { action: "add", field: "owner", governs: "Signal", okfVersion: "0.2" }, "0.2");
+  const edited = prepareKindFieldMutation(doc("error"), { action: "add", field: "owner", governs: "Signal" }, "0.2");
   assert.equal(edited.frontmatter.undeclared_fields, "error");
 });
 

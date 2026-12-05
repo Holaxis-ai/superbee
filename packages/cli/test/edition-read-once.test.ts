@@ -143,7 +143,12 @@ test("kind draft --apply: refused when the root moves 0.2 to 0.3 after apply mad
     await kind(["draft", "Plan", "--dir", dir, "--json"], { stdout: preview.stdout });
     const token = preview.json().plan_token as string;
     await withRootChangeBeforeWrite("conventions/plan", "0.3", () =>
-      assert.rejects(() => kind(["draft", "Plan", "--apply", token, "--dir", dir, "--json"], { stdout: () => {} }), staleHead));
+      assert.rejects(() => kind(["draft", "Plan", "--apply", token, "--dir", dir, "--json"], { stdout: () => {} }), (error: unknown) => {
+        staleHead(error);
+        // The same token cannot apply again (its plan names the old edition): the help drafts afresh.
+        assert.match((error as CliError).help ?? "", /kind draft 'Plan' --dir /);
+        return true;
+      }));
     assert.equal(await backend.exists("conventions/plan"), false);
   } finally {
     await cleanup();

@@ -312,8 +312,7 @@ import type { MutateDocumentOptions } from "./document-mutation.js";
 import type { Bundle, Frontmatter, Link, Version } from "./types.js";
 import type { KindRegistry } from "./kinds.js";
 
-/** `edition-changed` is no longer raised (storage refuses a stale apply); kept so code naming it compiles. */
-export type KindAuthoringFailure = "already-governed" | "no-instances" | "plan-changed" | "edition-changed" | "redraft-changed" | "dismiss-governed";
+export type KindAuthoringFailure = "already-governed" | "no-instances" | "plan-changed" | "redraft-changed" | "dismiss-governed";
 /** Adapters render recovery commands from these typed facts, never from parsed prose. */
 export class KindAuthoringError extends Error {
   readonly reason: KindAuthoringFailure;

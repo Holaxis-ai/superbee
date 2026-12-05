@@ -13,8 +13,6 @@ export interface KindFieldMutation {
   values?: string[];
   /** Declare the field's value type in `fields.types` (add only). Changes the declaration, never instances. */
   type?: KindFieldType;
-  /** @deprecated Ignored: the write's own edition applies, checked at storage. */
-  okfVersion?: OkfAuthoringVersion;
 }
 /** Normalize a possibly-absent/malformed `fields.<list>` into a fresh string[]. */
 function toStringList(v: unknown): string[] {

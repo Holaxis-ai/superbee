@@ -112,8 +112,8 @@ export interface MutateDocumentOptions {
   mode: DocumentMutationMode;
   /** Loaded once by the trusted caller; the service never performs registry discovery implicitly. */
   registry: KindRegistry;
-  /** The edition (`readBundleEdition`) the caller already read; storage refuses the write if the
-   * root no longer declares it. Absent: read here. */
+  /** The edition (`readBundleEdition`) the caller already read; a backend that checks
+   * `expectedEdition` refuses the write if the root no longer declares it. Absent: read here. */
   okfVersion?: string;
   /** Reject rather than return a non-empty kind warning set. */
   strict: boolean;

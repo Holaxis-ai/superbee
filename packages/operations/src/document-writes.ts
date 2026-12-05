@@ -224,8 +224,8 @@ export interface DocumentWritePorts {
    * write. Absent: the write loads it. */
   readonly kinds?: KindRegistry;
   /** The bundle's OKF edition (Core's `readBundleEdition`), when the door has already read it from
-   * this store for this write. The write's rules come from it; storage refuses the write if the root
-   * no longer declares it. Absent: the write reads it. */
+   * this store for this write. The write's rules come from it; a backend that checks
+   * `expectedEdition` refuses the write if the root no longer declares it. Absent: the write reads it. */
   readonly edition?: string;
   /** The instant the write stamps (Core's clocks, such as `generated.at`), when the door fixes it,
    * for example one instant for every document a recipe installs. Absent: the request's `now`. */

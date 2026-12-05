@@ -18,7 +18,7 @@
 import { backendFor } from "@superbee/core/bundle-ops";
 import { DocumentReplaceRefusedError } from "@superbee/core/document-replace-rules";
 import { KindAuthoringError, prepareKindDismissal } from "@superbee/core/kind-authoring";
-import { VersionConflict } from "@superbee/core/storage";
+import { BundleEditionChanged, VersionConflict } from "@superbee/core/storage";
 import { KIND_DRAFT_MAX_INSTANCES, kindsApplyDraft, documentsCreate, isReservedGovernedType, kindsPreviewDraft } from "@superbee/operations";
 import { openBundle } from "../bundle.js";
 import { CliError, classifyBundleError } from "../errors.js";
@@ -62,6 +62,8 @@ function authoringCliError(cause: unknown, code: string, type: string, values: K
       case "dismiss-governed": return new CliError("USAGE", `'${type}' is governed by '${id}' — dismiss records a decline for an UNGOVERNED type; a declared Kind is a decision already made`, { help: kinds });
     }
   }
+  // A fresh plan, not the same token: the plan binds the edition it was made on.
+  if (cause instanceof BundleEditionChanged) return new CliError("STALE_HEAD", cause.message, { help: redraft });
   if (code === "result_too_large") {
     return new CliError("USAGE", `'${type}' has more documents than a draft reads (${KIND_DRAFT_MAX_INSTANCES.toLocaleString("en-US")}); nothing was written`);
   }
