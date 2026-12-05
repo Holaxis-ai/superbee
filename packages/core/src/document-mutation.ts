@@ -98,7 +98,7 @@ export type DocumentMutationInput =
    * `sources` upsert. Each action keeps its single-action rules; the result reports `scopes`.
    */
   | { kind: "field-actions"; actions: readonly FieldAction[] }
-  | { kind: "assign"; assignments: Record<string, unknown>; body?: string; refreshTimestamp?: boolean }
+  | { kind: "assign"; assignments: Record<string, unknown>; body?: string }
   | { kind: "verify"; event: AppendVerificationOptions }
   | { kind: "kind-field"; mutation: KindFieldMutation };
 
@@ -536,7 +536,6 @@ export async function mutateDocument(opts: MutateDocumentOptions): Promise<Docum
         assertTypedAssignments(Object.keys(input.assignments));
         candidate = prepareDocumentAssignments(existing, input.assignments);
         if (input.body !== undefined) candidate.body = input.body;
-        if (input.refreshTimestamp && okfVersion === "0.1") candidate.frontmatter.timestamp = decisionNow();
       } else if (input.kind === "verify") {
         if (!supportsEdition("verification", okfVersion)) throw new InvalidInputError(`Verification events require OKF ${supportedEditionsText("verification", "or", "v")}.`);
         candidate = { frontmatter: appendVerificationEvent(existing.frontmatter, input.event, okfVersion), body: existing.body };
