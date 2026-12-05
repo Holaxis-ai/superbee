@@ -112,6 +112,9 @@ export interface MutateDocumentOptions {
   mode: DocumentMutationMode;
   /** Loaded once by the trusted caller; the service never performs registry discovery implicitly. */
   registry: KindRegistry;
+  /** The edition (`readBundleEdition`) the caller already read; a backend that checks
+   * `expectedEdition` refuses the write if the root no longer declares it. Absent: read here. */
+  okfVersion?: string;
   /** Reject rather than return a non-empty kind warning set. */
   strict: boolean;
   /** Recomputed against a detached copy of every fresh CAS attempt. */
@@ -493,7 +496,7 @@ export async function mutateDocument(opts: MutateDocumentOptions): Promise<Docum
   const compareTimestamp = opts.compareTimestamp ?? false;
   const persistActor = resolvePersistActor(opts);
   const seedClock = opts.seedGenerationClock ?? true;
-  const okfVersion = await readBundleEdition(opts.bundle);
+  const okfVersion = opts.okfVersion ?? await readBundleEdition(opts.bundle);
   assertOkfMutationVersion(okfVersion, opts.mode, opts.expectedVersion);
   const now = opts.now ?? (() => new Date().toISOString());
   const context: DocumentMutationContext = { okfVersion };

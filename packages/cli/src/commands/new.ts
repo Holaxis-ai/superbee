@@ -56,8 +56,7 @@ import {
   kindInputFieldNames,
   progressStatusCoordinate,
   projectKindForAuthoring,
-  readBundleOkfVersion,
-  resolveOkfEdition,
+  readBundleEdition,
   resolveKindFieldCoordinate,
   type Frontmatter,
   type KindConvention,
@@ -427,10 +426,9 @@ export async function newCommand(argv: string[], deps: Partial<NewCliDeps> = {})
     throw err;
   }
   if (route) await assertResolvedLocalRouteIdentity(route);
-  const [registry, okfVersion] = await Promise.all([
-    loadKinds(bundle),
-    readBundleOkfVersion(bundle),
-  ]);
+  // The edition every decision below is made on, read once: field names, the registry, the write.
+  const okfVersion = await readBundleEdition(bundle);
+  const registry = await loadKinds(bundle, { okfVersion });
   // DELIBERATE exclusion: a declaration-free kind — a `kind dismiss` decline record, or a
   // hand-authored governs-only convention that has not yet grown its first declaration — is
   // invisible to `new`'s EXECUTION path. Without this guard, `new` would resolve a schema-less
@@ -625,20 +623,10 @@ export async function newCommand(argv: string[], deps: Partial<NewCliDeps> = {})
       bundle,
       id: targetId,
       registry,
+      edition: okfVersion,
       ...(actor === undefined ? {} : { actor }),
       mode: "create-only",
-      document: (_existing, edition) => {
-        assertStaleAfterEdition(staleAfter, edition);
-        const preparedEdition = resolveOkfEdition(okfVersion);
-        if (edition !== preparedEdition) {
-          throw new CliError(
-            "STALE_HEAD",
-            `the bundle OKF edition changed from '${preparedEdition}' to '${edition}' while creating '${targetId}' — rerun the command against the current edition`,
-            { help: `${cliInvocation()} new ${commandToken(kindName)} ${commandToken(rawId)}` },
-          );
-        }
-        return instance;
-      },
+      document: () => instance,
     }));
   } catch (error) {
     throw await mutationCliError(error, {
@@ -728,7 +716,7 @@ export async function newCommand(argv: string[], deps: Partial<NewCliDeps> = {})
       });
     }
     try {
-      const added = await addLink(bundle, saved.id, target, { text: type, actor });
+      const added = await addLink(bundle, saved.id, target, { text: type, actor, edition: okfVersion });
       finalVersion = added.version;
       if (added.warnings) warnings.push(...added.warnings);
       linkResults.push({

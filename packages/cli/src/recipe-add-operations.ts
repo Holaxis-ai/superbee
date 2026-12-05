@@ -47,16 +47,18 @@ function lostRace(error: unknown): boolean {
 
 /**
  * Installs `recipe` into `bundle` through the install operations and answers Core's result. Core's
- * own checks that need no target read run first, in Core's order and words: the bundle's edition,
- * then preparing the recipe for it.
+ * own checks that need no target read run first, in Core's order and words: the bundle's edition
+ * (the command's read, `edition`, else read here), then preparing the recipe for it. The operations read the edition
+ * again: a preview and its apply are compared by their plan token.
  */
 export async function installRecipeThroughOperations(
   bundle: Bundle,
   recipe: LoadedRecipe,
   actor: string | undefined,
+  edition?: string,
 ): Promise<RecipeInstallResult> {
   try {
-    const okfVersion = resolveOkfAuthoringVersion(await readBundleEdition(bundle));
+    const okfVersion = resolveOkfAuthoringVersion(edition ?? (await readBundleEdition(bundle)));
     prepareRecipeInstall(recipe, { okfVersion, now: new Date().toISOString() });
   } catch (error) {
     throw classifyBundleError(error);

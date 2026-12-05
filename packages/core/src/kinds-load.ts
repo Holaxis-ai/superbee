@@ -24,9 +24,10 @@ import type { Bundle } from "./types.js";
  * not a bug. Malformed docs are skipped with a collected warning (never thrown); a
  * duplicate `governs` keeps the first-by-id declaration (query's results are
  * id-sorted) and warns about the shadowed one. Callers build this ONCE per invocation
- * and pass it down — no engine path calls this on its own.
+ * and pass it down — no engine path calls this on its own. A caller that has already read the
+ * bundle's edition for this command passes it (`okfVersion`) and the root is not read again.
  */
-export async function loadKinds(bundle: Bundle): Promise<KindRegistry> {
+export async function loadKinds(bundle: Bundle, options: { okfVersion?: string } = {}): Promise<KindRegistry> {
   const warnings: ValidationWarning[] = [];
 
   // A convention doc whose YAML frontmatter is itself corrupt must not crash the WHOLE registry
@@ -44,7 +45,7 @@ export async function loadKinds(bundle: Bundle): Promise<KindRegistry> {
       }),
   });
 
-  const okfVersion = await readBundleOkfVersion(bundle).catch((error: unknown) => {
+  const okfVersion = options.okfVersion ?? await readBundleOkfVersion(bundle).catch((error: unknown) => {
     // A corrupt edition declaration cannot establish v0.2. Health reporting owns the root
     // malformation finding; usable conventions must remain discoverable in the meantime.
     if (!(error instanceof MalformedDocumentError)) throw error;

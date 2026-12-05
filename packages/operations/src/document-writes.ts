@@ -161,9 +161,10 @@ export function aliasOf(path: string, other: string): FilesystemIdentityAliasErr
   return new FilesystemIdentityAliasError(path, mine[index]!, theirs[index], file ? "file" : "folder", index);
 }
 
-/** The bundle's OKF edition, as Core's mutation reads it (`0.1` when the root names none). */
-export async function bundleEdition(store: StorageBackend): Promise<string> {
-  return readBundleEdition({ root: "/", backend: store });
+/** The bundle's OKF edition, as Core's mutation reads it (`0.1` when the root names none): the
+ * door's (`known`) when it read it already, else read from `store`. */
+export async function bundleEdition(store: StorageBackend, known?: string): Promise<string> {
+  return known ?? readBundleEdition({ root: "/", backend: store });
 }
 
 /**
@@ -222,6 +223,10 @@ export interface DocumentWritePorts {
   /** The bundle's Kind registry, when the door has already loaded it from this store for this
    * write. Absent: the write loads it. */
   readonly kinds?: KindRegistry;
+  /** The bundle's OKF edition (Core's `readBundleEdition`), when the door has already read it from
+   * this store for this write. The write's rules come from it; a backend that checks
+   * `expectedEdition` refuses the write if the root no longer declares it. Absent: the write reads it. */
+  readonly edition?: string;
   /** The instant the write stamps (Core's clocks, such as `generated.at`), when the door fixes it,
    * for example one instant for every document a recipe installs. Absent: the request's `now`. */
   readonly clock?: () => Date;

@@ -20,7 +20,7 @@ import {
   PROGRESS_STATUS_FIELD,
   progressStatusStorageField,
   projectKindForAuthoring,
-  readBundleOkfVersion,
+  readBundleEdition,
   RESERVED_KIND_FIELD_NAMES,
   type Bundle,
   type ConceptId,
@@ -263,7 +263,9 @@ export async function kind(argv: string[], deps: Partial<KindCliDeps> = {}): Pro
   }
 
   const bundle = await openBundle(values.dir);
-  const [registry, okfVersion] = await Promise.all([loadKinds(bundle), readBundleOkfVersion(bundle)]);
+  // The edition this command decides on, read once: the registry, the operation and Core use it.
+  const okfVersion = await readBundleEdition(bundle);
+  const registry = await loadKinds(bundle, { okfVersion });
   const target = registry.kinds.get(kindName);
   if (!target) {
     const known = [...registry.kinds.keys()].sort();
@@ -280,6 +282,7 @@ export async function kind(argv: string[], deps: Partial<KindCliDeps> = {}): Pro
   try {
     saved = await changeKindField(bundle, {
       registry,
+      edition: okfVersion,
       actor: values.actor?.trim(),
       change: { kind: kindName, field: requestedFieldName, action, required: values.required, values: enumVals, ...(fieldType !== undefined ? { type: fieldType } : {}) },
     });
@@ -344,20 +347,21 @@ interface KindChange {
 
 /**
  * Apply one field change to a Kind's governing convention with `kinds.change-field.v1`: Core
- * reapplies the schema change to each fresh compare-and-swap head and asserts its governs and
- * edition, and a change that narrows the Kind is first checked against every instance. A Kind that
+ * reapplies the schema change to each fresh compare-and-swap head and asserts its governs, on the
+ * edition this command read, and a change that narrows the Kind is first checked against every instance. A Kind that
  * governs Convention, Connector, Site or View is refused: those change through recipe evolution. Words
  * nothing: the failure behind a refusal (Core's error, or the checkout guard's) reaches the caller
  * as thrown; a refusal over existing instances is the operation's `definition_incompatible`.
  */
 async function changeKindField(
   bundle: Bundle,
-  input: { registry: KindRegistry; change: KindChange; actor?: string },
+  input: { registry: KindRegistry; edition: string; change: KindChange; actor?: string },
 ): Promise<SavedWrite> {
   let saved: SavedWrite | undefined;
   const ports: KindChangePorts = {
     store: backendFor(guardedForWrites(bundle)),
     kinds: input.registry,
+    edition: input.edition,
     ...(input.actor ? { actor: input.actor } : {}),
     onSaved: (write) => void (saved = write),
   };

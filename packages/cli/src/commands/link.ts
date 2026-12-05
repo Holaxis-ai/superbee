@@ -31,9 +31,11 @@ import { renderUsage } from "../output.js";
 import { parseArgs } from "node:util";
 import {
   readDoc,
+  readBundleEdition,
   readBundleOkfVersion,
   parseLinks,
   loadKinds,
+  buildKindRegistry,
   FilesystemIdentityAliasError,
   DEPENDENCIES_DOC_ID,
   createLocalResolver,
@@ -400,6 +402,8 @@ export interface AddLinkOptions {
   text?: string;
   /** Advisory attribution, already resolved at the CLI boundary. */
   actor?: string;
+  /** The edition the calling command read (`new --link`). Absent: read here. */
+  edition?: string;
 }
 
 export interface AddLinkResult {
@@ -452,16 +456,20 @@ export async function addLink(
 
   await assertTargetNotAlias(bundle, normalizedTo);
 
-  const registry = await loadKinds(bundle);
-  // Run.
+  // Run. Core's read of the source answers first, then the edition is read once.
+  let registry: KindRegistry | undefined;
+  let edition: string;
   let appended: LinkAppended;
   try {
+    await readStored(bundle, from);
+    edition = opts.edition ?? await readBundleEdition(bundle);
+    registry = await loadKinds(bundle, { okfVersion: edition });
     appended = await appendLink(bundle, {
-      from, text, registry, target: { kind: "local", to: normalizedTo }, actor: opts.actor,
+      from, text, registry, edition, target: { kind: "local", to: normalizedTo }, actor: opts.actor,
     });
   } catch (error) {
     throw await mutationCliError(error, {
-      bundle, id: from, mode: "patch", registry, helpOnKindReject: `${cliInvocation()} kinds`, strictWrite: true,
+      bundle, id: from, mode: "patch", registry: registry ?? buildKindRegistry([]), helpOnKindReject: `${cliInvocation()} kinds`, strictWrite: true,
       errors: {
         notFound: () => new CliError("NOT_FOUND", `no source concept at id '${from}'`, {
           help: `${cliInvocation()} list`,
@@ -484,7 +492,7 @@ export async function addLink(
     try {
       // Keep advisory linting post-write and independently fallible: a successful mutation must
       // retain its truthful receipt even when the current convention registry cannot be read.
-      const postWriteRegistry = await loadKinds(bundle);
+      const postWriteRegistry = await loadKinds(bundle, { okfVersion: edition });
       warnings = await lintLinkType(bundle, {
         sourceType: sourceTypeAtWrite,
         text,
@@ -524,6 +532,8 @@ interface LinkAppendInput {
   /** What the link points at: a local id, or an alias and an id in that bundle. */
   target: { kind: "local"; to: string } | { kind: "qualified"; alias: string; id: string };
   registry: KindRegistry;
+  /** The edition the command read. */
+  edition: string;
   actor?: string;
 }
 
@@ -536,19 +546,17 @@ interface LinkAppended {
 
 /**
  * Append `[text](href)` to the source's body with `links.add.v1`, idempotent on target plus exact
- * text. Core's read of the source answers first; then Core plans the href again from the same input, appends, checks the result strictly against
+ * text (the caller has read the source first, as Core's mutation reads it). Core plans the href again from the same input, appends, checks the result strictly against
  * the source's Kind, and saves it with a compare-and-swap, retried on a concurrent change. The
  * store goes through the checkout guard. Words nothing: the failure behind a refusal (Core's error,
  * or the checkout guard's) reaches the caller as thrown.
  */
 async function appendLink(bundle: Bundle, input: LinkAppendInput): Promise<LinkAppended> {
-  // Core's read of the source answers first, in its words, as its mutation read it: a safe id,
-  // never a bundle's own file, another spelling of an existing document, a file that does not parse.
-  await readStored(bundle, input.from);
   let saved: SavedWrite | undefined;
   const ports: LinkAddPorts = {
     store: backendFor(guardedForWrites(bundle)),
     kinds: input.registry,
+    edition: input.edition,
     ...(input.actor === undefined ? {} : { actor: input.actor }),
     onSaved: (write) => void (saved = write),
   };
@@ -620,16 +628,20 @@ export async function addQualifiedLink(
   }
   const finalAlias = alias;
 
-  const registry = await loadKinds(bundle);
-  // Run.
+  // Run. Core's read of the source answers first, then the edition is read once.
+  let registry: KindRegistry | undefined;
+  let edition: string;
   let appended: LinkAppended;
   try {
+    await readStored(bundle, from);
+    edition = await readBundleEdition(bundle);
+    registry = await loadKinds(bundle, { okfVersion: edition });
     appended = await appendLink(bundle, {
-      from, text, registry, target: { kind: "qualified", alias: finalAlias, id }, actor: opts.actor,
+      from, text, registry, edition, target: { kind: "qualified", alias: finalAlias, id }, actor: opts.actor,
     });
   } catch (error) {
     throw await mutationCliError(error, {
-      bundle, id: from, mode: "patch", registry, helpOnKindReject: `${cliInvocation()} kinds`, strictWrite: true,
+      bundle, id: from, mode: "patch", registry: registry ?? buildKindRegistry([]), helpOnKindReject: `${cliInvocation()} kinds`, strictWrite: true,
       errors: {
         notFound: () => new CliError("NOT_FOUND", `no source concept at id '${from}'`, {
           help: `${cliInvocation()} list`,
@@ -658,7 +670,7 @@ export async function addQualifiedLink(
         severity: "warning",
       });
     }
-    const declarations = collectLinkDeclarations(await loadKinds(bundle));
+    const declarations = collectLinkDeclarations(await loadKinds(bundle, { okfVersion: edition }));
     const violation = qualifiedEdgeViolation(declarations.get(text), sourceTypeAtWrite, finalAlias);
     if (violation) {
       warnings.push({

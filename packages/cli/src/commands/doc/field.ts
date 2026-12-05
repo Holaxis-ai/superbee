@@ -1,6 +1,6 @@
 import { renderUsage } from "../../output.js";
 import { parseArgs } from "node:util";
-import { assertTypedListPatch, FrontmatterLimitError, kindFieldInputValue, loadBoundedYaml, loadKinds, readBundleOkfVersion, resolveKindFieldCoordinate, supportsEdition, TypedListPatchError, type Bundle, type ConceptId, type FieldActionErrorDetails, type FieldAction, type KindRegistry, type OkfAuthoringVersion, type SourceSelector, type Version } from "@superbee/core";
+import { assertTypedListPatch, FrontmatterLimitError, kindFieldInputValue, loadBoundedYaml, loadKinds, readBundleEdition, resolveKindFieldCoordinate, TypedListPatchError, type Bundle, type ConceptId, type FieldActionErrorDetails, type FieldAction, type KindRegistry, type SourceSelector, type Version } from "@superbee/core";
 import { parseLeafOrUsage } from "../../args.js";
 import { CLI_LEAVES } from "../../command-spec.js";
 import { commandFragment, commandToken, commandWords } from "../../command-text.js";
@@ -114,9 +114,8 @@ export async function docField(argv: string[], deps: Partial<DocCliDeps>): Promi
   }
   const selector: SourceSelector | undefined = values.id !== undefined ? { id: values.id } : values.resource !== undefined ? { resource: values.resource } : undefined;
   const operation = (action === "edit" ? { action, field, selector, patch: value } : action === "remove" && field === "sources" ? { action, field, selector } : { action, field, value }) as FieldAction;
-  const registry = await loadKinds(bundle);
-  const declared = await readBundleOkfVersion(bundle);
-  const edition = supportsEdition("write", declared) ? declared : "0.1";
+  const edition = await readBundleEdition(bundle);
+  const registry = await loadKinds(bundle, { okfVersion: edition });
   if (route) await assertResolvedLocalRouteIdentity(route);
   const onPersisted = boardPostPersistHook(route ? boardAttributionForRoute(route) : { kind: "none" }, actor);
   try {
@@ -129,9 +128,8 @@ export async function docField(argv: string[], deps: Partial<DocCliDeps>): Promi
       });
     } catch (error) {
       if (error instanceof FieldActionRefusedError) {
-        const refusal = error.refusal;
-        if (refusal.reason === "typed_list") throw typedListPatchCliError(refusal.governs, refusal.fieldType, field, "doc field set");
-        fail("The bundle edition changed; retry against its current declaration.");
+        const { refusal } = error;
+        throw typedListPatchCliError(refusal.governs, refusal.fieldType, field, "doc field set");
       }
       throw await mutationCliError(error, {
         bundle, id, mode: "patch", registry, helpOnKindReject: `${cliInvocation()} kinds`, strictWrite: true,
@@ -179,8 +177,8 @@ export async function docField(argv: string[], deps: Partial<DocCliDeps>): Promi
 interface FieldActionInput {
   id: ConceptId;
   registry: KindRegistry;
-  /** The edition the action was resolved against; a change before the write refuses it. */
-  edition: OkfAuthoringVersion;
+  /** The edition the command read. */
+  edition: string;
   operation: FieldAction;
   /** The literal value as typed, converted per attempt when it sets a typed Kind field. */
   literal?: string;
@@ -189,10 +187,8 @@ interface FieldActionInput {
   expectedVersion?: string;
 }
 
-/** A field action the current document or edition refuses; `doc field` words it. */
-type FieldActionRefusal =
-  | { reason: "edition_changed" }
-  | { reason: "typed_list"; governs: string; fieldType: string };
+/** A field action the current document refuses; `doc field` words it. */
+type FieldActionRefusal = { reason: "typed_list"; governs: string; fieldType: string };
 
 class FieldActionRefusedError extends Error {
   readonly refusal: FieldActionRefusal;
@@ -213,10 +209,9 @@ class FieldActionRefusedError extends Error {
 async function applyFieldAction(bundle: Bundle, input: FieldActionInput): Promise<OperationWritten> {
   const { operation, literal, fromFile } = input;
   return runUpdate({
-    bundle, id: input.id, registry: input.registry, actor: input.actor,
+    bundle, id: input.id, registry: input.registry, edition: input.edition, actor: input.actor,
     ...(input.expectedVersion === undefined ? {} : { expectedVersion: input.expectedVersion as Version }),
     change: (existing, edition) => {
-      if (edition !== input.edition) throw new FieldActionRefusedError({ reason: "edition_changed" });
       if (operation.action === "set") {
         const kind = input.registry.kinds.get(String(existing.frontmatter.type));
         const coordinate = kind && resolveKindFieldCoordinate(edition, kind, operation.field);

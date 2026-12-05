@@ -238,7 +238,7 @@ test("kindConventionDoc round-trips fields.types; authoring projection keeps the
 
 test("removing a Kind field also removes its declared type", () => {
   const existing = kindConventionDoc(EVENT, "", T);
-  const removed = prepareKindFieldMutation(existing, { governs: "Event", field: "capacity", action: "remove", okfVersion: "0.2" }, "0.2");
+  const removed = prepareKindFieldMutation(existing, { governs: "Event", field: "capacity", action: "remove" }, "0.2");
   const fields = removed.frontmatter.fields as Record<string, Record<string, string>>;
   assert.deepEqual(fields.types, { start: "datetime", end: "datetime", url: "https-url" });
   const reparsed = parseConventionDoc({ ...existing, frontmatter: removed.frontmatter }, { okfVersion: "0.2" });
@@ -289,17 +289,17 @@ test("a type violation on the v0.2 progress field projects to its authoring name
 
 test("Kind field add with a type changes the declaration only and is idempotent", () => {
   const existing = kindConventionDoc(EVENT, "", T);
-  const added = prepareKindFieldMutation(existing, { governs: "Event", field: "seats", action: "add", type: "integer", okfVersion: "0.2" }, "0.2");
+  const added = prepareKindFieldMutation(existing, { governs: "Event", field: "seats", action: "add", type: "integer" }, "0.2");
   const fields = added.frontmatter.fields as Record<string, unknown>;
   assert.deepEqual(fields.optional, ["end", "capacity", "url", "seats"]);
   assert.equal((fields.types as Record<string, string>).seats, "integer");
-  const again = prepareKindFieldMutation({ ...existing, frontmatter: added.frontmatter }, { governs: "Event", field: "seats", action: "add", type: "integer", okfVersion: "0.2" }, "0.2");
+  const again = prepareKindFieldMutation({ ...existing, frontmatter: added.frontmatter }, { governs: "Event", field: "seats", action: "add", type: "integer" }, "0.2");
   assert.deepEqual(again.frontmatter, added.frontmatter);
-  const fresh = prepareKindFieldMutation(kindConventionDoc({ ...EVENT, fields: { ...EVENT.fields, types: undefined } }, "", T), { governs: "Event", field: "lat", action: "add", type: "latitude", okfVersion: "0.2" }, "0.2");
+  const fresh = prepareKindFieldMutation(kindConventionDoc({ ...EVENT, fields: { ...EVENT.fields, types: undefined } }, "", T), { governs: "Event", field: "lat", action: "add", type: "latitude" }, "0.2");
   assert.deepEqual((fresh.frontmatter.fields as Record<string, unknown>).types, { lat: "latitude" });
-  assert.throws(() => prepareKindFieldMutation(existing, { governs: "Event", field: "x", action: "add", type: "url" as KindFieldType, okfVersion: "0.2" }, "0.2"));
-  assert.throws(() => prepareKindFieldMutation(existing, { governs: "Event", field: "capacity", action: "remove", type: "integer", okfVersion: "0.2" }, "0.2"));
-  assert.throws(() => prepareKindFieldMutation(existing, { governs: "Event", field: "links", action: "add", type: "https-url-list", values: ["https://a.example"], okfVersion: "0.2" }, "0.2"));
+  assert.throws(() => prepareKindFieldMutation(existing, { governs: "Event", field: "x", action: "add", type: "url" as KindFieldType }, "0.2"));
+  assert.throws(() => prepareKindFieldMutation(existing, { governs: "Event", field: "capacity", action: "remove", type: "integer" }, "0.2"));
+  assert.throws(() => prepareKindFieldMutation(existing, { governs: "Event", field: "links", action: "add", type: "https-url-list", values: ["https://a.example"] }, "0.2"));
 });
 
 test("kindFieldInputValue: an https-url-list is always a list", () => {

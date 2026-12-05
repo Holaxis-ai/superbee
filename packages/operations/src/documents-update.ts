@@ -209,7 +209,7 @@ export const documentsUpdate = defineOperation<
   let constructing = false;
   try {
     stillActive(context);
-    edition = await bundleEdition(backend);
+    edition = await bundleEdition(backend, ports.edition);
     registry = await writeKinds(ports, backend);
     stillActive(context);
     const now = writeClock(ports, context);
@@ -217,6 +217,7 @@ export const documentsUpdate = defineOperation<
       bundle: { root: "/", backend },
       id,
       registry,
+      okfVersion: edition,
       mode: "patch",
       onAbsent: "fail",
       ...(expectedVersion === undefined ? {} : { expectedVersion }),

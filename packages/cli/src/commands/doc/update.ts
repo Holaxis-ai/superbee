@@ -10,6 +10,7 @@ import {
   kindFieldInputValue,
   kindFieldsUndeclaredFinding,
   loadKinds,
+  readBundleEdition,
   progressStatusCoordinate,
   resolveKindFieldCoordinate,
   TypedListPatchError,
@@ -355,8 +356,9 @@ export async function docUpdate(argv: string[], deps: Partial<DocCliDeps>): Prom
 
   // Load the kind registry ONCE (it doesn't depend on this doc's version) — used below to validate
   // the RESULT of the patch, as `doc write` validates it, AND to authorize any dynamic kind-field
-  // flags.
-  const registry = await loadKinds(bundle);
+  // flags — on the edition this command decides on, read once.
+  const edition = await readBundleEdition(bundle);
+  const registry = await loadKinds(bundle, { okfVersion: edition });
 
   // The body this patch writes, in `doc update`'s precedence: --body, then a hosted checkout's
   // --body-file (read once, here), then --body-file (read on each attempt, re-checking a scoped
@@ -386,6 +388,7 @@ export async function docUpdate(argv: string[], deps: Partial<DocCliDeps>): Prom
       updated = await updateDocument(bundle, {
         id,
         registry,
+        edition,
         actor,
         expectedVersion: p.expectedVersion?.trim(),
         // The body-replace guards (truncated preview, link drop) are the operation's to enforce;
@@ -509,6 +512,8 @@ export async function docUpdate(argv: string[], deps: Partial<DocCliDeps>): Prom
 interface DocUpdateInput {
   id: ConceptId;
   registry: KindRegistry;
+  /** The edition the command read. */
+  edition: string;
   actor?: string;
   expectedVersion?: string;
   /** The person approved dropping links (`--replace-links`). */
@@ -557,6 +562,7 @@ async function updateDocument(bundle: Bundle, input: DocUpdateInput): Promise<Op
     bundle,
     id: input.id,
     registry: input.registry,
+    edition: input.edition,
     ...(input.actor === undefined ? {} : { actor: input.actor }),
     ...(input.expectedVersion === undefined ? {} : { expectedVersion: input.expectedVersion as Version }),
     ...(input.replaceLinks ? { links: "replace" as const } : {}),

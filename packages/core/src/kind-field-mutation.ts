@@ -13,7 +13,6 @@ export interface KindFieldMutation {
   values?: string[];
   /** Declare the field's value type in `fields.types` (add only). Changes the declaration, never instances. */
   type?: KindFieldType;
-  okfVersion: OkfAuthoringVersion;
 }
 /** Normalize a possibly-absent/malformed `fields.<list>` into a fresh string[]. */
 function toStringList(v: unknown): string[] {
@@ -53,7 +52,6 @@ export function prepareKindFieldMutation(existing: OkfDocument, input: KindField
   if (input.type === "https-url-list" && input.values !== undefined) throw new InvalidInputError("An https-url-list field cannot carry enum values.");
   if (input.action === "remove" && (input.required || input.values !== undefined || input.type !== undefined)) throw new InvalidInputError("required/values/type apply to Kind field add, not remove.");
   const fm = existing.frontmatter;
-  if (okfVersion !== input.okfVersion) throw new KindFieldMutationConflict("The bundle format changed while editing the Kind; reload the Kind.");
   const currentGoverns = typeof fm.governs === "string" ? fm.governs.trim() : "";
   if (currentGoverns !== input.governs) throw new KindFieldMutationConflict(`'${existing.id}' no longer governs '${input.governs}'; it now governs '${currentGoverns}'. Reload the Kind.`);
       const fieldsObj = isRecord(fm.fields) ? cloneRecord(fm.fields) : {};

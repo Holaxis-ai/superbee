@@ -174,7 +174,7 @@ export const linksAdd = defineOperation<
   try {
     stillActive(context);
     if (target.kind === "local") await refuseAliasedTarget(read, target.to);
-    edition = await bundleEdition(backend);
+    edition = await bundleEdition(backend, ports.edition);
     registry = await writeKinds(ports, backend);
     stillActive(context);
     const now = writeClock(ports, context);
@@ -182,6 +182,7 @@ export const linksAdd = defineOperation<
       bundle: { root: "/", backend },
       id,
       registry,
+      okfVersion: edition,
       mode: "patch",
       onAbsent: "fail",
       ...(expectedVersion === undefined ? {} : { expectedVersion }),

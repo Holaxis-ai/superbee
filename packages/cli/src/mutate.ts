@@ -198,14 +198,15 @@ export interface OperationWritten {
 }
 
 /** The ports a CLI write hands an operation: `bundle`'s store with the checkout guard's refusals
- * said as the operation's own, the Kind registry the command loaded, its actor, whether the person
- * approved dropping links (`--replace-links`), and `convention_schema`, which every folder door
- * runs; and what the write saved, once it has. */
-function writePorts(bundle: Bundle, registry: KindRegistry, actor: string | undefined, links: LinkRemovalPorts) {
+ * said as the operation's own, the Kind registry the command loaded, the edition it decided on, its
+ * actor, whether the person approved dropping links (`--replace-links`), and `convention_schema`,
+ * which every folder door runs; and what the write saved, once it has. */
+function writePorts(bundle: Bundle, registry: KindRegistry, edition: string, actor: string | undefined, links: LinkRemovalPorts) {
   let saved: SavedWrite | undefined;
   const ports = {
     store: backendFor(guardedForWrites(bundle)),
     kinds: registry,
+    edition,
     ...(actor === undefined ? {} : { actor }),
     ...(links.links === "replace" ? { links: "replace" as const } : {}),
     rules: ["convention_schema"] as const,
@@ -224,6 +225,10 @@ function writePorts(bundle: Bundle, registry: KindRegistry, actor: string | unde
 /** A write without the caller's version is decided over a version it read; this many attempts at
  * most when another writer changes the document in between (Core's mutation default). */
 const WRITE_ATTEMPTS = 5;
+
+/** The command's edition on the first attempt; a retry follows a lost race, so it reads the root again. */
+const attemptEdition = async (bundle: Bundle, edition: string | undefined, attempt: number) =>
+  attempt === 1 && edition !== undefined ? edition : readBundleEdition(bundle);
 
 /** Words a whole run's refusal as the failure behind it, keeping what the operation threw in `into`. */
 const keepThrown = (into: { error?: unknown }): RefusalWords => (failure, { error }) => ((into.error = error), failure);
@@ -251,6 +256,8 @@ export interface UpdateRun {
   bundle: Bundle;
   id: ConceptId;
   registry: KindRegistry;
+  /** The edition the command read (`readBundleEdition`). Absent: each attempt reads it. */
+  edition?: string;
   actor?: string;
   /** The caller's version. Absent: the write is decided over the version read, retried on a conflict. */
   expectedVersion?: Version;
@@ -271,7 +278,7 @@ export interface UpdateRun {
 export async function runUpdate(run: UpdateRun): Promise<OperationWritten> {
   const { bundle, id, registry, expectedVersion } = run;
   for (let attempt = 1; ; attempt += 1) {
-    const edition = await readBundleEdition(bundle);
+    const edition = await attemptEdition(bundle, run.edition, attempt);
     assertOkfMutationVersion(edition, "patch", expectedVersion);
     const { doc: existing, version } = await readStored(bundle, id);
     if (expectedVersion !== undefined && version !== expectedVersion) throw new VersionConflict(id, expectedVersion, version);
@@ -282,7 +289,7 @@ export async function runUpdate(run: UpdateRun): Promise<OperationWritten> {
       if (kind) for (const field of Object.keys(change.setFields)) assertTypedListPatch(kind, field);
       prepareDocumentAssignments(existing, change.setFields);
     }
-    const { ports, written } = writePorts(bundle, registry, run.actor, run);
+    const { ports, written } = writePorts(bundle, registry, edition, run.actor, run);
     const thrown: { error?: unknown } = {};
     try {
       const input = { documentId: id, expectedVersion: expectedVersion ?? version, ...change } as z.input<typeof documentsUpdate.input>;
@@ -299,6 +306,8 @@ export interface VerifyRun {
   bundle: Bundle;
   id: ConceptId;
   registry: KindRegistry;
+  /** The edition the command read (`readBundleEdition`). Absent: read here. */
+  edition?: string;
   /** The verifier: the command's resolved actor. */
   actor: string;
   /** The caller's version. Absent: each attempt verifies the version it read, retried on a conflict. */
@@ -316,7 +325,7 @@ export interface VerifyRun {
  */
 export async function runVerify(run: VerifyRun): Promise<OperationWritten> {
   const { bundle, id, registry, actor, expectedVersion } = run;
-  const { ports, written } = writePorts(bundle, registry, actor, {});
+  const { ports, written } = writePorts(bundle, registry, run.edition ?? (await readBundleEdition(bundle)), actor, {});
   const input = { documentId: id, ...(expectedVersion === undefined ? {} : { expectedVersion }) };
   const clock = run.clock;
   await runWhole(documentsVerify, { ...ports, ...(clock === undefined ? {} : { clock: () => clock }) }, input);
@@ -333,6 +342,8 @@ export interface WholeWriteRun {
   bundle: Bundle;
   id: ConceptId;
   registry: KindRegistry;
+  /** The edition the command read (`readBundleEdition`). Absent: each attempt reads it. */
+  edition?: string;
   actor?: string;
   /** `create-only` never overwrites; `overwrite` creates the document or replaces it whole. */
   mode: "create-only" | "overwrite";
@@ -359,7 +370,7 @@ export interface WholeWriteRun {
 export async function runWholeWrite(run: WholeWriteRun): Promise<OperationWritten> {
   const { bundle, id, registry, mode } = run;
   for (let attempt = 1; ; attempt += 1) {
-    const edition = await readBundleEdition(bundle);
+    const edition = await attemptEdition(bundle, run.edition, attempt);
     // A replace at the caller's version is Core's replace-document, which OKF 0.3 allows.
     if (run.expectedVersion !== undefined) assertOkfMutationVersion(edition, "replace-document", run.expectedVersion);
     else assertOkfMutationVersion(edition, mode);
@@ -374,7 +385,7 @@ export async function runWholeWrite(run: WholeWriteRun): Promise<OperationWritte
     const { frontmatter, body } = await run.document(stored === undefined ? undefined : structuredClone(stored.doc), edition);
     // Parsing the input drops a `__proto__` field, which the operation refuses: refuse it as it does.
     if (Object.hasOwn(frontmatter, "__proto__")) throw new CliError("USAGE", "A field name is empty, reserved or longer than 256 bytes.");
-    const { ports, written } = writePorts(bundle, registry, run.actor, run);
+    const { ports, written } = writePorts(bundle, registry, edition, run.actor, run);
     const thrown: { error?: unknown } = {};
     try {
       if (stored === undefined) {
