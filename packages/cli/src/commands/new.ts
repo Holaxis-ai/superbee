@@ -58,6 +58,7 @@ import {
   projectKindForAuthoring,
   readBundleEdition,
   resolveKindFieldCoordinate,
+  supportedEditionsText,
   type Frontmatter,
   type KindConvention,
   type KindRegistry,
@@ -78,7 +79,7 @@ import { boardPostPersistHook } from "../board-attribution.js";
 import { resolveActor } from "../actor.js";
 import { readExternalTextFile } from "../external-file.js";
 import { addLink } from "./link.js";
-import { assertStaleAfterEdition, parseStaleAfter } from "../stale-after.js";
+import { parseStaleAfter, staleAfterCliError } from "../stale-after.js";
 import { commandQuoted, commandToken, type CommandPrefix, type CommandText } from "../command-text.js";
 
 export const NEW_USAGE = `superbee new — create a new instance of a bundle-declared kind
@@ -112,7 +113,7 @@ write' to overwrite it outright and deliberately.
 Kind, and is also the deliberate full-replacement path for an existing document.
 
 Options:
-  --stale-after <iso>   Set the expiration instant (OKF v0.2 and v0.3), independent of Kind fields.
+  --stale-after <iso>   Set the expiration instant (OKF ${supportedEditionsText("expiry", "and", "v")}), independent of Kind fields.
                        Requires a valid date, time, and zone, e.g. 2026-09-07T12:00:00Z.
   --dir <path>          Bundle directory (default: discovered from the cwd)
   --actor <name>         Attribute this write using the bundle's compatible advisory field, used
@@ -364,7 +365,7 @@ function renderKindHelp(
       : "") +
     `To ADD a field: ${inv} kind field ${commandToken(kind.governs)} add <name> [--required] [--values <a,b,c>].\n\n` +
     `Options:\n` +
-    `  --stale-after <iso>  Expiration instant (OKF v0.2 and v0.3); date, time, and zone (v0.3 also accepts a date)\n` +
+    `  --stale-after <iso>  Expiration instant (OKF ${supportedEditionsText("expiry", "and", "v")}); date, time, and zone (v0.3 also accepts a date)\n` +
     `  --actor <name>   Attribute the write (overrides SUPERBEE_ACTOR).\n` +
     `                   OKF 0.2 and 0.3 bundles need human:<id>, process:<id>, or <producer>/<version> (e.g. openai/codex)\n` +
     `  --body <markdown>\n` +
@@ -535,7 +536,6 @@ export async function newCommand(argv: string[], deps: Partial<NewCliDeps> = {})
     help: `${cliInvocation()} new "<Kind>" <id> --actor <name>`,
   });
   const staleAfter = parseStaleAfter(values["stale-after"] as string | undefined);
-  assertStaleAfterEdition(staleAfter, okfVersion);
 
   // Parse EVERY --link value up front, before any write — a malformed value is a caller mistake,
   // not a partial-success case, so it must reject cleanly with NOTHING created (see
@@ -629,7 +629,7 @@ export async function newCommand(argv: string[], deps: Partial<NewCliDeps> = {})
       document: () => instance,
     }));
   } catch (error) {
-    throw await mutationCliError(error, {
+    throw staleAfterCliError(error, staleAfter) ?? await mutationCliError(error, {
       bundle,
       id: targetId,
       mode: "create-only",

@@ -2491,29 +2491,19 @@ M docs/op-created.md sha256:7f465a015c410ce8ce1145d4e1d77ec9dd317cb1ade5436cbd70
   | See [links](links.md).
 
 == 73 op-update-invalid: superbee op run documents.update.v1 --input "{\"documentId\":\"docs/op-created\",\"setFields\":{\"stale_after\":\"later\"}}"
-exit 0
+exit 2
 -- stdout
-| ok: true
+| ok: false
 | operationId: documents.update.v1
-| data:
-|   documentId: docs/op-created
-|   version: "sha256:adca3b67ddc7f9cbb7d796ccfabff3815d5043ccb4d241fad3bfda213b90123d"
-|   changed: true
-|   links:
-|     count: 1
-|     targets[1]: docs/links
-|     truncated: false
+| error:
+|   code: invalid_input
+|   message: 'stale_after' requires OKF v0.2 or v0.3.
+|   retryable: false
+|   writeState: not_applied
+|   inputIssues[1]{path,message}:
+|     setFields.stale_after,'stale_after' requires OKF v0.2 or v0.3.
 -- stderr: empty
--- files
-M docs/op-created.md sha256:adca3b67ddc7f9cbb7d796ccfabff3815d5043ccb4d241fad3bfda213b90123d 165 bytes
-  | ---
-  | type: Reference
-  | title: Updated by operation
-  | actor: 'process:edition-harness'
-  | stale_after: later
-  | timestamp: '2026-06-01T13:12:00.000Z'
-  | ---
-  | See [links](links.md).
+-- files: unchanged
 
 == 74 op-verify: superbee op run documents.verify.v1 --input "{\"documentId\":\"docs/op-created\"}"
 exit 1
@@ -2535,19 +2525,18 @@ exit 0
 | operationId: links.add.v1
 | data:
 |   documentId: docs/op-created
-|   version: "sha256:a852bc342a9e534b84d32b754be4176149c60bae89accf0165519621bead79c5"
+|   version: "sha256:70cd4bcf8cbe2cf6342ef44f02c49702807cd6b23b6d285ac0ca7598b72a540b"
 |   changed: true
 |   to: docs/target
 |   href: target.md
 |   text: cites
 -- stderr: empty
 -- files
-M docs/op-created.md sha256:a852bc342a9e534b84d32b754be4176149c60bae89accf0165519621bead79c5 185 bytes
+M docs/op-created.md sha256:70cd4bcf8cbe2cf6342ef44f02c49702807cd6b23b6d285ac0ca7598b72a540b 166 bytes
   | ---
   | type: Reference
   | title: Updated by operation
   | actor: 'process:edition-harness'
-  | stale_after: later
   | timestamp: '2026-06-01T13:14:00.000Z'
   | ---
   | See [links](links.md).
@@ -2582,7 +2571,7 @@ exit 5
 |   message: The document changed; read it and reconcile your changes before trying again.
 |   retryable: false
 |   writeState: not_applied
-|   currentVersion: "sha256:a852bc342a9e534b84d32b754be4176149c60bae89accf0165519621bead79c5"
+|   currentVersion: "sha256:70cd4bcf8cbe2cf6342ef44f02c49702807cd6b23b6d285ac0ca7598b72a540b"
 -- stderr: empty
 -- files: unchanged
 
@@ -2639,8 +2628,8 @@ exit 0
 | operationId: documents.delete.v1
 | data:
 |   documentId: docs/op-created
-|   version: "sha256:c4d5b9862fe8f62b56edca84cdbc0d74bbc264197f411c139bd03d6a502a6787"
-|   deletedVersion: "sha256:a852bc342a9e534b84d32b754be4176149c60bae89accf0165519621bead79c5"
+|   version: "sha256:1ae830ad9b17b0124d11bcb2f04750990f42ce1cf7f7cfc821c4023ae8b201a8"
+|   deletedVersion: "sha256:70cd4bcf8cbe2cf6342ef44f02c49702807cd6b23b6d285ac0ca7598b72a540b"
 |   changed: true
 |   deleted: true
 -- stderr: empty

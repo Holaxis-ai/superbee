@@ -279,7 +279,8 @@ test("unset refuses required fields with the Kind's KIND_FIELD_MISSING, and ever
   for (const field of ["generated", "verified", "actor", "timestamp", "superbee_updated_by"]) assert.throws(() => onItem({}, { action: "unset", field }), /managed/, field);
   for (const field of ["tags", "sources"]) assert.throws(() => onItem({ [field]: [] }, { action: "unset", field }), /collection/, field);
   assert.throws(() => onItem({}, { action: "unset", field: "__proto__" }), /__proto__/);
-  assert.throws(() => onItem({}, { action: "unset", field: "stale_after" }, "0.1"), /v0.2/);
+  // OKF 0.1 has no expiry, so a stored value may be removed (only setting or changing one is refused).
+  assert.equal(Object.hasOwn(onItem({ stale_after: "x" }, { action: "unset", field: "stale_after" }, "0.1").candidate.frontmatter, "stale_after"), false);
   assert.throws(() => onItem({}, { action: "unset", field: "labels", value: [] }), /incompatible/);
   assert.throws(() => onItem({}, { action: "unset", field: "undeclared" }), (error: unknown) => {
     assert.ok(error instanceof FieldActionError);

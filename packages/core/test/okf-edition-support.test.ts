@@ -13,7 +13,8 @@ import { mutateDocument, type DocumentMutationInput } from "../src/document-muta
 import { validatePreparedBodyDelivery } from "../src/governed-body-write.js";
 import { buildKindRegistry, progressStatusStorageField } from "../src/kinds.js";
 import { MemoryBackend } from "../src/memory-backend.js";
-import { OKF_EDITION_SUPPORT, supportedEditionsText } from "../src/okf-authoring.js";
+import { assertExpiryFields, EditionUnsupportedFieldError, OKF_EDITION_SUPPORT, supportedEditionsText } from "../src/okf-authoring.js";
+import { InvalidInputError } from "../src/errors.js";
 import { bundleTrustTierCounts } from "../src/verification.js";
 import { versionOfBytes } from "../src/versioning.js";
 import type { Frontmatter } from "../src/types.js";
@@ -28,6 +29,11 @@ const EDITIONS = {
 type Edition = keyof typeof EDITIONS;
 const NAMES = Object.keys(EDITIONS) as Edition[];
 const UNKNOWN_WRITE = "This bundle declares OKF edition '0.4', which this version of Superbee does not know. It can still read the bundle but will not write to it; it writes OKF 0.1, 0.2 and 0.3.";
+
+/** Run `body` synchronously, answering "ok" or the message it refused with. */
+function outcomeSync(body: () => unknown): string {
+  try { body(); return "ok"; } catch (error) { return error instanceof Error ? error.message : String(error); }
+}
 
 /** Run `body`, answering "ok" or the message it refused with. */
 async function outcome(body: () => unknown): Promise<string> {
@@ -87,6 +93,33 @@ test("edition support: the expiry fields stale_after and usage_window", async ()
   for (const edition of ["0.2", "0.3"] as const) {
     assert.equal(await unsupported(edition), "Unsupported set field 'nonsense'; supported fields: description, resource, stale_after, status, title, type, usage_window.", edition);
   }
+});
+
+test("edition support: field actions answer the expiry rule as the write operations do", async () => {
+  const run = async (action: DocumentMutationInput) => {
+    const bundle = await bundleAt("0.1");
+    await bundle.backend.write("notes/a", { id: "notes/a", frontmatter: { type: "Note", title: "A", stale_after: "kept" } as Frontmatter, body: "" });
+    const got = await outcome(() => mutateDocument({ bundle, id: "notes/a", registry: buildKindRegistry([], []), mode: "patch", strict: false, input: action, actor: "human:alice" }));
+    return [got, (await bundle.backend.read("notes/a")).doc.frontmatter.stale_after];
+  };
+  assert.deepEqual(await run({ kind: "field-action", action: { action: "set", field: "stale_after", value: "kept" } }), ["ok", "kept"]);
+  assert.deepEqual(await run({ kind: "field-action", action: { action: "set", field: "stale_after", value: "other" } }), ["'stale_after' requires OKF v0.2 or v0.3.", "kept"]);
+  assert.deepEqual(await run({ kind: "field-action", action: { action: "unset", field: "stale_after" } }), ["ok", undefined]);
+});
+
+test("edition support: the expiry rule the document write operations and field actions run", () => {
+  const refuses = (edition: string, candidate: Record<string, unknown>, stored?: Record<string, unknown>) => outcomeSync(() => assertExpiryFields(edition, candidate, stored));
+  for (const field of ["stale_after", "usage_window"]) {
+    const refused = `'${field}' requires OKF v0.2 or v0.3.`;
+    const expected: Record<string, string> = { "0.1": refused, "0.2": "ok", "0.3": "ok", "0.4": "ok" };
+    for (const [edition, want] of Object.entries(expected)) assert.equal(refuses(edition, { type: "Note", [field]: "x" }), want, `${field} ${edition}`);
+    // A value the document already stores is kept unchanged; changing it is refused; removing it is not.
+    assert.equal(refuses("0.1", { type: "Note", title: "B", [field]: "x" }, { type: "Note", [field]: "x" }), "ok");
+    assert.equal(refuses("0.1", { type: "Note", [field]: "y" }, { type: "Note", [field]: "x" }), refused);
+    assert.equal(refuses("0.1", { type: "Note" }, { type: "Note", [field]: "x" }), "ok");
+  }
+  assert.throws(() => assertExpiryFields("0.1", { usage_window: {} }), (error: unknown) =>
+    error instanceof EditionUnsupportedFieldError && error instanceof InvalidInputError && error.field === "usage_window" && error.edition === "0.1");
 });
 
 test("edition support: sources field actions", async () => {

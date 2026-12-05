@@ -119,9 +119,9 @@ export const documentsCreate = defineOperation<
       ...recordedProducer(ports, edition),
       now: writeClock(ports, context),
       buildCandidate: () => ({ frontmatter: structuredClone(frontmatter) as OkfDocument["frontmatter"], body }),
-      assertCandidate: async (_existing, candidate) => {
+      assertCandidate: async (_existing, candidate, { okfVersion }) => {
         stillActive(context);
-        await assertBundleRules(ports, backend, undefined, { id, ...candidate }, "frontmatter");
+        await assertBundleRules(ports, backend, undefined, { id, ...candidate }, "frontmatter", okfVersion);
       },
     });
     await reportSaved(ports, { ...result, edition });

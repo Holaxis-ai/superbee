@@ -21,6 +21,7 @@ import {
   type DependencyProblemCode,
 } from "@superbee/core/dependencies";
 import { DocumentReplaceRefusedError } from "@superbee/core/document-replace-rules";
+import { assertExpiryFields, EditionUnsupportedFieldError } from "@superbee/core/okf-authoring";
 import { kindTypeKey } from "@superbee/core/kind-undeclared-fields";
 import type { KindConvention, KindRegistry } from "@superbee/core/kinds";
 import { loadKinds } from "@superbee/core/kinds-load";
@@ -81,8 +82,8 @@ const DEPENDENCY_PROBLEMS: Readonly<Partial<Record<DependencyProblemCode, string
 const refused = (message: string, path: string, cause: unknown) =>
   new OperationRefusal("invalid_input", message, { writeState: "not_applied", inputIssues: [{ path: issuePath(path), message }] }, { cause });
 
-/** The bundle rules every write runs, and the ones the door asked for, on the document a write would save (`candidate`) over the
- * stored one (`stored`, absent for a create). `at` is where the write's input carries frontmatter
+/** The bundle rules every write operation runs (the edition's expiry fields among them), and the ones the door asked for, on the document a write would save (`candidate`) over the
+ * stored one (`stored`, absent for a create) on the bundle's `edition`. `at` is where the write's input carries frontmatter
  * (`frontmatter`, or an update's `setFields`). */
 export async function assertBundleRules(
   ports: WriteRulePorts,
@@ -90,7 +91,14 @@ export async function assertBundleRules(
   stored: OkfDocument | undefined,
   candidate: OkfDocument,
   at: string,
+  edition: string,
 ): Promise<void> {
+  try {
+    assertExpiryFields(edition, candidate.frontmatter, stored?.frontmatter);
+  } catch (error) {
+    if (!(error instanceof EditionUnsupportedFieldError)) throw error;
+    throw refused(error.message, `${at}.${error.field}`, error);
+  }
   const rules = ports.rules ?? [];
   if (rules.includes("convention_schema") && stored) assertConventionSchema(stored, candidate, at);
   if (rules.includes("convention_schema") && !stored) await assertNewConvention(store, candidate, at);

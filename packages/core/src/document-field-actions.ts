@@ -8,7 +8,7 @@ import { isKindListField, kindInputFieldNames, resolveKindFieldCoordinate, valid
 import { matchesSourceIdentity } from "./query-filter.js";
 import type { Frontmatter, OkfDocument } from "./types.js";
 import type { DocumentMutationCandidate } from "./document-mutation.js";
-import { editionSupport, supportedEditionsText, type OkfAuthoringVersion } from "./okf-authoring.js";
+import { assertExpiryFields, editionSupport, EXPIRY_FIELDS, supportedEditionsText, type OkfAuthoringVersion } from "./okf-authoring.js";
 
 export type SourceEntry = { resource: string; id?: string; [property: string]: unknown };
 export type SourceSelector = { id: string; resource?: never } | { resource: string; id?: never };
@@ -74,7 +74,6 @@ export interface PreparedDocumentFieldAction {
 
 const standard = new Set(["title", "description", "type", "resource"]);
 const v02 = new Set(["status", "stale_after", "usage_window"]);
-const EXPIRY_FIELDS = new Set(["stale_after", "usage_window"]);
 export function isStandardDocumentSetField(field: string, okfVersion: OkfAuthoringVersion): boolean {
   return standard.has(field) || (okfVersion !== "0.1" && v02.has(field));
 }
@@ -164,8 +163,8 @@ function selectorIndex(rows: unknown[], selector: SourceSelector, edit: boolean)
 function admittedField(existing: OkfDocument, field: string, context: FieldActionContext, action: "set" | "unset"): { kind: KindConvention | undefined; storageField: string } {
   const kind = context.registry.kinds.get(String(existing.frontmatter.type)) ?? undefined;
   const coordinate = kind && resolveKindFieldCoordinate(context.okfVersion, kind, field);
-  if (editionSupport("expiry", context.okfVersion) === "unsupported" && EXPIRY_FIELDS.has(field)) throw new InvalidInputError(`'${field}' requires OKF ${supportedEditionsText("expiry", "or", "v")}.`);
-  if (!isStandardDocumentSetField(field, context.okfVersion) && !coordinate) {
+  // An expiry field is always nameable; whether this edition takes its value is `assertExpiryFields`'s answer.
+  if (!isStandardDocumentSetField(field, context.okfVersion) && !coordinate && !EXPIRY_FIELDS.has(field)) {
     const supportedFields = [...new Set([
       ...standard,
       ...(context.okfVersion !== "0.1" ? v02 : []),
@@ -202,6 +201,7 @@ export function prepareDocumentFieldAction(existing: OkfDocument, action: FieldA
     storageField = admitted.storageField;
     if (admitted.kind) assertTypedListPatch(admitted.kind, storageField);
     candidate = prepareDocumentAssignments(existing, { [storageField]: action.value });
+    assertExpiryFields(context.okfVersion, candidate.frontmatter, existing.frontmatter);
     if (!okfValuesEqual(existing.frontmatter[storageField], action.value)) scope.outcome = "edited";
     if (scope.outcome !== "unchanged" && context.okfVersion === "0.1") candidate.frontmatter.timestamp = timestampFor(context);
     return { candidate, scope, storageField };

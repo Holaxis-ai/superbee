@@ -11,6 +11,7 @@ import {
   PUBLIC_LEAVES,
   type CommandSpecGroup,
 } from "../src/command-spec.js";
+import { supportedEditionsText } from "@superbee/core";
 import { KNOWN_COMMANDS, PUBLIC_HANDLERS, RUNTIME_COMMANDS } from "../src/cli.js";
 import { PROMOTE_USAGE } from "../src/commands/promote.js";
 import { DELETE_USAGE } from "../src/commands/delete.js";
@@ -106,6 +107,12 @@ test("nested-leaf and exact-count changes project from one graph value", () => {
 test("command-spec stays at the dependency bottom", () => {
   const source = readFileSync(join(import.meta.dirname, "../src/command-spec.ts"), "utf8");
   assert.doesNotMatch(source, /^\s*import\s/m);
+});
+
+test("command-spec writes edition names out, and they are Core's list", () => {
+  // It imports nothing, so the editions a summary names are written by hand; this ties them to Core.
+  const verify = CLI_COMMAND_GROUPS.flatMap((group) => group.commands).find((row) => row.id === "docVerify");
+  assert.ok(verify!.summary.startsWith(`Append one OKF ${supportedEditionsText("verification", "or", "v")} verification event`), verify!.summary);
 });
 
 test("sync catalog summary distinguishes repository creation, establishment, and joining", () => {

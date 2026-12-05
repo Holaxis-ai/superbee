@@ -71,9 +71,11 @@ for (const field of ["generated", "verified", "superbee_updated_by", "tags", "so
   });
 }
 
-test("v0.1 refuses declared v0.2-only scalar before no-op", async () => {
+test("v0.1 keeps a stored expiry value as a no-op and refuses a new one", async () => {
   const f = await fixture("0.1", ["title"], { stale_after: NOW });
-  assert.equal((await f.service.prepare("launch", f.action("stale_after", NOW))).status, "rejected");
+  assert.equal((await f.service.prepare("launch", f.action("stale_after", NOW))).status, "unchanged");
+  assert.equal((await f.service.prepare("launch", f.action("stale_after", "2031-01-01T00:00:00Z"))).status, "rejected");
+  assert.deepEqual(await readDocVersioned(f.bundle, "notes/one"), f.target);
 });
 
 for (const change of ["kind", "edition", "launch"]) {

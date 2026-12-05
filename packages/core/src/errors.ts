@@ -69,6 +69,16 @@ export class FrontmatterRefusedError extends InvalidInputError {
   }
 }
 
+/** A newly authored timestamp its edition does not accept; `field` is its path, such as `stale_after`. */
+export class OkfTimestampRefusedError extends InvalidInputError {
+  readonly field: string;
+  constructor(field: string, message: string) {
+    super(message);
+    this.name = "OkfTimestampRefusedError";
+    this.field = field;
+  }
+}
+
 /**
  * An actor identity that does not follow the OKF actor convention (SPEC 7). A subclass of
  * {@link InvalidInputError} so every existing USAGE mapping still applies; it additionally carries
