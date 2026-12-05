@@ -541,6 +541,35 @@ test("RecipeEvolutionInterrupted: each reason names the completed and pending de
   }
 });
 
+test("RecipeEvolutionInterrupted: a root that changes edition at the write boundary is edition_changed, writes nothing and resumes", async () => {
+  const backend = new MemoryBackend();
+  const bundle = await installedWidgetBundle("evolve-write-boundary", backend);
+  const desired = loadRecipe("2", NEW_OPTIONAL_FIELD);
+  const plan = await planRecipeEvolution(bundle, desired);
+  const before = (await backend.read("conventions/widget")).version;
+  const root = await backend.readReserved("", "index.md");
+  const write = backend.write.bind(backend);
+  // Another writer moves the root to 0.3 after the write chose 0.2's rules, just before storage.
+  backend.write = async (id, doc, options) => {
+    backend.write = write;
+    await backend.writeReserved("", "index.md", root!.content.replace("okf_version: '0.2'", "okf_version: '0.3'"));
+    return write(id, doc, options);
+  };
+  await assert.rejects(applyRecipeEvolution(bundle, desired, plan.plan_token), (error: unknown) => {
+    assert.ok(error instanceof RecipeEvolutionInterrupted, String(error));
+    assert.equal(error.reason, "edition_changed");
+    assert.equal(error.message, "The bundle edition changed. Retry against its current declaration.");
+    assert.deepEqual(error.pending, ["conventions/widget"]);
+    return true;
+  });
+  assert.equal((await backend.read("conventions/widget")).version, before);
+  // The root returns to the plan's edition: a fresh plan applies the remaining work.
+  await backend.writeReserved("", "index.md", root!.content);
+  const resumed = await planRecipeEvolution(bundle, desired);
+  await applyRecipeEvolution(bundle, desired, resumed.plan_token);
+  assert.notEqual((await backend.read("conventions/widget")).version, before);
+});
+
 test("RecipeEvolutionPostcondition: an unverifiable or changed re-plan after the writes is reported with them", async () => {
   const unverifiable = await armedEvolution("postcondition-unverifiable", (backend) => { backend.fault = "fail-reads-after-write"; });
   await assert.rejects(unverifiable.run, (error: unknown) => {

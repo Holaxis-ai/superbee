@@ -25,6 +25,7 @@ import {
   TransferPlanChanged,
   TransferResumeConflict,
   VersionConflict,
+  BundleEditionChanged,
 } from "@superbee/core";
 import { isBoardGitError, type BoardGitError } from "@superbee/board-git";
 import {
@@ -311,6 +312,8 @@ export function classifyBundleError(err: unknown): CliError {
       details: { expected: err.expected, actual: err.actual },
     });
   }
+  // Nothing was written: the root changed edition after the write's rules were chosen.
+  if (err instanceof BundleEditionChanged) return new CliError("STALE_HEAD", err.message);
   if (err instanceof RemoteError) {
     if (err.code === "AUTH_REQUIRED") {
       return new CliError("AUTH_REQUIRED", err.message);

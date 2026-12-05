@@ -127,6 +127,23 @@ function withWriteHook(store: MemoryBackend, hook: (id: string) => Promise<void>
   }) as StorageBackend;
 }
 
+test("a root that changes edition just before an install's write is refused with nothing saved", async () => {
+  const store = await bundle();
+  const plan = await ready(store);
+  let flipped = false;
+  const flip = async () => {
+    if (flipped) return;
+    flipped = true;
+    // Another writer moves the root to 0.3 after Core chose 0.2's rules for this write.
+    await store.writeReserved("", "index.md", "---\nokf_version: '0.3'\n---\n# Widgets\n");
+  };
+  const answer = await apply(withWriteHook(store, flip, true), plan);
+  assert.equal(answer.ok, false, JSON.stringify(answer));
+  assert.deepEqual([answer.error!.code, answer.error!.writeState], ["version_conflict", "not_applied"], JSON.stringify(answer));
+  assert.equal(answer.error!.message, "The bundle changed while the recipe was being installed. Preview the recipe again.");
+  assert.deepEqual(await store.list(), []);
+});
+
 /** A door's set commit over `store`: each write and View file expected absent, in one call. */
 function commitOver(store: MemoryBackend, calls: DocumentSetWrite[][], fileCalls: ViewFile[][] = []): InstallSetCommit {
   return async (writes, files) => {

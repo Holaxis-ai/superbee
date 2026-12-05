@@ -37,7 +37,12 @@ export interface DocumentRemoval {
  * that removal itself. A refusal before anything is removed may be an `OperationRefusal` with
  * `writeState: "not_applied"`.
  */
-export type DocumentDeleter = (id: string, options: { readonly expectedVersion: string }) => Promise<DocumentRemoval>;
+export type DocumentDeleter = (
+  id: string,
+  /** `expectedEdition`: the edition the door checked the delete under; a store that can, refuses the
+   * removal in its own critical section when the root no longer declares it (Core's `BundleEditionChanged`). */
+  options: { readonly expectedVersion: string; readonly expectedEdition?: string },
+) => Promise<DocumentRemoval>;
 
 export interface DeletePorts {
   /** The bundle, already scoped to the caller. */
@@ -61,9 +66,11 @@ export const documentsDelete = defineOperation<
   const { documentId: id, expectedVersion } = input;
   refuseReservedId(id);
   stillActive(context);
+  let edition: string;
   try {
     // The edition gate Core's own `deleteDoc` runs: a bundle Core cannot author is not changed.
-    assertOkfMutationVersion(await bundleEdition(store), "delete", expectedVersion);
+    edition = await bundleEdition(store);
+    assertOkfMutationVersion(edition, "delete", expectedVersion);
   } catch (error) {
     throw writeRefusal(documentsDeleteContract, error, { started: false, conflict: "version_conflict" });
   }
@@ -87,7 +94,7 @@ export const documentsDelete = defineOperation<
   stillActive(context);
   let removal: DocumentRemoval;
   try {
-    removal = await deleteDocument(id, { expectedVersion });
+    removal = await deleteDocument(id, { expectedVersion, expectedEdition: edition });
   } catch (error) {
     // The store answers absence only when it removed nothing: what the caller asked for holds, and
     // no removal is known, so there are no versions to name.

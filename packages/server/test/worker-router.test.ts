@@ -157,7 +157,8 @@ test("bundle dispatch resolves one trusted context exactly once and public heade
   assert.equal(contextCalls, 1);
   assert.equal(observedRoute?.bundleId, BUNDLE_B);
   assert.equal(observedRoute?.endpointId, "doc-write");
-  assert.deepEqual(backend.writes.at(-1), { actor: "principal_7", agent: "verified-agent", expectedVersion: null });
+  // The write also names the edition its rules came from; this bundle declares none, which reads as 0.1.
+  assert.deepEqual(backend.writes.at(-1), { actor: "principal_7", agent: "verified-agent", expectedVersion: null, expectedEdition: "0.1" });
 });
 
 test("deployment capabilities bypass context and backend resolution", async () => {

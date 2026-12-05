@@ -111,6 +111,7 @@ import {
 import { mutationActorFromFrontmatter } from "./mutation-attribution.js";
 import { assertSafeBlobKey, assertSafeConceptId, assertSafeReservedDir, assertSafeReservedFilename, compareStorageKeys, pathFromConceptId } from "./paths.js";
 import { assertStorableReservedWrite } from "./reserved-write.js";
+import { assertRootDeclaresEdition } from "./edition-boundary.js";
 import { okfVersionOfStoredRoot } from "./portable-frontmatter.js";
 import { sha256HexOfBytes } from "./sha256.js";
 import type { OperationState } from "./uncertain-write.js";
@@ -986,7 +987,10 @@ export class FileJournaledBackend implements JournaledBackend, BlobJournaledBack
     const updatedBy = options.actor?.trim() || defaultActor();
     const expected = options.expectedVersion;
     const updatedAt = new Date().toISOString();
+    const edition = options.expectedEdition;
     return this.#mutate((state) => {
+      // In the synchronous decide, under the store's exclusive lock: nothing changes the root meanwhile.
+      assertRootDeclaresEdition(state.reserved.get(reservedKey("", "index.md"))?.content, edition);
       const current = state.documents.get(id)?.version ?? null;
       if (expected !== undefined && expected !== current) throw new VersionConflict(id, expected, current);
       return { changes: [{ family: "document", key: id, value: { raw, version, updatedBy, updatedAt } }], result: version };
@@ -996,7 +1000,9 @@ export class FileJournaledBackend implements JournaledBackend, BlobJournaledBack
   async delete(id: ConceptId, options: DeleteOptions = {}): Promise<boolean> {
     assertSafeConceptId(id);
     const expected = options.expectedVersion;
+    const edition = options.expectedEdition;
     return this.#mutate((state) => {
+      assertRootDeclaresEdition(state.reserved.get(reservedKey("", "index.md"))?.content, edition);
       const current = state.documents.get(id);
       if (!current) return { changes: [], result: false };
       if (expected !== undefined && expected !== current.version) throw new VersionConflict(id, expected, current.version);
@@ -1143,9 +1149,11 @@ export class FileJournaledBackend implements JournaledBackend, BlobJournaledBack
     const resolveIntents = options.resolveIntents ? structuredClone(options.resolveIntents) : undefined;
     const { requireSettled } = options;
     const expected = options.expectedVersion;
+    const edition = options.expectedEdition;
     const updatedBy = options.actor?.trim() || defaultActor();
     const now = new Date().toISOString();
     return this.#mutate((state) => {
+      assertRootDeclaresEdition(state.reserved.get(reservedKey("", "index.md"))?.content, edition);
       this.#checkGuard(state, snapshotGuard);
       assertJournalIntentChanges(snapshotGuard, intent ? state.intents.get(intent.requestId) : undefined, supersede ? state.intents.get(supersede.requestId) : undefined);
       if (intent && state.intents.has(intent.requestId)) throw new JournalSnapshotConflict(id);
@@ -1184,8 +1192,10 @@ export class FileJournaledBackend implements JournaledBackend, BlobJournaledBack
     const { guard, requireSettled } = options;
     if (captured.intent && "recordFamily" in captured.intent) throw new JournalGuardConflict(id);
     const expected = options.expectedVersion;
+    const edition = options.expectedEdition;
     const now = new Date().toISOString();
     return this.#mutate<JournaledDeleteResult>((state) => {
+      assertRootDeclaresEdition(state.reserved.get(reservedKey("", "index.md"))?.content, edition);
       this.#checkGuard(state, guard);
       if (captured.resolveIntents) assertJournalSnapshot(id, captured.resolveIntents.expected, documentIntents(state), captured.intent?.requestId);
       if (captured.intent && state.intents.has(captured.intent.requestId)) throw new JournalSnapshotConflict(id);

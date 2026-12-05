@@ -8,7 +8,7 @@ import { VersionConflict } from "./version-transport.js";
  * only in the legacy root adapter (`bundle.ts`); Worker and browser consumers import this module.
  */
 
-import { assertWritableConceptDocument, persistDocForEdition, type DocumentInventoryPremise, type WriteResult } from "./document-persistence.js";
+import { assertWritableConceptDocument, persistDocForEdition, type WriteResult } from "./document-persistence.js";
 import { InvalidInputError } from "./errors.js";
 import { MalformedDocumentError } from "./frontmatter-contract.js";
 import { parseLinksFromDoc, parsePathFieldLinks, resolveDocumentLinks } from "./links.js";
@@ -86,21 +86,6 @@ export async function writeDocVersioned(
   return persistDocForEdition(backend, doc, type, okfVersion, options);
 }
 
-/** Write against an explicit compatibility premise, checked against the authoritative root. */
-export async function writeDocVersionedForEdition(
-  backend: StorageBackend,
-  doc: OkfDocument,
-  okfVersion: string,
-  options?: WriteOptions,
-  inventoryPremise?: DocumentInventoryPremise,
-): Promise<WriteResult> {
-  const type = assertWritableConceptDocument(doc);
-  const storedEdition = await readBundleEdition(backend);
-  assertOkfMutationVersion(storedEdition);
-  if (storedEdition !== okfVersion) throw new InvalidInputError("The bundle edition changed. Retry against its current declaration.");
-  return persistDocForEdition(backend, doc, type, storedEdition, options, inventoryPremise);
-}
-
 /** Persist a document while keeping the historical document-only result. */
 export async function writeDoc(
   backend: StorageBackend,
@@ -148,9 +133,10 @@ export async function deleteDoc(
   if (isReservedFile(rel)) {
     throw new InvalidInputError(`'${id}' is a reserved file (${rel}); reserved files cannot be deleted.`);
   }
-  const deletion = options === undefined ? undefined : { ...options };
-  assertOkfMutationVersion(await readBundleEdition(backend), "delete", deletion?.expectedVersion);
-  return backend.delete(id, deletion);
+  const deletion = { ...options };
+  const edition = await readBundleEdition(backend);
+  assertOkfMutationVersion(edition, "delete", deletion.expectedVersion);
+  return backend.delete(id, { ...deletion, expectedEdition: edition });
 }
 
 async function scanMatching(

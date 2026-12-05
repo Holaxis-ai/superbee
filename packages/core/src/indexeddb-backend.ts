@@ -71,6 +71,7 @@ import {
 } from "./journaled-backend.js";
 import { assertSafeBlobKey, assertSafeConceptId, assertSafeReservedDir, assertSafeReservedFilename, compareStorageKeys, pathFromConceptId } from "./paths.js";
 import { assertStorableReservedWrite } from "./reserved-write.js";
+import { assertRootDeclaresEdition } from "./edition-boundary.js";
 import { okfVersionOfStoredRoot } from "./portable-frontmatter.js";
 import type { OperationState } from "./uncertain-write.js";
 import { blobVersion, defaultActor, VersionConflict, versionOfBytes } from "./versioning.js";
@@ -506,6 +507,24 @@ export class IndexedDbBackend implements JournaledBackend {
     });
   }
 
+  /** `stores`, plus the reserved files when a write carries an edition premise to check. */
+  #withRoot(store: string | string[], edition: string | undefined): string | string[] {
+    if (edition === undefined) return store;
+    const stores = typeof store === "string" ? [store] : store;
+    return stores.includes(RESERVED) ? stores : [...stores, RESERVED];
+  }
+
+  /** The edition premise, checked against the root in its caller's transaction before `next`. */
+  #checkEdition(tx: IdbTransactionLike, edition: string | undefined, next: () => void, fail: (error: Error) => void, guard: (fn: () => void) => () => void): void {
+    if (edition === undefined) { next(); return; }
+    const root = tx.objectStore(RESERVED).get(reservedKey("", "index.md"));
+    root.onerror = () => fail(requestError(root, "IndexedDB root read failed"));
+    root.onsuccess = guard(() => {
+      assertRootDeclaresEdition((root.result as ReservedRecord | undefined)?.content, edition);
+      next();
+    });
+  }
+
   /** One conditional read-compare-put over a keyed store, inside one readwrite transaction. */
   #compareAndSwap<R extends { version: Version }>(
     store: string,
@@ -513,50 +532,55 @@ export class IndexedDbBackend implements JournaledBackend {
     conflictId: string,
     expected: Version | null | undefined,
     decide: (current: R | undefined) => { record: R } | { version: Version },
+    edition?: string,
   ): Promise<Version> {
-    return this.#transact<Version>(store, "readwrite", (tx, done, fail, guard) => {
+    return this.#transact<Version>(this.#withRoot(store, edition), "readwrite", (tx, done, fail, guard) => {
       const objects = tx.objectStore(store);
-      const read = objects.get(key);
-      read.onerror = () => fail(requestError(read, `IndexedDB read failed for '${key}'`));
-      read.onsuccess = guard(() => {
-        const current = read.result as R | undefined;
-        const currentVersion = current?.version ?? null;
-        if (expected !== undefined && expected !== currentVersion) {
-          fail(new VersionConflict(conflictId, expected, currentVersion));
-          return;
-        }
-        const decision = decide(current);
-        if ("record" in decision) {
-          const put = objects.put(decision.record);
-          put.onerror = () => fail(requestError(put, `IndexedDB write failed for '${key}'`));
-          done(decision.record.version);
-        } else {
-          done(decision.version);
-        }
-      });
+      this.#checkEdition(tx, edition, () => {
+        const read = objects.get(key);
+        read.onerror = () => fail(requestError(read, `IndexedDB read failed for '${key}'`));
+        read.onsuccess = guard(() => {
+          const current = read.result as R | undefined;
+          const currentVersion = current?.version ?? null;
+          if (expected !== undefined && expected !== currentVersion) {
+            fail(new VersionConflict(conflictId, expected, currentVersion));
+            return;
+          }
+          const decision = decide(current);
+          if ("record" in decision) {
+            const put = objects.put(decision.record);
+            put.onerror = () => fail(requestError(put, `IndexedDB write failed for '${key}'`));
+            done(decision.record.version);
+          } else {
+            done(decision.version);
+          }
+        });
+      }, fail, guard);
     });
   }
 
   /** One conditional read-compare-delete over a keyed store, inside one readwrite transaction. */
-  #compareAndDelete(store: string, key: string, conflictId: string, expected: Version | null | undefined): Promise<boolean> {
-    return this.#transact<boolean>(store, "readwrite", (tx, done, fail, guard) => {
+  #compareAndDelete(store: string, key: string, conflictId: string, expected: Version | null | undefined, edition?: string): Promise<boolean> {
+    return this.#transact<boolean>(this.#withRoot(store, edition), "readwrite", (tx, done, fail, guard) => {
       const objects = tx.objectStore(store);
-      const read = objects.get(key);
-      read.onerror = () => fail(requestError(read, `IndexedDB read failed for '${key}'`));
-      read.onsuccess = guard(() => {
-        const current = read.result as { version: Version } | undefined;
-        if (!current) {
-          done(false); // absent: idempotent no-op, even under CAS
-          return;
-        }
-        if (expected !== undefined && expected !== current.version) {
-          fail(new VersionConflict(conflictId, expected, current.version));
-          return;
-        }
-        const removal = objects.delete(key);
-        removal.onerror = () => fail(requestError(removal, `IndexedDB delete failed for '${key}'`));
-        done(true);
-      });
+      this.#checkEdition(tx, edition, () => {
+        const read = objects.get(key);
+        read.onerror = () => fail(requestError(read, `IndexedDB read failed for '${key}'`));
+        read.onsuccess = guard(() => {
+          const current = read.result as { version: Version } | undefined;
+          if (!current) {
+            done(false); // absent: idempotent no-op, even under CAS
+            return;
+          }
+          if (expected !== undefined && expected !== current.version) {
+            fail(new VersionConflict(conflictId, expected, current.version));
+            return;
+          }
+          const removal = objects.delete(key);
+          removal.onerror = () => fail(requestError(removal, `IndexedDB delete failed for '${key}'`));
+          done(true);
+        });
+      }, fail, guard);
     });
   }
 
@@ -645,12 +669,12 @@ export class IndexedDbBackend implements JournaledBackend {
     const updatedBy = options.actor?.trim() || defaultActor();
     return this.#compareAndSwap<DocumentRecord>(DOCUMENTS, id, id, options.expectedVersion, () => ({
       record: { id, raw, version, updatedBy, updatedAt: new Date().toISOString() },
-    }));
+    }), options.expectedEdition);
   }
 
   async delete(id: ConceptId, options: DeleteOptions = {}): Promise<boolean> {
     assertSafeConceptId(id);
-    return this.#compareAndDelete(DOCUMENTS, id, id, options.expectedVersion);
+    return this.#compareAndDelete(DOCUMENTS, id, id, options.expectedVersion, options.expectedEdition);
   }
 
   async exists(id: ConceptId): Promise<boolean> {
@@ -777,10 +801,11 @@ export class IndexedDbBackend implements JournaledBackend {
     const updatedBy = options.actor?.trim() || defaultActor();
     const now = new Date().toISOString();
     const expected = options.expectedVersion;
+    const edition = options.expectedEdition;
     const { intent, supersede, requireSettled } = options;
     const meta = options.meta as MetaRecord[] | undefined;
     return this.#transact<{ version: Version; raw: string; intent: IntentRecord | null }>(
-      [DOCUMENTS, INTENTS, META],
+      this.#withRoot([DOCUMENTS, INTENTS, META], edition),
       "readwrite",
       (tx, done, fail, guard) => {
         const documents = tx.objectStore(DOCUMENTS);
@@ -893,7 +918,7 @@ export class IndexedDbBackend implements JournaledBackend {
           if (!intent) { checkSuperseded(undefined); return; }
           request(intents.get(intent.requestId), "new identity read", row => checkSuperseded(row as IntentRecord | undefined));
         };
-        this.#checkJournalGuard(tx, snapshotGuard, checkIdentities, fail, guard);
+        this.#checkEdition(tx, edition, () => this.#checkJournalGuard(tx, snapshotGuard, checkIdentities, fail, guard), fail, guard);
       },
     );
   }
@@ -919,8 +944,9 @@ export class IndexedDbBackend implements JournaledBackend {
     const intent = options.intent ? structuredClone(options.intent) : undefined;
     const supersede = options.supersede ? { ...options.supersede } : undefined;
     const now = new Date().toISOString();
-    return this.#transact<JournaledDeleteResult>([DOCUMENTS, INTENTS, META], "readwrite", (tx, done, fail, guard) => {
-      this.#checkJournalGuard(tx, options.guard, () => {
+    const edition = options.expectedEdition;
+    return this.#transact<JournaledDeleteResult>(this.#withRoot([DOCUMENTS, INTENTS, META], edition), "readwrite", (tx, done, fail, guard) => {
+      this.#checkEdition(tx, edition, () => this.#checkJournalGuard(tx, options.guard, () => {
       const documents = tx.objectStore(DOCUMENTS);
       const intents = tx.objectStore(INTENTS);
       const metaStore = tx.objectStore(META);
@@ -1039,7 +1065,7 @@ export class IndexedDbBackend implements JournaledBackend {
         }
         deleteDocument();
       });
-      }, fail, guard);
+      }, fail, guard), fail, guard);
     });
   }
 

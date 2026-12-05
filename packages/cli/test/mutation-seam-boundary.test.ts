@@ -28,7 +28,7 @@ function typeScriptFiles(dir: string): string[] {
  * Core's direct document-mutation entry points, including delete, and the raw backend seam that
  * needs no import at all (`backend` is a public field on `Bundle`).
  */
-const DIRECT_WRITE_CALL = /\b(mutateDocument|writeDoc|writeDocVersioned|writeDocVersionedForEdition|deleteDoc)\s*\(|\bbackend\.(write|delete)\s*\(/;
+const DIRECT_WRITE_CALL = /\b(mutateDocument|writeDoc|writeDocVersioned|deleteDoc)\s*\(|\bbackend\.(write|delete)\s*\(/;
 
 test("no CLI file calls Core's document writers; every CLI write runs an operation", () => {
   const direct = typeScriptFiles(SRC).filter((file) => DIRECT_WRITE_CALL.test(readFileSync(join(SRC, file), "utf8")));

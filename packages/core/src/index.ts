@@ -556,6 +556,7 @@ export type { BodyPreviewFinding, BodyReplaceFinding, BodyReplacePosture } from 
 export { inspectKindDeprecatedUsage, kindDeprecationTransition, kindDeprecationProblems } from "./kind-deprecation.js";
 export type { KindDeprecation, DeprecatedUsage } from "./kind-deprecation.js";
 export { INVENTORY_GUARD_DOMAIN, InventoryGuardConflict, InventoryGuardUnsupported, inventoryGuardFor } from "./inventory-guard.js";
+export { BundleEditionChanged } from "./edition-boundary.js";
 export type { InventoryEntry, InventoryGuard, InventoryGuardTarget, InventoryGuardRequest, InventoryGuardResult } from "./inventory-guard.js";
 
 export { readRelationshipPage } from "./bundle-ops.js";

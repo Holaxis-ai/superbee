@@ -17,6 +17,7 @@ import path from "node:path";
 import {
   assertSafeConceptId,
   BodyReplaceError,
+  BundleEditionChanged,
   DocumentNotFoundError,
   FilesystemBackend,
   FilesystemIdentityAliasError,
@@ -151,6 +152,8 @@ export async function runDelete(opts: { bundle: Bundle; id: ConceptId; expectedV
       if (error instanceof OperationRefusal) {
         if (error.code === "version_conflict" && expectedVersion === undefined) {
           if (attempt < DELETE_ATTEMPTS) continue;
+          // The last attempt lost to an edition change, not a document change: say that.
+          if (error.cause instanceof BundleEditionChanged) throw operationFailure(error);
           throw new CliError(
             "STALE_HEAD",
             `'${id}' kept changing while it was being deleted (${DELETE_ATTEMPTS} attempts); nothing was deleted. Retry the delete.`,

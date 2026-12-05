@@ -147,7 +147,9 @@ export function createHostedDocumentBackend(options: HostedDocumentBackendOption
           !(writeOptions.expectedVersion === null || isContentVersion(writeOptions.expectedVersion)))
         throw new HostedDocumentBackendError("invalid_input", "A UUIDv4 requestId and explicit create/replace CAS are required.");
       if (writeOptions.actor !== undefined && !isOkfActor(writeOptions.actor)) throw new HostedDocumentBackendError("invalid_input", "actor must be an OKF actor; persisted attribution belongs to the host.");
-      if (Object.entries(writeOptions).some(([key, value]) => value !== undefined && !["requestId", "expectedVersion", "actor"].includes(key))) refuse();
+      // `expectedEdition` is accepted and not checked here: the host pins the edition in `scope` and
+      // answers for its own root when it applies the write.
+      if (Object.entries(writeOptions).some(([key, value]) => value !== undefined && !["requestId", "expectedVersion", "actor", "expectedEdition"].includes(key))) refuse();
       const requestId = writeOptions.requestId;
       const content = stringifyDoc(doc.frontmatter, doc.body);
       const intent: OperationIntent = { requestId, kind: "document.write", target: id, base: writeOptions.expectedVersion,

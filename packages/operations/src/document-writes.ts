@@ -22,6 +22,7 @@ import { loadKinds } from "@superbee/core/kinds-load";
 import { parseLinksFromDoc } from "@superbee/core/links";
 import { foldPath } from "@superbee/core/path-fold";
 import {
+  BundleEditionChanged,
   FilesystemIdentityAliasError,
   InvalidInputError,
   MalformedDocumentError,
@@ -364,6 +365,11 @@ export function writeRefusal(
     return notApplied("document_id_not_canonical", {}, error);
   if (error instanceof InvalidInputError && error.name === "FilesystemIdentityAliasError" && listed("document_id_collision"))
     return notApplied("document_id_collision", {}, error);
+  // The store refused because the root changed edition after this write's rules were chosen; it wrote
+  // nothing. The answer every other edition change gives, `version_conflict`; a create, which has no
+  // such code, says `validation_failed`.
+  if (error instanceof BundleEditionChanged)
+    return new OperationRefusal(listed("version_conflict") ? "version_conflict" : "validation_failed", error.message, { writeState: "not_applied" }, { cause: error });
   if (started) return new OperationRefusal("write_outcome_unknown", undefined, { writeState: "unknown" }, { cause: error });
   if (error instanceof DocumentNotFoundError && listed("document_not_found")) return notApplied("document_not_found", {}, error);
   if (error instanceof BodyReplaceError) {
