@@ -41,7 +41,7 @@ export const OKF_EDITION_SUPPORT = {
   /** Inspecting a recipe declaration retirement. */
   "recipe-retirement": ["0.1", "0.2"],
   /** The consumer preflight inside a retirement inspection; on other editions the result is partial. */
-  "recipe-retirement-consumer-preflight": ["0.2"],
+  "recipe-retirement-consumer-preflight": ["0.1", "0.2"],
 } as const satisfies Record<string, readonly [Edition, ...Edition[]]>;
 export type OkfEditionFeature = keyof typeof OKF_EDITION_SUPPORT;
 export type OkfFeatureEdition<F extends OkfEditionFeature> = (typeof OKF_EDITION_SUPPORT)[F][number];
