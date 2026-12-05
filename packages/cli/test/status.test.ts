@@ -162,7 +162,7 @@ test("status: examples/sample-bundle characterization — a fully clean bundle (
 test("status: a conventions-free freshly-initialized bundle is equally clean", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir, { okfVersion: "0.2" });
+    await initBundle(dir);
     const result = await runJson(["--dir", dir]);
     assert.equal(result.docs, 0);
     assert.equal(result.kinds, 0);
@@ -553,7 +553,7 @@ test("status BYTE-IDENTITY PIN: examples/sample-bundle (conventions-free), JSON 
 test("status BYTE-IDENTITY PIN: a fresh conventions-free bundle (initBundle — seeds NOTHING), TOON and JSON — captured pre-change", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir, { okfVersion: "0.2" });
+    await initBundle(dir);
     const toon = await runToon(["--dir", dir]);
     assert.equal(
       toon,

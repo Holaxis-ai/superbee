@@ -1587,7 +1587,7 @@ test("kindConventionDoc: sanitizes programmatic description metadata before it c
 test("initBundle: core never seeds — a bare init carries no conventions/ doc", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "okf-seed-off-"));
   try {
-    const bundle = await initBundle(root, { okfVersion: "0.2" });
+    const bundle = await initBundle(root);
     const registry = await loadKinds(bundle);
     assert.equal(registry.kinds.size, 0);
   } finally {

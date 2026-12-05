@@ -162,7 +162,7 @@ test("initBundle rejects unsupported authoring-version claims before touching th
     const existingIndex = "---\nokf_version: '0.2'\n---\n# External bundle\n";
     await mkdir(existing);
     await writeFile(path.join(existing, "index.md"), existingIndex);
-    await initBundle(existing, { okfVersion: "0.2" });
+    await initBundle(existing);
     const reopened = await new FilesystemBackend(existing).readReserved("", "index.md");
     assert.equal(reopened?.content, existingIndex, "opening an existing v0.2 bundle must not rewrite it");
   } finally {
@@ -192,9 +192,11 @@ test("the README's initBundle example runs as written on the default edition", a
   const dir = await mkdtemp(path.join(tmpdir(), "core-readme-"));
   try {
     const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
-    const example = /## Keep the backend returned by initBundle[\s\S]*?```ts\n([\s\S]*?)```/.exec(readme)![1]!
-      .replace("'@superbee/core'", JSON.stringify(new URL("../src/index.ts", import.meta.url).href))
-      .replace("'./knowledge'", JSON.stringify(path.join(dir, "knowledge")));
+    let example = /## Keep the backend returned by initBundle[\s\S]*?```ts\n([\s\S]*?)```/.exec(readme)![1]!;
+    for (const [from, to] of [["'@superbee/core'", new URL("../src/index.ts", import.meta.url).href], ["'./knowledge'", path.join(dir, "knowledge")]]) {
+      assert.ok(example.includes(from), `the README example names ${from}`);
+      example = example.replace(from, JSON.stringify(to));
+    }
     await writeFile(path.join(dir, "example.mjs"), `${example}\nexport { document };\n`);
     const { document } = await import(pathToFileURL(path.join(dir, "example.mjs")).href);
     assert.equal(document.body, "Shared knowledge.\n");

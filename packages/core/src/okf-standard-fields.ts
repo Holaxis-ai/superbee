@@ -20,10 +20,10 @@ const count = (value: unknown): boolean => typeof value === "number" && Number.i
  */
 export function assertAuthoredOkfStandardFields(
   frontmatter: OkfRecord,
-  existing?: OkfRecord,
-  options: { phase?: "input" | "final"; okfVersion?: "0.2" | "0.3" } = {},
+  existing: OkfRecord | undefined,
+  options: { phase?: "input" | "final"; okfVersion: "0.2" | "0.3" },
 ): void {
-  const okfVersion = options.okfVersion ?? "0.2";
+  const { okfVersion } = options;
   const currentEdition = okfVersion === "0.3";
   const actor = (value: unknown) => isOkfActor(value, okfVersion);
   const actorForms = authoredOkfActorForms(okfVersion);
