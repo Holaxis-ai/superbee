@@ -146,7 +146,7 @@ test("kinds: conditionally projects kind, field, and enum-value descriptions", a
 test("kinds and new help keep current workflow storage behind the logical authoring schema", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc({ root: dir }, {
       id: "conventions/task",
       frontmatter: {
@@ -282,7 +282,7 @@ test("kinds: projects a convention's 'fields.terminal' declaration; rows without
 test("new: point-of-use link teaching is GENERIC — per-kind help shows both directions; the create receipt hints complete link-add commands; no declarations = no hints", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-kinds-test-"));
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     // A deliberately NON-work-management vocabulary: Incident "affects" -> Service proves no
     // Task/Roadmap-Item knowledge is hardcoded anywhere in the teaching path.
     await writeDoc(bundle, {
@@ -369,7 +369,7 @@ test("new: point-of-use link teaching is GENERIC — per-kind help shows both di
 test("kinds: on a conventions-free bundle, an empty registry with a help hint (no crash, no I/O error)", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir); // no recipe applied — a bare bundle
+    await initBundle(dir, { okfVersion: "0.2" }); // no recipe applied — a bare bundle
     const result = await runJson(kinds, ["--dir", dir]);
     assert.equal(result.count, 0);
     assert.deepEqual(result.kinds, []);
@@ -829,7 +829,7 @@ test("new: a kind declaring the reserved field name 'type' cannot have --type ov
   const dir = await tempDir();
   try {
     const bundle: Bundle = { root: dir };
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "conventions/hijack",
       frontmatter: {
@@ -859,7 +859,7 @@ test("new --body-file: a formerly-valid colliding domain field is centrally rese
   const dir = await tempDir();
   try {
     const bundle: Bundle = { root: dir };
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "conventions/artifact",
       frontmatter: {
@@ -900,7 +900,7 @@ test("new --body: a formerly-valid colliding domain field is centrally reserved 
   const dir = await tempDir();
   try {
     const bundle: Bundle = { root: dir };
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "conventions/artifact",
       frontmatter: {
@@ -944,7 +944,7 @@ test("new: a kind with declared 'sections' scaffolds them as empty body headings
   const dir = await tempDir();
   try {
     const bundle: Bundle = { root: dir };
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "conventions/roadmap-item",
       frontmatter: {
@@ -985,7 +985,7 @@ test("new --body-file: supplied Markdown replaces scaffolding and is strictly va
   const dir = await tempDir();
   try {
     const bundle: Bundle = { root: dir };
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "conventions/review",
       frontmatter: {
@@ -1088,7 +1088,7 @@ test("new: a repeated --<field> becomes an array", async () => {
   const dir = await tempDir();
   try {
     const bundle: Bundle = { root: dir };
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "conventions/taggable",
       frontmatter: {
@@ -1117,7 +1117,7 @@ test("new: prototype-looking declared fields persist as exact own properties, un
   const dir = await tempDir();
   try {
     const bundle: Bundle = { root: dir };
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const cases: { field: string; args: string[]; expected?: unknown; values?: string[] }[] = [
       { field: "__proto__", args: ["--__proto__", "proto-value"], values: ["proto-value"] },
       { field: "constructor", args: ["--constructor=ctor-value"], values: ["ctor-value"] },
@@ -1268,7 +1268,7 @@ test("doc write: a non-empty warning set is a USAGE error (exit 2), and nothing 
 test("doc write: a conventions-free bundle (no governing kind) writes with no warnings key at all", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     let out = "";
     await doc(["write", "concepts/x", "--type", "Concept", "--body", "hi", "--dir", dir, "--json"], {
       stdout: (s) => (out += s),
@@ -1293,7 +1293,7 @@ test("list --fields fields on a Convention row: pins the nested-object TOON rend
   const dir = await tempDir();
   try {
     const bundle: Bundle = { root: dir };
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "conventions/roadmap-item",
       frontmatter: {
@@ -1323,7 +1323,7 @@ test("list --fields fields on a Convention row: pins the nested-object TOON rend
 test("seed round-trip (usability F2): init seeds 'sections: [Summary]' into 'kinds', and BOTH a summary-only and a fully-populated Context Note doc (written via the GENERIC 'doc write' path) pass 'status' with zero kind/registry warnings (alert-fatigue guard)", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await installRecipe({ root: dir }, CONTEXT_NOTES_RECIPE);
 
     // init -> kinds shows the seeded sections (the seed exercises the 'sections' feature for
@@ -1395,7 +1395,7 @@ test("seed round-trip (usability F2): init seeds 'sections: [Summary]' into 'kin
 test("new: a kind DECLARING `actor` as required is satisfiable through the --actor control flag, and rejects without it (actor-attribution review, issue 2)", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const bundle: Bundle = { root: dir };
     await writeDoc(bundle, {
       id: "conventions/memo",
@@ -1428,7 +1428,7 @@ test("new: a kind DECLARING `actor` as required is satisfiable through the --act
 test("advisory lifecycle collision is discoverable before instances and migrated workflow remains usable", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const fixture = { id: "conventions/security-advisory", ...parseMarkdown(await readFile(new URL("../../core/test/fixtures/security-advisory-convention.md", import.meta.url), "utf8")) };
     await writeDoc({ root: dir }, fixture);
     const old = await runJson(kinds, ["--dir", dir]);
@@ -1608,7 +1608,7 @@ test("unknown-field errors name each declared field once, even when the conventi
   const dir = await tempDir();
   try {
     const bundle: Bundle = { root: dir };
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "conventions/twice",
       frontmatter: {

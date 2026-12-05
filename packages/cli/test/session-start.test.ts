@@ -739,7 +739,7 @@ test("session-start extends home's workspace orientation with each other bundle'
   const homeDir = await realpath(await tempHome());
   const bundleDir = path.join(homeDir, "personal-bundle");
   try {
-    await initBundle(bundleDir);
+    await initBundle(bundleDir, { okfVersion: "0.2" });
     await addCatalogEntry("personal", bundleDir, { home: homeDir });
 
     const out = await runSessionStart(homeDir, ["--json"], {
@@ -850,8 +850,8 @@ test("home and session-start preserve a dual conventional-bundle conflict instea
   const topo = await makeTwoCloneTopology({ provision: false });
   const homeDir = await tempHome();
   try {
-    await initBundle(path.join(topo.a.root, ".superbee"));
-    await initBundle(path.join(topo.a.root, ".agentstate-lite"));
+    await initBundle(path.join(topo.a.root, ".superbee"), { okfVersion: "0.2" });
+    await initBundle(path.join(topo.a.root, ".agentstate-lite"), { okfVersion: "0.2" });
 
     const status = await defaultLoadBoardStatus(topo.a.root);
     assert.equal(status?.state, "conflict");
@@ -1923,7 +1923,7 @@ test("session-start --dir on a BOARDLESS project with a committed bundle: dashbo
   try {
     git(dir, ["init", "-b", "main", "."]);
     const bundleDir = path.join(dir, ".agentstate-lite");
-    await initBundle(bundleDir);
+    await initBundle(bundleDir, { okfVersion: "0.2" });
     await writeDoc(
       { root: bundleDir },
       { id: "tasks/one", frontmatter: { type: "Task", title: "One" }, body: "x\n" },

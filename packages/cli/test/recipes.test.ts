@@ -251,7 +251,7 @@ test("v0.2 recipe re-add reports NO source drift — installed definitions never
   // v0.2 bundle would report a spurious RECIPE_SOURCE_DIFFERS against an untouched install.
   const dir = await tempDir();
   try {
-    await initBundle(dir); // default authoring edition: v0.2
+    await initBundle(dir, { okfVersion: "0.2" }); // default authoring edition: v0.2
     await runJson(recipe, ["add", "context-notes", "--dir", dir]);
     const installed = await readFile(path.join(dir, "conventions", "context-note.md"), "utf8");
     assert.doesNotMatch(installed, /generated:/, "installed definition bytes must carry no engine clock");
@@ -270,7 +270,7 @@ test("a reading-order placement on an installed convention is the bundle's: no d
   // neither source drift nor something a re-add or an evolution may remove.
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await runJson(recipe, ["add", "context-notes", "--dir", dir]);
     const file = path.join(dir, "conventions", "context-note.md");
     const installed = await readFile(file, "utf8");
@@ -288,7 +288,7 @@ test("a reading-order placement on an installed convention is the bundle's: no d
 test("recipe add context-notes: idempotent — second add is changed:false, on-disk bytes unchanged", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const first = await runJson(recipe, ["add", "context-notes", "--dir", dir]);
     assert.equal(first.recipe, "added");
     assert.equal(first.id, "context-notes");
@@ -317,7 +317,7 @@ test("recipe add context-notes: idempotent — second add is changed:false, on-d
 test("recipe add context-notes: stops at a bundle author's own hand-edited conventions/context-note.md", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const bundle: Bundle = { root: dir };
     await writeDoc(bundle, {
       id: "conventions/context-note",
@@ -341,7 +341,7 @@ test("recipe add context-notes: stops at a bundle author's own hand-edited conve
 test("recipes: lists context-notes with applied:false on a bare bundle, applied:true after recipe add", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const before = await runJson(recipes, ["--dir", dir]);
     assert.equal(before.count, 4);
     const rowsBefore = before.recipes as Array<Record<string, unknown>>;
@@ -468,7 +468,7 @@ test("recipe inventory derives Reference and View identities from any loaded man
 test("recipes: discovers the shipped built-ins including Site authoring", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const result = await runJson(recipes, ["--dir", dir]);
     assert.equal(result.count, 4);
     const rows = result.recipes as Array<Record<string, unknown>>;
@@ -512,7 +512,7 @@ test("recipe add site: installs authoring scaffolding without creating or publis
 test("recipe add work-tracking: applies the current built-in Task convention with descriptions", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const result = await runJson(recipe, ["add", "work-tracking", "--dir", dir]);
     assert.equal(result.recipe, "added");
     assert.equal(result.id, "work-tracking");
@@ -558,7 +558,7 @@ test("recipe add work-tracking: applies the current built-in Task convention wit
 test("kinds: reports Task with required/optional/values/horizon after recipe add work-tracking", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await recipe(["add", "work-tracking", "--dir", dir], { stdout: () => {} });
     const bundle: Bundle = { root: dir };
     const registry = await loadKinds(bundle);
@@ -590,7 +590,7 @@ test("kinds: reports Task with required/optional/values/horizon after recipe add
 test("new Task <id> --title --progress_status: creates under tasks/ and validates; an out-of-enum value is rejected, no write", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await recipe(["add", "work-tracking", "--dir", dir], { stdout: () => {} });
 
     const created = await runJson(newCommand, ["Task", "demo", "--title", "Demo", "--progress_status", "todo", "--dir", dir]);
@@ -627,7 +627,7 @@ test("new Task <id> --title --progress_status: creates under tasks/ and validate
 test("kind-lint neutrality: a work-tracking Task written with --actor persists the actor and produces ZERO kind warnings in `status`", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await recipe(["add", "work-tracking", "--dir", dir], { stdout: () => {} });
 
     // `new` is STRICT — this create SUCCEEDING already proves the undeclared 'actor' frontmatter key
@@ -657,7 +657,7 @@ test("kind-lint neutrality: a work-tracking Task written with --actor persists t
 test("recipe add work-tracking: idempotent — second add is changed:false, on-disk bytes unchanged", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const first = await runJson(recipe, ["add", "work-tracking", "--dir", dir]);
     assert.equal(first.changed, true);
     const bytesAfterFirst = await readFile(path.join(dir, "conventions", "task.md"), "utf8");
@@ -679,7 +679,7 @@ test("recipe add work-tracking: idempotent — second add is changed:false, on-d
 test("recipe add roadmap: applies conventions/roadmap.md AND conventions/roadmap-item.md, frontmatter faithful to the board's hand-authored conventions modulo timestamp", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const result = await runJson(recipe, ["add", "roadmap", "--dir", dir]);
     assert.equal(result.recipe, "added");
     assert.equal(result.id, "roadmap");
@@ -730,7 +730,7 @@ test("recipe add roadmap: applies conventions/roadmap.md AND conventions/roadmap
 test("kinds: reports Roadmap + Roadmap Item with contains guidance and the item status enum after recipe add roadmap", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await recipe(["add", "roadmap", "--dir", dir], { stdout: () => {} });
     const registry = await loadKinds({ root: dir });
 
@@ -760,7 +760,7 @@ test("kinds: reports Roadmap + Roadmap Item with contains guidance and the item 
 test("roadmap terminal consumer: a done Roadmap Item hides from list --open; queued/active stay", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await recipe(["add", "roadmap", "--dir", dir], { stdout: () => {} });
     const T = "2026-07-01T00:00:00.000Z";
     await writeDoc({ root: dir }, { id: "roadmap-items/queued", frontmatter: { type: "Roadmap Item", title: "Queued", superbee_progress_status: "queued" }, body: "" });
@@ -784,7 +784,7 @@ test("roadmap terminal consumer: a done Roadmap Item hides from list --open; que
 test("recipe add roadmap: idempotent — second add is changed:false, on-disk bytes of BOTH docs unchanged", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const first = await runJson(recipe, ["add", "roadmap", "--dir", dir]);
     assert.equal(first.changed, true);
     const roadmapAfterFirst = await readFile(path.join(dir, "conventions", "roadmap.md"), "utf8");
@@ -805,7 +805,7 @@ test("recipe add roadmap: idempotent — second add is changed:false, on-disk by
 test("recipe add roadmap: stops at a hand-edited conventions/roadmap-item.md and writes nothing, the sibling included", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const bundle: Bundle = { root: dir };
     await writeDoc(bundle, {
       id: "conventions/roadmap-item",
@@ -830,7 +830,7 @@ test("recipe add roadmap: stops at a hand-edited conventions/roadmap-item.md and
 test("recipes: roadmap applied:false when only ONE of its two docs exists — applied means ALL docs present", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const bundle: Bundle = { root: dir };
     await writeDoc(bundle, {
       id: "conventions/roadmap",
@@ -863,10 +863,10 @@ test("roadmap recipe schema: loaded kinds match the committed golden fixture", a
   const recipeDir = await tempDir();
   const expectedDir = await tempDir();
   try {
-    await initBundle(recipeDir);
+    await initBundle(recipeDir, { okfVersion: "0.2" });
     await recipe(["add", "roadmap", "--dir", recipeDir], { stdout: () => {} });
 
-    await initBundle(expectedDir);
+    await initBundle(expectedDir, { okfVersion: "0.2" });
     await mkdir(path.join(expectedDir, "conventions"), { recursive: true });
     for (const f of ["roadmap.md", "roadmap-item.md"]) {
       await writeFile(path.join(expectedDir, "conventions", f), await readFile(path.join(ROADMAP_SCHEMA_FIXTURE, f), "utf8"));
@@ -910,7 +910,7 @@ test("pairing chain: the documented pull → edit → promote steps in the roadm
   const dir = await tempDir();
   const work = await tempDir(); // the adopter's scratch dir, OUTSIDE the bundle
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await recipe(["add", "work-tracking", "--dir", dir], { stdout: () => {} });
     await recipe(["add", "roadmap", "--dir", dir], { stdout: () => {} });
 
@@ -989,7 +989,7 @@ test("conventions-free: init's default does NOT install roadmap — a bundle sta
 test("recipe add <path>: an EXTERNAL recipe folder loads via filesRecipeSource -> parseRecipeFiles -> installRecipe, the SAME functions as the built-in", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const result = await runJson(recipe, ["add", EXAMPLE_RECIPE_FIXTURE, "--dir", dir]);
     assert.equal(result.recipe, "added");
     assert.equal(result.id, "example");
@@ -1065,7 +1065,7 @@ test("installRecipe carries serialized Claim lifecycle descriptions through the 
 test("a recipe carrying a type View pair under views-registry//views/ parses and APPLIES — doc + blob land intact", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const files: RecipeFile[] = [
       {
         path: "recipe.md",
@@ -1143,7 +1143,7 @@ test("View registry access field: 'access:' is read under its own name; a bridge
 test("recipe add <path>: idempotent — second add of the SAME external recipe is changed:false, bytes unchanged", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const first = await runJson(recipe, ["add", EXAMPLE_RECIPE_FIXTURE, "--dir", dir]);
     assert.equal(first.changed, true);
     const bytesAfterFirst = await readFile(path.join(dir, "conventions", "example-term.md"), "utf8");
@@ -1171,7 +1171,7 @@ test("recipe add <path>: a version bump with changed convention content reports 
     `---\ntype: Convention\ntitle: Widget\ngoverns: Widget\npath: widgets/\nfields:\n  required:\n    - title\n${optional ? "  optional:\n    - colour\n" : ""}---\n# Widget\n`;
 
   try {
-    await initBundle(bundleDir);
+    await initBundle(bundleDir, { okfVersion: "0.2" });
     await mkdir(path.dirname(conventionPath), { recursive: true });
     await writeFile(path.join(recipeDir, "recipe.md"), manifest("1.0.0"), "utf8");
     await writeFile(conventionPath, convention(), "utf8");
@@ -1227,7 +1227,7 @@ test("recipe add <path>: a version that changes an installed convention and adds
   const convention = (kind: string, optional: string) =>
     `---\ntype: Convention\ntitle: ${kind}\ngoverns: ${kind}\npath: ${kind.toLowerCase()}s/\nfields:\n  required: [title]\n  optional: [${optional}]\n---\n# ${kind}\n`;
   try {
-    await initBundle(bundleDir);
+    await initBundle(bundleDir, { okfVersion: "0.2" });
     await mkdir(path.join(recipeDir, "conventions"), { recursive: true });
     await writeFile(path.join(recipeDir, "recipe.md"), manifest("1"), "utf8");
     await writeFile(path.join(recipeDir, "conventions", "widget.md"), convention("Widget", ""), "utf8");
@@ -1268,7 +1268,7 @@ test("recipe evolve: an installed convention the bundle ordered evolves ready an
     (withColour ? "  optional: [colour]\n" : "  optional: []\n") +
     "---\n# Widget\n";
   try {
-    await initBundle(bundleDir);
+    await initBundle(bundleDir, { okfVersion: "0.2" });
     await mkdir(path.dirname(conventionPath), { recursive: true });
     await writeFile(path.join(recipeDir, "recipe.md"), manifest("1"), "utf8");
     await writeFile(conventionPath, convention(false), "utf8");
@@ -1308,7 +1308,7 @@ test("recipe evolve: a compatible installed convention requires the exact read-o
     "---\n# Widget\n";
 
   try {
-    await initBundle(bundleDir);
+    await initBundle(bundleDir, { okfVersion: "0.2" });
     await mkdir(path.dirname(conventionPath), { recursive: true });
     await writeFile(path.join(recipeDir, "recipe.md"), manifest("1"), "utf8");
     await writeFile(conventionPath, convention(false), "utf8");
@@ -1459,7 +1459,7 @@ test("recipe evolve: write-policy-invalid source metadata blocks the whole plan 
 test("recipe evolve: an unattributed v0.2 change records the Superbee process and converges", async () => {
   const dir = await tempDir();
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     const initial = widgetRecipe("1", widgetFields());
     await installRecipe(bundle, initial, { now: T });
     const installed = await readDoc(bundle, "conventions/widget");
@@ -1490,7 +1490,7 @@ test("recipe evolve: an unattributed v0.2 change records the Superbee process an
 test("recipe evolve: recipe-authored provenance and mutation attribution are never injected", async () => {
   const dir = await tempDir();
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     await installRecipe(bundle, widgetRecipe("1", widgetFields()), { now: T });
     const desired = widgetRecipe("2", widgetFields(["title"], ["colour"]));
     desired.docs[0] = {
@@ -2223,7 +2223,7 @@ test("recipe evolve: an edge that already violates another Kind's declaration of
 test("portable Review Workflow: clean-room install carries Kinds, a View, and its authoring Reference but zero Review Request instances", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const first = await runJson(recipe, ["add", REVIEW_WORKFLOW_RECIPE, "--dir", dir]);
     assert.equal(first.id, "review-workflow");
     assert.equal(first.changed, true);
@@ -2334,7 +2334,7 @@ test("portable Review Workflow: clean-room install carries Kinds, a View, and it
 test("fresh bundle with the shipped View convention: new --access works, legacy --bridge is an unknown field", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await runJson(recipe, ["add", REVIEW_WORKFLOW_RECIPE, "--dir", dir]);
 
     const created = await runJson(newCommand, [
@@ -2381,7 +2381,7 @@ test("fresh bundle with the shipped View convention: new --access works, legacy 
 test("portable recipe preflights a different operating Reference before writing any package artifact", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const bundle: Bundle = { root: dir };
     await writeDoc(bundle, {
       id: "references/view-authoring-v0",
@@ -2407,7 +2407,7 @@ test("portable recipe preflights a different operating Reference before writing 
 test("portable recipe refuses a different existing View blob without overwriting it", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const bundle: Bundle = { root: dir };
     const existing = Buffer.from("<p>bundle author's page</p>");
     await writeBlob(bundle, "views/review-workflow/reviews.html", existing, "text/html; charset=utf-8");
@@ -2431,7 +2431,7 @@ test("portable recipe refuses a different existing View blob without overwriting
 test("portable recipe preflights a different View registry before writing any package artifact", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const bundle: Bundle = { root: dir };
     await writeDoc(bundle, {
       id: "views-registry/review-workflow-reviews",
@@ -2460,7 +2460,7 @@ test("portable recipe preflights a different View registry before writing any pa
 test("recipe add: a DIFFERENT doc already governing the same type -> CAS never overwrites; KIND_DUPLICATE_GOVERNS surfaced in the receipt warnings", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const bundle: Bundle = { root: dir };
     // A hand-authored doc that ALSO governs 'Term', at a DIFFERENT id than the recipe's own.
     await writeDoc(bundle, {
@@ -2498,7 +2498,7 @@ test("recipe add: a DIFFERENT doc already governing the same type -> CAS never o
 test("recipe add: an unknown recipe name is a USAGE error naming known recipes", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await assert.rejects(
       () => recipe(["add", "bogus-recipe", "--dir", dir, "--json"]),
       (err: unknown) => {
@@ -2518,7 +2518,7 @@ test("recipe add: an unknown recipe name is a USAGE error naming known recipes",
 test("recipe add <path>: a nonexistent folder -> RECIPE_NOT_FOUND, mapped to CliError USAGE exit 2", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await assert.rejects(
       () => recipe(["add", "./nope-does-not-exist", "--dir", dir, "--json"]),
       (err: unknown) => {
@@ -2537,7 +2537,7 @@ test("recipe add <path>: a folder missing recipe.md -> RECIPE_MALFORMED, mapped 
   const dir = await tempDir();
   const badFolder = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     // badFolder exists but has no recipe.md — a deliberately malformed external recipe.
     await assert.rejects(
       () => recipe(["add", badFolder, "--dir", dir, "--json"]),
@@ -2662,7 +2662,7 @@ test("init: an unknown --recipe name is a USAGE error", async () => {
 test("status coupling WITH the recipe: an old Context Note is reported stale under the applied 24h horizon (there is no bespoke note command anymore — status is the surviving generic freshness surface)", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await installRecipe({ root: dir }, CONTEXT_NOTES_RECIPE);
     const bundle: Bundle = { root: dir };
     const oldTs = new Date(Date.now() - 25 * 3_600_000).toISOString(); // 25h old > 24h horizon
@@ -2705,7 +2705,7 @@ test("status coupling WITHOUT the recipe: the same old Context Note is NOT repor
 test("Fork-4: an EXISTING type:Context Note doc (written before the note command existed, or by any external producer) still reads via 'doc read' and patches via 'doc update' after the note command's deletion", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await installRecipe({ root: dir }, CONTEXT_NOTES_RECIPE);
     const bundle: Bundle = { root: dir };
     await writeDoc(bundle, {
@@ -2732,7 +2732,7 @@ test("Fork-4: an EXISTING type:Context Note doc (written before the note command
 test("Fork-4: 'new \"Context Note\" <id>' creates a governed instance under the recipe's declared path, satisfying the kind (no --timestamp needed — the mutation pipeline auto-stamps it before strict validation)", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await installRecipe({ root: dir }, CONTEXT_NOTES_RECIPE);
 
     const created = await runJson(newCommand, ["Context Note", "cycle-x", "--title", "cycle-x", "--dir", dir]);
@@ -2845,7 +2845,7 @@ async function seedLegacyV1Install(bundle: Bundle): Promise<void> {
 test("REJECTION PIN: the legacy v1 recipe folder no longer installs — its Page-typed registry doc is RECIPE_MALFORMED with the actionable message", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await assert.rejects(
       () => runJson(recipe, ["add", LEGACY_REVIEW_WORKFLOW_V1, "--dir", dir]),
       /must declare 'type: View'/,
@@ -2858,7 +2858,7 @@ test("REJECTION PIN: the legacy v1 recipe folder no longer installs — its Page
 test("legacy-alias awareness: recipe add onto a legacy v1 install stops at its unstamped, different convention and writes nothing", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const bundle: Bundle = { root: dir };
     await seedLegacyV1Install(bundle);
     await rejectsAsConflict(["add", REVIEW_WORKFLOW_RECIPE, "--dir", dir], ["conventions/review-request"]);
@@ -2873,7 +2873,7 @@ test("legacy-alias awareness: recipe add onto a legacy v1 install stops at its u
 test("legacy-alias awareness: the fresh-bundle path is unchanged — the renamed recipe installs the View set normally", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const bundle: Bundle = { root: dir };
     const first = await runJson(recipe, ["add", REVIEW_WORKFLOW_RECIPE, "--dir", dir]);
     assert.equal(first.changed, true);
@@ -3127,7 +3127,7 @@ test("recipe evolve: description evolution shows old/new guidance and applies on
   const source = (text: string) => `---\ntype: Convention\ntitle: Widget\ngoverns: Widget\nfields:\n  required: [title]\n  optional: [topics]\n  descriptions:\n    topics: ${text}\n---\n# Widget\n`;
   const manifest = (version: string) => `---\ntype: Recipe\nid: descriptions\ntitle: Descriptions\nversion: '${version}'\nsummary: Field guidance.\n---\n`;
   try {
-    await initBundle(bundleDir);
+    await initBundle(bundleDir, { okfVersion: "0.2" });
     await mkdir(path.dirname(sourcePath), { recursive: true });
     await writeFile(path.join(recipeDir, "recipe.md"), manifest("1"));
     await writeFile(sourcePath, source("Original guidance"));
@@ -3172,7 +3172,7 @@ test("recipe add actor: built CLI resolves flag over environment, ignores a reti
   ] as const) {
     const dir = await tempDir();
     try {
-      const bundle = await initBundle(dir);
+      const bundle = await initBundle(dir, { okfVersion: "0.2" });
       const args = [cli, "recipe", "add", EXAMPLE_RECIPE_FIXTURE, "--dir", dir, "--json"];
       const first = await execFileAsync(process.execPath, [...args, ...flags], { env: { ...baseEnv, ...env } });
       assert.equal(JSON.parse(first.stdout).changed, true);
@@ -3204,7 +3204,7 @@ test("recipe add actor: blank flag or environment and invalid v0.2 identity refu
   ] as const) {
     const dir = await tempDir();
     try {
-      const bundle = await initBundle(dir);
+      const bundle = await initBundle(dir, { okfVersion: "0.2" });
       const before = await query(bundle, {});
       await assert.rejects(execFileAsync(process.execPath, [cli, "recipe", "add", EXAMPLE_RECIPE_FIXTURE, "--dir", dir, "--json", ...flags], { env: { ...baseEnv, ...env } }), (error: unknown) => {
         const failure = error as { code: number; stdout: string; stderr: string };
@@ -3243,7 +3243,7 @@ test("recipe Reference journey: Reference-only content change with unchanged ins
     const root = await tempDir();
     try {
       const dir = path.join(root, "bundle");
-      const bundle = await initBundle(dir);
+      const bundle = await initBundle(dir, { okfVersion: "0.2" });
       const source = await referenceJourneySource(root, "Original synthetic guidance.", mixed);
       const added = await runJson(recipe, ["add", source, "--dir", dir, "--actor", "process:reference-install"]);
       assert.equal(added.changed, true);
@@ -3301,7 +3301,7 @@ test("recipe Reference journey: exact matching legacy content is explicitly adop
     const root = await tempDir();
     try {
       const dir = path.join(root, "bundle");
-      const bundle = await initBundle(dir);
+      const bundle = await initBundle(dir, { okfVersion: "0.2" });
       const source = await referenceJourneySource(root, "Selected synthetic guidance.", false);
       // Model a legacy Reference without changing the grammar or the installed Kind.
       await runJson(recipe, ["add", source, "--dir", dir, "--actor", "process:reference-install"]);
@@ -3375,7 +3375,7 @@ test("recipe evolve: CLI admits new inbound expectations as status lint, then a 
     "---\ntype: Convention\ngoverns: Widget\nfields:\n  required: [title]\n" +
     (expectations ? "expects_inbound:\n  contains: Box\n" : "") + "---\n# Widget\n";
   try {
-    await initBundle(bundleDir);
+    await initBundle(bundleDir, { okfVersion: "0.2" });
     await mkdir(path.dirname(conventionPath), { recursive: true });
     await writeFile(path.join(recipeDir, "recipe.md"), manifest("1"));
     await writeFile(conventionPath, convention(false));

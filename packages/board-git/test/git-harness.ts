@@ -228,7 +228,7 @@ export async function makeTwoCloneTopology(options: TopologyOptions = {}): Promi
   // 2. Orphan `board` branch: bundle-only, rooted at the branch root.
   git(seed, ["checkout", "--orphan", BOARD_BRANCH]);
   git(seed, ["rm", "-rf", "."]); // clear the inherited (main) tree from index + working dir
-  await initBundle(seed); // writes the reserved root index.md (okf_version)
+  await initBundle(seed, { okfVersion: "0.2" }); // writes the reserved root index.md (okf_version)
   for (const d of SEED_DOCS) {
     await writeDoc({ root: seed }, { id: d.id, frontmatter: d.frontmatter, body: d.body });
   }
@@ -281,7 +281,7 @@ export async function makeCommittedFolderTopology(
   await writeFile(path.join(seed, "src", "app.js"), "export const x = 1;\n");
   const bundleRoot = path.join(seed, bundleDir);
   await mkdir(bundleRoot, { recursive: true });
-  await initBundle(bundleRoot);
+  await initBundle(bundleRoot, { okfVersion: "0.2" });
   for (const d of SEED_DOCS) {
     await writeDoc({ root: bundleRoot }, { id: d.id, frontmatter: d.frontmatter, body: d.body });
   }
@@ -341,7 +341,7 @@ export async function makeGreenfieldTopology(): Promise<TwoCloneTopology> {
  */
 export async function initPlainBundleDir(repo: BoardRepo): Promise<void> {
   await mkdir(repo.board, { recursive: true });
-  await initBundle(repo.board);
+  await initBundle(repo.board, { okfVersion: "0.2" });
 }
 
 /**

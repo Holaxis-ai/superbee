@@ -20,7 +20,7 @@ const ROWS = [
 test("classifyChangedPath agrees with what the filesystem walk lists", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "superbee-walk-class-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await initBundle(root);
+  await initBundle(root, { okfVersion: "0.2" });
   for (const { file } of ROWS) {
     await mkdir(path.dirname(path.join(root, file)), { recursive: true });
     await writeFile(path.join(root, file), file.endsWith(".md") ? "---\ntype: Doc\n---\n" : "x");

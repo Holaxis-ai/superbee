@@ -22,7 +22,7 @@ const T = "2026-07-20T00:00:00.000Z";
 async function tempBundle(name = "bundle"): Promise<{ root: string; cleanup: () => Promise<void> }> {
   const top = await mkdtemp(path.join(tmpdir(), "aslite-index-cli-"));
   const root = path.join(top, name);
-  await initBundle(root);
+  await initBundle(root, { okfVersion: "0.2" });
   return { root, cleanup: () => rm(top, { recursive: true, force: true }) };
 }
 
@@ -60,7 +60,7 @@ test("recursive CLI journey: check is read-only, generation resolves links, reru
   const project = path.join(top, "project-atlas");
   const root = path.join(project, ".agentstate-lite");
   try {
-    const bundle = await initBundle(root);
+    const bundle = await initBundle(root, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "root",
       frontmatter: { type: "Reference", title: "Root", timestamp: T },

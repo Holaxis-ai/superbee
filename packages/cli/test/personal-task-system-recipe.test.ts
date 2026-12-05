@@ -161,7 +161,7 @@ test("Personal Task System parses strictly and installs its kinds plus interacti
 
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const receipt = await runJson(recipe, ["add", PERSONAL_TASK_SYSTEM_RECIPE, "--dir", dir]);
     assert.equal(receipt.id, "personal-task-system");
     assert.equal(receipt.changed, true);
@@ -241,7 +241,7 @@ test("Personal Task System parses strictly and installs its kinds plus interacti
 test("Personal Task System kinds strictly accept every v1 lifecycle shape and preserve optional grouping", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await runJson(recipe, ["add", PERSONAL_TASK_SYSTEM_RECIPE, "--dir", dir]);
 
     for (const status of ["active", "paused", "archived"]) {

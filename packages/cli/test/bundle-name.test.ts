@@ -29,7 +29,7 @@ async function makeTmp(): Promise<{ dir: string; cleanup: () => Promise<void> }>
 async function makeConventionalBundle(tmp: string, project: string): Promise<string> {
   const root = path.join(tmp, project, CONVENTIONAL_BUNDLE_DIR_NAME);
   await mkdir(root, { recursive: true });
-  await initBundle(root);
+  await initBundle(root, { okfVersion: "0.2" });
   return root;
 }
 
@@ -53,7 +53,7 @@ test("chain rung (c): a standalone (non-conventional) bundle keeps its root base
   try {
     const root = path.join(dir, "my-standalone-bundle");
     await mkdir(root, { recursive: true });
-    await initBundle(root);
+    await initBundle(root, { okfVersion: "0.2" });
     assert.deepEqual(await deriveBundleDisplayName({ root }), {
       name: "my-standalone-bundle",
       source: "root-basename",

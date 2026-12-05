@@ -1098,7 +1098,7 @@ test("sync: an unrelated tracked board root cannot acquire publication authority
   try {
     await mkdir(foreign, { recursive: true });
     git(foreign, ["init", "-b", BOARD_BRANCH]);
-    await initBundle(foreign);
+    await initBundle(foreign, { okfVersion: "0.2" });
     await writeFile(path.join(foreign, "foreign.md"), "foreign history must not publish\n");
     git(foreign, ["add", "-A"]);
     git(foreign, ["commit", "-m", "unrelated local board"]);

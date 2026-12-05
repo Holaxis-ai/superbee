@@ -15,7 +15,7 @@ import { link } from "../src/commands/link.js";
 
 async function tempBundle(): Promise<{ dir: string; cleanup: () => Promise<void> }> {
   const dir = await mkdtemp(path.join(tmpdir(), "superbee-redraft-posture-"));
-  await initBundle(dir);
+  await initBundle(dir, { okfVersion: "0.2" });
   return { dir, cleanup: () => rm(dir, { recursive: true, force: true }) };
 }
 

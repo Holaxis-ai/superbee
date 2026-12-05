@@ -79,7 +79,7 @@ test("resolveProjectBinding: finds a binding in the cwd itself; a relative path 
   const root = await tempDir();
   try {
     const sharedBundle = path.join(root, "shared-bundle");
-    await initBundle(sharedBundle);
+    await initBundle(sharedBundle, { okfVersion: "0.2" });
     const projectDir = path.join(root, "project");
     await mkdir(projectDir, { recursive: true });
     await writeBinding(projectDir, "../shared-bundle");
@@ -317,7 +317,7 @@ test("openBundle: a directory-type project binding resolves the bundle when --di
   const root = await tempDir();
   try {
     const sharedBundle = path.join(root, "shared");
-    await initBundle(sharedBundle);
+    await initBundle(sharedBundle, { okfVersion: "0.2" });
     const projectDir = path.join(root, "project");
     await mkdir(projectDir, { recursive: true });
     await writeBinding(projectDir, "../shared");
@@ -385,9 +385,9 @@ test("openBundle: an explicit --dir suppresses a project binding SILENTLY — re
   const root = await tempDir();
   try {
     const explicitBundle = path.join(root, "explicit");
-    await initBundle(explicitBundle);
+    await initBundle(explicitBundle, { okfVersion: "0.2" });
     const otherBundle = path.join(root, "other");
-    await initBundle(otherBundle);
+    await initBundle(otherBundle, { okfVersion: "0.2" });
     const projectDir = path.join(root, "project");
     await mkdir(projectDir, { recursive: true });
     await writeBinding(projectDir, "../other");
@@ -405,7 +405,7 @@ test("openBundle: an explicit --dir may name a project directory containing the 
   const project = await tempDir();
   try {
     const conventional = path.join(project, CONVENTIONAL_BUNDLE_DIR_NAME);
-    await initBundle(conventional);
+    await initBundle(conventional, { okfVersion: "0.2" });
 
     const bundle = await openBundle(project);
     assert.equal(bundle.root, conventional);
@@ -417,9 +417,9 @@ test("openBundle: an explicit --dir may name a project directory containing the 
 test("openBundle: an explicit root index short-circuits conflicting conventional children", async () => {
   const project = await tempDir();
   try {
-    await initBundle(project);
-    await initBundle(path.join(project, CONVENTIONAL_BUNDLE_DIR_NAME));
-    await initBundle(path.join(project, LEGACY_CONVENTIONAL_BUNDLE_DIR_NAME));
+    await initBundle(project, { okfVersion: "0.2" });
+    await initBundle(path.join(project, CONVENTIONAL_BUNDLE_DIR_NAME), { okfVersion: "0.2" });
+    await initBundle(path.join(project, LEGACY_CONVENTIONAL_BUNDLE_DIR_NAME), { okfVersion: "0.2" });
 
     const bundle = await openBundle(project);
     assert.equal(bundle.root, project);
@@ -432,7 +432,7 @@ test("openBundle: an existing explicit --dir inside another bundle remains its o
   const project = await tempDir();
   try {
     const conventional = path.join(project, CONVENTIONAL_BUNDLE_DIR_NAME);
-    await initBundle(conventional);
+    await initBundle(conventional, { okfVersion: "0.2" });
     const nested = path.join(project, "src");
     await mkdir(nested);
 
@@ -447,7 +447,7 @@ test("openBundle: an explicit index-less directory suppresses a project binding 
   const root = await tempDir();
   try {
     const otherBundle = path.join(root, "other");
-    await initBundle(otherBundle);
+    await initBundle(otherBundle, { okfVersion: "0.2" });
     const projectDir = path.join(root, "project");
     await mkdir(projectDir, { recursive: true });
     await writeBinding(projectDir, "../other");
@@ -466,7 +466,7 @@ test("openBundle: an explicit index-less directory suppresses a project binding 
 test("openBundle: explicit nonexistent and non-directory targets remain NOT_FOUND and never retarget an ancestor", async () => {
   const root = await tempDir();
   try {
-    await initBundle(root);
+    await initBundle(root, { okfVersion: "0.2" });
     const missing = path.join(root, "missing");
     const file = path.join(root, "not-a-directory");
     await writeFile(file, "not a bundle directory");
@@ -568,7 +568,7 @@ test("openBundle: a conventional .superbee/ bundle at an ancestor is discovered 
   const project = await tempDir();
   try {
     const conventional = path.join(project, CONVENTIONAL_BUNDLE_DIR_NAME);
-    await initBundle(conventional);
+    await initBundle(conventional, { okfVersion: "0.2" });
     const nested = path.join(project, "src", "deep");
     await mkdir(nested, { recursive: true });
     await inDir(nested, async () => {
@@ -584,7 +584,7 @@ test("openBundle: an existing legacy .agentstate-lite/ bundle remains discoverab
   const project = await tempDir();
   try {
     const legacy = path.join(project, LEGACY_CONVENTIONAL_BUNDLE_DIR_NAME);
-    await initBundle(legacy);
+    await initBundle(legacy, { okfVersion: "0.2" });
     const nested = path.join(project, "src", "deep");
     await mkdir(nested, { recursive: true });
     await inDir(nested, async () => {
@@ -599,8 +599,8 @@ test("openBundle: an existing legacy .agentstate-lite/ bundle remains discoverab
 test("openBundle: same-level canonical and legacy bundles fail closed", async () => {
   const project = await tempDir();
   try {
-    await initBundle(path.join(project, CONVENTIONAL_BUNDLE_DIR_NAME));
-    await initBundle(path.join(project, LEGACY_CONVENTIONAL_BUNDLE_DIR_NAME));
+    await initBundle(path.join(project, CONVENTIONAL_BUNDLE_DIR_NAME), { okfVersion: "0.2" });
+    await initBundle(path.join(project, LEGACY_CONVENTIONAL_BUNDLE_DIR_NAME), { okfVersion: "0.2" });
     await inDir(project, async () => {
       await assert.rejects(
         () => openBundle(undefined),
@@ -621,9 +621,9 @@ test("openBundle: standing INSIDE a bundle beats a conventional folder at the sa
   const project = await tempDir();
   try {
     // project/ is itself a bundle AND carries a conventional subfolder bundle.
-    await initBundle(project);
+    await initBundle(project, { okfVersion: "0.2" });
     const conventional = path.join(project, CONVENTIONAL_BUNDLE_DIR_NAME);
-    await initBundle(conventional);
+    await initBundle(conventional, { okfVersion: "0.2" });
     await inDir(project, async () => {
       const bundle = await openBundle(undefined);
       assert.equal(bundle.root, project);
@@ -637,10 +637,10 @@ test("openBundle: the NEAREST level wins — a nested dir's conventional folder 
   const project = await tempDir();
   try {
     const outer = path.join(project, CONVENTIONAL_BUNDLE_DIR_NAME);
-    await initBundle(outer);
+    await initBundle(outer, { okfVersion: "0.2" });
     const sub = path.join(project, "packages", "app");
     const inner = path.join(sub, CONVENTIONAL_BUNDLE_DIR_NAME);
-    await initBundle(inner);
+    await initBundle(inner, { okfVersion: "0.2" });
     await inDir(sub, async () => {
       const bundle = await openBundle(undefined);
       assert.equal(bundle.root, inner);
@@ -654,8 +654,8 @@ test("openBundle: a directory-type .superbee.json binding BEATS the conventional
   const project = await tempDir();
   const elsewhere = await tempDir();
   try {
-    await initBundle(path.join(project, CONVENTIONAL_BUNDLE_DIR_NAME));
-    await initBundle(elsewhere);
+    await initBundle(path.join(project, CONVENTIONAL_BUNDLE_DIR_NAME), { okfVersion: "0.2" });
+    await initBundle(elsewhere, { okfVersion: "0.2" });
     await writeBinding(project, elsewhere);
     await inDir(project, async () => {
       const bundle = await openBundle(undefined);
@@ -671,8 +671,8 @@ test("openBundle: an explicit --dir beats the conventional folder, and a bare .s
   const project = await tempDir();
   const explicit = await tempDir();
   try {
-    await initBundle(path.join(project, CONVENTIONAL_BUNDLE_DIR_NAME));
-    await initBundle(explicit);
+    await initBundle(path.join(project, CONVENTIONAL_BUNDLE_DIR_NAME), { okfVersion: "0.2" });
+    await initBundle(explicit, { okfVersion: "0.2" });
     await inDir(project, async () => {
       const bundle = await openBundle(explicit);
       assert.equal(bundle.root, explicit);
@@ -706,7 +706,7 @@ test("openBundle: an explicit --dir bypasses an otherwise refused same-level bin
   const project = await tempDir();
   const explicit = await tempDir();
   try {
-    await initBundle(explicit);
+    await initBundle(explicit, { okfVersion: "0.2" });
     await writeBinding(project, "one", SUPERBEE_PROJECT_BINDING_FILE_NAME);
     await writeBinding(project, "two", RETIRED_PROJECT_BINDING_FILE_NAME);
 
@@ -724,7 +724,7 @@ test("end-to-end: a bare `list` from a nested cwd rides conventional-folder disc
   const project = await tempDir();
   try {
     const conventional = path.join(project, CONVENTIONAL_BUNDLE_DIR_NAME);
-    await initBundle(conventional);
+    await initBundle(conventional, { okfVersion: "0.2" });
     await writeDoc(
       { root: conventional },
       { id: "specs/demo", frontmatter: { type: "Spec", title: "Demo" }, body: "hello" },

@@ -27,13 +27,13 @@ test("bundle locate: explicit --dir wins and identifies the same physical root o
   const root = await tempDir();
   try {
     const actual = path.join(root, "actual");
-    await initBundle(actual);
+    await initBundle(actual, { okfVersion: "0.2" });
     const linked = path.join(root, "linked");
     await symlink(actual, linked, "dir");
 
     const project = path.join(root, "project");
     await mkdir(project);
-    await initBundle(path.join(project, ".agentstate-lite"));
+    await initBundle(path.join(project, ".agentstate-lite"), { okfVersion: "0.2" });
     await writeFile(path.join(project, SUPERBEE_PROJECT_BINDING_FILE_NAME), JSON.stringify({ bundle: ".agentstate-lite" }));
 
     const receipt = await runJson(["locate", "--dir", linked], project);
@@ -56,7 +56,7 @@ test("bundle locate: an explicit project directory identifies its conventional b
   const project = await tempDir();
   try {
     const conventional = path.join(project, ".agentstate-lite");
-    await initBundle(conventional);
+    await initBundle(conventional, { okfVersion: "0.2" });
 
     const receipt = await runJson(["locate", "--dir", project], project);
     assert.deepEqual(receipt, {
@@ -75,11 +75,11 @@ test("bundle locate: a preferred project binding wins discovery and names the bi
   const root = await tempDir();
   try {
     const bound = path.join(root, "bound");
-    await initBundle(bound);
+    await initBundle(bound, { okfVersion: "0.2" });
     const project = path.join(root, "project");
     const nested = path.join(project, "src", "deep");
     await mkdir(nested, { recursive: true });
-    await initBundle(path.join(project, ".agentstate-lite"));
+    await initBundle(path.join(project, ".agentstate-lite"), { okfVersion: "0.2" });
     const bindingFile = path.join(project, SUPERBEE_PROJECT_BINDING_FILE_NAME);
     await writeFile(bindingFile, JSON.stringify({ bundle: "../bound" }));
 
@@ -101,7 +101,7 @@ test("bundle locate: bare resolution discovers the nearest conventional project 
   const project = await tempDir();
   try {
     const conventional = path.join(project, ".agentstate-lite");
-    await initBundle(conventional);
+    await initBundle(conventional, { okfVersion: "0.2" });
     const nested = path.join(project, "src", "deep");
     await mkdir(nested, { recursive: true });
 

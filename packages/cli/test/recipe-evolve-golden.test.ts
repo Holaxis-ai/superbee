@@ -83,7 +83,7 @@ test("golden: recipe evolve plans are byte-identical for recipes that add no fie
     const dir = await mkdtemp(path.join(tmpdir(), "superbee-evolve-golden-"));
     try {
       const bundle = { root: dir };
-      await initBundle(dir);
+      await initBundle(dir, { okfVersion: "0.2" });
       await installRecipe(bundle, loadRecipe("1", INSTALLED), { now: "2026-10-14T12:00:00.000Z" });
       await writeDoc(bundle, {
         id: "widgets/one",

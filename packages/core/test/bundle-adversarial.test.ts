@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 
 import { FilesystemBackend } from "../src/backend.js";
@@ -161,7 +162,7 @@ test("initBundle rejects unsupported authoring-version claims before touching th
     const existingIndex = "---\nokf_version: '0.2'\n---\n# External bundle\n";
     await mkdir(existing);
     await writeFile(path.join(existing, "index.md"), existingIndex);
-    await initBundle(existing);
+    await initBundle(existing, { okfVersion: "0.2" });
     const reopened = await new FilesystemBackend(existing).readReserved("", "index.md");
     assert.equal(reopened?.content, existingIndex, "opening an existing v0.2 bundle must not rewrite it");
   } finally {
@@ -173,7 +174,7 @@ test("readBundleOkfVersion reads the root edition through filesystem and memory 
   const root = await mkdtemp(path.join(tmpdir(), "okf-version-read-"));
   try {
     const filesystemBundle = await initBundle(root);
-    assert.equal(await readBundleOkfVersion(filesystemBundle), "0.2");
+    assert.equal(await readBundleOkfVersion(filesystemBundle), "0.3");
 
     const backend = new MemoryBackend();
     const memory = { root: "mem://versioned", backend };
@@ -184,6 +185,22 @@ test("readBundleOkfVersion reads the root edition through filesystem and memory 
     await assert.rejects(() => readBundleOkfVersion(memory), MalformedDocumentError);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("the README's initBundle example runs as written on the default edition", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "core-readme-"));
+  try {
+    const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
+    const example = /## Keep the backend returned by initBundle[\s\S]*?```ts\n([\s\S]*?)```/.exec(readme)![1]!
+      .replace("'@superbee/core'", JSON.stringify(new URL("../src/index.ts", import.meta.url).href))
+      .replace("'./knowledge'", JSON.stringify(path.join(dir, "knowledge")));
+    await writeFile(path.join(dir, "example.mjs"), `${example}\nexport { document };\n`);
+    const { document } = await import(pathToFileURL(path.join(dir, "example.mjs")).href);
+    assert.equal(document.body, "Shared knowledge.\n");
+    assert.equal(await readBundleOkfVersion({ root: path.join(dir, "knowledge") }), "0.3");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });
 
@@ -199,7 +216,7 @@ test("initBundle swallows only the expect-absent VersionConflict from a winning 
     };
     const raced = await initBundle(root);
     const raw = (await new FilesystemBackend(raced.root).readReserved("", "index.md"))!;
-    assert.equal(parseMarkdown(raw.content).frontmatter.okf_version, "0.2", "the default version remains deterministic");
+    assert.equal(parseMarkdown(raw.content).frontmatter.okf_version, "0.3", "the default version remains deterministic");
 
     await rm(root, { recursive: true, force: true });
     FilesystemBackend.prototype.writeReserved = async function () {

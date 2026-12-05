@@ -494,7 +494,7 @@ test("live revocation: a bridge read is refused at once while the watcher has no
 test("native notifications name the changed path relative to the root, including .git and documents", async (t) => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "superbee-watch-native-")));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await initBundle(root);
+  await initBundle(root, { okfVersion: "0.2" });
   await mkdir(path.join(root, ".git"));
   const seen: (string | null | undefined)[] = [];
   const events: ChangeEvent[] = [];

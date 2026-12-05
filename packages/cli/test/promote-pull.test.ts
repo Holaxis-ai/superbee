@@ -46,14 +46,14 @@ async function tempDir(): Promise<string> {
 /** A fresh temp OKF bundle (no kinds seeded). */
 async function makeBundle(): Promise<{ dir: string; cleanup: () => Promise<void> }> {
   const dir = await tempDir();
-  await initBundle(dir);
+  await initBundle(dir, { okfVersion: "0.2" });
   return { dir, cleanup: () => rm(dir, { recursive: true, force: true }) };
 }
 
 /** A fresh bundle with the Context Note kind applied (for --strict / kind-warning tests). */
 async function makeSeededBundle(): Promise<{ dir: string; cleanup: () => Promise<void> }> {
   const dir = await tempDir();
-  await initBundle(dir);
+  await initBundle(dir, { okfVersion: "0.2" });
   await installRecipe({ root: dir }, CONTEXT_NOTES_RECIPE);
   return { dir, cleanup: () => rm(dir, { recursive: true, force: true }) };
 }

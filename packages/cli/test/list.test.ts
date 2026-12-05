@@ -270,7 +270,7 @@ test("list --type <kind with zero declared fields>: minimal schema (activation g
   const dir = await tempDir();
   try {
     const bundle: Bundle = { root: dir };
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "conventions/empty",
       frontmatter: { type: CONVENTION_TYPE, title: "Empty", governs: "Empty", fields: { required: [], optional: [] }, timestamp: T },
@@ -381,7 +381,7 @@ test("list --field priority=1: unquoted numeric YAML coercion matches (String(1)
   const dir = await tempDir();
   try {
     const bundle: Bundle = { root: dir };
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, { id: "concepts/n", frontmatter: { type: "Concept", priority: 1, timestamp: T }, body: "" });
     const result = await runJson(["--field", "priority=1", "--dir", dir]);
     assert.equal(result.count, 1);
@@ -394,7 +394,7 @@ test("list --field tags=a: array membership match (tags: [a,b])", async () => {
   const dir = await tempDir();
   try {
     const bundle: Bundle = { root: dir };
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, { id: "concepts/tagged", frontmatter: { type: "Concept", tags: ["a", "b"], timestamp: T }, body: "" });
     await writeDoc(bundle, { id: "concepts/untagged", frontmatter: { type: "Concept", tags: ["c"], timestamp: T }, body: "" });
     const result = await runJson(["--field", "tags=a", "--dir", dir]);
@@ -542,7 +542,7 @@ test("list --field status= (bare, no comma at all): USAGE (exit 2) with the TAIL
 async function makeTerminalBundle(): Promise<{ dir: string; cleanup: () => Promise<void> }> {
   const dir = await tempDir();
   const bundle: Bundle = { root: dir };
-  await initBundle(dir);
+  await initBundle(dir, { okfVersion: "0.2" });
   await writeDoc(bundle, {
     id: "conventions/task",
     frontmatter: {
@@ -674,7 +674,7 @@ test("list --open: an ARRAY-valued terminal field (status: [todo, done]) is excl
   const dir = await tempDir();
   try {
     const bundle: Bundle = { root: dir };
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "conventions/task",
       frontmatter: {
@@ -731,7 +731,7 @@ test("conventions-free bundle: --type Foo stays minimal schema; --field filters 
   const dir = await tempDir();
   try {
     const bundle: Bundle = { root: dir };
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, { id: "concepts/x", frontmatter: { type: "Foo", status: "done", timestamp: T }, body: "" });
     const scoped = await runJson(["--type", "Foo", "--dir", dir]);
     const rows = scoped.docs as Array<Record<string, unknown>>;
@@ -748,7 +748,7 @@ test("a corrupt doc (unparseable YAML) is SKIPPED and reported — it never fail
   const dir = await tempDir();
   try {
     const bundle: Bundle = { root: dir };
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, { id: "notes/good", frontmatter: { type: "Concept", title: "Good", timestamp: T }, body: "" });
     // Hand-write a doc with an unterminated YAML flow sequence — js-yaml cannot parse it.
     await mkdir(path.join(dir, "notes"), { recursive: true });
@@ -773,7 +773,7 @@ test("list --limit caps rows: count=total, shown=cap, and a --limit 0 truncation
   const dir = await tempDir();
   try {
     const bundle: Bundle = { root: dir };
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     for (let i = 0; i < 4; i++) {
       await writeDoc(bundle, { id: `notes/n${i}`, frontmatter: { type: "Concept", title: `N${i}`, timestamp: T }, body: "" });
     }
@@ -792,7 +792,7 @@ test("list reads every page of documents.query.v1: --limit 0 lists past 100, an 
   const dir = await tempDir();
   try {
     const bundle: Bundle = { root: dir };
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await mkdir(path.join(dir, "notes"), { recursive: true });
     for (let i = 0; i < 230; i++) {
       const n = String(i).padStart(3, "0");
@@ -849,7 +849,7 @@ test("list reads every page of documents.query.v1: --limit 0 lists past 100, an 
 test("list skips and names a head whose frontmatter cannot be encoded (.inf, .nan, deep nesting), with a true reason", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await mkdir(path.join(dir, "notes"), { recursive: true });
     const doc = (extra: string) => `---\ntype: Concept\ntitle: x\ntimestamp: "${T}"\n${extra}---\nbody\n`;
     await writeFile(path.join(dir, "notes", "a-ok.md"), doc(""));
@@ -878,7 +878,7 @@ test("list --fields caps each cell at 80 chars, like kind columns (A3)", async (
   const dir = await tempDir();
   try {
     const bundle: Bundle = { root: dir };
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const longVal = "x".repeat(200);
     await writeDoc(bundle, { id: "notes/big", frontmatter: { type: "Concept", title: "Big", summary: longVal, timestamp: T }, body: "" });
     const out = await runJson(["--fields", "summary", "--prefix", "notes/", "--dir", dir]);
@@ -894,7 +894,7 @@ test("list emits contextual next-step help on non-empty output, none when empty 
   const dir = await tempDir();
   try {
     const bundle: Bundle = { root: dir };
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, { id: "notes/one", frontmatter: { type: "Concept", title: "One", timestamp: T }, body: "" });
 
     const nonEmpty = await runJson(["--prefix", "notes/", "--dir", dir]);

@@ -120,7 +120,7 @@ test("bound-owner route table classifies real Git and ordinary binding topologie
   try {
     const external = path.join(temp, ".superbee");
     await mkdir(external);
-    await initBundle(external);
+    await initBundle(external, { okfVersion: "0.2" });
 
     const rows: Array<{ name: string; target: string; kind: "bound-local" | "bound-board" }> = [
       { name: "plain external conventional", target: external, kind: "bound-local" },
@@ -263,7 +263,7 @@ test("symlinked generic and committed conventional plain targets remain bound-lo
     const genericParent = path.join(temp, "generic-parent");
     const generic = path.join(genericParent, "ordinary-bundle");
     await mkdir(generic, { recursive: true });
-    await initBundle(generic);
+    await initBundle(generic, { okfVersion: "0.2" });
     await writeDoc({ root: generic }, { id: "notes/generic", frontmatter: { type: "Note", title: "Generic" }, body: "plain" });
     const genericAlias = path.join(temp, "generic-alias");
     const committedAlias = path.join(temp, "committed-alias");
@@ -324,8 +324,8 @@ test("a bound-local route fails closed when its lexical symlink is swapped after
     await mkdir(project);
     await mkdir(first);
     await mkdir(second);
-    await initBundle(first);
-    await initBundle(second);
+    await initBundle(first, { okfVersion: "0.2" });
+    await initBundle(second, { okfVersion: "0.2" });
     await symlink(first, alias, "dir");
     await writeFile(path.join(project, ".superbee.json"), JSON.stringify({ bundle: alias }));
     const route = await inDir(project, () => resolveLocalBundleRoute(undefined));
@@ -346,7 +346,7 @@ for (const surface of ["doc delete", "delete --doc-key"] as const) {
       await mkdir(project);
       for (const root of [first, second]) {
         await mkdir(root);
-        await initBundle(root);
+        await initBundle(root, { okfVersion: "0.2" });
         await writeDoc({ root }, { id: "notes/keep", frontmatter: { type: "Note" }, body: `original bytes at ${root}` });
       }
       const files = [first, second].map(root => path.join(root, "notes/keep.md"));
@@ -383,7 +383,7 @@ for (const posture of ["ready board", "recovery-pending board", "bound-local"] a
     try {
       if (posture === "recovery-pending board") await wedgeMidRebase(topo);
       const target = posture === "bound-local" ? path.join(temp, ".superbee") : topo.b.board;
-      if (posture === "bound-local") { await mkdir(target); await initBundle(target); }
+      if (posture === "bound-local") { await mkdir(target); await initBundle(target, { okfVersion: "0.2" }); }
       await writeFile(path.join(topo.a.root, ".superbee.json"), JSON.stringify({ bundle: target }));
       const selected = await inDir(topo.a.root, () => resolveLocalBundleRoute(undefined));
       assert.equal(selected.kind, posture === "bound-local" ? "bound-local" : "bound-board");
@@ -448,7 +448,7 @@ test("Darwin accepts only the /var and /tmp lexical anchors strictly before a bi
     const target = path.join(physicalTop, "plain-bundle");
     const lexicalTarget = path.join("/tmp", path.basename(physicalTop), "plain-bundle");
     await mkdir(project);
-    await initBundle(target);
+    await initBundle(target, { okfVersion: "0.2" });
     await writeFile(path.join(project, ".superbee.json"), JSON.stringify({ bundle: lexicalTarget }));
     const route = await inDir(project, () => resolveLocalBundleRoute(undefined));
     assert.equal(route.kind, "bound-local");
@@ -468,7 +468,7 @@ test("built CLI new and doc write remain successful without Git when unbound con
   const bundle = path.join(project, ".superbee");
   try {
     await mkdir(homeDir);
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     await writeDoc({ root: bundle }, {
       id: "conventions/task",
       frontmatter: {
@@ -638,7 +638,7 @@ test("plain bindings keep sync, pull/view, autopull, home, session-start, and in
   try {
     const external = path.join(temp, ".superbee");
     await mkdir(external);
-    await initBundle(external);
+    await initBundle(external, { okfVersion: "0.2" });
     await writeFile(path.join(topo.a.root, ".superbee.json"), JSON.stringify({ bundle: external }));
     const publicHead = boardHead(topo.a);
 

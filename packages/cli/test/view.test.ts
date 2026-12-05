@@ -15,7 +15,7 @@ import type { ManagedUiControllerOptions } from "../src/ui/managed-authority.js"
 test("view list is discoverable and lists every registered View through views.list.v1", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "aslite-view-list-"));
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "views-registry/roadmap",
       frontmatter: {
@@ -71,7 +71,7 @@ test("view list is discoverable and lists every registered View through views.li
 test("view open drives the real managed handoff for the exact selected View without leaking reusable secrets", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "superbee-view-open-"));
   const home = await mkdtemp(path.join(tmpdir(), "superbee-view-open-home-"));
-  const bundle = await initBundle(dir);
+  const bundle = await initBundle(dir, { okfVersion: "0.2" });
   await writeDoc(bundle, { id: "views-registry/probe", frontmatter: { type: "View", entry: "views/probe.html", access: "bundle-read" }, body: "" });
   await writeBlob(bundle, "views/probe.html", new TextEncoder().encode("<!doctype html><title>Probe</title>"), "text/html");
   let server: UiServerHandle | undefined;
@@ -142,7 +142,7 @@ test("view open drives the real managed handoff for the exact selected View with
 
 test("view open refuses unsupported selectors and targets before starting an authority", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "superbee-view-open-denied-"));
-  const bundle = await initBundle(dir);
+  const bundle = await initBundle(dir, { okfVersion: "0.2" });
   await writeDoc(bundle, { id: "notes/plain", frontmatter: { type: "Reference" }, body: "" });
   let spawns = 0;
   try {

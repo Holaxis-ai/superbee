@@ -264,8 +264,8 @@ test("A1.3b no-bundle --dir fallback offers the explicit project folder to setup
 test("home preserves a conventional-directory conflict outside Git and never suggests init", async () => {
   const project = await tempDir();
   try {
-    await initBundle(path.join(project, ".superbee"));
-    await initBundle(path.join(project, ".agentstate-lite"));
+    await initBundle(path.join(project, ".superbee"), { okfVersion: "0.2" });
+    await initBundle(path.join(project, ".agentstate-lite"), { okfVersion: "0.2" });
     let out = "";
     await home(["--dir", project, "--json"], {
       ...BASE_DEPS,
@@ -459,7 +459,7 @@ test("default workspace loader sorts labels but does not probe or expose ids and
     const homeDir = path.join(root, "home");
     const bundleDir = path.join(root, "bundle");
     await mkdir(homeDir);
-    await initBundle(bundleDir);
+    await initBundle(bundleDir, { okfVersion: "0.2" });
     await addCatalogEntry("personal", bundleDir, { home: homeDir });
     const entries = await defaultLoadWorkspaces(homeDir);
     assert.deepEqual(entries, [{ label: "personal" }]);
@@ -547,7 +547,7 @@ test("A1.6 offline/directory-scoped: default deps, real bundle dir -> dashboard;
   const bundleDir = await tempDir();
   const plainDir = await tempDir();
   try {
-    const bundle = await initBundle(bundleDir);
+    const bundle = await initBundle(bundleDir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "notes/hello",
       frontmatter: { type: "Note", title: "Hello", timestamp: "2026-07-02T00:00:00.000Z" },
@@ -583,7 +583,7 @@ test("A1.6b bundle display name (tasks/bundle-display-name): a conventional bund
   try {
     const bundleRoot = path.join(projectDir, "my-project", ".agentstate-lite");
     await mkdir(bundleRoot, { recursive: true });
-    const bundle = await initBundle(bundleRoot);
+    const bundle = await initBundle(bundleRoot, { okfVersion: "0.2" });
 
     const origCwd = process.cwd();
     try {
@@ -714,7 +714,7 @@ test("A1.10 unreadable bundle (present but a doc failed to read): status:unreada
 test("A1.11 a malformed doc is named in the bundle block; the rest of the bundle still summarizes, home() exit 0", async () => {
   const bundleDir = await tempDir();
   try {
-    await initBundle(bundleDir);
+    await initBundle(bundleDir, { okfVersion: "0.2" });
     await writeDoc({ root: bundleDir }, { id: "notes/good", frontmatter: { type: "Note", title: "Good" }, body: "ok" });
     // A raw write with UNPARSEABLE YAML frontmatter (an unquoted ': ' in a title), bypassing
     // writeDoc's validation, as an agent's plain file edit would.
@@ -747,7 +747,7 @@ test("A1.12 project binding (directory-type, item 43 follow-on): home's dashboar
   const root = await tempDir();
   try {
     const sharedBundle = path.join(root, "shared");
-    await initBundle(sharedBundle);
+    await initBundle(sharedBundle, { okfVersion: "0.2" });
     await writeDoc(
       { root: sharedBundle },
       { id: "notes/hello", frontmatter: { type: "Note", title: "Hello", timestamp: "2026-07-02T00:00:00.000Z" }, body: "hi" },
@@ -775,7 +775,7 @@ test("preferred .superbee.json binding scopes home and is named in the via recei
   const root = await tempDir();
   try {
     const sharedBundle = path.join(root, "shared");
-    await initBundle(sharedBundle);
+    await initBundle(sharedBundle, { okfVersion: "0.2" });
     await writeDoc(
       { root: sharedBundle },
       {
@@ -871,7 +871,7 @@ test("A1.12c resolved binding with no summary: home falls back to the resolver's
     const projectDir = path.join(physicalRoot, "project");
     const boundBundle = path.join(physicalRoot, "bound bundle");
     await mkdir(projectDir, { recursive: true });
-    await initBundle(boundBundle);
+    await initBundle(boundBundle, { okfVersion: "0.2" });
     await writeFile(path.join(projectDir, ".superbee.json"), JSON.stringify({ bundle: "../bound bundle" }));
 
     const origCwd = process.cwd();

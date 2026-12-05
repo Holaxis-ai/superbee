@@ -44,7 +44,7 @@ async function fixture(t: test.TestContext): Promise<Fixture> {
   const home = path.join(base, "home");
   const dir = path.join(base, "bundle");
   const outside = path.join(home, "outside-recipe");
-  await initBundle(dir);
+  await initBundle(dir, { okfVersion: "0.2" });
   await mkdir(path.join(outside, "conventions"), { recursive: true });
   await writeFile(path.join(outside, "recipe.md"), '---\ntype: Recipe\nid: widgets\ntitle: Widgets\nversion: "1"\nsummary: Widgets.\n---\n');
   await writeFile(

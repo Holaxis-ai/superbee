@@ -458,7 +458,7 @@ test("parseConventionDoc: fields.value_descriptions keeps only declared enum val
 test("loadKinds: YAML timestamps are rejected as outer and nested value-description maps", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "aslite-kind-date-map-"));
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await mkdir(path.join(dir, "conventions"), { recursive: true });
     await writeFile(
       path.join(dir, "conventions", "outer-date.md"),
@@ -1587,7 +1587,7 @@ test("kindConventionDoc: sanitizes programmatic description metadata before it c
 test("initBundle: core never seeds — a bare init carries no conventions/ doc", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "okf-seed-off-"));
   try {
-    const bundle = await initBundle(root);
+    const bundle = await initBundle(root, { okfVersion: "0.2" });
     const registry = await loadKinds(bundle);
     assert.equal(registry.kinds.size, 0);
   } finally {

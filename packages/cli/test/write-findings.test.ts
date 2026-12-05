@@ -24,7 +24,7 @@ const BAD_BODY = "See [[tasks/t9]], [Plan](plan) and [Spec](/notes/spec.md).\n";
 async function withBundle(run: (dir: string, bundle: Bundle) => Promise<void>): Promise<void> {
   const dir = await mkdtemp(path.join(tmpdir(), "superbee-write-findings-"));
   const bundle: Bundle = { root: dir };
-  await initBundle(dir);
+  await initBundle(dir, { okfVersion: "0.2" });
   await writeDoc(bundle, {
     id: "conventions/task",
     frontmatter: { type: CONVENTION_TYPE, title: "Task", governs: "Task", path: "tasks/", fields: { required: ["title"], optional: [] }, timestamp: T },

@@ -227,7 +227,7 @@ async function bootUi(args: string[]): Promise<RunningUi> {
 export async function bootUiOverDirBundle(seedTasks: SeedTask[]): Promise<RunningUi & { dir: string; cleanup: () => Promise<void> }> {
   const { initBundle, writeDoc } = await import("@superbee/core");
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-ui-e2e-"));
-  await initBundle(dir);
+  await initBundle(dir, { okfVersion: "0.2" });
   for (const task of seedTasks) {
     await writeDoc({ root: dir }, { id: task.id, frontmatter: task.frontmatter, body: task.body });
   }
@@ -259,7 +259,7 @@ export async function seedPagesBundle(seedTasks: SeedTask[]): Promise<string> {
   const { readFile } = await import("node:fs/promises");
   const examples = path.resolve(here, "../../../examples/views");
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-ui-pages-e2e-"));
-  await initBundle(dir);
+  await initBundle(dir, { okfVersion: "0.2" });
   // The Task convention makes logical `progress_status` patchable (the live-update driver) and gives
   // the Pulse/Roadmap pages their status badges — mirrors this repo's own board.
   await writeDoc(
@@ -391,7 +391,7 @@ export async function bootUiOverPersonalTaskSystemBundle(): Promise<RunningUi & 
   const { initBundle, writeDoc } = await import("@superbee/core");
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-personal-task-system-e2e-"));
   const recipeDir = path.resolve(here, "../../../examples/recipes/personal-task-system");
-  await initBundle(dir);
+  await initBundle(dir, { okfVersion: "0.2" });
   execFileSync(process.execPath, [CLI_DIST, "recipe", "add", recipeDir, "--dir", dir, "--json"], { encoding: "utf8" });
   await writeDoc(
     { root: dir },

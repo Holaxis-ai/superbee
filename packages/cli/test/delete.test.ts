@@ -119,7 +119,7 @@ async function tempDir(): Promise<string> {
 
 async function makeBundle(): Promise<{ dir: string; cleanup: () => Promise<void> }> {
   const dir = await tempDir();
-  await initBundle(dir);
+  await initBundle(dir, { okfVersion: "0.2" });
   return { dir, cleanup: () => rm(dir, { recursive: true, force: true }) };
 }
 

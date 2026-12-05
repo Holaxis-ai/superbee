@@ -15,7 +15,7 @@ async function fixture() {
   const root = await mkdtemp(path.join(tmpdir(), "artifact-open-"));
   const home = path.join(root, "private");
   const dir = path.join(root, "bundle");
-  await initBundle(dir);
+  await initBundle(dir, { okfVersion: "0.2" });
   for (const id of ["x", "x.md", "index.md", "docs/雪 🐝"]) await writeDoc({ root: dir }, { id, frontmatter: { type: "Doc", title: id }, body: `# ${id}` });
   let worker: ManagedUiWorkerInput | undefined;
   let spawns = 0, out = "", opened: string | undefined, live = true;

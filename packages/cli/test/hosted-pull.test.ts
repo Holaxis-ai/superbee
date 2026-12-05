@@ -121,7 +121,7 @@ test("hosted pull refuses document and explicit-remote combinations before conta
 test("an explicitly selected nested local bundle cannot borrow its parent's hosted binding", async t => {
   const h = await harness(t);
   const nested = path.join(h.folder, "nested");
-  await initBundle(nested);
+  await initBundle(nested, { okfVersion: "0.2" });
   await assert.rejects(() => h.run(["--from-host", "--dir", nested]), error => error instanceof CliError && error.code === "USAGE");
   assert.deepEqual(h.calls, []);
 });

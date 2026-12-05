@@ -108,7 +108,7 @@ test("independent link-add processes converge losslessly through one filesystem 
   const root = await fs.mkdtemp(path.join(tmpdir(), "aslite-link-processes-"));
   const children: ChildHarness[] = [];
   try {
-    const bundle = await initBundle(root);
+    const bundle = await initBundle(root, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "hub",
       frontmatter: { type: "Concept", title: "Hub", timestamp: T },

@@ -15,7 +15,7 @@ async function fixture(): Promise<{ root: string; home: string; bundle: string }
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "agentstate-lite-catalog-command-")));
   const home = path.join(root, "home");
   const bundle = path.join(root, "bundle");
-  await initBundle(bundle);
+  await initBundle(bundle, { okfVersion: "0.2" });
   return { root, home, bundle };
 }
 
@@ -134,7 +134,7 @@ test("catalog remove is idempotent, reports a missing folder in list, and never 
   const f = await fixture();
   try {
     const gone = path.join(f.root, "gone");
-    await initBundle(gone);
+    await initBundle(gone, { okfVersion: "0.2" });
     await runJson(["add", "project", "--dir", f.bundle], f.home, f.root);
     const added = await runJson(["add", "gone", "--dir", gone], f.home, f.root);
     await rm(gone, { recursive: true });
@@ -200,7 +200,7 @@ test("catalog relocate explicitly recovers a renamed project by label and ID wit
     for (const name of [".superbee", ".agentstate-lite", "external-bundle"]) {
       const project = path.join(f.root, `project-${name}`);
       const bundle = path.join(project, name);
-      await initBundle(bundle);
+      await initBundle(bundle, { okfVersion: "0.2" });
       const label = name === ".superbee" ? "modern" : name === ".agentstate-lite" ? "legacy" : "external";
       const bindingProject = path.join(f.root, "bound-project");
       if (label === "external") {

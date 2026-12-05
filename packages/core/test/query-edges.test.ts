@@ -28,7 +28,7 @@ const T = "2026-07-01T00:00:00.000Z";
 async function withBundle(fn: (bundle: Bundle) => Promise<void>): Promise<void> {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-query-edges-"));
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     await fn(bundle);
   } finally {
     await rm(dir, { recursive: true, force: true });

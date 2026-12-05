@@ -26,7 +26,7 @@ const GENERATED = { by: "finance_agent/1.0", at: "2026-07-28T12:34:56.000Z" };
 
 async function makeV02Bundle(): Promise<{ dir: string; cleanup: () => Promise<void> }> {
   const dir = await mkdtemp(path.join(tmpdir(), "superbee-doc-verify-"));
-  await initBundle(dir);
+  await initBundle(dir, { okfVersion: "0.2" });
   return { dir, cleanup: () => rm(dir, { recursive: true, force: true }) };
 }
 

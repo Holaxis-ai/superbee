@@ -59,7 +59,7 @@ async function tempDir(): Promise<string> {
 async function makeTaskBundle(): Promise<{ dir: string; bundle: Bundle; cleanup: () => Promise<void> }> {
   const dir = await tempDir();
   const bundle: Bundle = { root: dir };
-  await initBundle(dir);
+  await initBundle(dir, { okfVersion: "0.2" });
   await writeDoc(bundle, {
     id: "conventions/task",
     frontmatter: {
@@ -353,7 +353,7 @@ test("new --link: inherited names are undeclared while explicit own special-look
   const dir = await tempDir();
   const bundle: Bundle = { root: dir };
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "conventions/special-links",
       frontmatter: {

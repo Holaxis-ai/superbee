@@ -101,7 +101,7 @@ test("unsupported default filesystem calls refuse before creating target parents
   const memory = new MemoryBackend();
   await memory.write("x", { id: "x", frontmatter: { type: "Note" }, body: "memory" });
   assert.equal((await memory.read("x")).doc.body, "memory\n");
-  await createFilesystemRuntime(policy(dir, "explicit")).initBundle(path.join(dir, "explicit"));
+  await createFilesystemRuntime(policy(dir, "explicit")).initBundle(path.join(dir, "explicit"), { okfVersion: "0.2" });
 });
 
 

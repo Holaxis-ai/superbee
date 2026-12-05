@@ -25,7 +25,7 @@ async function folder(t: test.TestContext): Promise<{ home: string; dir: string 
   t.after(() => rm(base, { recursive: true, force: true }));
   const home = path.join(base, "home");
   const dir = path.join(base, "bundle");
-  await initBundle(dir);
+  await initBundle(dir, { okfVersion: "0.2" });
   await mkdir(path.join(dir, "notes"), { recursive: true });
   await writeFile(path.join(dir, "notes", "offsite.md"), "---\ntype: Note\ntitle: Offsite budget\n---\nThe offsite budget is set.\n");
   return { home, dir };

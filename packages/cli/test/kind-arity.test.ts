@@ -27,7 +27,7 @@ const docSink = { stdout: () => {}, readStdin: async () => undefined };
 async function makeEnumKindBundle(): Promise<{ dir: string; cleanup: () => Promise<void> }> {
   const dir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-arity-test-"));
   const bundle: Bundle = { root: dir };
-  await initBundle(dir);
+  await initBundle(dir, { okfVersion: "0.2" });
   await writeDoc(bundle, {
     id: "conventions/task",
     frontmatter: {

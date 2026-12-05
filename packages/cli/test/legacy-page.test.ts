@@ -80,7 +80,7 @@ test("hint: names the migration script at tag v0.4.3 by its full GitHub URL", ()
 test("nudge: 'doc write --type Page' succeeds and carries the exact hint line; View/other types never do", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
 
     const page = await runDocJson(["write", "pages-registry/dash", "--type", "Page", "--title", "Dash", "--dir", dir]);
     assert.equal(page.doc, "written", "the nudge never blocks — the write succeeded");
@@ -99,7 +99,7 @@ test("nudge: 'doc write --type Page' succeeds and carries the exact hint line; V
 test("nudge: 'doc update' hints when the RESULT doc is Page-typed — including a --type Page retype — and not otherwise", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await runDocJson(["write", "pages-registry/dash", "--type", "Page", "--title", "Dash", "--dir", dir]);
     await runDocJson(["write", "views-registry/fresh", "--type", "View", "--title", "Fresh", "--dir", dir]);
     await runDocJson(["write", "notes/plain", "--type", "Concept", "--title", "Plain", "--dir", dir]);
@@ -126,7 +126,7 @@ test("nudge: 'doc update' hints when the RESULT doc is Page-typed — including 
 test("nudge: 'new' of a bundle-declared Page kind hints; another kind does not", async () => {
   const dir = await tempDir();
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     const now = new Date().toISOString();
     await writeDoc(bundle, {
       id: "conventions/page",
@@ -154,7 +154,7 @@ test("nudge: 'promote' of a Page-typed .md registry doc hints (the documented Vi
   const dir = await tempDir();
   const files = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeFile(
       path.join(files, "legacy.md"),
       "---\ntype: Page\ntitle: Legacy Dash\nentry: pages/legacy.html\n---\nA legacy-typed registry doc.\n",
@@ -186,7 +186,7 @@ test("nudge: 'promote' of a Page-typed .md registry doc hints (the documented Vi
 test("nudge: NEVER fires on reads — 'doc read' of a Page-typed doc carries no hint", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await runDocJson(["write", "pages-registry/dash", "--type", "Page", "--title", "Dash", "--body", "A dashboard.", "--dir", dir]);
 
     let out = "";
@@ -205,7 +205,7 @@ test("nudge: NEVER fires on reads — 'doc read' of a Page-typed doc carries no 
 test("new: a kind named Page scaffolds and carries the write-time hint", async () => {
   const dir = await tempDir();
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     const now = new Date().toISOString();
     await writeDoc(bundle, {
       id: "conventions/page",

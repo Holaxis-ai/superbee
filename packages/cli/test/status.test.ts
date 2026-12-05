@@ -162,7 +162,7 @@ test("status: examples/sample-bundle characterization — a fully clean bundle (
 test("status: a conventions-free freshly-initialized bundle is equally clean", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const result = await runJson(["--dir", dir]);
     assert.equal(result.docs, 0);
     assert.equal(result.kinds, 0);
@@ -206,7 +206,7 @@ test("status: a fresh work-tracking bundle and its first Task do not invent an o
 test("status: established graphs exclude definitions and roots while reporting only actionable isolated content", async () => {
   const dir = await tempDir();
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     const now = new Date().toISOString();
     await writeDoc(bundle, {
       id: "conventions/note",
@@ -553,7 +553,7 @@ test("status BYTE-IDENTITY PIN: examples/sample-bundle (conventions-free), JSON 
 test("status BYTE-IDENTITY PIN: a fresh conventions-free bundle (initBundle — seeds NOTHING), TOON and JSON — captured pre-change", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     const toon = await runToon(["--dir", dir]);
     assert.equal(
       toon,
@@ -796,7 +796,7 @@ test("status: actual incompatible values remain blockers when the status enum is
 test("status: malformed root index is a finding rather than an abort", async () => {
   const dir = await tempDir();
   try {
-    await initBundle(dir);
+    await initBundle(dir, { okfVersion: "0.2" });
     await writeFile(path.join(dir, "index.md"), "---\nokf_version: [\n---\n# Broken root\n");
 
     const result = await runJson(["--dir", dir]);
@@ -819,7 +819,7 @@ test("status: malformed root index is a finding rather than an abort", async () 
 // declares a `sections: [Notes]` requirement specifically to exercise that exclusion).
 async function makeConformanceDebtFixture(): Promise<{ dir: string; cleanup: () => Promise<void> }> {
   const dir = await tempDir();
-  const bundle = await initBundle(dir);
+  const bundle = await initBundle(dir, { okfVersion: "0.2" });
   const now = new Date().toISOString();
 
   await writeDoc(bundle, {
@@ -906,7 +906,7 @@ test("status: conformance_debt is present (even at 0) whenever the bundle declar
   // still be present, at 0 — 'present when kinds exist' does not mean 'present only when non-zero'.
   const dir = await tempDir();
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "conventions/task",
       frontmatter: {
@@ -930,7 +930,7 @@ test("status: conformance_debt is present (even at 0) whenever the bundle declar
   // see the dedicated BYTE-IDENTITY PIN tests above for the full-output-string version of this).
   const freeDir = await tempDir();
   try {
-    await initBundle(freeDir);
+    await initBundle(freeDir, { okfVersion: "0.2" });
     const result = await runJson(["--dir", freeDir]);
     assert.equal(result.kinds, 0);
     assert.equal("conformance_debt" in result, false);
@@ -943,7 +943,7 @@ test("status: conformance_debt is present (even at 0) whenever the bundle declar
 test("status: a link to a reserved file (index.md/log.md) is never counted as unresolved (core resolveConceptId drops it before this scan sees it)", async () => {
   const dir = await tempDir();
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "widgets/reserved-linker",
       frontmatter: { type: "Widget", title: "ReservedLinker" },
@@ -980,7 +980,7 @@ test("status: a link to a reserved file (index.md/log.md) is never counted as un
  */
 async function makeGraphLintFixtureBundle(): Promise<{ dir: string; cleanup: () => Promise<void> }> {
   const dir = await tempDir();
-  const bundle = await initBundle(dir);
+  const bundle = await initBundle(dir, { okfVersion: "0.2" });
   const now = new Date().toISOString();
 
   await writeDoc(bundle, {
@@ -1092,7 +1092,7 @@ test("status: missing_expected_links — Crate instances lacking a conforming in
 test("status: missing_expected_links omits the 'status' key when the declaring kind has no status field", async () => {
   const dir = await tempDir();
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     const now = new Date().toISOString();
     await writeDoc(bundle, {
       id: "conventions/tag",
@@ -1139,7 +1139,7 @@ test("status: missing_expected_links omits the 'status' key when the declaring k
  */
 async function makeTerminalSweepFixtureBundle(): Promise<{ dir: string; cleanup: () => Promise<void> }> {
   const dir = await tempDir();
-  const bundle = await initBundle(dir);
+  const bundle = await initBundle(dir, { okfVersion: "0.2" });
   const now = new Date().toISOString();
 
   await writeDoc(bundle, {
@@ -1215,7 +1215,7 @@ test("status: terminal_skipped is ABSENT when zero instances are excluded (a kin
 test("status: the terminal exclusion keys off the DECLARED value set, not a hardcoded 'done' string — a kind whose terminal words are 'resolved'/'archived' excludes those, not literal 'done'", async () => {
   const dir = await tempDir();
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     const now = new Date().toISOString();
     await writeDoc(bundle, {
       id: "conventions/box2",
@@ -1282,7 +1282,7 @@ test("status: the terminal exclusion keys off the DECLARED value set, not a hard
 //                                     grammar -> invalid registration (leg 'id'), never dangling.
 async function makeViewEntryFixtureBundle(): Promise<{ dir: string; cleanup: () => Promise<void> }> {
   const dir = await tempDir();
-  const bundle = await initBundle(dir);
+  const bundle = await initBundle(dir, { okfVersion: "0.2" });
   const now = new Date().toISOString();
 
   await writeDoc(bundle, {
@@ -1361,7 +1361,7 @@ test("status: dangling_view_entries reports recognized View registrations (legac
 test("status: dangling_view_entries is PRESENT at 0 (row block omitted) when every registration's entry resolves", async () => {
   const dir = await tempDir();
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "views-registry/dashboard",
       frontmatter: { type: "View", title: "Dashboard", entry: "views/dashboard.html" },
@@ -1381,7 +1381,7 @@ test("status: dangling_view_entries is PRESENT at 0 (row block omitted) when eve
 test("status: both View-surface counters are ABSENT on a bundle with no View-typed docs (byte-identity for view-free bundles)", async () => {
   const dir = await tempDir();
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "notes/plain",
       frontmatter: { type: "Concept", title: "Plain" },
@@ -1400,7 +1400,7 @@ test("status: both View-surface counters are ABSENT on a bundle with no View-typ
 test("status: invalid_view_registrations catches docs the STRICT authoring path ('new \"View\"' with the canonical convention) accepts silently — both an off-grammar entry and an off-prefix id", async () => {
   const dir = await tempDir();
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     // The canonical View convention (examples/views/conventions/view.md): required
     // title/entry/access, access enum, auto-prefix path views-registry/. Kind validation checks
     // field PRESENCE and enums — not the registration grammar — which is exactly the gap.
@@ -1457,7 +1457,7 @@ test("status: invalid_view_registrations catches docs the STRICT authoring path 
 test("status: a malformed optional entry_version names that exact invalid registration leg", async () => {
   const dir = await tempDir();
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "views-registry/bad-pin",
       frontmatter: {
@@ -1593,7 +1593,7 @@ test("status: TOON (agent-facing default, no --json) renders the summary keys", 
 test("status reports a corrupt doc as the `malformed` finding instead of crashing", async () => {
   const dir = await tempDir();
   try {
-    const bundle = await initBundle(dir);
+    const bundle = await initBundle(dir, { okfVersion: "0.2" });
     await writeDoc(bundle, {
       id: "notes/good",
       frontmatter: { type: "Concept", title: "Good", timestamp: "2026-07-01T00:00:00.000Z" },

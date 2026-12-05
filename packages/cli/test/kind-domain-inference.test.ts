@@ -21,7 +21,7 @@ for (const presence of ["all", "partial"]) test(`inference excludes ${presence} 
 test("domain inference from doc write, new and promote retains title and sections", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sb-domain-inference-")); const sink = { stdout: () => {} };
   try {
-    const bundle = { root: dir }; await initBundle(dir); const body = "# Feedback\n\n# Visitors\n";
+    const bundle = { root: dir }; await initBundle(dir, { okfVersion: "0.2" }); const body = "# Feedback\n\n# Visitors\n";
     await doc(["write", "showings/a", "--type", "Showing", "--title", "A", "--body", body, "--actor", "process:test", "--dir", dir], sink);
     await writeDoc(bundle, { id: "conventions/showing", frontmatter: { type: "Convention", governs: "Showing", fields: { required: ["title"] }, sections: ["Feedback", "Visitors"] }, body: "" });
     await newCommand(["Showing", "showings/b", "--title", "B", "--actor", "process:test", "--dir", dir], sink);

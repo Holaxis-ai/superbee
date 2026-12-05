@@ -653,7 +653,7 @@ test("the default SIGTERM disposition ends a managed UI worker promptly with an 
   let exited = false;
   try {
     await mkdir(home);
-    await initBundle(bundleRoot);
+    await initBundle(bundleRoot, { okfVersion: "0.2" });
     await writeDoc({ root: bundleRoot }, { id: "docs/live", frontmatter: { type: "Doc", title: "Live" }, body: "# Live" });
     const opened = spawnSync(process.execPath, [cli, "doc", "open", "docs/live", "--dir", bundleRoot, "--json"], { env, encoding: "utf8", timeout: 15_000 });
     assert.equal(opened.status, 0, opened.stderr || opened.stdout);
@@ -685,7 +685,7 @@ test("built CLI returns while its managed document remains live, then reuses, re
   const home = await mkdtemp(path.join(tmpdir(), "superbee-managed-built-home-"));
   const bundleRoot = path.join(root, "bundle");
   const cli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../superbee/dist/superbee.mjs");
-  await initBundle(bundleRoot);
+  await initBundle(bundleRoot, { okfVersion: "0.2" });
   await writeDoc({ root: bundleRoot }, { id: "docs/live", frontmatter: { type: "Doc", title: "Live" }, body: "# Live" });
   const env = {
     ...process.env,

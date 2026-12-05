@@ -75,7 +75,7 @@ test("built CLI: concurrent catalog writers preserve every distinct registration
     const bundles = await Promise.all(
       Array.from({ length: 8 }, async (_, index) => {
         const bundle = path.join(root, `bundle-${index}`);
-        await initBundle(bundle);
+        await initBundle(bundle, { okfVersion: "0.2" });
         return bundle;
       }),
     );
@@ -109,7 +109,7 @@ test("built CLI: racing labels for one path produces one winner and one stable c
     const home = path.join(root, "home");
     await mkdir(home);
     const bundle = path.join(root, "bundle");
-    await initBundle(bundle);
+    await initBundle(bundle, { okfVersion: "0.2" });
     const results = await Promise.all([
       runUntilNotBusy(home, ["catalog", "add", "alpha", "--dir", bundle, "--json"]),
       runUntilNotBusy(home, ["catalog", "add", "beta", "--dir", bundle, "--json"]),
@@ -137,7 +137,7 @@ test("built CLI: concurrent catalog removes and adds lose no update and remove e
     const bundles = await Promise.all(
       Array.from({ length: 8 }, async (_, index) => {
         const bundle = path.join(root, `bundle-${index}`);
-        await initBundle(bundle);
+        await initBundle(bundle, { okfVersion: "0.2" });
         return bundle;
       }),
     );
@@ -171,7 +171,7 @@ test("built CLI: explicit relocation of a renamed conventional project preserves
     const home = path.join(root, "home");
     const project = path.join(root, "project");
     await mkdir(home);
-    await initBundle(path.join(project, ".superbee"));
+    await initBundle(path.join(project, ".superbee"), { okfVersion: "0.2" });
     const added = await run(home, ["catalog", "add", "moved-project", "--dir", project, "--json"]);
     assert.equal(added.status, 0, childDiagnostics([added]));
     const original = JSON.parse(added.stdout);
