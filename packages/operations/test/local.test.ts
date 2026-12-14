@@ -11,6 +11,7 @@ import { searchDocuments, searchSourceFromBackend } from "@superbee/core/search"
 import { trustTier } from "@superbee/core";
 import type { StorageBackend } from "@superbee/core/storage";
 import { type OperationContext } from "../dist/index.js";
+import { localOperationAccess } from "./fixtures/local-operation-access.ts";
 import {
   localEdgeSource,
   localFolderLister,
@@ -49,52 +50,10 @@ async function folder(t: test.TestContext, files: Record<string, string>): Promi
 
 const doc = (type: string, title: string, body = "") => `---\ntype: ${type}\ntitle: ${title}\n---\n${body}`;
 
-test("the local operations are the packaged reads, the document, Kind and link writes, Kind drafts, recipe install and evolution and the View list, in id order, only the writes marked as writing", () => {
+test("every local operation has a reviewed read or write classification, in id order", () => {
   assert.deepEqual(
-    localOperations.filter((op) => op.contract.writes).map((op) => op.contract.id),
-    [
-      "documents.create.v1",
-      "documents.delete.v1",
-      "documents.replace.v1",
-      "documents.update.v1",
-      "documents.verify.v1",
-      "kinds.apply-draft.v1",
-      "kinds.change-field.v1",
-      "links.add.v1",
-      "recipes.apply-evolution.v1",
-      "recipes.apply-install.v1",
-    ],
-  );
-  assert.deepEqual(new Set(localOperations.map((op) => op.contract.writes)), new Set([undefined, true]));
-  assert.deepEqual(
-    localOperations.map((op) => op.contract.id),
-    [
-      "bundles.folder.v1",
-      "bundles.graph.v1",
-      "bundles.inspect.v1",
-      "bundles.model.v1",
-      "documents.connected.v1",
-      "documents.create.v1",
-      "documents.delete.v1",
-      "documents.edges.v1",
-      "documents.history.v1",
-      "documents.query.v1",
-      "documents.read.v1",
-      "documents.relationships.v1",
-      "documents.replace.v1",
-      "documents.search.v1",
-      "documents.update.v1",
-      "documents.verify.v1",
-      "kinds.apply-draft.v1",
-      "kinds.change-field.v1",
-      "kinds.preview-draft.v1",
-      "links.add.v1",
-      "recipes.apply-evolution.v1",
-      "recipes.apply-install.v1",
-      "recipes.preview-evolution.v1",
-      "recipes.preview-install.v1",
-      "views.list.v1",
-    ],
+    localOperations.map(({ contract }) => [contract.id, contract.writes]),
+    localOperationAccess.map(([id, access]) => [id, access === "write" ? true : undefined]),
   );
 });
 

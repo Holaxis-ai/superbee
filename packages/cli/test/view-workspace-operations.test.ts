@@ -12,6 +12,7 @@ import { initBundle, trustTier } from "@superbee/core";
 import { localOperations } from "@superbee/operations/local";
 import { OPERATION_TOOLS } from "@superbee/operations/tools";
 
+import { localOperationAccess } from "../../operations/test/fixtures/local-operation-access.js";
 import { openBundle } from "../src/bundle.js";
 import { addCatalogEntry } from "../src/catalog.js";
 import { CliError } from "../src/errors.js";
@@ -19,6 +20,8 @@ import { runLocalOperation } from "../src/local-operations.js";
 import { localOperationTools, openViewWorkspace } from "../src/view-workspace.js";
 import { createCatalogWorkspaceResolver } from "../src/workspace-resolver.js";
 import { withIsolatedUserEnv } from "./support/user-env.js";
+
+const catalogReads = localOperationAccess.filter(([, access]) => access === "read").map(([id]) => id);
 
 async function folder(t: test.TestContext): Promise<{ home: string; dir: string }> {
   const base = await realpath(await mkdtemp(path.join(tmpdir(), "sb-view-workspace-ops-")));
@@ -102,7 +105,7 @@ test("the catalog runs a local workspace's reads by id, and bundleId may name it
     assert.ok("ok" in listed && listed.ok);
     assert.deepEqual(
       listed.listing.operations.map(({ operationId }) => operationId),
-      localOperationTools().filter(({ writes }) => !writes).map(({ operationId }) => operationId),
+      catalogReads,
     );
     assert.ok(listed.listing.operations.every(({ annotations }) => annotations?.readOnlyHint === true));
     const read = listed.listing.operations.find(({ operationId }) => operationId === "documents.read.v1")!;
@@ -122,15 +125,14 @@ test("the catalog runs a local workspace's reads by id, and bundleId may name it
   });
 });
 
-test("the catalog's by-id door refuses every write in the tools table on a local workspace, and the folder is unchanged", async (t) => {
+test("the catalog refuses every local write by id and leaves the folder unchanged", async (t) => {
   const { home, dir } = await folder(t);
   await addCatalogEntry("planning", dir, { home });
-  const writes = OPERATION_TOOLS.filter(({ annotations }) => !annotations.readOnlyHint).map(({ operationId }) => operationId);
+  const writes = localOperationAccess.filter(([, access]) => access === "write").map(([id]) => id);
   assert.deepEqual(
     writes.filter((operationId) => operationId !== "documents.verify.v1"),
     localOperationTools().filter(({ writes }) => writes).map(({ operationId }) => operationId),
   );
-  assert.ok(writes.includes("documents.delete.v1") && writes.includes("recipes.apply-evolution.v1"));
   const before = await readFile(path.join(dir, "notes", "offsite.md"), "utf8");
   await withIsolatedUserEnv(home, async () => {
     const resolver = createCatalogWorkspaceResolver({ home, actor: "process:agent-test" });
@@ -182,13 +184,13 @@ test("each local door's bundles.inspect.v1 lists exactly the tools that door run
       const runs: string[] = [];
       for (const { operationId, toolName } of OPERATION_TOOLS) {
         const ran = await run(operationId, {});
-        if (ran.ok || ran.code !== "unknown_operation") runs.push(toolName);
+        const admitted = ran.ok || ran.code !== "unknown_operation";
+        if (door === "catalog") assert.equal(admitted, catalogReads.includes(operationId), operationId);
+        if (admitted) runs.push(toolName);
       }
       assert.deepEqual([...listed].sort(), runs.sort(), door);
       offered[door] = listed;
     }
-    // The read-only door lists no write; the doors that write list them.
-    assert.ok(!offered.catalog!.includes("create_document"));
     assert.ok(offered.tools!.includes("create_document") && offered["op run"]!.includes("create_document"));
   });
   assert.equal(await readFile(path.join(dir, "notes", "offsite.md"), "utf8"), before);
