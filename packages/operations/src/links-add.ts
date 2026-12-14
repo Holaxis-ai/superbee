@@ -153,13 +153,7 @@ async function findings(
   return warnings;
 }
 
-export const linksAdd = defineOperation<
-  typeof linksAddContract.id,
-  typeof linksAddContract.input,
-  typeof linksAddContract.data,
-  (typeof linksAddContract.refusals)[number],
-  LinkAddPorts
->(linksAddContract, async (ports, input, context) => {
+export const linksAdd = defineOperation(linksAddContract, async (ports: LinkAddPorts, input, context) => {
   const { store, actor } = ports;
   const { documentId: id, expectedVersion } = input;
   refuseReservedId(id);

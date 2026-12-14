@@ -145,13 +145,18 @@ export class OperationRefusal extends Error {
   }
 }
 
+// Keep supplied refusal fields precise while exposing omitted options on every contract.
+type DefinedContract<C extends OperationContract> = Readonly<C> &
+  Omit<OperationContract<string, z.ZodObject, z.ZodObject, C["refusals"][number]>, keyof C>;
+
 /** Checks a contract once, when its module loads, and keeps its types. */
 export function defineContract<
   Id extends string,
   Input extends z.ZodObject,
   Data extends z.ZodObject,
   const Code extends string,
->(contract: OperationContract<Id, Input, Data, Code>): OperationContract<Id, Input, Data, Code> {
+  const C extends OperationContract = OperationContract<Id, Input, Data, Code>,
+>(contract: OperationContract<Id, Input, Data, Code> & C): DefinedContract<C> {
   const fail = (why: string): never => {
     throw new Error(`${contract.id}: ${why}`);
   };
@@ -183,25 +188,28 @@ export function defineOperation<
   Id extends string,
   Input extends z.ZodObject,
   Data extends z.ZodObject,
-  Code extends string,
+  const Code extends string,
   Ports extends object = StorePorts,
+  const C extends OperationContract = OperationContract<Id, Input, Data, Code>,
 >(
-  contract: OperationContract<Id, Input, Data, Code>,
+  contract: OperationContract<Id, Input, Data, Code> & C,
   run: Operation<Id, Input, Data, Ports, Code>["run"],
-): Operation<Id, Input, Data, Ports, Code> {
-  return Object.freeze({ ...defineContract(contract), run });
+): DefinedContract<C> & { readonly run: typeof run } {
+  return Object.freeze({ ...defineContract<Id, Input, Data, Code, C>(contract), run });
 }
 
-export type RefusalAnswer<Code extends string = string> = {
+export type RefusalAnswer<Code extends string = string, Details = {}> = {
   readonly ok: false;
   readonly operationId: string;
-  readonly error: { readonly code: Code; readonly message: string; readonly retryable: boolean } & Readonly<
-    Record<string, unknown>
-  >;
+  readonly error: { readonly code: Code; readonly message: string; readonly retryable: boolean } &
+    Readonly<Record<string, unknown> & Details>;
 };
-export type OperationAnswer<Data = unknown, Code extends string = string> =
+export type OperationAnswer<Data = unknown, Code extends string = string, Details = {}> =
   | { readonly ok: true; readonly operationId: string; readonly data: Data }
-  | RefusalAnswer<Code>;
+  | RefusalAnswer<Code, Details>;
+
+// Later fields replace earlier schemas (for example, a write can require retryable: false).
+type Merge<Shape, Extra> = Omit<Shape, keyof Extra> & Extra;
 
 /** The envelope every answer travels in: `{ok, operationId, data}` or `{ok, operationId, error}`.
  * `error` adds keys after `code`, `message` and `retryable`. */
@@ -211,14 +219,23 @@ export function envelopeSchema<
   const C extends readonly [string, ...string[]],
   E extends z.ZodRawShape = {},
 >(operationId: I, data: D, refusals: C, error?: E) {
-  const refused = z
-    .object({ code: z.enum(refusals), message: z.string(), retryable: z.boolean(), ...(error ?? ({} as E)) })
-    .strict();
+  const base = { code: z.enum(refusals), message: z.string(), retryable: z.boolean() };
+  const refused = z.object({ ...base, ...(error ?? ({} as E)) } as Merge<typeof base, E>).strict();
   return z.union([
     z.object({ ok: z.literal(true), operationId: z.literal(operationId), data }).strict(),
     z.object({ ok: z.literal(false), operationId: z.literal(operationId), error: refused }).strict(),
   ]);
 }
+
+type States<C extends OperationContract> = NonNullable<C["writeStates"]>[number];
+type Extras<C> = C extends { error: infer E extends z.ZodRawShape } ? E : {};
+type ErrorShape<C extends OperationContract> = Extras<C> &
+  (C extends { writes: true } ? { writeState: ReturnType<typeof writeStateSchema<States<C>>> } : {});
+
+// The runner returns unparsed details. It can refuse before the operation supplies any,
+// and always reports not_applied or unknown when it classifies a write itself.
+export type RunDetails<C extends OperationContract> = Partial<z.input<z.ZodObject<Extras<C>>>> &
+  (C extends { writes: true } ? { writeState: States<C> | "not_applied" | "unknown" } : {});
 
 /**
  * An operation's answer schema. A door that adds its own answer keys passes `data` (the bare
@@ -230,25 +247,27 @@ export function answerSchema<
   Id extends string,
   Data extends z.ZodObject,
   D extends z.ZodType = Data,
-  const C extends readonly [string, ...string[]] = readonly [string, ...string[]],
+  const C extends readonly [string, ...string[]] = never,
   E extends z.ZodRawShape = {},
+  Op extends OperationContract = OperationContract,
 >(
-  operation: OperationContract<Id, z.ZodObject, Data, string>,
+  operation: OperationContract<Id, z.ZodObject, Data> & Op,
   door: { readonly data?: D; readonly refusals?: C; readonly error?: E } = {},
 ) {
-  const refusals = (door.refusals ?? operation.refusals) as C;
+  type Code = [C] extends [never] ? Op["refusals"][number] : C[number];
+  const refusals = (door.refusals ?? operation.refusals) as readonly [Code, ...Code[]];
   const dropped = operation.refusals.filter((code) => !refusals.includes(code));
   if (dropped.length) throw new Error(`a door's refusals must keep ${operation.id}'s own: ${dropped.join(", ")}`);
   return envelopeSchema(operation.id, (door.data ?? operation.data) as D, refusals, {
     ...(operation.writes ? { writeState: writeStateSchema(operation) } : {}),
     ...operation.error,
     ...door.error,
-  } as E);
+  } as Merge<ErrorShape<Op>, E>);
 }
 
 /** A write's `writeState` schema: `WRITE_STATES`, or the contract's subset of it. */
-export function writeStateSchema(operation: Pick<OperationContract, "writeStates">) {
-  return z.enum((operation.writeStates ?? WRITE_STATES) as readonly [WriteState, ...WriteState[]]);
+export function writeStateSchema<State extends WriteState = WriteState>(operation: { readonly writeStates?: readonly State[] }) {
+  return z.enum((operation.writeStates ?? WRITE_STATES) as readonly State[]);
 }
 
 /** Whether a caller may retry a refusal unchanged: a code the contract names, else for a read the

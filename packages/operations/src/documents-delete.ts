@@ -56,13 +56,7 @@ type DeleteData = z.output<typeof documentsDeleteContract.data>;
 const isMissing = (error: unknown) =>
   Boolean(error && typeof error === "object" && (error as { code?: unknown }).code === "ENOENT");
 
-export const documentsDelete = defineOperation<
-  typeof documentsDeleteContract.id,
-  typeof documentsDeleteContract.input,
-  typeof documentsDeleteContract.data,
-  (typeof documentsDeleteContract.refusals)[number],
-  DeletePorts
->(documentsDeleteContract, async ({ store, deleteDocument }, input, context) => {
+export const documentsDelete = defineOperation(documentsDeleteContract, async ({ store, deleteDocument }: DeletePorts, input, context) => {
   const { documentId: id, expectedVersion } = input;
   refuseReservedId(id);
   stillActive(context);

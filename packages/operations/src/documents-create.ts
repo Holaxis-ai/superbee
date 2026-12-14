@@ -82,13 +82,7 @@ async function nonCanonicalRefusal(store: StorageBackend, id: string): Promise<u
   }
 }
 
-export const documentsCreate = defineOperation<
-  typeof documentsCreateContract.id,
-  typeof documentsCreateContract.input,
-  typeof documentsCreateContract.data,
-  (typeof documentsCreateContract.refusals)[number],
-  CreatePorts
->(documentsCreateContract, async (ports, input, context) => {
+export const documentsCreate = defineOperation(documentsCreateContract, async (ports: CreatePorts, input, context) => {
   const { store, actor } = ports;
   const { documentId: id, frontmatter, body } = input;
   if (frontmatter === undefined || body === undefined) throw invalidInput("(input)", "Send frontmatter and body.");

@@ -1,4 +1,6 @@
 import test from "node:test";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { z } from "zod";
 import { MemoryBackend } from "@superbee/core/memory-backend";
@@ -52,6 +54,16 @@ const searchLike = defineOperation(
     return { ids };
   },
 );
+
+test("a strict client can handle direct, parsed and extended refusals through the public entries", async () => {
+  const file = new URL("./fixtures/refusal-consumer.mts", import.meta.url);
+  const checked = spawnSync(process.execPath, [
+    fileURLToPath(import.meta.resolve("typescript/bin/tsc")),
+    "--strict", "--module", "NodeNext", "--target", "ES2022", "--types", "node", "--noEmit", fileURLToPath(file),
+  ], { encoding: "utf8" });
+  assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+  await import(file.href);
+});
 
 test("an operation refuses with its own code, message and retry hint", async () => {
   assert.deepEqual(await runOperation(searchLike, { text: "a" }, {}, context()), {

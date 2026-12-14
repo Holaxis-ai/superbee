@@ -95,13 +95,7 @@ function narrowed(before: KindConvention, after: KindConvention): ReadonlySet<st
   return changes.requiredAdded.length === 0 && restricted.size === 0 ? undefined : restricted;
 }
 
-export const kindsChangeField = defineOperation<
-  typeof kindsChangeFieldContract.id,
-  typeof kindsChangeFieldContract.input,
-  typeof kindsChangeFieldContract.data,
-  (typeof kindsChangeFieldContract.refusals)[number],
-  KindChangePorts
->(kindsChangeFieldContract, async (ports, input, context) => {
+export const kindsChangeField = defineOperation(kindsChangeFieldContract, async (ports: KindChangePorts, input, context) => {
   const { store, actor } = ports;
   const { kind: governs, field: requested, action, required, values, type, expectedVersion } = input;
   checkInput(input);

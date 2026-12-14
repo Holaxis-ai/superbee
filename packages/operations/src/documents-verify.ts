@@ -47,13 +47,7 @@ type VerifyData = z.output<typeof documentsVerifyContract.data>;
 const unsupported = () => notApplied("verification_unsupported");
 const verifierRefused = (cause?: unknown) => notApplied("verifier_refused", {}, cause);
 
-export const documentsVerify = defineOperation<
-  typeof documentsVerifyContract.id,
-  typeof documentsVerifyContract.input,
-  typeof documentsVerifyContract.data,
-  (typeof documentsVerifyContract.refusals)[number],
-  VerifyPorts
->(documentsVerifyContract, async (ports, input, context) => {
+export const documentsVerify = defineOperation(documentsVerifyContract, async (ports: VerifyPorts, input, context) => {
   const { store, actor, producer } = ports;
   const { documentId: id, expectedVersion } = input;
   refuseReservedId(id);
