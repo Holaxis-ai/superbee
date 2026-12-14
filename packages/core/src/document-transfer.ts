@@ -1005,20 +1005,28 @@ async function writeRecordState(
   return result.version;
 }
 
+/** Include origin and counts from this attempt's fresh plan, even on a no-op replay. */
+export function applyDocumentTransfer(
+  request: TransferRequest, planToken: string, options: { includeReceipt: true },
+): Promise<TransferResult & Pick<TransferPlan, "from" | "counts">>;
 /**
  * Recompute the plan from fresh reads, refuse unless it is ready and its token equals
  * `planToken`, then write: the record (`applying`), each document create-only in plan order, and
  * the record again (`applied`). A failed document write throws {@link TransferInterrupted} and
  * leaves the record at `applying`; nothing is deleted or overwritten.
  */
-export async function applyDocumentTransfer(request: TransferRequest, planToken: string): Promise<TransferResult> {
+export function applyDocumentTransfer(request: TransferRequest, planToken: string): Promise<TransferResult>;
+export async function applyDocumentTransfer(
+  request: TransferRequest, planToken: string, options?: { includeReceipt: true },
+): Promise<TransferResult> {
   const { plan, candidates } = await computeTransfer(request);
+  const receipt = options?.includeReceipt ? { from: plan.from, counts: plan.counts } : {};
   if (!plan.ready) {
     // Idempotence: the same token applied again after it completed is a no-op success.
     const prior = plan.conflicts.some((c) => c.code === "record_exists") ? await readOptional(request.target, plan.record.id) : null;
     if (prior && prior.doc.frontmatter.type === PROMOTION_TYPE && prior.doc.frontmatter.plan_token === planToken.trim()) {
       const record = parseRecord(plan.record.id, prior.doc);
-      if (record.state === "applied") return appliedResult(plan.record.id, prior.version, record.entries, false);
+      if (record.state === "applied") return { ...appliedResult(plan.record.id, prior.version, record.entries, false), ...receipt };
       throw new TransferConflictError([{ code: "record_exists", target: plan.record.id, detail: `'${plan.record.id}' from this plan is still ${record.state}; resume it to finish` }]);
     }
     throw new TransferConflictError(plan.conflicts);
@@ -1069,7 +1077,7 @@ export async function applyDocumentTransfer(request: TransferRequest, planToken:
   } catch (cause) {
     throw new TransferInterrupted(recordId, written, [], cause);
   }
-  return { record: { id: recordId, version: recordVersion, state: "applied" }, written, changed: true };
+  return { record: { id: recordId, version: recordVersion, state: "applied" }, written, changed: true, ...receipt };
 }
 
 interface RecordEntry {
@@ -1553,6 +1561,10 @@ function refreshedResult(recordId: ConceptId, version: Version, written: Transfe
   return { record: { id: recordId, version, state: "applied" }, written, changed };
 }
 
+/** Include the origin from this attempt's fresh plan, even on a no-op replay. */
+export function applyDocumentRefresh(
+  request: RefreshRequest, planToken: string, options: { includeReceipt: true },
+): Promise<TransferResult & Pick<RefreshPlan, "from">>;
 /**
  * Recompute the refresh plan from fresh reads, refuse unless it is ready and its token equals
  * `planToken`, then write: the record (`refreshing`, with the pending rows), each copy replaced
@@ -1561,12 +1573,16 @@ function refreshedResult(recordId: ConceptId, version: Version, written: Transfe
  * {@link resumeDocumentTransfer} finishes it. The same token applied again after it completed is
  * a no-op success.
  */
-export async function applyDocumentRefresh(request: RefreshRequest, planToken: string): Promise<TransferResult> {
+export function applyDocumentRefresh(request: RefreshRequest, planToken: string): Promise<TransferResult>;
+export async function applyDocumentRefresh(
+  request: RefreshRequest, planToken: string, options?: { includeReceipt: true },
+): Promise<TransferResult> {
   const token = planToken.trim();
   const { plan, candidates, read, okfVersion } = await computeRefresh(request);
+  const receipt = options?.includeReceipt ? { from: plan.from } : {};
   if (!plan.ready) throw new TransferConflictError(plan.conflicts);
   if (plan.plan_token === undefined && read.doc.frontmatter.refresh_token === token) {
-    return refreshedResult(request.recordId, read.version, [], false);
+    return { ...refreshedResult(request.recordId, read.version, [], false), ...receipt };
   }
   if (plan.plan_token !== token) throw new TransferPlanChanged(token, plan.plan_token ?? "(nothing to refresh)");
 
@@ -1616,7 +1632,7 @@ export async function applyDocumentRefresh(request: RefreshRequest, planToken: s
   } catch (cause) {
     throw new TransferInterrupted(request.recordId, written, [], cause, "refreshing");
   }
-  return refreshedResult(request.recordId, recordVersion, written, true);
+  return { ...refreshedResult(request.recordId, recordVersion, written, true), ...receipt };
 }
 
 /** Replace one copy, only if it is still exactly the version the refresh planned against. */

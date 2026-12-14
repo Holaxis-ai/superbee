@@ -663,12 +663,11 @@ test("applying the same token again after it completed is a no-op success", asyn
   const plan = await planDocumentTransfer(fx.request());
   const first = await applyDocumentTransfer(fx.request(), plan.plan_token!);
   assert.equal(first.changed, true);
+  assert.deepEqual(Object.keys(first), ["record", "written", "changed"]);
   const snapshot = async () => Promise.all((await fx.target.list()).map(async (id) => [id, (await fx.target.read(id)).version]));
   const before = await snapshot();
   const again = await applyDocumentTransfer(fx.request(), plan.plan_token!);
-  assert.equal(again.changed, false);
-  assert.deepEqual(again.written, first.written);
-  assert.deepEqual(again.record, first.record);
+  assert.deepEqual(again, { ...first, changed: false });
   assert.deepEqual(await snapshot(), before);
   await assert.rejects(applyDocumentTransfer(fx.request(), "document-transfer/v1:sha256:other"), TransferConflictError);
 });
@@ -785,6 +784,7 @@ test("refresh updates a changed source in place, rewrites its links and moves th
   assert.equal(plan.entries[1]!.dropped_links, 1, "the finding link the new body no longer carries is reported");
   const result = await applyDocumentRefresh(refresh(), plan.plan_token!);
   assert.equal(result.changed, true);
+  assert.deepEqual(Object.keys(result), ["record", "written", "changed"]);
   assert.deepEqual(result.written.map((w) => w.target), ["imp/themes/a"]);
   const a = await fx.target.read("imp/themes/a");
   assert.equal(a.doc.frontmatter.title, "A v2");
@@ -800,7 +800,7 @@ test("refresh updates a changed source in place, rewrites its links and moves th
   assert.equal((await planDocumentRefresh(refresh())).counts.unchanged, 3, "a refreshed copy is the new baseline");
   const before = await versionsOf(fx.target);
   const again = await applyDocumentRefresh(refresh(), plan.plan_token!);
-  assert.equal(again.changed, false, "the same token again is a no-op success");
+  assert.deepEqual(again, { record: result.record, written: [], changed: false });
   assert.deepEqual(await versionsOf(fx.target), before);
   assert.equal(fx.target.deletes, 0);
 });
