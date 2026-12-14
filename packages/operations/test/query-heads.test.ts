@@ -4,6 +4,7 @@ import test from "node:test";
 import { queryHeads } from "@superbee/core/engine";
 import { MemoryBackend } from "@superbee/core/memory-backend";
 import { MalformedDocumentError, type QueryFilter, type ReadResult } from "@superbee/core/storage";
+import { localInventory } from "../dist/local.js";
 import { queryLimitedHeads } from "../dist/query-heads.js";
 
 // The bounded head query behind documents.query.v1, over stores that record what they were asked:
@@ -286,6 +287,9 @@ test("a native head query that fails on one unparsable document falls back to th
       ["notes/0000", "notes/0001", "notes/0003"],
     );
     assert.deepEqual(skipped, [{ id: "notes/0002", reason: "bad indentation" }]);
+    const inventory = await localInventory(backend, "notes/000");
+    assert.deepEqual(inventory.documents.map((doc) => doc.id), heads.map((head) => head.id));
+    assert.deepEqual(inventory.skipped, ["notes/0002"]);
   }
 });
 
@@ -299,6 +303,7 @@ test("mismatched backend document identities fail instead of corrupting ordered 
   const backend = await fixture(1);
   backend.mismatch = true;
   await assert.rejects(queryLimitedHeads(backend, {}, 1, active), /identity mismatch/);
+  await assert.rejects(localInventory(backend), /identity mismatch/);
 });
 
 test("cancellation before listing, during listing, and after a chunk stops without partial results", async () => {

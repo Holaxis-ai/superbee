@@ -114,43 +114,47 @@ export async function queryLimitedHeads(
     else size = Math.min(MAX_BATCH, Math.max(needed, Math.ceil((needed * size) / matched)));
     const batch = ids.slice(offset, offset + size);
     offset += batch.length;
-    // Keep prototype methods and their original receiver (private-field stores and proxies). Only
-    // Core's candidate list is bounded; its parser, predicate, sorting and missing-file rules stay.
-    const slice = new Proxy(backend, {
-      get(target, property) {
-        if (property === "list") return async () => batch;
-        if (property === "queryHeads") return undefined;
-        if (property === "readMany")
-          return async (requested: string[]) => {
-            const results = await target.readMany(requested).catch((error: unknown) => {
-              throw asMalformed(error, undefined);
-            });
-            if (
-              results.length !== requested.length ||
-              results.some((result, index) => result.doc.id !== requested[index])
-            )
-              throw new Error("Document query identity mismatch");
-            return results;
-          };
-        if (property === "read")
-          return async (id: string) => {
-            const result = await target.read(id).catch((error: unknown) => {
-              throw asMalformed(error, id);
-            });
-            if (result.doc.id !== id) throw new Error("Document query identity mismatch");
-            return result;
-          };
-        const value = Reflect.get(target, property, target);
-        return typeof value === "function" ? value.bind(target) : value;
-      },
-    });
-    const heads = await queryHeads(slice, filter, options);
+    const heads = await queryHeads(checkedScanStore(backend, batch), filter, options);
     checkActive();
     const kept = await select(heads.filter(inSection));
     matched = kept.length;
     selected.push(...kept);
   }
   return ordered(selected);
+}
+
+/** Check batch identity and normalize foreign parser errors on both local inventories and head scans. */
+export function checkedScanStore(backend: StorageBackend, batch?: string[]): StorageBackend {
+  // Keep prototype methods and their original receiver (private-field stores and proxies). Only
+  // Core's candidate list is bounded; its parser, predicate, sorting and missing-file rules stay.
+  return new Proxy(backend, {
+    get(target, property) {
+      if (property === "list" && batch) return async () => batch;
+      if (property === "queryHeads") return undefined;
+      if (property === "readMany")
+        return async (requested: string[]) => {
+          const results = await target.readMany(requested).catch((error: unknown) => {
+            throw asMalformed(error, undefined);
+          });
+          if (
+            results.length !== requested.length ||
+            results.some((result, index) => result.doc.id !== requested[index])
+          )
+            throw new Error("Document query identity mismatch");
+          return results;
+        };
+      if (property === "read")
+        return async (id: string) => {
+          const result = await target.read(id).catch((error: unknown) => {
+            throw asMalformed(error, id);
+          });
+          if (result.doc.id !== id) throw new Error("Document query identity mismatch");
+          return result;
+        };
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
 }
 
 /** The parser detail of an unparsable-document failure, or null. Matched by name (a store package
