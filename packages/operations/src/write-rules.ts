@@ -11,12 +11,11 @@
  */
 import {
   BUNDLE_NAME_DOC_ID,
-  BUNDLE_NAME_DOC_TYPE,
   BundleIdRefusedError,
   DEPENDENCIES_DOC_ID,
   DependencyDeclarationRefusedError,
   assertDependencyDocument,
-  bundleIdDeclaration,
+  assertBundleNameDocument,
   declaredBundleId,
   type DependencyProblemCode,
 } from "@superbee/core/dependencies";
@@ -39,11 +38,10 @@ import { OperationRefusal } from "./operation.js";
  * near-miss check reads a type). Anything else about a Convention (title, body, links, nested
  * settings such as `links` or `claim`) may change.
  *
- * Every write also runs, whatever the door says: `docs/bundle`'s declared `bundle_id` never changes
- * or goes, and another document is never taken over as `docs/bundle`, since links from other
- * bundles resolve against it (update, replace); and `docs/dependencies` never gains a problem
- * Core's parser drops, never takes over a document of another type, and its `dependencies` stays a
- * mapping (create, update, replace).
+ * Every write also runs, whatever the door says: `docs/bundle` declares a portable id that never
+ * changes or goes, since links from other bundles resolve against it. `docs/dependencies` never
+ * gains a problem Core's parser drops, never takes over a document of another type, and its
+ * `dependencies` stays a mapping (create, update, replace).
  */
 export type WriteRule = "convention_schema";
 
@@ -61,6 +59,8 @@ export const WRITE_RULE_MESSAGES = Object.freeze({
     "A Kind this bundle already governs keeps its one Convention: nothing was saved. Change that Kind's fields with change_kind_field; a new Convention may govern only a type no Kind governs yet.",
   bundle_id:
     "docs/bundle keeps its declared bundle_id, which links from other bundles resolve against: nothing was saved. A document write cannot change or remove it; send it as read.",
+  invalid_bundle_id:
+    "docs/bundle requires a portable bundle_id, so nothing was saved. Use lowercase letters and digits joined by '.', '_' or '-', starting with a letter, at most 128 characters.",
   not_bundle_name_doc: "docs/bundle holds another document, which a write cannot turn into the bundle's name and id: nothing was saved.",
   dependencies_type: "docs/dependencies holds another document, which a write cannot turn into the bundle's dependency declaration: nothing was saved.",
   dependencies_shape: "docs/dependencies would not be a mapping of alias to entry: nothing was saved. Send dependencies as a mapping.",
@@ -102,12 +102,13 @@ export async function assertBundleRules(
   const rules = ports.rules ?? [];
   if (rules.includes("convention_schema") && stored) assertConventionSchema(stored, candidate, at);
   if (rules.includes("convention_schema") && !stored) await assertNewConvention(store, candidate, at);
-  if (candidate.id === BUNDLE_NAME_DOC_ID && stored) {
+  if (candidate.id === BUNDLE_NAME_DOC_ID) {
     try {
-      assertBundleId(stored, candidate);
+      assertBundleNameDocument(stored, candidate);
     } catch (error) {
       if (!(error instanceof BundleIdRefusedError)) throw error;
       if (error.reason === "not_bundle_name_doc") throw refused(WRITE_RULE_MESSAGES.not_bundle_name_doc, `${at}.type`, error);
+      if (error.reason === "invalid_bundle_id") throw refused(WRITE_RULE_MESSAGES.invalid_bundle_id, `${at}.bundle_id`, error);
       throw refused(WRITE_RULE_MESSAGES.bundle_id, `${at}.bundle_id`, error);
     }
   }
@@ -177,25 +178,12 @@ function dependencyRefusal(error: DependencyDeclarationRefusedError, at: string)
   return refused(WRITE_RULE_MESSAGES.dependencies_shape, `${at}.dependencies`, error);
 }
 
-const namesBundle = (doc: OkfDocument) => typeof doc.frontmatter.type === "string" && doc.frontmatter.type.trim() === BUNDLE_NAME_DOC_TYPE;
-
-/** `docs/bundle` keeps its declared id: Core's declaration rule for the id the candidate declares,
- * and a declared id the candidate drops (by its field or its type) is a change too. */
-function assertBundleId(stored: OkfDocument, candidate: OkfDocument): void {
-  const requested = candidate.frontmatter.bundle_id;
-  if (namesBundle(candidate) && typeof requested === "string") {
-    bundleIdDeclaration(stored, requested);
-    return;
-  }
-  const current = namesBundle(stored) ? (stored.frontmatter.bundle_id ?? null) : null;
-  if (current !== null) throw new BundleIdRefusedError({ reason: "bundle_id_differs", current, requested: typeof requested === "string" ? requested : "" });
-}
-
-/** The bundle's own declared id, which a dependency may not name; none when it cannot be read. */
+/** Only a missing document is absent. Storage failures cannot waive the self-dependency check. */
 async function bundleIdOf(store: StorageBackend): Promise<string | undefined> {
   try {
     return declaredBundleId((await store.read(BUNDLE_NAME_DOC_ID)).doc);
-  } catch {
-    return undefined;
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code === "ENOENT") return undefined;
+    throw error;
   }
 }

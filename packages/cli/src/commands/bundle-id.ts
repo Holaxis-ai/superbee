@@ -44,10 +44,10 @@ docs/dependencies names this bundle by that id, and 'status --with' checks the t
 128 characters (the hosted bundle-id rule).
 
 docs/bundle is created (type '${BUNDLE_NAME_DOC_TYPE}') when missing. An existing docs/bundle keeps
-its title, name, body and every other field; only bundle_id changes. A docs/bundle of another type
-is not this bundle's name document and is refused (CONFLICT). Setting the id it already has is a
-no-op (changed:false). A declared id never changes: links from other bundles resolve against it, so
-setting a different id is refused (CONFLICT) and nothing is written. To really change it, edit
+its title, name, body and every other field. Setting a valid id repairs a malformed bundle_id in
+place. A docs/bundle of another type is refused (CONFLICT). Setting the id it already has is a
+no-op (changed:false). Other bundles resolve links against the declared id, so setting a different
+id is refused (CONFLICT) and nothing is written. To really change it, edit
 bundle_id in docs/bundle.md by hand, or run 'doc delete docs/bundle' and then set the new id (that
 drops the document's title, body and every other field). Either way, update the docs/dependencies
 of every bundle that names the old id.
@@ -61,9 +61,17 @@ ${DECLARATION_COMMON_OPTIONS}
 
 const USAGE_HELP = `${cliInvocation()} bundle id set --help`;
 
-/** `bundle id set`'s wording for Core's bundle-id refusals, the command's own check or the write
- * operation's: both are CONFLICT. `dir` is the `--dir` the caller gave, kept in the suggested read. */
-function bundleIdRefusal(refusal: BundleIdRefusal, dir: string | undefined): CliError {
+function invalidBundleId(id: string): CliError {
+  return new CliError(
+    "USAGE",
+    `'${id}' is not a portable bundle id: use lower-case letters and digits joined by '.', '_' or '-', starting with a letter, at most 128 characters`,
+    { help: USAGE_HELP, details: { reason: "BUNDLE_ID", bundle_id: id } },
+  );
+}
+
+/** Keep the requested directory in recovery commands for a refused declaration. */
+function bundleIdRefusal(refusal: BundleIdRefusal, id: string, dir: string | undefined): CliError {
+  if (refusal.reason === "invalid_bundle_id") return invalidBundleId(id);
   if (refusal.reason === "not_bundle_name_doc") {
     const type = refusal.type;
     return new CliError(
@@ -112,27 +120,13 @@ export async function bundleId(argv: string[], stdout: (s: string) => void): Pro
   }
 
   const id = positionals[0]!.trim();
-  if (!isHostedBundleId(id)) {
-    throw new CliError(
-      "USAGE",
-      `'${id}' is not a portable bundle id: use lower-case letters and digits joined by '.', '_' or '-', starting with a letter, at most 128 characters`,
-      { help: USAGE_HELP, details: { reason: "BUNDLE_ID", bundle_id: id } },
-    );
-  }
+  if (!isHostedBundleId(id)) throw invalidBundleId(id);
   const retry = `${cliInvocation()} bundle id set ${commandToken(id)}`;
   const rerun = `${retry}${givenFlags([["actor", values.actor], ["dir", values.dir]])}`;
   const expectedVersion = expectedVersionFlag(values["expected-version"], `${retry} --expected-version <v>`);
   const actor = resolveActor(values.actor, { help: `${retry} --actor <name>` });
   const target = await openDeclarationTarget(values.dir);
   const registry = await loadKinds(target.bundle);
-  const declared = (existing: Parameters<typeof bundleIdDeclaration>[0]) => {
-    try {
-      return bundleIdDeclaration(existing, id);
-    } catch (err) {
-      if (err instanceof BundleIdRefusedError) throw bundleIdRefusal(err.refusal, values.dir);
-      throw err;
-    }
-  };
 
   // Set the field on the stored docs/bundle (documents.update.v1); with none stored and no version
   // given, create it (documents.create.v1). A create that loses to a concurrent one is a conflict.
@@ -149,8 +143,9 @@ export async function bundleId(argv: string[], stdout: (s: string) => void): Pro
         ...(actor === undefined ? {} : { actor }),
         ...(expectedVersion === undefined ? {} : { expectedVersion }),
         change: (existing) => {
+          // A generic update may edit an unrelated document's field. The setter needs the marker.
+          bundleIdDeclaration(existing, id);
           previous = existing.frontmatter.bundle_id ?? null;
-          declared(existing);
           return { setFields: { bundle_id: id } };
         },
       });
@@ -164,13 +159,12 @@ export async function bundleId(argv: string[], stdout: (s: string) => void): Pro
         registry,
         ...(actor === undefined ? {} : { actor }),
         mode,
-        document: () => declared(undefined),
+        document: () => bundleIdDeclaration(undefined, id),
       });
     }
   } catch (error) {
     if (error instanceof CliError) throw error;
-    // The write operation's own refusal of a changed id, worded as the command's check words it.
-    if (error instanceof BundleIdRefusedError) throw bundleIdRefusal(error.refusal, values.dir);
+    if (error instanceof BundleIdRefusedError) throw bundleIdRefusal(error.refusal, id, values.dir);
     const errors = declarationErrorHooks(BUNDLE_NAME_DOC_ID, { expectedVersion, retry: rerun });
     throw await mutationCliError(error, {
       bundle: target.bundle,

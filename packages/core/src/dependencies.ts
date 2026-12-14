@@ -44,6 +44,10 @@ export const BUNDLE_NAME_DOC_ID = "docs/bundle";
  */
 export const BUNDLE_NAME_DOC_TYPE = "Bundle Name";
 
+function namesBundle(fields: Frontmatter): boolean {
+  return typeof fields.type === "string" && fields.type.trim() === BUNDLE_NAME_DOC_TYPE;
+}
+
 /**
  * The bundle's self-declared portable id: `bundle_id` in `docs/bundle` under the marker type, when
  * it satisfies {@link isHostedBundleId}. Anything else (absent doc, other type, missing or
@@ -51,13 +55,14 @@ export const BUNDLE_NAME_DOC_TYPE = "Bundle Name";
  */
 export function declaredBundleId(doc: OkfDocument | null | undefined): string | undefined {
   if (!doc || doc.id !== BUNDLE_NAME_DOC_ID) return undefined;
-  const type = doc.frontmatter.type;
-  if (typeof type !== "string" || type.trim() !== BUNDLE_NAME_DOC_TYPE) return undefined;
+  if (!namesBundle(doc.frontmatter)) return undefined;
   const id = doc.frontmatter.bundle_id;
   return typeof id === "string" && isHostedBundleId(id) ? id : undefined;
 }
 
 export type BundleIdRefusal =
+  /** A new declaration must use the portable bundle id grammar. */
+  | { reason: "invalid_bundle_id" }
   /** `docs/bundle` exists with another type, so it does not name this bundle. */
   | { reason: "not_bundle_name_doc"; type: unknown }
   /** The bundle already declares a different `bundle_id`, and replacing it was not asked for. */
@@ -68,32 +73,44 @@ export class BundleIdRefusedError extends InvalidInputError {
   readonly reason: BundleIdRefusal["reason"];
   readonly refusal: BundleIdRefusal;
   constructor(refusal: BundleIdRefusal) {
-    super(refusal.reason === "not_bundle_name_doc"
-      ? `${BUNDLE_NAME_DOC_ID} exists with type ${JSON.stringify(refusal.type ?? null)}, so it does not name this bundle.`
-      : `This bundle already declares bundle_id ${JSON.stringify(refusal.current)}; links other bundles resolve against it stop resolving if it changes.`);
+    super(refusal.reason === "invalid_bundle_id"
+      ? "Use a portable bundle id: lower-case letters and digits joined by '.', '_' or '-', starting with a letter, at most 128 characters."
+      : refusal.reason === "not_bundle_name_doc"
+        ? `${BUNDLE_NAME_DOC_ID} exists with type ${JSON.stringify(refusal.type ?? null)}, so it does not name this bundle.`
+        : `This bundle already declares bundle_id ${JSON.stringify(refusal.current)}; links other bundles resolve against it stop resolving if it changes.`);
     this.name = "BundleIdRefusedError";
     this.reason = refusal.reason;
     this.refusal = refusal;
   }
 }
 
-/**
- * The `docs/bundle` document that declares `bundleId`, from the stored one (`undefined` when it is
- * absent). Every other field and the body are kept. Refuses a `docs/bundle` of another type, and a
- * different declared id: a declared id never changes. The caller checks `bundleId` with
- * {@link isHostedBundleId} first.
- */
+/** Only a portable id establishes identity. A malformed legacy value can be repaired in place. */
+function assertDeclaration(existing: OkfDocument | undefined, requested: unknown): void {
+  if (existing && !namesBundle(existing.frontmatter)) {
+    throw new BundleIdRefusedError({ reason: "not_bundle_name_doc", type: existing.frontmatter.type });
+  }
+  const current = declaredBundleId(existing);
+  if (current !== undefined && current !== requested) {
+    throw new BundleIdRefusedError({ reason: "bundle_id_differs", current, requested: typeof requested === "string" ? requested : "" });
+  }
+  if (typeof requested !== "string" || !isHostedBundleId(requested)) {
+    throw new BundleIdRefusedError({ reason: "invalid_bundle_id" });
+  }
+}
+
+/** A generic write may preserve a legacy field, but only a valid declaration may introduce or change it. */
+export function assertBundleNameDocument(existing: OkfDocument | undefined, candidate: OkfDocument): void {
+  const requested = namesBundle(candidate.frontmatter) ? candidate.frontmatter.bundle_id : undefined;
+  const previous = existing && namesBundle(existing.frontmatter) ? existing.frontmatter.bundle_id : undefined;
+  if (okfValuesEqual(previous, requested)) return;
+  assertDeclaration(existing, requested);
+}
+
+/** Declare the bundle's id, keeping the document's other fields and body. */
 export function bundleIdDeclaration(existing: OkfDocument | undefined, bundleId: string): { frontmatter: Frontmatter; body: string } {
-  if (!existing) return { frontmatter: { type: BUNDLE_NAME_DOC_TYPE, bundle_id: bundleId }, body: "" };
-  const type = existing.frontmatter.type;
-  if (typeof type !== "string" || type.trim() !== BUNDLE_NAME_DOC_TYPE) {
-    throw new BundleIdRefusedError({ reason: "not_bundle_name_doc", type });
-  }
-  const current = existing.frontmatter.bundle_id ?? null;
-  if (current !== null && current !== bundleId) {
-    throw new BundleIdRefusedError({ reason: "bundle_id_differs", current, requested: bundleId });
-  }
-  return { frontmatter: { ...existing.frontmatter, bundle_id: bundleId }, body: existing.body };
+  assertDeclaration(existing, bundleId);
+  const fields = existing?.frontmatter ?? { type: BUNDLE_NAME_DOC_TYPE };
+  return { frontmatter: { ...fields, bundle_id: bundleId }, body: existing?.body ?? "" };
 }
 
 // ── docs/dependencies ───────────────────────────────────────────────────────

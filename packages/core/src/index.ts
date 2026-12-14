@@ -374,6 +374,7 @@ export {
   parseDependencies,
   BundleIdRefusedError,
   bundleIdDeclaration,
+  assertBundleNameDocument,
   DependencyDeclarationRefusedError,
   assertDependencyEntry,
   addDependencyDeclaration,
