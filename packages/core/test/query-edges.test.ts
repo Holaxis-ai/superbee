@@ -5,9 +5,7 @@
  * cross-flag AND, exact-text matching, dangling edges, per-literal-link counting, deterministic
  * `(from, to, text)` sort, and that `backlinks` stays byte-identical post-generalization.
  *
- * Runs against a real temp-dir `FilesystemBackend` bundle (mirrors `dual-backend.test.ts`'s
- * pattern); `dual-backend.test.ts`/`wire-protocol.test.ts` separately prove the SAME scenario
- * (via `scenario.ts`) holds identically over MemoryBackend and RemoteBackend.
+ * Runs against a temporary filesystem bundle. See dual-backend.test.ts for memory agreement.
  */
 import test from "node:test";
 import assert from "node:assert/strict";

@@ -140,10 +140,6 @@ test("packed core installs, typechecks, and runs outside the monorepo", async ()
   type StorageBackend,
 } from "@superbee/core";
 import type { HeadsOptions, HeadsResult, RemoteSnapshot, WireCapabilities } from "@superbee/core/remote";
-// The wire client is internal: neither entry point exports it.
-// @ts-expect-error RemoteBackend is not exported
-import { RemoteBackend as RemovedClient } from "@superbee/core";
-void RemovedClient;
 const wireShapes: [HeadsOptions, HeadsResult | null, RemoteSnapshot | null, WireCapabilities | null] = [{}, null, null, null];
 void wireShapes;
 import { createFilesystemRuntime, type FilesystemHostPolicy, type FilesystemRuntime } from "@superbee/core/filesystem";
@@ -272,14 +268,8 @@ try {
   await memory.write("memory/proof", { id: "memory/proof", frontmatter: { type: "Proof" }, body: "works" });
   if ((await memory.read("memory/proof")).doc.body !== "works\\n") throw new Error("memory backend failed");
 
-  const core = await import("@superbee/core");
   const remote = await import("@superbee/core/remote");
-  if ("RemoteBackend" in core || "RemoteBackend" in remote) throw new Error("the internal wire client leaked into an entry point");
   if (typeof remote.parseHeadsAnswer !== "function") throw new Error("remote parsers missing");
-  await import("@superbee/core/remote-operations").then(
-    () => { throw new Error("remote-operations must not be exported"); },
-    (error) => { if (error?.code !== "ERR_PACKAGE_PATH_NOT_EXPORTED") throw error; },
-  );
   const kind = {
     id: "conventions/proof",
     title: "Proof",

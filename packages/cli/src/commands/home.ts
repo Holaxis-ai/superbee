@@ -390,10 +390,8 @@ export function summarizeDocs(
 }
 
 /**
- * The default `summarizeBundle`: a LOCAL-only bundle discovery (`openBundle(undefined)` —
- * never constructs a `RemoteBackend`) + ONE `queryHeads()` scan, folded by {@link summarizeDocs}
- * (the dashboard is a frontmatter-only consumer — head projections are its natural shape, and if
- * this path ever gains a remote variant, bodies stay off the wire by construction). The two
+ * The default `summarizeBundle` discovers the local bundle and folds one frontmatter-only
+ * scan through {@link summarizeDocs}. The two
  * failure modes are DISTINGUISHED, not both collapsed to `null`: if discovery throws (no `index.md`
  * up-tree), return `null` (the "run init" fallback); if a bundle root IS found but the read throws
  * (a malformed/unreadable doc), return an {@link UnreadableBundle} sentinel so home never tells an

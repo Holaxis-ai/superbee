@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { FrontmatterRefusedError, MemoryBackend, type ConceptId, type Frontmatter } from "@superbee/core";
 import { REMOTE_LOSSY_METADATA } from "../../core/test/remote-metadata-fixtures.ts";
-import { BUNDLE_ID, oneBackendRouter } from "./support/one-backend-router.js";
-import { RemoteBackend } from "../../core/dist/remote-backend.js";
+import { oneBackendRouter } from "./support/one-backend-router.js";
+import { readSnapshotStream } from "@superbee/core/remote";
 
 const base = "http://wire.local/v0/bundles/bnd_00112233445566778899aabbccddeeff";
 class InjectedMetadata extends MemoryBackend {
@@ -37,8 +37,8 @@ for (const row of REMOTE_LOSSY_METADATA) {
     }
     assert.equal((await router(new Request(`${base}/docs`))).status, 200, "hidden extension does not block thin projection");
     assert.equal((await router(new Request(`${base}/docs/notes/a`, { method: "HEAD" }))).status, 200);
-    const remote = new RemoteBackend({ baseUrl: "http://wire.local", bundle: BUNDLE_ID, fetchImpl: router, maxRetries: 0 });
-    const snapshot = await remote.snapshot();
+    const response = await router(new Request(`${base}/snapshot`));
+    const snapshot = await readSnapshotStream(response.body!);
     await assert.rejects(async () => { for await (const _ of snapshot.docs) { /* consume */ } });
     backend.metadata = { type: "Note", title: row.make() };
     assert.equal((await router(new Request(`${base}/docs`))).status, 500, "emitted field must be compatible");

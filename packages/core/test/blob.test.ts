@@ -7,7 +7,7 @@
  * dot-prefixed segments at every op.
  *
  * Universal backend semantics live in `src/storage-harness/contract.ts` and run against
- * FilesystemBackend, MemoryBackend, and RemoteBackend. This file owns the pure blob
+ * FilesystemBackend, MemoryBackend, and IndexedDbBackend. This file owns the pure blob
  * primitives plus adapter- and engine-specific behavior.
  */
 import test from "node:test";

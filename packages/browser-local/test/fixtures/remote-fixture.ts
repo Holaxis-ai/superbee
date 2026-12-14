@@ -3,7 +3,7 @@
  * `@superbee/server` over an in-process MemoryBackend, with the reference outcome store behind
  * it, wrapped in one request handler that injects the failures the sync primitive must survive.
  *
- * The protocol is the shipped one. A document PUT carrying `Idempotency-Key` is applied at most
+ * A document PUT carrying `Idempotency-Key` is applied at most
  * once by the router's own claim-before-apply logic, a duplicate is answered from the record,
  * and `GET /v0/bundles/{bundle}/operations/{key}` reads that record back. What this fixture adds
  * is fault injection around the real router: a network error before the request is applied, a
@@ -29,8 +29,7 @@ import { MemoryBackend, type StorageBackend } from "@superbee/core";
 import type { OperationTransport, Outcome } from "@superbee/core/uncertain-write";
 import { MemoryOperationOutcomeStore, type OperationOutcomeStore } from "@superbee/server";
 import { createBundleRouter } from "../../../server/test/fixtures/one-bundle-router.ts";
-import { RemoteBackend } from "../../../core/dist/remote-backend.js";
-import { openRemoteOperationTransport } from "../../../core/dist/remote-operations.js";
+import { fixturePorts } from "./fixture-ports.ts";
 
 export const BASE_URL = "http://fixture.invalid";
 export const BUNDLE = "default";
@@ -79,7 +78,7 @@ export interface RemoteFixture {
   clock: { skewMs: number };
   /** The read side used by bootstrap and pull; unaffected by the write knobs. */
   remote: StorageBackend;
-  /** The in-process transport: core's remote operation transport over {@link hosted}. */
+  /** The in-process transport: the fixture's identified writes over {@link hosted}. */
   transport: OperationTransport;
   /** The hosted side as one request handler, for direct calls and for the HTTP bridge. */
   hosted: (request: Request) => Promise<Response>;
@@ -216,8 +215,7 @@ export async function createRemoteFixture(): Promise<RemoteFixture> {
     return response;
   };
 
-  const remote = new RemoteBackend({ baseUrl: BASE_URL, bundle: BUNDLE, fetchImpl: hosted, maxRetries: 0 });
-  const transport = await openRemoteOperationTransport(remote);
+  const { remote, transport } = fixturePorts(BASE_URL, hosted);
 
   return { authority, outcomeStore, clock, remote, transport, hosted, knobs, history, outcomes, deduplicated, submissions, lookups, served };
 }

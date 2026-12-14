@@ -1,9 +1,7 @@
 /**
  * Kind conventions — the bundle-declared document-kind registry (`../src/kinds.ts`).
  *
- * Covers: registry build over both adapters + one wire-parity check (the SAME
- * discovery/validation/horizon logic over `RemoteBackend`, router-as-transport, no
- * sockets — mirroring `wire-protocol.test.ts`'s pattern); prefix-scoping (a
+ * Covers registry build over both adapters and prefix-scoping (a
  * `Convention` doc OUTSIDE `conventions/` is not discovered — documented behavior,
  * not a bug); required/enum/section validation incl. the empty-description and
  * YAML-boolean-enum-member edge cases; horizon parsing incl. malformed;
@@ -15,13 +13,9 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { createBundleRouter } from "../../server/test/fixtures/one-bundle-router.js";
-import { MemoryBackend as ServerMemoryBackend } from "@superbee/core";
-
 import { initBundle, query, readDoc, writeDoc } from "../src/bundle.js";
 import { FilesystemBackend } from "../src/backend.js";
 import { MemoryBackend } from "../src/memory-backend.js";
-import { RemoteBackend } from "../src/remote-backend.js";
 import {
   CONVENTIONS_PREFIX,
   CONVENTION_TYPE,
@@ -1349,27 +1343,6 @@ test("loadKinds: an arbitrary OTHER top-level frontmatter key produces NO warnin
   });
 });
 
-test("wire: loadKinds over a RemoteBackend bundle equals a local bundle (router-as-transport, no sockets)", async () => {
-  const serverBackend = new ServerMemoryBackend();
-  const serverBundle: Bundle = { root: "mem://kinds-wire-server", backend: serverBackend };
-  await writeDoc(serverBundle, ROADMAP_KIND_DOC);
-  const router = createBundleRouter(serverBundle);
-  const remoteBundle: Bundle = {
-    root: "wire://kinds-client",
-    backend: new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl: router }),
-  };
-
-  const localBundle: Bundle = { root: "mem://kinds-wire-local", backend: new MemoryBackend() };
-  await writeDoc(localBundle, ROADMAP_KIND_DOC);
-
-  const [remoteRegistry, localRegistry] = await Promise.all([loadKinds(remoteBundle), loadKinds(localBundle)]);
-  assert.deepEqual(remoteRegistry.warnings, localRegistry.warnings);
-  assert.deepEqual([...remoteRegistry.kinds.entries()], [...localRegistry.kinds.entries()]);
-  const kind = remoteRegistry.kinds.get("Roadmap Item");
-  assert.ok(kind);
-  assert.equal(freshnessHorizonMs(kind!), 30 * 86_400_000);
-});
-
 test("freshnessHorizonMs: parses <n>(m|h|d); undefined for absent/malformed", () => {
   assert.equal(freshnessHorizonMs({ ...NOTE_KIND_FIXTURE, freshnessHorizon: "24h" }), 24 * 3_600_000);
   assert.equal(freshnessHorizonMs({ ...NOTE_KIND_FIXTURE, freshnessHorizon: "15m" }), 15 * 60_000);
@@ -1957,7 +1930,6 @@ test("Kind coverage bounds examples/domains and preserves unknown horizon and fu
   assert.equal(row.freshness.older_than_horizon, null);
   assert.equal(row.freshness.buckets.future, 1);
 });
-
 
 test("Kind coverage keeps repeated-heading prose and excludes nested Related subtrees losslessly", () => {
   const registry = buildKindRegistry([{ id: "conventions/item", frontmatter: { type: "Convention", governs: "Item", fields: { required: ["title"], optional: [] } }, body: "" }]);

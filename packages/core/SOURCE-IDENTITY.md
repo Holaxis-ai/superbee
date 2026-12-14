@@ -28,8 +28,7 @@ browser-local and the View bridge. `matchesSourceIdentity(entry, identity)` and
 Core has no portable frontmatter index, so a lookup scans head projections. The `index.md`
 projection is a human-facing view, not a lookup index. The facet composes with `type` and `prefix`,
 which backends may push down. Push-down contract: a backend MAY over-return and the engine
-re-applies the predicate. `RemoteBackend` does not push `sources` yet. A later index or wire
-parameter can narrow the scan without changing results.
+re-applies the predicate to every returned row.
 
 ## Write: `field-actions` input and the `sources` upsert action
 

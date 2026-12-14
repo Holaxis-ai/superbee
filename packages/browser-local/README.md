@@ -156,7 +156,7 @@ The read-side type alone is not admission of an adapter's completeness, bounds o
 authorization semantics.
 
 The Node `test/platform-contract.test.ts` runs the same operation rows against the
-wire backend and a structural read adapter with refusing mutation methods, including
+private router fixture and a structural read adapter with refusing mutation methods, including
 lost acknowledgements, failures, conflicts and authorization refusal. It separately
 checks bare-backend fallback and filesystem authorities whose shared tokens differ
 from local tokens. A TypeScript-checker fixture proves structural construction;

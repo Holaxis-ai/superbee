@@ -1,10 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createBundleRouter } from "../../server/test/fixtures/one-bundle-router.js";
 import { readDocVersioned, writeDocVersioned } from "../src/bundle.js";
 import { mutateDocument } from "../src/document-mutation.js";
 import { MemoryBackend } from "../src/memory-backend.js";
-import { RemoteBackend } from "../src/remote-backend.js";
 import { InvalidInputError } from "../src/errors.js";
 import type { Bundle, Frontmatter } from "../src/types.js";
 
@@ -54,15 +52,10 @@ test("raw v0.1 mutations carry stale_after as an extension (copy paths; authorin
   assert.equal(changed.doc.frontmatter.stale_after, "anything");
 });
 
-test("raw core and wire imports preserve legacy deadlines while authored remote mutations reject new invalid values", async () => {
-  const { bundle: server } = await fixture();
-  const remote: Bundle = { root: "wire://stale-after", backend: new RemoteBackend({
-    baseUrl: "http://wire.local", bundle: "stale-after", fetchImpl: createBundleRouter(server),
-  }) };
-  for (const bundle of [server, remote]) {
-    await writeDocVersioned(bundle, { id: "notes/one", frontmatter: { type: "Note", stale_after: "2020-01-01" }, body: "body\n" });
-    assert.equal((await readDocVersioned(bundle, "notes/one")).doc.frontmatter.stale_after, "2020-01-01");
-    await assert.rejects(mutate(bundle, "patch", fm => ({ ...fm, stale_after: "garbage" })), InvalidInputError);
-    assert.equal((await readDocVersioned(bundle, "notes/one")).doc.frontmatter.stale_after, "2020-01-01");
-  }
+test("raw imports preserve legacy deadlines while authored mutations reject new invalid values", async () => {
+  const { bundle } = await fixture();
+  await writeDocVersioned(bundle, { id: "notes/one", frontmatter: { type: "Note", stale_after: "2020-01-01" }, body: "body\n" });
+  assert.equal((await readDocVersioned(bundle, "notes/one")).doc.frontmatter.stale_after, "2020-01-01");
+  await assert.rejects(mutate(bundle, "patch", fm => ({ ...fm, stale_after: "garbage" })), InvalidInputError);
+  assert.equal((await readDocVersioned(bundle, "notes/one")).doc.frontmatter.stale_after, "2020-01-01");
 });

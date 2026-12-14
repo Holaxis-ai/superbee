@@ -629,8 +629,7 @@ export class FilesystemBackend implements StorageBackend {
     assertSafeBlobKey(key);
     // A regular file only: a blob key that collides with an existing DIRECTORY (e.g. a sibling
     // key like `artifacts/x/y.bin` leaves `artifacts/x` a directory) must report `false` here,
-    // matching MemoryBackend/RemoteBackend — neither has a filesystem notion of "a path that is
-    // a directory," so a directory-counts-as-exists answer would break tri-adapter parity.
+    // matching MemoryBackend, where only an exact file key counts as present.
     const observed = await probeExact(this.#port, this.#root, key);
     return observed.state === "exact" && observed.value.kind === "file";
   }

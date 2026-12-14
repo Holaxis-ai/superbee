@@ -4,20 +4,20 @@ import path from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { remoteFixture, remotePeerFixture, REMOTE_CONTRACT_SUBJECT } from "./storage-backend-remote-fixture.js";
 import { IDBFactory } from "fake-indexeddb";
 
 import { FilesystemBackend } from "../src/backend.js";
 import { IndexedDbBackend, INDEXEDDB_SCHEMA_VERSION } from "../src/indexeddb-backend.js";
 import { IntentHoldConflict, IntentStateConflict } from "../src/journaled-backend.js";
 import { MemoryBackend } from "../src/memory-backend.js";
-import { RemoteBackend } from "../src/remote-backend.js";
 import { contentVersion, VersionConflict, versionOfBytes } from "../src/versioning.js";
+import { OverReturningBackend } from "./projected-memory-backend.js";
 import { registerJournaledBackendContract } from "./journaled-backend-contract.js";
 import {
   assertStorageInputRefusals,
   EXACT_HOST,
   registerStorageContract,
+  registerStorageBackendQueryHeadsContract,
   type BackendFixture,
 } from "../src/storage-harness/index.js";
 import { assertHostClassExpectation, detectHostAliasingIn } from "./host-class.js";
@@ -61,16 +61,6 @@ test("MemoryBackend frontmatter read contract: returned metadata and version des
   assert.deepEqual(await backend.read(value.id), read);
 });
 
-test("RemoteBackend contract: invalid input rows do not issue requests", async () => {
-  let requests = 0;
-  const backend = new RemoteBackend({
-    baseUrl: "http://wire.local", bundle: "contract", maxRetries: 0,
-    fetchImpl: async () => { requests++; throw new Error("Unexpected request"); },
-  });
-  await assertStorageInputRefusals(backend);
-  assert.equal(requests, 0);
-});
-
 test("IndexedDbBackend contract: invalid input rows do not open storage", async () => {
   const factory = new IDBFactory();
   let opens = 0;
@@ -81,8 +71,6 @@ test("IndexedDbBackend contract: invalid input rows do not open storage", async 
   backend.close();
 });
 
-// Remote ownership, by row: see storage-backend-remote-ownership.md. None of these adapters but
-// the filesystem stores by filename, so only it probes its host for aliasing.
 const NO_QUERY_HEADS = { out: "does not implement the optional queryHeads projection" };
 
 async function filesystemHost() {
@@ -131,15 +119,9 @@ registerStorageContract({
   queryHeads: NO_QUERY_HEADS,
 });
 
-// The authenticated hosted worker, not RemoteBackend clients, manufactures X-Agent.
-registerStorageContract({
-  name: REMOTE_CONTRACT_SUBJECT,
-  create: remoteFixture,
-  localYamlValues: false,
-  history: { retention: "retained" },
-  host: EXACT_HOST,
-  atomicCas: { createPeers: remotePeerFixture },
-  queryHeads: true,
+registerStorageBackendQueryHeadsContract({
+  name: "MemoryBackend with unfiltered projection",
+  create: () => ({ backend: new OverReturningBackend(), cleanup: async () => undefined }),
 });
 
 registerStorageContract({

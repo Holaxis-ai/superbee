@@ -1,11 +1,8 @@
 # Superbee wire protocol
 
-This file is the repository authority for the currently implemented Superbee storage seam over
-HTTP. The reference router in the private `packages/server` workspace helps test this protocol.
-Code and tests are behavior evidence.
-`RemoteBackend` and `createRemoteOperationTransport` below are core's internal reference client,
-exported from no package entry point: the repository's router and sync tests drive the protocol
-with them. A host reads the answers with `@superbee/core/remote` (parsers, `RemoteError`, and the
+This document describes the private reference router in `packages/server`. The router and
+browser-local tests use disposable backends. Core exposes shared inventory readers through
+`@superbee/core/remote` (parsers, `RemoteError`, and the
 `HeadsOptions`, `HeadsResult`, `RemoteSnapshot` and `WireCapabilities` shapes). The CLI's `--remote`
 client, the `superbee serve` command and the library's `serve()` bootstrap were removed.
 
@@ -22,9 +19,6 @@ The router ignores client-supplied `X-Actor` and `X-Agent`.
 
 This repository ships no listener for these routes. The local UI (`superbee ui`) does not use the
 wire: it reads bundle content through `@superbee/operations` reads.
-
-`RemoteBackend` can send `Authorization: Bearer <token>` on every request; a gated host owns the
-meaning of that token.
 
 ## Conventions
 
@@ -63,8 +57,7 @@ meaning of that token.
   ETag forms. Omitting both requests a write without a client premise. Document PUT still binds its body-safety decision to the head it reads; a concurrent change returns 412 without retry. Other resources retain unconditional writes. An empty expected version is invalid
   client input, not an unconditional-write spelling.
 - `X-Actor` is advisory write attribution. `X-Agent` is reserved for a trusted authentication gate;
-  see the no-auth caveat above. Deletes create no revision and send neither attribution header from
-  `RemoteBackend`.
+  see the no-auth caveat above. Deletes create no revision.
 - Document and blob deletes are idempotent: both return `200 { "deleted": true|false }`; absence is
   `deleted:false`, not `404`. A supplied stale `If-Match` still returns `412`. A document delete
   that carried `If-Match` answers with the version headers naming that token; an unconditional
@@ -116,16 +109,13 @@ every document parsed), so one bad file never fails the listing. A document the 
 to read (`EACCES` or `EPERM`) is skipped the same way with the reason `permission denied (EACCES)`
 or `permission denied (EPERM)`; the host path never appears. Without the parameter, a client
 that cannot read `skipped` gets the listing's failure naming the document rather than silently
-losing it. `RemoteBackend.queryHeads` reports those rows through the scan's
-`onSkip`, and without one keeps the scan's fail-loud contract by raising `MalformedDocumentError`;
-`RemoteBackend.list` still lists their ids, since the documents exist. Reading such a document, or
+losing it. Reading a malformed document, or
 any route that cannot leave it out (heads and snapshot, where a missing id means a deletion),
-answers `500 RUNTIME` with `details.malformed: { id, reason, code }`, which `RemoteBackend` raises
-as `MalformedDocumentError` without retrying. `code` is `FRONTMATTER_MALFORMED` or the frontmatter
+answers `500 RUNTIME` with `details.malformed: { id, reason, code }`. The code is
+`FRONTMATTER_MALFORMED` or the frontmatter
 limit that refused the document. A write whose frontmatter the reader would refuse (a document
 `PUT`, or a reserved-file `PUT` whose leading frontmatter a frontmatter limit refuses) is `400 USAGE` with
-`details.frontmatter.code` and stores nothing; `RemoteBackend` raises it as
-`FrontmatterRefusedError`.
+`details.frontmatter.code` and stores nothing.
 
 Blob list accepts `prefix`, `limit`, and `cursor` with the same page-size and envelope semantics.
 Both cursors are the last returned ID/key. Document lists and their vanished-cursor fallback use
@@ -146,17 +136,10 @@ flag implies the other. Each true override requires an explicit client premise (
 or expect-absent `If-None-Match: *` for a create). An absent posture defaults to protection.
 `bodyReplace` must be an object containing only these boolean fields; null, arrays, unknown
 fields and nonbooleans are `400 USAGE`. Unknown outer envelope fields remain ignored.
-`RemoteBackend.write` carries this same per-call posture via `WriteOptions.bodyReplace`,
-captured with the document before asynchronous capability discovery. Raw storage adapters
-ignore this transport intent; there is no global override. Core document mutations forward
-an already explicit posture so reviewed edits retain their intent across the remote seam.
-The generic `createRemoteOperationTransport` forwards the journal's optional immutable per-intent
-`bodyReplace` declaration. Explicit editor saves and reviewed keep-local/revise resolutions
-record their replacement intent durably; absent declarations on old or automatic writes retain
-protection. A never-delivered composition retains explicit grants for its cumulative content,
-while independently delivered chain successors carry their own intent. Unknown flags or malformed
-posture are refused before submission; an existing request identity cannot widen its declaration.
-Separate Hosted whole-document delivery is unchanged.
+Core's guarded write captures the per-document posture before reading the current
+document. Raw storage adapters ignore it. Explicit editor saves and reviewed keep-local
+or revise resolutions record their intent in the journal. Automatic writes without a
+declaration retain protection.
 
 An explicit stale premise returns `412` before body safety is evaluated. Every accepted PUT,
 even one without a client premise, persists with CAS against the inspected head (or absence).
@@ -168,29 +151,24 @@ posture under a recorded request key replays the prior outcome rather than execu
 ## Documents, canonical bytes, and blobs
 
 The document route transports a parsed document as JSON, not the original Markdown byte stream.
-`RemoteBackend.read()` reconstructs the requested ID with the returned frontmatter/body and retains
-the server's content-addressed version token. A client export over the wire therefore emits
+The server supplies its own content-addressed version token. A client export therefore emits
 Superbee's canonical OKF serialization. It is byte-identical to a local export for an engine-written
 canonical document, but external formatting, YAML key order, quoting, or whitespace may not survive
 a remote round trip even when document meaning does. The version header identifies server state; it
 must not be inferred by hashing the client's reconstructed export.
 
-`RemoteBackend.write()` captures document metadata through one client-side JSON encoder before
-sending the PUT. Plain records (including null-prototype records), dense arrays, null, strings,
+`captureRemoteFrontmatter` in `@superbee/core/document-codec` captures JSON-safe metadata.
+Plain records (including null-prototype records), dense arrays, null, strings,
 booleans, and finite numbers other than negative zero are supported. Valid ordinary Dates retain
 the existing ISO-string conversion. Shared references are expanded as JSON values; object identity
-and YAML aliases are not transported. Local YAML storage is not restricted by this client policy.
+and YAML aliases are not transported. Local YAML storage has its own rules.
 
 Values that would be dropped or changed silently are refused with an `InvalidInputError` subtype
 and a field path: undefined, functions, symbols, BigInt, nonfinite numbers, negative zero, cycles,
 sparse arrays or extra enumerable array properties, enumerable symbol keys, custom instances,
 binary values, invalid or extended Dates, accessors, and custom serialization hooks. The encoder
 does not invoke user getters or `toJSON` hooks. Ordinary noncallable `toJSON` fields are data.
-Nesting beyond 512 containers is explicitly refused. No document PUT is sent on refusal.
-
-The identified-operation transport maps this local refusal to `refused` / `USAGE`, not an unknown
-delivery requiring retries. Capability discovery may already have issued a GET; the local refusal
-does not imply an outcome was recorded by the server.
+Nesting beyond 512 containers is explicitly refused.
 
 The server uses the same captured metadata rule for document GET, batch reads, full list
 projections, and snapshot document frames. Incompatible stored metadata fails an ordinary
@@ -237,11 +215,11 @@ The response carries the digest as a quoted `ETag`. A request whose `If-None-Mat
 digest, bare, quoted or weak, alone or in a comma-separated list, answers a bodyless `304` with the
 same `ETag`: nothing changed since the client obtained that digest. On a `200` the client diffs
 `heads` against its own copy: an id missing from `heads` is a deletion, a differing version is a
-change, an unknown id is a creation. `RemoteBackend.heads({ ifNoneMatch })` maps `304` to `null`
-and refuses a `200` whose digest is missing or malformed, whose `count` disagrees with its rows, or
+change, an unknown id is a creation. Core's `parseHeadsAnswer` rejects a `200` payload
+whose digest is missing or malformed, whose `count` disagrees with its rows, or
 whose rows do not digest by the recipe to the digest it served (a listing that is whole by its
-own count but is not the state its digest names is never diffed as deletions); a `304` to a
-request that sent no `If-None-Match` is likewise refused as malformed.
+own count but inconsistent with its digest cannot justify deletions). A client must also
+reject a `304` to a request that sent no `If-None-Match`.
 
 ### Snapshot
 
@@ -256,10 +234,10 @@ terminated by `\n`. The grammar is:
 
 A client that does not see the `end` line, or sees one whose count differs from the header's
 announcement or from the document lines it received, must treat the snapshot as truncated and
-discard or re-request it; `RemoteBackend.snapshot()` reports that as `RemoteError` code
+discard or re-request it. Core's `readSnapshotStream` reports that as `RemoteError` code
 `SNAPSHOT_TRUNCATED`, including a transport failure mid-body. A client that saw the whole body
 must also recompute the digest over the `{ id, version }` of the document lines it received and
-compare it to the header's before recording that digest as matched; `RemoteBackend.snapshot()`
+compare it to the header's before recording that digest as matched. `readSnapshotStream`
 rejects the iteration with code `SNAPSHOT_DIGEST_MISMATCH` when they differ. That is not
 truncation: the body was whole, the authority contradicted its own header, and re-requesting is
 not known to repair it. The header's `digest` equals what `heads` would return for the same
@@ -322,8 +300,7 @@ of guessing.
   with an injectable clock. A host states its window. A `404` after expiry is indistinguishable from
   never recorded, and so is a `404` from the reference memory store after a restart, which loses
   every record at once. Past that point the key no longer makes the write at-most-once; only its
-  compare-and-swap premise guards a resubmission, which is why `createRemoteOperationTransport`
-  always sends the intent's base as that premise. A committed write resubmitted after expiry, with
+  compare-and-swap premise guards a resubmission. A committed write resubmitted after expiry, with
   nothing written to the document since, answers `412` whose `actual` equals the client's own
   committed version. The client's uncertain-write primitive (`performUncertainWrite` in
   `@superbee/core/uncertain-write`) returns that outcome as
@@ -338,8 +315,8 @@ of guessing.
   `If-Match` deletes it again. Each answers as a first application, so the client sees its write
   succeed and nothing reports the lost change. This requires that neither the write's answer nor a
   lookup reached the client while the record existed. `performUncertainWrite` resubmits on a `null`
-  lookup, and the reference wire transport (`createRemoteOperationTransport` over `RemoteBackend`)
-  maps every lookup `404` to `null`, so it is exposed. The hosted whole-document transport does not
+  lookup. The browser-local fixture maps a lookup `404` to `null` to exercise this case.
+  The hosted whole-document transport does not
   resubmit once the intent is older than the host's stated window, less a skew margin: an absent
   record then reads as unknown for a write, and a delete with no record is settled by reading the
   document back. A client that must not overwrite such a revert resolves an unknown outcome by
@@ -365,67 +342,6 @@ Awaiting these callbacks is not a durable exactly-once protocol by itself. A per
 couple mutation evidence to its storage commit and reconcile that evidence before permitting a
 failed or interrupted claim to apply again. The reference memory store has no restart durability.
 
-## Client behavior
-
-`RemoteBackend` maps the HTTP surface back to the `StorageBackend` seam:
-
-- `404` document reads become an `ENOENT`-shaped error; absent blob reads return `null`.
-- `412` reconstructs `VersionConflict` from `details.expected` and `details.actual`.
-- Other non-2xx responses become `RemoteError` with the wire code and HTTP status. A missing or
-  malformed envelope uses a status-derived fallback.
-- Network failures and only `500`, `502`, `503`, and `504` are retried by default, with bounded
-  exponential backoff and jitter. A real 4xx, including `401` and `412`, is never retried. Every
-  retry of a request carries the same headers.
-- A guarded document write (a `PUT` with `If-Match` or `If-None-Match: *`, or a `DELETE` whose
-  `If-Match` is a content version) carries an `Idempotency-Key`: the caller's `requestId`, or else,
-  when the host reports `operations`, one `RemoteBackend` mints for that call. To learn that,
-  `RemoteBackend` asks `GET /v0/capabilities` before its first guarded document write without a
-  `requestId`, and concurrent writes share the one pending question. Only a `2xx` reporting
-  `operations: true` mints a key; any other answer sends the write without one, and a transport
-  failure rejects the write before it is sent. The answer is kept for the backend's lifetime, except
-  that a transport failure, a transient status still returned after retries, and a kept
-  `operations: true` that the host later refutes are not: when the host refuses a minted key with
-  `400 USAGE` "request identity is not supported by this host", the write is sent once more without
-  a key. A
-  caller's `requestId` is never dropped that way; its refusal is the answer. While the host keeps
-  the record, each retry is answered from it, so a retry after a lost response neither applies the
-  write again nor surfaces a conflict against its own first application. A host that loses the
-  record between attempts, as the reference memory store does across a restart, treats the retry as
-  a first delivery.
-- Every other guarded write is retried as a plain resubmission: a guarded document write sent
-  without a key (to a host without `operations`, after a capability question that ended in a
-  transient status, or resent after that refusal), a `DELETE` whose `If-Match` is not a content
-  version, and every guarded reserved-file or blob write, none of which the wire identifies. One
-  whose response was lost may surface a conservative conflict after retry. If another writer
-  returns the document to exactly the state the premise names before a retry arrives (the same
-  bytes, so the same version), the retry is applied again and silently overwrites that change.
-  `RemoteBackend` also permits writes without a client premise, and mints no key for them; because a retry
-  after an ambiguous transport failure can repeat one, callers that require lost-update safety must
-  supply `If-Match`/expect-absent semantics.
-- Full-frontmatter list pagination supplies the optional `queryHeads` push-down. Core re-applies
-  query semantics, so a foreign backend may over-return but cannot redefine matches.
-- `RemoteBackend.heads()` and `RemoteBackend.snapshot()` are the client half of "Heads and
-  snapshot" above. A snapshot resolves once its header line is parsed and then streams its
-  documents as an async iterable; iterating to completion is the completeness signal, a body
-  that ends or fails first rejects the iteration with `SNAPSHOT_TRUNCATED`, and a whole body
-  whose rows do not digest to its header rejects it with `SNAPSHOT_DIGEST_MISMATCH`. Transient
-  retry covers obtaining the response only; re-requesting a truncated snapshot is the consumer's
-  decision.
-- The grammar those two methods admit is owned by `parseHeadsAnswer(payload)` and
-  `readSnapshotStream(body, { status })` in `@superbee/core/remote`, which also exports the
-  `SNAPSHOT_TRUNCATED` and `SNAPSHOT_DIGEST_MISMATCH` codes; the methods are thin callers over
-  them. A host that serves the same heads listing or NDJSON snapshot through routes of its own
-  validates the answers with these reference validators rather than a second parser, since the
-  admission they decide is what a working copy deletes locally.
-- `WriteOptions.requestId` and `DeleteOptions.requestId` travel as `Idempotency-Key`; a malformed
-  one is an `InvalidInputError` before any request is sent. Transient retries of an identified
-  write are true replays. `RemoteBackend.lookupOperation(requestId)` reads the outcome route and
-  maps `404` to `null`. The internal `createRemoteOperationTransport`
-  is the uncertain-write transport over those two calls: a `document.write` intent becomes an
-  identified guarded `PUT`, and a lost answer is resolved by lookup before any resubmission. An
-  intent it cannot send (any other kind, or content that does not parse) is refused `USAGE`
-  before any request leaves, never left unknown.
-
 ## Behavior evidence
 
 The router's sole raw URL/method boundary dispatches through its exported `WIRE_ENDPOINTS` registry,
@@ -435,7 +351,7 @@ canonical bundle id, endpoint id, access class, and decoded resource. The Worker
 same object to its context resolver once and dispatches through the returned bound backend.
 The contract test pins that boundary, requires the exact endpoint table above to match the runtime
 registry, and validates every source/test anchor in this proof table. The referenced behavioral
-suites exercise the semantics through the router, `RemoteBackend`, and a real socket.
+suites exercise the semantics through the router, the inventory parsers and a real socket.
 
 | ID | Contract area | Implementation evidence | Behavioral proof |
 | --- | --- | --- | --- |
@@ -447,9 +363,9 @@ suites exercise the semantics through the router, `RemoteBackend`, and a real so
 | WIRE-PROOF-06 | Blob collection and raw byte member routes. | `packages/server/src/router.ts::case "blob-read"` | `packages/core/test/wire-protocol.test.ts::REAL socket GET returns EXACT bytes` |
 | WIRE-PROOF-07 | The repository ships no listener for the wire routes: the local UI host serves none of them and refuses every write outside its named routes. | `packages/ui-server/src/server.ts::"this host changes nothing through this route"` | `packages/cli/test/ui.test.ts::a session holder cannot change a document through the UI server`; `packages/ui-server/test/import-direction.test.ts::manifest dependencies are exactly core and view-runtime` |
 | WIRE-PROOF-08 | Canonical export differs from an original-byte guarantee. | `packages/cli/src/commands/pull.ts::CANONICAL OKF re-serialization` | `packages/cli/test/promote-pull.test.ts::delivers the CANONICAL re-serialization` |
-| WIRE-PROOF-09 | Missing version transport fails closed. | `packages/core/src/remote-backend.ts::VERSION_MISSING` | `packages/core/test/remote-version-transport.test.ts::a response with NEITHER X-Version NOR ETag throws a loud RemoteError(VERSION_MISSING)` |
-| WIRE-PROOF-10 | Identified writes apply once while their record is kept, replay it, and are looked up by key; past retention a premise that matches again is applied again. | `packages/server/src/router.ts::id: "operation-lookup"`; `packages/server/src/operation-outcomes.ts::class MemoryOperationOutcomeStore` | `packages/core/test/wire-protocol.test.ts::identified PUT is applied once`; `packages/browser-local/test/sync.test.ts::lost acknowledgement: the fixture applies then drops the response`; `packages/core/test/wire-protocol.test.ts::a byte-identical revert to the premise's content lets a resubmission apply a second time`; `packages/core/test/wire-protocol.test.ts::a guarded write whose answer is lost is retried under the same minted Idempotency-Key` |
-| WIRE-PROOF-11 | Heads digest, `304` on `If-None-Match`, and deletions visible as missing ids. | `packages/server/src/router.ts::id: "docs-heads"`; `packages/core/src/heads-digest.ts::export function headsDigest` | `packages/core/test/wire-protocol.test.ts::GET /heads lists every id and version under the documented digest`; `packages/core/test/wire-protocol.test.ts::RemoteBackend.heads maps 304 to null` |
+| WIRE-PROOF-09 | A versioned document read supplies both version headers. | `packages/server/src/router.ts::function versionHeaders` | `packages/core/test/wire-protocol.test.ts::a loopback node:http listener round-trips one GET` |
+| WIRE-PROOF-10 | Identified writes apply once while their record is kept, replay it, and are looked up by key; past retention a premise that matches again is applied again. | `packages/server/src/router.ts::id: "operation-lookup"`; `packages/server/src/operation-outcomes.ts::class MemoryOperationOutcomeStore` | `packages/core/test/wire-protocol.test.ts::identified PUT is applied once`; `packages/browser-local/test/sync.test.ts::lost acknowledgement: the fixture applies then drops the response`; `packages/core/test/wire-protocol.test.ts::a byte-identical revert to the premise's content lets a resubmission apply a second time` |
+| WIRE-PROOF-11 | Heads digest, `304` on `If-None-Match`, and deletions visible as missing ids. | `packages/server/src/router.ts::id: "docs-heads"`; `packages/core/src/heads-digest.ts::export function headsDigest` | `packages/core/test/wire-protocol.test.ts::GET /heads lists every id and version under the documented digest`; `packages/core/test/remote-parsers.test.ts::parseHeadsAnswer: a well-formed answer` |
 | WIRE-PROOF-12 | Snapshot streams terminated NDJSON; a cut body or count mismatch is truncation. | `packages/server/src/router.ts::id: "docs-snapshot"` | `packages/core/test/wire-protocol.test.ts::GET /snapshot streams header, docs in id order, and end`; `packages/core/test/wire-protocol.test.ts::a snapshot cut after 40 lines`; `packages/core/test/wire-protocol.test.ts::a 500-document snapshot streams over a real socket` |
 | WIRE-PROOF-13 | Shared body replacement safety, independent explicit overrides, and observed-head CAS. | `packages/server/src/router.ts::writeDocVersionedGuarded`; `packages/core/src/engine.ts::export async function writeDocVersionedGuarded` | `packages/server/test/body-replacement.test.ts::PUT body replacement agreement rows`; `packages/server/test/body-replacement.test.ts::observed-head CAS prevents` |
 
@@ -468,12 +384,9 @@ These are current limitations, not promises that a client may paper over:
 5. Authentication, authorization, and trusted principal/agent attribution belong to a gated host;
    the reference router takes them from its host's context resolver and implements none of them.
 6. `backlinks` is reported false and has no wire endpoint; clients derive graph results from reads.
-7. Transient retry applies at the transport boundary, including writes without a client premise. The storage
-   seam permits those writes, so a caller that needs lost-update protection must provide a CAS premise.
-   Only an identified write turns a retry into a replay. `RemoteBackend` identifies guarded document
-   writes on a host with `operations`; any guarded write it sends without a key, including every
-   guarded reserved-file or blob write, retried after a lost response may still surface a
-   conservative conflict or apply again over a byte-identical revert.
+7. A caller that needs lost-update protection must provide a CAS premise. A guarded
+   write without a key retried after a lost response may still surface a conflict or
+   apply again over a byte-identical revert.
 8. Request identity covers document `PUT` and `DELETE` only. Reserved-file and blob writes carry
    no identity yet, and the reference outcome store is in-memory: a host restarted over it holds
    no records, which a client observes as `404` on lookup.

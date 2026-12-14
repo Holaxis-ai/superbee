@@ -4,15 +4,16 @@ import { MemoryBackend } from "@superbee/core";
 import { createBundleRouter } from "../../server/test/fixtures/one-bundle-router.ts";
 import { bootstrap, isComplete, openLocalBundle } from "../src/local-bundle.ts";
 import { MemoryJournaledBackend } from "./fixtures/memory-journaled-backend.ts";
-import { RemoteBackend } from "../../core/dist/remote-backend.js";
+import { fixturePorts } from "./fixtures/fixture-ports.ts";
 
 test("late incompatible snapshot metadata leaves bootstrap incomplete and does not reconcile deletions", async () => {
   const authority = new MemoryBackend();
+  await authority.writeReserved("", "index.md", "---\nokf_version: '0.2'\n---\n");
   for (let index = 0; index < 51; index++) {
     const id = `notes/${String(index).padStart(3, "0")}`;
     await authority.write(id, { id, frontmatter: { type: "Note", extra: index === 50 ? Infinity : index }, body: "hello" });
   }
-  const remote = new RemoteBackend({ baseUrl: "http://wire.local", bundle: "default", fetchImpl: createBundleRouter({ root: "memory://test", backend: authority }), maxRetries: 0 });
+  const { remote } = fixturePorts("http://wire.local", createBundleRouter({ root: "memory://test", backend: authority }));
   const local = openLocalBundle("response-loss", { backend: new MemoryJournaledBackend() });
   try {
     await local.backend.write("notes/local", { id: "notes/local", frontmatter: { type: "Note" }, body: "keep" });

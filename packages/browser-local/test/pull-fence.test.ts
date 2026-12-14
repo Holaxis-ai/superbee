@@ -21,7 +21,8 @@ import { baseKey, bootstrap, commitLocal, openLocalBundle, pull, pushWithRole, s
 import { createBrowserLocalRuntime, PullSupersededError } from "../src/platform/browser-local.ts";
 import { MemoryJournaledBackend } from "./fixtures/memory-journaled-backend.ts";
 import { BASE_URL, BUNDLE, createRemoteFixture, type RemoteFixture } from "./fixtures/remote-fixture.ts";
-import { RemoteBackend } from "../../core/dist/remote-backend.js";
+import type { WireAuthority } from "../src/local-bundle.ts";
+import { fixturePorts } from "./fixtures/fixture-ports.ts";
 
 const NOW = "2026-09-10T12:00:00.000Z";
 const immediate = { sleep: async () => {}, lookupDelayMs: 0 };
@@ -104,7 +105,7 @@ function afterEachHeads(remote: StorageBackend, times: number, hook: () => Promi
 }
 
 /** A fresh wire adapter over the fixture recording each request, its status, and the `If-None-Match` it carried. */
-function countingRemote(fixture: RemoteFixture): { remote: RemoteBackend; requests: Array<{ method: string; path: string; status: number }>; ifNoneMatch: Array<string | null> } {
+function countingRemote(fixture: RemoteFixture): { remote: WireAuthority; requests: Array<{ method: string; path: string; status: number }>; ifNoneMatch: Array<string | null> } {
   const requests: Array<{ method: string; path: string; status: number }> = [];
   const ifNoneMatch: Array<string | null> = [];
   const fetchImpl = async (request: Request): Promise<Response> => {
@@ -113,7 +114,7 @@ function countingRemote(fixture: RemoteFixture): { remote: RemoteBackend; reques
     ifNoneMatch.push(request.headers.get("If-None-Match"));
     return response;
   };
-  return { remote: new RemoteBackend({ baseUrl: BASE_URL, bundle: BUNDLE, fetchImpl, maxRetries: 0 }), requests, ifNoneMatch };
+  return { remote: fixturePorts(BASE_URL, fetchImpl).remote, requests, ifNoneMatch };
 }
 
 async function body(local: LocalBundle, id: string): Promise<string> {

@@ -110,8 +110,7 @@ test("OSS build and lockfile carry no hosted deployment dependency", async () =>
 // (it reads through operations). Runtime registration is proved by the server and CLI relational
 // tests rather than by pinning handlers.
 test("generic wire source authorities remain public after hosted extraction", async () => {
-  const [remoteBackend, router, serverIndex, serverPackage, uiServerIndex, uiServerPackage] = await Promise.all([
-    readFile(path.join(root, "packages/core/src/remote-backend.ts"), "utf8"),
+  const [router, serverIndex, serverPackage, uiServerIndex, uiServerPackage] = await Promise.all([
     readFile(path.join(root, "packages/server/src/router.ts"), "utf8"),
     readFile(path.join(root, "packages/server/src/index.ts"), "utf8"),
     readFile(path.join(root, "packages/server/package.json"), "utf8").then(JSON.parse),
@@ -119,7 +118,6 @@ test("generic wire source authorities remain public after hosted extraction", as
     readFile(path.join(root, "packages/ui-server/package.json"), "utf8").then(JSON.parse),
   ]);
 
-  assert.match(remoteBackend, /export class RemoteBackend/);
   assert.match(router, /from ["']@superbee\/core\/storage["']/);
   assert.match(router, /from ["']@superbee\/core\/engine["']/);
   assert.match(router, /export function resolveWireRequest/);

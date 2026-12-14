@@ -3,11 +3,9 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { createBundleRouter } from "../../server/test/fixtures/one-bundle-router.js";
 import { FilesystemBackend } from "../src/backend.js";
 import { query, queryHeads } from "../src/engine.js";
 import { MemoryBackend } from "../src/memory-backend.js";
-import { RemoteBackend } from "../src/remote-backend.js";
 import { parseRecipeFiles } from "../src/recipes.js";
 import { versionOfBytes } from "../src/versioning.js";
 
@@ -20,31 +18,26 @@ const clocks = [
 ];
 
 for (const edition of [undefined, "0.1", "0.2", "0.3"]) {
-  test(`filesystem and server-backed remote preserve edition ${edition ?? "absent"} clock policy`, async () => {
+  test(`filesystem preserves edition ${edition ?? "absent"} clock policy`, async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "superbee-clock-codec-"));
     try {
       if (edition) await writeFile(path.join(root, "index.md"), `---\nokf_version: '${edition}'\n---\n`);
       const storedValue = (clock: (typeof clocks)[number]) =>
         edition === "0.2" || edition === "0.3" ? clock.value : clock.legacy;
       const backend = new FilesystemBackend(root);
-      const remote = new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl: createBundleRouter({ root, backend }) });
       for (const [index, clock] of clocks.entries()) {
         const id = `clock-${index}`;
         const raw = `---\ntype: Note\ntimestamp: ${clock.scalar}\n---\nOriginal\n`;
         await writeFile(path.join(root, `${id}.md`), raw);
-        for (const reader of [backend, remote]) {
-          const read = await reader.read(id);
-          assert.equal(read.doc.frontmatter.timestamp, storedValue(clock));
-          assert.equal(read.version, versionOfBytes(raw));
-        }
+        const read = await backend.read(id);
+        assert.equal(read.doc.frontmatter.timestamp, storedValue(clock));
+        assert.equal(read.version, versionOfBytes(raw));
       }
-      for (const reader of [backend, remote]) {
-        const rows = await query(reader);
-        const heads = await queryHeads(reader);
-        assert.equal(rows.length, clocks.length);
-        assert.deepEqual(rows.map((doc) => doc.frontmatter.timestamp), clocks.map(storedValue));
-        assert.deepEqual(heads.map((doc) => doc.frontmatter.timestamp), rows.map((doc) => doc.frontmatter.timestamp));
-      }
+      const rows = await query(backend);
+      const heads = await queryHeads(backend);
+      assert.equal(rows.length, clocks.length);
+      assert.deepEqual(rows.map((doc) => doc.frontmatter.timestamp), clocks.map(storedValue));
+      assert.deepEqual(heads.map((doc) => doc.frontmatter.timestamp), rows.map((doc) => doc.frontmatter.timestamp));
       // A malformed sibling exercises the filesystem scan fallback without changing valid rows.
       await writeFile(path.join(root, "malformed.md"), "---\ntype: [\n---\n");
       const skipped: string[] = [];
@@ -87,7 +80,6 @@ test("recipe decoding offers lossless v0.2 definitions without changing standalo
     }
   }
 });
-
 
 test("malformed root metadata retains legacy decoding, while root I/O errors still propagate", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "superbee-clock-root-"));

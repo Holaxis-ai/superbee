@@ -1,7 +1,7 @@
 /**
  * The platform contract kit in Node: every row of `platform-contract.ts` against a
  * request-driven runtime over the in-process remote fixture and browser-local runtimes over
- * both its wire backend and a structural host read adapter. Each session is a fresh authority seeded
+ * both the private router fixture and a structural host read adapter. Each session is a fresh authority seeded
  * with the synthetic bundle; the carrier can be cut off per session, and the fixture's write
  * knobs are flipped from here.
  *
@@ -28,10 +28,9 @@ import { createBundleRouter } from "../../server/test/fixtures/one-bundle-router
 
 import { bootstrap, openLocalBundle, UNSETTLED_STATES, type LocalBundle } from "../src/local-bundle.ts";
 import { createBrowserLocalRuntime, createRequestDrivenRuntime } from "../src/platform/index.ts";
-import { BASE_URL, BUNDLE, createRemoteFixture, type FixtureKnobs } from "./fixtures/remote-fixture.ts";
+import { BASE_URL, createRemoteFixture, type FixtureKnobs } from "./fixtures/remote-fixture.ts";
 import { hostReadAdapter } from "./fixtures/host-read-adapter.ts";
-import { RemoteBackend } from "../../core/dist/remote-backend.js";
-import { createRemoteOperationTransport } from "../../core/dist/remote-operations.js";
+import { fixturePorts } from "./fixtures/fixture-ports.ts";
 import {
   authorityHandle,
   CONTRACT_ACTOR,
@@ -55,7 +54,7 @@ const makeHarness = (structural: boolean): ContractHarness => ({
     const offline = { flag: false };
     const carrier = (request: Request): Promise<Response> =>
       offline.flag ? Promise.reject(new TypeError("fetch failed: client is offline")) : fixture.hosted(request);
-    const remote = new RemoteBackend({ baseUrl: BASE_URL, bundle: BUNDLE, fetchImpl: carrier, maxRetries: 0 });
+    const { remote, transport: wireTransport } = fixturePorts(BASE_URL, carrier);
     const factory = new IDBFactory();
     const locals: LocalBundle[] = [];
     const adapter = hostReadAdapter(remote, remote);
@@ -69,7 +68,6 @@ const makeHarness = (structural: boolean): ContractHarness => ({
       const local = openLocalBundle(name, { indexedDB: factory });
       locals.push(local);
       await bootstrap(readSide, local);
-      const wireTransport = createRemoteOperationTransport(remote);
       const transport: OperationTransport = {
         submit: async (intent, options) => {
           submissions += 1;
@@ -197,11 +195,11 @@ for (const structural of [false, true]) test(`${structural ? "host read adapter"
     const authority = new FilesystemBackend(root);
     // The reference router over the filesystem, served the same way the fixture serves memory.
     const hosted = createBundleRouter({ root, backend: authority }, { outcomes: new MemoryOperationOutcomeStore() });
-    const remote = new RemoteBackend({ baseUrl: BASE_URL, bundle: BUNDLE, fetchImpl: hosted, maxRetries: 0 });
+    const { remote, transport } = fixturePorts(BASE_URL, hosted);
     const adapter = hostReadAdapter(remote, remote);
     const readSide = structural ? adapter.backend : remote;
     await bootstrap(readSide, local);
-    const runtime = createBrowserLocalRuntime({ local, remote: readSide, transport: createRemoteOperationTransport(remote), write: immediate, actor: CONTRACT_ACTOR, now });
+    const runtime = createBrowserLocalRuntime({ local, remote: readSide, transport, write: immediate, actor: CONTRACT_ACTOR, now });
 
     const before = await runtime.read("notes/hand");
     assert.equal(before.provenance.state, "shared-confirmed");

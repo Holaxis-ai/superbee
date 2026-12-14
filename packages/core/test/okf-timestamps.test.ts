@@ -3,9 +3,7 @@ import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createBundleRouter } from "../../server/test/fixtures/one-bundle-router.js";
 import { FilesystemBackend } from "../src/backend.js";
-import { RemoteBackend } from "../src/remote-backend.js";
 import { invalidOkfTimestamps, assertAuthoredOkfTimestamps } from "../src/okf-timestamps.js";
 import { assertAuthoredOkfStandardFields } from "../src/okf-standard-fields.js";
 import { mutateDocument } from "../src/document-mutation.js";
@@ -137,7 +135,6 @@ test("v0.1 compatibility remains separate and v0.2 freshness does not infer a mi
   }
 });
 
-
 test("a CAS retry cannot reuse a legacy timestamp allowance from an obsolete head", async () => {
   const bundle = await harness();
   const legacy = { type: "Note", verified: [{ by: "human:reviewer", at: "2026-09-08" }] };
@@ -171,12 +168,9 @@ test("strict v0.2 freshness agrees across host zones for explicit and ambiguous 
   }
 });
 
-
-test("filesystem and remote authored validation agree while raw imports stay permissive", async () => {
+test("filesystem and memory authored validation agree while raw imports stay permissive", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "okf-offset-adapters-"));
-  const memory = new MemoryBackend();
-  const router = createBundleRouter({ root: "mem://offset-server", backend: memory });
-  const backends = [new FilesystemBackend(root), new RemoteBackend({ baseUrl: "http://wire.local", bundle: "offsets", fetchImpl: router })];
+  const backends = [new FilesystemBackend(root), new MemoryBackend()];
   try {
     for (const backend of backends) {
       const bundle = { root, backend };
@@ -191,7 +185,6 @@ test("filesystem and remote authored validation agree while raw imports stay per
     }
   } finally { await rm(root, { recursive: true, force: true }); }
 });
-
 
 test("a newly injected generation clock gets no legacy allowance even if its text is unchanged", async () => {
   const bundle = await harness();

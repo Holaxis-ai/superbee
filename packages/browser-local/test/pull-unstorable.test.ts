@@ -10,7 +10,7 @@ import { headsDigest, sortHeads, type DocumentHead, type WireCapabilities } from
 import { baseKey, bootstrap, commitLocal, openLocalBundle, pull, syncStatus, type LocalBundle, type PullMarker, type SharedBase } from "../src/local-bundle.ts";
 import { createBrowserLocalRuntime } from "../src/platform/browser-local.ts";
 import { MemoryJournaledBackend } from "./fixtures/memory-journaled-backend.ts";
-import type { RemoteBackend } from "../../core/dist/remote-backend.js";
+import type { WireAuthority } from "../src/local-bundle.ts";
 
 const BIG = { type: "Note", title: "Big", blob: "x".repeat(300 * 1024) };
 
@@ -64,7 +64,7 @@ class Authority {
         const rows = [...this.docs].map(([id, row]) => ({ id, frontmatter: row.frontmatter, body: row.body, version: row.version }));
         return { header: { digest: answer.digest, count: rows.length }, docs: (async function* () { yield* rows; })() };
       },
-    } as unknown as RemoteBackend;
+    } as unknown as WireAuthority;
   }
 }
 

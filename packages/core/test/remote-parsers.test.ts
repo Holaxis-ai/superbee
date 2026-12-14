@@ -2,9 +2,7 @@
  * The exported heads and snapshot parsers (`remote-parsers.ts`) over hand-built payloads: the
  * grammar `docs/WIRE-PROTOCOL.md` "Heads and snapshot" states, exercised without a router so a
  * host that serves the same grammar through routes of its own can read what the validators
- * admit and refuse. `wire-protocol.test.ts` keeps the same behavior pinned through
- * `RemoteBackend.heads` and `RemoteBackend.snapshot`; one agreement test here proves those are
- * thin callers over these functions.
+ * admit and refuse.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -14,7 +12,6 @@ import { MemoryBackend as ServerMemoryBackend } from "@superbee/core";
 
 import { writeDocVersioned } from "../src/bundle.js";
 import { headsDigest, type DocumentHead } from "../src/heads-digest.js";
-import { RemoteBackend, RemoteError as BackendRemoteError } from "../src/remote-backend.js";
 import { RemoteError } from "../src/remote-error.js";
 import {
   parseHeadsAnswer,
@@ -89,7 +86,6 @@ test("remote parsers: the subpath exports the two parsers, the two codes, and on
   assert.equal(SNAPSHOT_TRUNCATED, "SNAPSHOT_TRUNCATED");
   assert.equal(SNAPSHOT_DIGEST_MISMATCH, "SNAPSHOT_DIGEST_MISMATCH");
   assert.equal(remote.RemoteError, RemoteError, "the subpath's RemoteError is the parsers' class");
-  assert.equal(BackendRemoteError, RemoteError, "the backend re-exports the same class, so instanceof holds either way");
 });
 
 test("readSnapshotStream: a valid body resolves once the header is parsed, streams every document across chunk boundaries, and completes", async () => {
@@ -237,29 +233,22 @@ test("parseHeadsAnswer: a well-formed answer yields its rows and digest; a bad r
   rejects("an array", [heads]);
 });
 
-test("remote parsers: RemoteBackend.heads and RemoteBackend.snapshot agree with the parsers over the reference router's own answers", async () => {
+test("remote parsers: heads and snapshot agree on versions over the reference router", async () => {
   const serverBackend = new ServerMemoryBackend();
   const bundle: Bundle = { root: "mem://remote-parsers", backend: serverBackend };
   const router = createBundleRouter(bundle);
   for (const id of ["b", "a/x", "c"]) {
     await writeDocVersioned(bundle, { id, frontmatter: { type: "T", title: id, timestamp: T_DOC }, body: `body of ${id}` });
   }
-  const backend = new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl: router, maxRetries: 0 });
 
   const headsRes = await router(new Request("http://wire.local/v0/bundles/test/heads"));
-  assert.deepEqual(await backend.heads(), parseHeadsAnswer(await headsRes.json()));
+  const listing = parseHeadsAnswer(await headsRes.json());
 
   const snapshotRes = await router(new Request("http://wire.local/v0/bundles/test/snapshot"));
   const parsed = await readSnapshotStream(snapshotRes.body!, { status: snapshotRes.status });
-  const viaBackend = await backend.snapshot();
-  assert.deepEqual(parsed.header, viaBackend.header);
-  const docsOf = async (docs: AsyncIterable<SnapshotDocument>) => {
-    const out: SnapshotDocument[] = [];
-    for await (const doc of docs) out.push(doc);
-    return out;
-  };
-  const parsedDocs = await docsOf(parsed.docs);
-  assert.deepEqual(parsedDocs, await docsOf(viaBackend.docs));
-  assert.deepEqual(parsedDocs.map((doc) => doc.id), ["a/x", "b", "c"]);
-  assert.equal(parsed.header.digest, (await backend.heads())!.digest, "the snapshot header digest is the heads digest for the same state");
+  const docs: SnapshotDocument[] = [];
+  for await (const doc of parsed.docs) docs.push(doc);
+  assert.deepEqual(docs.map(({ id, version }) => ({ id, version })), listing.heads);
+  assert.deepEqual(docs.map(doc => doc.id), ["a/x", "b", "c"]);
+  assert.equal(parsed.header.digest, listing.digest);
 });
