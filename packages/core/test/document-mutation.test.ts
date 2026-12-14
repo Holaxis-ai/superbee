@@ -77,6 +77,21 @@ test("OKF 0.3 preparation separates stored revisions, content generation, and ve
   assert.equal(prepare({ id: original.id, ...verified.candidate }, verified.candidate).changed, false);
 });
 
+test("OKF 0.3 edits must follow retained reviews even without prior generation metadata", () => {
+  const verified = { by: "human:reviewer", at: "2026-07-16T14:00:00.000000001+02:00" };
+  const existing = { id: "notes/a", frontmatter: { type: "Note", verified }, body: "*Current*" };
+  const prepare = (at: string, body = "Revised") => prepareDocumentMutationCandidate(existing, { ...existing, body }, {
+    okfVersion: "0.3", id: existing.id, registry: EMPTY_REGISTRY, strict: false,
+    now: () => at, seedGenerationClock: false,
+  }).candidate;
+  const tied = "2026-07-16T12:00:00.000000001Z";
+  assert.equal(trustTier(prepare(tied, "_Current_").frontmatter, "0.3"), "human-reviewed");
+  assert.throws(() => prepare(tied), /verification/);
+  const edited = prepare("2026-07-16T12:00:00.000000002Z");
+  assert.deepEqual(edited.frontmatter.verified, verified);
+  assert.equal(trustTier(edited.frontmatter, "0.3"), "unverified");
+});
+
 test("OKF 0.3 preparation retains the meaning of block structure, literal text and claim keys", () => {
   const cases = [
     ["A line\nanother line", "A line  \nanother line"],

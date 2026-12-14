@@ -1,7 +1,8 @@
 import { parseTimestamp } from "./freshness.js";
 /** Pure document-shape policies applied before a normalized document reaches storage. */
 
-import { OkfActorError } from "./errors.js";
+import { trustTier } from "./verification.js";
+import { InvalidInputError, OkfActorError } from "./errors.js";
 import { isAbsentOkfValue, isOkfRecord as isRecord, okfValuesEqual as sameValue } from "./okf-authored-values.js";
 import { assertAuthoredOkfStandardFields } from "./okf-standard-fields.js";
 import { assertAuthoredOkfTimestamps } from "./okf-timestamps.js";
@@ -73,7 +74,7 @@ function withoutAutomaticMetadata(
 }
 
 type GenerationContext = { okfVersion: "0.2" }
-  | { okfVersion: "0.3"; id: ConceptId; markdown?: MarkdownRevision };
+  | { okfVersion: "0.3"; id: ConceptId; clock: "authoring" | "placeholder"; markdown?: MarkdownRevision };
 
 export function v02MeaningfulContentChanged(
   existing: Pick<OkfDocument, "frontmatter" | "body">,
@@ -253,6 +254,14 @@ function applyMetadata(opts: MutationMetadataOptions, context: GenerationContext
     }
   } else if (meaningfulChange) {
     generated.at = opts.meaningfulChangeAt;
+    // Equal instants count as reviewed on read. Refuse a real edit that would still
+    // look reviewed, without fabricating a later clock or erasing the history.
+    if (context.okfVersion === "0.3" && context.clock === "authoring"
+      && trustTier({ verified: frontmatter.verified, generated }, context.okfVersion) !== "unverified") {
+      throw new InvalidInputError(
+        "Document unchanged. The edit clock must be later than the latest verification. Retry after that instant or correct the clock or verification timestamp.",
+      );
+    }
     clockAuthored = true;
   } else if (existingGenerated) {
     if (hasOwn(existingGenerated, "at")) generated.at = existingGenerated.at;

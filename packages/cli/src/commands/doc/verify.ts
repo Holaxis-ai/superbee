@@ -130,7 +130,8 @@ export async function docVerify(argv: string[], deps: Partial<DocCliDeps>): Prom
   let clock: Date | undefined;
   if (values.at !== undefined) {
     const raw = values.at.trim();
-    const ms = parseIsoInstant(okfVersion === "0.3" && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00Z` : raw);
+    const instant = okfVersion === "0.3" && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00Z` : raw;
+    const ms = parseIsoInstant(instant);
     if (ms === null) {
       throw new CliError(
         "USAGE",
@@ -139,6 +140,10 @@ export async function docVerify(argv: string[], deps: Partial<DocCliDeps>): Prom
           : "--at must be a real ISO-8601 date-time WITH a timezone designator (e.g. 2026-09-07T12:00:00Z or 2026-09-07T14:00:00+02:00); a date-only, zone-less, or impossible calendar value is refused",
         { help: `${cliInvocation()} doc verify ${commandToken(id)} --actor ${commandToken(actor)} --at <iso-8601>` },
       );
+    }
+    // The operation clock is a Date. Rounding can put a review before the edit it verifies.
+    if (okfVersion === "0.3" && parseIsoInstant(instant, "ceil") !== ms) {
+      throw new CliError("USAGE", "Document unchanged. Supply --at with millisecond precision or omit it to use the current clock.");
     }
     clock = new Date(ms);
   }

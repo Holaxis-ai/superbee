@@ -178,7 +178,7 @@ function evolutionMetadata(
   id: ConceptId,
   opts: Parameters<typeof applyDocumentMutationMetadata>[0],
 ): ReturnType<typeof applyDocumentMutationMetadata> {
-  return applyDocumentMutationMetadata(opts, okfVersion === "0.3" ? { okfVersion, id } : { okfVersion });
+  return applyDocumentMutationMetadata(opts, okfVersion === "0.3" ? { okfVersion, id, clock: "placeholder" } : { okfVersion });
 }
 
 function comparableRecipeDoc(doc: OkfDocument, okfVersion: string): OkfDocument {

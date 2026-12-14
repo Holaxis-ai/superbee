@@ -1845,6 +1845,19 @@ function changeOrderedList(doc: OkfDocument, keys: string[], change: (values: st
   return edited;
 }
 
+test("OKF 0.3 recipe evolution compares reviews against the real edit time, not the plan placeholder", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(NOW) });
+  const { bundle, backend } = await orderedListBundle("0.3");
+  const id = "conventions/order";
+  const { doc } = await backend.read(id);
+  const verified = { by: "human:reviewer", at: "2026-10-01" };
+  await backend.write(id, { ...doc, frontmatter: { ...doc.frontmatter, generated: { by: "human:writer", at: "2026-09-01" }, verified } });
+  await evolve(bundle, orderedListRecipe("2"));
+  const { frontmatter } = await readDoc(bundle, id);
+  assert.deepEqual(frontmatter.verified, verified);
+  assert.equal((frontmatter.generated as { at: string }).at, NOW);
+});
+
 test("list order: direct, stepped and fresh installs agree across supported editions", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse(NOW) });
   for (const edition of ["0.1", "0.2", "0.3"] as const) {

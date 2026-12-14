@@ -9,6 +9,7 @@ import {
   OperationRefusal,
   TRUST_TIERS,
   answerSchema,
+  documentsUpdate,
   documentsVerify,
   documentsVerifyContract,
   runOperation,
@@ -69,6 +70,26 @@ test("the door's actor is the verifier and its clock the instant; body and other
     assert.deepEqual(doc.frontmatter.generated, GENERATED);
     assert.equal(doc.frontmatter.superbee_updated_by, "human:ada");
     assert.equal(doc.body, "Body.\n");
+  }
+});
+
+test("a writer clock at or behind a review refuses a 0.3 edit before storage", async () => {
+  for (const edition of ["0.2", "0.3"]) {
+    const { store, version } = await bundle(edition);
+    const documentId = "tasks/a";
+    const reviewed = data(await run(store, { documentId, expectedVersion: version }));
+    const update = (delta: number) => runOperation(documentsUpdate,
+      { documentId, body: "Revised.\n", expectedVersion: reviewed.version },
+      { store, actor: "process:writer" }, context({ now: new Date(Date.parse(NOW) + delta) }));
+    if (edition === "0.3") {
+      for (const delta of [-1000, 0]) {
+        const answer = await update(delta);
+        assert.equal(answer.ok, false);
+        if (!answer.ok) assert.equal(answer.error.writeState, "not_applied");
+        assert.equal((await store.read(documentId)).version, reviewed.version);
+      }
+    }
+    assert.equal((await update(edition === "0.3" ? 1 : 0)).ok, true);
   }
 });
 
