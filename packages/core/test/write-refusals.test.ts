@@ -75,8 +75,9 @@ test("link add: cross-bundle targets", () => {
   assert.equal(refused(() => planQualifiedLinkAdd("a b", "beers"), LinkAddRefusedError).reason, "qualified_target_invalid");
 });
 
-test("bundle id: created, kept fields, and the two refusals", () => {
+test("bundle id: create, preserve existing fields and refuse invalid or conflicting declarations", () => {
   assert.deepEqual(bundleIdDeclaration(undefined, "acme"), { frontmatter: { type: BUNDLE_NAME_DOC_TYPE, bundle_id: "acme" }, body: "" });
+  assert.equal(refused(() => bundleIdDeclaration(undefined, "Not valid"), BundleIdRefusedError).reason, "invalid_bundle_id");
   const stored = doc(BUNDLE_NAME_DOC_ID, { type: BUNDLE_NAME_DOC_TYPE, title: "T", bundle_id: "old" }, "b");
   assert.deepEqual(refused(() => bundleIdDeclaration(stored, "acme"), BundleIdRefusedError).refusal,
     { reason: "bundle_id_differs", current: "old", requested: "acme" });

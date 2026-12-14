@@ -119,6 +119,23 @@ test("bundle id set on an existing docs/bundle changes only bundle_id; the same 
   }
 });
 
+test("bundle id set repairs an invalid legacy value without deleting the document", async () => {
+  const fx = await fixture("0.2");
+  try {
+    const id = "docs/bundle";
+    await writeDoc(fx.bundle, { id, frontmatter: { type: "Bundle Name", bundle_id: "Not valid", title: "Town" }, body: "Keep me.\n" });
+    const receipt = await bundleId(fx, "hm-town");
+    assert.equal(receipt.previous, "Not valid");
+    const repaired = await readDoc(fx.bundle, id);
+    assert.equal(declaredBundleId(repaired), "hm-town");
+    assert.equal(repaired.frontmatter.title, "Town");
+    assert.equal(repaired.body, "Keep me.\n");
+    await rejectsWith(() => bundleId(fx, "another"), "CONFLICT", "BUNDLE_ID_DIFFERS");
+  } finally {
+    await fx.cleanup();
+  }
+});
+
 test("bundle id set never changes a declared id: the refusal says what is true, and its suggested command runs as printed", async () => {
   const fx = await fixture();
   try {

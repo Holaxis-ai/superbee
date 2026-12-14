@@ -96,6 +96,31 @@ test("every door: docs/bundle keeps its declared id through a replace or an upda
   await saves(update("docs/bundle", { title: "Renamed" }));
 });
 
+test("a first bundle declaration must be portable on create, update and replace", async () => {
+  const id = "docs/bundle";
+  const unnamed = async (backend: MemoryBackend, versions: Record<string, string>) => {
+    versions[id] = await backend.write(id, { id, frontmatter: { type: "Bundle Name" }, body: "" });
+  };
+  for (const bundle_id of ["Not valid", 42]) {
+    const fields = { type: "Bundle Name", bundle_id };
+    await refused(create(id, fields), id, BundleIdRefusedError, "invalid_bundle_id", async (backend, versions) => {
+      await backend.delete(id, { expectedVersion: versions[id]! });
+    });
+    await refused(update(id, { bundle_id }), id, BundleIdRefusedError, "invalid_bundle_id", unnamed);
+    await refused(replace(id, fields, ""), id, BundleIdRefusedError, "invalid_bundle_id", unnamed);
+  }
+});
+
+test("unrelated fields and existing malformed ids survive edits without becoming declarations", async () => {
+  for (const type of ["Note", "Bundle Name"]) {
+    const { backend, versions } = await store();
+    const id = "docs/bundle";
+    versions[id] = await backend.write(id, { id, frontmatter: { type, bundle_id: "Not valid" }, body: "" });
+    await update(id, { title: "Edited" })(backend, versions);
+    assert.equal((await backend.read(id)).doc.frontmatter.bundle_id, "Not valid");
+  }
+});
+
 test("every door: another document is not taken over as docs/bundle", async () => {
   await refused(update("docs/bundle", { type: "Bundle Name", bundle_id: "mine" }),
     "docs/bundle",
@@ -105,6 +130,24 @@ test("every door: another document is not taken over as docs/bundle", async () =
       versions["docs/bundle"] = await backend.write("docs/bundle", { id: "docs/bundle", frontmatter: { type: "Bundle Name Draft", title: "Unrelated" }, body: "" });
     },
   );
+});
+
+test("a missing identity permits a dependency, a failed identity read leaves the declaration unchanged", async () => {
+  const { backend, versions } = await store();
+  const id = "docs/dependencies";
+  const write = update(id, { dependencies: { me: { bundle_id: "here-bundle" } } });
+  const read = backend.read.bind(backend);
+  backend.read = async (key) => {
+    if (key === "docs/bundle") throw Object.assign(new Error("identity unavailable"), { code: "EIO" });
+    return read(key);
+  };
+  await assert.rejects(write(backend, versions), (error: unknown) =>
+    error instanceof OperationRefusal && error.code === "internal_error" && error.details?.writeState === "not_applied");
+  assert.equal((await backend.read(id)).version, versions[id]);
+  backend.read = read;
+  await backend.delete("docs/bundle", { expectedVersion: versions["docs/bundle"]! });
+  await write(backend, versions);
+  assert.notEqual((await backend.read(id)).version, versions[id]);
 });
 
 test("every door: docs/dependencies gains no problem the parser drops, through create, update or replace", async () => {
