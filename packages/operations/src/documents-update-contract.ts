@@ -17,8 +17,19 @@ import { defineContract } from "./operation.js";
 
 const sourceSelector = z.union([z.object({ id: z.string() }).strict(), z.object({ resource: z.string() }).strict()]);
 const sourceEntry = z.object({ resource: z.string(), id: z.string().optional() }).passthrough();
-// Exclude only the exact names with dedicated entry schemas, in both parsing and discovery.
-const kindListField = /^(?!(?:tags|sources)$)/;
+// Only the exact names tags and sources have dedicated entry schemas. RE2 clients
+// cannot use lookahead, and the hosted checker cannot use JSON Schema's "not".
+// Match a shorter prefix, a differing character, or any suffix after either name.
+const kindListField = new RegExp(
+  [
+    "^$",
+    "^[^ts]",
+    ...["tags", "sources"].flatMap((name) => [
+      ...Array.from(name.slice(1), (letter, i) => `^${name.slice(0, i + 1)}($|[^${letter}])`),
+      `^${name}[\\s\\S]`,
+    ]),
+  ].join("|"),
+);
 
 /** One field action, as a caller sends it. Core decides which fields it may name and what it does. */
 export const fieldActionSchema = z.union([
@@ -43,9 +54,8 @@ export const fieldActionSchema = z.union([
       action: z.literal("replace-all"),
       field: z
         .string()
-        .refine((field) => kindListField.test(field), "Use strings for tags and objects with a resource string for sources.")
+        .regex(kindListField, "Use strings for tags and objects with a resource string for sources.")
         .meta({
-          pattern: kindListField.source,
           description: "A field the document's Kind declares as string-list or https-url-list.",
         }),
       // Core checks members after resolving the Kind, so a bad member still gives field_action_refused.

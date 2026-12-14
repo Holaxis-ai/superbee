@@ -113,7 +113,12 @@ test("replace-all advertises the entry shapes the operation accepts for tags, so
   const types = { labels: "string-list", sources_extra: "https-url-list" };
   const labelled = { ...TASK, fields: { ...TASK.fields, optional: ["owner", ...Object.keys(types)], types } };
   await store.write("conventions/task", { id: "conventions/task", frontmatter: labelled, body: "" });
-  const advertised = new Ajv().compile(jsonSchema(documentsUpdateContract.input));
+  const schema = jsonSchema(documentsUpdateContract.input);
+  assert.doesNotMatch(JSON.stringify(schema), /"pattern":"[^"]*\(\?[=!<]/, "RE2 clients cannot compile lookaround");
+  const advertised = new Ajv().compile(schema);
+  for (const field of ["tag", "tags_extra", "source", "sources_extra", "sourced", "stage"]) {
+    assert.ok(advertised({ documentId: "tasks/b", fieldAction: { action: "replace-all", field, value: ["x"] } }), field);
+  }
   for (const [change, expected] of [
     [{ field: "tags", value: ["x"] }, "ok"],
     [{ field: "sources", value: [{ resource: "https://example.com", title: "Example" }] }, "ok"],
