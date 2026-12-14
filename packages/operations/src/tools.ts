@@ -129,7 +129,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = Object.freeze([
     documentsDeleteContract,
     "delete_document",
     "Remove a Superbee document",
-    "Remove one ordinary document from the bundle at the exact version from a read. The document's history is kept; this is not erasure. Links to it from other documents are not checked or changed. A document already gone answers ok with changed: false, whatever version was sent; a stale version on a document still there answers version_conflict. After a conflict or uncertain removal, read the same document before trying again.",
+    "Remove one ordinary document from the bundle at the exact version from a read. History retention depends on the storage backend. Links to it from other documents are not checked or changed. A document already gone answers ok with changed: false, whatever version was sent; a stale version on a document still there answers version_conflict. After a conflict or uncertain removal, read the same document before trying again.",
     write(true, true),
   ),
   row(
