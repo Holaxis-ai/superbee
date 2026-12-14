@@ -5,7 +5,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const r = (p) => resolve(root, p);
 
 const core = JSON.parse(readFileSync(r("../core/package.json"), "utf8"));
-const coreSources = {};
+const coreSources = new Map();
 for (const [key, entry] of Object.entries(core.exports).sort(([a], [b]) => b.length - a.length)) {
   const target = /^\.\/dist\/([\w-]+(?:\/[\w-]+)*)\.js$/.exec(entry?.default);
   if (!/^\.(\/[\w-]+)*$/.test(key) || !target ||
@@ -14,7 +14,7 @@ for (const [key, entry] of Object.entries(core.exports).sort(([a], [b]) => b.len
   }
   const source = r(`../core/src/${target[1]}.ts`);
   if (!statSync(source).isFile()) throw new Error(`Missing Core source: ${source}`);
-  coreSources[core.name + key.slice(1)] = source;
+  coreSources.set(core.name + key.slice(1), source);
 }
 
 // esbuild aliases match prefixes (even "kinds/"). Reject undeclared specifiers,
@@ -23,13 +23,13 @@ const coreExportGuard = {
   name: "core-source",
   setup(build) {
     build.onResolve({ filter: /^@superbee\/core(\/|$)/ }, ({ path }) => {
-      if (!Object.hasOwn(coreSources, path)) throw new Error(`Unknown Core export: ${path}`);
+      if (!coreSources.has(path)) throw new Error(`Unknown Core export: ${path}`);
     });
   },
 };
 
 const workspaceAliases = {
-  ...coreSources,
+  ...Object.fromEntries(coreSources),
   // jsonc-parser's package "main" points at a UMD build whose relative require() calls cannot
   // survive inside our one-file ESM artifact. Pin its published ESM entry for bundling while
   // ordinary TypeScript/tests continue to consume the package's declared typings.
