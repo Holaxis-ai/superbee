@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import Ajv from "ajv";
 import { MemoryBackend } from "@superbee/core/memory-backend";
 import type { StorageBackend } from "@superbee/core/storage";
 import {
@@ -107,21 +108,35 @@ test("a field action changes tags alone and reports its scope", async () => {
   assert.deepEqual((await store.read("tasks/b")).doc.frontmatter.tags, ["home", "garden"]);
 });
 
-test("replace-all takes a list field the Kind declares, as well as tags and sources, and nothing it refused before", async () => {
+test("replace-all advertises the entry shapes the operation accepts for tags, sources and Kind lists", async () => {
   const { store } = await bundle();
-  const labelled = { ...TASK, fields: { ...TASK.fields, optional: ["owner", "labels"], types: { labels: "string-list" } } };
+  const types = { labels: "string-list", sources_extra: "https-url-list" };
+  const labelled = { ...TASK, fields: { ...TASK.fields, optional: ["owner", ...Object.keys(types)], types } };
   await store.write("conventions/task", { id: "conventions/task", frontmatter: labelled, body: "" });
-  const version = await store.write("tasks/c", { id: "tasks/c", frontmatter: { type: "Task", title: "C", stage: "open", labels: ["a"] }, body: "" });
-  const answer = await run(store, { documentId: "tasks/c", expectedVersion: version, fieldAction: { action: "replace-all", field: "labels", value: ["b", "c"] } });
-  assert.equal(answer.ok, true);
-  assert.deepEqual((await store.read("tasks/c")).doc.frontmatter.labels, ["b", "c"]);
-  const accepts = (fieldAction: unknown) => documentsUpdateContract.input.safeParse({ documentId: "tasks/c", fieldAction }).success;
-  assert.equal(accepts({ action: "replace-all", field: "tags", value: ["x"] }), true);
-  assert.equal(accepts({ action: "replace-all", field: "sources", value: [{ resource: "https://example.com" }] }), true);
-  assert.equal(accepts({ action: "replace-all", field: "tags", value: [1] }), false);
-  assert.equal(accepts({ action: "replace-all", field: "sources", value: [{}] }), false);
-  assert.equal(accepts({ action: "replace-all", field: "labels", value: "b" }), false);
-  assert.equal(accepts({ action: "replace-all", field: "labels", value: ["b"], extra: 1 }), false);
+  const advertised = new Ajv().compile(jsonSchema(documentsUpdateContract.input));
+  for (const [change, expected] of [
+    [{ field: "tags", value: ["x"] }, "ok"],
+    [{ field: "sources", value: [{ resource: "https://example.com", title: "Example" }] }, "ok"],
+    [{ field: "labels", value: ["b", "c"] }, "ok"],
+    [{ field: "sources_extra", value: ["https://example.com"] }, "ok"],
+    [{ field: "labels", value: [] }, "ok"],
+    [{ field: "tags", value: [5] }, "invalid_input"],
+    [{ field: "sources", value: [5] }, "invalid_input"],
+    [{ field: "sources", value: ["text"] }, "invalid_input"],
+    [{ field: "sources", value: [{}] }, "invalid_input"],
+    [{ field: "labels", value: "b" }, "invalid_input"],
+    [{ field: "labels", value: ["b"], extra: 1 }, "invalid_input"],
+    [{ field: "labels", value: ["a", 5] }, "field_action_refused"],
+  ] as const) {
+    const before = await store.read("tasks/b");
+    const input = { documentId: "tasks/b", expectedVersion: before.version, fieldAction: { action: "replace-all", ...change } };
+    assert.equal(advertised(input), expected === "ok", JSON.stringify(change));
+    const answer = await run(store, input);
+    assert.equal(answer.ok ? "ok" : answer.error.code, expected, JSON.stringify(change));
+    const after = await store.read("tasks/b");
+    if (answer.ok) assert.deepEqual(after.doc.frontmatter[change.field], change.value);
+    else assert.equal(after.version, before.version);
+  }
 });
 
 test("a stale version is version_conflict with the current one, and nothing changes", async () => {
@@ -263,7 +278,7 @@ test("an input refusal says nothing was saved and names what to fix", async () =
     await at({ setFields: { owner: ["ada"] } }),
     issue(
       "setFields.owner",
-      "setFields takes no lists. A link is a Markdown link in the body, not a frontmatter field. Change tags or sources with fieldAction; send other lists with replace_document.",
+      "setFields takes no lists. Put links in the Markdown body. Send fieldAction replace-all with the full list for tags, sources or a Kind field typed string-list or https-url-list. Include expectedVersion. For other lists, use replace_document.",
     ),
   );
   assert.deepEqual(await at({ fieldAction: { action: "set", field: "actor", value: "x" } }), issue("fieldAction.field", MANAGED));

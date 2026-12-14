@@ -27,13 +27,16 @@ export const MANAGED_FIELDS: ReadonlySet<string> = new Set([
 /** Object keys no caller may name anywhere in a write. */
 export const UNSAFE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
+export const REPLACE_ALL_GUIDANCE =
+  "Send fieldAction replace-all with the full list for tags, sources or a Kind field typed string-list or https-url-list.";
+
 /**
  * The message of each document-write refusal but `invalid_input`, the same for every write that
  * gives it. `invalid_input` is worded per write, in its contract.
  */
 export const DOCUMENT_WRITE_MESSAGES = Object.freeze({
   field_action_refused:
-    "The field change was refused; no change was saved. Use fieldAction add/remove/edit/replace-all for tags or sources. Read the document or retained candidate, select a source by exact id (or unique id-less resource), and supply the observed version for edit/replace-all. Nested collections outside tags/sources require a supported complete-document authoring route.",
+    `The field change was refused. Nothing was saved. Use fieldAction add or remove for tags or sources. ${REPLACE_ALL_GUIDANCE} Select a source to edit or remove by exact id or unique id-less resource. For edit or replace-all, supply the version you read from the document or retained candidate. Other nested collections require a complete-document write.`,
   document_not_found: "The document was not found.",
   document_exists: "The document already exists; read it before making changes.",
   version_conflict: "The document changed; read it and reconcile your changes before trying again.",

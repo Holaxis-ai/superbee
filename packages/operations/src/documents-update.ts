@@ -3,7 +3,7 @@
  * version the caller read.
  *
  * The change is frontmatter fields to set or remove, one passage of the body or a whole new body,
- * or one field action (tags and sources) that Core applies to the stored document. Core validates
+ * or one field action that Core applies to the stored document. Core validates
  * the result strictly against its Kind, keeps the managed frontmatter, refreshes OKF 0.1's
  * `timestamp` and saves with a compare-and-swap on `expectedVersion`, so a document changed since
  * the read answers `version_conflict`. A caller may omit `expectedVersion`: then each attempt reads
@@ -22,7 +22,7 @@ import { FieldActionError, type FieldAction, type FieldActionScope } from "@supe
 import type { KindRegistry } from "@superbee/core/kinds";
 import type { OkfDocument } from "@superbee/core/storage";
 import type { z } from "zod";
-import { MANAGED_FIELDS, UNSAFE_KEYS, type InputIssue } from "./document-write-schemas.js";
+import { MANAGED_FIELDS, REPLACE_ALL_GUIDANCE, UNSAFE_KEYS, type InputIssue } from "./document-write-schemas.js";
 import {
   MANAGED_MESSAGE,
   bodyReplacePosture,
@@ -74,8 +74,7 @@ function checkData({ setFields, removeFields, fieldAction }: UpdateInput): void 
   if (removeFields?.includes("type")) throw typeRemoved();
   if (setFields !== undefined) {
     checkJsonData(setFields, "setFields", {
-      listMessage:
-        "setFields takes no lists. A link is a Markdown link in the body, not a frontmatter field. Change tags or sources with fieldAction; send other lists with replace_document.",
+      listMessage: `setFields takes no lists. Put links in the Markdown body. ${REPLACE_ALL_GUIDANCE} Include expectedVersion. For other lists, use replace_document.`,
     });
     for (const key of Object.keys(setFields)) {
       if (MANAGED_FIELDS.has(key)) throw invalidInput(`setFields.${key}`, MANAGED_MESSAGE);

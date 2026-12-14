@@ -59,6 +59,7 @@
   },
   "devDependencies": {
     "@superbee/core": "*",
+    "ajv": "^8.18.0",
     "typescript": "^5.4.0",
     "zod": "4.6.7"
   }

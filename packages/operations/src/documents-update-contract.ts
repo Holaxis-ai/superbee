@@ -1,7 +1,7 @@
 /**
  * `documents.update.v1`'s contract: change part of one stored document at the version a caller
  * read. Send only the change: `setFields` and `removeFields` for frontmatter, `bodyEdit` for one
- * passage or `body` for a whole new body; or `fieldAction` alone, for tags and sources. It never
+ * passage or `body` for a whole new body, or `fieldAction` alone for a single field. It never
  * creates, never changes managed frontmatter, and changes a document's type only where the door
  * allows it.
  *
@@ -10,13 +10,15 @@
  */
 import { z } from "zod";
 import { documentIdSchema, versionSchema } from "./document-schemas.js";
-import { documentWriteMessages, writeDataShape, writeErrorShape, writeFields } from "./document-write-schemas.js";
+import { REPLACE_ALL_GUIDANCE, documentWriteMessages, writeDataShape, writeErrorShape, writeFields } from "./document-write-schemas.js";
 import { DOCUMENT_WRITE_INPUT_BYTES, DOCUMENT_WRITE_OUTPUT_BYTES } from "./documents-create-contract.js";
 import { integer } from "./json-schema.js";
 import { defineContract } from "./operation.js";
 
 const sourceSelector = z.union([z.object({ id: z.string() }).strict(), z.object({ resource: z.string() }).strict()]);
 const sourceEntry = z.object({ resource: z.string(), id: z.string().optional() }).passthrough();
+// Exclude only the exact names with dedicated entry schemas, in both parsing and discovery.
+const kindListField = /^(?!(?:tags|sources)$)/;
 
 /** One field action, as a caller sends it. Core decides which fields it may name and what it does. */
 export const fieldActionSchema = z.union([
@@ -39,8 +41,15 @@ export const fieldActionSchema = z.union([
   z
     .object({
       action: z.literal("replace-all"),
-      field: z.string().refine((field) => field !== "tags" && field !== "sources"),
-      value: z.array(z.unknown()),
+      field: z
+        .string()
+        .refine((field) => kindListField.test(field), "Use strings for tags and objects with a resource string for sources.")
+        .meta({
+          pattern: kindListField.source,
+          description: "A field the document's Kind declares as string-list or https-url-list.",
+        }),
+      // Core checks members after resolving the Kind, so a bad member still gives field_action_refused.
+      value: z.array(z.unknown()).meta({ items: { type: "string" } }),
     })
     .strict(),
 ]);
@@ -125,7 +134,7 @@ export const documentsUpdateContract = defineContract({
   refusals: UPDATE_REFUSALS,
   messages: documentWriteMessages(
     UPDATE_REFUSALS,
-    "The update input is invalid; nothing was saved. Send setFields, removeFields, bodyEdit or body; or fieldAction alone, for tags and sources. expectedVersion is optional (send it to refuse a change made since your read), except that a whole new body, or a fieldAction edit or replace-all, needs it. Do not send managed fields or type.",
+    `The update input is invalid. Nothing was saved. Send setFields, removeFields, bodyEdit or body, or send fieldAction alone. ${REPLACE_ALL_GUIDANCE} A whole new body or a fieldAction edit or replace-all needs expectedVersion. For other changes, send it to refuse changes since your read. Do not send managed fields or remove type.`,
   ),
   error: { ...writeErrorShape, fieldActionDetails: fieldActionDetailsSchema.optional() },
   writes: true,
