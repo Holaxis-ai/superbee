@@ -9,7 +9,7 @@ import path from "node:path";
 import { sync } from "../../src/commands/sync.js";
 import { defaultHostedAuthDeps } from "../../src/hosted-auth/session.js";
 
-const cfg = JSON.parse(process.env.QA_CHILD!) as { home: string; cwd: string; folder: string; bridge: string; token: string; killAt: number };
+const cfg = JSON.parse(process.env.QA_CHILD!) as { home: string; cwd: string; folder: string; bridge: string; token: string; killAt: number; argv?: string[] };
 let step = 0;
 function tick(label: string): void {
   step += 1;
@@ -60,7 +60,7 @@ const bridged = (async (input: string | URL | Request, init?: RequestInit) => {
 const auth = defaultHostedAuthDeps(cfg.home, { env: { SUPERBEE_ACCESS_TOKEN: cfg.token }, fetch: async () => { throw new Error("no sign-in"); } });
 let code = 0;
 try {
-  await sync(["--dir", cfg.folder], {
+  await sync(["--dir", cfg.folder, ...(cfg.argv ?? [])], {
     stdout: () => {},
     auth,
     cwd: cfg.cwd,
