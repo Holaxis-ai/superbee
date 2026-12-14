@@ -26,6 +26,7 @@ function snapshot(directory) {
       writeStates: contract.writes ? contract.writeStates ?? api.WRITE_STATES : [],
       maximumInputBytes,
       maximumOutputBytes,
+      largeAnswer: contract.largeAnswer === true,
       refusals,
       retryable: refusals.filter((code) => api.retryableFor(contract, code)),
       input: api.jsonSchema(contract.input),
