@@ -12,9 +12,7 @@ import { renderUsage } from "../output.js";
 // enumerable, since there is no registry of "every recipe folder that might exist on disk
 // somewhere." A `recipes --path <dir>` inspect is reserved, not built.
 //
-// The catalog is the CLI's own, read locally. What it reads from a bundle, the documents under
-// conventions/ and connectors/, it reads through the operations (`documents.query.v1`, then
-// `documents.read.v1` for each), and Core's recipe-lifecycle rules judge them, as client code.
+// Core checks recipe stamps against whole local definitions, including oversized heads.
 import { parseArgs } from "node:util";
 import type { Bundle } from "@superbee/core";
 import {
@@ -38,11 +36,11 @@ import {
   type InstalledRecipeRow,
 } from "@superbee/core/recipe-lifecycle";
 import { builtinNames, resolveRecipe, type LoadedRecipe } from "../recipe-source.js";
-import { readEveryDocument } from "./list.js";
+import { backendFor } from "@superbee/core/bundle-ops";
+import { localInventory } from "@superbee/operations/local";
 
-/** The whole documents under `prefix`, by id, read through the operations. */
 async function documentsUnder(bundle: Bundle, prefix: string): Promise<Map<ConceptId, OkfDocument>> {
-  const { documents } = await readEveryDocument(bundle, { prefix });
+  const { documents } = await localInventory(backendFor(bundle), prefix);
   return new Map(documents.map((doc) => [doc.id, doc]));
 }
 import { commandFragment, commandLiteral, commandQuoted, commandToken, type CommandPrefix, type CommandText } from "../command-text.js";

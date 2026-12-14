@@ -2974,6 +2974,28 @@ test("shared convention: the second shipped recipe names the convention another 
   }
 });
 
+test("recipes detects drift on a readable convention beyond the listing's skipped examples", async () => {
+  const dir = await tempDir();
+  try {
+    await init(["--dir", dir, "--okf-version", "0.2"], { stdout: () => {} });
+    const description = "a".repeat(17 * 1024);
+    for (let i = 0; i < 20; i++) {
+      await writeFile(path.join(dir, "conventions", `a-${i}.md`), `---\ntype: Convention\ngoverns: Item${i}\ndescription: ${description}\n---\n`);
+    }
+    await editConventionFile(dir, "conventions/context-note", (frontmatter) => {
+      frontmatter.description = description;
+      frontmatter.fields = { required: ["title"], optional: ["mood"] };
+    });
+    const result = await runJson(recipes, ["--dir", dir]);
+    const row = (result.recipes as { name: string; applied: boolean; drift?: boolean }[]).find(r => r.name === "context-notes");
+    assert.equal(row?.applied, true);
+    assert.equal(row.drift, true);
+    assert.equal((result.installed as { state: string }[])[0]!.state, "diverged");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("T12: recipes reports each recipe's stamp state: installed, partial, diverged, unknown, with records, missing ids and the capped unstamped list", async () => {
   const dir = await tempDir();
   try {

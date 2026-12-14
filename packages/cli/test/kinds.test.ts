@@ -1557,6 +1557,26 @@ test("kinds --help documents the order field", () => {
   });
 });
 
+test("kinds coverage counts every readable Note even when consecutive heads exceed the listing bound", async () => {
+  const dir = await tempDir();
+  try {
+    await initBundle(dir, { okfVersion: "0.2" });
+    await writeDoc({ root: dir }, { id: "conventions/note", frontmatter: { type: CONVENTION_TYPE, governs: "Note", fields: { required: ["title"] } }, body: "" });
+    const description = "a".repeat(17 * 1024);
+    for (let i = 0; i < 21; i++) {
+      await writeFile(path.join(dir, `note-${i}.md`), `---\ntype: Note\ntitle: Note ${i}\ndescription: ${description}\n---\n`);
+    }
+    const result = await runJson(kinds, ["--dir", dir, "--coverage"]);
+    assert.equal((result.kinds as { records: number }[])[0]!.records, 21);
+    const coverage = result.coverage as { documents: number; complete: boolean; skipped_documents: number };
+    assert.equal(coverage.documents, 22);
+    assert.equal(coverage.complete, true);
+    assert.equal(coverage.skipped_documents, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("kinds coverage is fixed-time local/read-only and retains registry warnings and malformed scan facts", async () => {
   const { dir, cleanup } = await makeSeededBundle();
   try {

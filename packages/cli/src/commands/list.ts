@@ -46,7 +46,6 @@ import {
   progressStatusCoordinate,
   projectKindForAuthoring,
   type Bundle,
-  type OkfDocument,
   type HeadResult,
   type KindRegistry,
   type QueryFilter,
@@ -58,7 +57,6 @@ import {
   QUERY_OVERSIZED_HEAD_REASON,
   QUERY_UNENCODABLE_HEAD_REASON,
   documentsQuery,
-  documentsRead,
 } from "@superbee/operations";
 import { backendFor } from "@superbee/core/bundle-ops";
 import { cliOperationContext, runLenient } from "../local-operations.js";
@@ -513,9 +511,9 @@ interface QueriedHeads {
  * Every head matching `filter`, in id order, through `documents.query.v1` one page of at most its
  * maximum at a time. Documents the operation leaves out (unparsable, over its frontmatter bound, or
  * not encodable as JSON) are added to `skipped` with its reason. A page that names as many as the
- * operation names is read again in smaller pages, so the rest are named too.
+ * operation names is retried in smaller pages. Consecutive skips can still exceed that bound.
  */
-export async function queryEveryHead(
+async function queryEveryHead(
   bundle: Bundle,
   filter: QueryFilter & { fieldsAnyOf?: Record<string, string[]>; open?: boolean },
   skipped: { id: string; reason: string }[],
@@ -561,7 +559,7 @@ export async function queryEveryHead(
     const page = await runLenient(documentsQuery, { store }, { ...filter, order: "id", after, limit }, context);
     if ((page.skipped?.length ?? 0) >= QUERY_MAX_SKIPPED) {
       if (limit > 1) {
-        // The operation names a bounded number; a smaller page names the rest.
+        // Smaller pages can separate skips with matching rows between them.
         limit = Math.ceil(limit / 2);
         continue;
       }
@@ -576,37 +574,4 @@ export async function queryEveryHead(
     limit = QUERY_MAX_DOCUMENTS;
   }
   return { heads, oversized, unencodable, unnamed };
-}
-
-/** How many whole-document reads {@link readEveryDocument} keeps in flight. */
-const WHOLE_READS = 16;
-
-/**
- * Every whole document matching `filter`, in id order, through the operations: each id from
- * `documents.query.v1` ({@link queryEveryHead}, including the heads it leaves out, which a whole
- * read may still answer, such as one over its frontmatter bound), and each document through
- * `documents.read.v1`. A document that does not read whole (its frontmatter does not parse) is
- * left out, its id in `skipped`.
- */
-export async function readEveryDocument(bundle: Bundle, filter: QueryFilter): Promise<{ documents: OkfDocument[]; skipped: string[] }> {
-  const left: { id: string; reason: string }[] = [];
-  const { heads } = await queryEveryHead(bundle, filter, left);
-  const ids = [...heads.map(({ id }) => id), ...left.map(({ id }) => id)];
-  const store = backendFor(bundle);
-  const context = cliOperationContext();
-  const read: (OkfDocument | undefined)[] = new Array(ids.length);
-  const skipped: string[] = [];
-  let next = 0;
-  const reader = async (): Promise<void> => {
-    for (let i = next++; i < ids.length; i = next++) {
-      try {
-        read[i] = (await runLenient(documentsRead, { store }, { documentId: ids[i]! }, context)).document as OkfDocument;
-      } catch {
-        skipped.push(ids[i]!);
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: WHOLE_READS }, reader));
-  const documents = read.filter((doc): doc is OkfDocument => doc !== undefined).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return { documents, skipped: skipped.sort() };
 }

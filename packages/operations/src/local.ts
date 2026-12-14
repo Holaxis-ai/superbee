@@ -8,7 +8,7 @@
 import { builtinRecipeSource } from "@superbee/core/builtin-recipes";
 import { BUNDLE_NAME_DOC_ID, BUNDLE_NAME_DOC_TYPE, declaredBundleId } from "@superbee/core/dependencies";
 import type { EdgeSource } from "@superbee/core/edges";
-import { docVersions, edgeSourceFromBackend, queryHeads } from "@superbee/core/engine";
+import { docVersions, edgeSourceFromBackend, query, queryHeads } from "@superbee/core/engine";
 import { stringifyDoc, type Frontmatter } from "@superbee/core/document-codec";
 import { FilesystemBackend } from "@superbee/core/filesystem";
 import { readRawFilesystemDocument } from "@superbee/core/publication-filesystem";
@@ -42,10 +42,20 @@ import { kindsChangeField } from "./kinds-change-field.js";
 import { kindsApplyDraft, kindsPreviewDraft } from "./kinds-draft.js";
 import { linksAdd } from "./links-add.js";
 import type { Operation, OperationAnswer, OperationContext, OperationContract } from "./operation.js";
+import { checkedScanStore } from "./query-heads.js";
 import { recipesApplyEvolution, recipesPreviewEvolution } from "./recipes-evolution.js";
 import { recipesApplyInstall, recipesPreviewInstall } from "./recipes-install.js";
 import { runOperation } from "./run.js";
 import { operationTool } from "./tools.js";
+
+/** Whole local documents in id order. A paged query names only a sample of the heads it omits. */
+export async function localInventory(store: StorageBackend, prefix?: string): Promise<{ documents: OkfDocument[]; skipped: string[] }> {
+  const skipped: string[] = [];
+  const documents = await query(checkedScanStore(store), prefix === undefined ? {} : { prefix }, {
+    onSkip: ({ id }) => skipped.push(id),
+  });
+  return { documents, skipped: skipped.sort() };
+}
 
 /** Code point order: UTF-8 byte order, the order an indexed store sorts ids in. */
 function compareCodePoints(a: string, b: string): number {

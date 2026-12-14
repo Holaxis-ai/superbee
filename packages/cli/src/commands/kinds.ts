@@ -10,9 +10,7 @@ import { renderUsage } from "../output.js";
 //
 // The Kinds come from `bundles.model.v1`, the model every door reads; each row is the model's Kind
 // (camelCase, Core's shape) with the authoring vocabulary applied, mapped to the CLI's snake_case row
-// here at the edge. `--coverage` measures with Core over that model and the documents the
-// operations read: every head through `documents.query.v1`, each whole document through
-// `documents.read.v1`.
+// here at the edge. Coverage needs the whole local inventory, including oversized heads.
 import { parseArgs } from "node:util";
 import {
   compareReadingOrder,
@@ -29,7 +27,7 @@ import { backendFor } from "@superbee/core/bundle-ops";
 import { OperationRefusal, bundlesModel } from "@superbee/operations";
 import { openBundle } from "../bundle.js";
 import { cliOperationContext, operationFailure, runLenient } from "../local-operations.js";
-import { readEveryDocument } from "./list.js";
+import { localInventory } from "@superbee/operations/local";
 import { parseLeafOrUsage } from "../args.js";
 import { CLI_LEAVES } from "../command-spec.js";
 import { render, resolveMode } from "../output.js";
@@ -303,7 +301,7 @@ async function listKinds(bundle: Bundle, input: { coverage?: { now: Date; kind?:
     const { now, kind } = input.coverage;
     const registry: KindRegistry = { kinds: new Map(kinds.map((k) => [k.governs, k])), warnings };
     if (kind !== undefined && !registry.kinds.has(kind)) throw new KindsRefusedError();
-    const { documents, skipped } = await readEveryDocument(bundle, {});
+    const { documents, skipped } = await localInventory(store);
     result.coverage = { measurements: kindCoverage(registry, documents, { now, okfVersion, kind }), skipped };
   }
   return result;
