@@ -12,6 +12,8 @@ import {
   DEPENDENCIES_DOC_ID,
   DocumentNotFoundError,
   TransferConflictError,
+  TransferInterrupted,
+  TransferResumeConflict,
   applyDocumentRefresh,
   applyDocumentTransfer,
   parseDependencies,
@@ -284,15 +286,19 @@ export async function docImport(argv: string[], deps: Partial<DocCliDeps> & { ho
 
   const from = { alias, binding, label };
   const persisted = boardPostPersistHook(boardAttributionForRoute(route), actor);
-  const fail = (error: unknown, recordId?: string): never => {
+  const fail = (error: unknown): never => {
     if (error instanceof DocumentNotFoundError) {
       throw new CliError("NOT_FOUND", `no Promotion record at '${error.id}'`, { help: `${inv} list --type Promotion` });
     }
     const classified = classifyBundleError(error);
-    const resumable = classified.details?.record_state === "applying" || classified.details?.record_state === "refreshing" || classified.code === "TRANSFER_RESUME_CONFLICT"
-      || (error instanceof TransferConflictError && error.conflicts.some((c) => c.code === "record_exists"));
-    const help = resumable && recordId !== undefined
-      ? resumeCommand(String(classified.details?.record ?? recordId))
+    // A record rejected while planning a refresh is not resumable by implication.
+    const recordId = error instanceof TransferInterrupted || (error instanceof TransferResumeConflict && refresh === undefined)
+      ? error.recordId
+      : error instanceof TransferConflictError
+        ? error.conflicts.find((c) => c.code === "record_exists")?.target
+        : undefined;
+    const help = recordId !== undefined
+      ? resumeCommand(recordId)
       : classified.code === "TRANSFER_PLAN_CHANGED" || classified.code === "TRANSFER_CONFLICT"
         ? importCommand()
         : classified.help;
@@ -303,7 +309,7 @@ export async function docImport(argv: string[], deps: Partial<DocCliDeps> & { ho
   };
 
   if (resume !== undefined) {
-    const result = await resumeDocumentTransfer(bundle, resume, from, actor === undefined ? {} : { actor }).catch((e: unknown) => fail(e, resume));
+    const result = await resumeDocumentTransfer(bundle, resume, from, actor === undefined ? {} : { actor }).catch(fail);
     if (result.changed) await persisted?.();
     stdout(render({
       import: "resumed",
@@ -331,18 +337,17 @@ export async function docImport(argv: string[], deps: Partial<DocCliDeps> & { ho
       skip: (values.skip ?? []).map((v) => v.trim()),
       ...(actor !== undefined ? { actor } : {}),
     };
-    // A record refused at plan time is not resumable by implication, so no record id for help.
-    const plan = await planDocumentRefresh(refreshRequest).catch((e: unknown) => fail(e));
     if (values.apply === undefined) {
+      const plan = await planDocumentRefresh(refreshRequest).catch(fail);
       stdout(render(refreshPlanRecord(plan, limit, importCommand, `${inv} doc read ${commandToken(plan.record.id)}`, resumeCommand(plan.record.id), importCommand(commandFragment`--limit 0`)), resolveMode(values)));
       return;
     }
-    const result = await applyDocumentRefresh(refreshRequest, values.apply).catch((e: unknown) => fail(e, refresh));
+    const result = await applyDocumentRefresh(refreshRequest, values.apply, { includeReceipt: true }).catch(fail);
     if (result.changed) await persisted?.();
     stdout(render({
       import: "refreshed",
       changed: result.changed,
-      from: fromRecord(plan),
+      from: fromRecord(result),
       documents: result.written.length,
       written: cap(result.written.map((w) => ({ source: w.source, target: w.target, version: w.version })), limit),
       record: { id: result.record.id, state: result.record.state, version: result.record.version },
@@ -360,19 +365,19 @@ export async function docImport(argv: string[], deps: Partial<DocCliDeps> & { ho
     ...(values.record !== undefined ? { recordId: values.record } : {}),
     ...(actor !== undefined ? { actor } : {}),
   };
-  const plan = await planDocumentTransfer(request).catch((e: unknown) => fail(e));
   if (values.apply === undefined) {
+    const plan = await planDocumentTransfer(request).catch(fail);
     stdout(render(planRecord(plan, limit, importCommand, refreshCommand, importCommand(commandFragment`--limit 0`)), resolveMode(values)));
     return;
   }
-  const result = await applyDocumentTransfer(request, values.apply).catch((e: unknown) => fail(e, plan.record.id));
+  const result = await applyDocumentTransfer(request, values.apply, { includeReceipt: true }).catch(fail);
   if (result.changed) await persisted?.();
   stdout(render({
     import: "applied",
     changed: result.changed,
-    from: fromRecord(plan),
+    from: fromRecord(result),
     documents: result.written.length,
-    links: linksRecord(plan),
+    links: linksRecord(result),
     written: cap(result.written.map((w) => ({ source: w.source, target: w.target, version: w.version })), limit),
     record: { id: result.record.id, state: result.record.state, version: result.record.version },
     help: [statusCommand, `${inv} doc read ${commandToken(result.record.id)}`],
@@ -385,7 +390,7 @@ function fromRecord(plan: Pick<TransferPlan, "from"> | Pick<RefreshPlan, "from">
   return out;
 }
 
-function linksRecord(plan: TransferPlan): Record<string, number> {
+function linksRecord(plan: Pick<TransferPlan, "counts">): Record<string, number> {
   const { local, qualified, dequalified, unchanged, dangling_in_source } = plan.counts;
   return { local, qualified, dequalified, unchanged, dangling_in_source };
 }

@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { initBundle, readDoc, TransferInterrupted, VersionConflict, writeDoc, type Bundle } from "@superbee/core";
+import { FilesystemBackend, initBundle, readDoc, TransferInterrupted, VersionConflict, writeDoc, type Bundle } from "@superbee/core";
 
 import { doc } from "../src/commands/doc.js";
 import { CliError, cliErrorFromTransfer, EXIT } from "../src/errors.js";
@@ -109,6 +109,66 @@ test("plan output: keys in order, counts, untouched links and an exact apply com
     assert.deepEqual({ shown: (capped.entries as { shown: number }).shown, total: (capped.entries as { total: number }).total }, { shown: 1, total: 2 });
     assert.match((capped.help as string[]).at(-1)!, /--limit 0 .*# every row/);
   } finally { await fx.cleanup(); }
+});
+
+test("import and refresh each scan the source once per preview, apply and replay", async (t) => {
+  const fx = await makeFixture();
+  t.after(fx.cleanup);
+  const lists = t.mock.method(FilesystemBackend.prototype, "list");
+  const batches = t.mock.method(FilesystemBackend.prototype, "readMany");
+  const passes: Array<{ lists: number; batches: number }> = [];
+  // The unselected finding only exists in the source, including after import.
+  async function measured(args: string[]) {
+    lists.mock.resetCalls();
+    batches.mock.resetCalls();
+    const result = await run(fx, args);
+    const listed = await Promise.all(lists.mock.calls.map((call) => call.result));
+    passes.push({
+      lists: listed.filter((ids) => ids?.includes("findings/f1")).length,
+      batches: batches.mock.calls.filter((call) => call.arguments[0].includes("findings/f1")).length,
+    });
+    return result;
+  }
+  const plan = await measured(baseArgs(fx));
+  const apply = baseArgs(fx, ["--apply", String(plan.plan_token)]);
+  const applied = await measured(apply);
+  assert.deepEqual(applied.from, plan.from);
+  assert.deepEqual(applied.links, plan.links);
+  assert.deepEqual(await measured(apply), { ...applied, changed: false });
+
+  await put(fx.source, { id: "themes/a", frontmatter: { type: "Theme", title: "A v2" }, body: "Updated.\n" });
+  const record = (plan.record as { id: string }).id;
+  const refresh = await measured(refreshArgs(fx, record));
+  const update = refreshArgs(fx, record, ["--apply", String(refresh.plan_token)]);
+  const refreshed = await measured(update);
+  assert.deepEqual(refreshed.from, refresh.from);
+  assert.equal(refreshed.documents, 1);
+  assert.deepEqual(await measured(update), {
+    ...refreshed, changed: false, documents: 0, written: { shown: 0, total: 0, rows: [] },
+  });
+  assert.deepEqual(passes, Array(6).fill({ lists: 1, batches: 1 }));
+});
+
+test("a source edit after preview invalidates both import and refresh tokens before any write", async (t) => {
+  const fx = await makeFixture();
+  t.after(fx.cleanup);
+  const plan = await run(fx, baseArgs(fx));
+  const record = (plan.record as { id: string }).id;
+  const edit = (body: string) => put(fx.source, { id: "themes/a", frontmatter: { type: "Theme", title: "A" }, body });
+  await edit("Second.\n");
+  const stale = await refusal(fx, baseArgs(fx, ["--apply", String(plan.plan_token)]));
+  assert.equal(stale.code, "TRANSFER_PLAN_CHANGED");
+  assert.equal(existsSync(path.join(fx.target.root, `${record}.md`)), false);
+  const current = await run(fx, baseArgs(fx));
+  await run(fx, baseArgs(fx, ["--apply", String(current.plan_token)]));
+  const before = await readDoc(fx.target, record);
+  await edit("Third.\n");
+  const refresh = await run(fx, refreshArgs(fx, record));
+  await edit("Fourth.\n");
+  const refused = await refusal(fx, refreshArgs(fx, record, ["--apply", String(refresh.plan_token)]));
+  assert.equal(refused.code, "TRANSFER_PLAN_CHANGED");
+  assert.equal((await readDoc(fx.target, "imp/themes/a")).body, "Second.\n");
+  assert.deepEqual(await readDoc(fx.target, record), before);
 });
 
 test("apply writes create-only, re-applying the same token is a no-op, and a stale token exits 5", async () => {
@@ -220,6 +280,9 @@ test("resume finishes an applying record, is idempotent, and a missing record ex
     const recordPath = path.join(fx.target.root, `${recordId}.md`);
     await writeFile(recordPath, (await readFile(recordPath, "utf8")).replace("promotion_state: applied", "promotion_state: applying"));
     await rm(path.join(fx.target.root, "imp", "themes", "b.md"));
+    const interrupted = await refusal(fx, baseArgs(fx, ["--apply", String(plan.plan_token)]));
+    assert.equal(interrupted.code, "TRANSFER_CONFLICT");
+    assert.ok(interrupted.help?.endsWith(`--resume ${recordId}`));
     const resumeArgs = ["import", "--from", "wave", "--with", `wave=${fx.source.root}`, "--actor", "process:import-test", "--dir", fx.target.root, "--resume", recordId];
     const resumed = await run(fx, resumeArgs);
     assert.equal(resumed.import, "resumed");
@@ -339,6 +402,9 @@ test("--refresh usage refusals", async () => {
     assert.equal(foreign.code, "TRANSFER_RESUME_CONFLICT");
     assert.match(foreign.message, /cannot refresh/);
     assert.doesNotMatch(foreign.help ?? "", /--resume/, "a record a refresh refuses is not offered a resume");
+    const apply = await refusal(fx, [...bind, "--refresh", "notes/not-a-record", "--apply", "stale"]);
+    assert.equal(apply.code, foreign.code);
+    assert.equal(apply.help, foreign.help);
   } finally { await fx.cleanup(); }
 });
 
