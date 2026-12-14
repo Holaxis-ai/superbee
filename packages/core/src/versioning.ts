@@ -6,8 +6,8 @@
  *   - {@link contentVersion} defines the opaque {@link Version} token as a SHA-256 over
  *     the canonically serialized document. A version token is a property of a backend,
  *     not of the content: the filesystem adapter hashes the on-disk bytes exactly as
- *     written, so a hand-authored file keeps its bytes and its token; the in-memory and
- *     wire adapters hash a re-serialization, which folds long strings, expands flow
+ *     written, so a hand-authored file keeps its bytes and its token. The in-memory
+ *     adapter hashes a re-serialization, which folds long strings, expands flow
  *     sequences and normalizes timestamps, so content Superbee did not author may carry a
  *     different token there. An engine-written document carries the same token in either
  *     store, because the engine wrote the canonical bytes. Bytes are the promise that

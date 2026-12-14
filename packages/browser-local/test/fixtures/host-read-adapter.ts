@@ -1,8 +1,8 @@
 import type { StorageBackend } from "@superbee/core";
-import type { RemoteBackend } from "../../../core/dist/remote-backend.js";
+import type { WireAuthority } from "../../src/local-bundle.ts";
 
 /** The existing optional inventory protocol, without a concrete backend identity. */
-type Inventory = Pick<RemoteBackend, "heads" | "snapshot" | "wireCapabilities">;
+type Inventory = Pick<WireAuthority, "heads" | "snapshot" | "wireCapabilities">;
 
 export function hostReadAdapter(source: StorageBackend, inventory?: Inventory) {
   const mutations: string[] = [];

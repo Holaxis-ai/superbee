@@ -3,13 +3,11 @@ import test from "node:test";
 import { readFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createBundleRouter } from "../../server/test/fixtures/one-bundle-router.js";
 import { parseMarkdown } from "../src/frontmatter.js";
 import { buildKindRegistry, parseConventionDoc } from "../src/kinds.js";
 import { loadKinds } from "../src/kinds-load.js";
 import { FilesystemBackend } from "../src/backend.js";
 import { MemoryBackend } from "../src/memory-backend.js";
-import { RemoteBackend } from "../src/remote-backend.js";
 import { readDocVersioned, writeDocVersioned } from "../src/bundle.js";
 import { mutateDocument } from "../src/document-mutation.js";
 import type { Bundle } from "../src/types.js";
@@ -18,14 +16,12 @@ const fixture = { id: "conventions/security-advisory", ...parseMarkdown(await re
 const collision = "OKF_WORKFLOW_STATUS_COLLISION";
 const registry = { kinds: new Map(), warnings: [] };
 
-async function adapters(run: (bundle: Bundle, storage: Bundle) => Promise<void>) {
+async function adapters(run: (bundle: Bundle) => Promise<void>) {
   const dir = await mkdtemp(path.join(tmpdir(), "kind-lifecycle-"));
   const memory: Bundle = { root: "mem://kind-lifecycle", backend: new MemoryBackend() };
   const filesystem: Bundle = { root: dir, backend: new FilesystemBackend(dir) };
-  const server: Bundle = { root: "mem://server", backend: new MemoryBackend() };
-  const remote: Bundle = { root: "wire://kind-lifecycle", backend: new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl: createBundleRouter(server) }) };
   try {
-    for (const [bundle, storage] of [[memory, memory], [filesystem, filesystem], [remote, server]]) await run(bundle!, storage!);
+    for (const bundle of [memory, filesystem]) await run(bundle);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
@@ -54,33 +50,27 @@ test("real convention status conflict is edition-aware, nonfatal and preserves e
   assert.equal(parseConventionDoc(mixed, { okfVersion: "0.2" }).warnings[0]!.code, collision);
 });
 
-test("known edition reaches the same registry through memory, filesystem and wire before instances exist", async () => {
-  await adapters(async (bundle, storage) => {
-    await writeDocVersioned(storage, fixture);
+test("known edition reaches the same registry through memory and filesystem before instances exist", async () => {
+  await adapters(async (bundle) => {
+    await writeDocVersioned(bundle, fixture);
     for (const okfVersion of [undefined, "0.1", "0.2", "future"]) {
-      await storage.backend!.writeReserved("", "index.md", `---\n${okfVersion ? `okf_version: '${okfVersion}'\n` : ""}---\n`);
+      await bundle.backend!.writeReserved("", "index.md", `---\n${okfVersion ? `okf_version: '${okfVersion}'\n` : ""}---\n`);
       const expected = buildKindRegistry([fixture], [], { okfVersion });
       const loaded = await loadKinds(bundle);
       assert.deepEqual(loaded, expected);
       assert.equal(loaded.kinds.size, 1);
     }
-    await storage.backend!.writeReserved("", "index.md", "---\nokf_version: [\n---\n");
+    await bundle.backend!.writeReserved("", "index.md", "---\nokf_version: [\n---\n");
     assert.deepEqual(await loadKinds(bundle), buildKindRegistry([fixture]));
   });
 });
 
 test("imported usage counts preserve actual storage values on body edits across backends", async () => {
-  await adapters(async (bundle, storage) => {
-    await storage.backend!.writeReserved("", "index.md", "---\nokf_version: '0.2'\n---\n");
+  await adapters(async (bundle) => {
+    await bundle.backend!.writeReserved("", "index.md", "---\nokf_version: '0.2'\n---\n");
     for (const [index, usage_count] of [-1, 0.5, "2", NaN, Infinity].entries()) {
       const id = `imported/count-${index}`;
-      await writeDocVersioned(storage, { id, frontmatter: { type: "Note", sources: [{ resource: "scope", usage_count }] }, body: "old\n" });
-      if (bundle.backend instanceof RemoteBackend && typeof usage_count === "number" && !Number.isFinite(usage_count)) {
-        const before = await readDocVersioned(storage, id);
-        await assert.rejects(readDocVersioned(bundle, id), { code: "RUNTIME", status: 500 });
-        assert.deepEqual(await readDocVersioned(storage, id), before);
-        continue;
-      }
+      await writeDocVersioned(bundle, { id, frontmatter: { type: "Note", sources: [{ resource: "scope", usage_count }] }, body: "old\n" });
       const imported = await readDocVersioned(bundle, id);
       assert.equal((imported.doc.frontmatter.sources as Array<Record<string, unknown>>)[0]!.usage_count, usage_count);
       const edited = await mutateDocument({ bundle, id, mode: "patch", registry, strict: false, seedGenerationClock: false, buildCandidate: existing => ({ frontmatter: existing!.frontmatter, body: "new\n" }) });
@@ -94,11 +84,11 @@ test("imported usage counts preserve actual storage values on body edits across 
 });
 
 test("producer Date changes persist while equal read values remain no-ops across adapters", async () => {
-  await adapters(async (bundle, storage) => {
-    await storage.backend!.writeReserved("", "index.md", "---\nokf_version: '0.2'\n---\n");
+  await adapters(async (bundle) => {
+    await bundle.backend!.writeReserved("", "index.md", "---\nokf_version: '0.2'\n---\n");
     const first = new Date("2026-09-08T12:00:00Z");
     const second = new Date("2026-09-09T12:00:00Z");
-    await writeDocVersioned(storage, { id: "dates", frontmatter: { type: "Note", producer: { at: first } }, body: "unchanged\n" });
+    await writeDocVersioned(bundle, { id: "dates", frontmatter: { type: "Note", producer: { at: first } }, body: "unchanged\n" });
     const mutate = (at: Date | string) => mutateDocument({ bundle, id: "dates", mode: "patch", registry, strict: false, buildCandidate: existing => ({ frontmatter: { ...existing!.frontmatter, producer: { at } }, body: existing!.body }) });
     const before = await readDocVersioned(bundle, "dates");
     assert.deepEqual(before.doc.frontmatter.producer, { at: first.toISOString() });

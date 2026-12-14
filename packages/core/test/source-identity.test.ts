@@ -2,7 +2,7 @@
  * `sources[]` identity: the `sources` query facet and the grouped field-action write.
  *
  * 1. LOOKUP: one predicate (`matchesSourceIdentity`) decides identity for queries and upserts;
- *    `query`/`queryHeads` honour the facet over filesystem, memory and remote (push-down
+ *    `query`/`queryHeads` honour the facet over filesystem, memory and projected (push-down
  *    over-returns, the engine re-filters) backends.
  * 2. WRITE: `field-actions` applies scalar sets and a sources upsert to one fresh read and
  *    commits one CAS write with one attribution pass, or nothing.
@@ -13,12 +13,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { createBundleRouter } from "../../server/test/fixtures/one-bundle-router.js";
-import { MemoryBackend as ServerMemoryBackend } from "@superbee/core";
-
 import { FilesystemBackend } from "../src/backend.js";
+import { OverReturningBackend } from "./projected-memory-backend.js";
 import { MemoryBackend } from "../src/memory-backend.js";
-import { RemoteBackend } from "../src/remote-backend.js";
 import { query, queryHeads, readDocVersioned, writeDocVersioned } from "../src/bundle.js";
 import { matchesFilter, matchesSourceIdentity, hasSourceIdentity } from "../src/query-filter.js";
 import { FieldActionError, prepareDocumentFieldAction, type FieldAction } from "../src/document-field-actions.js";
@@ -85,12 +82,10 @@ async function withFs<T>(fn: (bundle: Bundle) => Promise<T>): Promise<T> {
 async function withMem<T>(fn: (bundle: Bundle) => Promise<T>): Promise<T> {
   return fn({ root: "mem://source-identity", backend: new MemoryBackend() });
 }
-async function withRemote<T>(fn: (bundle: Bundle) => Promise<T>): Promise<T> {
-  const router = createBundleRouter({ root: "mem://wire-source-identity", backend: new ServerMemoryBackend() });
-  const backend = new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl: (req: Request) => router(req) });
-  return fn({ root: "wire://source-identity", backend });
+async function withProjection<T>(fn: (bundle: Bundle) => Promise<T>): Promise<T> {
+  return fn({ root: "mem://projection", backend: new OverReturningBackend() });
 }
-const RUNNERS = [["filesystem", withFs], ["memory", withMem], ["remote", withRemote]] as const;
+const RUNNERS = [["filesystem", withFs], ["memory", withMem], ["projection", withProjection]] as const;
 
 async function root(bundle: Bundle, edition: "0.1" | "0.2"): Promise<void> {
   await bundle.backend.writeReserved("", "index.md", `---\nokf_version: '${edition}'\n---\n# Bundle\n`);
@@ -164,7 +159,7 @@ class RaceBackend extends MemoryBackend {
   }
 }
 
-for (const [name, run] of RUNNERS.filter(([n]) => n !== "remote")) {
+for (const [name, run] of RUNNERS.filter(([n]) => n !== "projection")) {
   test(`${name}: scalar sets and a sources upsert commit as one attributed CAS write, then replay as a no-op`, async () => {
     await run(async (bundle) => {
       await root(bundle, "0.2");

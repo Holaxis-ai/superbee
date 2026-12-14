@@ -171,7 +171,7 @@ export interface VersionInfo {
 
 /** Options controlling a conditional / attributed {@link StorageBackend.write}. */
 export interface WriteOptions {
-  /** Explicit per-document replacement intent carried by RemoteBackend to the wire authority.
+  /** Explicit per-document replacement intent checked by the guarded engine write.
    * Raw storage adapters ignore it; it grants no metadata/Kind policy bypass.
    */
   bodyReplace?: BodyReplacePosture;

@@ -228,8 +228,8 @@ Everything is pre-1.0, and breaking changes are possible between releases.
 
 More settled:
 
-- The engine and its storage seam, covered by a broad test suite, with filesystem, memory and wire
-  backends producing identical version tokens.
+- The engine and its storage contracts for filesystems, memory and IndexedDB. Each backend
+  supplies a version token for compare-and-swap writes.
 - The CLI surface: structured output, counts and truncation with escape hatches, idempotent
   writes, and a small, stable set of exit codes.
 - Project discovery: a `.superbee/` folder or a `.superbee.json` binding resolves the bundle for

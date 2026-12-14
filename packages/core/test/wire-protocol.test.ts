@@ -1,15 +1,6 @@
 /**
- * Tri-backend contract tests, part 3: `RemoteBackend` over the wire-protocol v0
- * reference router (`@superbee/server`), wired with NO SOCKETS for the
- * contract tests — the router is injected directly as `RemoteBackend`'s fetch
- * transport, so these are deterministic and fast while still exercising the real
- * HTTP-shaped request/response envelopes (headers, status codes, JSON bodies) end
- * to end. A few tests mount the same router on a REAL loopback `node:http` listener through the UI
- * host's adapter (`listen` below) for socket-level checks.
- *
- * `storage-backend-contract.test.ts` owns direct-seam parity across FilesystemBackend,
- * MemoryBackend, and RemoteBackend. This file owns engine agreement over RemoteBackend
- * plus HTTP mechanics, envelopes, security gates, and socket-level smoke coverage.
+ * Exercise the private reference router with raw Requests and a real loopback listener.
+ * The public heads and snapshot parsers consume the same responses as browser-local.
  *
  * Note on module identity: the router's capabilities endpoint does
  * `backend instanceof MemoryBackend` against the COMPILED `@superbee/core`
@@ -30,23 +21,15 @@ import { requestFromIncomingMessage, writeResponseToServerResponse } from "../..
 import { createServer } from "node:http";
 import { FilesystemBackend as ServerFilesystemBackend, MemoryBackend as ServerMemoryBackend } from "@superbee/core";
 
-import { InvalidInputError } from "../src/errors.js";
 import { headsDigest, sortHeads } from "../src/heads-digest.js";
-import { stringifyDoc } from "../src/frontmatter.js";
-import { RemoteBackend, RemoteError } from "../src/remote-backend.js";
-import { MalformedDocumentError } from "../src/frontmatter-contract.js";
-import { query as engineQuery, queryHeads as engineQueryHeads } from "../src/engine.js";
-import { createRemoteOperationTransport, openRemoteOperationTransport, OperationsUnsupportedError } from "../src/remote-operations.js";
-import { performUncertainWrite, type OperationIntent } from "../src/uncertain-write.js";
-import { MemoryBackend } from "../src/memory-backend.js";
+import { RemoteError } from "../src/remote-error.js";
+import { parseHeadsAnswer, readSnapshotStream } from "../src/remote-parsers.js";
 import {
   writeDocVersioned,
-  readDocVersioned,
   writeBlob,
 } from "../src/bundle.js";
-import { VersionConflict } from "../src/versioning.js";
 import { sha256HexOfUtf8 } from "../src/sha256.js";
-import { scenario, T_DOC } from "./scenario.js";
+import { T_DOC } from "./scenario.js";
 import type {
   Bundle,
   ConceptId,
@@ -54,12 +37,8 @@ import type {
   OkfDocument,
   ReservedFilename,
   StorageBackend,
-  Version,
   WriteOptions,
 } from "../src/types.js";
-
-/** A fresh `RemoteBackend` wired to an in-process router over a fresh server-side
- * `MemoryBackend`, with the router injected AS the fetch transport (no sockets). */
 
 /** Mount the one-bundle router on a loopback socket, as the UI host does, for socket-level checks. */
 async function listen(options: { bundle: Bundle; port: 0 }): Promise<{ host: string; port: number; close(): Promise<void> }> {
@@ -74,13 +53,6 @@ async function listen(options: { bundle: Bundle; port: 0 }): Promise<{ host: str
   await new Promise<void>((resolve) => server.listen(options.port, host, resolve));
   const address = server.address() as { port: number };
   return { host, port: address.port, close: () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))) };
-}
-
-function freshWireBundle(): Bundle {
-  const serverBackend = new ServerMemoryBackend();
-  const router = createBundleRouter({ root: "mem://wire-server", backend: serverBackend });
-  const remote = new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl: router });
-  return { root: "wire://client", backend: remote };
 }
 
 /**
@@ -305,44 +277,6 @@ test("wire security: PUT /reserved/{name}?dir=/absolute is rejected before touch
   assert.deepEqual(spy.calls, []);
 });
 
-test("wire: core operations return identical results over RemoteBackend as over a local MemoryBackend", async () => {
-  const wireResult = await scenario(freshWireBundle());
-  const localResult = await scenario({ root: "mem://local", backend: new MemoryBackend() });
-  assert.deepEqual(wireResult, localResult);
-
-  const r = wireResult as {
-    conceptIds: string[];
-    betaBacklinks: { from: string; text: string }[];
-    alphaBacklinks: { from: string; text: string }[];
-    freshness: string;
-  };
-  assert.deepEqual(r.conceptIds, ["concepts/alpha", "concepts/beta"]);
-  assert.deepEqual(r.betaBacklinks, [{ from: "concepts/alpha", text: "Beta" }]);
-  assert.equal(r.freshness, "fresh");
-});
-
-test("wire: engine compare-and-swap (writeDocVersioned + expectedVersion) rejects a stale version, over the wire", async () => {
-  const bundle = freshWireBundle();
-  const doc: OkfDocument = { id: "concepts/cas", frontmatter: { type: "Concept", title: "Cas", timestamp: T_DOC }, body: "v1" };
-  const first = await writeDocVersioned(bundle, doc);
-  const second = await writeDocVersioned(bundle, { ...doc, body: "v2" });
-  assert.notEqual(second.version, first.version);
-
-  await assert.rejects(
-    () => writeDocVersioned(bundle, { ...doc, body: "v3" }, { expectedVersion: first.version }),
-    (err: unknown) => {
-      assert.ok(err instanceof VersionConflict);
-      assert.equal(err.expected, first.version);
-      assert.equal(err.actual, second.version);
-      return true;
-    },
-  );
-  assert.equal((await readDocVersioned(bundle, "concepts/cas")).version, second.version);
-
-  const third = await writeDocVersioned(bundle, { ...doc, body: "v3" }, { expectedVersion: second.version });
-  assert.notEqual(third.version, second.version);
-});
-
 test("wire: raw DELETE /docs/{id} response shape is exactly { deleted } with a 200 status, no version headers", async () => {
   const serverBackend = new ServerMemoryBackend();
   const bundle: Bundle = { root: "mem://wire-delete-shape", backend: serverBackend };
@@ -444,12 +378,10 @@ test("wire: GET /docs/{id}/versions returns [] for never-written, and the real c
   assert.equal(body.versions[1]!.actor, "alice");
 });
 
-test("wire: X-Agent round-trips alongside X-Actor — router reads it into options.agent, wire JSON carries it, RemoteBackend.versions() parses VersionInfo.agent; a write with no X-Agent leaves agent absent end to end", async () => {
+test("wire: X-Agent round-trips alongside X-Actor and is omitted when absent", async () => {
   const serverBackend = new ServerMemoryBackend();
   const router = createBundleRouter({ root: "mem://wire-agent", backend: serverBackend });
 
-  // Direct PUT with BOTH X-Actor and X-Agent, bypassing RemoteBackend's write() (which
-  // deliberately does not send X-Agent — only the auth'd worker manufactures it).
   const putRes = await router(
     new Request("http://wire.local/v0/bundles/test/docs/concepts/agented", {
       method: "PUT",
@@ -482,17 +414,6 @@ test("wire: X-Agent round-trips alongside X-Actor — router reads it into optio
   const controlVersionsBody = (await controlVersionsRes.json()) as { versions: Array<{ actor: string; agent?: string }> };
   assert.equal(controlVersionsBody.versions.length, 1);
   assert.ok(!("agent" in controlVersionsBody.versions[0]!), "no X-Agent sent -> no agent key in the wire JSON");
-
-  // RemoteBackend.versions() parses `agent` through into VersionInfo.agent.
-  const remote = new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl: router });
-  const agentedVersions = await remote.versions("concepts/agented");
-  assert.equal(agentedVersions.length, 1);
-  assert.equal(agentedVersions[0]!.actor, "root");
-  assert.equal(agentedVersions[0]!.agent, "collab-3");
-
-  const unagentedVersions = await remote.versions("concepts/unagented");
-  assert.equal(unagentedVersions.length, 1);
-  assert.equal(unagentedVersions[0]!.agent, undefined);
 });
 
 test("wire: GET /v0/capabilities reports the backend's real capabilities (MemoryBackend = the hard case)", async () => {
@@ -1004,320 +925,6 @@ test("wire: after expiry, a byte-identical revert to the premise's content lets 
   assert.equal((await serverBackend.versions("concepts/aba")).length, 4);
 });
 
-type WireRouter = (req: Request) => Promise<Response>;
-
-interface SentRequest {
-  method: string;
-  path: string;
-  key: string | null;
-}
-
-/**
- * A transport over `router` that records every client request and loses the answer to the first
- * document `PUT` or `DELETE`: the router applies it, `between` runs against the router as a third
- * party, and the client then sees a transport failure, so `RemoteBackend` retries.
- */
-function losingFirstWriteAnswer(router: WireRouter, between: (lost: Response) => Promise<void>): { fetchImpl: WireRouter; sent: SentRequest[] } {
-  const sent: SentRequest[] = [];
-  let lost = false;
-  const fetchImpl: WireRouter = async (req) => {
-    const path = new URL(req.url).pathname;
-    sent.push({ method: req.method, path, key: req.headers.get("Idempotency-Key") });
-    const res = await router(req);
-    if (!lost && (req.method === "PUT" || req.method === "DELETE") && path.startsWith("/v0/bundles/test/docs/")) {
-      lost = true;
-      await between(res);
-      throw new TypeError("fetch failed: connection reset after the request was delivered");
-    }
-    return res;
-  };
-  return { fetchImpl, sent };
-}
-
-test("RemoteBackend: a guarded write whose answer is lost is retried under the same minted Idempotency-Key and replayed, so a byte-identical third-party change between attempts survives", async (t) => {
-  const doc = (body: string): OkfDocument => ({ id: "concepts/lost", frontmatter: { type: "T", timestamp: T_DOC }, body });
-  const cases: Array<{
-    name: string;
-    seed: boolean;
-    act: (remote: RemoteBackend, base: Version | null) => Promise<unknown>;
-    thirdParty: (router: WireRouter, lost: Response) => Promise<Response>;
-    check: (serverBackend: ServerMemoryBackend, base: Version | null, answer: unknown) => Promise<void>;
-  }> = [
-    {
-      name: "If-Match PUT, then a revert to the base bytes",
-      seed: true,
-      act: (remote, base) => remote.write("concepts/lost", doc("v2"), { expectedVersion: base }),
-      thirdParty: (router, lost) => router(identifiedPut("concepts/lost", "v1", { "If-Match": lost.headers.get("X-Version")! })),
-      check: async (serverBackend, base, answer) => {
-        assert.match(String(answer), /^sha256:[0-9a-f]{64}$/);
-        assert.notEqual(answer, base);
-        assert.equal((await serverBackend.read("concepts/lost")).version, base, "the revert is not overwritten");
-        assert.equal((await serverBackend.versions("concepts/lost")).length, 3, "base, the write once, the revert");
-      },
-    },
-    {
-      name: "If-None-Match create, then a delete",
-      seed: false,
-      act: (remote) => remote.write("concepts/lost", doc("v1"), { expectedVersion: null }),
-      thirdParty: (router) => router(identifiedDelete("concepts/lost")),
-      check: async (serverBackend) => {
-        assert.equal(await serverBackend.exists("concepts/lost"), false, "the delete is not undone by a second create");
-      },
-    },
-    {
-      name: "If-Match DELETE, then a byte-identical re-create",
-      seed: true,
-      act: (remote, base) => remote.delete("concepts/lost", { expectedVersion: base! }),
-      thirdParty: (router) => router(identifiedPut("concepts/lost", "v1", { "If-None-Match": "*" })),
-      check: async (serverBackend, base, answer) => {
-        assert.equal(answer, true, "the recorded deleted:true is replayed");
-        assert.equal(await serverBackend.exists("concepts/lost"), true, "the re-create is not deleted again");
-        assert.equal((await serverBackend.read("concepts/lost")).version, base);
-      },
-    },
-  ];
-
-  for (const c of cases) await t.test(c.name, async () => {
-    const serverBackend = new ServerMemoryBackend();
-    const bundle: Bundle = { root: `mem://wire-lost-answer`, backend: serverBackend };
-    const router = createBundleRouter(bundle);
-    const base = c.seed ? (await writeDocVersioned(bundle, doc("v1"))).version : null;
-    let thirdPartyStatus = 0;
-    const { fetchImpl, sent } = losingFirstWriteAnswer(router, async (lost) => {
-      const res = await c.thirdParty(router, lost);
-      thirdPartyStatus = res.status;
-      if (c.seed && res.ok && res.headers.get("X-Version")) assert.equal(res.headers.get("X-Version"), base, `${c.name}: third party restores the base bytes`);
-    });
-    const remote = new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl, maxRetries: 1 });
-
-    const answer = await c.act(remote, base);
-    assert.ok(thirdPartyStatus >= 200 && thirdPartyStatus < 300, `${c.name}: the third-party change applied`);
-    await c.check(serverBackend, base, answer);
-
-    const writes = sent.filter((r) => r.method !== "GET");
-    assert.equal(writes.length, 2, `${c.name}: one lost attempt and one retry`);
-    assert.ok(writes[0]!.key, `${c.name}: the first attempt is identified`);
-    assert.equal(writes[1]!.key, writes[0]!.key, `${c.name}: the retry reuses the key`);
-    assert.deepEqual(sent.filter((r) => r.method === "GET").map((r) => r.path), ["/v0/capabilities"]);
-  });
-});
-
-test("RemoteBackend: a host without operations is asked once and sent no Idempotency-Key on guarded writes", async () => {
-  const serverBackend = new ServerMemoryBackend();
-  const router = createBackendRouter(serverBackend, { outcomes: null });
-  const sent: SentRequest[] = [];
-  const remote = new RemoteBackend({
-    baseUrl: "http://wire.local",
-    bundle: "test",
-    fetchImpl: async (req) => {
-      sent.push({ method: req.method, path: new URL(req.url).pathname, key: req.headers.get("Idempotency-Key") });
-      return router(req);
-    },
-  });
-  const doc: OkfDocument = { id: "concepts/plain", frontmatter: { type: "T", timestamp: T_DOC }, body: "v1" };
-
-  const created = await remote.write("concepts/plain", doc, { expectedVersion: null });
-  const updated = await remote.write("concepts/plain", { ...doc, body: "v2" }, { expectedVersion: created });
-  assert.equal(await remote.delete("concepts/plain", { expectedVersion: updated }), true);
-
-  assert.deepEqual(
-    sent.map((r) => `${r.method} ${r.path} ${r.key}`),
-    [
-      "GET /v0/capabilities null",
-      "PUT /v0/bundles/test/docs/concepts/plain null",
-      "PUT /v0/bundles/test/docs/concepts/plain null",
-      "DELETE /v0/bundles/test/docs/concepts/plain null",
-    ],
-  );
-});
-
-test("RemoteBackend: separate guarded writes are minted different keys; unconditional writes and a caller's requestId mint none", async () => {
-  const serverBackend = new ServerMemoryBackend();
-  const router = createBundleRouter({ root: "mem://wire-minted", backend: serverBackend });
-  const sent: SentRequest[] = [];
-  const remote = new RemoteBackend({
-    baseUrl: "http://wire.local",
-    bundle: "test",
-    fetchImpl: async (req) => {
-      sent.push({ method: req.method, path: new URL(req.url).pathname, key: req.headers.get("Idempotency-Key") });
-      return router(req);
-    },
-  });
-  const doc = (id: string, body: string): OkfDocument => ({ id, frontmatter: { type: "T", timestamp: T_DOC }, body });
-
-  const a = await remote.write("concepts/a", doc("concepts/a", "a1"), { expectedVersion: null });
-  await remote.write("concepts/a", doc("concepts/a", "a2"), { expectedVersion: a });
-  await remote.write("concepts/b", doc("concepts/b", "b1"));
-  const c = await remote.write("concepts/c", doc("concepts/c", "c1"), { expectedVersion: null, requestId: "caller-chosen" });
-  await remote.delete("concepts/b");
-  await remote.delete("concepts/c", { expectedVersion: c });
-
-  const keys = sent.filter((r) => r.method !== "GET").map((r) => r.key);
-  assert.equal(keys.length, 6);
-  const [createA, updateA, plainB, callerC, plainDeleteB, guardedDeleteC] = keys;
-  for (const minted of [createA, updateA, guardedDeleteC]) assert.match(minted ?? "", /^[0-9a-f-]{36}$/);
-  assert.equal(new Set([createA, updateA, guardedDeleteC]).size, 3, "every guarded write gets its own key");
-  assert.equal(plainB, null, "an unconditional write is not identified");
-  assert.equal(plainDeleteB, null, "an unconditional delete is not identified");
-  assert.equal(callerC, "caller-chosen", "a caller's requestId is sent as given");
-  assert.equal(sent.filter((r) => r.path === "/v0/capabilities").length, 1, "the capability answer is kept");
-  assert.deepEqual(await outcomeAt(router, updateA!), { status: 200, body: { kind: "committed", version: (await serverBackend.read("concepts/a")).version } });
-});
-
-test("RemoteBackend: a capability question that fails in transport or with a transient status is asked again, and only a transport failure holds the write back", async () => {
-  const serverBackend = new ServerMemoryBackend();
-  const router = createBundleRouter({ root: "mem://wire-probe-retry", backend: serverBackend });
-  let probe: "throw" | "503" | "router" = "throw";
-  const sent: SentRequest[] = [];
-  const remote = new RemoteBackend({
-    baseUrl: "http://wire.local",
-    bundle: "test",
-    maxRetries: 0,
-    fetchImpl: async (req) => {
-      const path = new URL(req.url).pathname;
-      sent.push({ method: req.method, path, key: req.headers.get("Idempotency-Key") });
-      if (path === "/v0/capabilities" && probe === "throw") throw new TypeError("fetch failed");
-      if (path === "/v0/capabilities" && probe === "503") return new Response("", { status: 503 });
-      return router(req);
-    },
-  });
-  const doc = (body: string): OkfDocument => ({ id: "concepts/p", frontmatter: { type: "T", timestamp: T_DOC }, body });
-
-  await assert.rejects(() => remote.write("concepts/p", doc("p1"), { expectedVersion: null }), TypeError);
-  assert.equal(await serverBackend.exists("concepts/p"), false, "a write whose capability question failed in transport is not sent");
-  probe = "503";
-  const created = await remote.write("concepts/p", doc("p1"), { expectedVersion: null });
-  probe = "router";
-  await remote.write("concepts/p", doc("p2"), { expectedVersion: created });
-
-  assert.deepEqual(
-    sent.map((r) => `${r.method} ${r.path} ${r.key === null ? "unidentified" : "identified"}`),
-    [
-      "GET /v0/capabilities unidentified",
-      "GET /v0/capabilities unidentified",
-      "PUT /v0/bundles/test/docs/concepts/p unidentified",
-      "GET /v0/capabilities unidentified",
-      "PUT /v0/bundles/test/docs/concepts/p identified",
-    ],
-  );
-});
-
-test("RemoteBackend: a delete whose premise is not a content version is sent unidentified, as the wire accepts identity on no other", async () => {
-  const serverBackend = new ServerMemoryBackend();
-  const bundle: Bundle = { root: "mem://wire-delete-premise", backend: serverBackend };
-  const router = createBundleRouter(bundle);
-  const sent: SentRequest[] = [];
-  const remote = new RemoteBackend({
-    baseUrl: "http://wire.local",
-    bundle: "test",
-    fetchImpl: async (req) => {
-      sent.push({ method: req.method, path: new URL(req.url).pathname, key: req.headers.get("Idempotency-Key") });
-      return router(req);
-    },
-  });
-  const { version } = await writeDocVersioned(bundle, { id: "concepts/d", frontmatter: { type: "T", timestamp: T_DOC }, body: "d1" });
-
-  await assert.rejects(() => remote.delete("concepts/d", { expectedVersion: "not-a-version" }), VersionConflict);
-  assert.equal(await remote.delete("concepts/d", { expectedVersion: `W/"${version}"` }), true);
-  assert.deepEqual(
-    sent.map((r) => `${r.method} ${r.path} ${r.key === null ? "unidentified" : "identified"}`),
-    [
-      "DELETE /v0/bundles/test/docs/concepts/d unidentified",
-      "GET /v0/capabilities unidentified",
-      "DELETE /v0/bundles/test/docs/concepts/d identified",
-    ],
-  );
-});
-
-test("RemoteBackend: a guarded write sends the document as it stood when write() was called, and refuses an unencodable one before asking capabilities", async () => {
-  const serverBackend = new ServerMemoryBackend();
-  const router = createBundleRouter({ root: "mem://wire-capture", backend: serverBackend });
-  let answerProbe!: () => void;
-  const probeAnswered = new Promise<void>((resolve) => (answerProbe = resolve));
-  const sent: string[] = [];
-  const remote = new RemoteBackend({
-    baseUrl: "http://wire.local",
-    bundle: "test",
-    maxRetries: 0,
-    fetchImpl: async (req) => {
-      const path = new URL(req.url).pathname;
-      sent.push(`${req.method} ${path}`);
-      if (path === "/v0/capabilities") await probeAnswered;
-      return router(req);
-    },
-  });
-  const doc: OkfDocument = { id: "concepts/cap", frontmatter: { type: "T", timestamp: T_DOC }, body: "as called" };
-
-  const pending = remote.write("concepts/cap", doc, { expectedVersion: null });
-  doc.body = "changed while the capability question was pending";
-  doc.frontmatter.title = "changed";
-  answerProbe();
-  await pending;
-  const head = await serverBackend.read("concepts/cap");
-  assert.equal(head.doc.body?.trim(), "as called");
-  assert.equal(head.doc.frontmatter.title, undefined);
-
-  const unencodable: OkfDocument = { id: "concepts/nan", frontmatter: { type: "T", n: Number.NaN }, body: "x" };
-  const fresh = new RemoteBackend({
-    baseUrl: "http://wire.local",
-    bundle: "test",
-    maxRetries: 0,
-    fetchImpl: async () => {
-      throw new TypeError("fetch failed");
-    },
-  });
-  await assert.rejects(() => fresh.write("concepts/nan", unencodable, { expectedVersion: null }), InvalidInputError);
-  assert.deepEqual(sent, ["GET /v0/capabilities", "PUT /v0/bundles/test/docs/concepts/cap"]);
-});
-
-test("RemoteBackend: a kept operations answer that went stale is dropped on the host's identity refusal and the guarded write is sent once more without a key; a caller's requestId is not", async () => {
-  const serverBackend = new ServerMemoryBackend();
-  let router = createBackendRouter(serverBackend);
-  const sent: SentRequest[] = [];
-  const fetchImpl: WireRouter = async (req) => {
-    sent.push({ method: req.method, path: new URL(req.url).pathname, key: req.headers.get("Idempotency-Key") });
-    return router(req);
-  };
-  const remote = new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", maxRetries: 0, fetchImpl });
-  const doc = (id: string, body: string): OkfDocument => ({ id, frontmatter: { type: "T", timestamp: T_DOC }, body });
-  const a = await remote.write("concepts/a", doc("concepts/a", "a1"), { expectedVersion: null });
-  const b = await remote.write("concepts/b", doc("concepts/b", "b1"), { expectedVersion: null });
-
-  // The host restarts over the same documents without an outcome store.
-  router = createBackendRouter(serverBackend, { outcomes: null });
-  sent.length = 0;
-  const a2 = await remote.write("concepts/a", doc("concepts/a", "a2"), { expectedVersion: a });
-  assert.equal((await serverBackend.read("concepts/a")).version, a2);
-  assert.equal((await serverBackend.versions("concepts/a")).length, 2, "the refused attempt applied nothing");
-  await assert.rejects(
-    () => remote.write("concepts/c", doc("concepts/c", "c1"), { expectedVersion: null, requestId: "caller-chosen" }),
-    (error: unknown) => error instanceof RemoteError && error.status === 400,
-  );
-  assert.equal(await remote.delete("concepts/b", { expectedVersion: b }), true);
-  assert.deepEqual(
-    sent.map((r) => `${r.method} ${r.path} ${r.key === null ? "unidentified" : r.key === "caller-chosen" ? "caller" : "minted"}`),
-    [
-      "PUT /v0/bundles/test/docs/concepts/a minted",
-      "PUT /v0/bundles/test/docs/concepts/a unidentified",
-      "PUT /v0/bundles/test/docs/concepts/c caller",
-      "GET /v0/capabilities unidentified",
-      "DELETE /v0/bundles/test/docs/concepts/b unidentified",
-    ],
-  );
-
-  // A stale answer met by a delete is handled the same way.
-  const staleDelete = new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", maxRetries: 0, fetchImpl });
-  router = createBackendRouter(serverBackend);
-  const d = await staleDelete.write("concepts/d", doc("concepts/d", "d1"), { expectedVersion: null });
-  router = createBackendRouter(serverBackend, { outcomes: null });
-  sent.length = 0;
-  assert.equal(await staleDelete.delete("concepts/d", { expectedVersion: d }), true);
-  assert.deepEqual(
-    sent.map((r) => `${r.method} ${r.key === null ? "unidentified" : "minted"}`),
-    ["DELETE minted", "DELETE unidentified"],
-  );
-});
-
 test("wire: MemoryOperationOutcomeStore releases the claim and settles waiters with null when the clock throws inside record", async () => {
   let clockFails = false;
   const store = new MemoryOperationOutcomeStore({
@@ -1348,57 +955,6 @@ test("wire: MemoryOperationOutcomeStore releases the claim and settles waiters w
   if (again.kind !== "claimed") return;
   assert.equal((await again.record(operation)).recordedAt, 1_000);
   assert.equal((await store.lookup("bundle", "clock-1"))?.outcome.kind, "committed");
-});
-
-test("wire: the operation transport reads capabilities once before its first submission or lookup and refuses a host that reports operations:false, so nothing identified reaches it", async () => {
-  const bare = new SpyBackend(new ServerMemoryBackend());
-  const withoutStore = createBackendRouter(bare, { outcomes: null });
-  const unsupported = new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl: withoutStore, maxRetries: 0 });
-  // The memory backend reports no history and no enforced CAS; the point here is `operations`.
-  assert.deepEqual(await unsupported.wireCapabilities(), { history: false, enforced_cas: false, projections: true, backlinks: false, blobs: true, operations: false, heads: true, snapshot: true });
-  await assert.rejects(openRemoteOperationTransport(unsupported), (err: unknown) => err instanceof OperationsUnsupportedError && err.code === "OPERATIONS_UNSUPPORTED");
-
-  const intent: OperationIntent = {
-    requestId: "op-preflight",
-    kind: "document.write",
-    target: "concepts/preflight",
-    base: null,
-    local: "sha256:local",
-    content: stringifyDoc({ type: "T", timestamp: T_DOC }, "x"),
-    createdAt: T_DOC,
-    attempts: 0,
-    state: "pending",
-  };
-  const lazy = createRemoteOperationTransport(unsupported);
-  await assert.rejects(lazy.submit(intent), OperationsUnsupportedError);
-  await assert.rejects(lazy.lookup("op-preflight"), OperationsUnsupportedError);
-  assert.deepEqual(bare.calls, [], "no write and no read reached the unsupported host's backend");
-
-  // A supported host is asked once; later submissions and lookups do not repeat the read.
-  const { router } = freshSpiedRouter();
-  let capabilityReads = 0;
-  const counting = async (request: Request) => {
-    if (new URL(request.url).pathname === "/v0/capabilities") capabilityReads += 1;
-    return router(request);
-  };
-  const supported = new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl: counting, maxRetries: 0 });
-  const transport = createRemoteOperationTransport(supported);
-  const first = await transport.submit(intent);
-  assert.equal(first.kind, "committed");
-  assert.equal((await transport.lookup("op-preflight"))?.kind, "committed");
-  assert.equal(capabilityReads, 1);
-
-  // A check that cannot reach the authority fails like a carrier error and is retried next time.
-  let reachable = false;
-  const flaky = async (request: Request) => {
-    if (!reachable) throw new TypeError("fetch failed: authority unreachable");
-    return counting(request);
-  };
-  const retrying = createRemoteOperationTransport(new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl: flaky, maxRetries: 0 }));
-  await assert.rejects(retrying.lookup("op-preflight"), TypeError);
-  reachable = true;
-  assert.equal((await retrying.lookup("op-preflight"))?.kind, "committed");
-  assert.equal(capabilityReads, 2);
 });
 
 // A performance row: with a monotonic clock the old full scan and the front-stop loop delete the
@@ -1473,153 +1029,6 @@ test("wire: an identified PUT whose application throws records nothing and relea
   const settled = await answer(first.status === 201 ? first : second);
   assert.deepEqual(await outcomeAt(router, "flaky-2"), { status: 200, body: { kind: "committed", version: settled.version } });
   assert.equal((await backend.versions("concepts/flaky-2")).length, 1);
-});
-
-test("wire: RemoteBackend sends Idempotency-Key from requestId, rejects a malformed one before any request leaves, and lookupOperation maps 404 to null", async () => {
-  const serverBackend = new ServerMemoryBackend();
-  let sent = 0;
-  const router = createBundleRouter({ root: "mem://wire-remote-identity", backend: serverBackend });
-  const counting = (request: Request) => {
-    sent += 1;
-    return router(request);
-  };
-  const remote = new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl: counting, maxRetries: 0 });
-  const doc: OkfDocument = { id: "concepts/rb", frontmatter: { type: "T", timestamp: T_DOC }, body: "one" };
-
-  const version = await remote.write("concepts/rb", doc, { expectedVersion: null, requestId: "rb-1" });
-  assert.equal(await remote.write("concepts/rb", { ...doc, body: "one again" }, { expectedVersion: null, requestId: "rb-1" }), version);
-  assert.equal((await serverBackend.versions("concepts/rb")).length, 1);
-  assert.deepEqual(await remote.lookupOperation("rb-1"), { kind: "committed", version });
-  assert.equal(await remote.lookupOperation("rb-never"), null);
-
-  const before = sent;
-  await assert.rejects(remote.write("concepts/rb", doc, { requestId: "bad key" }), (err: unknown) => err instanceof InvalidInputError);
-  await assert.rejects(remote.delete("concepts/rb", { expectedVersion: version, requestId: "" }), (err: unknown) => err instanceof InvalidInputError);
-  await assert.rejects(remote.lookupOperation("k".repeat(129)), (err: unknown) => err instanceof InvalidInputError);
-  for (const key of [".", ".."]) {
-    await assert.rejects(remote.write("concepts/rb", doc, { requestId: key }), (err: unknown) => err instanceof InvalidInputError);
-    await assert.rejects(remote.lookupOperation(key), (err: unknown) => err instanceof InvalidInputError);
-  }
-  assert.equal(sent, before, "a malformed identity never becomes a request");
-
-  assert.equal(await remote.delete("concepts/rb", { expectedVersion: version, requestId: "rb-del" }), true);
-  assert.equal(await remote.delete("concepts/rb", { expectedVersion: version, requestId: "rb-del" }), true, "the duplicate replays the record");
-  assert.deepEqual(await remote.lookupOperation("rb-del"), { kind: "committed", version });
-});
-
-test("wire: createRemoteOperationTransport delivers a document.write intent as an identified guarded PUT and maps committed, conflict and refused; lookup reads the record", async () => {
-  const serverBackend = new ServerMemoryBackend();
-  const router = createBundleRouter({ root: "mem://wire-remote-operations", backend: serverBackend });
-  const remote = new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl: router, maxRetries: 0 });
-  const transport = createRemoteOperationTransport(remote, { actor: "human:tester" });
-  const frontmatter = { type: "T", timestamp: T_DOC };
-  const intent = (requestId: string, target: string, base: string | null, body: string): OperationIntent => ({
-    requestId,
-    kind: "document.write",
-    target,
-    base,
-    local: "sha256:local",
-    content: stringifyDoc(frontmatter, body),
-    createdAt: T_DOC,
-    attempts: 1,
-    state: "in_flight",
-  });
-
-  const committed = await transport.submit(intent("op-1", "concepts/op", null, "first"));
-  assert.equal(committed.kind, "committed");
-  const version = committed.kind === "committed" ? committed.version : "";
-  assert.equal((await serverBackend.read("concepts/op")).version, version);
-  assert.equal((await serverBackend.versions("concepts/op"))[0]?.actor, "human:tester");
-  assert.deepEqual(await transport.lookup("op-1"), { kind: "committed", version });
-  assert.equal(await transport.lookup("op-none"), null);
-  // The same identity delivered again is answered from the record, not applied.
-  assert.deepEqual(await transport.submit(intent("op-1", "concepts/op", null, "first")), { kind: "committed", version });
-  assert.equal((await serverBackend.versions("concepts/op")).length, 1);
-
-  assert.deepEqual(await transport.submit(intent("op-2", "concepts/op", "sha256:" + "0".repeat(64), "stale")), { kind: "conflict", actual: version });
-  // The engine's own rejection (a document with no type) comes back as a typed refusal.
-  const untyped = { ...intent("op-3", "concepts/untyped", null, "x"), content: stringifyDoc({ title: "no type", timestamp: T_DOC }, "x") };
-  const refused = await transport.submit(untyped);
-  assert.equal(refused.kind, "refused");
-  assert.equal(refused.kind === "refused" && refused.code, "USAGE");
-  assert.deepEqual(await transport.lookup("op-3"), refused, "a content rejection is a recorded outcome");
-  const unsupported = await transport.submit({ ...intent("op-4", "concepts/op", null, "x"), kind: "document.delete" });
-  assert.equal(unsupported.kind, "refused");
-  assert.equal(unsupported.kind === "refused" && unsupported.code, "USAGE");
-  assert.match(unsupported.kind === "refused" ? unsupported.message : "", /unsupported intent kind 'document\.delete'/);
-  assert.equal(await transport.lookup("op-4"), null, "a local refusal sends nothing, so nothing is recorded");
-});
-
-test("wire: createRemoteOperationTransport rethrows a 5xx RemoteError so the primitive classifies it as unknown and looks up, while a 4xx refusal stays refused", async () => {
-  const envelope = (status: number, code: string) =>
-    new Response(JSON.stringify({ error: { code, message: `${code} from the wire` } }), { status, headers: { "content-type": "application/json" } });
-  let status = 503;
-  let code = "RUNTIME";
-  const supported = { history: false, enforced_cas: false, projections: true, backlinks: false, blobs: true, operations: true };
-  const fetchImpl = async (request: Request) =>
-    new URL(request.url).pathname === "/v0/capabilities"
-      ? new Response(JSON.stringify(supported), { status: 200, headers: { "content-type": "application/json" } })
-      : envelope(status, code);
-  const remote = new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl, maxRetries: 0 });
-  const transport = createRemoteOperationTransport(remote);
-  const intent: OperationIntent = {
-    requestId: "op-5xx",
-    kind: "document.write",
-    target: "concepts/op",
-    base: null,
-    local: "sha256:local",
-    content: stringifyDoc({ type: "T", timestamp: T_DOC }, "x"),
-    createdAt: T_DOC,
-    attempts: 1,
-    state: "in_flight",
-  };
-
-  await assert.rejects(transport.submit(intent), (err: unknown) => err instanceof RemoteError && err.status === 503 && err.code === "RUNTIME");
-  status = 502;
-  code = "BAD_GATEWAY";
-  await assert.rejects(transport.submit(intent), (err: unknown) => err instanceof RemoteError && err.status === 502);
-
-  status = 403;
-  code = "FORBIDDEN";
-  // Refused before the router claimed a key: evidence about this attempt only.
-  assert.deepEqual(await transport.submit(intent), { kind: "refused", code: "FORBIDDEN", message: "FORBIDDEN from the wire", executed: false });
-  status = 422;
-  code = "VALIDATION";
-  // Any other refusal may be the identity's recorded answer, replayed: it carries no mark.
-  assert.deepEqual(await transport.submit(intent), { kind: "refused", code: "VALIDATION", message: "VALIDATION from the wire" });
-
-  // A gated host that refuses the capabilities route itself is classified the same way, so the
-  // authorization pause fires instead of an unknown loop.
-  const gated = createRemoteOperationTransport(new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl: async () => envelope(401, "AUTH_REQUIRED"), maxRetries: 0 }));
-  assert.deepEqual(await gated.submit(intent), { kind: "refused", code: "AUTH_REQUIRED", message: "AUTH_REQUIRED from the wire", executed: false });
-});
-
-test("wire: createRemoteOperationTransport refuses an intent it cannot send, so the primitive settles it as refused instead of unknown", async () => {
-  const serverBackend = new ServerMemoryBackend();
-  const bundle: Bundle = { root: "mem://wire-remote-unsendable", backend: serverBackend };
-  const router = createBundleRouter(bundle);
-  const methods: string[] = [];
-  const fetchImpl = async (request: Request) => {
-    methods.push(`${request.method} ${new URL(request.url).pathname}`);
-    return router(request);
-  };
-  const transport = createRemoteOperationTransport(new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl, maxRetries: 0 }));
-  const { version: base } = await writeDocVersioned(bundle, { id: "concepts/kept", frontmatter: { type: "T", timestamp: T_DOC }, body: "kept" });
-  const unsendable: Array<[string, OperationIntent]> = [
-    ["a delete", { requestId: "op-delete", kind: "document.delete", target: "concepts/kept", base, local: base, content: "", createdAt: T_DOC, attempts: 0, state: "pending" }],
-    ["unparseable content", { requestId: "op-malformed", kind: "document.write", target: "concepts/kept", base, local: "sha256:local", content: "---\ntype: [unclosed\n---\nbody\n", createdAt: T_DOC, attempts: 0, state: "pending" }],
-  ];
-  for (const [name, intent] of unsendable) {
-    for (const attempts of [0, 2]) {
-      methods.length = 0;
-      const result = await performUncertainWrite(transport, { ...intent, attempts }, { sleep: async () => {}, lookupDelayMs: 0 });
-      assert.equal(result.outcome.kind, "refused", `${name} after ${attempts} attempt(s)`);
-      assert.equal(result.outcome.kind === "refused" && result.outcome.code, "USAGE");
-      assert.equal(result.intent.state, "refused");
-      assert.ok(methods.every((method) => method.startsWith("GET ")), `${name} sends nothing that writes: ${methods.join(", ")}`);
-    }
-  }
-  assert.equal((await serverBackend.read("concepts/kept")).version, base);
 });
 
 // ── heads and snapshot (WIRE-PROOF-11, WIRE-PROOF-12) ────────────────────────
@@ -1747,30 +1156,6 @@ test("wire: GET /docs with malformed=skip leaves a malformed document out and na
   }
 });
 
-test("wire: RemoteBackend reports a server-skipped document through onSkip, keeps fail-loud without it, and reads it as MalformedDocumentError", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "wire-remote-malformed-"));
-  try {
-    await mkdir(path.join(root, "notes"), { recursive: true });
-    await writeFile(path.join(root, "notes", "good.md"), "---\ntype: Concept\ntitle: Good\n---\nfine\n");
-    await writeFile(path.join(root, "notes", "bad.md"), "---\ntype: Concept\ntitle: Bad: unquoted\n---\nbody\n");
-    const router = createBundleRouter({ root, backend: new ServerFilesystemBackend(root) });
-    const remote = new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl: router });
-
-    const skipped: string[] = [];
-    const heads = await engineQueryHeads(remote, {}, { onSkip: ({ id }) => skipped.push(id) });
-    assert.deepEqual(heads.map((row) => row.id), ["notes/good"]);
-    assert.deepEqual(skipped, ["notes/bad"]);
-    await assert.rejects(engineQueryHeads(remote, {}), MalformedDocumentError, "no onSkip keeps the scan's fail-loud contract");
-
-    assert.deepEqual(await remote.list(), ["notes/bad", "notes/good"], "the document still exists");
-    await assert.rejects(remote.read("notes/bad"), (error: unknown) => error instanceof MalformedDocumentError && /notes\/bad/.test(error.message));
-    const docs = await engineQuery(remote, {}, { onSkip: ({ id }) => skipped.push(id) });
-    assert.deepEqual(docs.map((doc) => doc.id), ["notes/good"], "a whole-document scan over the wire skips it too");
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 test("wire: GET /snapshot streams header, docs in id order, and end over 120 documents; the body arrives in more than one chunk and the client iterable completes", async () => {
   const serverBackend = new ServerMemoryBackend();
   const bundle: Bundle = { root: "mem://wire-snapshot", backend: serverBackend };
@@ -1801,16 +1186,15 @@ test("wire: GET /snapshot streams header, docs in id order, and end over 120 doc
     assert.deepEqual(line.frontmatter, read.doc.frontmatter);
   }
 
-  const remote = new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl: router, maxRetries: 0 });
-  const snapshot = await remote.snapshot();
+  const snapshot = await readSnapshotStream((await router(new Request(SNAPSHOT_URL))).body!);
   assert.deepEqual(snapshot.header, { count: 120, digest: headsBody.digest });
   const received: string[] = [];
   for await (const doc of snapshot.docs) received.push(doc.id);
   assert.deepEqual(received, expectedIds, "iterating to completion is the completeness signal");
-  assert.equal(await remote.heads({ ifNoneMatch: snapshot.header.digest }), null, "a heads check can start from the snapshot digest");
+  assert.equal((await router(new Request(HEADS_URL, { headers: { "If-None-Match": snapshot.header.digest } }))).status, 304, "a heads check can start from the snapshot digest");
 });
 
-test("wire: a snapshot cut after 40 lines makes RemoteBackend.snapshot reject with SNAPSHOT_TRUNCATED after yielding the first documents; a mid-line cut, a wrong end count and a failing body reject the same way; a whole body under a digest its rows do not produce rejects with SNAPSHOT_DIGEST_MISMATCH", async () => {
+test("wire: a snapshot cut after 40 lines makes readSnapshotStream reject with SNAPSHOT_TRUNCATED after yielding the first documents; a mid-line cut, a wrong end count and a failing body reject the same way; a whole body under a digest its rows do not produce rejects with SNAPSHOT_DIGEST_MISMATCH", async () => {
   const serverBackend = new ServerMemoryBackend();
   const bundle: Bundle = { root: "mem://wire-snapshot-cut", backend: serverBackend };
   const router = createBundleRouter(bundle);
@@ -1822,8 +1206,7 @@ test("wire: a snapshot cut after 40 lines makes RemoteBackend.snapshot reject wi
     return new Response(rewrite(await res.text()), { status: res.status, headers: res.headers });
   };
   const collect = async (fetchImpl: (request: Request) => Promise<Response>) => {
-    const remote = new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl, maxRetries: 0 });
-    const snapshot = await remote.snapshot();
+    const snapshot = await readSnapshotStream((await fetchImpl(new Request(SNAPSHOT_URL))).body!);
     const received: string[] = [];
     let failure: unknown;
     try {
@@ -1900,71 +1283,6 @@ test("wire: a snapshot cut after 40 lines makes RemoteBackend.snapshot reject wi
   assert.equal(intact.failure, undefined);
 });
 
-test("wire: RemoteBackend.heads maps 304 to null and 200 to { digest, heads }; a missing or malformed digest, a bad row, a count mismatch, or rows that do not digest to the served digest rejects", async () => {
-  const serverBackend = new ServerMemoryBackend();
-  const bundle: Bundle = { root: "mem://wire-heads-client", backend: serverBackend };
-  const router = createBundleRouter(bundle);
-  await seedDocs(bundle, ["y", "x"]);
-  const remote = new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl: router, maxRetries: 0 });
-
-  const first = await remote.heads();
-  assert.ok(first);
-  assert.deepEqual(first.heads.map((h) => h.id), ["x", "y"]);
-  assert.equal(first.digest, documentedDigest(first.heads));
-  assert.equal(await remote.heads({ ifNoneMatch: first.digest }), null);
-  assert.equal(await remote.heads({ ifNoneMatch: `"${first.digest}"` }), null, "an already quoted digest is passed through");
-  const stale = await remote.heads({ ifNoneMatch: `sha256:${"0".repeat(64)}` });
-  assert.deepEqual(stale, first);
-
-  const answering = (payload: unknown) =>
-    new RemoteBackend({
-      baseUrl: "http://wire.local",
-      bundle: "test",
-      fetchImpl: async () => new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } }),
-      maxRetries: 0,
-    });
-  const row = first.heads[0]!;
-  for (const [label, payload] of [
-    ["no digest", { count: 1, heads: [row] }],
-    ["malformed digest", { count: 1, digest: "sha256:nope", heads: [row] }],
-    ["uppercase digest", { count: 1, digest: `sha256:${"A".repeat(64)}`, heads: [row] }],
-    ["missing heads", { count: 1, digest: first.digest }],
-    ["bad row", { count: 1, digest: first.digest, heads: [{ id: row.id }] }],
-    ["count mismatch", { count: 2, digest: first.digest, heads: [row] }],
-    // Whole by its own count, under the digest of the full listing: the recomputation is what refuses it.
-    ["digest mismatch", { count: 1, digest: first.digest, heads: [row] }],
-    ["digest of another version", { count: 2, digest: headsDigest(first.heads.map((h) => ({ id: h.id, version: `sha256:${"f".repeat(64)}` }))), heads: first.heads }],
-  ] as const) {
-    await assert.rejects(answering(payload).heads(), (err: unknown) => err instanceof RemoteError && err.code === "MALFORMED_ANSWER" && err.status === 502, label);
-  }
-  // The recomputation sorts by the recipe, so the served row order does not decide.
-  const reversed = await answering({ count: 2, digest: first.digest, heads: [...first.heads].reverse() }).heads();
-  assert.equal(reversed?.digest, first.digest);
-
-  // A 304 is only meaningful relative to a digest the client sent; to an unconditional request it is malformed.
-  const unconditional304 = new RemoteBackend({
-    baseUrl: "http://wire.local",
-    bundle: "test",
-    fetchImpl: async () => new Response(null, { status: 304, headers: { ETag: `"${first.digest}"` } }),
-    maxRetries: 0,
-  });
-  await assert.rejects(
-    unconditional304.heads(),
-    (err: unknown) => err instanceof RemoteError && err.code === "MALFORMED_ANSWER" && err.status === 502,
-    "a 304 to a request that sent no If-None-Match is malformed, not null",
-  );
-  assert.equal(await unconditional304.heads({ ifNoneMatch: first.digest }), null, "the same 304 to a conditional request is null");
-
-  const gated = new RemoteBackend({
-    baseUrl: "http://wire.local",
-    bundle: "test",
-    fetchImpl: async () => new Response(JSON.stringify({ error: { code: "AUTH_REQUIRED", message: "no" } }), { status: 401 }),
-    maxRetries: 0,
-  });
-  await assert.rejects(gated.heads(), (err: unknown) => err instanceof RemoteError && err.code === "AUTH_REQUIRED" && err.status === 401);
-  await assert.rejects(gated.snapshot(), (err: unknown) => err instanceof RemoteError && err.code === "AUTH_REQUIRED" && err.status === 401);
-});
-
 test("wire: document list, heads and snapshot agree on code-unit order; the heads digest is independent of input order", async () => {
   // en_US and sv_SE collate these five ids differently under localeCompare; code unit order is fixed.
   const ids = ["z", "ä", "a-b", "ab", "a/b"];
@@ -2019,8 +1337,7 @@ test("wire: a document changed between the heads listing and its snapshot batch 
     },
   });
   const router = createBundleRouter({ root: bundle.root, backend: changing });
-  const remote = new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl: router, maxRetries: 0 });
-  const snapshot = await remote.snapshot();
+  const snapshot = await readSnapshotStream((await router(new Request(SNAPSHOT_URL))).body!);
   assert.equal(snapshot.header.digest, listed.digest, "the header describes the state as listed");
   const received: Array<{ id: string; version: string }> = [];
   let failure: unknown;
@@ -2039,10 +1356,10 @@ test("wire: a document changed between the heads listing and its snapshot batch 
   assert.ok(!received.some((doc) => doc.id === ids[59]), "no line was emitted at a version the header digest does not describe");
 
   // The next heads check reports the change, and a fresh snapshot completes at the new state.
-  const after = await remote.heads({ ifNoneMatch: listed.digest });
-  assert.ok(after !== null && after.digest !== listed.digest);
+  const after = parseHeadsAnswer(await (await router(new Request(HEADS_URL, { headers: { "If-None-Match": listed.digest } }))).json());
+  assert.ok(after.digest !== listed.digest);
   assert.equal(after.heads.find((h) => h.id === ids[59])!.version, rewrittenVersion);
-  const again = await new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl: createBundleRouter(bundle), maxRetries: 0 }).snapshot();
+  const again = await readSnapshotStream((await createBundleRouter(bundle)(new Request(SNAPSHOT_URL))).body!);
   let count = 0;
   for await (const _doc of again.docs) count += 1;
   assert.equal(count, 60);
@@ -2070,7 +1387,7 @@ test("wire: a backend whose readMany answers a different number of results than 
   const res = await router(new Request(SNAPSHOT_URL));
   assert.equal(res.status, 200);
   dropResults = true;
-  const snapshot = await new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl: async () => res, maxRetries: 0 }).snapshot();
+  const snapshot = await readSnapshotStream(res.body!);
   assert.equal(snapshot.header.count, 3);
   let failure: unknown;
   try {
@@ -2125,15 +1442,15 @@ test("wire: a 500-document snapshot streams over a real socket; the first line a
     assert.equal(lines.length, 502);
     assert.deepEqual(JSON.parse(lines[501]!), { kind: "end", count: 500 });
 
-    const remote = new RemoteBackend({ baseUrl: `http://${handle.host}:${handle.port}`, bundle: "test", maxRetries: 0 });
-    const snapshot = await remote.snapshot();
+    const origin = `http://${handle.host}:${handle.port}/v0/bundles/test`;
+    const snapshot = await readSnapshotStream((await fetch(origin + "/snapshot")).body!);
     let count = 0;
     for await (const doc of snapshot.docs) {
       assert.equal(doc.id, `concepts/doc-${String(count).padStart(3, "0")}`);
       count += 1;
     }
     assert.equal(count, 500);
-    assert.equal(await remote.heads({ ifNoneMatch: snapshot.header.digest }), null);
+    assert.equal((await fetch(origin + "/heads", { headers: { "If-None-Match": snapshot.header.digest } })).status, 304);
   } finally {
     await handle.close();
   }
@@ -2211,14 +1528,6 @@ test("wire: a bundle seeded outside the wire with a line feed in an id fails hea
   assert.equal(snapshot.status, 500, "the listing fails before any snapshot byte exists");
   assert.equal(snapshot.headers.get("content-type"), "application/json; charset=utf-8", "an error envelope, not a truncated NDJSON body");
   assert.deepEqual(await snapshot.json(), { error: { code: "RUNTIME", message: "bundle holds a document id the wire cannot serve" } });
-
-  const remote = new RemoteBackend({ baseUrl: "http://wire.local", bundle: "test", fetchImpl: router, maxRetries: 0 });
-  await assert.rejects(
-    remote.snapshot(),
-    (err: unknown) => err instanceof RemoteError && err.status === 500 && err.code === "RUNTIME",
-    "the client sees no snapshot at all rather than a truncated one",
-  );
-  await assert.rejects(remote.heads(), (err: unknown) => err instanceof RemoteError && err.status === 500 && err.code === "RUNTIME");
 
   // Other routes still serve the documents the wire can address.
   assert.equal((await router(new Request("http://wire.local/v0/bundles/test/docs/fine"))).status, 200);

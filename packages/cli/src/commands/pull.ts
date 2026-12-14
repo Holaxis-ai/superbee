@@ -21,10 +21,7 @@ import { renderUsage } from "../output.js";
 // `promote --expected-version` needs (A8a).
 //
 // Every OTHER key is a BLOB: raw bytes via `readBlob`, self-verified — `blobVersion(bytes)` must
-// equal the version the backend reported. This IS a real, non-tautological check: `RemoteBackend`'s
-// version rides the HTTP `ETag` (asserted by the SERVER), so comparing it against a CLIENT-side
-// recomputation over the bytes that actually arrived catches transport corruption, not just a local
-// adapter re-confirming its own promise.
+// equal the version the backend reported before the bytes are delivered.
 //
 // A3/I8: a pulled key's SAFETY when `--out` lands inside the open bundle depends on the RESOLVED OUT
 // PATH's shape, not the route: a `.md`-shaped in-bundle path is re-ingested by the next concept

@@ -42,8 +42,7 @@ import type { LockManagerLike } from "../../src/push-role.ts";
 import { createBrowserLocalRuntime, createRequestDrivenRuntime } from "../../src/platform/index.ts";
 import { faultyIndexedDb, type Faults } from "./faulty-factory.ts";
 import { mountPresentation, type Presentation } from "./presentation.ts";
-import { RemoteBackend } from "../../../core/dist/remote-backend.js";
-import { createRemoteOperationTransport } from "../../../core/dist/remote-operations.js";
+import { fixturePorts } from "./fixture-ports.ts";
 
 const ROOT_INDEX = "---\nokf_version: '0.2'\n---\n# Browser-local proof\n";
 const EMPTY_REGISTRY: KindRegistry = { kinds: new Map(), warnings: [] };
@@ -95,7 +94,6 @@ function bundleOrThrow(): LocalBundle {
 
 // ── sync state ─────────────────────────────────────────────────────────────────────────────
 
-const REMOTE_BUNDLE = "default";
 /** Faults the wrapped factory injects; armed per scenario from the Node side. */
 const faults: Faults = { quotaOnNextPut: false };
 /** When set, the carrier throws before any request leaves the page. */
@@ -120,8 +118,8 @@ function remoteOrThrow(): NonNullable<typeof remote> {
 function attachTo(remoteBaseUrl: string, name: string): void {
   current?.close();
   current = openLocalBundle(name, { indexedDB: faultyIndexedDb(indexedDB, faults) });
-  const backend = new RemoteBackend({ baseUrl: remoteBaseUrl, bundle: REMOTE_BUNDLE, fetchImpl: carrier, maxRetries: 0 });
-  remote = { baseUrl: remoteBaseUrl, backend, transport: createRemoteOperationTransport(backend) };
+  const { remote: backend, transport } = fixturePorts(remoteBaseUrl, carrier);
+  remote = { baseUrl: remoteBaseUrl, backend, transport };
 }
 
 /** The journal fields a scenario compares; content strings ride along so conflict is fully visible. */
@@ -185,14 +183,14 @@ async function mountPlatform(mode: ExecutionMode, remoteBaseUrl: string, name: s
   platform = null;
   let runtime: PlatformRuntime;
   if (mode === "request-driven") {
-    const backend = new RemoteBackend({ baseUrl: remoteBaseUrl, bundle: REMOTE_BUNDLE, fetchImpl: carrier, maxRetries: 0 });
+    const { remote: backend } = fixturePorts(remoteBaseUrl, carrier);
     runtime = await createRequestDrivenRuntime({ remote: backend, actor: PLATFORM_ACTOR, now: () => PLATFORM_NOW });
   } else {
     attachTo(remoteBaseUrl, name);
     const local = bundleOrThrow();
     const { backend, transport } = remoteOrThrow();
     if (!(await isComplete(local))) await bootstrap(backend, local);
-    runtime = createBrowserLocalRuntime({ local, remote: backend as RemoteBackend, transport, write: immediate, actor: PLATFORM_ACTOR, now: () => PLATFORM_NOW });
+    runtime = createBrowserLocalRuntime({ local, remote: backend, transport, write: immediate, actor: PLATFORM_ACTOR, now: () => PLATFORM_NOW });
   }
   const presentation = mountPresentation(document.body, runtime);
   await presentation.refresh();
@@ -204,7 +202,7 @@ async function mountBodyPlatform(origin: string, name: string): Promise<void> {
   current?.close();
   current = openLocalBundle(name, { indexedDB: faultyIndexedDb(indexedDB, faults), bodyDelivery: { scope: "synthetic-body", okfVersion: "0.2" } });
   const local = current;
-  const backend = new RemoteBackend({ baseUrl: origin, bundle: REMOTE_BUNDLE, maxRetries: 0 });
+  const { remote: backend, transport } = fixturePorts(origin);
   const request = async (path: string, value: unknown) => {
     const response = await fetch(`${origin}/fixture/body/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(value) });
     if (!response.ok) throw new Error(`Fixture response ${response.status}`);
@@ -212,7 +210,7 @@ async function mountBodyPlatform(origin: string, name: string): Promise<void> {
   };
   const bodyTransport: BodyDeliveryTransport = { submit: prepared => request("submit", prepared), lookup: prepared => request("lookup", prepared) };
   if (!(await isComplete(local))) await bootstrap(backend, local);
-  const runtime = createBrowserLocalRuntime({ local, remote: backend, transport: createRemoteOperationTransport(backend), bodyTransport, actor: "process:local", now: () => "2026-09-15T00:30:00.000Z", write: { ...immediate, maxLookups: 1 } });
+  const runtime = createBrowserLocalRuntime({ local, remote: backend, transport, bodyTransport, actor: "process:local", now: () => "2026-09-15T00:30:00.000Z", write: { ...immediate, maxLookups: 1 } });
   platform?.presentation.root.remove();
   const presentation = mountPresentation(document.body, runtime);
   platform = { mode: "browser-local", runtime, presentation };

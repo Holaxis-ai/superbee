@@ -2,10 +2,8 @@
  * The client side of the wire's heads and snapshot grammar (`docs/WIRE-PROTOCOL.md`, "Heads and
  * snapshot"): what a heads answer must carry before its rows may be diffed as deletions, and
  * how a snapshot body is read so that iterating it to completion is the completeness signal.
- * {@link RemoteBackend.heads} and {@link RemoteBackend.snapshot} are thin callers over these
- * two functions; a host that serves the same grammar through routes of its own validates the
- * answers with the same functions rather than a second parser, since this grammar decides what
- * a working copy deletes locally.
+ * Hosted transport and the private router tests share these parsers. An incomplete
+ * listing must never authorize local deletions.
  *
  * Only `TextDecoder` and the Web Streams reader are used, so the same code runs in a browser, a
  * Worker, and Node.

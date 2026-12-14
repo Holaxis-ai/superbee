@@ -4,7 +4,6 @@ import { MemoryBackend, type OkfDocument, type WriteOptions } from "@superbee/co
 import { mutateDocument } from "@superbee/core/document-mutation";
 import { createRouter } from "../src/router.js";
 import { MemoryOperationOutcomeStore } from "../src/operation-outcomes.js";
-import { RemoteBackend } from "../../core/dist/remote-backend.js";
 
 const bundleId = "bnd_00112233445566778899aabbccddeeff";
 const url = `https://example.test/v0/bundles/${bundleId}/docs/note`;
@@ -113,27 +112,11 @@ test("create status and raw metadata survive the protected document boundary", a
   }
 });
 
-test("RemoteBackend captures explicit per-call posture before capability discovery yields", async () => {
-  const { backend, router } = fixture();
+test("Core mutation requires explicit link removal", async () => {
+  const backend = new MemoryBackend();
   const base = await backend.write("note", doc("[Source](./source.md)"));
-  const posture = { replaceLinks: false };
-  const remote = new RemoteBackend({ baseUrl: "https://example.test", bundle: bundleId, fetchImpl: async (request) => {
-    if (request.url.endsWith("/capabilities")) posture.replaceLinks = true;
-    return router(request);
-  } });
-  await assert.rejects(remote.write("note", doc("replacement"), { expectedVersion: base, bodyReplace: posture }));
-  assert.equal((await backend.read("note")).version, base);
-  await remote.write("note", doc("replacement"), { expectedVersion: base, bodyReplace: { replaceLinks: true } });
-  assert.equal((await backend.read("note")).doc.body.trimEnd(), "replacement");
-});
-
-
-test("Core mutation explicit link removal survives the actual RemoteBackend and Server boundary", async () => {
-  const { backend, router } = fixture();
-  const base = await backend.write("note", doc("[Source](./source.md)"));
-  const remote = new RemoteBackend({ baseUrl: "https://example.test", bundle: bundleId, fetchImpl: router });
   const options = {
-    bundle: { root: "", backend: remote }, id: "note", mode: "patch" as const,
+    bundle: { root: "", backend }, id: "note", mode: "patch" as const,
     registry: { kinds: new Map(), warnings: [] }, strict: false,
     expectedVersion: base,
     input: { kind: "assign" as const, assignments: {}, body: "intentional replacement" },
@@ -159,38 +142,4 @@ test("guarded Core write captures candidate and options before backend yields", 
   options.expectedVersion = await backend.write("note", doc("[Source](./source.md)"));
   await writeDocVersionedGuarded(backend, candidate, options);
   assert.equal((await backend.read("note")).doc.body.trimEnd(), "[Source](./source.md)\naddition");
-});
-
-test("wire journal transport keeps default protection and does not invent editor intent", async () => {
-  const { createRemoteOperationTransport } = await import("../../core/dist/remote-operations.js");
-  const { backend, router } = fixture();
-  const base = await backend.write("note", doc("[Source](./source.md)"));
-  const remote = new RemoteBackend({ baseUrl: "https://example.test", bundle: bundleId, fetchImpl: router });
-  const transport = createRemoteOperationTransport(remote);
-  const outcome = await transport.submit({ kind: "document.write", requestId: "journal-link-removal", target: "note", base,
-    content: "---\ntype: Unregistered\ntimestamp: '2026-10-20T12:00:00Z'\n---\nreplacement" });
-  assert.equal(outcome.kind, "refused");
-  assert.equal((await backend.read("note")).version, base);
-});
-
-
-test("wire journal posture is per intent, captured before discovery, and malformed declarations send nothing", async () => {
-  const { createRemoteOperationTransport } = await import("../../core/dist/remote-operations.js");
-  const { backend, router } = fixture();
-  const base = await backend.write("note", doc("[Source](./source.md)"));
-  let requests = 0;
-  const remote = new RemoteBackend({ baseUrl: "https://example.test", bundle: bundleId, fetchImpl: request => { requests++; return router(request); } });
-  const transport = createRemoteOperationTransport(remote);
-  const intent = { kind: "document.write", requestId: "posture-grant", target: "note", base,
-    local: base, attempts: 0, state: "pending" as const, createdAt: "2026-10-20T12:00:00Z",
-    content: "---\ntype: Unregistered\ntimestamp: '2026-10-20T12:00:00Z'\n---\nreplacement" };
-  for (const bodyReplace of [null, [], { replaceLinks: "true" }, { unknown: true }, Object.create({ replaceLinks: true }), Object.defineProperty({}, "replaceLinks", { enumerable: true, get: () => true })]) {
-    assert.equal((await transport.submit({ ...intent, bodyReplace } as never)).kind, "refused");
-    assert.equal(requests, 0);
-  }
-  const getterIntent = Object.defineProperty({ ...intent }, "bodyReplace", { get: () => ({ replaceLinks: true }) });
-  assert.equal((await transport.submit(getterIntent)).kind, "refused");
-  assert.equal(requests, 0);
-  assert.equal((await transport.submit({ ...intent, bodyReplace: { replaceLinks: true } })).kind, "committed");
-  assert.equal((await backend.read("note")).doc.body.trimEnd(), "replacement");
 });

@@ -6,26 +6,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { FRONTMATTER_LIMITS, FrontmatterRefusedError, MemoryBackend, type ConceptId } from "@superbee/core";
+import { FRONTMATTER_LIMITS, MemoryBackend, type ConceptId } from "@superbee/core";
 
-import { BUNDLE_ID, oneBackendRouter } from "./support/one-backend-router.js";
-import { RemoteBackend } from "../../core/dist/remote-backend.js";
+import { oneBackendRouter } from "./support/one-backend-router.js";
 
 type ErrorEnvelope = { error: { code: string; message: string } };
 
 class RuntimeFailingBackend extends MemoryBackend {
   override async read(_id: ConceptId): ReturnType<MemoryBackend["read"]> {
     throw new Error("SECRET_STACK_SENTINEL /private/internal/path");
-  }
-}
-
-class FailOnceBackend extends MemoryBackend {
-  readAttempts = 0;
-
-  override async read(id: ConceptId): ReturnType<MemoryBackend["read"]> {
-    this.readAttempts++;
-    if (this.readAttempts === 1) throw new Error("transient storage failure");
-    return super.read(id);
   }
 }
 
@@ -89,12 +78,6 @@ test("a document PUT whose frontmatter the reader would refuse is 400 USAGE with
   assert.equal(body.error.code, "USAGE");
   assert.equal(body.error.details?.frontmatter?.code, "FRONTMATTER_TOO_LARGE");
   assert.equal((await router(new Request(url))).status, 404);
-
-  const remote = new RemoteBackend({ baseUrl: "http://wire.local", bundle: BUNDLE_ID, fetchImpl: router, maxRetries: 0 });
-  await assert.rejects(
-    remote.write("concepts/long", { id: "concepts/long", frontmatter: { type: "Concept", description: "v".repeat(FRONTMATTER_LIMITS.sourceChars) }, body: "" }),
-    (error: unknown) => error instanceof FrontmatterRefusedError && error.code === "FRONTMATTER_TOO_LARGE",
-  );
 });
 
 test("a reserved-file PUT whose leading frontmatter the reader would refuse is 400 USAGE and stores nothing", async () => {
@@ -111,25 +94,4 @@ test("a reserved-file PUT whose leading frontmatter the reader would refuse is 4
   const body = (await res.json()) as ErrorEnvelope & { error: { details?: { frontmatter?: { code?: string } } } };
   assert.equal(body.error.details?.frontmatter?.code, "FRONTMATTER_CYCLE");
   assert.equal((await router(new Request(url))).status, 404);
-});
-
-test("RemoteBackend retries a router-classified runtime failure and succeeds", async () => {
-  const backend = new FailOnceBackend();
-  await backend.write("concepts/a", {
-    id: "concepts/a",
-    frontmatter: { type: "Concept", title: "A" },
-    body: "hello",
-  });
-
-  const router = oneBackendRouter(backend);
-  const remote = new RemoteBackend({
-    baseUrl: "http://wire.local",
-    bundle: BUNDLE_ID,
-    fetchImpl: router,
-    maxRetries: 1,
-  });
-
-  const result = await remote.read("concepts/a");
-  assert.equal(result.doc.body, "hello\n");
-  assert.equal(backend.readAttempts, 2);
 });

@@ -1,16 +1,4 @@
-/**
- * Shared fixture for the tri-backend contract tests: a representative sequence of
- * core operations, reduced to a plain comparable object, plus the fixed instants that
- * make the reduction deterministic across backends.
- *
- * Deliberately NOT a `*.test.ts` file (so `node --test`'s glob does not pick it up as
- * its own test file) and registers NO `test(...)` calls — `dual-backend.test.ts` and
- * `wire-protocol.test.ts` both import it. Node's test runner isolates each matched
- * `*.test.ts` file in its own process; if either test file imported the OTHER
- * directly, that file's top-level `test(...)` registrations would re-execute in the
- * importer's process, silently double-running its tests. Routing the shared fixture
- * through this plain helper module (no `test()` calls to re-run) avoids that.
- */
+/** Shared deterministic inputs for engine and router contract tests. */
 import { writeDoc, query, list, readDoc, backlinks } from "../src/bundle.js";
 import { freshness } from "../src/freshness.js";
 import type { Bundle } from "../src/types.js";

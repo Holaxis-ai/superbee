@@ -172,9 +172,8 @@ export class MemoryBackend implements StorageBackend {
     if (options.expectedVersion !== undefined && options.expectedVersion !== current) {
       throw new VersionConflict(id, options.expectedVersion, current);
     }
-    // The seam's `id` argument owns identity. Filesystem and wire adapters reconstruct/attach
-    // that route id on reads because document bytes do not serialize `doc.id`; mirror them here
-    // instead of retaining a mismatched caller-supplied `doc.id` in the in-memory snapshot.
+    // The seam's id argument owns identity, as the filesystem path does for a file.
+    // A mismatched doc.id from the caller must never rename the stored document.
     // The body is likewise stored in its SERIALIZED shape: byte-storing adapters re-parse what
     // they wrote, so their reads always carry the serializer's trailing-newline form. Mirroring
     // that normalization keeps a read-built mutation's candidate identical on every adapter, as

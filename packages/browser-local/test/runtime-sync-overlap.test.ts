@@ -13,9 +13,8 @@ import { IDBFactory } from "fake-indexeddb";
 import { bootstrap, commitLocal, openLocalBundle } from "../src/local-bundle.ts";
 import { createBrowserLocalRuntime, PushRoleHeldError } from "../src/platform/browser-local.ts";
 import type { LockManagerLike } from "../src/push-role.ts";
-import { BASE_URL, BUNDLE, createRemoteFixture } from "./fixtures/remote-fixture.ts";
-import { RemoteBackend } from "../../core/dist/remote-backend.js";
-import { openRemoteOperationTransport } from "../../core/dist/remote-operations.js";
+import { BASE_URL, createRemoteFixture } from "./fixtures/remote-fixture.ts";
+import { fixturePorts } from "./fixtures/fixture-ports.ts";
 
 const immediate = { sleep: async () => {}, lookupDelayMs: 0 };
 
@@ -66,8 +65,7 @@ async function setup(name: string) {
   const fixture = await createRemoteFixture();
   await fixture.authority.write("notes/x", { id: "notes/x", frontmatter: { type: "Note", title: "x" }, body: "v1\n" });
   const carrier = gatedCarrier(fixture.hosted);
-  const remote = new RemoteBackend({ baseUrl: BASE_URL, bundle: BUNDLE, fetchImpl: carrier.fetch, maxRetries: 0 });
-  const transport = await openRemoteOperationTransport(remote);
+  const { remote, transport } = fixturePorts(BASE_URL, carrier.fetch);
   const local = openLocalBundle(name, { indexedDB: new IDBFactory() });
   await bootstrap(remote, local);
   await commitLocal(local, "notes/new", { mode: "create-only", buildCandidate: () => ({ frontmatter: { type: "Note", title: "new" }, body: "n\n" }) });
@@ -131,8 +129,7 @@ test("a sync accepting refused deletions while another realm holds the push role
     await fixture.authority.write(id, { id, frontmatter: { type: "Note", title: id }, body: "s\n" });
     seeded.push(id);
   }
-  const remote = new RemoteBackend({ baseUrl: BASE_URL, bundle: BUNDLE, fetchImpl: fixture.hosted, maxRetries: 0 });
-  const transport = await openRemoteOperationTransport(remote);
+  const { remote, transport } = fixturePorts(BASE_URL, fixture.hosted);
   const local = openLocalBundle("accept-refusal-held-elsewhere", { indexedDB: new IDBFactory() });
   try {
     await bootstrap(remote, local);

@@ -4,12 +4,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { createBundleRouter } from "../../server/test/fixtures/one-bundle-router.js";
-
 import { docVersions, readDocVersioned } from "../src/bundle.js";
 import { mutateDocument } from "../src/document-mutation.js";
 import { MemoryBackend } from "../src/memory-backend.js";
-import { RemoteBackend } from "../src/remote-backend.js";
 import { VersionConflict } from "../src/versioning.js";
 import type { KindRegistry } from "../src/kinds.js";
 import type { Bundle } from "../src/types.js";
@@ -30,24 +27,13 @@ async function harnesses(): Promise<Harness[]> {
   const memoryBackend = new MemoryBackend();
   await memoryBackend.writeReserved("", "index.md", INDEX);
 
-  const serverBackend = new MemoryBackend();
-  await serverBackend.writeReserved("", "index.md", INDEX);
-  const serverBundle: Bundle = { root: "mem://okf-v02-server", backend: serverBackend };
-  const router = createBundleRouter(serverBundle);
-  const remote = new RemoteBackend({
-    baseUrl: "http://wire.local",
-    bundle: "okf-v02",
-    fetchImpl: router,
-  });
-
   return [
     { name: "filesystem", bundle: { root }, cleanup: () => rm(root, { recursive: true, force: true }) },
     { name: "memory", bundle: { root: "mem://okf-v02", backend: memoryBackend }, cleanup: async () => {} },
-    { name: "reference-server", bundle: { root: "wire://okf-v02", backend: remote }, cleanup: async () => {} },
   ];
 }
 
-test("v0.2 create, mutate, no-op, conflict, and final receipts agree across all storage adapters", async () => {
+test("v0.2 create, mutate, no-op, conflict, and final receipts agree across filesystem and memory", async () => {
   const rows: Array<{ name: string; doc: unknown; created: string; changed: string; final: string }> = [];
   const adapters = await harnesses();
   try {

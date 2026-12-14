@@ -57,7 +57,8 @@ import {
 } from "../src/local-bundle.ts";
 import { hostLocks, pushRoleName, withPushRole } from "../src/push-role.ts";
 import { BASE_URL, BUNDLE, createRemoteFixture, type RemoteFixture } from "./fixtures/remote-fixture.ts";
-import { RemoteBackend } from "../../core/dist/remote-backend.js";
+import type { WireAuthority } from "../src/local-bundle.ts";
+import { fixturePorts } from "./fixtures/fixture-ports.ts";
 
 const NOW = "2026-09-10T12:00:00.000Z";
 const immediate = { sleep: async () => {}, lookupDelayMs: 0 };
@@ -143,7 +144,7 @@ function heldRemote(remote: StorageBackend): { remote: StorageBackend; entered: 
       if (prop === "snapshot") {
         return async () => {
           await hold();
-          return (target as RemoteBackend).snapshot();
+          return (target as WireAuthority).snapshot();
         };
       }
       const value = Reflect.get(target, prop, target);
@@ -161,7 +162,7 @@ function heldRemote(remote: StorageBackend): { remote: StorageBackend; entered: 
 function countingRemote(
   fixture: RemoteFixture,
   answer: (request: Request) => Promise<Response> = fixture.hosted,
-): { remote: RemoteBackend; requests: Array<{ method: string; path: string; status: number }>; ifNoneMatch: Array<string | null> } {
+): { remote: WireAuthority; requests: Array<{ method: string; path: string; status: number }>; ifNoneMatch: Array<string | null> } {
   const requests: Array<{ method: string; path: string; status: number }> = [];
   const ifNoneMatch: Array<string | null> = [];
   const fetchImpl = async (request: Request): Promise<Response> => {
@@ -170,7 +171,7 @@ function countingRemote(
     ifNoneMatch.push(request.headers.get("If-None-Match"));
     return response;
   };
-  return { remote: new RemoteBackend({ baseUrl: BASE_URL, bundle: BUNDLE, fetchImpl, maxRetries: 0 }), requests, ifNoneMatch };
+  return { remote: fixturePorts(BASE_URL, fetchImpl).remote, requests, ifNoneMatch };
 }
 
 /** The digest the authority would answer now, by the wire recipe over its own heads. */

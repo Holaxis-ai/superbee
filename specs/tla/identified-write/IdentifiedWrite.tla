@@ -16,9 +16,8 @@
 (*                 remote) after inspectConflict                           *)
 (*   Resume        local-bundle.ts resume                                  *)
 (*   DeliverSub    packages/server/src/router.ts applyIdentified           *)
-(*   DeliverLook   router.ts operation lookup; the reference wire maps its *)
-(*                 404 to null (packages/core/src/remote-backend.ts        *)
-(*                 lookupOperation)                                        *)
+(*   DeliverLook   router.ts operation lookup; the test fixture maps its  *)
+(*                 404 to null in browser-local/test/fixtures/fixture-ports.ts *)
 (*   Restart, Live packages/server/src/operation-outcomes.ts               *)
 (*                 MemoryOperationOutcomeStore (retention, lost on restart)*)
 (*   Recv "hosted" packages/core/src/hosted-transport/                     *)
@@ -334,7 +333,7 @@ LoseResp(a) ==
 
 (* One tick is a coarse unit (the store's retention is a few ticks). With BoundedDelay, no
    request or answer outlives a tick: a tick is longer than any HTTP request's life,
-   including RemoteBackend's own transport retries. Without it, a request may sit in the
+   including transport retries. Without it, a request may sit in the
    network for the whole retention window. *)
 Tick ==
   /\ clock < MaxT /\ clock' = clock + 1

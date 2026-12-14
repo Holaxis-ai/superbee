@@ -21,7 +21,7 @@ import { BASE_URL, type RemoteFixture } from "./remote-fixture.ts";
 
 export interface ServedFixture {
   fixture: RemoteFixture;
-  /** `http://127.0.0.1:<port>`, the base URL a page's RemoteBackend and transport use. */
+  /** `http://127.0.0.1:<port>`, the base URL a page's fixture ports use. */
   origin: string;
   /** Requests whose bodies the bridge fully received, by method and path, with the status answered once known, for assertions about traffic. */
   requests: Array<{ method: string; path: string; status?: number }>;

@@ -2,7 +2,7 @@
  * OKF v0.2 verification through the mutation service: appending a `verified` event is NOT a
  * meaningful content change (SPEC 5.2: `verified` is independent of `generated.at`), so the
  * generation clock and producer are preserved, the revision is still attributed to the verifier,
- * and an identical re-append converges to a no-op — identically across every storage adapter.
+ * and an identical re-append converges to a no-op — identically across filesystem and memory.
  */
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -10,12 +10,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { createBundleRouter } from "../../server/test/fixtures/one-bundle-router.js";
-
 import { readDocVersioned } from "../src/bundle.js";
 import { mutateDocument } from "../src/document-mutation.js";
 import { MemoryBackend } from "../src/memory-backend.js";
-import { RemoteBackend } from "../src/remote-backend.js";
 import { appendVerificationEvent, trustTier, verificationEvents } from "../src/verification.js";
 import type { KindRegistry } from "../src/kinds.js";
 import type { Bundle } from "../src/types.js";
@@ -37,14 +34,9 @@ async function harnesses(): Promise<Harness[]> {
   await writeFile(path.join(root, "index.md"), INDEX, "utf8");
   const memoryBackend = new MemoryBackend();
   await memoryBackend.writeReserved("", "index.md", INDEX);
-  const serverBackend = new MemoryBackend();
-  await serverBackend.writeReserved("", "index.md", INDEX);
-  const router = createBundleRouter({ root: "mem://okf-v02-verify-server", backend: serverBackend });
-  const remote = new RemoteBackend({ baseUrl: "http://wire.local", bundle: "okf-v02-verify", fetchImpl: router });
   return [
     { name: "filesystem", bundle: { root }, cleanup: () => rm(root, { recursive: true, force: true }) },
     { name: "memory", bundle: { root: "mem://okf-v02-verify", backend: memoryBackend }, cleanup: async () => {} },
-    { name: "reference-server", bundle: { root: "wire://okf-v02-verify", backend: remote }, cleanup: async () => {} },
   ];
 }
 

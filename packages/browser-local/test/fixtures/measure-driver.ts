@@ -16,10 +16,8 @@ import { bootstrap, openLocalBundle, pull, pushWithRole, type LocalBundle } from
 import { createBrowserLocalRuntime, createRequestDrivenRuntime } from "../../src/platform/index.ts";
 import { countingIndexedDb, type TransactionCounts } from "./counting-factory.ts";
 import { mountPresentation, type Presentation } from "./presentation.ts";
-import { RemoteBackend } from "../../../core/dist/remote-backend.js";
-import { createRemoteOperationTransport } from "../../../core/dist/remote-operations.js";
+import { fixturePorts } from "./fixture-ports.ts";
 
-const REMOTE_BUNDLE = "default";
 const ACTOR = "process:measure";
 const FIRST_SCREEN = 20;
 const immediate = { lookupDelayMs: 0 };
@@ -51,7 +49,7 @@ interface Session {
   runtime: PlatformRuntime;
   /** Set by `mount`, after `open`. */
   presentation: Presentation | null;
-  remote: RemoteBackend;
+  remote: ReturnType<typeof fixturePorts>["remote"];
   local: LocalBundle | null;
   transport: OperationTransport | null;
   /** The working copy's IndexedDB transactions since it was opened; `null` in request-driven mode. */
@@ -250,7 +248,7 @@ const driver = {
   open: (mode: ExecutionMode, remoteBaseUrl: string, name: string) =>
     attempt<OpenReply>(async () => {
       closeSession();
-      const remote = new RemoteBackend({ baseUrl: remoteBaseUrl, bundle: REMOTE_BUNDLE, fetchImpl: (request) => fetch(request), maxRetries: 0 });
+      const { remote, transport: fixtureTransport } = fixturePorts(remoteBaseUrl);
       let runtime: PlatformRuntime;
       let local: LocalBundle | null = null;
       let transport: OperationTransport | null = null;
@@ -267,7 +265,7 @@ const driver = {
       } else {
         counts = { transactions: 0 };
         local = openLocalBundle(name, { indexedDB: countingIndexedDb(indexedDB, counts) });
-        transport = createRemoteOperationTransport(remote);
+        transport = fixtureTransport;
         const started = performance.now();
         const marker = await bootstrap(remote, local);
         coldOpenMs = performance.now() - started;

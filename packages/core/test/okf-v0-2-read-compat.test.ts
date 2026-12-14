@@ -1,8 +1,7 @@
 /**
- * A hand-authored, producer-conforming OKF v0.2 bundle pins the read/transport contract
- * independently from Superbee's authoring path. Ordinary compatibility tests never mutate the
- * fixture: they exercise the local filesystem path and the reference router through RemoteBackend,
- * then compare their projections. A separate, explicitly labeled test pins permissive preservation
+ * A hand-authored, producer-conforming OKF v0.2 bundle pins the read contract
+ * independently from Superbee's authoring path. Read the fixture without mutation and
+ * compare the filesystem with a memory import. A separate test pins preservation
  * of unusual legacy actor spellings.
  */
 import test from "node:test";
@@ -12,8 +11,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createBundleRouter } from "../../server/test/fixtures/one-bundle-router.js";
-
 import {
   backendFor,
   query,
@@ -22,45 +19,40 @@ import {
   readDocVersioned,
 } from "../src/bundle.js";
 import { mutateDocument } from "../src/document-mutation.js";
-import { RemoteBackend } from "../src/remote-backend.js";
+import { MemoryBackend } from "../src/memory-backend.js";
 import type { KindRegistry } from "../src/kinds.js";
 import type { Bundle } from "../src/types.js";
+import { contentVersion, versionOfBytes } from "../src/versioning.js";
 
 const fixtureRoot = fileURLToPath(new URL("./fixtures/okf-v0.2", import.meta.url));
 const localBundle: Bundle = { root: fixtureRoot };
 const EMPTY_REGISTRY: KindRegistry = { kinds: new Map(), warnings: [] };
 
-function remoteBundle(): Bundle {
-  const router = createBundleRouter(localBundle);
-  return {
-    root: "wire://okf-v0.2-fixture",
-    backend: new RemoteBackend({
-      baseUrl: "http://wire.local",
-      bundle: "fixture",
-      fetchImpl: router,
-    }),
-  };
+async function memoryBundle(): Promise<Bundle> {
+  const backend = new MemoryBackend();
+  const root = await backendFor(localBundle).readReserved("", "index.md");
+  await backend.writeReserved("", "index.md", root!.content);
+  for (const doc of await query(localBundle)) await backend.write(doc.id, doc);
+  return { root: "mem://okf-v0.2-fixture", backend };
 }
 
-/** Compare values after the same JSON boundary the wire transport necessarily applies. */
-function wireShape<T>(value: T): unknown {
-  return JSON.parse(JSON.stringify(value)) as unknown;
-}
-
-test("OKF v0.2 fixture: root version and ordinary documents read identically through local and reference-server paths", async () => {
-  const remote = remoteBundle();
+test("OKF v0.2 fixture: root version and ordinary documents read identically through filesystem and memory paths", async () => {
+  const memory = await memoryBundle();
   const localIndex = await backendFor(localBundle).readReserved("", "index.md");
-  const remoteIndex = await backendFor(remote).readReserved("", "index.md");
+  const memoryIndex = await backendFor(memory).readReserved("", "index.md");
 
   assert.ok(localIndex);
-  assert.deepEqual(remoteIndex, localIndex);
+  assert.deepEqual(memoryIndex, localIndex);
   assert.match(localIndex.content, /okf_version: '0\.2'/);
 
   const local = await readDocVersioned(localBundle, "concepts/revenue");
-  const transported = await readDocVersioned(remote, "concepts/revenue");
-  assert.deepEqual(wireShape(transported), wireShape(local));
+  const imported = await readDocVersioned(memory, "concepts/revenue");
+  assert.deepEqual(imported.doc, local.doc);
+  // Filesystem versions describe the producer's bytes. Memory stores the canonical serialization.
+  assert.equal(local.version, versionOfBytes(await readFile(path.join(fixtureRoot, "concepts/revenue.md"), "utf8")));
+  assert.equal(imported.version, contentVersion(local.doc));
 
-  const shaped = wireShape(local.doc) as {
+  const shaped = local.doc as {
     frontmatter: Record<string, unknown>;
     body: string;
   };
@@ -89,25 +81,30 @@ test("OKF v0.2 fixture: root version and ordinary documents read identically thr
   });
 });
 
-test("OKF v0.2 fixture: document, head, filter, and graph projections agree across local and reference-server paths", async () => {
-  const remote = remoteBundle();
+test("OKF v0.2 fixture: document, head, filter, and graph projections agree across filesystem and memory paths", async () => {
+  const memory = await memoryBundle();
 
-  const [localDocs, remoteDocs, localHeads, remoteHeads, localStable, remoteStable, localEdges, remoteEdges] =
+  const [localDocs, memoryDocs, localHeads, memoryHeads, localStable, memoryStable, localEdges, memoryEdges] =
     await Promise.all([
       query(localBundle),
-      query(remote),
+      query(memory),
       queryHeads(localBundle),
-      queryHeads(remote),
+      queryHeads(memory),
       queryHeads(localBundle, { fields: { status: "stable" } }),
-      queryHeads(remote, { fields: { status: "stable" } }),
+      queryHeads(memory, { fields: { status: "stable" } }),
       queryEdges(localBundle),
-      queryEdges(remote),
+      queryEdges(memory),
     ]);
 
-  assert.deepEqual(wireShape(remoteDocs), wireShape(localDocs));
-  assert.deepEqual(wireShape(remoteHeads), wireShape(localHeads));
-  assert.deepEqual(wireShape(remoteStable), wireShape(localStable));
-  assert.deepEqual(remoteEdges, localEdges);
+  assert.deepEqual(memoryDocs, localDocs);
+  for (const [bundle, heads] of [[localBundle, localHeads], [memory, memoryHeads]] as const) {
+    for (const head of heads) assert.equal(head.version, (await readDocVersioned(bundle, head.id)).version);
+  }
+  const project = ({ id, frontmatter }: { id: string; frontmatter: unknown }) => ({ id, frontmatter });
+  assert.deepEqual(memoryHeads.map(project), localHeads.map(project));
+  assert.deepEqual(localStable, localHeads.filter(head => head.frontmatter.status === "stable"));
+  assert.deepEqual(memoryStable, memoryHeads.filter(head => head.frontmatter.status === "stable"));
+  assert.deepEqual(memoryEdges, localEdges);
   assert.deepEqual(localDocs.map((doc) => doc.id), ["concepts/revenue", "concepts/source-data"]);
   assert.deepEqual(localStable.map((head) => head.id), ["concepts/revenue"]);
   assert.deepEqual(
@@ -124,8 +121,8 @@ test("OKF v0.2 fixture: compatibility probes leave the external bundle byte-unto
   const before = await readFile(revenuePath);
 
   await query(localBundle);
-  await queryHeads(remoteBundle());
-  await queryEdges(remoteBundle());
+  await queryHeads(localBundle);
+  await queryEdges(localBundle);
 
   assert.deepEqual(await readFile(revenuePath), before);
 });
