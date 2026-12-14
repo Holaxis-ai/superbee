@@ -239,9 +239,9 @@ function relationshipPosition(request: RelationshipsRequest): RelationshipPositi
 }
 
 const LOCAL_OPERATIONS = {
-  "documents.query.v1": documentsQuery,
-  "documents.read.v1": documentsRead,
-  "bundles.model.v1": bundlesModel,
+  [documentsQuery.id]: documentsQuery,
+  [documentsRead.id]: documentsRead,
+  [bundlesModel.id]: bundlesModel,
 } as const;
 
 export interface BridgeServiceOptions {
@@ -286,7 +286,7 @@ export class BridgeService {
     const store = () => backendFor(options.bundle);
     this.context = {
       run: async (operation: ViewOperation, input: Record<string, unknown>) => {
-        if (operation === "documents.edges.v1")
+        if (operation === documentsEdges.id)
           return runOperation(documentsEdges, input, { edges: localEdgeSource(store()) }, readContext());
         // `graph` and `relationships` never reach here: the shell answers them on the engine.
         if (!Object.hasOwn(LOCAL_OPERATIONS, operation))
