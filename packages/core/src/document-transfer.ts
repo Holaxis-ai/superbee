@@ -365,7 +365,7 @@ async function readTarget(target: Bundle): Promise<TargetSnapshot> {
     dependencies: parseDependencies(deps?.doc ?? null, { selfBundleId: bundleId }),
     dependenciesVersion: deps?.version ?? null,
     ids,
-    registry: await loadKinds(target),
+    registry: await loadKinds(target, { okfVersion: edition }),
   };
   if (bundleId !== undefined) snapshot.bundleId = bundleId;
   return snapshot;
@@ -961,27 +961,31 @@ export async function planDocumentTransfer(request: TransferRequest): Promise<Tr
 
 // ── Writes ─────────────────────────────────────────────────────────────────
 
+/** A single target edition governs all copies and journal updates in this attempt. */
+function transferWrites(
+  bundle: Bundle,
+  { okfVersion, registry }: Pick<TargetSnapshot, "okfVersion" | "registry">,
+  { actor, now }: Pick<TransferRequest, "actor" | "now">,
+) {
+  return { bundle, okfVersion, registry, strict: false, actor, now };
+}
+
+type TransferWrites = ReturnType<typeof transferWrites>;
+
 async function writeRecordState(
-  target: Bundle,
-  registry: KindRegistry,
+  writes: TransferWrites,
   recordId: ConceptId,
   expectedVersion: Version,
   state: "applying" | "applied",
   versions: ReadonlyMap<ConceptId, Version>,
-  actor: string | undefined,
-  now: (() => string) | undefined,
   edited: ReadonlySet<ConceptId> = new Set(),
 ): Promise<Version> {
   const result = await mutateDocument({
-    bundle: target,
+    ...writes,
     id: recordId,
     mode: "replace-document",
     onAbsent: "fail",
     expectedVersion,
-    registry,
-    strict: false,
-    actor,
-    ...(now ? { now } : {}),
     buildCandidate: (existing) => {
       const frontmatter = structuredClone(existing!.frontmatter);
       frontmatter.promotion_state = state;
@@ -1021,18 +1025,16 @@ export async function applyDocumentTransfer(request: TransferRequest, planToken:
   }
   if (plan.plan_token !== planToken.trim()) throw new TransferPlanChanged(planToken.trim(), plan.plan_token!);
 
-  const registry = await loadKinds(request.target);
+  const okfVersion = plan.target.okf_version;
+  const registry = await loadKinds(request.target, { okfVersion });
+  const writes = transferWrites(request.target, { okfVersion, registry }, request);
   const recordId = plan.record.id;
   let recordVersion: Version;
   try {
     recordVersion = (await mutateDocument({
-      bundle: request.target,
+      ...writes,
       id: recordId,
       mode: "create-only",
-      registry,
-      strict: false,
-      actor: request.actor,
-      ...(request.now ? { now: request.now } : {}),
       buildCandidate: () => ({ frontmatter: structuredClone(plan.record.frontmatter), body: plan.record.body }),
     })).version;
   } catch (error) {
@@ -1048,26 +1050,22 @@ export async function applyDocumentTransfer(request: TransferRequest, planToken:
     const entry = plan.entries[index]!;
     try {
       const result = await mutateDocument({
-        bundle: request.target,
+        ...writes,
         id: entry.target,
         mode: "create-only",
-        registry,
-        strict: false,
-        actor: request.actor,
         seedGenerationClock: false,
-        ...(request.now ? { now: request.now } : {}),
         buildCandidate: () => structuredClone(candidates.get(entry.source)!),
       });
       written.push({ source: entry.source, target: entry.target, version: result.version });
       versions.set(entry.target, result.version);
     } catch (cause) {
       // Best effort: record the versions written so far; the record stays `applying` either way.
-      await writeRecordState(request.target, registry, recordId, recordVersion, "applying", versions, request.actor, request.now).catch(() => undefined);
+      await writeRecordState(writes, recordId, recordVersion, "applying", versions).catch(() => undefined);
       throw new TransferInterrupted(recordId, written, plan.entries.slice(index).map((e) => ({ source: e.source, target: e.target })), cause);
     }
   }
   try {
-    recordVersion = await writeRecordState(request.target, registry, recordId, recordVersion, "applied", versions, request.actor, request.now);
+    recordVersion = await writeRecordState(writes, recordId, recordVersion, "applied", versions);
   } catch (cause) {
     throw new TransferInterrupted(recordId, written, [], cause);
   }
@@ -1242,7 +1240,7 @@ export async function resumeDocumentTransfer(
   const selected = new Set(mapping.keys());
   const ctx: RewriteContext = { alias: from.alias, source, target: snapshot, mapping };
   const now = options.now ?? (() => new Date().toISOString());
-  const registry = snapshot.registry;
+  const writes = transferWrites(target, snapshot, options);
 
   const written: TransferWritten[] = [];
   const versions = new Map<ConceptId, Version>();
@@ -1270,7 +1268,7 @@ export async function resumeDocumentTransfer(
       const built = sourceRead?.version === entry.source_version
         ? buildEntry(ctx, record.bundleId, recordId, sourceRead, entry.target, selected, true, options.actor, now, conflicts)
         : undefined;
-      if (!built || conflicts.length > 0 || !isWrittenCopy(existing.doc, built.candidate, registry, snapshot.okfVersion)) edited.add(entry.target);
+      if (!built || conflicts.length > 0 || !isWrittenCopy(existing.doc, built.candidate, snapshot.registry, snapshot.okfVersion)) edited.add(entry.target);
       continue;
     }
     const sourceDoc = source.docs.get(entry.source);
@@ -1282,14 +1280,10 @@ export async function resumeDocumentTransfer(
     if (conflicts.length > 0) throw new TransferResumeConflict(recordId, `${conflicts[0]!.code}: ${conflicts[0]!.detail}`, { id: entry.target, written });
     try {
       const result = await mutateDocument({
-        bundle: target,
+        ...writes,
         id: entry.target,
         mode: "create-only",
-        registry,
-        strict: false,
-        actor: options.actor,
         seedGenerationClock: false,
-        ...(options.now ? { now: options.now } : {}),
         buildCandidate: () => built.candidate,
       });
       written.push({ source: entry.source, target: entry.target, version: result.version });
@@ -1304,7 +1298,7 @@ export async function resumeDocumentTransfer(
       throw error;
     }
   }
-  const version = await writeRecordState(target, registry, recordId, read.version, "applied", versions, options.actor, options.now, edited);
+  const version = await writeRecordState(writes, recordId, read.version, "applied", versions, edited);
   return { record: { id: recordId, version, state: "applied" }, written, changed: true };
 }
 
@@ -1367,6 +1361,7 @@ export interface RefreshPlan {
 }
 
 interface ComputedRefresh {
+  okfVersion: TransferEdition;
   plan: RefreshPlan;
   candidates: Map<ConceptId, DocumentMutationCandidate>;
   read: ReadResult;
@@ -1510,7 +1505,7 @@ async function computeRefresh(request: RefreshRequest): Promise<ComputedRefresh>
       })),
     })}`;
   }
-  return { plan, candidates, read };
+  return { plan, candidates, read, okfVersion: target.okfVersion };
 }
 
 /** Read-only: compute what a refresh of an applied Promotion record would write, and its conflicts. */
@@ -1520,26 +1515,19 @@ export async function planDocumentRefresh(request: RefreshRequest): Promise<Refr
 
 /** The record as applied, with each refreshed row's versions moved forward and the journal removed. */
 async function closeRefresh(
-  target: Bundle,
-  registry: KindRegistry,
+  writes: TransferWrites,
   recordId: ConceptId,
   expectedVersion: Version,
   done: ReadonlyMap<ConceptId, { source_version: Version; target_version: Version }>,
   token: string | undefined,
   pin: CommitPin | undefined,
-  actor: string | undefined,
-  now: (() => string) | undefined,
 ): Promise<Version> {
   const result = await mutateDocument({
-    bundle: target,
+    ...writes,
     id: recordId,
     mode: "replace-document",
     onAbsent: "fail",
     expectedVersion,
-    registry,
-    strict: false,
-    actor,
-    ...(now ? { now } : {}),
     buildCandidate: (existing) => {
       const frontmatter = structuredClone(existing!.frontmatter);
       frontmatter.promotion_state = "applied";
@@ -1575,14 +1563,15 @@ function refreshedResult(recordId: ConceptId, version: Version, written: Transfe
  */
 export async function applyDocumentRefresh(request: RefreshRequest, planToken: string): Promise<TransferResult> {
   const token = planToken.trim();
-  const { plan, candidates, read } = await computeRefresh(request);
+  const { plan, candidates, read, okfVersion } = await computeRefresh(request);
   if (!plan.ready) throw new TransferConflictError(plan.conflicts);
   if (plan.plan_token === undefined && read.doc.frontmatter.refresh_token === token) {
     return refreshedResult(request.recordId, read.version, [], false);
   }
   if (plan.plan_token !== token) throw new TransferPlanChanged(token, plan.plan_token ?? "(nothing to refresh)");
 
-  const registry = await loadKinds(request.target);
+  const registry = await loadKinds(request.target, { okfVersion });
+  const writes = transferWrites(request.target, { okfVersion, registry }, request);
   const pending = plan.entries.filter((row) => row.action === "update" || row.action === "overwrite");
   const journal: RefreshJournalEntry[] = pending.map((row) => ({
     source: row.source,
@@ -1593,15 +1582,11 @@ export async function applyDocumentRefresh(request: RefreshRequest, planToken: s
   let recordVersion: Version;
   try {
     recordVersion = (await mutateDocument({
-      bundle: request.target,
+      ...writes,
       id: request.recordId,
       mode: "replace-document",
       onAbsent: "fail",
       expectedVersion: read.version,
-      registry,
-      strict: false,
-      actor: request.actor,
-      ...(request.now ? { now: request.now } : {}),
       buildCandidate: (existing) => {
         const frontmatter = structuredClone(existing!.frontmatter);
         frontmatter.promotion_state = "refreshing";
@@ -1619,7 +1604,7 @@ export async function applyDocumentRefresh(request: RefreshRequest, planToken: s
   for (let index = 0; index < journal.length; index++) {
     const row = journal[index]!;
     try {
-      const result = await replaceCopy(request.target, registry, row, candidates.get(row.source)!, request.actor, request.now);
+      const result = await replaceCopy(writes, row, candidates.get(row.source)!);
       written.push({ source: row.source, target: row.target, version: result });
       done.set(row.target, { source_version: row.source_version, target_version: result });
     } catch (cause) {
@@ -1627,7 +1612,7 @@ export async function applyDocumentRefresh(request: RefreshRequest, planToken: s
     }
   }
   try {
-    recordVersion = await closeRefresh(request.target, registry, request.recordId, recordVersion, done, token, plan.from.pin, request.actor, request.now);
+    recordVersion = await closeRefresh(writes, request.recordId, recordVersion, done, token, plan.from.pin);
   } catch (cause) {
     throw new TransferInterrupted(request.recordId, written, [], cause, "refreshing");
   }
@@ -1636,26 +1621,19 @@ export async function applyDocumentRefresh(request: RefreshRequest, planToken: s
 
 /** Replace one copy, only if it is still exactly the version the refresh planned against. */
 async function replaceCopy(
-  target: Bundle,
-  registry: KindRegistry,
+  writes: TransferWrites,
   row: RefreshJournalEntry,
   candidate: DocumentMutationCandidate,
-  actor: string | undefined,
-  now: (() => string) | undefined,
 ): Promise<Version> {
   const result = await mutateDocument({
-    bundle: target,
+    ...writes,
     id: row.target,
     mode: "replace-document",
     onAbsent: "fail",
     expectedVersion: row.replaces_version,
-    registry,
-    strict: false,
-    actor,
     seedGenerationClock: false,
     // The source is the authority for a promoted copy's body; the plan reported the links it drops.
     bodyReplace: { replaceLinks: true },
-    ...(now ? { now } : {}),
     buildCandidate: () => structuredClone(candidate),
   });
   return result.version;
@@ -1685,7 +1663,7 @@ async function finishRefresh(
   const mapping = new Map(record.entries.map((e) => [e.source, e.target]));
   const ctx: RewriteContext = { alias: from.alias, source, target: snapshot, mapping };
   const now = options.now ?? (() => new Date().toISOString());
-  const registry = snapshot.registry;
+  const writes = transferWrites(target, snapshot, options);
   const token = (read.doc.frontmatter.refresh as Record<string, unknown>).plan_token;
 
   const written: TransferWritten[] = [];
@@ -1719,7 +1697,7 @@ async function finishRefresh(
     if (current.version !== row.replaces_version) {
       // Done only when the copy is exactly what this refresh writes; provenance alone would also
       // match a copy edited after the write, and adopting it would make that edit the baseline.
-      if (isWrittenCopy(current.doc, built.candidate, registry, snapshot.okfVersion)) {
+      if (isWrittenCopy(current.doc, built.candidate, snapshot.registry, snapshot.okfVersion)) {
         written.push({ source: row.source, target: row.target, version: current.version });
         done.set(row.target, { source_version: row.source_version, target_version: current.version });
       } else {
@@ -1728,7 +1706,7 @@ async function finishRefresh(
       continue;
     }
     try {
-      const version = await replaceCopy(target, registry, row, built.candidate, options.actor, options.now);
+      const version = await replaceCopy(writes, row, built.candidate);
       written.push({ source: row.source, target: row.target, version });
       done.set(row.target, { source_version: row.source_version, target_version: version });
     } catch (error) {
@@ -1736,6 +1714,6 @@ async function finishRefresh(
       leave(`'${row.target}' was changed by another writer during the resume`);
     }
   }
-  const version = await closeRefresh(target, registry, recordId, read.version, done, typeof token === "string" ? token : undefined, pin, options.actor, options.now);
+  const version = await closeRefresh(writes, recordId, read.version, done, typeof token === "string" ? token : undefined, pin);
   return { ...refreshedResult(recordId, version, written, true), ...(left.length > 0 ? { left } : {}) };
 }
