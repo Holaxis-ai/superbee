@@ -466,7 +466,10 @@ Across supported editions:
   header all use that one derivation.
 - In v0.3, `doc write` creates a new document and `doc update` edits an existing document.
   Whole-file replacement through Hosted Sync and document deletion require an observed version.
-  Reviews stay in history and count toward trust when they follow the latest meaningful edit.
+  Reviews count at or after the latest meaningful edit. A meaningful edit that would leave a
+  current review is refused before storage, keeping the previous document and its history intact.
+  Check the clock and review times before retrying. The CLI verification clock has millisecond
+  precision and refuses a v0.3 `--at` that would lose precision.
 - A Kind convention may declare an optional `order` (a finite number). It survives round trips
   through the convention serializer and orders Kinds in registry iteration and listings: declared
   orders first, ascending, ties by convention id, then the undeclared by id. A bundle declaring no

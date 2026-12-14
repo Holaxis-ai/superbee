@@ -378,7 +378,7 @@ function withGenerationMetadata(
       && (okfVersion === "0.3" || !(kind?.fields.required.includes("timestamp") ?? false)
         || Object.hasOwn(candidate.frontmatter, "timestamp"))
       && parseTimestamp(clock, okfVersion) === null,
-  }, okfVersion === "0.3" ? { okfVersion, id, markdown } : { okfVersion });
+  }, okfVersion === "0.3" ? { okfVersion, id, clock: "authoring", markdown } : { okfVersion });
 }
 
 /** One stable instant per CAS decision, shared by every clock a bundle Kind explicitly carries. */

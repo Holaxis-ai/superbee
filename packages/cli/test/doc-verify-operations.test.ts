@@ -160,6 +160,27 @@ test("without a version a concurrent change is retried and the verification save
   }
 });
 
+test("0.3 refuses a lossy verification instant and a meaningful edit before a stored review", async () => {
+  const { root, cleanup } = await folder("0.3");
+  try {
+    const file = path.join(root, "tasks/good.md");
+    const before = await readFile(file, "utf8");
+    const verifyAt = (at: string) => run(["verify", "tasks/good", "--actor", "human:ada", "--at", at, "--dir", root]);
+    const precise = await refusal(verifyAt("2026-11-20T10:00:00.000000002Z"));
+    assert.match(precise.message, /millisecond/);
+    assert.equal(await readFile(file, "utf8"), before);
+
+    const reviewed = await verifyAt("9999-01-01T10:00:00.123000Z");
+    assert.equal(reviewed.trust, "human-reviewed");
+    const saved = await readFile(file, "utf8");
+    const edit = await refusal(run(["update", "tasks/good", "--body", "Revised.", "--actor", "process:writer", "--dir", root]));
+    assert.match(edit.message, /clock/);
+    assert.equal(await readFile(file, "utf8"), saved);
+  } finally {
+    await cleanup();
+  }
+});
+
 test("--at is the door's clock: stored as an ISO UTC instant on every edition; a value Core cannot read is refused", async () => {
   for (const edition of ["0.2", "0.3"]) {
     const { root, cleanup } = await folder(edition);
