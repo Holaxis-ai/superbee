@@ -1003,7 +1003,7 @@ test("crash between claim and settlement: the claim recorded the attempt, reclai
   }
 });
 
-test("crash before delivery: push after reclaim starts with a lookup, finds nothing, and submits the same identity once", async () => {
+test("crash before delivery: the next exclusive push starts with a lookup, finds nothing, and submits the same identity once", async () => {
   const fixture = await seededFixture();
   const factory = new IDBFactory();
   const first = openLocal(factory);
@@ -1018,8 +1018,15 @@ test("crash before delivery: push after reclaim starts with a lookup, finds noth
 
   const reopened = openLocal(factory);
   try {
-    assert.equal(await reclaimInFlight(reopened), 1);
-    const report = await push(reopened, fixture.transport, { write: immediate });
+    // A process-local lock cannot establish that another tab has stopped sending.
+    await pushWithRole(reopened, fixture.transport, { write: immediate }, { locks: null });
+    assert.equal((await reopened.backend.readIntent(requestId))?.state, "in_flight");
+    assert.deepEqual(fixture.lookups, []);
+    const result = await pushWithRole(reopened, fixture.transport, { write: immediate }, {
+      locks: { request: (name, _options, callback) => callback({ name }) },
+    });
+    assert.ok(result.held);
+    const report = result.result;
     assert.deepEqual(report.settled.map((row) => row.state), ["acknowledged"]);
     assert.deepEqual(fixture.lookups, [requestId]);
     assert.deepEqual(fixture.submissions, [requestId]);

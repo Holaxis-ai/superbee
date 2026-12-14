@@ -65,10 +65,12 @@ refuse rather than rewriting either root. A genuinely missing edition retains th
 existing v0.1 fallback. Legacy bootstrap still imports the remote root unchanged.
 
 Preparation is saved with the attempted claim before submission. After interruption,
-the existing `reclaimInFlight` operation runs inside `pushWithRole` for body mode,
-including normal platform Sync. The next delivery looks up the same immutable
-identity before any resubmission. Callers using bare `push` own role and reclaim
-coordination; the in-process role fallback does not coordinate separate realms.
+`pushWithRole` recovers unfinished writes in both exact and body modes while
+holding the store’s Web Lock. This includes normal platform Sync. The next
+delivery looks up the original identity before any resubmission. Bare `push`
+callers own coordination and recovery. The in-process fallback cannot exclude
+other tabs, so it leaves exact-mode claims alone. Use fallback body delivery
+only with a single process.
 `resume` schedules a lookup-first recheck while preserving refusal evidence. A
 recorded refusal remains refused; resuming does not promise progress. Unresolved
 or refused work is not reported as a successful complete synchronization.

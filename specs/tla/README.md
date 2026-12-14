@@ -27,9 +27,9 @@ does not implement:
 - `WorkingCopy.fixed.cfg` models pull consistency (#314) and one `sync()` at a time per runtime
   (#311), which are on `main`. It also turns on `AckInvalidates` (an acknowledgement drops the
   recorded heads digest), implemented by acknowledgement markers on `main` (#317).
-- `IntentLifecycle.fixed.cfg` turns on `ReclaimBeforePush` and `AdmitRefused`, which remain
-  broader design targets for exact mode. The CLI hosted sync and body-mode `pushWithRole` reclaim
-  before push; exact-mode `pushWithRole` does not. Exact mode now folds a never-sent successor
+- `IntentLifecycle.fixed.cfg` turns on `ReclaimBeforePush` and `AdmitRefused`, which are distinct.
+  CLI hosted sync and both browser modes under the store's Web Lock reclaim before push.
+  Exact mode with only an in-process lock cannot establish cross-tab ownership. Exact mode now folds a never-sent successor
   behind a content-refused head (#324), resolving that historical wedge through composition
   rather than implementing the model's `AdmitRefused` resolution rule.
 - `IdentifiedWrite.fixed.cfg` models a proposed protocol (a client read-back rule plus a server
@@ -175,8 +175,8 @@ row naming a retired one) and its relaxed validation of the newest row are not m
 
 | Config | Checks | Expected |
 | --- | --- | --- |
-| `IntentLifecycle.fixed.cfg` | All invariants (including `PredecessorPresent` under retirement as `retireAcknowledgedBody` does it) and `EventuallyAllSettled` with `ReclaimBeforePush` and `AdmitRefused` (broader exact-mode design targets), every fault kind | pass |
-| `IntentLifecycle.bug-never-reclaim.cfg` | Open: exact-mode `pushWithRole` never reclaims, so a crash after the claim leaves the intent in flight forever | `EventuallyAllSettled` violated |
+| `IntentLifecycle.fixed.cfg` | All invariants (including `PredecessorPresent` under retirement as `retireAcknowledgedBody` does it) and `EventuallyAllSettled` with `ReclaimBeforePush` and `AdmitRefused` (`AdmitRefused` is a design target), every fault kind | pass |
+| `IntentLifecycle.bug-never-reclaim.cfg` | Without reclaim after a crash an intent stays in flight. Exact mode needs the store lock for automatic recovery. Bare push callers own recovery. | `EventuallyAllSettled` violated |
 | `IntentLifecycle.bug-refused-head-wedge.cfg` | Historical exact-mode wedge: a content-refused head with a never-sent chained successor; #324 now folds that pair, which this model does not represent | `EventuallyAllSettled` violated |
 | `IntentLifecycle.bug-retire-newest.cfg` | Retirement allowed to remove the newest acknowledged row (`retireAcknowledgedBody` keeps it, `RetireKeepsNewest`) strands a live successor | `PredecessorPresent` violated |
 | `IntentLifecycle.bug-claim-aba.cfg` | Open: `push` called outside the push role; the claim compares state only, so an intent claimed before can skip its lookup | `NoBlindResubmit` violated |

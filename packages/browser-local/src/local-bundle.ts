@@ -102,7 +102,7 @@ import {
   type UncertainWriteOptions,
 } from "@superbee/core/uncertain-write";
 
-import { pushRoleName, withPushRole, type PushRoleOptions, type PushRoleResult } from "./push-role.js";
+import { hostLocks, pushRoleName, withPushRole, type PushRoleOptions, type PushRoleResult } from "./push-role.js";
 import { captureBodyRefresh, seedBodyRoot, assertBodyRemoteEdition, type BodyRefreshPremises } from "./body-journal.js";
 
 export interface OpenLocalBundleOptions {
@@ -1884,9 +1884,22 @@ async function foldRefusedChain(backend: JournaledBackend, listed: IntentRecord)
  * fold: its refused head is resolved.
  */
 export async function push(local: LocalTarget, transport: OperationTransport, options: PushOptions = {}): Promise<PushReport> {
+  return runPush(local, transport, options, "bare");
+}
+
+async function runPush(local: LocalTarget, transport: OperationTransport, options: PushOptions, role: "bare" | "in-process" | "exclusive"): Promise<PushReport> {
   const mode = await admitBodyMode(backendOf(local));
   const backend = await runtimeBackend(local);
   if (mode && (!options.bodyTransport || typeof options.bodyTransport.submit !== "function" || typeof options.bodyTransport.lookup !== "function")) throw new BodyRuntimeError("An explicit body delivery transport is required.");
+  // The process fallback cannot tell a dead tab from a live one in another realm.
+  // Preserve the existing single-process body mode contract. Exact mode needs a store lock.
+  const recover = role === "exclusive" || (role === "in-process" && mode !== null);
+  // IndexedDB reads the journal to filter it. Only scan again after an interrupted push.
+  let queue = await backend.listIntents(recover ? ["pending", "in_flight"] : "pending");
+  if (recover && queue.some(row => row.state === "in_flight")) {
+    await reclaimRows(backend, queue);
+    queue = await backend.listIntents("pending");
+  }
   const report: PushReport = { paused: false, settled: [], skipped: [] };
   const control = await backend.readMeta<SyncControl>(SYNC_KEY);
   if (control?.paused) {
@@ -1894,7 +1907,6 @@ export async function push(local: LocalTarget, transport: OperationTransport, op
     return report;
   }
   // A queue, not a snapshot: an intent a fold journals is delivered in this same run.
-  const queue = await backend.listIntents("pending");
   for (let index = 0; index < queue.length; index++) {
     const intent = queue[index]!;
     if (mode) {
@@ -1967,13 +1979,8 @@ export async function pushWithRole(
   options: PushOptions = {},
   role: PushRoleOptions = {},
 ): Promise<PushRoleResult<PushReport>> {
-  return withPushRole(pushRoleName(local.name), async () => {
-    if (await admitBodyMode(local.backend)) {
-      if (!options.bodyTransport || typeof options.bodyTransport.submit !== "function" || typeof options.bodyTransport.lookup !== "function") throw new BodyRuntimeError("An explicit body delivery transport is required.");
-      await reclaimInFlight(local);
-    }
-    return push(local.backend, transport, options);
-  }, role);
+  const { locks = hostLocks() } = role;
+  return withPushRole(pushRoleName(local.name), () => runPush(local, transport, options, locks ? "exclusive" : "in-process"), { locks });
 }
 
 // ── pull ───────────────────────────────────────────────────────────────────────────────────
@@ -2434,8 +2441,13 @@ export async function resume(local: LocalTarget): Promise<ResumeReport> {
  */
 export async function reclaimInFlight(local: LocalTarget): Promise<number> {
   const backend = await runtimeBackend(local);
+  return reclaimRows(backend, await backend.listIntents("in_flight"));
+}
+
+async function reclaimRows(backend: JournaledBackend, rows: IntentRecord[]): Promise<number> {
   let reclaimed = 0;
-  for (const row of await backend.listIntents("in_flight")) {
+  for (const row of rows) {
+    if (row.state !== "in_flight") continue;
     try {
       await backend.updateIntent(row.requestId, "in_flight", { state: "pending", attempts: Math.max(1, row.attempts) });
       reclaimed += 1;
