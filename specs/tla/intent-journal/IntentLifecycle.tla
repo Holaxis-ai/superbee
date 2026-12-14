@@ -43,7 +43,7 @@
 (* Knobs:                                                                  *)
 (*   ReclaimBeforePush  every push first returns in_flight intents to      *)
 (*                      pending (reclaimInFlight), as the CLI hosted sync  *)
-(*                      does; pushWithRole reclaims only in body mode      *)
+(*                      does, as do both modes under a store Web Lock     *)
 (*   AdmitRefused       exact-mode resolve admits a content-refused head,  *)
 (*                      as body mode does                                  *)
 (*   RoleDiscipline     every push runs under the push role                *)

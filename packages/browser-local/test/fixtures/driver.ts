@@ -29,7 +29,6 @@ import {
   type ConflictChoice,
   pull,
   pushWithRole,
-  reclaimInFlight,
   resume,
   syncStatus,
   UNSETTLED_STATES,
@@ -38,7 +37,6 @@ import {
   type PullMarker,
   type SharedBase,
 } from "../../src/local-bundle.ts";
-import type { LockManagerLike } from "../../src/push-role.ts";
 import { createBrowserLocalRuntime, createRequestDrivenRuntime } from "../../src/platform/index.ts";
 import { faultyIndexedDb, type Faults } from "./faulty-factory.ts";
 import { mountPresentation, type Presentation } from "./presentation.ts";
@@ -144,15 +142,6 @@ function intentView(row: IntentRecord) {
 export type IntentView = ReturnType<typeof intentView>;
 
 const immediate = { lookupDelayMs: 0 };
-
-/**
- * A lock manager that grants every request: the red probe's stand-in for a user agent whose
- * push role never says held-elsewhere. Every tab that pushes through it believes it holds the
- * role, which is exactly the shape the real Web Lock rules out.
- */
-const grantsEveryRequest: LockManagerLike = {
-  request: (name, _options, callback) => callback({ name }),
-};
 
 function edit(body: string) {
   return {
@@ -398,7 +387,7 @@ const driver = {
   pushWithoutRole: () =>
     attempt(async () => {
       const started = performance.now();
-      const role = await pushWithRole(bundleOrThrow(), remoteOrThrow().transport, { remote: remoteOrThrow().backend, write: immediate }, { locks: grantsEveryRequest });
+      const role = await pushWithRole(bundleOrThrow(), remoteOrThrow().transport, { remote: remoteOrThrow().backend, write: immediate }, { locks: null });
       return { ...role, ms: performance.now() - started };
     }),
 
@@ -415,7 +404,6 @@ const driver = {
 
   isComplete: () => attempt(async () => ({ complete: await isComplete(bundleOrThrow()) })),
 
-  reclaimInFlight: () => attempt(async () => ({ reclaimed: await reclaimInFlight(bundleOrThrow()) })),
 
   resume: () => attempt(async () => {
     await resume(bundleOrThrow());

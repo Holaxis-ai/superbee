@@ -464,8 +464,6 @@ test("g: a tab closed mid-push is reclaimed by a new tab, which settles the inte
   ok(await call(second, "attach", served.origin, "g-termination"), "attach");
   // The dead tab's claim persisted attempts 1 before the PUT left, so the journal already says the request may have been delivered.
   expect(ok(await call(second, "intents", "in_flight"), "in_flight before reclaim").map((row) => [row.requestId, row.attempts])).toEqual([[requestId, 1]]);
-  expect(ok(await call(second, "reclaimInFlight"), "reclaim").reclaimed).toBe(1);
-  expect(ok(await call(second, "intent", requestId), "reclaimed")).toMatchObject({ state: "pending", attempts: 1 });
   const putsBefore = trafficSummary().puts;
   const pushed = ok(await call(second, "push"), "push");
   expect(pushed.held && pushed.result.settled.map((row) => row.state)).toEqual(["acknowledged"]);
