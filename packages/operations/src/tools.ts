@@ -9,7 +9,7 @@
  */
 import { bundlesFolderContract } from "./bundles-folder-contract.js";
 import { bundlesGraphContract } from "./bundles-graph-contract.js";
-import { bundlesInspectContract } from "./bundles-inspect-contract.js";
+import { bundlesInspectContract, INSPECT_FILTER_HELP } from "./bundles-inspect-contract.js";
 import { bundlesListContract } from "./bundles-list-contract.js";
 import { bundlesModelContract } from "./bundles-model-contract.js";
 import { REPLACE_ALL_GUIDANCE } from "./document-write-schemas.js";
@@ -95,7 +95,7 @@ export const OPERATION_TOOLS: readonly OperationTool[] = Object.freeze([
     bundlesInspectContract,
     "inspect_bundle",
     "Inspect a Superbee bundle",
-    "Describe one bundle and list the tools this connection may use on it. For its types and fields, call inspect_bundle_model.",
+    `Describe one bundle and its capabilities. ${INSPECT_FILTER_HELP} For its types and fields, call inspect_bundle_model.`,
     READ,
   ),
   row(

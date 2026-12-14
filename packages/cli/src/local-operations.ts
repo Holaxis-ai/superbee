@@ -168,11 +168,6 @@ export function localToolOperationIds(): readonly string[] {
   return localOperationTools().map(({ operationId }) => operationId);
 }
 
-/** The ids of the local reads offered as tools: what a door that runs reads only runs and lists. */
-export function localReadOperationIds(): readonly string[] {
-  return localOperationTools().filter(({ writes }) => !writes).map(({ operationId }) => operationId);
-}
-
 /** True when `operationId` names a local operation that writes. */
 export function writesLocally(operationId: string): boolean {
   return localOperations.some(({ contract }) => contract.id === operationId && contract.writes === true);

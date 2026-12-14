@@ -7,10 +7,13 @@ import {
   bundlesInspect,
   bundlesInspectContract,
   bundlesListContract,
+  jsonSchema,
   runOperation,
   type InspectPorts,
   type OperationContext,
 } from "../dist/index.js";
+import { localToolLister } from "../dist/local.js";
+import { operationTool } from "../dist/tools.js";
 
 const context = (overrides: Partial<OperationContext> = {}): OperationContext => ({
   requestId: "request-1",
@@ -36,6 +39,32 @@ test("an inspection asks for the tools first, then the capabilities, then the bu
   );
   await runOperation(bundlesInspect, { operations: ["documents.read.v1"] }, ports, context());
   assert.deepEqual(asked, ["tools:undefined", "capabilities", "bundle", 'tools:["documents.read.v1"]', "capabilities", "bundle"]);
+});
+
+test("inspection guides callers to available tools outside the v1 filter without offering unavailable ones", async () => {
+  const ports: InspectPorts = {
+    offeredTools: localToolLister(["documents.read.v1", "documents.search.v1"]),
+    capabilities: async () => CAPABILITIES,
+    describeBundle: async () => BUNDLE,
+  };
+  const inspect = (input: object) => runOperation(bundlesInspect, input, ports, context());
+  const refused = await inspect({ operations: ["documents.search.v1"] });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error.code, "invalid_input");
+  const schema = jsonSchema(bundlesInspectContract.input) as { properties: { operations: { description: string } } };
+  for (const help of [refused.error.message, schema.properties.operations.description, operationTool(bundlesInspect.id)!.description])
+    assert.match(help, /omit operations/i);
+
+  for (const [input, tools] of [
+    [{}, ["read_document", "search_documents"]],
+    [{ operations: ["documents.read.v1"] }, ["read_document"]],
+    [{ operations: ["documents.update.v1"] }, []],
+    [{ operations: [] }, []],
+  ] as const) {
+    const answer = await inspect(input);
+    assert.equal(answer.ok, true);
+    assert.deepEqual(answer.data.operations, tools);
+  }
 });
 
 test("the selection names only the fixed operation ids; a door's answer outside the schema is internal_error", async () => {

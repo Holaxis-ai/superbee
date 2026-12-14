@@ -112,17 +112,19 @@ test("a runner that fails is a server error, never an empty answer", async () =>
 });
 
 test("the route runs only the shell's named reads, before the runner sees anything", async () => {
+  const allowed = ["bundles.model.v1", "documents.edges.v1", "documents.query.v1", "documents.read.v1", "views.list.v1"];
   const seen: string[] = [];
   const { server } = await boot(async (id) => {
     seen.push(id);
     return { ok: true, operationId: id, data: {} };
   });
   try {
-    for (const operationId of ["documents.update.v1", "bundles.inspect.v1", "documents.search.v1", "__proto__", 7]) {
-      const answer = (await (await post(server, { operationId, input: {} })).json()) as { ok: boolean; error: { code: string } };
-      assert.deepEqual([answer.ok, answer.error.code], [false, "unknown_operation"], String(operationId));
+    for (const operationId of [...localOperations.map(({ contract }) => contract.id), "__proto__", 7]) {
+      const answer = (await (await post(server, { operationId, input: {} })).json()) as { ok: boolean; error?: { code: string } };
+      if (typeof operationId === "string" && allowed.includes(operationId)) assert.ok(answer.ok, operationId);
+      else assert.deepEqual([answer.ok, answer.error?.code], [false, "unknown_operation"], String(operationId));
     }
-    assert.deepEqual(seen, []);
+    assert.deepEqual(seen, allowed);
   } finally {
     await server.close();
   }

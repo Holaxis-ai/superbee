@@ -30,7 +30,10 @@ import type { CheckoutBinding } from "./hosted/binding.js";
 import { openCheckoutConnection, type CheckoutConnection } from "./hosted/checkout-connection.js";
 import { isFolderAnswered } from "./hosted/folder-answered.js";
 import { bindingHostArgument } from "./hosted/marker.js";
-import { localOperationTools, localReadOperationIds, runLocalOperation, writesLocally } from "./local-operations.js";
+import { localOperationTools, runLocalOperation, writesLocally } from "./local-operations.js";
+
+/** The catalog lists these tools and admits their ids for local execution. */
+const localReads = () => localOperationTools().filter(({ writes }) => !writes);
 
 /** Hosted discovery time budget and lifetime of a cached answer. */
 export const WORKSPACE_HOSTED_BUDGET_MS = 1_500;
@@ -117,7 +120,7 @@ export function createCatalogWorkspaceResolver(
     }
     // The door's own list goes to the ports, so `bundles.inspect.v1` names only what this door runs.
     const answer = await runLocalOperation(workspace.bundle, operationId, isObject ? rest : input, {
-      operations: localReadOperationIds(),
+      operations: localReads().map(({ operationId }) => operationId),
       ...(options.actor === undefined ? {} : { actor: options.actor }),
     });
     return answer.ok ? { ok: true, data: answer.data } : { ok: false, refusal: answer.error };
@@ -203,7 +206,7 @@ export function createCatalogWorkspaceResolver(
     listOperations: captureRuntimeCallback(async (selector: string): Promise<HostedOperationListingAnswer | OperationsStop> => {
       const binding = await checkoutOf(selector);
       if ("local" in binding) {
-        const operations = localOperationTools().filter(({ writes }) => !writes).map(({ operationId, title, description, maximumOutputBytes, inputJsonSchema, resultJsonSchema, dataJsonSchema, annotations }) => ({
+        const operations = localReads().map(({ operationId, title, description, maximumOutputBytes, inputJsonSchema, resultJsonSchema, dataJsonSchema, annotations }) => ({
           operationId, title, description, maximumOutputBytes, inputJsonSchema, resultJsonSchema, dataJsonSchema, annotations: { ...annotations },
         }));
         return { ok: true, listing: { operations, notes: [] } };

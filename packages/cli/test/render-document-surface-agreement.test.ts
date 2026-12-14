@@ -11,8 +11,8 @@ import {
 } from "@superbee/core";
 import { renderDocumentToStaticHtml } from "@superbee/markdown-renderer/static";
 import { SessionViewAuthorizationStore } from "@superbee/view-runtime";
-import { bootUiServer } from "@superbee/ui-server";
-import { localReadOperationIds, runLocalOperation } from "../src/local-operations.js";
+import { UI_READ_OPERATIONS, bootUiServer } from "@superbee/ui-server";
+import { runLocalOperation } from "../src/local-operations.js";
 
 const T = "2026-08-02T00:00:00.000Z";
 const SECRET = "render-document-agreement-secret";
@@ -109,7 +109,7 @@ async function webSurface(): Promise<Surface> {
     sessionSecret: SECRET,
     renderDocument: renderDocumentToStaticHtml,
     viewAuthorization: new SessionViewAuthorizationStore(),
-    runOperation: (id, input, signal) => runLocalOperation(bundle, id, input, { operations: localReadOperationIds(), signal }),
+    runOperation: (id, input, signal) => runLocalOperation(bundle, id, input, { operations: UI_READ_OPERATIONS, signal }),
     serveAsset: () => ({
       status: 404,
       headers: { "content-type": "text/plain; charset=utf-8" },

@@ -126,6 +126,18 @@ words from one place. Each door still chooses which rows it offers.
 for a door over a local folder of Markdown, and lists the operations they answer
 (`localOperations`). It is Node only and reads the documents it needs on each call.
 
+## Find tools and operation IDs
+
+Omit `operations` from a `bundles.inspect.v1` request to see all **tool names** this connection
+can use on the bundle. An empty array selects none. The optional filter accepts a fixed set of
+**operation IDs** (`INSPECT_OPERATION_IDS`). A valid ID such as `documents.read.v1` returns no
+tool if this connection cannot use it.
+
+For example, the full result can include `search_documents` even though filtering on
+`documents.search.v1` returns `invalid_input`. To find IDs you can run, use `superbee op list`
+for the CLI's current bundle or `list_operations` for reads in the local MCP app's selected
+workspace. Each client lists its own supported operations.
+
 ## More
 
 The layers, boundary rules and run steps are described in
