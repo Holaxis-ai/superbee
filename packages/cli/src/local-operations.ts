@@ -10,6 +10,7 @@ import {
   OperationRefusal,
   VIEWS_PAGE_SIZE,
   answerSchema,
+  documentsVerifyContract,
   jsonSchema,
   runOperation,
   runParsed,
@@ -138,7 +139,7 @@ let tools: readonly LocalOperationTool[] | undefined;
 
 /** Operations a tool door never offers: a verification is a person's act, recorded by `doc verify`,
  * never by an agent through a tool. */
-const PERSON_ONLY_OPERATIONS: ReadonlySet<string> = new Set(["documents.verify.v1"]);
+const PERSON_ONLY_OPERATIONS: ReadonlySet<string> = new Set([documentsVerifyContract.id]);
 
 /** Every local operation that has a tool row, in operation id order, except the person-only ones
  * (`doc verify` runs verification itself). */

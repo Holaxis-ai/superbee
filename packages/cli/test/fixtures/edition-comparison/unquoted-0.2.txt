@@ -2703,7 +2703,7 @@ exit 2
 | operationId: documents.update.v1
 | error:
 |   code: field_action_refused
-|   message: "The field change was refused; no change was saved. Use fieldAction add/remove/edit/replace-all for tags or sources. Read the document or retained candidate, select a source by exact id (or unique id-less resource), and supply the observed version for edit/replace-all. Nested collections outside tags/sources require a supported complete-document authoring route."
+|   message: "The field change was refused. Nothing was saved. Use fieldAction add or remove for tags or sources. Send fieldAction replace-all with the full list for tags, sources or a Kind field typed string-list or https-url-list. Select a source to edit or remove by exact id or unique id-less resource. For edit or replace-all, supply the version you read from the document or retained candidate. Other nested collections require a complete-document write."
 |   retryable: false
 |   writeState: not_applied
 -- stderr: empty
