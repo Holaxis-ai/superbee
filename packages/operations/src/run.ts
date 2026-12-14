@@ -22,6 +22,7 @@ import {
   type OperationContext,
   type OperationContract,
   type RefusalAnswer,
+  type RunDetails,
   type StorePorts,
 } from "./operation.js";
 
@@ -194,23 +195,37 @@ export function refusalFor(
   };
 }
 
+type RunOptions = {
+  readonly maximumInputBytes?: number;
+  readonly maximumOutputBytes?: number;
+  /** Must not throw: it runs while the failure is being turned into a refusal. */
+  readonly thrown?: (error: unknown) => void;
+};
+
 /**
  * Runs `operation` for a caller a door has already admitted, against ports already scoped to that
  * caller: the four steps with nothing in between. Always resolves, never throws. A door may pass
  * its own byte bounds, and `thrown` to be handed what the operation threw before it becomes the
  * refusal: a door in the same process that says failures its own way.
  */
+export function runOperation<
+  Input extends z.ZodObject,
+  Data extends z.ZodObject,
+  Ports extends object = StorePorts,
+  Op extends AnyContract = OperationContract<string, Input, Data>,
+>(
+  operation: Operation<string, Input, Data, Ports> & Op,
+  input: unknown,
+  ports: Ports,
+  context: OperationContext,
+  door?: RunOptions,
+): Promise<OperationAnswer<z.output<Data>, Op["refusals"][number], RunDetails<Op>>>;
 export async function runOperation<Input extends z.ZodObject, Data extends z.ZodObject, Ports extends object = StorePorts>(
   operation: Operation<string, Input, Data, Ports, string>,
   input: unknown,
   ports: Ports,
   context: OperationContext,
-  door: {
-    readonly maximumInputBytes?: number;
-    readonly maximumOutputBytes?: number;
-    /** Must not throw: it runs while the failure is being turned into a refusal. */
-    readonly thrown?: (error: unknown) => void;
-  } = {},
+  door: RunOptions = {},
 ): Promise<OperationAnswer<z.output<Data>>> {
   const parsed = parseInput(operation, input, context, door);
   if (!parsed.ok) return parsed.answer;

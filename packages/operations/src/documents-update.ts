@@ -182,13 +182,7 @@ function receiptScope(scope: FieldActionScope): UpdateData["scope"] {
   };
 }
 
-export const documentsUpdate = defineOperation<
-  typeof documentsUpdateContract.id,
-  typeof documentsUpdateContract.input,
-  typeof documentsUpdateContract.data,
-  (typeof documentsUpdateContract.refusals)[number],
-  UpdatePorts
->(documentsUpdateContract, async (ports, input, context) => {
+export const documentsUpdate = defineOperation(documentsUpdateContract, async (ports: UpdatePorts, input, context) => {
   const { store, actor } = ports;
   const { documentId: id, expectedVersion, fieldAction, setFields, removeFields } = input;
   checkData(input);

@@ -54,13 +54,7 @@ function replacement(existing: OkfDocument, frontmatter: Record<string, unknown>
   return { frontmatter: next, body };
 }
 
-export const documentsReplace = defineOperation<
-  typeof documentsReplaceContract.id,
-  typeof documentsReplaceContract.input,
-  typeof documentsReplaceContract.data,
-  (typeof documentsReplaceContract.refusals)[number],
-  ReplacePorts
->(documentsReplaceContract, async (ports, input, context) => {
+export const documentsReplace = defineOperation(documentsReplaceContract, async (ports: ReplacePorts, input, context) => {
   const { store, actor } = ports;
   const { documentId: id, expectedVersion, frontmatter, body } = input;
   checkFrontmatter(frontmatter);
