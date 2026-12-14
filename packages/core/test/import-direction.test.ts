@@ -16,7 +16,6 @@ const RUNTIME_DEPENDENCIES: ReadonlyArray<{name: string; specifiers: readonly st
   // The portable parser is bundled at build time, but its exported declarations reference mdast.
   { name: "@types/mdast", specifiers: [] },
   { name: "graphql", specifiers: ["graphql/language/index.js"], version: "17.0.2" },
-  { name: "gray-matter", specifiers: ["gray-matter"] },
   { name: "js-yaml", specifiers: ["js-yaml"] },
 ];
 
@@ -136,7 +135,7 @@ test("core import-direction policy rejects hidden upward import channels", () =>
     'import fs = require("node:fs");',
     'const viaRequire = require("./types.js");',
     "void createRequire;",
-    'import allowed from "gray-matter";',
+    'import comparisonParser from "gray-matter";',
     'export type { Bundle } from "./types.js";',
   ].join("\n");
 
@@ -147,6 +146,7 @@ test("core import-direction policy rejects hidden upward import channels", () =>
     "src/synthetic.ts:5 — import-equals declaration (a require channel)",
     'src/synthetic.ts:6 — reference to "require"',
     'src/synthetic.ts:7 — reference to "createRequire"',
+    'src/synthetic.ts:8 — disallowed specifier "gray-matter"',
   ]);
 });
 
@@ -157,7 +157,7 @@ test("GraphQL admission is limited to the reviewed AST subpath and exact depende
   for (const specifier of ["graphql", "graphql/index.js", "graphql/language", "graphql/language/parser.js", "graphql/validation/index.js", "graphql/language/index.js?extra", "graphql-tools"]) {
     assert.deepEqual(violationsIn(syntheticFile, `import parser from "${specifier}";`), [`src/synthetic.ts:1 — disallowed specifier "${specifier}"`]);
   }
-  const manifest: RuntimeManifest = {dependencies: {"@types/mdast": "4.0.4", graphql: "17.0.2", "gray-matter": "^4.0.3", "js-yaml": "^3.15.2"}};
+  const manifest: RuntimeManifest = {dependencies: {"@types/mdast": "4.0.4", graphql: "17.0.2", "js-yaml": "^3.15.2"}};
   assert.doesNotThrow(() => assertRuntimeDependencyContract(manifest));
   for (const version of ["^17.0.2", "17.0.3", "17.0.2-beta.1"]) assert.throws(() => assertRuntimeDependencyContract({...manifest, dependencies: {...manifest.dependencies, graphql: version}}));
   const { graphql: _graphql, ...withoutGraphql } = manifest.dependencies!;

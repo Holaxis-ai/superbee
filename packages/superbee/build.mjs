@@ -11,7 +11,7 @@
 // resolves their NodeNext `.js`-extension imports to the sibling `.ts` files). That keeps
 // the release build a single step.
 //
-// A createRequire shim is injected in the banner because a bundled CommonJS dependency (gray-matter)
+// A createRequire shim is injected in the banner because bundled CommonJS dependencies
 // may call require() at runtime; ESM output has no ambient `require`, so we provide one.
 //
 // This explicitly flavored dev/npm build writes only dist/ plus gitignored generated inputs.

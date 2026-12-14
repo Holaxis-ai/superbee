@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { build } from "esbuild";
+import { workspaceBundleOptions } from "../packages/cli/scripts/bundle-options.mjs";
 import { buildWorkspace, TSC_WORKSPACES, assertBuildLifecycle } from "./build.mjs";
 import { uiBuildInvocations, UI_DIST_PREREQUISITE_WORKSPACES } from "../packages/cli/scripts/embed-ui-assets.mjs";
 import { prepareDistributionTypes, DISTRIBUTION_TYPE_WORKSPACES } from "../packages/superbee/build.mjs";
@@ -92,5 +95,27 @@ test("replaced lifecycle hooks have an explicit parity contract that rejects new
     if (["cli", "superbee"].includes(workspace)) {
       assert.throws(() => assertBuildLifecycle(workspace, { ...scripts, build: scripts.build + " && node extra-check.mjs" }), /lifecycle changed/);
     }
+  }
+});
+
+test("CLI bundles use workspace sources for exactly the public Core entries", async () => {
+  const { name, exports } = JSON.parse(readFileSync(new URL("../packages/core/package.json", import.meta.url)));
+  const bundle = specs => build({
+    ...workspaceBundleOptions(),
+    absWorkingDir: resolve(import.meta.dirname, ".."),
+    stdin: { contents: specs.map(spec => `import "${spec}";`).join("\n"), resolveDir: import.meta.dirname },
+    platform: "node", bundle: true, write: false, metafile: true, logLevel: "silent",
+  });
+  const specs = Object.keys(exports).map(key => name + key.slice(1));
+  const { metafile } = await bundle(specs);
+  const resolved = new Map(metafile.inputs["<stdin>"].imports.map(edge => [edge.original, edge.path]));
+  for (const spec of specs) {
+    const source = resolved.get(spec);
+    assert.match(source, /^packages\/core\/src\/.*\.ts$/);
+    const built = source.replace("/src/", "/dist/").replace(/\.ts$/, ".js");
+    assert.equal(new URL("../" + built, import.meta.url).href, import.meta.resolve(spec));
+  }
+  for (const path of ["kinds/", "page/../kinds", "src/index.ts"]) {
+    await assert.rejects(bundle([name + "/" + path]), /Unknown Core export/);
   }
 });
