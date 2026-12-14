@@ -359,6 +359,23 @@ runs a Worker-safe consumer against those exact bytes. `npm run verify:cli-libra
 declarations, resources, executable identity and offline behavior, and the embedded record's clean
 source equal to HEAD and `GITHUB_SHA`. Neither rebuilds or repacks what it is given.
 
+### Compare operation contracts
+
+For an optional summary of what callers will see, compare two **trusted**, built
+`@superbee/operations` package directories. The script loads JavaScript from both directories
+with their installed dependencies. For example, after a root build, compare a consumer's pin
+to the local candidate.
+
+```sh
+node scripts/compare-operation-contracts.mjs /path/to/consumer/node_modules/@superbee/operations packages/operations
+```
+
+Each line shows an added ID (+), removed ID (-), or the changed parts of a shared ID (~).
+A renamed ID appears as a removal and addition. Tool and refusal wording is reported separately.
+Schema changes include embedded descriptions. The report does not determine compatibility.
+Check relevant examples through the client too, since runtime validation, access and the
+client's response format can differ from the shared schema.
+
 ## Releases
 
 One version, one tag, one run. A release is a version PR (`npm run release:version -- <version>`),
