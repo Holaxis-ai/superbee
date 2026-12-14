@@ -54,8 +54,9 @@ export const fieldActionSchema = z.union([
       action: z.literal("replace-all"),
       field: z
         .string()
-        .regex(kindListField, "Use strings for tags and objects with a resource string for sources.")
+        .refine((field) => kindListField.test(field), "Use strings for tags and objects with a resource string for sources.")
         .meta({
+          pattern: kindListField.source,
           description: "A field the document's Kind declares as string-list or https-url-list.",
         }),
       // Core checks members after resolving the Kind, so a bad member still gives field_action_refused.

@@ -138,6 +138,8 @@ test("replace-all advertises the entry shapes the operation accepts for tags, so
     assert.equal(advertised(input), expected === "ok", JSON.stringify(change));
     const answer = await run(store, input);
     assert.equal(answer.ok ? "ok" : answer.error.code, expected, JSON.stringify(change));
+    if (!answer.ok && (change.field === "tags" || change.field === "sources"))
+      assert.match(answer.error.inputIssues[0].message, /strings for tags.*objects.*sources/i);
     const after = await store.read("tasks/b");
     if (answer.ok) assert.deepEqual(after.doc.frontmatter[change.field], change.value);
     else assert.equal(after.version, before.version);
