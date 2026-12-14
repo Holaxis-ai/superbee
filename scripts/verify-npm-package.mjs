@@ -44,11 +44,11 @@ const publicationExpectedFiles = [
   "dist/publication/capture.d.ts",
   "dist/publication/errors.d.ts",
   "dist/publication/external-link-policy.d.ts",
+  "dist/publication/filesystem-host.d.ts",
   "dist/publication/generated/publication-snapshot-v1.d.ts",
   "dist/publication/index.d.ts",
   "dist/publication/schema.d.ts",
   "dist/publication/schema/publication-snapshot-v1.schema.json",
-  "dist/publication/snapshot-backend.d.ts",
   "dist/publication/source-exclusions.d.ts",
   "dist/publication/types.d.ts",
 ];
@@ -471,7 +471,7 @@ async function runInstalledProof(spec) {
       } });
       assert.equal(siteDeclaration.ok, true);
       assert.equal(siteDeclaration.manifest.presentation.name, "@example/document");
-      const typeConsumer = path.join(scratch, "site-type-consumer");
+      const typeConsumer = path.join(scratch, "public-type-consumer");
       await mkdir(path.join(typeConsumer, "node_modules"), { recursive: true });
       await symlink(installedRoot, path.join(typeConsumer, "node_modules", "superbee"), "dir");
       await writeFile(path.join(typeConsumer, "proof.mts"), [
@@ -483,18 +483,15 @@ async function runInstalledProof(spec) {
         'const parsed = parseSiteManifestDoc({id:"sites/example",frontmatter:{type:"Site",title:"Example",audience:"restricted",presentation:"p@1.0.0",views:[]}});',
         'if (parsed.ok) { const manifest: SiteManifest = parsed.manifest; const title: string = manifest.title; }',
         'readPublicationSiteManifest({documents:[],views:[],blobs:[]},"example");',
-      ].join("\n"));
-      await writeFile(path.join(typeConsumer, "tsconfig.json"), JSON.stringify({ compilerOptions: {
-        strict: true, noEmit: true, types: [], skipLibCheck: false, target: "ES2022", module: "NodeNext",
-      }, files: ["proof.mts"] }));
-      await runProcess(process.execPath, [path.join(repoRoot, "node_modules", "typescript", "bin", "tsc"), "-p", typeConsumer], {
-        cwd: typeConsumer, env: isolatedEnvironment({ home }),
-      });
-      const policyTypeConsumer = path.join(scratch, "publication-policy-type-consumer");
-      await mkdir(path.join(policyTypeConsumer, "node_modules"), { recursive: true });
-      await symlink(installedRoot, path.join(policyTypeConsumer, "node_modules", "superbee"), "dir");
-      await writeFile(path.join(policyTypeConsumer, "proof.mts"), [
-        'import type { ExternalLinkPolicy, PublicationCapturedSnapshotHandleV1 } from "superbee/publication";',
+        'import type { BundleDescriptorV1 } from "superbee/bundle-descriptor";',
+        'import type { VerifiedExport } from "superbee/portable-export";',
+        'import type { CapturePublicationRuntimeOptions, ExternalLinkPolicy, PublicationCapturedSnapshotHandleV1 } from "superbee/publication";',
+        'const filesystemHostPolicy = {',
+        '  runtimeLockParent: () => "/tmp", runtimeOwnerKey: () => "local", enforcePrivateMode: true,',
+        '  isTransientOpenError: () => false, isReplacementConflict: () => false, isDirectoryContentionError: () => false,',
+        '} satisfies NonNullable<CapturePublicationRuntimeOptions["filesystemHostPolicy"]>;',
+        '// @ts-expect-error the host must return a string owner key',
+        'const invalid: CapturePublicationRuntimeOptions = { filesystemHostPolicy: { ...filesystemHostPolicy, runtimeOwnerKey: () => 1 } };',
         'const policy: ExternalLinkPolicy = "https";',
         '// @ts-expect-error the policy is a closed set of values',
         'const refused: ExternalLinkPolicy = "HTTPS";',
@@ -502,11 +499,11 @@ async function runInstalledProof(spec) {
         'handle.renderDocument("note", { externalLinks: policy });',
         'export { refused };',
       ].join("\n"));
-      await writeFile(path.join(policyTypeConsumer, "tsconfig.json"), JSON.stringify({ compilerOptions: {
-        strict: true, noEmit: true, types: [], skipLibCheck: true, target: "ES2022", module: "NodeNext",
+      await writeFile(path.join(typeConsumer, "tsconfig.json"), JSON.stringify({ compilerOptions: {
+        strict: true, noEmit: true, types: [], skipLibCheck: false, target: "ES2022", module: "NodeNext",
       }, files: ["proof.mts"] }));
-      await runProcess(process.execPath, [path.join(repoRoot, "node_modules", "typescript", "bin", "tsc"), "-p", policyTypeConsumer], {
-        cwd: policyTypeConsumer, env: isolatedEnvironment({ home }),
+      await runProcess(process.execPath, [path.join(repoRoot, "node_modules", "typescript", "bin", "tsc"), "-p", typeConsumer], {
+        cwd: typeConsumer, env: isolatedEnvironment({ home }),
       });
 
       const publicationBundle = path.join(scratch, "publication-bundle");
