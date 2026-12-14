@@ -5,6 +5,7 @@
 // checkout's own re-create after its delete, and keep on "deleted remotely"), then recover and
 // check the outcome matches the decision: one tombstone, no duplicate create, nothing lost.
 import test from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import { CrashSweepProgress } from "./crash-sweep-progress.js";
 import assert from "node:assert/strict";
 import { readFile, rm, stat, unlink, utimes, writeFile } from "node:fs/promises";
@@ -144,8 +145,8 @@ const CASES: Case[] = [
       const r = await run(s);
       const held = ((r.receipt?.rows as { id: string; reason: string }[]) ?? []).filter((row) => row.reason === "bulk_deletion").map(row => row.id).sort();
       const expected = BULK.slice(7, 14);
-      assert.deepEqual(held, expected, "second batch must stay held across recovery");
-      for (const id of expected) if (!s.host.docs.has(id)) p.push('lost held document ' + id);
+      if (!isDeepStrictEqual(held, expected)) p.push("second batch held=" + JSON.stringify(held));
+      for (const id of expected) if (!s.host.docs.has(id)) p.push("lost held document " + id);
       return p;
     },
   },
