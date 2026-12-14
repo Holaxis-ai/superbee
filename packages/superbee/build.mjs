@@ -67,24 +67,26 @@ export async function prepareDistributionTypes(compiledWorkspaces = [], compile 
   }
 }
 
+// Keep publication declarations self-contained without duplicating the owning types.
+async function bundlePublicationType(specifier, source, localName, consumers) {
+  await cp(r(source), r(`dist/publication/${localName}.d.ts`));
+  for (const consumer of consumers) {
+    const file = r(`dist/publication/${consumer}.d.ts`);
+    const types = await readFile(file, "utf8");
+    await writeFile(file, types.replaceAll(`"${specifier}"`, `"./${localName}.js"`));
+  }
+}
+
 async function buildPublicationTypes() {
   await copyDeclarationTree(r("../publication/dist"), r("dist/publication"));
-  // Publication's public options use only this type from the private View runtime.
-  await cp(r("../view-runtime/dist/bridge-host-kind.d.ts"), r("dist/publication/bridge-host-kind.d.ts"));
-  const bridgeTypes = r("dist/publication/bridge.d.ts");
-  await writeFile(bridgeTypes, (await readFile(bridgeTypes, "utf8"))
-    .replaceAll('"@superbee/view-runtime/bridge"', '"./bridge-host-kind.js"'));
-  // The handle's options use only this standalone type from the private renderer.
-  await cp(r("../markdown-renderer/dist/external-link-policy.d.ts"), r("dist/publication/external-link-policy.d.ts"));
-  const handleTypes = r("dist/publication/types.d.ts");
-  await writeFile(handleTypes, (await readFile(handleTypes, "utf8"))
-    .replaceAll('"@superbee/markdown-renderer"', '"./external-link-policy.js"'));
-  // The Core declaration is standalone; keep its one owner without a consumer Core dependency.
-  await cp(r("../core/dist/site-manifest.d.ts"), r("dist/publication/site-manifest-core.d.ts"));
-  for (const file of ["index.d.ts", "site-manifest.d.ts", "site-manifest-entry.d.ts"]) {
-    const path = r(`dist/publication/${file}`);
-    await writeFile(path, (await readFile(path, "utf8")).replaceAll('"@superbee/core/site-manifest"', '"./site-manifest-core.js"'));
-  }
+  // This private adapter depends on Core and is not part of the public type graph.
+  await rm(r("dist/publication/snapshot-backend.d.ts"), { force: true });
+  await bundlePublicationType("@superbee/view-runtime/bridge", "../view-runtime/dist/bridge-host-kind.d.ts", "bridge-host-kind", ["bridge"]);
+  await bundlePublicationType("@superbee/markdown-renderer", "../markdown-renderer/dist/external-link-policy.d.ts", "external-link-policy", ["types"]);
+  await bundlePublicationType("@superbee/core/filesystem", "../core/dist/filesystem-host.d.ts", "filesystem-host", ["capture"]);
+  await bundlePublicationType("@superbee/core/site-manifest", "../core/dist/site-manifest.d.ts", "site-manifest-core", [
+    "index", "site-manifest", "site-manifest-entry",
+  ]);
   await mkdir(r("dist/publication/schema"), { recursive: true });
   await cp(
     r("../publication/schema/publication-snapshot-v1.schema.json"),
