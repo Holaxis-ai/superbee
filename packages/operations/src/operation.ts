@@ -145,9 +145,9 @@ export class OperationRefusal extends Error {
   }
 }
 
-// Keep supplied refusal fields precise while exposing omitted options on every contract.
-type DefinedContract<C extends OperationContract> = Readonly<C> &
-  Omit<OperationContract<string, z.ZodObject, z.ZodObject, C["refusals"][number]>, keyof C>;
+// Preserve concrete refusal schemas without narrowing unrelated metadata such as messages.
+type RefusalFields = "error" | "writes" | "writeStates";
+type DefinedContract<Base, C> = Omit<Base, RefusalFields & keyof C> & Readonly<Pick<C, RefusalFields & keyof C>>;
 
 /** Checks a contract once, when its module loads, and keeps its types. */
 export function defineContract<
@@ -156,7 +156,7 @@ export function defineContract<
   Data extends z.ZodObject,
   const Code extends string,
   const C extends OperationContract = OperationContract<Id, Input, Data, Code>,
->(contract: OperationContract<Id, Input, Data, Code> & C): DefinedContract<C> {
+>(contract: OperationContract<Id, Input, Data, Code> & C): DefinedContract<OperationContract<Id, Input, Data, Code>, C> {
   const fail = (why: string): never => {
     throw new Error(`${contract.id}: ${why}`);
   };
@@ -194,15 +194,16 @@ export function defineOperation<
 >(
   contract: OperationContract<Id, Input, Data, Code> & C,
   run: Operation<Id, Input, Data, Ports, Code>["run"],
-): DefinedContract<C> & { readonly run: typeof run } {
+): Readonly<DefinedContract<OperationContract<Id, Input, Data, Code>, C> & { run: typeof run }> {
   return Object.freeze({ ...defineContract<Id, Input, Data, Code, C>(contract), run });
 }
+
+type RefusalError<Code extends string> = { code: Code; message: string; retryable: boolean };
 
 export type RefusalAnswer<Code extends string = string, Details = {}> = {
   readonly ok: false;
   readonly operationId: string;
-  readonly error: { readonly code: Code; readonly message: string; readonly retryable: boolean } &
-    Readonly<Record<string, unknown> & Details>;
+  readonly error: Readonly<RefusalError<Code> & Record<string, unknown> & Details>;
 };
 export type OperationAnswer<Data = unknown, Code extends string = string, Details = {}> =
   | { readonly ok: true; readonly operationId: string; readonly data: Data }
@@ -221,16 +222,18 @@ export function envelopeSchema<
 >(operationId: I, data: D, refusals: C, error?: E) {
   const base = { code: z.enum(refusals), message: z.string(), retryable: z.boolean() };
   const refused = z.object({ ...base, ...(error ?? ({} as E)) } as Merge<typeof base, E>).strict();
+  // Zod cannot reduce a generic operation's conditional error shape to the shared keys.
+  type Refused = typeof refused & z.ZodType<RefusalError<C[number]>>;
   return z.union([
     z.object({ ok: z.literal(true), operationId: z.literal(operationId), data }).strict(),
-    z.object({ ok: z.literal(false), operationId: z.literal(operationId), error: refused }).strict(),
+    z.object({ ok: z.literal(false), operationId: z.literal(operationId), error: refused as Refused }).strict(),
   ]);
 }
 
-type States<C extends OperationContract> = NonNullable<C["writeStates"]>[number];
+type States<C> = C extends { writeStates: readonly (infer S extends WriteState)[] } ? S : WriteState;
 type Extras<C> = C extends { error: infer E extends z.ZodRawShape } ? E : {};
 type ErrorShape<C extends OperationContract> = Extras<C> &
-  (C extends { writes: true } ? { writeState: ReturnType<typeof writeStateSchema<States<C>>> } : {});
+  (C extends { writes: true } ? { writeState: ReturnType<typeof writeStateSchema<C>> } : {});
 
 // The runner returns unparsed details. It can refuse before the operation supplies any,
 // and always reports not_applied or unknown when it classifies a write itself.
@@ -266,8 +269,8 @@ export function answerSchema<
 }
 
 /** A write's `writeState` schema: `WRITE_STATES`, or the contract's subset of it. */
-export function writeStateSchema<State extends WriteState = WriteState>(operation: { readonly writeStates?: readonly State[] }) {
-  return z.enum((operation.writeStates ?? WRITE_STATES) as readonly State[]);
+export function writeStateSchema<const C extends Pick<OperationContract, "writeStates">>(operation: C) {
+  return z.enum((operation.writeStates ?? WRITE_STATES) as readonly States<C>[]);
 }
 
 /** Whether a caller may retry a refusal unchanged: a code the contract names, else for a read the
