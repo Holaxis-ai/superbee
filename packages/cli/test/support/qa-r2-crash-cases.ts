@@ -5,33 +5,20 @@
 // checkout's own re-create after its delete, and keep on "deleted remotely"), then recover and
 // check the outcome matches the decision: one tombstone, no duplicate create, nothing lost.
 import test from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import { CrashSweepProgress } from "./crash-sweep-progress.js";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdtemp, readFile, realpath, rm, stat, unlink, utimes, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm, stat, unlink, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { decode } from "@toon-format/toon";
 
 import { CliError } from "../../src/errors.js";
-import { checkout } from "../../src/commands/checkout.js";
 import { sync } from "../../src/commands/sync.js";
-import { defaultHostedAuthDeps, type HostedAuthDeps } from "../../src/hosted-auth/session.js";
-import { startFakeHostBridge } from "./fake-host-bridge.js";
-import { BUNDLE, FakeHost, HOST, TOKEN } from "./fake-hosted-sync.js";
+import { child, crashPoints, type CrashCheckout } from "./sync-crash.js";
+import { FakeHost } from "./fake-hosted-sync.js";
 
-const CLI_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-
-let current: FakeHost;
-
-interface S {
-  host: FakeHost;
-  home: string;
-  cwd: string;
-  folder: string;
-  auth: HostedAuthDeps;
+interface S extends CrashCheckout {
   /** The tombstone a re-create is expected to acknowledge, when the case has one. */
   tombstone?: string;
 }
@@ -56,51 +43,34 @@ async function run(s: S, argv: string[] = []) {
   }
 }
 
-async function base(): Promise<S> {
-  const host = new FakeHost();
-  current = host;
-  const home = await mkdtemp(path.join(tmpdir(), "sb-qa297c-home-"));
-  const cwd = await realpath(await mkdtemp(path.join(tmpdir(), "sb-qa297c-cwd-")));
-  const auth = defaultHostedAuthDeps(home, { env: { SUPERBEE_ACCESS_TOKEN: TOKEN }, fetch: async () => { throw new Error("no sign-in"); } });
-  await checkout([BUNDLE, "--host", HOST, "--dir", "team"], { stdout: () => {}, auth, cwd, fetch: host.fetch });
-  return { host, home, cwd, folder: path.join(cwd, "team"), auth };
-}
-
 const LOCAL = '---\ntype: "Note"\ntitle: "Alpha"\n---\nLOCAL alpha.\n';
 const alphaFile = (s: S) => path.join(s.folder, "notes/alpha.md");
 const file = (s: S) => readFile(alphaFile(s), "utf8").catch(() => null);
 const applied = (s: S) => s.host.applied.filter((x) => x === "notes/alpha").length;
 const tombs = (s: S) => s.host.tombstones.get("notes/alpha")?.length ?? 0;
 
-async function plainDelete(): Promise<S> {
-  const s = await base();
+async function plainDelete(s: S): Promise<void> {
   await unlink(alphaFile(s));
-  return s;
 }
 
-async function deletionInConflict(): Promise<S> {
-  const s = await base();
+async function deletionInConflict(s: S): Promise<void> {
   await unlink(alphaFile(s));
   s.host.put("notes/alpha", { type: "Note", title: "Alpha" }, "HOST alpha v2.\n");
   const r = await run(s);
   assert.equal(r.ok, false);
   // Keeping the deletion removes the host's version, so it follows an --inspect (review S2).
   assert.equal((await run(s, ["--inspect", "notes/alpha"])).ok, true);
-  return s;
 }
 
-async function ownRecreate(): Promise<S> {
-  const s = await base();
+async function ownRecreate(s: S): Promise<void> {
   await unlink(alphaFile(s));
   const r = await run(s);
   assert.equal(r.ok, true);
   s.tombstone = s.host.latestTombstone("notes/alpha")!.tombstone;
   await writeFile(alphaFile(s), LOCAL);
-  return s;
 }
 
-async function deletedRemotelyInspected(): Promise<S> {
-  const s = await base();
+async function deletedRemotelyInspected(s: S): Promise<void> {
   await writeFile(alphaFile(s), LOCAL);
   s.tombstone = s.host.deleteWithTombstone("notes/alpha");
   assert.equal((await run(s)).ok, false);
@@ -110,31 +80,17 @@ async function deletedRemotelyInspected(): Promise<S> {
   assert.equal((await run(s)).ok, false);
   const shown = await run(s, ["--inspect", "notes/alpha"]);
   assert.equal((shown.receipt?.remote as { deleted_as?: string } | undefined)?.deleted_as, s.tombstone);
-  return s;
 }
 
 const BULK = Array.from({ length: 20 }, (_, i) => `bulk/n${String(i).padStart(2, "0")}`);
-async function sevenOf23(): Promise<S> {
+function bulkHost() {
   const host = new FakeHost();
   for (const id of BULK) host.put(id, { type: "Note", title: id }, "x\n");
-  current = host;
-  const home = await mkdtemp(path.join(tmpdir(), "sb-qa297c-home-"));
-  const cwd = await realpath(await mkdtemp(path.join(tmpdir(), "sb-qa297c-cwd-")));
-  const auth = defaultHostedAuthDeps(home, { env: { SUPERBEE_ACCESS_TOKEN: TOKEN }, fetch: async () => { throw new Error("no sign-in"); } });
-  await checkout([BUNDLE, "--host", HOST, "--dir", "team"], { stdout: () => {}, auth, cwd, fetch: host.fetch });
-  const s = { host, home, cwd, folder: path.join(cwd, "team"), auth };
-  for (const id of BULK.slice(0, 7)) await unlink(path.join(s.folder, `${id}.md`));
-  return s;
+  return host;
 }
 
-function child(env: Record<string, unknown>): Promise<{ signal: NodeJS.Signals | null; code: number | null; stderr: string }> {
-  return new Promise((resolve, reject) => {
-    const proc = spawn(process.execPath, ["--import", "./test/ts-loader.mjs", "./test/support/qa-pr297-child.ts"], { cwd: CLI_ROOT, env: { ...process.env, QA_CHILD: JSON.stringify(env) }, stdio: ["ignore", "ignore", "pipe"] });
-    let stderr = "";
-    proc.stderr.on("data", (c: Buffer) => (stderr += c.toString()));
-    proc.on("error", reject);
-    proc.on("close", (code, signal) => resolve({ code, signal, stderr }));
-  });
+async function sevenOf23(s: S): Promise<void> {
+  for (const id of BULK.slice(0, 7)) await unlink(path.join(s.folder, `${id}.md`));
 }
 
 const settle = async (s: S, argv: string[]): Promise<string | null> => {
@@ -160,7 +116,8 @@ export type CrashCaseKey = "bulk-window" | "scan-delete" | "conflict-keep" | "co
 interface Case {
   key: CrashCaseKey;
   name: string;
-  setup: () => Promise<S>;
+  makeHost?: () => FakeHost;
+  setup: (s: S) => Promise<void>;
   argv: string[];
   check: (s: S) => Promise<string[]>;
 }
@@ -177,6 +134,7 @@ const CASES: Case[] = [
   {
     key: "bulk-window",
     name: "7 of 23 deleted, sync; afterwards 7 more must still be held (the window survives the crash)",
+    makeHost: bulkHost,
     setup: sevenOf23,
     argv: [],
     check: async (s) => {
@@ -185,8 +143,10 @@ const CASES: Case[] = [
       if (gone !== 7) p.push(`${gone} of the first 7 deleted`);
       for (const id of BULK.slice(7, 14)) await unlink(path.join(s.folder, `${id}.md`));
       const r = await run(s);
-      const held = ((r.receipt?.rows as { reason: string }[]) ?? []).filter((row) => row.reason === "bulk_deletion").length;
-      if (held !== 7) p.push(`second batch held=${held} (window lost by the crash); host holds ${s.host.docs.size}`);
+      const held = ((r.receipt?.rows as { id: string; reason: string }[]) ?? []).filter((row) => row.reason === "bulk_deletion").map(row => row.id).sort();
+      const expected = BULK.slice(7, 14);
+      if (!isDeepStrictEqual(held, expected)) p.push("second batch held=" + JSON.stringify(held));
+      for (const id of expected) if (!s.host.docs.has(id)) p.push("lost held document " + id);
       return p;
     },
   },
@@ -236,7 +196,6 @@ const CASES: Case[] = [
   },
 ];
 
-// One case per file preserves the module-global fake-host bridge's process isolation.
 export function selectedCrashCaseKeys(only: string | undefined = process.env.QA_ONLY): CrashCaseKey[] {
   return CASES.filter(c => !only || c.name.startsWith(only)).map(c => c.key);
 }
@@ -250,27 +209,22 @@ export function registerCrashCase(key: CrashCaseKey): void {
 
 function registerCase(c: Case): void {
   test(`SIGKILL at every step: ${c.name}`, { timeout: 1_800_000 }, async () => {
-    const { url, close } = await startFakeHostBridge(() => current, { origin: () => HOST });
     const failures: string[] = [];
     const progress = new CrashSweepProgress();
-    try {
-      for (let killAt = 1; killAt < 400; killAt += 1) {
-        const s = await c.setup();
-        s.host.applied.length = 0;
-        s.host.writes.length = 0;
-        const r = await child({ home: s.home, cwd: s.cwd, folder: s.folder, bridge: url, token: TOKEN, killAt, argv: c.argv });
-        const killed = r.signal === "SIGKILL";
-        const label = /QA_KILL \d+ (.*)/.exec(r.stderr)?.[1] ?? "(completed)";
-        progress.observe(killAt, r);
-        const problems: string[] = [];
-        const settled = await settle(s, killed ? c.argv : []);
-        if (settled) problems.push(settled);
-        problems.push(...(await c.check(s)));
-        if (problems.length > 0) failures.push(`#${killAt} kill before [${label}]: ${problems.join("; ")}`);
-        if (!killed) break;
-      }
-    } finally {
-      await close();
+    for await (const { killAt, url, checkout: s } of crashPoints({ makeHost: c.makeHost })) {
+      await c.setup(s);
+      s.host.applied.length = 0;
+      s.host.writes.length = 0;
+      const r = await child(s, url, killAt, c.argv);
+      const killed = r.signal === "SIGKILL";
+      const label = /QA_KILL \d+ (.*)/.exec(r.stderr)?.[1] ?? "(completed)";
+      progress.observe(killAt, r);
+      const problems: string[] = [];
+      const settled = await settle(s, killed ? c.argv : []);
+      if (settled) problems.push(settled);
+      problems.push(...(await c.check(s)));
+      if (problems.length > 0) failures.push(`#${killAt} kill before [${label}]: ${problems.join("; ")}`);
+      if (!killed) break;
     }
     progress.assertComplete();
     console.log(`# ${c.name}: ${progress.steps} side effects; ${failures.length} failing kill points`);
