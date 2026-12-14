@@ -4,7 +4,7 @@ import { rm, mkdir, writeFile, readFile } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { workspaceAliases, runtimeBanner } from "./scripts/bundle-options.mjs";
+import { workspaceBundleOptions, runtimeBanner } from "./scripts/bundle-options.mjs";
 import { prepareCliBundleInputs } from "./scripts/prepare-bundle-inputs.mjs";
 import { currentSourceFacts } from "./scripts/source-facts.mjs";
 import { embeddedEngineRecord, embeddedInputs } from "./scripts/embedded-engine.mjs";
@@ -25,7 +25,7 @@ export async function buildCliRuntime({ preparedInputs, source = currentSourceFa
     platform: "node",
     format: "esm",
     target: "node22",
-    alias: workspaceAliases,
+    ...workspaceBundleOptions(),
     banner: runtimeBanner,
     // A reusable library has no baked distribution policy or identity. Fold their absence into the
     // artifact so a host's same-named globals cannot override its explicit source identity.

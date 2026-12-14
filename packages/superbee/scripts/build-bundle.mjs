@@ -1,4 +1,4 @@
-import { workspaceAliases } from "../../cli/scripts/bundle-options.mjs";
+import { workspaceBundleOptions, runtimeBanner } from "../../cli/scripts/bundle-options.mjs";
 import { currentSourceFacts } from "../../cli/scripts/source-facts.mjs";
 // Shared esbuild config for the self-contained npm CLI bundle. build.mjs selects the local-dev or
 // npm-package flavor and writes packages/superbee/dist.
@@ -113,17 +113,8 @@ export async function buildCliBundle(outfile, options) {
       __SUPERBEE_FUNCTIONAL_VERSION_FLOOR__: JSON.stringify(functionalVersionFloor),
       __SUPERBEE_UPDATE_POLICY__: JSON.stringify(updatePolicy),
     },
-    // Resolve the workspace deps to their TypeScript source so no dist pre-build is needed.
-    alias: { ...workspaceAliases, "@superbee/cli": r("../cli/src/index.ts") },
-    // NOTE: esbuild hoists the entry file's own `#!/usr/bin/env node` shebang (src/index.ts) to
-    // the top of the output, so the banner must NOT repeat it (two shebangs = a syntax error).
-    banner: {
-      js: [
-        // gray-matter (bundled, CJS) can call require() at runtime; ESM has none, so supply one.
-        "import { createRequire as ___createRequire } from 'node:module';",
-        "const require = ___createRequire(import.meta.url);",
-      ].join("\n"),
-    },
+    ...workspaceBundleOptions({ "@superbee/cli": r("../cli/src/index.ts") }),
+    banner: runtimeBanner,
     logLevel: "info",
   });
 }
@@ -140,29 +131,7 @@ export async function buildPublicationBundle(outfile, surface = "full", options)
     platform: surface === "site-manifest" ? "neutral" : "node",
     format: "esm",
     target: surface === "site-manifest" ? "es2022" : "node22",
-    alias: {
-      // The bridge runs the operations, which reach Core through subpaths; the CLI's aliases send
-      // every one of them to source, so the bundle carries one copy of Core.
-      ...workspaceAliases,
-      "@superbee/core/site-manifest": r("../core/src/site-manifest.ts"),
-      "@superbee/core/document-field-actions": r("../core/src/document-field-actions.ts"),
-      "@superbee/core/okf-authoring": r("../core/src/okf-authoring.ts"),
-      "@superbee/core/document-mutation": r("../core/src/document-mutation.ts"),
-      "@superbee/core/kinds": r("../core/src/kinds.ts"),
-      "@superbee/core/page": r("../core/src/page.ts"),
-      "@superbee/core/view-admission": r("../core/src/view-admission.ts"),
-      "@superbee/core/links": r("../core/src/links.ts"),
-      "@superbee/core/markdown-syntax": r("../core/src/markdown-syntax.ts"),
-      "@superbee/core/meaningful-change-time": r("../core/src/meaningful-change-time.ts"),
-      "@superbee/core/mutation-attribution": r("../core/src/mutation-attribution.ts"),
-      "@superbee/core/query-order": r("../core/src/query-order.ts"),
-      "@superbee/core/publication-filesystem": r("../core/src/publication-filesystem.ts"),
-      "@superbee/core": r("../core/src/index.ts"),
-      "@superbee/markdown-renderer/static": r("../markdown-renderer/src/static.tsx"),
-      "@superbee/markdown-renderer": r("../markdown-renderer/src/index.tsx"),
-      "@superbee/view-runtime": r("../view-runtime/src/index.ts"),
-      "@superbee/view-runtime/bridge": r("../view-runtime/src/bridge.ts"),
-    },
+    ...workspaceBundleOptions({ "@superbee/view-runtime/bridge": r("../view-runtime/src/bridge.ts") }),
     banner: surface === "site-manifest" ? undefined : {
       js: [
         "import { createRequire as ___createRequire } from 'node:module';",
