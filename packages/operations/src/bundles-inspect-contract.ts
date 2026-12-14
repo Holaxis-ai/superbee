@@ -18,8 +18,8 @@ export const publicBundleSchema = z
   .strict();
 export type PublicBundle = z.output<typeof publicBundleSchema>;
 
-/** The operation ids an inspection may be narrowed to. A fixed list: later operations cannot be
- * named here, and an inspection that names none lists every tool the caller may use. */
+/** The v1 filter stays fixed as tools are added. Omitting the filter lists all offered tools.
+ * An empty selection lists none. */
 export const INSPECT_OPERATION_IDS = [
   "bundles.list.v1",
   "bundles.inspect.v1",
@@ -37,7 +37,14 @@ export const INSPECT_OPERATION_IDS = [
   "comments.read.v1",
   "comments.create.v1",
 ] as const;
-const inspectOperationId = z.enum(INSPECT_OPERATION_IDS);
+
+export const INSPECT_FILTER_HELP =
+  "The v1 filter accepts only the operation IDs listed in the input schema. Omit operations to see all tool names available to this connection, including tools outside the filter.";
+const inspectOperations = z
+  .array(z.enum(INSPECT_OPERATION_IDS))
+  .max(INSPECT_OPERATION_IDS.length)
+  .optional()
+  .describe(INSPECT_FILTER_HELP);
 
 /** What the bundle's store can do. */
 export const bundleCapabilitiesSchema = z
@@ -55,8 +62,7 @@ export const INSPECT_MAX_OUTPUT_BYTES = 32 * 1024;
 
 export const bundlesInspectContract = defineContract({
   id: "bundles.inspect.v1",
-  /** `operations`: list only the tools for these operation ids. */
-  input: z.object({ operations: z.array(inspectOperationId).max(INSPECT_OPERATION_IDS.length).optional() }).strict(),
+  input: z.object({ operations: inspectOperations }).strict(),
   data: z
     .object({
       bundle: publicBundleSchema,
@@ -66,6 +72,7 @@ export const bundlesInspectContract = defineContract({
     })
     .strict(),
   refusals: RUN_REFUSALS,
+  messages: { invalid_input: `Invalid bundle inspection input. ${INSPECT_FILTER_HELP}` },
   maximumInputBytes: READ_INPUT_BYTES,
   maximumOutputBytes: INSPECT_MAX_OUTPUT_BYTES,
 });
