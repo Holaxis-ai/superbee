@@ -15,6 +15,7 @@ import {
   type RefreshRequest,
   type TransferRequest,
 } from "../src/document-transfer.js";
+import { BundleEditionChanged } from "../src/edition-boundary.js";
 import { emitLinkHref } from "../src/link-emit.js";
 import { extractMarkdownLinkSpans, extractMarkdownLinks, resolveConceptId, rewriteMarkdownLinks } from "../src/links.js";
 import { MemoryBackend } from "../src/memory-backend.js";
@@ -526,6 +527,57 @@ test("a governing convention change between plan and apply refuses", async () =>
 });
 
 // ── Concurrent create, interruption and resume ──────────────────────────────
+
+for (const operation of ["import", "refresh"]) {
+  test(`${operation} pins the target edition through journal and copy writes, including each resume`, async () => {
+    const { source, target, request } = await fixture();
+    const req = request({ select: { types: ["Theme"] } });
+    const plan = await planDocumentTransfer(req);
+    const recordId = plan.record.id;
+    let apply = () => applyDocumentTransfer(req, plan.plan_token!);
+    if (operation === "refresh") {
+      await apply();
+      await put(source, "themes/a", { type: "Theme", title: "A v2" }, "Changed a.\n");
+      await put(source, "themes/b", { type: "Theme", title: "B v2" }, "Changed b.\n");
+      const refresh = { ...req, recordId };
+      const update = await planDocumentRefresh(refresh);
+      apply = () => applyDocumentRefresh(refresh, update.plan_token!);
+    }
+
+    const version = async (id: string) => await target.exists(id) ? (await target.read(id)).version : null;
+    const a = "imp/themes/a", b = "imp/themes/b";
+    const before = [await version(a), await version(b)];
+    // Move the root after each successful write, first the journal, then each resumed copy.
+    const other = EDITION === "0.2" ? "0.3" : "0.2";
+    const write = target.write.bind(target);
+    target.write = async (id, doc, options) => {
+      const saved = await write(id, doc, options);
+      await edition(target, id === a ? EDITION : other);
+      return saved;
+    };
+    const state = operation === "import" ? "applying" : "refreshing";
+    await assert.rejects(apply, (error: unknown) =>
+      error instanceof TransferInterrupted && error.state === state && error.cause instanceof BundleEditionChanged
+      && error.cause.expected === EDITION && error.cause.actual === other && error.pending[0]?.target === a);
+    assert.deepEqual([await version(a), await version(b)], before);
+    const journal = await target.read(recordId);
+    assert.equal(journal.doc.frontmatter.promotion_state, state);
+
+    const resume = () => resumeDocumentTransfer(req.target, recordId, req.from, req);
+    await assert.rejects(resume, { name: "BundleEditionChanged", expected: other, actual: EDITION });
+    assert.notEqual(await version(a), before[0]);
+    assert.equal(await version(b), before[1]);
+    await assert.rejects(resume, { name: "BundleEditionChanged", expected: EDITION, actual: other });
+    assert.notEqual(await version(b), before[1]);
+    assert.equal(await version(recordId), journal.version, "the closing journal write was refused");
+
+    target.write = write;
+    const result = await resume();
+    assert.equal(result.record.state, "applied");
+    assert.deepEqual(result.written.map((row) => row.target), [a, b]);
+    assert.equal((await resume()).changed, false);
+  });
+}
 
 /** A target where another writer creates `raceId` just before the import's own create of it. */
 class RacingBackend extends NoDeleteBackend {

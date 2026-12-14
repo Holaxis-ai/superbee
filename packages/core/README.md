@@ -89,6 +89,10 @@ counted in `left_behind`. A target is refused under `conventions/` or a folder t
 Superbee's own files (`recipes/`, `_superbee/`), and when the copy's type would make it Superbee's
 own record at its new id; a person's document in, say, `references/` still copies.
 
+Each apply or resume uses one target OKF edition. If the root declares a different edition at a
+write, storage refuses that write. Earlier writes remain in place. Resume reads the target edition
+afresh and checks pending copies under those rules. The Promotion record stores no separate edition.
+
 ## Bundle sections
 
 A bundle holds people's documents and Superbee's own records side by side. `sectionOf({ id,
