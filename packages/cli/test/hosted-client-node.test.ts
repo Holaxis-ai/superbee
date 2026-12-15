@@ -405,3 +405,59 @@ test("selection movement discards the attempt and gets a new authorized inventor
   assert.deepEqual(sent.map(r => r.body.inventory), [true, undefined, true]);
   assert.equal(exportProvenance(result).manifests.length, 1);
 });
+
+test("a paged 403 never negotiates a whole archive, including after inventory fallback", async () => {
+  for (const reuse of [undefined, warmFixture().reuse]) {
+    const { fetch, sent } = host((_, body) => {
+      if (body.inventory) return refused("invalid_input", 400);
+      if (body.paged) return refused("invalid_input", 403);
+      return replay("export-200");
+    });
+    await assert.rejects(downloadExport(clientOf(fetch), BUNDLE, { reuse }),
+      (error: unknown) => error instanceof RemoteError && error.status === 403 && error.code === "invalid_input");
+    assert.deepEqual(sent.map(r => r.body), [
+      ...(reuse ? [{ bundleId: BUNDLE, inventory: true }] : []),
+      { bundleId: BUNDLE, paged: true },
+    ]);
+  }
+});
+
+test("a concurrent_change code on a 403 cannot restart any export request", async () => {
+  const { reuse, inventory } = warmFixture();
+  for (const stage of ["cold", "inventory", "selection", "paged-fallback"]) {
+    const { fetch, sent } = host((_, body) => {
+      if (body.inventory && stage === "paged-fallback") return refused("invalid_input", 400);
+      if (body.inventory && stage === "selection") return Response.json(inventory);
+      return refused("concurrent_change", 403);
+    });
+    const options = stage === "cold" ? {} : { reuse: { ...reuse, read: async () => undefined } };
+    await assert.rejects(downloadExport(clientOf(fetch), BUNDLE, options),
+      (error: unknown) => error instanceof RemoteError && error.status === 403 && error.code === "concurrent_change");
+    assert.equal(sent.length, stage === "selection" || stage === "paged-fallback" ? 2 : 1);
+  }
+});
+
+test("the tenant and bound cache reader are captured before the first request", async () => {
+  const { inventory, reuse } = warmFixture();
+  for (const otherTenant of [true, false]) {
+    let reads = 0, replacements = 0;
+    const cache = {
+      tenantId: reuse.tenantId,
+      async read(path: string) {
+        assert.equal(this, cache);
+        reads++;
+        return reuse.read(path);
+      },
+    };
+    const { fetch } = host(() => {
+      cache.tenantId = "other";
+      cache.read = async path => { replacements++; return reuse.read(path); };
+      return Response.json(otherTenant ? { ...inventory, source: { ...inventory.source, tenantId: "other" } } : inventory);
+    });
+    const result = downloadExport(clientOf(fetch), BUNDLE, { reuse: cache });
+    if (otherTenant) await assert.rejects(result, ExportArchiveError);
+    else assert.equal((await result).entries.length, inventory.entries.length);
+    assert.equal(replacements, 0);
+    assert.equal(reads, otherTenant ? 0 : inventory.entries.length);
+  }
+});

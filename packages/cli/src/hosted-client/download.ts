@@ -102,11 +102,13 @@ export async function downloadExport(client: HostedExportClient, bundleId: strin
   const signal = options.signal ? AbortSignal.any([client.signal, options.signal]) : client.signal;
   const download: Download = { client, bundleId, signal, route: `${client.prefix}/export` };
   signal.throwIfAborted();
-  let incremental = options.reuse;
-  const expectedTenant = incremental?.tenantId;
+  // Keep the same authority and reader across awaits, including restarts and full fallback.
+  const prior = options.reuse;
+  const reuse = prior && { tenantId: prior.tenantId, read: prior.read.bind(prior) };
+  let incremental = reuse;
   function complete(verified: VerifiedExport): VerifiedExport {
     signal.throwIfAborted();
-    if (expectedTenant !== undefined && verified.source.tenantId !== expectedTenant) {
+    if (reuse && verified.source.tenantId !== reuse.tenantId) {
       throw new ExportArchiveError("wrong_bundle", "unexpected export tenant");
     }
     return verified;
@@ -155,8 +157,8 @@ async function requestPart<T>(
 ): Promise<T | "invalid_input" | "concurrent_change"> {
   for (let tries = 1; ; tries++) {
     const answer = await exportAnswer(download, input);
-    if (answer.refused === "invalid_input" && negotiate && (!input.inventory || (tries === 1 && answer.status === 400))) return "invalid_input";
-    if (answer.refused === "concurrent_change" && (input.paged || answer.status === 409)) return "concurrent_change";
+    if (answer.refused === "invalid_input" && answer.status === 400 && negotiate && tries === 1) return "invalid_input";
+    if (answer.refused === "concurrent_change" && answer.status === 409) return "concurrent_change";
     try {
       if (answer.refused !== undefined) throw refusal(download, answer);
       return accept(await readArchive(download, answer.ok, budget, input.inventory ? MAX_EXPORT_INVENTORY_BYTES : MAX_EXPORT_BYTES));
