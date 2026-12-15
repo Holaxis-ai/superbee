@@ -693,6 +693,21 @@ three attempts, and a busy or stopped page is asked for once more. Create the cl
 `deadlineMs: EXPORT_WINDOW_MS` (60 s), the host's export window; the default 15 s can cut a large
 bundle. A `within(slug)` client names the bundle in that workspace.
 
+For a private snapshot, pass `reuse: { tenantId, read }` in the options. `read(path, sha256)`
+returns a promise for the original bytes or `undefined`. Scope the reader to the configured origin,
+workspace and bundle. Use an immutable private tree, refuse symlinks, bound each read and never
+treat the callback as an authorization check. Errors from the reader stop the download.
+
+The client first requests the current authorized inventory. Core validates its source and paths
+before calling the reader. Missing or mismatched bytes are downloaded in selected pages. With
+all bytes present, only the inventory travels. Movement restarts from a fresh inventory. Only
+an initial HTTP 400 `invalid_input` on the inventory request enables legacy full download.
+Without `reuse`, the ordinary export requests are unchanged.
+
+The bundled `superbee/portable-export` also exports `downloadExport`, `incrementalExportVersion`
+(currently 1) and `EXPORT_WINDOW_MS`. Pass your existing workspace client. Use that same module’s
+`exportProvenance` and `materializeExport` for its returned handle.
+
 Failures are typed:
 
 - `HostedCarrierError`, `HostedRouteNotServed` (a host without the export route) and

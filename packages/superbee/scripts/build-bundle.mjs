@@ -159,12 +159,17 @@ export async function buildBundleDescriptorBundle(outfile, options) {
   });
 }
 
-/** Bundle the Node-only portable export verifier with no CLI or runtime dependencies. */
+/** Bundle the Node-only export reader and verifier together so their private handles share one registry. */
 export async function buildPortableExportBundle(outfile, options) {
   return build({
     metafile: options?.metafile ?? false,
     absWorkingDir: pkgRoot,
-    entryPoints: [r("../core/src/portable-export.ts")],
+    ...workspaceBundleOptions(),
+    stdin: {
+      contents: 'export * from "@superbee/core/portable-export"; export * from "../cli/src/hosted-client/download.ts";',
+      resolveDir: pkgRoot,
+      sourcefile: "portable-export.ts",
+    },
     outfile,
     bundle: true,
     platform: "node",
