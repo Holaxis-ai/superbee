@@ -94,6 +94,18 @@ async function buildPublicationTypes() {
   );
 }
 
+// The standalone distribution does not compile the full CLI. Emit just the stream reader's
+// declarations beside the Core types it imports, without a consumer dependency on either package.
+async function buildPortableExportTypes() {
+  const { transpileDeclaration } = await import("typescript");
+  const source = await readFile(r("../cli/src/hosted-client/download.ts"), "utf8");
+  const { outputText, diagnostics } = transpileDeclaration(source, { fileName: "download.ts" });
+  if (diagnostics?.length) throw new Error(diagnostics.map(d => d.messageText).join("\n"));
+  const core = await readFile(r("../core/dist/portable-export.d.ts"), "utf8");
+  const reader = outputText.replace(/^import .* from "@superbee\/core\/portable-export";$/m, "");
+  await writeFile(r("dist/portable-export.d.ts"), core + "\n" + reader);
+}
+
 async function buildBundleDescriptorTypes() {
   await copyDeclarationTree(r("../bundle-descriptor/dist"), r("dist/bundle-descriptor"));
   await mkdir(r("dist/bundle-descriptor/schema"), { recursive: true });
@@ -146,7 +158,7 @@ export async function buildCli(artifactChannel, { source, packageIdentity, updat
     buildBundleDescriptorBundle(bundleDescriptorOutfile, metafile),
     buildPublicationTypes(),
     buildPortableExportBundle(r("dist/portable-export.mjs"), metafile),
-    cp(r("../core/dist/portable-export.d.ts"), r("dist/portable-export.d.ts")),
+    buildPortableExportTypes(),
     // The declarations above re-export the export contract's from this sibling file.
     cp(r("../core/dist/portable-export-contract.d.ts"), r("dist/portable-export-contract.d.ts")),
     buildBundleDescriptorTypes(),

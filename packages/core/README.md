@@ -773,14 +773,23 @@ package names or version labels.
 `@superbee/core/portable-export` (also bundled as `superbee/portable-export`) exposes the same
 store-only archive verifier used by the CLI: `verifyExport`, `ExportPageChain` and
 `joinExportPages`. The page chain charges the sum of complete ZIP sizes, including manifests
-and headers, against `MAX_EXPORT_BYTES` before retaining a page; returned `bytes` counts only
-stored bundle content. It performs no acquisition, sign-in or network access. A complete accepted
+and headers, against `MAX_EXPORT_BYTES` before retaining a page. Returned `bytes` counts only
+stored bundle content. Verification performs no sign-in or network access. A complete accepted
 handle can be passed to `materializeExport(handle, existingPrivateParent)` to create a fresh
 private directory; callers own its cleanup and isolation while publishing. No target is replaced.
 `exportProvenance(handle)` returns exact ordered raw-manifest SHA-256/size evidence plus a combined
 inventory SHA-256. Keep that evidence outside the directory and private when it identifies a
 private source. Handles cannot be reconstructed from JSON or moved between independently bundled
 module instances; modified handles are refused. This surface requires Node, not a browser or Worker.
+
+`prepareIncrementalExport(rawInventory, bundleId, reuse, signal)` validates a complete
+`superbee-export-inventory/1` manifest (at most 8 MiB), then checks private local bytes against
+the current digests. Its optional `selection` names the missing positions in inventory order.
+Pass each raw `superbee-export-selection/1` ZIP to `add` and follow its returned cursor. Only
+`joined()` yields a verified handle, including when nothing was missing. Core charges inventory,
+cached content and its ZIP records, and selected ZIPs against the combined size limit. Provenance
+starts with the raw inventory and includes each selected page manifest. Its content digest uses
+the same path-sorted rows as a full export. A selection ZIP alone is never a portable bundle.
 
 `@superbee/core/portable-export-contract` holds the rules an archive writer needs without Node
 built-ins: `EXPORT_MANIFEST`, `EXPORT_FORMAT`, `crc32`, `unsafeEntrySegment` (why one path

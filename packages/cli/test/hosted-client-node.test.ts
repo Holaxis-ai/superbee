@@ -338,3 +338,126 @@ test("abort during the pause before a retry ends the download at once, with no r
   assert.ok(performance.now() - started < 900, `took ${performance.now() - started} ms`);
   assert.equal(sent.length, 1);
 });
+
+function warmFixture() {
+  const full = verifyExport(archiveOf("export-200"), BUNDLE);
+  const { source, exportedAt, counts } = full;
+  const entries = full.entries.map(e => ({ path: e.path, kind: e.kind, sha256: sha(e.bytes) }));
+  const inventory = { format: "superbee-export-inventory/1", source, exportedAt, counts, entries };
+  const inventorySha256 = sha(Buffer.from(JSON.stringify(entries.map(e => [e.path, e.kind, e.sha256]))));
+  const doc = full.entries[1]!;
+  const manifest = {
+    ...inventory, format: "superbee-export-selection/1", inventorySha256, selectionSha256: sha(Buffer.from([2])),
+    page: { from: 0, count: 1, total: 1 }, counts: { documents: 1, reserved: 0, blobs: 0 },
+    entries: [{ path: doc.path, sha256: sha(doc.bytes), bytes: doc.bytes.byteLength }],
+  };
+  const selected = zip([{ name: doc.path, bytes: doc.bytes }, { name: "superbee-export.json", bytes: Buffer.from(JSON.stringify(manifest)) }]);
+  const reuse = { tenantId: source.tenantId, read: async (path: string) => full.entries.find(entry => entry.path === path)?.bytes };
+  return { full, inventory, inventorySha256, manifest, selected, reuse };
+}
+
+test("a fresh inventory alone proves an unchanged export and corrupt local bytes select only their own file", async () => {
+  const { full, inventory, inventorySha256, manifest, selected, reuse } = warmFixture();
+  for (const changed of [false, true]) {
+    const { fetch, sent } = host(n => n === 1 ? Response.json(inventory) : zipAnswer(selected));
+    const result = await downloadExport(clientOf(fetch).within("team"), BUNDLE, { reuse: {
+      ...reuse, read: async (path, digest) => {
+        const bytes = (await reuse.read(path))!;
+        assert.equal(sha(bytes), digest);
+        return changed && path === "notes/one.md" ? Buffer.from("bad cache") : bytes;
+      },
+    } });
+    assert.deepEqual(sent.map(r => r.body), [
+      { bundleId: "team/notes.a", inventory: true },
+      ...(changed ? [{ bundleId: "team/notes.a", selection: { revision: 2, inventorySha256, bits: "Ag" } }] : []),
+    ]);
+    assert.equal(exportProvenance(result).inventorySha256, exportProvenance(full).inventorySha256);
+    assert.deepEqual(exportProvenance(result).manifests, (changed ? [inventory, manifest] : [inventory]).map(value => {
+      const bytes = Buffer.from(JSON.stringify(value));
+      return { sha256: sha(bytes), bytes: bytes.length };
+    }));
+  }
+});
+
+test("only an unsupported initial inventory can fall back, and the fallback stays tenant-bound", async () => {
+  const { reuse, inventory } = warmFixture();
+  const legacy = () => host(n => n === 1 ? refused("invalid_input", 400) : replay(n === 2 ? "export-200-page-first" : "export-200-page-last"));
+  const old = legacy();
+  assert.equal((await downloadExport(clientOf(old.fetch), BUNDLE, { reuse })).entries.length, 2);
+  assert.deepEqual(old.sent.map(r => r.body), [{ bundleId: BUNDLE, inventory: true }, { bundleId: BUNDLE, paged: true }, { bundleId: BUNDLE, paged: true, cursor: "2.1" }]);
+  await assert.rejects(downloadExport(clientOf(legacy().fetch), BUNDLE, { reuse: { ...reuse, tenantId: "other" } }), ExportArchiveError);
+  for (const answer of [refused("unauthenticated", 401), refused("invalid_input", 403), Response.json({}), new Response(new Uint8Array(8 * 1024 * 1024 + 1))]) {
+    const source = host(n => n === 1 ? answer : replay("export-200"));
+    await assert.rejects(downloadExport(clientOf(source.fetch), BUNDLE, { reuse }));
+    assert.equal(source.sent.length, 1);
+  }
+  const denied = host(n => n === 1 ? Response.json(inventory) : refused("invalid_input", 400));
+  await assert.rejects(downloadExport(clientOf(denied.fetch), BUNDLE, { reuse: { ...reuse, read: async () => undefined } }), RemoteError);
+  assert.equal(denied.sent.length, 2);
+});
+
+test("selection movement discards the attempt and gets a new authorized inventory", async () => {
+  const { inventory, reuse } = warmFixture();
+  const fresh = { ...inventory, source: { ...inventory.source, revision: 3 } };
+  const { fetch, sent } = host(n => n === 1 ? Response.json(inventory) : n === 2 ? refused("concurrent_change", 409) : Response.json(fresh));
+  const result = await downloadExport(clientOf(fetch), BUNDLE, { reuse: { ...reuse, read: async path => sent.length === 1 ? undefined : reuse.read(path) } });
+  assert.equal(result.source.revision, 3);
+  assert.deepEqual(sent.map(r => r.body.inventory), [true, undefined, true]);
+  assert.equal(exportProvenance(result).manifests.length, 1);
+});
+
+test("a paged 403 never negotiates a whole archive, including after inventory fallback", async () => {
+  for (const reuse of [undefined, warmFixture().reuse]) {
+    const { fetch, sent } = host((_, body) => {
+      if (body.inventory) return refused("invalid_input", 400);
+      if (body.paged) return refused("invalid_input", 403);
+      return replay("export-200");
+    });
+    await assert.rejects(downloadExport(clientOf(fetch), BUNDLE, { reuse }),
+      (error: unknown) => error instanceof RemoteError && error.status === 403 && error.code === "invalid_input");
+    assert.deepEqual(sent.map(r => r.body), [
+      ...(reuse ? [{ bundleId: BUNDLE, inventory: true }] : []),
+      { bundleId: BUNDLE, paged: true },
+    ]);
+  }
+});
+
+test("a concurrent_change code on a 403 cannot restart any export request", async () => {
+  const { reuse, inventory } = warmFixture();
+  for (const stage of ["cold", "inventory", "selection", "paged-fallback"]) {
+    const { fetch, sent } = host((_, body) => {
+      if (body.inventory && stage === "paged-fallback") return refused("invalid_input", 400);
+      if (body.inventory && stage === "selection") return Response.json(inventory);
+      return refused("concurrent_change", 403);
+    });
+    const options = stage === "cold" ? {} : { reuse: { ...reuse, read: async () => undefined } };
+    await assert.rejects(downloadExport(clientOf(fetch), BUNDLE, options),
+      (error: unknown) => error instanceof RemoteError && error.status === 403 && error.code === "concurrent_change");
+    assert.equal(sent.length, stage === "selection" || stage === "paged-fallback" ? 2 : 1);
+  }
+});
+
+test("the tenant and bound cache reader are captured before the first request", async () => {
+  const { inventory, reuse } = warmFixture();
+  for (const otherTenant of [true, false]) {
+    let reads = 0, replacements = 0;
+    const cache = {
+      tenantId: reuse.tenantId,
+      async read(path: string) {
+        assert.equal(this, cache);
+        reads++;
+        return reuse.read(path);
+      },
+    };
+    const { fetch } = host(() => {
+      cache.tenantId = "other";
+      cache.read = async path => { replacements++; return reuse.read(path); };
+      return Response.json(otherTenant ? { ...inventory, source: { ...inventory.source, tenantId: "other" } } : inventory);
+    });
+    const result = downloadExport(clientOf(fetch), BUNDLE, { reuse: cache });
+    if (otherTenant) await assert.rejects(result, ExportArchiveError);
+    else assert.equal((await result).entries.length, inventory.entries.length);
+    assert.equal(replacements, 0);
+    assert.equal(reads, otherTenant ? 0 : inventory.entries.length);
+  }
+});

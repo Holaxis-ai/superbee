@@ -221,23 +221,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/**
- * Verify a whole export archive for `bundleId` and return its entries. Any failure is an
- * {@link ExportArchiveError}; nothing is returned for an archive that is not complete and exact.
- */
-export function verifyExport(archive: Uint8Array, bundleId: string, options: { readonly paged?: boolean } = {}): VerifiedExport {
-  const raw = readStoredZip(archive);
-  const manifests = raw.filter((entry) => entry.name === EXPORT_MANIFEST);
-  if (manifests.length !== 1) throw new ExportArchiveError("manifest_mismatch", `the archive holds ${manifests.length} manifests`);
+const mismatch = (message: string) => new ExportArchiveError("manifest_mismatch", message);
+const evidence = (data: Uint8Array) => ({ sha256: sha256Hex(data), bytes: data.byteLength });
+
+function parseManifest(data: Uint8Array, bundleId: string, format: string) {
   let manifest: unknown;
   try {
-    manifest = JSON.parse(utf8.decode(manifests[0]!.data));
+    manifest = JSON.parse(utf8.decode(data));
   } catch {
     throw new ExportArchiveError("manifest_mismatch", "the manifest is not JSON");
   }
   if (!isRecord(manifest)) throw new ExportArchiveError("manifest_mismatch", "the manifest is not an object");
-  if (manifest.format !== EXPORT_FORMAT) {
-    throw new ExportArchiveError("unsupported_format", `the export format is ${JSON.stringify(manifest.format)}; this reader accepts ${EXPORT_FORMAT}`);
+  if (manifest.format !== format) {
+    throw new ExportArchiveError("unsupported_format", `the export format is ${JSON.stringify(manifest.format)}; this reader accepts ${format}`);
   }
   const source = manifest.source;
   const counts = manifest.counts;
@@ -256,9 +252,34 @@ export function verifyExport(archive: Uint8Array, bundleId: string, options: { r
     throw new ExportArchiveError("manifest_mismatch", "the manifest is missing a field");
   }
   if (source.bundleId !== bundleId) throw new ExportArchiveError("wrong_bundle", `the export is of '${source.bundleId}', not '${bundleId}'`);
+  return {
+    manifest, listed, counts, exportedAt: manifest.exportedAt,
+    source: { tenantId: source.tenantId, bundleId, revision: source.revision as number, okfEdition: source.okfEdition as string | null },
+  };
+}
+
+/**
+ * Verify a whole export archive for `bundleId` and return its entries. Any failure is an
+ * {@link ExportArchiveError}; nothing is returned for an archive that is not complete and exact.
+ */
+export function verifyExport(archive: Uint8Array, bundleId: string, options: { readonly paged?: boolean } = {}): VerifiedExport {
+  const { verified, proof } = checkArchive(archive, bundleId, options.paged);
+  return rememberVerified(verified, [proof], archive.byteLength);
+}
+
+// Selected pages stay internal. Only a complete inventory can turn them into a verified handle.
+function checkArchive(archive: Uint8Array, bundleId: string, paged?: boolean, binding?: { inventorySha256: string; selectionSha256: string }) {
+  const raw = readStoredZip(archive);
+  const manifests = raw.filter((entry) => entry.name === EXPORT_MANIFEST);
+  if (manifests.length !== 1) throw new ExportArchiveError("manifest_mismatch", `the archive holds ${manifests.length} manifests`);
+  const data = manifests[0]!.data;
+  const { manifest, source, counts, listed, exportedAt } = parseManifest(data, bundleId, binding ? "superbee-export-selection/1" : EXPORT_FORMAT);
+  if (binding && (manifest.inventorySha256 !== binding.inventorySha256 || manifest.selectionSha256 !== binding.selectionSha256)) {
+    throw mismatch("the selected page is bound to another inventory or selection");
+  }
   // A page states its place in the whole; the whole archive states none.
   let page: ExportPage | undefined;
-  if (options.paged) {
+  if (paged) {
     const raw = manifest.page;
     const count = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
     if (!isRecord(raw) || !count(raw.from) || !count(raw.count) || !count(raw.total) || (raw.next !== undefined && (typeof raw.next !== "string" || raw.next === ""))) {
@@ -319,14 +340,114 @@ export function verifyExport(archive: Uint8Array, bundleId: string, options: { r
   if (collision) {
     throw new ExportArchiveError("unsafe_path", `the archive holds paths one folder cannot keep apart: ${JSON.stringify(collision[0])} and ${JSON.stringify(collision[1])}`);
   }
-  return rememberVerified({
-    source: { tenantId: source.tenantId, bundleId: source.bundleId, revision: source.revision as number, okfEdition: source.okfEdition as string | null },
-    exportedAt: manifest.exportedAt,
-    counts: tally,
-    entries,
-    bytes,
-    ...(page ? { page } : {}),
-  }, [{ sha256: sha256Hex(manifests[0]!.data), bytes: manifests[0]!.data.byteLength }], archive.byteLength);
+  return { verified: { source, exportedAt, counts: tally, entries, bytes, ...(page ? { page } : {}) }, proof: evidence(data) };
+}
+
+export const MAX_EXPORT_INVENTORY_BYTES = 8 * 1024 * 1024;
+
+export interface ExportReuse {
+  readonly tenantId: string;
+  /** Read from a private, immutable tree scoped to this origin, workspace and bundle. */
+  readonly read: (path: string, sha256: string) => Promise<Uint8Array | undefined>;
+}
+
+export interface IncrementalExport {
+  readonly selection?: { readonly revision: number; readonly inventorySha256: string; readonly bits: string };
+  readonly remainingBytes: number;
+  add(archive: Uint8Array): string | undefined;
+  joined(): VerifiedExport;
+}
+
+/** Check the entire inventory before consulting local storage. No subset page is materializable. */
+export async function prepareIncrementalExport(
+  data: Uint8Array, bundleId: string, reuse: ExportReuse, signal?: AbortSignal,
+): Promise<IncrementalExport> {
+  if (data.byteLength > MAX_EXPORT_INVENTORY_BYTES) throw malformed("the export inventory is too large");
+  const { manifest, listed, source, counts, exportedAt } = parseManifest(data, bundleId, "superbee-export-inventory/1");
+  if (!source.tenantId.trim() || source.tenantId !== reuse.tenantId) throw new ExportArchiveError("wrong_bundle", "unexpected export tenant");
+  if (manifest.page !== undefined || listed.length >= MAX_EXPORT_ENTRIES || source.revision < 0 || !Number.isFinite(Date.parse(exportedAt))) {
+    throw mismatch("expected a complete, dated inventory within the export limit");
+  }
+  const tally = { documents: 0, reserved: 0, blobs: 0 };
+  const rows = listed.map((row: unknown) => {
+    if (!isRecord(row) || typeof row.path !== "string" || typeof row.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(row.sha256)) {
+      throw mismatch("malformed inventory entry");
+    }
+    const kind = classifyEntryPath(row.path);
+    if (row.kind !== kind || Buffer.from(row.path).toString() !== row.path) throw mismatch("invalid inventory path or kind");
+    tally[kind === "document" ? "documents" : kind === "reserved" ? "reserved" : "blobs"]++;
+    return { path: row.path, kind, sha256: row.sha256 };
+  });
+  if (counts.documents !== tally.documents || counts.reserved !== tally.reserved || counts.blobs !== tally.blobs) {
+    throw mismatch("the inventory counts do not match its entries");
+  }
+  if (findEntryCollision([EXPORT_MANIFEST, ...rows.map(row => row.path)])) {
+    throw new ExportArchiveError("unsafe_path", "colliding export inventory paths");
+  }
+
+  const proofs = [evidence(data)];
+  const mask = Buffer.alloc(Math.ceil(rows.length / 8));
+  const missing: number[] = [];
+  const entries: ArchiveEntry[] = [];
+  const needed = { documents: 0, reserved: 0, blobs: 0 };
+  let remainingBytes = MAX_EXPORT_BYTES - data.byteLength;
+  let bytes = 0;
+  for (const [i, row] of rows.entries()) {
+    signal?.throwIfAborted();
+    const local = await reuse.read(row.path, row.sha256);
+    signal?.throwIfAborted();
+    // Copy before hashing. The reader may reuse its buffer on the next call.
+    const copy = local && local.byteLength <= Math.min(remainingBytes, 16 * 1024 * 1024) ? Uint8Array.from(local) : undefined;
+    if (copy && sha256Hex(copy) === row.sha256) {
+      entries[i] = { path: row.path, kind: row.kind, bytes: copy };
+      bytes += copy.byteLength;
+      // Include the stored ZIP local and central records the cached object would occupy.
+      remainingBytes -= copy.byteLength + 76 + 2 * Buffer.byteLength(row.path);
+      if (remainingBytes < 0) throw malformed("the combined export is too large");
+    } else {
+      needed[row.kind === "document" ? "documents" : row.kind === "reserved" ? "reserved" : "blobs"]++;
+      missing.push(i);
+      mask[i >> 3] = mask[i >> 3]! | (1 << (i % 8));
+    }
+  }
+  const inventorySha256 = sha256Hex(Buffer.from(JSON.stringify(rows.map(row => [row.path, row.kind, row.sha256]))));
+  const binding = { inventorySha256, selectionSha256: sha256Hex(mask) };
+  let from = 0;
+  return {
+    ...(missing.length ? { selection: Object.freeze({ revision: source.revision, inventorySha256, bits: mask.toString("base64url") }) } : {}),
+    get remainingBytes() { return remainingBytes; },
+    add(archive) {
+      if (from === missing.length || archive.byteLength > remainingBytes) throw malformed("unexpected or oversized selection page");
+      const { verified, proof } = checkArchive(archive, bundleId, true, binding);
+      const page = verified.page!;
+      if (page.count > 500 || verified.bytes > 64 * 1024 * 1024 || verified.entries.some(e => e.bytes.byteLength > 16 * 1024 * 1024)) {
+        throw malformed("the selection exceeds a page limit");
+      }
+      if (verified.source.tenantId !== source.tenantId || verified.source.revision !== source.revision ||
+          verified.source.okfEdition !== source.okfEdition || page.from !== from || page.total !== missing.length ||
+          page.counts.documents !== needed.documents || page.counts.reserved !== needed.reserved || page.counts.blobs !== needed.blobs) {
+        throw mismatch("the page does not describe this selection");
+      }
+      const accepted = verified.entries.map((entry, offset) => {
+        const expected = rows[missing[from + offset]!]!;
+        const copy = Uint8Array.from(entry.bytes);
+        if (entry.path !== expected.path || sha256Hex(copy) !== expected.sha256) throw mismatch("unexpected selected entry or digest");
+        return { ...entry, bytes: copy };
+      });
+      for (const entry of accepted) entries[missing[from++]!] = entry;
+      proofs.push(proof);
+      remainingBytes -= archive.byteLength;
+      bytes += verified.bytes;
+      return page.next;
+    },
+    joined() {
+      if (from !== missing.length) throw mismatch("incomplete export selection");
+      return rememberVerified({
+        source: { ...source }, exportedAt, counts: { ...tally }, bytes,
+        entries: entries.map(entry => ({ ...entry, bytes: Uint8Array.from(entry.bytes) })),
+      }, proofs, MAX_EXPORT_BYTES - remainingBytes);
+    },
+  };
 }
 
 /**

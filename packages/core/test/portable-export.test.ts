@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { crc32, MAX_EXPORT_BYTES, MAX_EXPORT_ENTRIES, ExportArchiveError, ExportPageChain, exportProvenance, joinExportPages, materializeExport, readStoredZip, verifyExport } from "../src/portable-export.js";
+import { prepareIncrementalExport, crc32, MAX_EXPORT_BYTES, MAX_EXPORT_ENTRIES, ExportArchiveError, ExportPageChain, exportProvenance, joinExportPages, materializeExport, readStoredZip, verifyExport } from "../src/portable-export.js";
 
 const archive = (name: string) => Buffer.from(JSON.parse(readFileSync(new URL(`./fixtures/hosted-sync-v1/${name}.json`, import.meta.url), "utf8")).response.bodyBase64, "base64");
 const whole = () => verifyExport(archive("export-200"), "notes.a");
@@ -175,4 +175,96 @@ test("edition support: materializing an export takes an undeclared, OKF 0.1 or 0
       assert.equal(got, expected[edition], edition);
     }
   } finally { await rm(parent, { recursive: true, force: true }); }
+});
+
+function inventoryFixture() {
+  const { source, exportedAt, counts, entries } = whole();
+  return {
+    format: "superbee-export-inventory/1", source, exportedAt, counts,
+    entries: entries.map(({ path, kind, bytes }) => ({ path, kind, sha256: sha(bytes) })),
+  };
+}
+const json = (value: unknown) => Buffer.from(JSON.stringify(value));
+const noCache = { tenantId: "tenant:a", read: async () => undefined };
+
+test("inventory scope, counts, paths and aliases are checked before any cache read", async () => {
+  const inventory = inventoryFixture();
+  const [index, doc] = inventory.entries;
+  let reads = 0;
+  for (const change of [
+    { source: { ...inventory.source, tenantId: "other" } },
+    { source: { ...inventory.source, bundleId: "other" } },
+    { source: { ...inventory.source, revision: -1 } },
+    { counts: { reserved: 1, documents: 0, blobs: 1 } },
+    { entries: [index, { ...doc, kind: "blob" }] },
+    { entries: [index, { ...doc, sha256: "bad" }] },
+    { entries: [index, { ...doc, path: "../outside.md" }] },
+    { entries: [index, { ...doc, path: "INDEX.md/note.md" }] },
+    { entries: [index, { ...doc, path: "superbee-export.json/note.md" }] },
+    { entries: [doc, doc], counts: { documents: 2, reserved: 0, blobs: 0 } },
+    { entries: Array(MAX_EXPORT_ENTRIES).fill(doc) },
+  ]) {
+    await assert.rejects(prepareIncrementalExport(json({ ...inventory, ...change }), "notes.a",
+      { ...noCache, read: async () => { reads++; return undefined; } }), ExportArchiveError);
+  }
+  assert.equal(reads, 0);
+});
+
+test("selection pages must prove the requested hashes in order and stay private until complete", async () => {
+  const inventory = inventoryFixture();
+  const raw = json(inventory);
+  const { entries } = whole();
+  const chain = await prepareIncrementalExport(raw, "notes.a", noCache);
+  const inventorySha256 = sha(json(inventory.entries.map(e => [e.path, e.kind, e.sha256])));
+  assert.deepEqual(chain.selection, { revision: 2, inventorySha256, bits: "Aw" });
+  const selected = (i: number, override = {}, entry = entries[i]!) => {
+    const manifest = json({
+      ...inventory, format: "superbee-export-selection/1", inventorySha256, selectionSha256: sha(Buffer.from([3])),
+      entries: [{ path: entry.path, bytes: entry.bytes.length, sha256: sha(entry.bytes) }],
+      page: { from: i, total: 2, count: 1, ...(i ? {} : { next: "2.1" }) }, ...override,
+    });
+    return { manifest, page: zip([{ name: entry.path, bytes: entry.bytes }, { name: "superbee-export.json", bytes: manifest }]) };
+  };
+  const first = selected(0), last = selected(1);
+  assert.throws(() => verifyExport(first.page, "notes.a", { paged: true }), ExportArchiveError);
+  assert.throws(() => chain.add(last.page), ExportArchiveError);
+  assert.throws(() => chain.add(selected(0, {}, entries[1]).page), ExportArchiveError);
+  assert.equal(chain.add(first.page), "2.1");
+  first.page.fill(0);
+  assert.throws(() => chain.joined(), ExportArchiveError);
+  assert.throws(() => chain.add(selected(1, {}, { ...entries[1]!, bytes: Buffer.from("different") }).page), ExportArchiveError);
+  for (const override of [
+    { inventorySha256: sha("other") }, { selectionSha256: sha("other") },
+    { source: { ...inventory.source, okfEdition: null } }, { source: { ...inventory.source, revision: 3 } },
+    { source: { ...inventory.source, tenantId: "other" } }, { counts: { documents: 2, reserved: 0, blobs: 0 } },
+    { format: "superbee-export/1" }, { page: { from: 1, count: 1, total: 3, next: "more" } },
+  ]) assert.throws(() => chain.add(selected(1, override).page), ExportArchiveError);
+  assert.equal(chain.add(last.page), undefined);
+  assert.throws(() => chain.add(last.page), ExportArchiveError);
+  const complete = chain.joined();
+  assert.deepEqual(exportProvenance(complete).manifests,
+    [raw, first.manifest, last.manifest].map(bytes => ({ bytes: bytes.length, sha256: sha(bytes) })));
+  assert.equal(exportProvenance(complete).inventorySha256, exportProvenance(whole()).inventorySha256);
+  complete.entries[0]!.bytes.fill(0);
+  assert.throws(() => exportProvenance(complete), ExportArchiveError);
+  assert.equal(exportProvenance(chain.joined()).inventorySha256, exportProvenance(whole()).inventorySha256);
+});
+
+test("cache-only materialization snapshots exact stored bytes and drops deleted paths", async t => {
+  const inventory = inventoryFixture();
+  inventory.entries.push({ path: "media/file.bin", kind: "blob", sha256: sha("media") });
+  const raw = json({ ...inventory, counts: { ...inventory.counts, blobs: 1 } });
+  const cache = new Map(whole().entries.map(e => [e.path, e.bytes]));
+  cache.set("media/file.bin", Buffer.from("media"));
+  cache.set("gone.md", Buffer.from("deleted"));
+  const chain = await prepareIncrementalExport(raw, "notes.a", { ...noCache, read: async path => cache.get(path) });
+  assert.equal(chain.selection, undefined);
+  for (const bytes of cache.values()) bytes.fill(0);
+  const verified = chain.joined();
+  assert.deepEqual(exportProvenance(verified).manifests, [{ bytes: raw.length, sha256: sha(raw) }]);
+  const dir = await mkdtemp(path.join(tmpdir(), "incremental-export-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const folder = await materializeExport(verified, dir);
+  assert.deepEqual((await readdir(folder)).sort(), ["index.md", "media", "notes"]);
+  assert.equal(await readFile(path.join(folder, "media/file.bin"), "utf8"), "media");
 });

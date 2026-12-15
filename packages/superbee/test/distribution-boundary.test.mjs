@@ -73,3 +73,27 @@ test("the native Windows runtime dispatches local reads and guarded updates and 
     assert.doesNotMatch(result.stdout, /--(?:body-|rendered-)?out\b/);
   }
 });
+
+test("the standalone export reader and verifier share verified handles with no additional package", async () => {
+  const portable = await import("superbee/portable-export");
+  const fixture = JSON.parse(readFileSync(new URL("../../core/test/fixtures/hosted-sync-v1/export-200.json", import.meta.url), "utf8"));
+  const whole = portable.verifyExport(Buffer.from(fixture.response.bodyBase64, "base64"), "notes.a");
+  const { source, exportedAt, counts, entries } = whole;
+  const { createHash } = await import("node:crypto");
+  const inventory = {
+    format: "superbee-export-inventory/1", source, exportedAt, counts,
+    entries: entries.map(({ path, kind, bytes }) => ({ path, kind, sha256: createHash("sha256").update(bytes).digest("hex") })),
+  };
+  const client = {
+    prefix: "/sync/v1", signal: new AbortController().signal,
+    carrier: { async stream(route, input) {
+      assert.equal(route, "/sync/v1/export");
+      assert.deepEqual(input, { bundleId: "notes.a", inventory: true });
+      return { ok: true, body: Response.json(inventory).body };
+    } },
+  };
+  const result = await portable.downloadExport(client, "notes.a", {
+    reuse: { tenantId: source.tenantId, read: async path => entries.find(e => e.path === path).bytes },
+  });
+  assert.equal(portable.exportProvenance(result).inventorySha256, portable.exportProvenance(whole).inventorySha256);
+});
