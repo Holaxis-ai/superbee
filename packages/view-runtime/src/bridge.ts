@@ -249,6 +249,8 @@ export interface BridgeServiceOptions {
   launches: BridgeLaunchAuthority;
   config: () => Promise<BridgeConfig>;
   renderDocument: BridgeDocumentRenderer;
+  /** The host's indexed edge read on this bundle. Standalone hosts read from the store. */
+  runEdges?: (operation: typeof documentsEdges.id, input: Record<string, unknown>) => Promise<unknown>;
   /** Declared to every View in `hello`; the runtime that embeds the service owns kind and capabilities. */
   host: BridgeHostDescriptor;
   /** Host extension capabilities answered through the reserved `host` request. */
@@ -286,8 +288,10 @@ export class BridgeService {
     const store = () => backendFor(options.bundle);
     this.context = {
       run: async (operation: ViewOperation, input: Record<string, unknown>) => {
-        if (operation === documentsEdges.id)
+        if (operation === documentsEdges.id) {
+          if (options.runEdges) return options.runEdges(operation, input);
           return runOperation(documentsEdges, input, { edges: localEdgeSource(store()) }, readContext());
+        }
         // `graph` and `relationships` never reach here: the shell answers them on the engine.
         if (!Object.hasOwn(LOCAL_OPERATIONS, operation))
           throw new BridgeFailure("FORBIDDEN", `this host does not run ${operation}`);

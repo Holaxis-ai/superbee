@@ -987,6 +987,7 @@ export async function bootUiServer(options: UiServerOptions): Promise<UiServerHa
       bundle: options.bundle,
       launches: bridgeAuthority,
       renderDocument: options.renderDocument,
+      runEdges: (operation, input) => options.runOperation(operation, input, runtime.shutdown.signal),
       config: async () => {
         const config = await configData(options);
         return { root: config.root, name: config.name, mode: config.mode };

@@ -4,7 +4,7 @@
 // `documents.read.v1` and `documents.search.v1`; its View list is `views.list.v1`.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, realpath, rm, writeFile, mkdir } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile, mkdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -17,6 +17,8 @@ import { openBundle } from "../src/bundle.js";
 import { addCatalogEntry } from "../src/catalog.js";
 import { CliError } from "../src/errors.js";
 import { runLocalOperation } from "../src/local-operations.js";
+import { searchIndexPath } from "../src/local-search.js";
+import { canonicalUserStateDir } from "../src/user-state.js";
 import { localOperationTools, openViewWorkspace } from "../src/view-workspace.js";
 import { createCatalogWorkspaceResolver } from "../src/workspace-resolver.js";
 import { withIsolatedUserEnv } from "./support/user-env.js";
@@ -93,6 +95,38 @@ test("a fixed-folder workspace runs operations on its files: read, search and a 
     });
     assert.equal(created.ok, true, JSON.stringify(created));
     assert.match(await readFile(path.join(dir, "notes", "agenda.md"), "utf8"), /process:agent-test/);
+  });
+});
+
+test("an approved View uses the workspace link index and sees later edits, including on fallback", async (t) => {
+  const { home, dir } = await folder(t);
+  await withIsolatedUserEnv(home, async () => {
+    const workspace = await openViewWorkspace("directory", dir, { actor: "process:agent-test" });
+    const index = await searchIndexPath(canonicalUserStateDir(home), dir);
+    const file = path.join(dir, "notes", "agenda.md");
+    const link = (text: string) => writeFile(file, `---\ntype: Note\n---\n[${text}](offsite.md)\n`);
+    await link("cites");
+    const view = await workspace.open({ title: "References", html: "<p>References</p>", access: "bundle-read" });
+    const params = { to: "notes/offsite" };
+    const read = async () => (await workspace.request(view.id, { bridge: "v0", type: "edges", id: "r", params })).reply;
+    assert.equal((await read())?.type, "error");
+    await assert.rejects(stat(index), { code: "ENOENT" });
+    await workspace.approve(view.id);
+    const expected = (text: string) => [{ from: "notes/agenda", to: "notes/offsite", text }];
+    assert.deepEqual((await read())?.result, { edges: expected("cites"), count: 1 });
+    assert.ok((await stat(index)).size > 0);
+    await link("depends on");
+    const edited = await read();
+    assert.deepEqual(edited?.result, { edges: expected("depends on"), count: 1 });
+    const direct = await workspace.runOperation("documents.edges.v1", params);
+    assert.deepEqual(direct.ok && direct.data, { edges: expected("depends on") });
+
+    // Make the private index directory unavailable. The in-memory read sees the current file.
+    await rm(path.dirname(index), { recursive: true });
+    await writeFile(path.dirname(index), "occupied");
+    await link("mentions");
+    assert.deepEqual((await read())?.result, { edges: expected("mentions"), count: 1 });
+    workspace.close(view.id);
   });
 });
 

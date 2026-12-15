@@ -29,6 +29,7 @@ import { IN_PLACE_JOURNAL, IN_PLACE_STAGING } from "../src/hosted/export-archive
 import { recordPulled } from "../src/hosted/freshness.js";
 import { servedBundle } from "../src/hosted/served-bundle.js";
 import { runLocalOperation } from "../src/local-operations.js";
+import { openViewWorkspace } from "../src/view-workspace.js";
 import { createCatalogWorkspaceResolver, serveWorkspace } from "../src/workspace-resolver.js";
 import { openWorkspaceReader } from "../src/workspace-reader.js";
 import { withIsolatedUserEnv } from "./support/user-env.js";
@@ -136,6 +137,25 @@ test("workspace provider over a cataloged hosted checkout: reads served, a senda
   assert.equal(c.host.docs.get("notes/alpha")?.frontmatter.title, "Alpha through the provider");
   assert.deepEqual(c.host.applied, ["notes/alpha"]);
   assert.equal((await syncState(c)).state, "clean");
+});
+
+test("View edges follow unsent edits through the guarded checkout backend", async () => {
+  const c = await hostedCheckout();
+  await withIsolatedUserEnv(c.home, async () => {
+    const workspace = await openViewWorkspace("catalog", BUNDLE);
+    const view = await workspace.open({ title: "References", html: "<p>Links</p>", access: "bundle-read" });
+    await workspace.approve(view.id);
+    const request = { bridge: "v0", type: "edges", id: "r", params: { from: "notes/alpha", text: "depends on" } };
+    const read = async () => (await workspace.request(view.id, request)).reply;
+    assert.deepEqual((await read())?.result, { count: 0, edges: [] });
+    const file = path.join(c.folder, "notes", "alpha.md");
+    await writeFile(file, (await readFile(file, "utf8")) + "\n[depends on](beta.md)\n");
+    assert.deepEqual((await read())?.result, {
+      count: 1,
+      edges: [{ from: "notes/alpha", to: "notes/beta", text: "depends on" }],
+    });
+    workspace.close(view.id);
+  });
 });
 
 test("a provider write while sync holds the checkout does not wait, keeps the file, and the next sync sends it", async () => {

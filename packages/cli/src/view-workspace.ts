@@ -247,6 +247,7 @@ function createViewWorkspace(
     authorizations: viewAuthorization,
     actor,
     renderDocument: renderDocumentToStaticHtml,
+    runEdges: (operation, input) => runOperation(operation, input),
   });
   // A workspace that has accepted a handoff stays on that working copy for subsequent View
   // navigation and resume. Its existing, path-backed provider owns all access and confirmation.

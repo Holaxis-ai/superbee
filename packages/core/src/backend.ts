@@ -702,7 +702,11 @@ export function filesystemDocumentStamp(
   backend: FilesystemBackend,
   id: ConceptId,
 ): Promise<{ value: string; settled: boolean } | undefined> {
-  const { root, port } = publicationContext(backend);
+  // A guarded checkout proxy passes instanceof but has no file identity of its own.
+  // Leave the stamp unknown so the index reads through the guard on every refresh.
+  const context = publicationContexts.get(backend);
+  if (!context) return Promise.resolve(undefined);
+  const { root, port } = context;
   return port.pathContentStamp?.(path.join(root, pathFromConceptId(id))) ?? Promise.resolve(undefined);
 }
 
