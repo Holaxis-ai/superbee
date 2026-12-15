@@ -35,7 +35,7 @@ import {
 } from "./authorization.js";
 import {
   BRIDGE_HOST_CAPABILITIES, BRIDGE_SERVICE_CAPABILITIES, BRIDGE_SERVICE_LIMITS, BridgeService,
-  type BridgeDocumentRenderer, type BridgeLaunch, type BridgeLaunchAuthority,
+  type BridgeDocumentRenderer, type BridgeLaunch, type BridgeLaunchAuthority, type BridgeServiceOptions,
 } from "./bridge.js";
 import {
   persistTransientView,
@@ -729,6 +729,7 @@ export function createWorkspaceViewServices(options: {
   authorizations?: ViewAuthorizationStore;
   actor?: string;
   renderDocument: BridgeDocumentRenderer;
+  runEdges?: BridgeServiceOptions["runEdges"];
 }) {
   const launches = new PageLaunchRegistry();
   const durableAuthorizations =
@@ -751,6 +752,7 @@ export function createWorkspaceViewServices(options: {
       mode: "local-mcp",
     }),
     renderDocument: options.renderDocument,
+    ...(options.runEdges ? { runEdges: options.runEdges } : {}),
     // The MCP frame navigates on open-page and delivers polled deltas as change events.
     host: {
       kind: "oss",

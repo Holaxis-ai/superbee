@@ -56,9 +56,14 @@ test("active View data is denied before exact-byte approval and revoked when tho
     "text/html; charset=utf-8",
   );
 
+  const calls: unknown[] = [];
+  const edge = { from: "docs/other", to: "docs/secret", text: "cites" };
   const server = await bootUiServer({
     mode: "dir",
-    runOperation: async () => null,
+    runOperation: async (operation, input, signal) => {
+      calls.push({ operation, input, aborted: signal.aborted });
+      return { ok: true, data: { edges: [edge] } };
+    },
     bundle,
     sessionSecret: SECRET,
     renderDocument,
@@ -92,11 +97,20 @@ test("active View data is denied before exact-byte approval and revoked when tho
     });
     assert.equal(denied.body.reply.error.code, "FORBIDDEN");
     assert.doesNotMatch(JSON.stringify(denied.body), /sensitive bundle data/);
+    const params = { to: "docs/secret", text: "cites" };
+    const edges = () => post("/__ui/views/bridge", {
+      launchId: minted.body.launchId,
+      request: { bridge: "v0", type: "edges", id: "edges", params },
+    });
+    assert.equal((await edges()).body.reply.error.code, "FORBIDDEN");
+    assert.deepEqual(calls, []);
 
     const approved = await post("/__ui/views/authorize", {
       launchId: minted.body.launchId,
     });
     assert.equal(approved.body.authorized, true);
+    assert.deepEqual((await edges()).body.reply.result, { edges: [edge], count: 1 });
+    assert.deepEqual(calls, [{ operation: "documents.edges.v1", input: params, aborted: false }]);
 
     const read = await post("/__ui/views/bridge", {
       launchId: minted.body.launchId,
