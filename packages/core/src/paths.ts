@@ -162,11 +162,18 @@ const FORMAT_INSIDE = /(?![\u200c\u200d])\p{Cf}/u;
  * - The id is in Unicode NFC: normalizing filesystems treat the NFC and NFD spellings as one name,
  *   while storage keys them as two.
  */
-export function nonCanonicalDocumentId(id: string): NonCanonicalDocumentId | null {
+export function nonCanonicalSpelling(id: string): Exclude<NonCanonicalDocumentId, "unportable_path"> | null {
   const segments = id.split("/");
   if (segments.some((segment) => segment !== segment.trim())) return "segment_whitespace";
   if (segments.some((segment) => FORMAT_AT_EDGE.test(segment) || FORMAT_INSIDE.test(segment))) return "format_character";
   if (id !== id.normalize("NFC")) return "not_nfc";
+  return null;
+}
+
+/** Apply extraction rules only to new documents. Existing references retain their spelling rules. */
+export function nonCanonicalDocumentId(id: string): NonCanonicalDocumentId | null {
+  const spelling = nonCanonicalSpelling(id);
+  if (spelling) return spelling;
   // Test the extracted file name, including the extension. The manifest also occupies
   // its root path as a file, so that name cannot be an ancestor of a document.
   const path = `${id}.md`;
