@@ -289,3 +289,30 @@ test("edition support: a snapshot source that owns a list field needs OKF 0.2 or
     bindSnapshotSource(declaration({ owned_fields: ["title", "score"] }), registry, { okfVersion: okfVersion as "0.2" });
   }
 });
+
+test("creation and interrupted recovery fit the same advertised checkpoint limit", async () => {
+  const { content } = await overlayWorld();
+  const bound = bindSnapshotSource({ id: FEED, frontmatter: {
+    type: "Reference", title: "Events", resource: RESOURCE, target_kind: "Event", identity: { id: "{key}" },
+    fields: { title: "name", start: "start" }, owned_fields: ["title", "start"],
+    auto_apply: ["new", "changed"], needs_review: [], completeness: "partial",
+  } as unknown as Frontmatter }, content.registry, { okfVersion: "0.2" });
+  const snapshot = decodeSnapshot(encode({ v: 1, resource: RESOURCE, generation: 1, complete: false,
+    records: [{ key: "one", name: "Example", start: AT }] }));
+  const checkpoint: LinkedCheckpoint = { observation: null, accepted: { v: 1, entries: [] } };
+  const request = { createMissing: true, bound, snapshot, previousBindingDigest: bound.bindingDigest,
+    content, actor: ACTOR, checkpoint, envelopeOverheadBytes: 1024, maxEnvelopeBytes: 4194304 };
+  const { capacity } = await previewLinkedSnapshot(request);
+  request.maxEnvelopeBytes = capacity.upperBoundBytes;
+  await assert.rejects(runLinkedSnapshot(request, async next => {
+    if (next.observation) throw new Error("interrupt after creation");
+    request.checkpoint = structuredClone(next);
+  }), { code: "state_persist_failed" });
+  const recovery = await previewLinkedSnapshot(request);
+  assert.equal(recovery.capacity.upperBoundBytes, request.maxEnvelopeBytes);
+  assert.equal(recovery.capacity.acceptedTuples, 1);
+  const result = await runLinkedSnapshot({ ...request, resume: true }, async next => { request.checkpoint = next; });
+  assert.equal(result.created, 0);
+  assert.equal(result.receipt.outcome, "observed");
+  assert.equal(request.checkpoint.accepted.entries.length, 1);
+});

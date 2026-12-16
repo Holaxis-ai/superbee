@@ -72,12 +72,5 @@ export async function planSnapshotTargets(options: LinkedSnapshotOptions, overla
   if (pending && (Object.keys(pending.targets).length !== rows.length || rows.some(e => pending.targets[e.target] !== targets[e.target]))) conflict();
   const marker = { sha256: admission.sha256, actor, at, targets };
   const candidates = rows.filter(e => e.kind === "create").length;
-  const extra = new TextEncoder().encode(JSON.stringify(marker)).length + 32;
-  // Budget the new acceptance tuples as well as the compact interruption marker.
-  const added = changes.map(c => ({ feed: policy.feed, resource, external_id: c.external_id,
-    target: establishments[c.external_id]!.target, after: c.after }));
-  if (admission.capacity.acceptedTuples + candidates > SNAPSHOT_MAX_RECORDS ||
-    admission.capacity.upperBoundBytes + extra + new TextEncoder().encode(JSON.stringify(added)).length > options.maxEnvelopeBytes)
-    throw new SnapshotRefusal("SNAPSHOT_CAPACITY_EXCEEDED");
   return { adapter, candidates, created, resuming: !!pending, establishments, marker: rows.length ? marker : undefined };
 }

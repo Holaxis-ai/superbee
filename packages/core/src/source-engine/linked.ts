@@ -6,7 +6,7 @@ import { hasProtectedSourcePending, isSourceState, MachineStateConflict, type Ma
 import { observeAdmittedSource } from "./observe.js";
 import { createSourceOverlayAdapter, type SourceOverlayOptions, type SourceOverlaySnapshot } from "./overlay.js";
 import { planSnapshotTargets, type PendingCreation } from "./snapshot-targets.js";
-import { SnapshotRefusal, prepareSnapshotAdmission, observeSnapshot, type ObserveSnapshotOptions, type SnapshotCapacityInput } from "./snapshot.js";
+import { capacityFacts, SnapshotRefusal, prepareSnapshotAdmission, observeSnapshot, type ObserveSnapshotOptions, type SnapshotCapacityInput } from "./snapshot.js";
 import type { ObserveSourceOptions, PageCommit, SourceRunReceipt, CommitResult } from "./types.js";
 
 export interface LinkedCheckpoint {
@@ -125,6 +125,11 @@ async function prepare(options: LinkedSnapshotOptions) {
   }
   try {
     const targets = await planSnapshotTargets(options, overlay, admission, decoded.data);
+    if (targets?.marker) {
+      const markerBytes = new TextEncoder().encode(JSON.stringify({ pendingCreation: targets.marker })).length;
+      admission.capacity = capacityFacts(bound, decoded, checkpoint.observation,
+        { ...capacity, envelopeOverheadBytes: envelopeOverheadBytes + markerBytes }, targets.establishments);
+    }
     return { admission: { ...admission, candidates: targets?.candidates ?? 0, resumeRequired: !!targets?.resuming }, overlay, capacity, targets };
   } catch (error) {
     if (error instanceof SnapshotRefusal) throw error;

@@ -148,7 +148,8 @@ export interface SnapshotAdmission {
  * clearing. Four copies of the original state cover retained extensions and metadata copied
  * from an old entry into a record, pending entry and change during retry/missing transitions.
  */
-function capacityFacts(bound: BoundSnapshotSource, snapshot: DecodedSnapshot, state: SourceState | null, input: SnapshotCapacityInput): SnapshotCapacityFacts {
+export function capacityFacts(bound: BoundSnapshotSource, snapshot: DecodedSnapshot, state: SourceState | null,
+  input: SnapshotCapacityInput, planned?: Readonly<Record<string, { target: string }>>): SnapshotCapacityFacts {
   if (!isSourceOverlaySnapshot(input.accepted) || !isJsonData(input.accepted)
     || !Number.isSafeInteger(input.envelopeOverheadBytes) || input.envelopeOverheadBytes < 0
     || !Number.isSafeInteger(input.maxEnvelopeBytes) || input.maxEnvelopeBytes < 1 || !input.overlays || typeof input.overlays.lookup !== "function") return refuse("SNAPSHOT_CAPACITY_INVALID");
@@ -169,8 +170,10 @@ function capacityFacts(bound: BoundSnapshotSource, snapshot: DecodedSnapshot, st
   const candidates: Array<{ feed: string; resource: string; external_id: string; target: string; after: Record<string, unknown> }> = [];
   for (const [id, after] of bags) {
     const matches = input.overlays.lookup(bound.resource, id, { type: bound.source.target_kind });
-    if (matches.length !== 1) continue;
-    const tuple = { feed: bound.policy.feed, resource: bound.resource, external_id: id, target: matches[0]!.id, after };
+    // A partially completed create occupies the same tuple as its pending intent.
+    const target = matches.length === 1 ? matches[0]!.id : planned?.[id]?.target;
+    if (!target) continue;
+    const tuple = { feed: bound.policy.feed, resource: bound.resource, external_id: id, target, after };
     tupleKeys.add(JSON.stringify([tuple.feed, tuple.resource, id, tuple.target]));
     candidates.push(tuple);
   }
