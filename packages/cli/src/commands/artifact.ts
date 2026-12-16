@@ -1,4 +1,5 @@
 import path from "node:path";
+import { unsafeEntrySegment } from "@superbee/core/portable-export-contract";
 import { homedir } from "node:os";
 import { defaultHostedAuthDeps } from "../hosted-auth/session.js";
 import { bindingForPath } from "../hosted/binding.js";
@@ -96,7 +97,8 @@ export function slugifyTitle(title: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 60)
     .replace(/-+$/g, "");
-  return slug || "artifact";
+  if (!slug) return "artifact";
+  return unsafeEntrySegment(slug) ? `artifact-${slug}` : slug;
 }
 
 /** The first free `artifacts/<slug>[-n]` record id (n starts at 2), given the ids already present. Pure. */

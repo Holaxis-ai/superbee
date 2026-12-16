@@ -1053,6 +1053,23 @@ test("a lost answer, then an edit, then a busy refusal (concurrent_change) of th
   assert.equal(h.host.writes.filter((call) => call.route === "replace").length, 2, "nothing is sent again");
 });
 
+test("status and sync hold a new unportable document but allow a legacy edit in the same folder", async () => {
+  const host = new FakeHost();
+  const legacy = "superbee-export.json/old";
+  const fresh = "superbee-export.json/new";
+  host.put(legacy, { type: "Note", title: "Old" }, "Old.\n");
+  const h = await harness(host);
+  await edit(h, legacy, (doc) => void (doc.body = "Edited.\n"));
+  await writeFile(path.join(h.folder, fresh + ".md"), "---\ntype: Note\ntitle: New\n---\nNew.\n");
+  const { sync: state } = await hostedStatus((await bindingForPath(h.home, h.folder))!, h.home);
+  assert.deepEqual(state.held_rows, [{ id: fresh, reason: "not_sendable" }]);
+  assert.deepEqual(state.unsent_ids, [legacy]);
+  const { receipt } = await failingSync(h);
+  assert.equal(rowFor(receipt, fresh)?.reason, "not_sendable");
+  assert.equal(hostDoc(h, legacy).body, "Edited.\n");
+  assert.deepEqual(writeRoutes(h).map((call) => call.route), ["replace"]);
+});
+
 test("held files stay as they are and nothing is sent for them", async () => {
   const h = await harness();
   await edit(h, "notes/alpha", (doc) => void (doc.frontmatter.type = "Decision"));
