@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { InvalidInputError } from "../src/errors.js";
+import { parseBundleSkill } from "../src/bundle-skill.js";
 import { VersionConflict } from "../src/versioning.js";
 import { BundleEditionChanged } from "../src/edition-boundary.js";
 import { MemoryBackend } from "../src/memory-backend.js";
@@ -37,7 +38,7 @@ async function fixture(backend = new MemoryBackend(), edition = "0.2") {
 const refusal = (reason: string) => (error: unknown) => error instanceof KindAuthoringError && error.reason === reason;
 
 test("builtins are opt-in, own-name only and freshly detached", async () => {
-  assert.deepEqual(builtinNames(), ["context-notes", "work-tracking", "roadmap", "site"]);
+  assert.deepEqual(builtinNames(), ["context-notes", "work-tracking", "roadmap", "site", "skills"]);
   for (const name of ["unknown", "constructor", "toString", "__proto__", "hasOwnProperty"]) {
     assert.equal(loadBuiltinRecipe(name), null); assert.equal(builtinRecipeFiles(name), undefined);
   }
@@ -328,4 +329,20 @@ test("convention slugs preserve legacy cleanup behavior after punctuation runs c
     assert.equal(conventionSlugForType(input), expected);
     assert.equal(conventionSlugForType(input), legacy(input));
   }
+});
+
+test("Skill instructions resolve 0.3 references without turning code examples or web links into reads", () => {
+  const parse = (body: string, name = "check-plan") => parseBundleSkill({
+    id: "skills/check-plan",
+    frontmatter: { type: "Skill", title: "Review", name, description: "Check a plan" }, body,
+  }, "0.3");
+  const example = "`[sample](other.md)` [website](https://example.org)\n";
+  const { parts } = parse(example + "See [plan][p].\n\n[p]: ../docs/today.md#scope");
+  assert.equal(parts[0], example + "See ");
+  assert.deepEqual(parts[1], { text: "plan", documentId: "docs/today" });
+  assert.equal(parts.length, 3);
+  for (const url of ["../../outside.md", "okf://team/docs/plan.md"]) {
+    assert.throws(() => parse("[rules](" + url + ")"), /same-bundle/);
+  }
+  assert.throws(() => parse("Check", "other-name"), /name matching/);
 });

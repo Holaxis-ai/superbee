@@ -180,6 +180,43 @@ In a hosted checkout, `superbee view read <id>` prints a View page's version on 
 `views/`). Uploading a page never approves its execution. `superbee view create <name> --title
 <title>` adds a new View there from `views/<name>.html`, when you may change the bundle's model.
 
+## Give an agent a project checklist
+
+A bundle Skill describes when to use a checklist. Its links tell the agent which documents
+to read from the current checkout. For example, a team can change its release rules once
+and have the next review use the new rules.
+
+From a project with a local bundle, a [declared bundle ID](#project-skill-installation)
+and a document at `docs/release-rules`, run:
+
+```sh
+superbee recipe add skills
+superbee new Skill review-release --title "Release review" --name review-release \
+  --description "Use when checking if a release is ready to ship." \
+  --body 'Compare the proposed changes with the [release rules](../docs/release-rules.md). Report blockers.'
+superbee skill list
+superbee skill install skills/review-release
+```
+
+### Project skill installation
+
+For an unnamed local bundle, first choose a stable ID with `superbee bundle id set <id>`.
+Use one lowercase, hyphen-separated name for the Skill and its ID under `skills/`.
+Link to documents in the same bundle. The first install command previews the full instructions
+and paths. Read them before proceeding. Only install instructions you trust.
+
+```sh
+superbee skill install skills/review-release --accept <digest-from-preview>
+superbee skill status skills/review-release
+```
+
+Start a fresh Codex or Claude Code session in the project and ask whether a release is ready.
+Both clients get the same `SKILL.md` under `.agents/skills/` and `.claude/skills/`.
+The checklist is visible to anyone you share these files with. Linked documents stay in the
+bundle. Keep the checkout current. After changing the checklist, repeat preview and install.
+To remove the managed copies, even without the original bundle, run
+`superbee skill uninstall skills/review-release`. Save any local edits separately first.
+
 ## Copying documents between bundles
 
 `superbee doc import` copies chosen documents from another bundle with new ids and rewritten links.

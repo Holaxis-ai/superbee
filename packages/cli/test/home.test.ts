@@ -75,6 +75,7 @@ const ALL_APPLIED_CONVENTION_IDS = [
   "conventions/roadmap",
   "conventions/roadmap-item",
   "conventions/site",
+  "conventions/skill",
 ];
 const BUILT_CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../superbee/dist/superbee.mjs");
 

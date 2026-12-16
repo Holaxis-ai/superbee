@@ -120,11 +120,38 @@ function buildSiteFiles(): RecipeFile[] {
   ];
 }
 
+function buildSkillsFiles(): RecipeFile[] {
+  const skill = unstampedConvention({
+    id: "conventions/skill",
+    title: "Skill",
+    governs: "Skill",
+    path: "skills/",
+    fields: {
+      required: ["title", "name", "description"],
+      optional: [], values: {}, terminal: {},
+      descriptions: {
+        name: "Match the document name under skills/.",
+        description: "When should an agent use this checklist?",
+      },
+    },
+  }, "# Skill\n\nUse skills/<name> for one recurring job. Describe when to invoke it. Keep the checklist short and link to the current guidance in this bundle. Review the instructions before installation.\n");
+  return [
+    { path: "recipe.md", bytes: stringifyDoc({
+      type: "Recipe", id: "skills", title: "Agent Skills", version: "1",
+      summary: "Declare task checklists that point agents to live guidance",
+      offer: "give agents a project checklist linked to current guidance",
+      content_policy: "definitions-only",
+    }, "# Agent Skills\n\nDeclares the Skill Kind. Installing an agent skill is a separate choice.\n") },
+    { path: "conventions/skill.md", bytes: stringifyDoc(skill.frontmatter, skill.body) },
+  ];
+}
+
 const BUILTIN_FILES: Record<string, RecipeFile[]> = {
   "context-notes": buildContextNotesFiles(),
   "work-tracking": buildWorkTrackingFiles(),
   roadmap: buildRoadmapFiles(),
   site: buildSiteFiles(),
+  skills: buildSkillsFiles(),
 };
 
 export function builtinNames(): string[] {

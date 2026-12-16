@@ -343,9 +343,9 @@ test("recipes: lists context-notes with applied:false on a bare bundle, applied:
   try {
     await initBundle(dir, { okfVersion: "0.2" });
     const before = await runJson(recipes, ["--dir", dir]);
-    assert.equal(before.count, 4);
+    assert.equal(before.count, 5);
     const rowsBefore = before.recipes as Array<Record<string, unknown>>;
-    assert.equal(rowsBefore.length, 4);
+    assert.equal(rowsBefore.length, 5);
     assert.equal(rowsBefore[0]!.name, "context-notes");
     assert.equal(rowsBefore[0]!.version, "1");
     assert.equal(rowsBefore[0]!.applied, false);
@@ -386,7 +386,7 @@ test("recipes: no-bundle inventory succeeds without opening or creating a bundle
 
   assert.equal(opened, false);
   const result = JSON.parse(out) as Record<string, unknown>;
-  assert.equal(result.count, 4);
+  assert.equal(result.count, 5);
   const rows = result.recipes as Array<Record<string, unknown>>;
   const contextNotes = rows.find((row) => row.name === "context-notes");
   assert.ok(contextNotes);
@@ -470,10 +470,10 @@ test("recipes: discovers the shipped built-ins including Site authoring", async 
   try {
     await initBundle(dir, { okfVersion: "0.2" });
     const result = await runJson(recipes, ["--dir", dir]);
-    assert.equal(result.count, 4);
+    assert.equal(result.count, 5);
     const rows = result.recipes as Array<Record<string, unknown>>;
     const names = rows.map((r) => r.name).sort();
-    assert.deepEqual(names, ["context-notes", "roadmap", "site", "work-tracking"]);
+    assert.deepEqual(names, ["context-notes", "roadmap", "site", "skills", "work-tracking"]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
