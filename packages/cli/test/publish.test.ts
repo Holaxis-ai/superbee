@@ -1,4 +1,4 @@
-// `superbee publish --to hosted` against the fake `bundles.create.v1` host
+// `superbee publish --to hosted` against the fake `bundles.import.v1` host
 // (`support/fake-hosted-create.ts`, held to the golden exchanges captured from the real gateway by
 // `hosted-create-fake-contract.test.ts`). No request leaves the process.
 import { resolveBundleKey } from "@superbee/board-git";

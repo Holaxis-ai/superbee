@@ -19,7 +19,7 @@
     "headers": {
       "content-type": "application/json; charset=utf-8"
     },
-    "body": "{\"ok\":true,\"operationId\":\"bundles.create.v1\",\"data\":{\"state\":\"importing\",\"planHash\":\"sha256:0d755da3fe1995970b83e99b74cd74d9cc484197ac00cb5017d932dbaec8f374\",\"expected\":{\"documents\":2,\"reserved\":1,\"blobs\":1,\"history\":1,\"versions\":4,\"blobVersions\":1,\"bytes\":180},\"staged\":{\"versions\":4,\"blobVersions\":0},\"missing\":{\"versions\":[],\"blobs\":[\"sha256:3598ce6f965b2481fe26316c06b30950c46ac7f8e7229f104aa78f579997668d\"]},\"written\":{\"documents\":2,\"reserved\":1,\"blobs\":0,\"history\":1}}}",
+    "body": "{\"ok\":true,\"operationId\":\"bundles.import.v1\",\"data\":{\"state\":\"importing\",\"planHash\":\"sha256:0d755da3fe1995970b83e99b74cd74d9cc484197ac00cb5017d932dbaec8f374\",\"expected\":{\"documents\":2,\"reserved\":1,\"blobs\":1,\"history\":1,\"versions\":4,\"blobVersions\":1,\"bytes\":180},\"staged\":{\"versions\":4,\"blobVersions\":0},\"missing\":{\"versions\":[],\"blobs\":[\"sha256:3598ce6f965b2481fe26316c06b30950c46ac7f8e7229f104aa78f579997668d\"]},\"written\":{\"documents\":2,\"reserved\":1,\"blobs\":0,\"history\":1}}}",
     "truncated": false
   }
 }

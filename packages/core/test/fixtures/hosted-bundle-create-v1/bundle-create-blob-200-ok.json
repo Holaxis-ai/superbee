@@ -23,7 +23,7 @@
     "headers": {
       "content-type": "application/json; charset=utf-8"
     },
-    "body": "{\"ok\":true,\"operationId\":\"bundles.create.v1\",\"data\":{\"version\":\"sha256:3598ce6f965b2481fe26316c06b30950c46ac7f8e7229f104aa78f579997668d\",\"bytes\":4}}",
+    "body": "{\"ok\":true,\"operationId\":\"bundles.import.v1\",\"data\":{\"version\":\"sha256:3598ce6f965b2481fe26316c06b30950c46ac7f8e7229f104aa78f579997668d\",\"bytes\":4}}",
     "truncated": false
   }
 }

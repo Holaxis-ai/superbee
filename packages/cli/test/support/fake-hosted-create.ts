@@ -1,4 +1,4 @@
-// A stateful fake of `bundles.create.v1` (`POST /sync/v1/bundle-create`) and of the read routes
+// A stateful fake of `bundles.import.v1` (`POST /sync/v1/bundle-create`) and of the read routes
 // a checkout of the created bundle uses, for `superbee publish` tests. No request leaves the
 // process: the fake is a `fetch`.
 //
@@ -40,7 +40,7 @@ import { versionOfBytes } from "@superbee/core/versioning";
 import { fixture, HOST, PRINCIPAL, TOKEN } from "./fake-hosted-sync.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-/** The `bundles.create.v1` golden exchanges, captured from the real hosted gateway. */
+/** The `bundles.import.v1` golden exchanges, captured from the real hosted gateway. */
 export const CREATE_FIXTURES = path.resolve(here, "../../../core/test/fixtures/hosted-bundle-create-v1");
 
 export function createFixture(name: string): { route: string; request: { headers: Record<string, string>; body: string }; response: { status: number; headers: Record<string, string>; body: string } } {
@@ -48,7 +48,7 @@ export function createFixture(name: string): { route: string; request: { headers
 }
 
 const WRITE_REQUEST = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const OPERATION = "bundles.create.v1";
+const OPERATION = "bundles.import.v1";
 
 interface CreatedBundle {
   readonly workspace: string;
