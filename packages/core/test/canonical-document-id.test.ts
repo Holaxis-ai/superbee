@@ -174,3 +174,10 @@ test("canonical id: a suggestion that is itself an alias of an existing entry is
   );
   assert.deepEqual(await backend.list(), []);
 });
+
+test("new document names survive extraction beside the archive manifest", () => {
+  for (const id of ["notes/.hidden", "bad./one", "notes/NUL.txt", "COM8/one", "SUPERBEE-EXPORT.json/one", "a".repeat(65533)])
+    assert.equal(nonCanonicalDocumentId(id), "unportable_path");
+  for (const id of ["notes/NULsafe", "notes/ok.", "superbee-export.json", "COM10/one"])
+    assert.equal(nonCanonicalDocumentId(id), null);
+});

@@ -9,6 +9,8 @@
  * Everything here is pure and dependency-free, hence directly unit-testable.
  */
 
+import { EXPORT_MANIFEST, unsafeEntrySegment } from "./portable-export-contract.js";
+import { foldPath } from "./path-fold.js";
 import type { ConceptId } from "./types.js";
 import { InvalidInputError, NonCanonicalDocumentIdError } from "./errors.js";
 
@@ -142,7 +144,7 @@ export function assertSafeConceptId(id: ConceptId): void {
 }
 
 /** Why a new document id is outside its one canonical spelling (see {@link nonCanonicalDocumentId}). */
-export type NonCanonicalDocumentId = "segment_whitespace" | "format_character" | "not_nfc";
+export type NonCanonicalDocumentId = "segment_whitespace" | "format_character" | "not_nfc" | "unportable_path";
 
 const FORMAT_AT_EDGE = /^\p{Cf}|\p{Cf}$/u;
 const FORMAT_INSIDE = /(?![\u200c\u200d])\p{Cf}/u;
@@ -165,6 +167,12 @@ export function nonCanonicalDocumentId(id: string): NonCanonicalDocumentId | nul
   if (segments.some((segment) => segment !== segment.trim())) return "segment_whitespace";
   if (segments.some((segment) => FORMAT_AT_EDGE.test(segment) || FORMAT_INSIDE.test(segment))) return "format_character";
   if (id !== id.normalize("NFC")) return "not_nfc";
+  // Test the extracted file name, including the extension. The manifest also occupies
+  // its root path as a file, so that name cannot be an ancestor of a document.
+  const path = `${id}.md`;
+  const parts = path.split("/");
+  if (foldPath(parts[0]!) === EXPORT_MANIFEST || parts.some((part) => unsafeEntrySegment(part) !== null)
+    || new TextEncoder().encode(path).length > 0xffff) return "unportable_path";
   return null;
 }
 

@@ -184,6 +184,7 @@ test("the fake answers every golden /sync/v1 exchange in the host's shape", asyn
   observed.set("create-200-ok", await answerOf(await send("create", create("notes/two"), { requestId: identity(1) })));
   await observe("outcome-200-committed-create", send("outcome", create("notes/two"), { requestId: identity(1) }));
   await observe("create-200-document-exists", send("create", create(firstId, "dup"), { requestId: identity(2) }));
+  await observe("create-200-unportable", send("create", create(".hidden/note", "hidden"), { requestId: identity(99) }));
   const replaced = await json(send("replace", replace(first.version, "one edited"), { requestId: identity(3) }));
   observed.set("replace-200-ok", await answerOf(await send("replace", replace(first.version, "one edited"), { requestId: identity(3) })));
   await observe("outcome-200-committed-replace", send("outcome", replace(first.version, "one edited"), { requestId: identity(3) }));

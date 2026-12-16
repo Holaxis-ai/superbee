@@ -389,7 +389,7 @@ export async function planPublish(
       continue;
     }
     if (nonCanonicalDocumentId(id) !== null) {
-      blockers.push({ path: entry.rel, reason: "document_id_not_canonical", message: `${entry.rel} is not in its canonical spelling (a segment starts or ends with a space or an invisible format character, holds a format character other than a joiner, or is not NFC); rename it` });
+      blockers.push({ path: entry.rel, reason: "document_id_not_canonical", message: `${entry.rel} is not in its canonical spelling (a segment starts or ends with a space or an invisible format character, holds a format character other than a joiner, is not NFC, or cannot be extracted from an archive); rename it` });
       continue;
     }
     const refusal = unsendable(id, entry.rel, bytes, null, { bundleId: "publish", okfVersion, documentInputBytes });
