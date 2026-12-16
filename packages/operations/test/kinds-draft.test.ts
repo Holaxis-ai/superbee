@@ -61,6 +61,18 @@ const error = (answer: unknown) => {
   return (answer as { error: any }).error;
 };
 
+test("a device-name Kind gets a portable draft id while an existing declaration keeps its own id", async () => {
+  for (const legacy of [false, true]) {
+    const store = await bundle({ example: { type: "Con" } });
+    const id = "conventions/con";
+    if (legacy) await store.write(id, { id, frontmatter: { type: "Convention", title: "Con", governs: "Con", description: "Declined" }, body: "Declined" });
+    const plan = data(await preview(store, { kind: "Con" }), kindsPreviewDraftContract);
+    assert.equal(plan.documentId, legacy ? id : "conventions/kind-con");
+    const saved = data(await apply(store, { kind: "Con", planToken: plan.planToken }), kindsApplyDraftContract);
+    assert.equal(saved.documentId, plan.documentId);
+  }
+});
+
 test("preview infers the draft from the documents and writes nothing; apply saves it with no findings, once", async () => {
   const store = await bundle({ a: { description: "d" }, b: { description: "d" }, c: {} });
   const plan = data(await preview(store, { kind: "Plan" }), kindsPreviewDraftContract);
@@ -218,12 +230,14 @@ test("a declined type is drafted over its decline in place, naming the prose it 
 });
 
 test("an id another document holds is document_exists and is never overwritten", async () => {
-  const store = await bundle({ a: {} });
-  const plan = data(await preview(store, { kind: "Plan" }), kindsPreviewDraftContract);
-  await store.write("conventions/plan", { id: "conventions/plan", frontmatter: { type: "Convention", title: "Other", governs: "Other" }, body: "other\n" });
-  const refused = error(await apply(store, { kind: "Plan", planToken: plan.planToken }));
-  assert.deepEqual([refused.code, refused.writeState], ["document_exists", "not_applied"]);
-  assert.equal((await store.read("conventions/plan")).doc.body, "other\n");
+  for (const [kind, id] of [["Plan", "conventions/plan"], ["Con", "conventions/kind-con"]] as const) {
+    const store = await bundle({ a: { type: kind } });
+    const plan = data(await preview(store, { kind }), kindsPreviewDraftContract);
+    await store.write(id, { id, frontmatter: { type: "Convention", title: "Other", governs: "Other" }, body: "other\n" });
+    const refused = error(await apply(store, { kind, planToken: plan.planToken }));
+    assert.deepEqual([refused.code, refused.writeState], ["document_exists", "not_applied"]);
+    assert.equal((await store.read(id)).doc.body, "other\n");
+  }
 });
 
 test("a type a Kind governs under a near-miss spelling is kind_governed in preview and apply, as for every new Convention", async () => {

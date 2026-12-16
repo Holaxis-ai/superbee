@@ -257,8 +257,9 @@ export {
   compareStorageKeys,
   assertSafeBlobKey,
   toPosix,
-  nonCanonicalDocumentId,
+  nonCanonicalSpelling,
 } from "./paths.js";
+export { nonCanonicalDocumentId } from "./new-document-id.js";
 export type { NonCanonicalDocumentId, WalkPathClass } from "./paths.js";
 
 export {

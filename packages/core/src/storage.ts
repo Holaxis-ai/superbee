@@ -31,11 +31,11 @@ export {
   compareStorageKeys,
   conceptIdFromPath,
   isReservedFile,
-  nonCanonicalDocumentId,
+  nonCanonicalSpelling,
   pathFromConceptId,
-  suggestCanonicalDocumentId,
   toPosix,
 } from "./paths.js";
+export { nonCanonicalDocumentId, suggestCanonicalDocumentId } from "./new-document-id.js";
 export type { NonCanonicalDocumentId } from "./paths.js";
 export { VersionConflict, isContentVersion, stripETagWrapper } from "./version-transport.js";
 // The journaled-backend seam: what an adapter adds to `StorageBackend` to host a browser-local

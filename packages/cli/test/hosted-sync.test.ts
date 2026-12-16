@@ -2067,6 +2067,21 @@ test("a create the host refuses as path_collision is a refused row naming the ke
   assert.ok((await retainedBlobRows(s)).every(retained => retained.state !== "unknown" && retained.state !== "in_flight"));
 });
 
+test("a reserved manifest blob refusal settles and explains portability without a retry", async () => {
+  const h = await harness(), key = "superbee-export.json", file = path.join(h.folder, key);
+  await writeFile(file, "{}");
+  await admitOfflineBlob({ operation: "promote", key, source: file, dir: h.folder, home: h.home, cwd: h.cwd });
+  const wire = blobAuthority(h, { collides: () => true });
+  h.fetch = wire.fetch;
+  const { receipt } = await failingSync(h);
+  const blobs = receipt?.blobs as { rows: { state: string; message: string }[] };
+  assert.equal(blobs.rows[0]!.state, "refused");
+  assert.match(blobs.rows[0]!.message, /superbee-export\.json was not created.*unsafe to extract/);
+  const later = await failingSync(h);
+  assert.match(rowFor(later.receipt, key)?.message ?? "", /rename.*portable/);
+  assert.equal(wire.calls.length, 1);
+});
+
 test("artifact create refused as path_collision releases its publication: a rerun is refused again, and proceeds once the path is free", async () => {
   const h = await harness(), entry = "artifacts/result.html", file = path.join(h.folder, entry); await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, "<p>result</p>");
   let colliding = true;

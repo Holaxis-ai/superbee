@@ -6,10 +6,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { nonCanonicalDocumentId } from "../src/paths.js";
+import { nonCanonicalDocumentId } from "../src/new-document-id.js";
 import { nonCanonicalDocumentId as fromStorage } from "../src/storage.js";
 import { nonCanonicalDocumentId as fromRoot } from "../src/index.js";
-import { assertCanonicalNewDocumentId } from "../src/paths.js";
+import { assertCanonicalNewDocumentId } from "../src/new-document-id.js";
 import { FilesystemIdentityAliasError, NonCanonicalDocumentIdError } from "../src/errors.js";
 import { deleteDoc, readDoc, writeDocVersionedGuarded } from "../src/engine.js";
 import { mutateDocument, type MutateDocumentOptions } from "../src/document-mutation.js";

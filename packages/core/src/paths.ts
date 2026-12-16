@@ -9,10 +9,8 @@
  * Everything here is pure and dependency-free, hence directly unit-testable.
  */
 
-import { EXPORT_MANIFEST, unsafeEntrySegment } from "./portable-export-contract.js";
-import { foldPath } from "./path-fold.js";
 import type { ConceptId } from "./types.js";
-import { InvalidInputError, NonCanonicalDocumentIdError } from "./errors.js";
+import { InvalidInputError } from "./errors.js";
 
 /** The two OKF reserved filenames, valid at any directory level (§3.1). */
 export const RESERVED_FILENAMES = ["index.md", "log.md"] as const;
@@ -143,7 +141,7 @@ export function assertSafeConceptId(id: ConceptId): void {
   }
 }
 
-/** Why a new document id is outside its one canonical spelling (see {@link nonCanonicalDocumentId}). */
+/** Why a new document id is outside its one canonical spelling. */
 export type NonCanonicalDocumentId = "segment_whitespace" | "format_character" | "not_nfc" | "unportable_path";
 
 const FORMAT_AT_EDGE = /^\p{Cf}|\p{Cf}$/u;
@@ -170,32 +168,6 @@ export function nonCanonicalSpelling(id: string): Exclude<NonCanonicalDocumentId
   return null;
 }
 
-/** Apply extraction rules only to new documents. Existing references retain their spelling rules. */
-export function nonCanonicalDocumentId(id: string): NonCanonicalDocumentId | null {
-  const spelling = nonCanonicalSpelling(id);
-  if (spelling) return spelling;
-  // Test the extracted file name, including the extension. The manifest also occupies
-  // its root path as a file, so that name cannot be an ancestor of a document.
-  const path = `${id}.md`;
-  const parts = path.split("/");
-  if (foldPath(parts[0]!) === EXPORT_MANIFEST || parts.some((part) => unsafeEntrySegment(part) !== null)
-    || new TextEncoder().encode(path).length > 0xffff) return "unportable_path";
-  return null;
-}
-
-/**
- * Refuse a NEW document id outside its canonical spelling (see {@link nonCanonicalDocumentId}).
- * Callers apply this only where a document is about to be created; existing ids stay readable,
- * writable and deletable. `exists` reports whether the suggested spelling is already a document,
- * so the refusal never steers a create onto it.
- */
-export function assertCanonicalNewDocumentId(id: ConceptId, exists: (candidate: ConceptId) => boolean = () => false): void {
-  const why = nonCanonicalDocumentId(id);
-  if (why === null) return;
-  const suggested = suggestCanonicalDocumentId(id);
-  throw new NonCanonicalDocumentIdError(id, why, suggested === undefined ? undefined : { id: suggested, exists: exists(suggested) });
-}
-
 /**
  * Clean `text` toward the canonical spelling: NFC, no format characters except interior joiners,
  * and no whitespace or format character at a segment edge. Canonical text is returned unchanged.
@@ -218,18 +190,6 @@ function trimIdEdge(segment: string): string {
   while (start < end && ID_EDGE_CHAR.test(chars[start]!)) start += 1;
   while (end > start && ID_EDGE_CHAR.test(chars[end - 1]!)) end -= 1;
   return chars.slice(start, end).join("");
-}
-
-/** A canonical, safe spelling of `id`, or undefined when cleaning it leaves no usable id. */
-export function suggestCanonicalDocumentId(id: string): string | undefined {
-  const candidate = canonicalizeIdText(id);
-  if (candidate === id || nonCanonicalDocumentId(candidate) !== null) return undefined;
-  try {
-    assertSafeConceptId(candidate);
-  } catch {
-    return undefined;
-  }
-  return isReservedFile(pathFromConceptId(candidate)) ? undefined : candidate;
 }
 
 /**

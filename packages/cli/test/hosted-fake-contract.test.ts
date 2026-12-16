@@ -37,6 +37,7 @@ const golden = new Map<string, Exchange>(index.exchanges.map((entry) => [entry.n
 const UNMODELED_BLOB_ROUTES: Readonly<Record<string, string>> = Object.freeze({
   "blob-create-200-conflict": "/sync/v1/blob-create",
   "blob-create-200-ok": "/sync/v1/blob-create",
+  "blob-create-200-path-collision": "/sync/v1/blob-create",
   "blob-create-200-read-grant": "/sync/v1/blob-create",
   "blob-create-400-digest": "/sync/v1/blob-create",
   "blob-delete-200-absent": "/sync/v1/blob-delete",

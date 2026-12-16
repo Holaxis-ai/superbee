@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "description": "Golden /sync/v1 exchanges generated from the real hosted gateway app (createApp: real bearer admission, tenant selection, kernel operations, the write ledger and Miniflare D1/R2 storage; only the identity issuer is a fixture) at the fixed instant 2030-01-01T00:00:00.000Z. Each file is one request and the exact answer bytes; response headers are limited to content-type, etag, x-superbee-root-version and x-superbee-write-settled (and content-disposition on the export). The 200 export answer's zip is recorded as bodyBase64.",
-  "source": "Holaxis-ai/superbee-hosted bc495483ed9a27a4b21322c8cc752b9fbed44f62",
+  "source": "Holaxis-ai/superbee-hosted d43a7f9943252b79433f40610e2841620f3c1d0e",
   "generator": "superbee-hosted test/support/sync-v1-exchanges.ts",
   "exchanges": [
     {
@@ -930,6 +930,15 @@
         "blob delete 428 deletions_held"
       ],
       "status": 428
+    },
+    {
+      "name": "blob-create-200-path-collision",
+      "file": "blob-create-200-path-collision.json",
+      "route": "/sync/v1/blob-create",
+      "rows": [
+        "blob create 200 path_collision"
+      ],
+      "status": 200
     },
     {
       "name": "create-200-ok-producer",

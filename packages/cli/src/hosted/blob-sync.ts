@@ -1,4 +1,5 @@
 /** Scoped ordinary-file baselines. Physical capture is bounded and leaf-only; callers own checkout locking. */
+import { unportableEntryPath } from "@superbee/core/portable-export-contract";
 import { isOrdinaryBlobKey, captureBlobHead, isBlobContentType, isContentVersion, compareStorageKeys, isWriteRequestId, blobReceipt, prepareBlobIntent, captureBlobIntentRecord, decodePreparedBlobIntent, type BlobHead, type BlobTargetScope, type BlobIntentRecord, type BlobIntentPatch, type BlobJournaledBackend, IntentHoldConflict, type JournaledBackend, type BlobJournalRead } from "@superbee/core/storage";
 import { captureJournalValue, equalJournalValue, JournalGuardConflict } from "@superbee/core/journaled-backend";
 
@@ -246,6 +247,10 @@ export async function captureTrackedBlobChanges(folder: string, context: BlobCap
     if (physical.state === "unsafe" || !await blobPathSafe(folder, entry.key)) { hold(`${entry.key} is unsafe or exceeds the capture bound; no deletion or edit was captured`, "unsafe_path"); continue; }
     const digest = physical.state === "missing" ? null : digestOf(physical.bytes);
     if (!blobSyncDirty(entry, digest)) continue;
+    if (!entry.head && digest !== null && unportableEntryPath(entry.key)) {
+      hold(`${entry.key} remains local. Please rename the file or folder to a portable path before promoting it again.`);
+      continue;
+    }
     if (!entry.head) { hold(`${entry.key} has no observed present byte and MIME baseline; it remains local${digest === null ? "" : ` (re-create it on the host with promote ${commandToken(path.join(folder, ...entry.key.split("/")))} --doc-key ${commandToken(entry.key)})`}`); continue; }
     if (!captured.allowed) { hold(`${entry.key} remains local because this host does not allow ordinary-file writes`); continue; }
     if (!preview) {

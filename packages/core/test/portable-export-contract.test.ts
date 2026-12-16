@@ -10,7 +10,7 @@ import * as contract from "../src/portable-export-contract.js";
 import * as verifier from "../src/portable-export.js";
 
 test("the contract is the verifier's own rules", () => {
-  assert.deepEqual(Object.keys(contract).sort(), ["EXPORT_FORMAT", "EXPORT_MANIFEST", "crc32", "findEntryCollision", "unsafeEntrySegment"]);
+  assert.deepEqual(Object.keys(contract).sort(), ["EXPORT_FORMAT", "EXPORT_MANIFEST", "crc32", "findEntryCollision", "unportableEntryPath", "unsafeEntrySegment"]);
   for (const name of Object.keys(contract) as (keyof typeof contract)[]) assert.equal(verifier[name], contract[name], name);
   assert.equal(contract.EXPORT_MANIFEST, "superbee-export.json");
   assert.equal(contract.EXPORT_FORMAT, "superbee-export/1");

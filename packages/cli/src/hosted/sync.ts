@@ -41,6 +41,7 @@ import {
 } from "@superbee/browser-local";
 import { queryHeads, listBlobs, assertSafeConceptId, conceptIdFromPath, foldPath, FilesystemMutationLockError, FrontmatterRefusedError, isConventionId, InvalidInputError, parseMarkdown, RemoteError, type JournaledBackend, type OkfAuthoringVersion } from "@superbee/core";
 import { decodePreparedBlobIntent, isOrdinaryBlobKey, type BlobIntentRecord, type BlobTargetScope } from "@superbee/core/storage";
+import { unportableEntryPath } from "@superbee/core/portable-export-contract";
 import { performHostedBlobDelivery } from "../hosted-client/index.js";
 import { createHostedBlobReadAdapter, createHostedBlobWriteAdapter } from "@superbee/core/hosted-transport";
 import { type FileJournaledBackend, FileJournalUnavailableError } from "@superbee/core/file-journaled-backend";
@@ -1307,7 +1308,7 @@ export async function queueHostedArtifact(binding: CheckoutBinding, input: { fil
       // Proven not written and retired with its refusal: release the publication, so a rerun derives
       // its id again (the same title is refused again) instead of resuming a request that is gone.
       if (collided) await store.removeMeta(publicationKey(publication.id), { expected: { present: true, value: publication } });
-      if (collided) throw new CliError("CONFLICT", blobPathCollisionMessage(collided.key, "give the Artifact a title whose path differs from existing documents and files by more than letter case or Unicode form"), { details: { reason: "path_collision", entry: collided.key, blob_request_id: collided.request_id } });
+      if (collided) throw new CliError("CONFLICT", blobPathCollisionMessage(collided.key, "give the Artifact a title with a distinct, portable path"), { details: { reason: "path_collision", entry: collided.key, blob_request_id: collided.request_id } });
       const version = await acknowledgedArtifactBlob(store, publication);
       if (!version) return { artifact: "blob_pending", id: publication.id, entry: publication.entry, blob_request_id: publication.blobRequestId, status: "incomplete", help: String(resume) };
       assertPublicationSource(publication, binding.path);
@@ -1388,6 +1389,7 @@ const BLOB_ACCESS_REFUSALS: ReadonlySet<string> = new Set(["insufficient_scope",
 const BLOB_UNRECORDED: ReadonlySet<string> = new Set(BLOB_UNRECORDED_REFUSAL_CODES.filter(code => code !== "path_collision"));
 /** The person's next step after the host refused a create as `path_collision`. */
 export function blobPathCollisionMessage(key: string, next = "rename the file or its folder to a distinct path, then promote it again"): string {
+  if (unportableEntryPath(key)) return `${key} was not created. This path is reserved or unsafe to extract from a portable archive. Please ${next}.`;
   return `${key} was not created: another file or document in this bundle differs from this path only by letter case or Unicode form, in its name or a folder, so the two would be one path on a case-insensitive filesystem. Nothing was written; ${next}.`;
 }
 /**
