@@ -453,10 +453,10 @@ test("a permanent overlay hold retains the whole qualified group and discards it
   assert.deepEqual(adapter.snapshot(), accepted); assert.equal(adapter.stagedSnapshot(), null);
 });
 
-test("edition support: a source target binds only an OKF 0.2 content bundle", async () => {
+test("edition support: a source target binds OKF 0.2 and 0.3 content bundles", async () => {
   const w = await world();
   const values: Record<string, string | undefined> = { "0.1": "0.1", "0.2": "0.2", "0.3": "0.3", undeclared: undefined, unknown: "0.4" };
-  const expected: Record<string, string> = { "0.1": "source target binding/Kind/edition mismatch", "0.2": "ok", "0.3": "source target binding/Kind/edition mismatch",
+  const expected: Record<string, string> = { "0.1": "source target binding/Kind/edition mismatch", "0.2": "ok", "0.3": "ok",
     undeclared: "source target binding/Kind/edition mismatch", unknown: "source target binding/Kind/edition mismatch" };
   for (const [edition, okfVersion] of Object.entries(values)) {
     let got = "ok";

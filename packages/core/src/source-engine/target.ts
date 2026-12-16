@@ -69,7 +69,7 @@ export function createSourceTargetAdapter(input: SourceTargetAdapterOptions) {
     || overlayCanonicalJson(cfg.policy) !== overlayCanonicalJson(bound.policy) || options.creation.contract !== 1) throw new Error("source target binding/Kind/edition mismatch");
   for (const k of Object.keys(ceilings) as Array<keyof SourceTargetLimits>) if (!Number.isSafeInteger(limits[k]) || limits[k] < 1 || limits[k] > ceilings[k]) throw new Error("source target limit invalid");
   if (cfg.overlays.size > limits.inventory) throw new Error("source target inventory limit");
-  for (const field of cfg.policy.owned_fields) if (NEVER_OWNED.has(field) || workStateFields(kind, ["0.1", "0.2"]).has(field) || protectedFields.has(field) || ![...kind.fields.required, ...kind.fields.optional, "title"].includes(field)) throw new Error("source target ownership invalid");
+  for (const field of cfg.policy.owned_fields) if (NEVER_OWNED.has(field) || workStateFields(kind, ["0.1", "0.2", cfg.content.okfVersion]).has(field) || protectedFields.has(field) || ![...kind.fields.required, ...kind.fields.optional, "title"].includes(field)) throw new Error("source target ownership invalid");
   if (!cfg.policy.owned_fields.includes("title")) throw new Error("source target title ownership required");
   const overlay = createSourceOverlayAdapter(cfg);
   const canonical = (id: string) => sourceTargetId({ namespace: options.namespace, targetKind: kind.governs, prefix: kind.path!, resource: bound.resource, externalId: id });
@@ -114,7 +114,7 @@ export function createSourceTargetAdapter(input: SourceTargetAdapterOptions) {
       } else {
         await admit("create", id, target, null);
         const { candidate } = prepareDocumentMutationCandidate(undefined, { frontmatter: projection(change), body: "" }, {
-          mode: "create-only", id: target, registry: cfg.content.registry, strict: true, okfVersion: "0.2", actor: cfg.actor, now: () => page.observed_at,
+          mode: "create-only", id: target, registry: cfg.content.registry, strict: true, okfVersion: cfg.content.okfVersion, actor: cfg.actor, now: () => page.observed_at,
         });
         const content = stringifyDoc(candidate.frontmatter, candidate.body);
         const requestId = (options.mintRequestId ?? mintRequestId)();
@@ -142,7 +142,7 @@ export function createSourceTargetAdapter(input: SourceTargetAdapterOptions) {
       if (e.kind === "create") {
         if (e.target !== canonical(id) || !options.creation.acceptsRequestId(e.intent!.requestId)) throw new Error("source target intent scope");
         const parsed = parseMarkdown(e.intent!.content, e.target);
-        const expected = prepareDocumentMutationCandidate(undefined, { frontmatter: projection(change), body: "" }, { mode: "create-only", id: e.target, registry: cfg.content.registry, strict: true, okfVersion: "0.2", actor: cfg.actor, now: () => e.observed_at }).candidate;
+        const expected = prepareDocumentMutationCandidate(undefined, { frontmatter: projection(change), body: "" }, { mode: "create-only", id: e.target, registry: cfg.content.registry, strict: true, okfVersion: cfg.content.okfVersion, actor: cfg.actor, now: () => e.observed_at }).candidate;
         if (stringifyDoc(expected.frontmatter, expected.body) !== e.intent!.content || parsed.body.trim() !== "") throw new Error("source target scope_changed");
         const outcome = await options.creation.deliver(structuredClone(e.intent!), { phase: page.replay ? "recovery" : "initial" });
         if (outcome.kind !== "committed" && outcome.kind !== "conflict") throw new Error("source target outcome unsettled");

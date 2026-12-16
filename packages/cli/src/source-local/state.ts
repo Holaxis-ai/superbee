@@ -4,7 +4,7 @@ import { resolveOkfEdition, supportedEditionsText, supportsEdition, type OkfFeat
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { isSourceState, isSourceOverlaySnapshot, MachineStateConflict, type PublishCheckpoint, type SourceState, type SourceOverlaySnapshot } from "@superbee/core/source-engine";
+import { isSourceState, isSourceOverlaySnapshot, MachineStateConflict, type PendingCreation, type PublishCheckpoint, type SourceState, type SourceOverlaySnapshot } from "@superbee/core/source-engine";
 import { OverlayRefusal } from "@superbee/core/record-overlay";
 import { CliError } from "../errors.js";
 import { withCliFilesystemMutationLock } from "../filesystem-runtime.js";
@@ -21,7 +21,7 @@ export function sourceDigest(value: unknown): string {
   return `sha256:${createHash("sha256").update(JSON.stringify(sourceCanonical(value))).digest("hex")}`;
 }
 export interface SnapshotConsent extends Record<string,unknown> {
-  v:1; acquisition:"local-snapshot"; root:string; feed:string; document_version:string;
+  create_missing?:true; v:1; acquisition:"local-snapshot"; root:string; feed:string; document_version:string;
   core_binding_digest:string; edition:SourceEdition; bounds:{input_bytes:number; records:number; envelope_bytes:number};
 }
 export function isSnapshotBinding(binding:SourceBinding):binding is SourceBinding & {consent:SnapshotConsent;credential:{kind:"none"}} {
@@ -31,14 +31,14 @@ function consentValid(binding:SourceBinding):boolean {
   const c=binding.consent;
   if(c.acquisition === undefined || c.acquisition === "http") return true; // Existing HTTP bindings remain readable.
   return c.acquisition === "local-snapshot" && binding.credential.kind === "none"
-    && Object.keys(binding.credential).length===1 && Object.keys(c).every(k=>["v","acquisition","root","feed","document_version","core_binding_digest","edition","bounds"].includes(k))
-    && c.v===1 && c.root===binding.root && c.feed===binding.feed && typeof c.document_version==="string"
+    && Object.keys(binding.credential).length===1 && Object.keys(c).every(k=>["v","create_missing","acquisition","root","feed","document_version","core_binding_digest","edition","bounds"].includes(k))
+    && (c.create_missing===undefined||c.create_missing===true) && c.v===1 && c.root===binding.root && c.feed===binding.feed && typeof c.document_version==="string"
     && typeof c.core_binding_digest==="string" && /^sha256:[a-f0-9]{64}$/.test(c.core_binding_digest)
     && supportsEdition("source-runs",String(c.edition)) && c.bounds!==null && typeof c.bounds==="object" && !Array.isArray(c.bounds)
     && Object.keys(c.bounds).length===3 && Object.entries(c.bounds).every(([k,v])=>["input_bytes","records","envelope_bytes"].includes(k)&&Number.isSafeInteger(v)&&Number(v)>0);
 }
 export interface SourceBinding { v:1; root:string; feed:string; digest:string; consent:Record<string,unknown>; credential:{kind:"none"}|{kind:"env";name:string} }
-export interface SourceEnvelope { product:"superbee"; schema_version:1; v:1; binding:SourceBinding; version:number; observation:SourceState|null; accepted:SourceOverlaySnapshot; summary?:Record<string,unknown> }
+export interface SourceEnvelope { product:"superbee"; schema_version:1; v:1; binding:SourceBinding; version:number; observation:SourceState|null; accepted:SourceOverlaySnapshot; pendingCreation?:PendingCreation; summary?:Record<string,unknown> }
 export const emptyAccepted = (): SourceOverlaySnapshot => ({v:1,entries:[]});
 export const sourceStateFile = (root:string,feed:string):string => `source-${sourceDigest([root,feed]).slice(7)}.json`;
 export function sourceRefusal(reason:string, code:"USAGE"|"RUNTIME"|"CONFLICT"="USAGE"): CliError {
@@ -84,10 +84,10 @@ export async function withSourceState<T>(root:string,feed:string,body:(file:stri
 }
 /** Called only under withSourceState. Keep the durable version check at the storage boundary. */
 export function checkpointPublisher(file:string,envelope:SourceEnvelope,input:UserStateInput=homedir(),publish=writeSourceEnvelope):PublishCheckpoint {
-  return async ({observation,accepted})=>{
+  return async ({observation,accepted,pendingCreation})=>{
     const current=await readSourceEnvelope(file,input);
     if(!current || current.version!==envelope.version) throw new MachineStateConflict(envelope.binding.feed);
-    const candidate:SourceEnvelope={...envelope,version:envelope.version+1,observation,accepted};
+    const candidate:SourceEnvelope={...envelope,version:envelope.version+1,observation,accepted,pendingCreation};
     await publish(file,candidate,input);
     Object.assign(envelope,candidate);
   };

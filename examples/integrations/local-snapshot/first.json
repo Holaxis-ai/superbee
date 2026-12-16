@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "resource": "urn:example:catalogue",
+  "generation": 1,
+  "complete": false,
+  "records": [
+    {"key": "A", "name": "Camera", "status": "available"},
+    {"key": "B", "name": "Lens", "status": "on loan"}
+  ]
+}

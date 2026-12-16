@@ -563,12 +563,12 @@ export const CLI_COMMAND_GROUPS = [
       },
       {
         id:"sourceSnapshotBind",leaves:[publicLeaf("sourceSnapshotBind","source snapshot bind",one,undefined,DIR_SURFACE)],
-        usage:"source snapshot bind <source-doc> [--accept <digest>] [--dir <bundle>]",
+        usage:"source snapshot bind <source-doc> [--create-missing] [--accept <digest>] [--dir <bundle>]",
         summary:"Preview and accept finite local snapshot policy without credentials or executable profiles",
       },
       {
         id:"sourceSnapshotRun",leaves:[publicLeaf("sourceSnapshotRun","source snapshot run",one,undefined,{flags:pathFlags({flag:"dir",role:"bundle-root"},{flag:"snapshot",role:"ingress"})})],
-        usage:"source snapshot run <source-doc> --snapshot <ordinary.json> [--accept <digest>] [--actor <actor>] [--dir <bundle>]",
+        usage:"source snapshot run <source-doc> --snapshot <ordinary.json> [--resume] [--accept <digest>] [--actor <actor>] [--dir <bundle>]",
         summary:"Preview exact input and policy; explicit acceptance runs shared reconciliation against fresh target heads",
       },
       {

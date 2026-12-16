@@ -180,7 +180,7 @@ test("a padded root value is an unknown edition everywhere, as for writes", asyn
 
 test("every feature names at least one edition, and the wording reads for one, two or three", () => {
   for (const [feature, editions] of Object.entries(OKF_EDITION_SUPPORT)) assert.ok(editions.length > 0, feature);
-  assert.equal(supportedEditionsText("source-target", "or", "v"), "v0.2");
+  assert.equal(supportedEditionsText("source-target", "or", "v"), "v0.2 or v0.3");
   assert.equal(supportedEditionsText("verification", "or", "v"), "v0.2 or v0.3");
   assert.equal(supportedEditionsText("write", "and"), "0.1, 0.2 and 0.3");
 });

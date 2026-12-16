@@ -29,7 +29,7 @@ export const OKF_EDITION_SUPPORT = {
   /** List fields a source feed owns, which field actions write. */
   "owned-list-fields": ["0.2", "0.3"],
   /** Creating documents for a source target. */
-  "source-target": ["0.2"],
+  "source-target": ["0.2", "0.3"],
   /** The inventory guard's established root. */
   "inventory-guard": ["0.1", "0.2"],
   /** Governed body delivery, in Core and in the browser. */

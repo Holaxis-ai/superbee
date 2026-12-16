@@ -68,3 +68,5 @@ export type { SourceTargetNamespace, SourceTargetLimits, SourceTargetAdmission, 
 
 export { previewLinkedSnapshot, runLinkedSnapshot, runLinkedSource, LinkedSourceError } from "./linked.js";
 export type { LinkedCheckpoint, LinkedSnapshotOptions, PublishCheckpoint } from "./linked.js";
+
+export { SNAPSHOT_CREATE_LIMIT, type PendingCreation } from "./snapshot-targets.js";
