@@ -1,3 +1,5 @@
+import { bundleSkill } from "./bundle-skill.js";
+import { list } from "./list.js";
 import { renderUsage } from "../output.js";
 import { currentHost, currentDistribution, distributionPackageName, distributionBinName } from "../runtime-context.js";
 // `superbee skill install|status|uninstall` — install this distribution's generated Agent Skill
@@ -81,9 +83,17 @@ import { integrationChangeReceipt, type IntegrationHost } from "../integration-r
 
 export { isSafeManifestEntry };
 
-export const SKILL_USAGE = `superbee skill — install this package's Agent Skill into host skill folders
+export const SKILL_USAGE = `superbee skill — install the packaged skill or a selected bundle Skill
 
 Usage:
+  superbee skill list
+  superbee skill install skills/<name> [--accept <digest>]
+  superbee skill status|uninstall skills/<name>
+
+Project Skills: first review the complete preview, then repeat install with its --accept digest.
+Only the checklist goes into .agents/skills and .claude/skills. Its links read current bundle
+records. Reinstall after changing the checklist. Uninstall works without the bundle.
+
   superbee skill install   [--scope project|user]
   superbee skill status    [--scope project|user]
   superbee skill uninstall [--scope project|user]
@@ -821,11 +831,24 @@ export function skillRefreshScopes(
   return scopes;
 }
 
-/**
- * CLI entry: dispatch the positional subcommand (install|status|uninstall). Output is TOON. An
- * unknown/missing subcommand, or an unsupported --scope, is a USAGE error; a refused folder is a
- * structured RUNTIME failure with nothing written or deleted at the refusing target.
- */
+function requireInstallAuthority(deps: SkillDeps) {
+  const authority =
+    deps.installAuthority?.() ?? resolvePersistentInstallAuthority({
+      env: deps.env ?? process.env,
+      platform: deps.platform,
+    });
+  if (!authority.allowed) {
+    throw new CliError(
+      "RUNTIME",
+      `persistent skill install requires a durable npm-global CLI; authority is ${authority.state}: ${authority.reason}`,
+      {
+        details: { install_authority: authority },
+        help: `run npm install -g ${distributionPackageName()}, verify ${distributionBinName()} version --json, then re-run skill install; npx remains supported for read-only/trial commands`,
+      },
+    );
+  }
+}
+
 export async function skill(argv: string[], deps: SkillDeps = {}): Promise<void> {
   const stdout = deps.stdout ?? ((s: string) => void process.stdout.write(s));
 
@@ -835,6 +858,7 @@ export async function skill(argv: string[], deps: SkillDeps = {}): Promise<void>
         args: argv,
         options: {
           scope: { type: "string" },
+          accept: { type: "string" },
           json: { type: "boolean" },
           help: { type: "boolean", short: "h" },
         },
@@ -844,10 +868,10 @@ export async function skill(argv: string[], deps: SkillDeps = {}): Promise<void>
     (positionals) => {
       const [sub, ...data] = positionals;
       if (sub === undefined) return { kind: "unknown" } as const;
-      if (sub !== "install" && sub !== "status" && sub !== "uninstall") return { kind: "unknown", token: sub } as const;
+      if (sub !== "list" && sub !== "install" && sub !== "status" && sub !== "uninstall") return { kind: "unknown", token: sub } as const;
       return {
         kind: "selected",
-        leaf: sub === "install"
+        leaf: sub === "list" ? CLI_LEAVES.skillList : sub === "install"
           ? CLI_LEAVES.skillInstall
           : sub === "status"
             ? CLI_LEAVES.skillStatus
@@ -866,12 +890,12 @@ export async function skill(argv: string[], deps: SkillDeps = {}): Promise<void>
     throw new CliError(
       "USAGE",
       selection.token === undefined
-        ? "skill requires a subcommand (install|status|uninstall)"
-        : `unknown skill subcommand: ${selection.token} (expected install|status|uninstall)`,
-      { help: `${cliInvocation()} skill install|status|uninstall [--scope project|user]` },
+        ? "skill requires a subcommand (list|install|status|uninstall)"
+        : `unknown skill subcommand: ${selection.token} (expected list|install|status|uninstall)`,
+      { help: `${cliInvocation()} skill --help` },
     );
   }
-  const sub = selection.payload;
+  const sub = selection.payload!;
 
   const requestedScope = values.scope as string | undefined;
   const scope = normalizeInstallScope(requestedScope);
@@ -882,6 +906,19 @@ export async function skill(argv: string[], deps: SkillDeps = {}): Promise<void>
   }
 
   const mode = resolveMode(values);
+
+  const id = selection.data[0];
+  if (values.accept !== undefined && (sub !== "install" || !id)) {
+    throw new CliError("USAGE", "--accept requires a bundle Skill installation.");
+  }
+  if (sub === "list" || id !== undefined) {
+    if (scope !== "project") throw new CliError("USAGE", "Bundle Skills are project-scoped.");
+    if (sub === "list") return list(["--type", "Skill", ...(values.json ? ["--json"] : [])], { stdout });
+    if (values.accept !== undefined) requireInstallAuthority(deps);
+    const result = await bundleSkill(sub, id!, values.accept, deps.cwd ?? process.cwd());
+    stdout(render({ skill: result }, mode));
+    return;
+  }
 
   if (sub === "status") {
     const inspection = inspectSkillStatus(scope, deps);
@@ -912,21 +949,7 @@ export async function skill(argv: string[], deps: SkillDeps = {}): Promise<void>
 
   if (sub === "install") {
     const assets = resolveSkillAssets(deps.executable);
-    const authority =
-      deps.installAuthority?.() ?? resolvePersistentInstallAuthority({
-        env: deps.env ?? process.env,
-        platform: deps.platform,
-      });
-    if (!authority.allowed) {
-      throw new CliError(
-        "RUNTIME",
-        `persistent skill install requires a durable npm-global CLI; authority is ${authority.state}: ${authority.reason}`,
-        {
-          details: { install_authority: authority },
-          help: `run npm install -g ${distributionPackageName()}, verify ${distributionBinName()} version --json, then re-run skill install; npx remains supported for read-only/trial commands`,
-        },
-      );
-    }
+    requireInstallAuthority(deps);
     const refusals: string[] = [];
     const hosts: Record<string, unknown> = {};
     const changedByHost: Partial<Record<IntegrationHost, boolean>> = {};

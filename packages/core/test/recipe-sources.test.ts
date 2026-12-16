@@ -1,7 +1,7 @@
 /** `@superbee/core/recipe-sources`: the shared source contract, the index parser and the digest verifier. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { builtinRecipeFiles, builtinRecipeSource, loadBuiltinRecipe } from "../src/builtin-recipes.js";
+import { builtinNames, builtinRecipeFiles, builtinRecipeSource, loadBuiltinRecipe } from "../src/builtin-recipes.js";
 import { recipeSourceDigest } from "../src/recipe-lifecycle/stamp.js";
 import { parseRecipeFiles, type LoadedRecipe, type RecipeFile } from "../src/recipes.js";
 import { assertRecipeStorable, installRecipe, prepareRecipeInstall } from "../src/recipe-lifecycle/install.js";
@@ -608,7 +608,7 @@ test("cookbook conflict: legacy pages-registry and current views-registry spelli
 });
 
 test("prepared install target ids do not depend on the edition or the preparation time", () => {
-  for (const name of ["context-notes", "work-tracking", "roadmap", "site"]) {
+  for (const name of builtinNames()) {
     const loaded = loadBuiltinRecipe(name);
     assert.ok(loaded?.ok);
     const ids = (okfVersion: "0.1" | "0.2", now: string) => {
@@ -719,7 +719,7 @@ test("the storable check counts what a write adds: a candidate that only overflo
 });
 
 test("assertRecipeStorable passes every built-in on each supported edition", () => {
-  for (const name of ["context-notes", "work-tracking", "roadmap", "site"]) {
+  for (const name of builtinNames()) {
     const loaded = loadBuiltinRecipe(name);
     assert.ok(loaded?.ok);
     for (const okfVersion of ["0.1", "0.2", "0.3"] as const) assertRecipeStorable(loaded.recipe, okfVersion);

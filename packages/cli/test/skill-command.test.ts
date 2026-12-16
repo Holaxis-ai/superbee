@@ -33,6 +33,7 @@ import {
   skillTargets,
 } from "../src/commands/skill.js";
 import { CliError } from "../src/errors.js";
+import { initBundle, writeDoc } from "@superbee/core";
 import { cliVersion } from "../src/build-identity.js";
 import type { PersistentInstallAuthority } from "../src/install-authority.js";
 
@@ -1059,3 +1060,71 @@ test(
     assert.equal(readFileSync(asset, "utf8"), ASSET_FILES["SKILL.md"]);
   },
 );
+
+test("a project Skill follows live links, binds approval to the preview and preserves local edits", async (t) => {
+  const { base } = scratch();
+  const original = process.cwd();
+  t.after(() => {
+    process.chdir(original);
+    rmSync(base, { recursive: true, force: true });
+  });
+  process.chdir(base);
+  const cwd = process.cwd();
+  const root = path.join(cwd, ".superbee");
+  const bundle = await initBundle(root, { okfVersion: "0.2" });
+  await writeDoc(bundle, { id: "docs/bundle", frontmatter: { type: "Bundle Name", bundle_id: "garden" }, body: "" });
+  const name = "review-plan";
+  const id = "skills/" + name;
+  const write = (body: string) => writeDoc(bundle, {
+    id, frontmatter: { type: "Skill", title: "Review", name, description: "Review a planting plan", hooks: "ignore" }, body,
+  });
+  await write("See [rules](../docs/rules.md).");
+  const run = async (action: string, ...args: string[]) => (await runSkill([action, id, ...args], { cwd })).skill;
+  assert.equal((await runSkill(["list"], { cwd })).docs[0].id, id);
+  const preview = await run("install");
+  const [agents, claude] = preview.paths;
+  assert.equal(existsSync(agents), false);
+  assert.match(preview.file, /superbee doc read \.\/docs\/rules\.md --json/);
+  assert.doesNotMatch(preview.file, /hooks/);
+  await write("Check [rules](../docs/rules.md).");
+  await assert.rejects(run("install", "--accept", preview.accept), /Preview changed/);
+  const { accept } = await run("install");
+  const install = () => run("install", "--accept", accept);
+  mkdirSync(path.dirname(claude), { recursive: true });
+  writeFileSync(claude, "mine");
+  await assert.rejects(install(), /unmanaged/);
+  assert.equal(existsSync(agents), false);
+  assert.equal(readFileSync(claude, "utf8"), "mine");
+  rmSync(path.dirname(claude), { recursive: true });
+  await install();
+  assert.deepEqual(readFileSync(agents), readFileSync(claude));
+  assert.deepEqual((await install()).changed, []);
+  await writeDoc(bundle, { id: "docs/rules", frontmatter: { type: "Note", title: "Rules" }, body: "Live advice." });
+  assert.deepEqual((await run("status")).states, ["installed", "installed"]);
+  await write("Recheck [rules](../docs/rules.md).");
+  assert.deepEqual((await run("status")).states, ["stale", "stale"]);
+  const next = await run("install");
+  await run("install", "--accept", next.accept);
+  const managed = readFileSync(claude, "utf8");
+  assert.equal(managed, next.file);
+  assert.doesNotMatch(managed, /Live advice/);
+  writeFileSync(claude, managed.replace("Recheck", "Edited"));
+  await assert.rejects(run("uninstall"), /edited/);
+  assert.equal(readFileSync(agents, "utf8"), managed);
+  writeFileSync(claude, managed);
+  await write("!\u0060echo hello\u0060");
+  await assert.rejects(run("install"), /shell substitutions/);
+  rmSync(root, { recursive: true });
+  await run("uninstall");
+  assert.ok(!existsSync(agents) && !existsSync(claude));
+});
+
+test("project Skill removal refuses redirected ancestors and reserved names without a bundle", async (t) => {
+  const { base } = scratch();
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const cwd = path.join(base, "project");
+  mkdirSync(cwd);
+  symlinkSync(base, path.join(cwd, ".agents"), "junction");
+  await assert.rejects(runSkill(["uninstall", "skills/review-plan"], { cwd }), /real directory/);
+  await assert.rejects(runSkill(["uninstall", "skills/superbee"], { cwd }), /Reserved/);
+});

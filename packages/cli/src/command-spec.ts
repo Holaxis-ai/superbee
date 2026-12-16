@@ -673,12 +673,13 @@ export const CLI_COMMAND_GROUPS = [
       {
         id: "skill",
         leaves: [
-          publicLeaf("skillInstall", "skill install", zero, 22),
-          publicLeaf("skillStatus", "skill status", zero),
-          publicLeaf("skillUninstall", "skill uninstall", zero),
+          publicLeaf("skillList", "skill list", zero),
+          publicLeaf("skillInstall", "skill install", zeroOrOne, 22),
+          publicLeaf("skillStatus", "skill status", zeroOrOne),
+          publicLeaf("skillUninstall", "skill uninstall", zeroOrOne),
         ],
-        usage: "skill install|status|uninstall [--scope project|user]",
-        summary: "Install this package's Agent Skill (SKILL.md + references/) into Claude Code, Codex, and OpenCode-compatible skill folders; shared paths are written once, while SessionStart remains `hook install`; manifest-tracked, idempotent, refuses folders it does not manage",
+        usage: "skill list|install|status|uninstall [skills/<name>] [--accept <digest>] [--scope project|user]",
+        summary: "List and install selected project Skills or install this package's Agent Skill (SKILL.md + references/) into Claude Code, Codex, and OpenCode-compatible skill folders; shared paths are written once, while SessionStart remains `hook install`; manifest-tracked, idempotent, refuses folders it does not manage",
       },
       {
         id: "setup",

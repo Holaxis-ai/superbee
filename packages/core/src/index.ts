@@ -563,3 +563,5 @@ export type { InventoryEntry, InventoryGuard, InventoryGuardTarget, InventoryGua
 
 export { readRelationshipPage } from "./bundle-ops.js";
 export { MAX_RELATIONSHIP_PAGE_ROWS, type RelationshipPosition } from "./relationships.js";
+
+export { bundleSkillName, parseBundleSkill } from "./bundle-skill.js";
