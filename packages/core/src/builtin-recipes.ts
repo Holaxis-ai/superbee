@@ -139,6 +139,7 @@ function buildSkillsFiles(): RecipeFile[] {
     { path: "recipe.md", bytes: stringifyDoc({
       type: "Recipe", id: "skills", title: "Agent Skills", version: "1",
       summary: "Declare task checklists that point agents to live guidance",
+      offer: "give agents a project checklist linked to current guidance",
       content_policy: "definitions-only",
     }, "# Agent Skills\n\nDeclares the Skill Kind. Installing an agent skill is a separate choice.\n") },
     { path: "conventions/skill.md", bytes: stringifyDoc(skill.frontmatter, skill.body) },

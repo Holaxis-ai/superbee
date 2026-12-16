@@ -913,8 +913,8 @@ exit 0
 == 22 recipes: superbee recipes
 exit 0
 -- stdout
-| count: 4
-| recipes[4]:
+| count: 5
+| recipes[5]:
 |   - name: context-notes
 |     version: "1"
 |     applied: false
@@ -959,6 +959,17 @@ exit 0
 |       views: []
 |     commands:
 |       add_to_bundle: npx --no-install superbee recipe add site --dir '<tmp>/bundles/no-root'
+|   - name: skills
+|     version: "1"
+|     applied: false
+|     summary: Declare task checklists that point agents to live guidance
+|     docs[1]: conventions/skill
+|     assets:
+|       kinds[1]: Skill
+|       references: []
+|       views: []
+|     commands:
+|       add_to_bundle: npx --no-install superbee recipe add skills --dir '<tmp>/bundles/no-root'
 | installed_count: 0
 | installed: []
 | unstamped_count: 4

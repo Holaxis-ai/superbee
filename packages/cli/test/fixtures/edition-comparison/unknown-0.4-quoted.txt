@@ -639,8 +639,8 @@ exit 0
 == 22 recipes: superbee recipes
 exit 0
 -- stdout
-| count: 4
-| recipes[4]:
+| count: 5
+| recipes[5]:
 |   - name: context-notes
 |     version: "1"
 |     applied: false
@@ -679,6 +679,16 @@ exit 0
 |     assets:
 |       kinds[1]: Site
 |       references[1]: references/site-authoring
+|       views: []
+|     cannot_use: "this bundle declares OKF edition '0.4', which this version of Superbee does not know, so it cannot add or evolve recipes here"
+|   - name: skills
+|     version: "1"
+|     applied: false
+|     summary: Declare task checklists that point agents to live guidance
+|     docs[1]: conventions/skill
+|     assets:
+|       kinds[1]: Skill
+|       references: []
 |       views: []
 |     cannot_use: "this bundle declares OKF edition '0.4', which this version of Superbee does not know, so it cannot add or evolve recipes here"
 | installed_count: 0

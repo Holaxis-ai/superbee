@@ -34,6 +34,12 @@ const SITE: OfferRow = {
   command: `${INVOKE} recipe add site`,
 };
 
+const SKILLS: OfferRow = {
+  recipe: "skills",
+  offer: "give agents a project checklist linked to current guidance",
+  command: `${INVOKE} recipe add skills`,
+};
+
 const ROWS: Array<{
   name: string;
   byType: Record<string, number>;
@@ -41,14 +47,14 @@ const ROWS: Array<{
   expected: OfferRow[];
 }> = [
   {
-    // AC1: the applied context-notes Convention excludes itself; the other three fill the cap.
+    // AC1: the applied context-notes Convention excludes itself; the next three fill the cap.
     name: "fresh-default (context-notes applied, no instances)",
     byType: { Convention: 1 },
     conventionIds: ["conventions/context-note"],
     expected: [WORK_TRACKING, ROADMAP, SITE],
   },
   {
-    // AC3 + cap + ordering: four capabilities are unused; only the first three fill the cap.
+    // AC3 + cap + ordering: all capabilities are unused; only the first three fill the cap.
     name: "recipe-none-empty (0 docs)",
     byType: {},
     conventionIds: [],
@@ -58,13 +64,13 @@ const ROWS: Array<{
     name: "applied-with-instances (work-tracking + Task docs): only unapplied recipes derive",
     byType: { Convention: 2, "Context Note": 3, Task: 4 },
     conventionIds: ["conventions/context-note", "conventions/task"],
-    expected: [ROADMAP, SITE],
+    expected: [ROADMAP, SITE, SKILLS],
   },
   {
     name: "applied-without-instances: an applied recipe never re-offers",
     byType: { Convention: 2 },
     conventionIds: ["conventions/context-note", "conventions/task"],
-    expected: [ROADMAP, SITE],
+    expected: [ROADMAP, SITE, SKILLS],
   },
   {
     // AC3: hand-authored governed instances suppress the recipe even when it is not applied.
@@ -89,23 +95,24 @@ const ROWS: Array<{
     name: "older mature bundle still offers missing Site authoring scaffolding",
     byType: { Convention: 4, Task: 1 },
     conventionIds: ["conventions/context-note", "conventions/task", "conventions/roadmap", "conventions/roadmap-item"],
-    expected: [SITE],
+    expected: [SITE, SKILLS],
   },
   {
     name: "a Site instance suppresses missing Site scaffolding without an installed convention",
     byType: { Convention: 4, Site: 1 },
     conventionIds: ["conventions/context-note", "conventions/task", "conventions/roadmap", "conventions/roadmap-item"],
-    expected: [],
+    expected: [SKILLS],
   },
   {
     name: "all capabilities in use: no offers at all",
-    byType: { Convention: 5, Task: 1 },
+    byType: { Convention: 6, Task: 1 },
     conventionIds: [
       "conventions/context-note",
       "conventions/task",
       "conventions/roadmap",
       "conventions/roadmap-item",
       "conventions/site",
+      "conventions/skill",
     ],
     expected: [],
   },
