@@ -185,6 +185,10 @@ test("the fake answers every golden /sync/v1 exchange in the host's shape", asyn
   await observe("outcome-200-committed-create", send("outcome", create("notes/two"), { requestId: identity(1) }));
   await observe("create-200-document-exists", send("create", create(firstId, "dup"), { requestId: identity(2) }));
   await observe("create-200-unportable", send("create", create(".hidden/note", "hidden"), { requestId: identity(99) }));
+  const legacy = new FakeHost();
+  legacy.docs.set(".hidden/note", first);
+  const duplicate = await sendTo(legacy, "create", create(".hidden/note"), { requestId: identity(100) });
+  assert.equal((await duplicate.json() as { error: { code: string } }).error.code, "document_id_not_canonical");
   const replaced = await json(send("replace", replace(first.version, "one edited"), { requestId: identity(3) }));
   observed.set("replace-200-ok", await answerOf(await send("replace", replace(first.version, "one edited"), { requestId: identity(3) })));
   await observe("outcome-200-committed-replace", send("outcome", replace(first.version, "one edited"), { requestId: identity(3) }));
