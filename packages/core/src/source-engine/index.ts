@@ -65,3 +65,6 @@ export type { SnapshotEvidenceIdentity, SnapshotEvidence, SnapshotEvidenceObserv
 
 export { sourceTargetId, createSourceTargetAdapter } from "./target.js";
 export type { SourceTargetNamespace, SourceTargetLimits, SourceTargetAdmission, SourceTargetDelivery, SourceTargetAdapterOptions, SourceEstablishment, SourceCommitPreparation } from "./target.js";
+
+export { previewLinkedSnapshot, runLinkedSnapshot, runLinkedSource, LinkedSourceError } from "./linked.js";
+export type { LinkedCheckpoint, LinkedSnapshotOptions, PublishCheckpoint } from "./linked.js";

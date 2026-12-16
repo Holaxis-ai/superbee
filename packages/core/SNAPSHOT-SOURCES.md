@@ -65,23 +65,38 @@ advancement. Greater generation is a new observation, including content that app
 Generation order is caller/producer asserted. Binding changes after observation history refuse;
 a different mapping/resource/scope deliberately uses a new source document/state key.
 
-The host owns the source lock, exact private envelope, its limit and the final exact writer check.
-Under that lock, read the envelope and one fresh SourceIndex, capture `SnapshotCapacityInput`
-**before reconciliation**, and call admission. `envelopeOverheadBytes` must conservatively cover
-all wrapper/binding/summary bytes, punctuation, version growth and newline outside Core's
-observation/accepted data. Core counts retained IDs, old accepted tuples and possible fresh-index
-target tuples, plus mapped fanout, carried values and record/pending/before/after/entry duplication
-across reconciliation, replay and the fresh page. Its bound can refuse an otherwise executable
-snapshot; valid 2 MiB inputs are not guaranteed to fit the host's envelope limit.
+Use the linked runner when the content and Signals share a bundle. Install the Signal
+convention and load the current registry. Keep the checkpoint private and scoped to the
+approved bundle and source binding. Start with `{ observation: null, accepted: { v: 1, entries: [] } }`
+only for a new binding. Refuse changed bindings with history. Hold the host lock from the fresh
+read through the final publication.
 
-Keep that same captured capacity input through the run. Reconciliation may publish expanded
-accepted tuples while preserving the observation; replacing the captured basis with that expanded
-snapshot would double-budget growth and could cause a needless later refusal. After admission,
-use the unchanged `createSourceOverlayAdapter.reconcile`, jointly publish its staged acceptance,
-then call `observeSnapshot` with the same index/capacity basis, adapter commit and MachineState
-port. The port publishes observation and staged acceptance together **after** overlay commit,
-consumes only after publication and discards/stops on failure. A failed publication can follow
-target writes; a later run converges under existing accepted-tuple and per-target CAS rules.
+```ts
+import { bindSnapshotSource, decodeSnapshot, previewLinkedSnapshot, runLinkedSnapshot }
+  from "@superbee/core/source-engine";
+
+const bound = bindSnapshotSource(declaration, registry, { okfVersion });
+const input = {
+  bound, snapshot: decodeSnapshot(bytes), previousBindingDigest, checkpoint,
+  content: { bundle, registry, okfVersion }, actor, signals: { feedKind: "Reference" },
+  maxEnvelopeBytes, envelopeOverheadBytes,
+};
+const preview = await previewLinkedSnapshot(input); // optional, no writes
+const { receipt, applied, refused } = await runLinkedSnapshot(input, publishCheckpoint);
+```
+
+`previousBindingDigest` is null on first use and the stored `bound.bindingDigest` thereafter.
+Use the declaration's actual Kind for `feedKind`. The host controls consent and must reject stale
+approvals. The runner repeats admission, builds one identity index for execution, reconciles
+previously observed data, then processes the input. Counts refer to effects, not unique documents.
+Treat results and errors as private. Never display raw diagnostics or commit errors to other users.
+
+`publishCheckpoint(next)` can run more than once. Replace the observation and accepted values
+atomically, checking the durable version and final byte limit each time. Throw on failure.
+Reserve `envelopeOverheadBytes` for wrapper fields, binding, summary, version growth, punctuation
+and final newline against `maxEnvelopeBytes`. A failed publication can follow target writes.
+Reload the last durable pair and retry with the same input. For a custom consumer using
+`observeSnapshot` directly, retain the original admission capacity basis through reconciliation.
 
 The run receipt adds `observation:"new"|"replay"`, generation, exact hash and capacity facts.
 Read-only admission is an input/policy preview, not an evaluated target effect plan. Hosts should

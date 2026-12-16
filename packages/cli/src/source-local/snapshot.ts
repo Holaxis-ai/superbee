@@ -3,10 +3,9 @@ import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { blobVersion, loadKinds, readBundleOkfVersion, readDocVersioned } from "@superbee/core";
-import { buildSourceIndex, planRecordOverlay } from "@superbee/core/record-overlay";
 import { canonicalJson } from "@superbee/core/site-capabilities";
-import { admitSnapshot, assessSnapshotFreshness, bindSnapshotSource, createSourceOverlayAdapter, decodeSnapshot, observeSnapshot,
-  SNAPSHOT_MAX_BYTES, SNAPSHOT_MAX_RECORDS, SnapshotRefusal, SnapshotEvidenceRefusal, type SnapshotCapacityInput } from "@superbee/core/source-engine";
+import { assessSnapshotFreshness, bindSnapshotSource, LinkedSourceError, decodeSnapshot, previewLinkedSnapshot, runLinkedSnapshot,
+  SNAPSHOT_MAX_BYTES, SNAPSHOT_MAX_RECORDS, SnapshotRefusal, SnapshotEvidenceRefusal, type LinkedSnapshotOptions } from "@superbee/core/source-engine";
 import { assertActorAcceptedByBundle, resolveActor } from "../actor.js";
 import { findBundleRoot, openBundle } from "../bundle.js";
 import { CliError } from "../errors.js";
@@ -16,7 +15,7 @@ import { LOCAL_PLUGIN_RUN_PROFILES } from "../local-plugin-run.js";
 import { assertPathOutsidePrivateState, relateToPrivateState } from "../private-state-bundle-boundary.js";
 import type { UserStateInput } from "../user-state.js";
 import { publicSourceReason } from "./run.js";
-import { commitRefusal, emptyAccepted, isSnapshotBinding, sourceEdition, readSourceEnvelope, SOURCE_STATE_MAX_BYTES, sourceDigest, sourceMachineState, sourceRefusal, sourceStateFile,
+import { commitRefusal, emptyAccepted, isSnapshotBinding, sourceEdition, readSourceEnvelope, SOURCE_STATE_MAX_BYTES, sourceDigest, checkpointPublisher, sourceRefusal, sourceStateFile,
   withSourceState, writeSourceEnvelope, type SourceBinding, type SourceEnvelope, type SnapshotConsent } from "./state.js";
 
 export interface SnapshotOptions { dir?:string; accept?:string; actor?:string; snapshot?:string }
@@ -46,6 +45,7 @@ async function selectedBytes(file:string,maximum:number,home:UserStateInput,root
 }
 function safeError(error:unknown):never {
   if(error instanceof SnapshotRefusal || error instanceof SnapshotEvidenceRefusal) throw sourceRefusal(error.code);
+  if(error instanceof LinkedSourceError) throw sourceRefusal(error.code,error.code==="state_persist_failed"?"RUNTIME":"USAGE");
   if(error instanceof CliError) throw error;
   throw sourceRefusal("snapshot_operation_failed","RUNTIME");
 }
@@ -98,25 +98,21 @@ async function prepared(feed:string,options:SnapshotOptions,home:UserStateInput)
   if(!Number.isSafeInteger(envelope.version+4))throw sourceRefusal("state_version_exhausted");
   if(!options.snapshot)throw sourceRefusal("snapshot_file_required");
   const snapshot=decodeSnapshot(await selectedBytes(options.snapshot,SNAPSHOT_MAX_BYTES,home,c.root));
-  const overlays=await buildSourceIndex(c.bundle,{type:c.bound.kind.governs});
-  const capacity:SnapshotCapacityInput={accepted:envelope.accepted,overlays,envelopeOverheadBytes:capacityOverhead(envelope),maxEnvelopeBytes:SOURCE_STATE_MAX_BYTES};
-  const previousBindingDigest=envelope.binding.consent.core_binding_digest;
-  const admission=admitSnapshot({bound:c.bound,snapshot,state:envelope.observation,previousBindingDigest,capacity});
-  // Validate the existing overlay prerequisites through their owner. Empty changes evaluate no
-  // target effects, and the same execution index is retained for reconciliation and commits.
-  try{await planRecordOverlay({content:{bundle:c.bundle,registry:c.registry,okfVersion:c.okfVersion},ops:{bundle:c.bundle,registry:c.registry,okfVersion:c.okfVersion},policy:c.bound.policy,
-    changes:[],observedAt:new Date().toISOString(),overlays,sameBundle:true,signals:{feedKind:c.sourceKind}});}catch{throw sourceRefusal("snapshot_overlay_policy_invalid");}
+  const run:LinkedSnapshotOptions={bound:c.bound,snapshot,previousBindingDigest:envelope.binding.consent.core_binding_digest,
+    content:{bundle:c.bundle,registry:c.registry,okfVersion:c.okfVersion},actor,signals:{feedKind:c.sourceKind},
+    checkpoint:envelope,envelopeOverheadBytes:capacityOverhead(envelope),maxEnvelopeBytes:SOURCE_STATE_MAX_BYTES};
   const digest=sourceDigest({v:1,acquisition:"local-snapshot",binding:c.binding.digest,snapshot:snapshot.sha256,state_version:envelope.version,actor});
-  return {c,actor,envelope,snapshot,overlays,capacity,previousBindingDigest,admission,digest};
+  return {c,envelope,snapshot,run,digest};
 }
 export async function runLocalSnapshot(feed:string,options:SnapshotOptions,deps:SnapshotDeps={}):Promise<Record<string,unknown>> {
   try {
     const home=deps.stateInput??homedir();
     if(!options.accept){
       const p=await prepared(feed,options,home);
+      const admission=await previewLinkedSnapshot(p.run);
       return {operation:"source snapshot run",source:feed,status:"input_preview",effects_planned:false,applied:false,digest:p.digest,binding_digest:p.c.binding.digest,
-        sha256:p.snapshot.sha256,resource:p.c.bound.resource,generation:p.admission.generation,current_generation:p.admission.currentGeneration,observation:p.admission.observation,
-        records:p.admission.records,bytes:p.snapshot.byteLength,capacity:p.admission.capacity,owned_fields:p.c.bound.policy.owned_fields,
+        sha256:p.snapshot.sha256,resource:p.c.bound.resource,generation:admission.generation,current_generation:admission.currentGeneration,observation:admission.observation,
+        records:admission.records,bytes:p.snapshot.byteLength,capacity:admission.capacity,owned_fields:p.c.bound.policy.owned_fields,
         policy:{auto_apply:p.c.bound.policy.auto_apply,needs_review:p.c.bound.policy.needs_review,completeness:p.c.bound.source.completeness},
         effects:"Target-document effects have not been evaluated; execution may hold conflicts."};
     }
@@ -125,36 +121,19 @@ export async function runLocalSnapshot(feed:string,options:SnapshotOptions,deps:
     const first=await context(feed,options.dir,home);
     return await withSourceState(first.root,feed,async file=>{
       const p=await prepared(feed,options,home);
-      if(p.c.root!==first.root || p.digest!==options.accept)throw sourceRefusal("snapshot_input_changed","CONFLICT");
-      const {c,envelope,snapshot,overlays,capacity,previousBindingDigest,actor}=p;
-      const adapter=createSourceOverlayAdapter({content:{bundle:c.bundle,registry:c.registry,okfVersion:c.okfVersion},policy:c.bound.policy,actor,overlays,accepted:capacity.accepted,sameBundle:true,signals:{feedKind:c.sourceKind}});
-      const state=sourceMachineState(file,envelope,adapter,home,deps.publish);
-      let applied=0,refused=0;
-      if(envelope.observation){
-        const reconciled=await adapter.reconcile(envelope.observation,new Date().toISOString());
-        applied+=reconciled.receipt.results.filter(row=>row.outcome==="applied").length;
-        refused+=reconciled.receipt.refusals.length+reconciled.receipt.results.filter(row=>row.outcome==="refused").length;
-        try{await state.publishReconcile();}catch{throw sourceRefusal("state_persist_failed","RUNTIME");}
+      if(p.c.root!==first.root || p.digest!==options.accept){
+        // Preserve the more specific admission refusal when an invalid input also has a stale digest.
+        await previewLinkedSnapshot(p.run);
+        throw sourceRefusal("snapshot_input_changed","CONFLICT");
       }
-      let persistFailed=false,commitFailure:Record<string,string>|undefined;
-      const tracked={read:state.read,async write(...args:Parameters<typeof state.write>){try{return await state.write(...args);}catch(error){persistFailed=true;throw error;}}};
-      const receipt=await observeSnapshot({bound:c.bound,snapshot,previousBindingDigest,state:tracked,capacity,commit:async page=>{
-        let result:Awaited<ReturnType<typeof adapter.commit>>;
-        try{result=await adapter.commit(page);}catch(error){commitFailure=commitRefusal(error);throw error;}
-        state.beginCommit();
-        applied+=result.receipt.results.filter(row=>row.outcome==="applied").length;
-        refused+=result.receipt.refusals.length+result.receipt.results.filter(row=>row.outcome==="refused").length;
-        return result;
-      }});
-      if(persistFailed)throw sourceRefusal("state_persist_failed","RUNTIME");
-      adapter.discard();
-      const findings=receipt.findings.length?await adapter.applyFindings(receipt.findings,receipt.observed_at):{refusals:[],results:[]};
+      const {c,envelope}=p;
+      const {receipt,applied,refused,commitError,findingRefusals}=await runLinkedSnapshot(p.run,checkpointPublisher(file,envelope,home,deps.publish));
       const summary={operation:"source snapshot run",source:feed,status:"executed",effects_planned:false,applied:applied>0,applied_count:applied,refused_count:refused,
         digest:p.digest,binding_digest:c.binding.digest,sha256:receipt.sha256,generation:receipt.generation,observation:receipt.observation,outcome:receipt.outcome,
         ...(receipt.reason===undefined?{}:{reason:publicSourceReason(receipt.reason)}),
-        ...(receipt.reason==="commit_failed"?{refusal:commitFailure??{code:"unclassified"}}:{}),retry:receipt.retry,pages:receipt.pages,held:receipt.held,pending:receipt.pending,changes:receipt.changes,
+        ...(receipt.reason==="commit_failed"?{refusal:commitRefusal(commitError)}:{}),retry:receipt.retry,pages:receipt.pages,held:receipt.held,pending:receipt.pending,changes:receipt.changes,
         pass:receipt.pass,diagnostic_count:receipt.diagnostics.length,finding_count:receipt.findings.length,
-        finding_refusals:findings.refusals.length+findings.results.filter(row=>row.outcome==="refused").length};
+        finding_refusals:findingRefusals};
       if(Buffer.byteLength(JSON.stringify(summary))>SUMMARY_MAX_BYTES)throw sourceRefusal("summary_too_large","RUNTIME");
       await (deps.publish??writeSourceEnvelope)(file,{...envelope,summary},home);
       return summary;

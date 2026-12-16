@@ -451,19 +451,25 @@ loop that observes a bound Source Feed for an author's test, a local run or a ma
 uses no Node globals or builtins and never calls `fetch`; the caller supplies the network as a
 `Transport`.
 
-```ts
-import { MemoryMachineState, fetchIdentity, observeSource } from "@superbee/core/source-engine";
+To refresh linked documents in one bundle, use `runLinkedSource` for a connector or
+[`runLinkedSnapshot`](https://github.com/Holaxis-ai/superbee/blob/main/packages/core/SNAPSHOT-SOURCES.md) for JSON from a file or script. Neither creates
+unlinked target documents. The bundle needs the target and Signal conventions. Hold the feed
+lock while loading the approved binding and checkpoint, running, and publishing.
 
-const receipt = await observeSource({
-  connector, bound, profile, spec, transport, state: new MemoryMachineState(),
+```ts
+import { fetchIdentity, runLinkedSource } from "@superbee/core/source-engine";
+
+const { receipt } = await runLinkedSource({
+  connector, bound, profile, spec, transport, content, checkpoint, actor,
   identity: fetchIdentity("Product/1.0 (+https://example.org/about)")!,
-  mode: "incremental", signal: AbortSignal.timeout(60_000),
-  commit: async (page) => {
-    const plan = await planRecordOverlay({ content, ops, policy: bound.policy, changes: page.changes, observedAt: page.observed_at, records: page.records });
-    await applyRecordOverlay(plan, { content, ops, policy: bound.policy, actor: "process:calendar-sync" });
-  },
-});
+  mode: "complete", signal: AbortSignal.timeout(60_000),
+}, publishCheckpoint);
 ```
+
+The host provides the authorized transport and any required read-policy approval. Load the
+checkpoint for this binding only. Publish each new observation and its accepted values together
+as described in the [snapshot guide](https://github.com/Holaxis-ai/superbee/blob/main/packages/core/SNAPSHOT-SOURCES.md). Use the lower-level `observeSource`
+when implementing a different page consumer.
 
 A `SourceProfile` (`id`, `version`, `kind`, `validateSpec`, `hostsFor`, `observe`) turns a bound
 feed, a cursor and a transport into pages of normalized records: `{ records, nextCursor, more,
@@ -1022,4 +1028,4 @@ authorization or permission to disclose a bundle's declarations.
 
 See [explicit recipe-set structural preflight](recipe-set-preflight.md) for the opt-in read-only composition checker and its evidence limits.
 
-Finite data-only local observations use [Snapshot Sources](SNAPSHOT-SOURCES.md) through the existing source-engine and record-overlay owners.
+Finite data-only local observations use [Snapshot Sources](https://github.com/Holaxis-ai/superbee/blob/main/packages/core/SNAPSHOT-SOURCES.md) through the existing source-engine and record-overlay owners.

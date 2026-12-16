@@ -4,7 +4,7 @@ import { resolveOkfEdition, supportedEditionsText, supportsEdition, type OkfFeat
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { isSourceState, isSourceOverlaySnapshot, MachineStateConflict, type MachineState, type SourceState, type SourceOverlaySnapshot } from "@superbee/core/source-engine";
+import { isSourceState, isSourceOverlaySnapshot, MachineStateConflict, type PublishCheckpoint, type SourceState, type SourceOverlaySnapshot } from "@superbee/core/source-engine";
 import { OverlayRefusal } from "@superbee/core/record-overlay";
 import { CliError } from "../errors.js";
 import { withCliFilesystemMutationLock } from "../filesystem-runtime.js";
@@ -82,24 +82,13 @@ export async function withSourceState<T>(root:string,feed:string,body:(file:stri
   try { return await withCliFilesystemMutationLock(join(canonicalUserStateDir(input),file),()=>body(file),{portableRoot:root,waitMs:0,...(lockRoot?{lockRoot}:{})}); }
   catch(e) { if ((e as Error).name==="FilesystemMutationLockError") throw sourceRefusal("source_busy","CONFLICT"); throw e; }
 }
-export interface AcceptedStage { snapshot():SourceOverlaySnapshot; stagedSnapshot():SourceOverlaySnapshot|null; consume():void; discard():void }
-/** Only a post-commit state write may consume a staged adapter result. */
-export function sourceMachineState(file:string,envelope:SourceEnvelope,stage:AcceptedStage,input:UserStateInput=homedir(),publish=writeSourceEnvelope):MachineState & {publishReconcile():Promise<void>; beginCommit():void} {
-  let commitStaged = false;
-  const persist = async (next:SourceState|null,expected:string|null,reconcile=false):Promise<string> => {
-    const current = await readSourceEnvelope(file,input);
-    if (!current || current.version!==envelope.version || (envelope.observation ? String(envelope.version):null)!==expected) {stage.discard(); throw new MachineStateConflict(envelope.binding.feed);}
-    const staged = stage.stagedSnapshot();
-    if (staged && !commitStaged && !reconcile) {stage.discard(); throw sourceRefusal("acceptance_order","RUNTIME");}
-    const candidate:SourceEnvelope = {...envelope,version:envelope.version+1,observation:next,accepted:staged??stage.snapshot()};
-    try { await publish(file,candidate,input); }
-    catch(e) { stage.discard(); commitStaged=false; throw e; }
-    Object.assign(envelope,candidate); stage.consume(); commitStaged=false;
-    return String(envelope.version);
-  };
-  return { async read(key) { if(key!==envelope.binding.feed) throw sourceRefusal("state_key"); return envelope.observation ? {state:structuredClone(envelope.observation),version:String(envelope.version)}:null; },
-    async write(key,state,expected) {if(key!==envelope.binding.feed) throw sourceRefusal("state_key"); return persist(state,expected);},
-    async publishReconcile() {await persist(envelope.observation,envelope.observation?String(envelope.version):null,true);},
-    beginCommit() {commitStaged=true;},
+/** Called only under withSourceState. Keep the durable version check at the storage boundary. */
+export function checkpointPublisher(file:string,envelope:SourceEnvelope,input:UserStateInput=homedir(),publish=writeSourceEnvelope):PublishCheckpoint {
+  return async ({observation,accepted})=>{
+    const current=await readSourceEnvelope(file,input);
+    if(!current || current.version!==envelope.version) throw new MachineStateConflict(envelope.binding.feed);
+    const candidate:SourceEnvelope={...envelope,version:envelope.version+1,observation,accepted};
+    await publish(file,candidate,input);
+    Object.assign(envelope,candidate);
   };
 }

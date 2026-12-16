@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bindSnapshotSource, decodeSnapshot, admitSnapshot, observeSnapshot, MemoryMachineState, SnapshotRefusal,
+import { previewLinkedSnapshot, runLinkedSnapshot, type LinkedCheckpoint, bindSnapshotSource, decodeSnapshot, admitSnapshot, observeSnapshot, MemoryMachineState, SnapshotRefusal,
   type SnapshotAdmissionOptions, type BoundSnapshotSource, type DecodedSnapshot, type SourceState, type SnapshotCapacityInput, type PageCommit, type CommitResult } from "../src/source-engine/index.js";
 import { buildKindRegistry } from "../src/kinds.js";
-import { SourceIndex, buildSourceIndex, readOverlayPolicyForResource, decideChange } from "../src/record-overlay/index.js";
-import { createSourceOverlayAdapter, type SourceOverlaySnapshot } from "../src/source-engine/overlay.js";
+import { SourceIndex, readOverlayPolicyForResource, decideChange } from "../src/record-overlay/index.js";
+import { type SourceOverlaySnapshot } from "../src/source-engine/overlay.js";
 import { overlayWorld, ACTOR, FEED } from "./record-overlay-helpers.js";
 import { blobVersion } from "../src/versioning.js";
 import type { Frontmatter, OkfDocument } from "../src/types.js";
@@ -188,25 +188,27 @@ test("existing adapter links new target, preserves human fields and publishes ac
   const w = await overlayWorld(); const resource = "urn:example:events";
   const b = bindSnapshotSource({ id: FEED, frontmatter: { type: "Reference", title: "Snapshot", resource, target_kind: "Event", identity: { id: "{key}" },
     fields: { venue_text: "location", start: "start" }, owned_fields: ["venue_text", "start"], auto_apply: ["new", "changed"], needs_review: [], completeness: "partial" } as unknown as Frontmatter }, w.content.registry, { okfVersion: "0.2" });
-  const state = new MemoryMachineState(); let accepted: SourceOverlaySnapshot = { v: 1, entries: [] };
+  let checkpoint: LinkedCheckpoint = { observation: null, accepted: { v: 1, entries: [] } };
   async function apply(generation: number, location: string) {
     const snapshot = decodeSnapshot(encode({ v: 1, resource, generation, complete: false, records: [{ key: "one", location, start: AT }] }));
-    const overlays = await buildSourceIndex(w.content.bundle), cap = capacity({ accepted, overlays });
-    const adapter = createSourceOverlayAdapter({ content: w.content, ops: w.ops, policy: b.policy, actor: ACTOR, overlays, accepted });
-    const stored = await state.read(FEED);
-    const gate = admitSnapshot({ bound: b, snapshot, state: stored?.state ?? null, previousBindingDigest: b.bindingDigest, capacity: cap });
-    cap.maxEnvelopeBytes = gate.capacity.upperBoundBytes;
-    if (stored) { await adapter.reconcile(stored.state, AT); accepted = adapter.stagedSnapshot()!; adapter.consume(); }
-    const receipt = await observeSnapshot({ bound: b, snapshot, previousBindingDigest: b.bindingDigest, capacity: cap, now: () => new Date(AT),
-      state: { read: k => state.read(k), write: async (k, next, expected) => { const version = await state.write(k, next, expected); accepted = adapter.stagedSnapshot() ?? adapter.snapshot(); adapter.consume(); return version; } }, commit: adapter.commit });
+    const { envelopeOverheadBytes, maxEnvelopeBytes } = capacity();
+    const request = { bound: b, snapshot, previousBindingDigest: b.bindingDigest, content: w.content, actor: ACTOR,
+      checkpoint, envelopeOverheadBytes, maxEnvelopeBytes };
+    const gate = await previewLinkedSnapshot(request);
+    request.maxEnvelopeBytes = gate.capacity.upperBoundBytes;
+    const { receipt } = await runLinkedSnapshot(request, async next => {
+      checkpoint = structuredClone(next);
+      // The host may reuse the caller's buffer after publishing reconciliation.
+      if (generation === 2) snapshot.bytes.fill(0);
+    });
     assert.equal(receipt.outcome, "observed"); assert.equal(receipt.capacity.upperBoundBytes, gate.capacity.upperBoundBytes);
-    assert.ok(encode({ observation: (await state.read(FEED))!.state, accepted }).byteLength + cap.envelopeOverheadBytes < gate.capacity.upperBoundBytes);
+    assert.ok(encode(checkpoint).byteLength + envelopeOverheadBytes < gate.capacity.upperBoundBytes);
     return receipt;
   }
   await apply(1, "A"); assert.equal((await w.content.bundle.backend.list()).filter(id => id.startsWith("events/")).length, 0);
   await w.put("events/one", { type: "Event", title: "Human title", note: "Human measurement", sources: [{ resource, id: "one" }] }, "Human conclusion.");
   await apply(2, "B"); let target = (await w.read("events/one")).doc;
-  assert.equal(target.frontmatter.venue_text, "B"); assert.equal(target.frontmatter.note, "Human measurement"); assert.equal(target.body, "Human conclusion.\n"); assert.equal(accepted.entries.length, 1);
+  assert.equal(target.frontmatter.venue_text, "B"); assert.equal(target.frontmatter.note, "Human measurement"); assert.equal(target.body, "Human conclusion.\n"); assert.equal(checkpoint.accepted.entries.length, 1);
   await w.edit("events/one", { venue_text: "Human edit" }); await apply(3, "C"); target = (await w.read("events/one")).doc;
   assert.equal(target.frontmatter.venue_text, "Human edit"); assert.equal(target.frontmatter.title, "Human title");
 });
@@ -231,21 +233,19 @@ test("snapshot publication failure discards staged tuples; the same generation c
   const b = bindSnapshotSource({ id: FEED, frontmatter: { type: "Reference", title: "Snapshot", resource, target_kind: "Event", identity: { id: "{key}" },
     fields: { venue_text: "location" }, owned_fields: ["venue_text"], auto_apply: ["new", "changed"], needs_review: [], completeness: "partial" } as unknown as Frontmatter }, w.content.registry, { okfVersion: "0.2" });
   const snapshot = decodeSnapshot(encode({ v: 1, resource, generation: 5, complete: false, records: [{ key: "one", location: "Observed" }] }));
-  const state = new MemoryMachineState(); let accepted: SourceOverlaySnapshot = { v: 1, entries: [] };
-  async function attempt(fail: boolean) {
-    const overlays = await buildSourceIndex(w.content.bundle);
-    const adapter = createSourceOverlayAdapter({ content: w.content, ops: w.ops, policy: b.policy, actor: ACTOR, overlays, accepted });
-    const receipt = await observeSnapshot({ bound: b, snapshot, previousBindingDigest: b.bindingDigest, capacity: capacity({ accepted, overlays }), now: () => new Date(AT),
-      commit: adapter.commit, state: { read: key => state.read(key), write: async (key, next, expected) => {
-        if (fail) { adapter.discard(); throw new Error("publication unavailable"); }
-        const version = await state.write(key, next, expected); accepted = adapter.stagedSnapshot() ?? adapter.snapshot(); adapter.consume(); return version;
-      } } });
-    assert.equal(adapter.stagedSnapshot(), null); return receipt;
-  }
-  const failed = await attempt(true); assert.equal(failed.outcome, "failed"); assert.equal(failed.reason, "state_unwritable");
-  assert.equal((await w.read("events/one")).doc.frontmatter.venue_text, "Observed"); assert.equal(accepted.entries.length, 0); assert.equal(await state.read(FEED), null);
-  const recovered = await attempt(false); assert.equal(recovered.outcome, "observed"); assert.equal(recovered.observation, "new");
-  assert.equal(accepted.entries.length, 1); assert.deepEqual((await state.read(FEED))!.state.cursor, { v: 1, generation: 5, sha256: snapshot.sha256 });
+  const checkpoint: LinkedCheckpoint = { observation: null, accepted: { v: 1, entries: [] } };
+  const { envelopeOverheadBytes, maxEnvelopeBytes } = capacity();
+  const request = { bound: b, snapshot, checkpoint, content: w.content, actor: ACTOR, previousBindingDigest: b.bindingDigest,
+    envelopeOverheadBytes, maxEnvelopeBytes };
+  await assert.rejects(runLinkedSnapshot(request, async () => { throw new Error("publication unavailable"); }),
+    { code: "state_persist_failed" });
+  assert.equal((await w.read("events/one")).doc.frontmatter.venue_text, "Observed");
+  assert.equal(checkpoint.accepted.entries.length, 0); assert.equal(checkpoint.observation, null);
+  const saved: LinkedCheckpoint[] = [];
+  const { receipt } = await runLinkedSnapshot(request, async next => { saved.push(structuredClone(next)); });
+  assert.equal(receipt.outcome, "observed"); assert.equal(receipt.observation, "new");
+  assert.equal(saved.length, 1); assert.equal(saved[0]!.accepted.entries.length, 1);
+  assert.deepEqual(saved[0]!.observation!.cursor, { v: 1, generation: 5, sha256: snapshot.sha256 });
   assert.equal((await w.read("events/one")).doc.frontmatter.venue_text, "Observed");
 });
 

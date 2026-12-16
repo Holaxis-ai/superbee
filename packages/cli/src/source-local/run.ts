@@ -2,8 +2,7 @@ import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { loadKinds, readBundleOkfVersion, readDoc } from "@superbee/core";
 import { AUTH_PROVIDER_REQUEST_RULES, bindSourceFeed, inspectSourceReadPolicy, connectorPinDigest, credentialHosts, parseConnectorDoc, renderRequestValue } from "@superbee/core/connectors";
-import { buildSourceIndex } from "@superbee/core/record-overlay";
-import { createSourceOverlayAdapter, DEFAULT_SOURCE_BUDGET, fetchIdentity, observeSource, type Transport } from "@superbee/core/source-engine";
+import { LinkedSourceError, DEFAULT_SOURCE_BUDGET, fetchIdentity, runLinkedSource, type Transport } from "@superbee/core/source-engine";
 import { selectSourceProfile, pluginRefusal } from "../source-plugins.js";
 import { openBundle } from "../bundle.js";
 import { bindingForPath } from "../hosted/binding.js";
@@ -11,7 +10,7 @@ import { assertPathOutsidePrivateState } from "../private-state-bundle-boundary.
 import { assertActorAcceptedByBundle, resolveActor } from "../actor.js";
 import type { UserStateInput } from "../user-state.js";
 import { nodeSourceTransport } from "./transport.js";
-import { commitRefusal, emptyAccepted, isSnapshotBinding, sourceEdition, readSourceEnvelope, sourceCanonical, sourceDigest, sourceMachineState, sourceRefusal, sourceStateFile, withSourceState, writeSourceEnvelope, type SourceBinding, type SourceEnvelope } from "./state.js";
+import { commitRefusal, emptyAccepted, isSnapshotBinding, sourceEdition, readSourceEnvelope, sourceCanonical, sourceDigest, checkpointPublisher, sourceRefusal, sourceStateFile, withSourceState, writeSourceEnvelope, type SourceBinding, type SourceEnvelope } from "./state.js";
 // Only fixed engine-owned codes may cross the public receipt boundary.
 const PUBLIC_SOURCE_REASONS = new Set([
   "profile_invalid", "profile_mismatch", "mode_invalid", "declaration_invalid", "binding_invalid",
@@ -101,29 +100,19 @@ export async function runLocalSource(feed:string,options:LocalSourceOptions,deps
       if(typeof token!=="string" || !/^[\x21-\x7e]{1,8192}$/.test(token)) throw sourceRefusal("credential_missing");
       credential = {hosts:credentialHosts(fresh.connector.auth),header:"authorization",value:`Bearer ${token}`};
     }
-    const overlays = await buildSourceIndex(fresh.bundle,{type:fresh.bound.kind.governs});
-    const content = {bundle:fresh.bundle,registry:fresh.registry,okfVersion:fresh.okfVersion};
-    const adapter = createSourceOverlayAdapter({content,policy:fresh.bound.policy,actor,overlays,accepted:envelope.accepted,sameBundle:true});
-    const state = sourceMachineState(file,envelope,adapter,deps.stateInput);
-    if(envelope.observation) {await adapter.reconcile(envelope.observation,new Date().toISOString()); await state.publishReconcile();}
-    let persistFailed = false, commitFailure: Record<string,string> | undefined;
-    const trackedState = {read:state.read, async write(...args:Parameters<typeof state.write>) {try{return await state.write(...args);}catch(e){persistFailed=true;throw e;}}};
-    const receipt = await observeSource({connector:fresh.connector,bound:fresh.bound,profile:fresh.profile,spec:fresh.spec,state:trackedState,
+    const {receipt,commitError,findingRefusals}=await runLinkedSource({
+      content:{bundle:fresh.bundle,registry:fresh.registry,okfVersion:fresh.okfVersion},actor,checkpoint:envelope,
+      connector:fresh.connector,bound:fresh.bound,profile:fresh.profile,spec:fresh.spec,
       ...(fresh.bound.source.request?.read_policy === undefined ? {} : {readPolicyApproval:{contract:1 as const,digest:inspectSourceReadPolicy(fresh.connector,fresh.bound).digest}}),
       transport:deps.transport??nodeSourceTransport({credential}),identity:fetchIdentity("Superbee/1 (+https://github.com/Holaxis-ai/superbee)")!,mode:options.complete?"complete":"incremental",
-      commit:async page=>{
-        let result: Awaited<ReturnType<typeof adapter.commit>>;
-        try{result=await adapter.commit(page);}catch(e){commitFailure=commitRefusal(e);throw e;}
-        state.beginCommit();return result;
-      },
+    },checkpointPublisher(file,envelope,deps.stateInput)).catch(error=>{
+      if(error instanceof LinkedSourceError)throw sourceRefusal(error.code,"RUNTIME");
+      throw error;
     });
-    if(persistFailed) throw sourceRefusal("state_persist_failed","RUNTIME");
-    adapter.discard();
-    const findingResult = await adapter.applyFindings(receipt.findings,receipt.observed_at);
     // Deliberately allowlist values: raw cursor, diagnostics, provider text and thrown details are private.
     const summary = {operation:"source run",feed,digest:currentBinding.digest,profile:receipt.profile,outcome:receipt.outcome,...(receipt.reason===undefined?{}:{reason:publicSourceReason(receipt.reason)}),
-      ...(receipt.reason==="commit_failed"?{refusal:commitFailure??{code:"unclassified"}}:{}),retry:receipt.retry,pages:receipt.pages,held:receipt.held,pending:receipt.pending,changes:receipt.changes,pass:receipt.pass,
-      requests:receipt.requests.map(r=>({method:r.method,purpose:r.purpose,...(r.status?{status:r.status}:{})})),diagnostic_count:receipt.diagnostics.length,finding_count:receipt.findings.length,finding_refusals:findingResult.refusals.length+findingResult.results.filter(r=>r.outcome==="refused").length};
+      ...(receipt.reason==="commit_failed"?{refusal:commitRefusal(commitError)}:{}),retry:receipt.retry,pages:receipt.pages,held:receipt.held,pending:receipt.pending,changes:receipt.changes,pass:receipt.pass,
+      requests:receipt.requests.map(r=>({method:r.method,purpose:r.purpose,...(r.status?{status:r.status}:{})})),diagnostic_count:receipt.diagnostics.length,finding_count:receipt.findings.length,finding_refusals:findingRefusals};
     await writeSourceEnvelope(file,{...envelope,summary} satisfies SourceEnvelope,deps.stateInput);
     return summary;
   },deps.stateInput,deps.lockRoot);
