@@ -6,7 +6,7 @@
 //
 // With --yes it signs in, creates the bundle in the person's own workspace (no create
 // limit unless the workspace sets one, D1) in one
-// `bundles.create.v1` request when it fits that request's bounds, or else as a staged creation
+// `bundles.import.v1` request when it fits that request's bounds, or else as a staged creation
 // (`hosted/publish-staged.ts`: a manifest, parts, raw files, then commits, reporting progress on
 // stderr), and converts the folder in place into a hosted checkout: the read-only
 // marker, a private binding, and the files left exactly as they are. A Git board is unbound first:
@@ -286,7 +286,7 @@ function provenanceOf(plan: PublishPlan): Record<string, unknown> {
   };
 }
 
-/** One refusal answer of `bundles.create.v1`, as the CLI taxonomy names it. */
+/** One refusal answer of `bundles.import.v1`, as the CLI taxonomy names it. */
 function createRefusal(
   code: string,
   message: string,
