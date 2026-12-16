@@ -34,7 +34,7 @@ type Delivery = {
 };
 
 /** Neither an observer nor a host can advance the cursor separately from accepted field values. */
-async function execute<R extends SourceRunReceipt>(
+async function executeLinkedOverlay<R extends SourceRunReceipt>(
   options: SourceOverlayOptions, checkpoint: LinkedCheckpoint, publish: PublishCheckpoint,
   observe: (delivery: Delivery, reconcile: () => Promise<void>) => Promise<R>,
 ) {
@@ -126,7 +126,7 @@ export async function runLinkedSnapshot(options: LinkedSnapshotOptions, publish:
   options = { ...options, bound: structuredClone(options.bound),
     snapshot: { ...options.snapshot, bytes: new Uint8Array(options.snapshot.bytes) } };
   const { overlay, capacity } = await prepare(options);
-  return execute(overlay, options.checkpoint, publish, async (delivery, reconcile) => {
+  return executeLinkedOverlay(overlay, options.checkpoint, publish, async (delivery, reconcile) => {
     await reconcile();
     return observeSnapshot({ ...options, ...delivery, capacity });
   });
@@ -139,7 +139,7 @@ export async function runLinkedSource<Spec, Cursor>(
   const { content, actor, checkpoint, signals } = options;
   const bound = structuredClone(options.bound);
   const overlays = await buildSourceIndex(content.bundle, { type: bound.kind.governs });
-  return execute({ content, policy: bound.policy, actor, overlays, accepted: checkpoint.accepted, sameBundle: true, signals },
+  return executeLinkedOverlay({ content, policy: bound.policy, actor, overlays, accepted: checkpoint.accepted, sameBundle: true, signals },
     checkpoint, publish, (delivery, reconcile) =>
       observeAdmittedSource({ ...options, bound, ...delivery, prepareCommit: undefined }, reconcile));
 }
