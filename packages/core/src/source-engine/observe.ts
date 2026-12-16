@@ -105,6 +105,11 @@ function findingUrl(url: string | undefined): string | undefined {
  * profile, guard or commit problem, which all end the run with an outcome and a finding.
  */
 export async function observeSource<Spec, Cursor>(options: ObserveSourceOptions<Spec, Cursor>): Promise<SourceRunReceipt> {
+  return observeAdmittedSource(options);
+}
+
+/** The linked runner may reconcile cached values only after HTTP policy admission. */
+export async function observeAdmittedSource<Spec, Cursor>(options: ObserveSourceOptions<Spec, Cursor>, reconcile?: () => Promise<void>): Promise<SourceRunReceipt> {
   const now = options.now ?? (() => new Date());
   const observedAt = now().toISOString();
   // Authority is private to this run: callback views cannot rewrite the checked declaration.
@@ -196,6 +201,7 @@ export async function observeSource<Spec, Cursor>(options: ObserveSourceOptions<
 
   if (hostSet.hosts.credential.size && !declaredRequest) return refuse("declaration_required", "credentialed sources require a binding-scoped request declaration");
 
+  await reconcile?.();
   const key = bound.policy.feed;
   let version: string | null;
   let state: SourceState;
