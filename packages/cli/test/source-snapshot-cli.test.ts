@@ -26,7 +26,7 @@ async function fixture(edition:Edition,run:(f:Fixture)=>Promise<void>){
  const base=await mkdtemp(join(tmpdir(),"snapshot-cli-")),root=join(base,"bundle"),home=join(base,"user");await mkdir(root);await mkdir(home);
  await writeFile(join(root,"index.md"),`---\nokf_version: '${edition}'\n---\n# Snapshot fixture\n`);await mkdir(join(root,"conventions"));await mkdir(join(root,"snapshots"));
  const kindFile=join(root,"conventions/result.md"),sourceFile=join(root,`${feed}.md`),file=join(base,"snapshot.json"),map=join(base,"inputs.json");
- await writeFile(kindFile,'---\n'+JSON.stringify({type:"Convention",governs:"Result",title:"Result",fields:{required:["title"],optional:["score","labels","note"],types:{score:"number",labels:"string-list"}}})+'\n---\n');
+ await writeFile(kindFile,'---\n'+JSON.stringify({type:"Convention",governs:"Result",title:"Result",path:"results/",fields:{required:["title"],optional:["score","labels","note"],types:{score:"number",labels:"string-list"}}})+'\n---\n');
  await writeFile(join(root,"conventions/signal.md"),'---\n'+JSON.stringify(signalConvention("superbee_progress_status"))+'\n---\n');
  await writeFile(sourceFile,'---\n'+JSON.stringify(declaration)+'\n---\nSource policy\n');await writeFile(file,JSON.stringify(snapshot()));await writeFile(map,JSON.stringify({inputs:{}}));
  const deps={stateInput:home,lockRoot:join(base,"locks")};
@@ -162,3 +162,126 @@ test("snapshot parser has closed action flags and exact leaf operands",async()=>
  for(const argv of [["snapshot","bind","one","extra"],["snapshot","run","one"],["snapshot","run","one","--snapshot","x","--complete"],["snapshot","bind","one","--anonymous"],["snapshot","check","file"],["snapshot","check","file","--inputs-file","x","--dir","bundle"],["snapshot","check","one","two","--inputs-file","x"]])await assert.rejects(source(argv,{stdout:()=>{}}),e=>e instanceof CliError&&e.exitCode===2);
  for(const action of ["bind","run","check"]){let out="";await source(["snapshot",action,"--help"],{stdout:t=>{out+=t;}});assert.match(out,/input_preview/);assert.match(out,/required_identities/);}
 });
+
+async function creation(f:Fixture){
+ const options={dir:f.root,createMissing:true};
+ const b=await bindLocalSnapshot(feed,options,f.deps);
+ assert.notEqual(b.digest,(await bindLocalSnapshot(feed,{dir:f.root},f.deps)).digest);
+ await bindLocalSnapshot(feed,{...options,accept:String(b.digest)},f.deps);
+}
+editions("explicit creation from empty, replay, refresh and deleted target protection",edition=>fixture(edition,async f=>{
+ await bind(f);
+ assert.equal((await preview(f)).create_candidates,0);
+ await creation(f);
+ const before=await tree(f.root);
+ assert.equal((await preview(f)).create_candidates,1);
+ assert.deepEqual(await tree(f.root),before);
+ const first=await execute(f);
+ assert.equal(first.created,1);
+ assert.equal(first.outcome,"observed");
+ const path=join(f.root,(await state(f)).accepted.entries[0]!.target+".md");
+ assert.equal(parseMarkdown(await readFile(path,"utf8")).frontmatter.score,12);
+ const original=await tree(f.root);
+ assert.equal((await execute(f)).created,0);
+ assert.deepEqual(await tree(f.root),original);
+ await writeFile(path,(await readFile(path,"utf8"))+"\nHuman note\n");
+ await writeFile(f.file,JSON.stringify(snapshot(2,[record(18)])));
+ assert.equal((await execute(f)).updated,1);
+ const doc=parseMarkdown(await readFile(path,"utf8"));
+ assert.equal(doc.frontmatter.score,18);
+ assert.match(doc.body,/Human note/);
+ await rm(path);
+ await assert.rejects(preview(f),reason("SNAPSHOT_TARGET_CONFLICT"));
+ await assert.rejects(access(path));
+}));
+test("explicit recovery after documents land before checkpoint, with no second create",()=>fixture("0.3",async f=>{
+ await creation(f);
+ await assert.rejects(execute(f,{...f.deps,publish:async(file,e,home)=>{
+   if(e.observation)throw new Error("interrupted");
+   await writeSourceEnvelope(file,e,home);
+ }}),reason("state_persist_failed"));
+ assert.equal((await state(f)).observation,null);
+ const before=await tree(f.root);
+ assert.equal((await preview(f)).resume_required,true);
+ await assert.rejects(execute(f),reason("SNAPSHOT_RESUME_REQUIRED"));
+ const opts={dir:f.root,snapshot:f.file,resume:true};
+ const p=await runLocalSnapshot(feed,opts,f.deps);
+ const result=await runLocalSnapshot(feed,{...opts,accept:String(p.digest)},f.deps);
+ assert.equal(result.created,0);
+ assert.equal(result.outcome,"observed");
+ assert.deepEqual(await tree(f.root),before);
+ assert.equal((await state(f)).accepted.entries.length,1);
+ assert.equal((await state(f)).pendingCreation,undefined);
+}));
+test("refuse excess creation, review-only policy and unapproved adoption before writes",()=>fixture("0.3",async f=>{
+ await creation(f);
+ await writeFile(f.file,JSON.stringify(snapshot(1,Array.from({length:101},(_,i)=>record(1,String(i))))));
+ await assert.rejects(preview(f),reason("SNAPSHOT_CREATION_LIMIT"));
+ await writeFile(f.file,JSON.stringify(snapshot()));
+ await target(f);
+ const before=await tree(f.root);
+ await assert.rejects(preview(f),reason("SNAPSHOT_TARGET_CONFLICT"));
+ assert.deepEqual(await tree(f.root),before);
+ await writeFile(f.sourceFile,"---\n"+JSON.stringify({...declaration,needs_review:["new"]})+"\n---\n");
+ await creation(f);
+ await assert.rejects(preview(f),reason("SNAPSHOT_CREATION_POLICY_INVALID"));
+}));
+test("an interrupted batch needs the same input and explicit resolution for each matching target",()=>fixture("0.3",async f=>{
+ await creation(f);
+ const bytes=JSON.stringify(snapshot(1,[record(11,"A"),record(22,"B")]));
+ await writeFile(f.file,bytes);
+ await assert.rejects(execute(f,{...f.deps,publish:async(file,e,home)=>{
+   if(e.observation)throw new Error("interrupted");
+   await writeSourceEnvelope(file,e,home);
+ }}),reason("state_persist_failed"));
+ const [one,two]=Object.keys((await state(f)).pendingCreation!.targets).map(id=>join(f.root,id+".md"));
+ // Model one completed write and one absent target.
+ await rm(two!);
+ await writeFile(f.file,bytes+" ");
+ await assert.rejects(preview(f),reason("SNAPSHOT_TARGET_CONFLICT"));
+ await writeFile(f.file,bytes);
+ const old=await readFile(one!,"utf8");
+ await writeFile(one!,old+"Human edit\n");
+ await assert.rejects(preview(f),reason("SNAPSHOT_TARGET_CONFLICT"));
+ await assert.rejects(access(two!));
+ await writeFile(one!,old);
+ const opts={dir:f.root,snapshot:f.file,resume:true};
+ const p=await runLocalSnapshot(feed,opts,f.deps);
+ assert.equal(p.create_candidates,1);
+ const result=await runLocalSnapshot(feed,{...opts,accept:String(p.digest)},f.deps);
+ assert.equal(result.created,1);
+ assert.equal((await state(f)).accepted.entries.length,2);
+ assert.equal(await readFile(one!,"utf8"),old);
+}));
+test("a lost acknowledgement of the pending marker cannot be overwritten by a summary",()=>fixture("0.3",async f=>{
+ await creation(f);
+ await assert.rejects(execute(f,{...f.deps,publish:async(file,e,home)=>{
+   await writeSourceEnvelope(file,e,home);
+   throw new Error("lost acknowledgement");
+ }}),reason("state_persist_failed"));
+ assert.equal((await preview(f)).resume_required,true);
+ await assert.rejects(access(join(f.root,"results")));
+}));
+test("overlapping local writers cannot both create the same identity",()=>fixture("0.3",async f=>{
+ await creation(f);
+ const other="snapshots/second";
+ await writeFile(join(f.root,other+".md"),await readFile(f.sourceFile));
+ const opts={dir:f.root,createMissing:true};
+ const consent=await bindLocalSnapshot(other,opts,f.deps);
+ await bindLocalSnapshot(other,{...opts,accept:String(consent.digest)},f.deps);
+ const run={dir:f.root,snapshot:f.file};
+ const second=await runLocalSnapshot(other,run,f.deps);
+ let entered=false;
+ const first=await execute(f,{...f.deps,publish:async(file,e,home)=>{
+   await writeSourceEnvelope(file,e,home);
+   if(!entered && e.pendingCreation){
+     entered=true;
+     const winner=await runLocalSnapshot(other,{...run,accept:String(second.digest)},f.deps);
+     assert.equal(winner.created,1);
+   }
+ }});
+ assert.equal(entered,true);
+ assert.equal(first.outcome,"failed");
+ assert.equal((await state(f)).observation,null);
+ assert.equal((await readdir(join(f.root,"results"))).filter(n=>n.endsWith(".md")).length,1);
+}));

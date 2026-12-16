@@ -244,6 +244,12 @@ for unresolved paths and does not establish executable authority for them.
 
 ## Local snapshot observations
 
+[Try the offline JSON example](https://github.com/Holaxis-ai/superbee/tree/main/examples/integrations/local-snapshot).
+By default, unlinked records stay unlinked. On a fresh local binding add `--create-missing`
+to both bind commands to create up to 100 documents per run. The Kind needs a directory path,
+no required body sections, and a source-owned title. Allow `new` in `auto_apply` and keep it out
+of `needs_review`. Do not use this mode to adopt existing documents.
+
 `source snapshot bind <source-doc> --dir <bundle>` previews consent for an ordinary source document;
 repeat with `--accept <digest>` to save it. `source snapshot run <source-doc> --snapshot <ordinary.json>
 --dir <bundle>` then emits `input_preview`, `effects_planned:false`, `applied:false`. Repeat with that
@@ -258,11 +264,17 @@ See [Core's snapshot contract](../core/SNAPSHOT-SOURCES.md) for declaration, dat
 complete-scope, stable identity, ownership, and caller-associated evidence rules.
 
 Input acceptance binds the exact source document head, target Kind and edition policy, bounds,
-snapshot bytes and private state version. It evaluates no target effects. Execution builds one fresh
+snapshot bytes and private state version. Creation counts are estimates. Execution builds one fresh
 identity index and uses the existing target CAS/ownership conflict rules. A second identity claimant
 added during execution can be detected only on a later fresh index/run; there is no bundle membership
 transaction. Changed binding after observation history requires a deliberately new source document
 and state key. Existing observations and original run/Artifact evidence are retained.
+
+If a run stops mid-creation, inspect the destination first. Use the same actor and unchanged
+input. Preview the run again with `--resume`, then add `--accept <digest>` to that command.
+This explicitly accepts matching files and creates any missing ones. Changed files or ambiguous
+matches stop the run for review. Each document is written separately. Back up human edits before
+resolving any discrepancy. Source state lives on the machine where consent was granted.
 
 `source snapshot check <ordinary.json> --inputs-file <explicit-map.json> [--settings-file
 <original-settings.json>]` needs no bundle. The map is closed JSON:

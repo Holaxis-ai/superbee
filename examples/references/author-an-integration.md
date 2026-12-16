@@ -1,5 +1,9 @@
 # Author and test an integration
 
+For a file or a script, start with [two records from JSON](https://github.com/Holaxis-ai/superbee/tree/main/examples/integrations/local-snapshot).
+Use `source snapshot bind` for linked updates or opt into `--create-missing` on a fresh binding.
+For an HTTP API, use the Connector below. Register a trusted plugin only for custom acquisition.
+
 A recipe carries definitions. Its Connector names a provider, permitted hosts, a source profile,
 record identities and mappings into the recipe's Kinds. Installing it does not create a connection,
 read a credential, fetch a provider or schedule a run.

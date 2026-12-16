@@ -5,7 +5,7 @@ import { dirname, resolve } from "node:path";
 import { blobVersion, loadKinds, readBundleOkfVersion, readDocVersioned } from "@superbee/core";
 import { canonicalJson } from "@superbee/core/site-capabilities";
 import { assessSnapshotFreshness, bindSnapshotSource, LinkedSourceError, decodeSnapshot, previewLinkedSnapshot, runLinkedSnapshot,
-  SNAPSHOT_MAX_BYTES, SNAPSHOT_MAX_RECORDS, SnapshotRefusal, SnapshotEvidenceRefusal, type LinkedSnapshotOptions } from "@superbee/core/source-engine";
+  SNAPSHOT_CREATE_LIMIT, SNAPSHOT_MAX_BYTES, SNAPSHOT_MAX_RECORDS, SnapshotRefusal, SnapshotEvidenceRefusal, type LinkedSnapshotOptions } from "@superbee/core/source-engine";
 import { assertActorAcceptedByBundle, resolveActor } from "../actor.js";
 import { findBundleRoot, openBundle } from "../bundle.js";
 import { CliError } from "../errors.js";
@@ -18,7 +18,7 @@ import { publicSourceReason } from "./run.js";
 import { commitRefusal, emptyAccepted, isSnapshotBinding, sourceEdition, readSourceEnvelope, SOURCE_STATE_MAX_BYTES, sourceDigest, checkpointPublisher, sourceRefusal, sourceStateFile,
   withSourceState, writeSourceEnvelope, type SourceBinding, type SourceEnvelope, type SnapshotConsent } from "./state.js";
 
-export interface SnapshotOptions { dir?:string; accept?:string; actor?:string; snapshot?:string }
+export interface SnapshotOptions { dir?:string; accept?:string; actor?:string; snapshot?:string; createMissing?:boolean; resume?:boolean }
 export interface SnapshotDeps { stateInput?:UserStateInput; lockRoot?:string; publish?:typeof writeSourceEnvelope }
 const object=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==="object"&&!Array.isArray(v);
 const SUMMARY_MAX_BYTES=16*1024;
@@ -56,26 +56,29 @@ async function context(feed:string,dir:string|undefined,home:UserStateInput) {
   const [registry,edition,source]=await Promise.all([loadKinds(bundle),readBundleOkfVersion(bundle),readDocVersioned(bundle,feed)]);
   const okfVersion=sourceEdition(edition);
   const bound=bindSnapshotSource(source.doc,registry,{okfVersion});
-  const consent:SnapshotConsent={v:1,acquisition:"local-snapshot",root,feed,document_version:source.version,core_binding_digest:bound.bindingDigest,edition:okfVersion,
+  function bindingFor(createMissing=false):SourceBinding {
+    const consent:SnapshotConsent={...(createMissing?{create_missing:true as const}:{}),v:1,acquisition:"local-snapshot",root,feed,document_version:source.version,core_binding_digest:bound.bindingDigest,edition:okfVersion,
     bounds:{input_bytes:SNAPSHOT_MAX_BYTES,records:SNAPSHOT_MAX_RECORDS,envelope_bytes:SOURCE_STATE_MAX_BYTES}};
-  const binding:SourceBinding={v:1,root,feed,consent,digest:sourceDigest(consent),credential:{kind:"none"}};
-  return {bundle,root,registry,okfVersion,bound,binding,sourceKind:source.doc.frontmatter.type};
+    return {v:1,root,feed,consent,digest:sourceDigest(consent),credential:{kind:"none"}};
+  }
+  return {bundle,root,registry,okfVersion,bound,bindingFor,sourceKind:source.doc.frontmatter.type};
 }
 function assertBinding(current:SourceEnvelope|null,binding:SourceBinding):void {
   if(current && !isSnapshotBinding(current.binding)) throw sourceRefusal("acquisition_mismatch");
-  if(current?.observation && current.binding.digest!==binding.digest) throw sourceRefusal("SNAPSHOT_BINDING_CHANGED","CONFLICT");
+  if((current?.observation||current?.pendingCreation) && current.binding.digest!==binding.digest) throw sourceRefusal("SNAPSHOT_BINDING_CHANGED","CONFLICT");
 }
 export async function bindLocalSnapshot(feed:string,options:SnapshotOptions,deps:SnapshotDeps={}):Promise<Record<string,unknown>> {
   try {
-    const home=deps.stateInput??homedir(),c=await context(feed,options.dir,home);
-    const current=await readSourceEnvelope(sourceStateFile(c.root,feed),home);assertBinding(current,c.binding);
-    const preview={operation:"source snapshot bind",source:feed,acquisition:"local-snapshot",digest:c.binding.digest,accepted:false,resource:c.bound.resource,
-      owned_fields:c.bound.policy.owned_fields,bounds:c.binding.consent.bounds};
+    const home=deps.stateInput??homedir(),c=await context(feed,options.dir,home),binding=c.bindingFor(options.createMissing);
+    const current=await readSourceEnvelope(sourceStateFile(c.root,feed),home);assertBinding(current,binding);
+    const preview={operation:"source snapshot bind",source:feed,acquisition:"local-snapshot",digest:binding.digest,accepted:false,resource:c.bound.resource,
+      target_kind:c.bound.kind.governs,prefix:c.bound.kind.path,create_missing:!!options.createMissing,create_limit:options.createMissing?SNAPSHOT_CREATE_LIMIT:0,
+      owned_fields:c.bound.policy.owned_fields,bounds:binding.consent.bounds};
     if(!options.accept)return preview;
     return await withSourceState(c.root,feed,async file=>{
-      const fresh=await context(feed,options.dir,home),stored=await readSourceEnvelope(file,home);assertBinding(stored,fresh.binding);
-      if(fresh.root!==c.root || fresh.binding.digest!==c.binding.digest || fresh.binding.digest!==options.accept)throw sourceRefusal("binding_changed","CONFLICT");
-      if(stored?.binding.digest!==fresh.binding.digest) await (deps.publish??writeSourceEnvelope)(file,{product:"superbee",schema_version:1,v:1,binding:fresh.binding,
+      const fresh=await context(feed,options.dir,home),confirmed=fresh.bindingFor(options.createMissing),stored=await readSourceEnvelope(file,home);assertBinding(stored,confirmed);
+      if(fresh.root!==c.root || confirmed.digest!==binding.digest || confirmed.digest!==options.accept)throw sourceRefusal("binding_changed","CONFLICT");
+      if(stored?.binding.digest!==confirmed.digest) await (deps.publish??writeSourceEnvelope)(file,{product:"superbee",schema_version:1,v:1,binding:confirmed,
         version:(stored?.version??0)+1,observation:null,accepted:emptyAccepted()},home);
       return {...preview,accepted:true};
     },home,deps.lockRoot);
@@ -84,7 +87,7 @@ export async function bindLocalSnapshot(feed:string,options:SnapshotOptions,deps
 function capacityOverhead(envelope:SourceEnvelope):number {
   // Core budgets observation/accepted. Reserve every other existing key, maximum version growth,
   // both current and future safe summary, JSON punctuation and the writer's final newline.
-  return Buffer.byteLength(JSON.stringify({...envelope,version:Number.MAX_SAFE_INTEGER,observation:null,accepted:null,summary:null}))
+  return Buffer.byteLength(JSON.stringify({...envelope,version:Number.MAX_SAFE_INTEGER,observation:null,accepted:null,pendingCreation:undefined,summary:null}))
     +Math.max(SUMMARY_MAX_BYTES,Buffer.byteLength(JSON.stringify(envelope.summary??null)))+1;
 }
 async function prepared(feed:string,options:SnapshotOptions,home:UserStateInput) {
@@ -92,17 +95,19 @@ async function prepared(feed:string,options:SnapshotOptions,home:UserStateInput)
   const actor=resolveActor(options.actor)??"process:superbee";await assertActorAcceptedByBundle(c.bundle,actor);
   const envelope=await readSourceEnvelope(sourceStateFile(c.root,feed),home);
   if(!envelope)throw sourceRefusal("binding_missing");
-  assertBinding(envelope,c.binding);
-  if(envelope.binding.digest!==c.binding.digest)throw sourceRefusal("binding_changed","CONFLICT");
+  const createMissing=envelope.binding.consent.create_missing===true;
+  const binding=c.bindingFor(createMissing);
+  assertBinding(envelope,binding);
+  if(envelope.binding.digest!==binding.digest)throw sourceRefusal("binding_changed","CONFLICT");
   if(!isSnapshotBinding(envelope.binding))throw sourceRefusal("acquisition_mismatch");
   if(!Number.isSafeInteger(envelope.version+4))throw sourceRefusal("state_version_exhausted");
   if(!options.snapshot)throw sourceRefusal("snapshot_file_required");
   const snapshot=decodeSnapshot(await selectedBytes(options.snapshot,SNAPSHOT_MAX_BYTES,home,c.root));
-  const run:LinkedSnapshotOptions={bound:c.bound,snapshot,previousBindingDigest:envelope.binding.consent.core_binding_digest,
+  const run:LinkedSnapshotOptions={createMissing,resume:options.resume,bound:c.bound,snapshot,previousBindingDigest:envelope.binding.consent.core_binding_digest,
     content:{bundle:c.bundle,registry:c.registry,okfVersion:c.okfVersion},actor,signals:{feedKind:c.sourceKind},
-    checkpoint:envelope,envelopeOverheadBytes:capacityOverhead(envelope),maxEnvelopeBytes:SOURCE_STATE_MAX_BYTES};
-  const digest=sourceDigest({v:1,acquisition:"local-snapshot",binding:c.binding.digest,snapshot:snapshot.sha256,state_version:envelope.version,actor});
-  return {c,envelope,snapshot,run,digest};
+    checkpoint:{observation:envelope.observation,accepted:envelope.accepted,pendingCreation:envelope.pendingCreation},envelopeOverheadBytes:capacityOverhead(envelope),maxEnvelopeBytes:SOURCE_STATE_MAX_BYTES};
+  const digest=sourceDigest({v:1,acquisition:"local-snapshot",binding:binding.digest,snapshot:snapshot.sha256,state_version:envelope.version,actor,...(options.resume?{resume:true}:{})});
+  return {c,binding,envelope,snapshot,run,digest};
 }
 export async function runLocalSnapshot(feed:string,options:SnapshotOptions,deps:SnapshotDeps={}):Promise<Record<string,unknown>> {
   try {
@@ -110,11 +115,13 @@ export async function runLocalSnapshot(feed:string,options:SnapshotOptions,deps:
     if(!options.accept){
       const p=await prepared(feed,options,home);
       const admission=await previewLinkedSnapshot(p.run);
-      return {operation:"source snapshot run",source:feed,status:"input_preview",effects_planned:false,applied:false,digest:p.digest,binding_digest:p.c.binding.digest,
+      return {operation:"source snapshot run",source:feed,status:"input_preview",effects_planned:false,applied:false,digest:p.digest,binding_digest:p.binding.digest,
         sha256:p.snapshot.sha256,resource:p.c.bound.resource,generation:admission.generation,current_generation:admission.currentGeneration,observation:admission.observation,
-        records:admission.records,bytes:p.snapshot.byteLength,capacity:admission.capacity,owned_fields:p.c.bound.policy.owned_fields,
+        records:admission.records,linked:admission.linked,without_unique_link:admission.records-admission.linked,
+        create_missing:p.run.createMissing,create_candidates:admission.candidates,resume_required:admission.resumeRequired,bytes:p.snapshot.byteLength,capacity:admission.capacity,owned_fields:p.c.bound.policy.owned_fields,
         policy:{auto_apply:p.c.bound.policy.auto_apply,needs_review:p.c.bound.policy.needs_review,completeness:p.c.bound.source.completeness},
-        effects:"Target-document effects have not been evaluated; execution may hold conflicts."};
+        effects:admission.resumeRequired?"Interrupted creation. Inspect the bundle, then preview and accept with --resume using the same file and actor.":
+          p.run.createMissing?"Creation candidates are rechecked on execution.":"Linked only. Records without a unique link will not create documents."};
     }
     // Only resolve the lock identity before entry; all accepted facts and the one execution index
     // are reread under the existing root/feed lock. Preview never initializes private state.
@@ -126,10 +133,10 @@ export async function runLocalSnapshot(feed:string,options:SnapshotOptions,deps:
         await previewLinkedSnapshot(p.run);
         throw sourceRefusal("snapshot_input_changed","CONFLICT");
       }
-      const {c,envelope}=p;
-      const {receipt,applied,refused,commitError,findingRefusals}=await runLinkedSnapshot(p.run,checkpointPublisher(file,envelope,home,deps.publish));
-      const summary={operation:"source snapshot run",source:feed,status:"executed",effects_planned:false,applied:applied>0,applied_count:applied,refused_count:refused,
-        digest:p.digest,binding_digest:c.binding.digest,sha256:receipt.sha256,generation:receipt.generation,observation:receipt.observation,outcome:receipt.outcome,
+      const {binding,envelope}=p;
+      const {receipt,created,updated,applied,refused,commitError,findingRefusals}=await runLinkedSnapshot(p.run,checkpointPublisher(file,envelope,home,deps.publish));
+      const summary={operation:"source snapshot run",source:feed,status:"executed",effects_planned:false,created,updated,applied:created>0||applied>0,applied_count:applied,refused_count:refused,
+        digest:p.digest,binding_digest:binding.digest,sha256:receipt.sha256,generation:receipt.generation,observation:receipt.observation,outcome:receipt.outcome,
         ...(receipt.reason===undefined?{}:{reason:publicSourceReason(receipt.reason)}),
         ...(receipt.reason==="commit_failed"?{refusal:commitRefusal(commitError)}:{}),retry:receipt.retry,pages:receipt.pages,held:receipt.held,pending:receipt.pending,changes:receipt.changes,
         pass:receipt.pass,diagnostic_count:receipt.diagnostics.length,finding_count:receipt.findings.length,

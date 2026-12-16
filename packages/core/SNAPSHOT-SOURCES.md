@@ -45,8 +45,8 @@ A complete declaration must name a `scope` logical label. A complete input must 
 scope and the declaration must itself be complete. Partial inputs never count missing records.
 Complete inputs use the existing missing threshold and review signals; they do not delete targets.
 Mapping gaps, supported null clears, list sets, value tables and human conflicts follow the
-existing mapping and record-overlay owners. A target must be deliberately authored and linked;
-there is no domain-document mirroring.
+existing mapping and record-overlay owners. By default, only deliberately linked documents receive updates.
+The local opt-in below can also establish new targets.
 
 ## Admission and publication
 
@@ -88,14 +88,21 @@ const { receipt, applied, refused } = await runLinkedSnapshot(input, publishChec
 `previousBindingDigest` is null on first use and the stored `bound.bindingDigest` thereafter.
 Use the declaration's actual Kind for `feedKind`. The host controls consent and must reject stale
 approvals. The runner repeats admission, builds one identity index for execution, reconciles
-previously observed data, then processes the input. Counts refer to effects, not unique documents.
+previously observed data, then processes the input. The `created` and `updated` counts distinguish unique documents from overlay effects.
+Leave `createMissing` off for linked-only updates. For an explicit local opt-in on a new binding,
+pass it to preview and run. Persist that choice with approval. The target must allow automatic
+new records, own the title and supply all required fields. Inspect `linked`, `candidates` and
+`resumeRequired` in the preview. At most 100 documents can be created per run.
 Treat results and errors as private. Never display raw diagnostics or commit errors to other users.
 
-`publishCheckpoint(next)` can run more than once. Replace the observation and accepted values
+`publishCheckpoint(next)` can run more than once. Replace the entire checkpoint, including any pendingCreation marker,
 atomically, checking the durable version and final byte limit each time. Throw on failure.
 Reserve `envelopeOverheadBytes` for wrapper fields, binding, summary, version growth, punctuation
 and final newline against `maxEnvelopeBytes`. A failed publication can follow target writes.
-Reload the last durable pair and retry with the same input. For a custom consumer using
+Reload the durable checkpoint. When pendingCreation is present, require explicit authorization
+before passing `resume: true` with the same input and actor. The marker holds the original time
+and expected target hashes. Approval permits matching files to be adopted and absent ones created.
+A different file at a pending destination blocks recovery. There is no batch rollback. For a custom consumer using
 `observeSnapshot` directly, retain the original admission capacity basis through reconciliation.
 
 The run receipt adds `observation:"new"|"replay"`, generation, exact hash and capacity facts.

@@ -49,7 +49,7 @@ interface PageDiff {
  * Diff one page against the stored records. Within a page the last occurrence of an id wins and is
  * diffed against the stored entry, so every change's `before` is what the overlay last accepted.
  */
-function diffPage(state: SourceState, page: ObservePage<unknown>, bound: BoundFeed, observedAt: string): PageDiff {
+export function diffPage(state: Pick<SourceState, "records">, page: ObservePage<unknown>, bound: BoundFeed, observedAt: string): PageDiff {
   const diagnostics: MappingDiagnostic[] = [];
   const profileDiagnostics: ProfileDiagnostic[] = [...(page.diagnostics ?? [])].map((d) => ({ ...d }));
   const last = new Map<string, ReturnType<typeof mapRecord>>();

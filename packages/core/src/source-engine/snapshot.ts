@@ -19,7 +19,8 @@ export const SNAPSHOT_MAX_RECORDS = 10_000;
 export const SNAPSHOT_PROFILE = Object.freeze({ id: "local-snapshot", version: 1 });
 export const SNAPSHOT_REFUSAL_CODES = ["SNAPSHOT_DECLARATION_INVALID", "SNAPSHOT_INPUT_INVALID", "SNAPSHOT_TOO_LARGE", "SNAPSHOT_RESOURCE_MISMATCH",
   "SNAPSHOT_SCOPE_MISMATCH", "SNAPSHOT_IDENTITY_INVALID", "SNAPSHOT_IDENTITY_DUPLICATE", "SNAPSHOT_STATE_INVALID", "SNAPSHOT_BINDING_CHANGED",
-  "SNAPSHOT_GENERATION_ROLLBACK", "SNAPSHOT_GENERATION_COLLISION", "SNAPSHOT_CAPACITY_EXCEEDED", "SNAPSHOT_CAPACITY_INVALID"] as const;
+  "SNAPSHOT_GENERATION_ROLLBACK", "SNAPSHOT_GENERATION_COLLISION", "SNAPSHOT_CAPACITY_EXCEEDED", "SNAPSHOT_CAPACITY_INVALID",
+  "SNAPSHOT_CREATION_POLICY_INVALID", "SNAPSHOT_CREATION_LIMIT", "SNAPSHOT_TARGET_CONFLICT", "SNAPSHOT_RESUME_REQUIRED"] as const;
 export type SnapshotRefusalCode = typeof SNAPSHOT_REFUSAL_CODES[number];
 export class SnapshotRefusal extends Error {
   readonly code: SnapshotRefusalCode;
@@ -131,6 +132,7 @@ export interface SnapshotAdmissionOptions {
   capacity: SnapshotCapacityInput;
 }
 export interface SnapshotAdmission {
+  linked: number;
   observation: "new" | "replay";
   generation: number;
   currentGeneration: number | null;
@@ -210,6 +212,10 @@ function snapshotStateValid(value: unknown): value is SourceState {
 
 /** All refusal checks are pure and precede reconciliation, pending retries, Findings and writes. */
 export function admitSnapshot(options: SnapshotAdmissionOptions): SnapshotAdmission {
+  return prepareSnapshotAdmission(options).admission;
+}
+
+export function prepareSnapshotAdmission(options: SnapshotAdmissionOptions) {
   const { bound, state } = options;
   const snapshot = decodeSnapshot(options.snapshot.bytes);
   if (bound.acquisition !== "local-snapshot" || bound.source.profile !== SNAPSHOT_PROFILE.id || !resourceValid(bound.resource)
@@ -239,8 +245,12 @@ export function admitSnapshot(options: SnapshotAdmissionOptions): SnapshotAdmiss
     if (ids.has(identity.id)) return refuse("SNAPSHOT_IDENTITY_DUPLICATE");
     ids.add(identity.id);
   }
-  return { observation, generation: snapshot.data.generation, currentGeneration, sha256: snapshot.sha256, records: ids.size,
-    capacity: capacityFacts(bound, snapshot, state, options.capacity) };
+  const capacity = capacityFacts(bound, snapshot, state, options.capacity);
+  let linked = 0;
+  for (const id of ids) if (options.capacity.overlays.lookup(bound.resource, id, { type: bound.kind.governs }).length === 1) linked++;
+  const admission: SnapshotAdmission = { linked, observation, generation: snapshot.data.generation, currentGeneration, sha256: snapshot.sha256, records: ids.size,
+    capacity };
+  return { admission, snapshot };
 }
 
 export interface ObserveSnapshotOptions {
@@ -261,9 +271,9 @@ export interface SnapshotRunReceipt extends SourceRunReceipt {
 }
 /** One finite acquisition. Admission refusals throw; runtime commit/store failures use the receipt. */
 export async function observeSnapshot(options: ObserveSnapshotOptions): Promise<SnapshotRunReceipt> {
-  const bound = structuredClone(options.bound), snapshot = decodeSnapshot(options.snapshot.bytes);
+  const bound = structuredClone(options.bound), input = new Uint8Array(options.snapshot.bytes);
   const stored = await options.state.read(bound.policy.feed);
-  const admission = admitSnapshot({ bound, snapshot, state: stored?.state ?? null, previousBindingDigest: options.previousBindingDigest, capacity: options.capacity });
+  const { admission, snapshot } = prepareSnapshotAdmission({ bound, snapshot: { ...options.snapshot, bytes: input }, state: stored?.state ?? null, previousBindingDigest: options.previousBindingDigest, capacity: options.capacity });
   const observedAt = (options.now ?? (() => new Date()))().toISOString();
   const receipt: SnapshotRunReceipt = { feed: bound.policy.feed, provider: bound.resource, source: bound.source.name, profile: { ...SNAPSHOT_PROFILE },
     mode: "complete", observed_at: observedAt, outcome: "observed", retry: true, pages: 0, held: 0, pending: Object.keys(stored?.state.pending ?? {}).length,
