@@ -1,4 +1,4 @@
-// The CLI's fake of `bundles.create.v1` (`support/fake-hosted-create.ts`) against the golden
+// The CLI's fake of `bundles.import.v1` (`support/fake-hosted-create.ts`) against the golden
 // exchanges captured from the real hosted gateway (core's `test/fixtures/hosted-bundle-create-v1/`).
 // For every exchange the fake is driven into the same situation and sent the captured request; it
 // must answer with the same status, the same grammar headers and a body of the same shape: the
@@ -81,7 +81,7 @@ const SITUATIONS: Readonly<Record<string, { options?: FakeCreateHostOptions; bef
   "bundle-create-commit-200-created": { before: ["bundle-create-begin-200-staging", "bundle-create-stage-200-staging", "bundle-create-blob-200-ok"] },
 });
 
-test("every captured bundles.create.v1 exchange is driven here", () => {
+test("every captured bundles.import.v1 exchange is driven here", () => {
   assert.deepEqual(index.exchanges.map((row) => row.name).sort(), Object.keys(SITUATIONS).sort());
 });
 

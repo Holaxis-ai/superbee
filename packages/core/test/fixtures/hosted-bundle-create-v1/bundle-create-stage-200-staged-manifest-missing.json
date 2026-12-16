@@ -19,7 +19,7 @@
     "headers": {
       "content-type": "application/json"
     },
-    "body": "{\"ok\":false,\"operationId\":\"bundles.create.v1\",\"error\":{\"code\":\"staged_manifest_missing\",\"message\":\"No staged manifest for this creation and plan hash. Send bundle-create-begin again, then retry.\",\"retryable\":false,\"writeState\":\"not_applied\"}}",
+    "body": "{\"ok\":false,\"operationId\":\"bundles.import.v1\",\"error\":{\"code\":\"staged_manifest_missing\",\"message\":\"No staged manifest for this creation and plan hash. Send bundle-create-begin again, then retry.\",\"retryable\":false,\"writeState\":\"not_applied\"}}",
     "truncated": false
   }
 }

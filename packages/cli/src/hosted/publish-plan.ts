@@ -1,5 +1,5 @@
 // The plan `superbee publish --to hosted` shows and sends:
-// the whole bundle as one `bundles.create.v1` request when it fits that request's bounds, and
+// the whole bundle as one `bundles.import.v1` request when it fits that request's bounds, and
 // otherwise as a staged creation (a manifest, parts of about 1 MiB, raw blobs, then commits; the
 // "Staged creation" section there), every bound the host enforces checked here first, and what
 // will not travel. Reads the folder and local Git only.
@@ -277,7 +277,7 @@ function okfVersionOf(rootIndex: string | null): PublishEdition | "unsupported" 
 
 /**
  * Kind problems that would make the created bundle refuse edits, found with core's one rule for
- * what a strict host write refuses (`bundleKindFindings`), which `bundles.create.v1` also applies:
+ * what a strict host write refuses (`bundleKindFindings`), which `bundles.import.v1` also applies:
  * every hosted write refuses while the Kind registry has a warning, and each document is prepared
  * as its first hosted edit, so a timestamp or actor the write supplies is not a problem.
  */
@@ -539,7 +539,7 @@ function distinctBytes(entries: readonly { version: string; bytes: number }[]): 
   return [...new Map(entries.map((entry) => [entry.version, entry.bytes])).values()].reduce((sum, bytes) => sum + bytes, 0);
 }
 
-/** The `bundles.create.v1` request body. */
+/** The `bundles.import.v1` request body. */
 export function createBody(plan: PlanContent, target: { workspace: string; bundleId: string; name: string }): Record<string, unknown> {
   return {
     workspace: target.workspace,

@@ -520,7 +520,7 @@ function intercepting(fake: FakeCreateHost, answer: (route: string, count: numbe
   return Object.assign(Object.create(Object.getPrototypeOf(fake) as object) as FakeCreateHost, fake, { fetch: wrapped });
 }
 const refusalAnswer = (code: string, message: string) =>
-  new Response(JSON.stringify({ ok: false, operationId: "bundles.create.v1", error: { code, message, retryable: false, writeState: "not_applied" } }), { status: 200, headers: { "content-type": "application/json" } });
+  new Response(JSON.stringify({ ok: false, operationId: "bundles.import.v1", error: { code, message, retryable: false, writeState: "not_applied" } }), { status: 200, headers: { "content-type": "application/json" } });
 
 test("a refusal after the host reserved the id keeps the request id, and the same command then finishes the creation", async () => {
   const h = await harness();
