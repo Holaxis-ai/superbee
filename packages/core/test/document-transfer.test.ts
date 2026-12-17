@@ -1328,7 +1328,7 @@ test("records left by a stopped apply are not finished once the plan they were w
   const before = await versionsOf(fx.target);
   await assert.rejects(applyDocumentTransfer(bulkRequest(fx), plan.plan_token!), (error: unknown) => {
     assert.ok(error instanceof TransferConflictError, String(error));
-    assert.match(error.message, /stopped after writing .* of \d+ records, and the plan has changed since; delete those records and plan again/);
+    assert.match(error.message, /stopped after writing .* of \d+ records, and the plan or those records have changed since; delete those records and plan again/);
     return true;
   });
   assert.deepEqual(await versionsOf(fx.target), before, "nothing is written for a plan that is no longer the one journaled");
@@ -1410,4 +1410,55 @@ test("a refresh waits for every record of the import, names its own part, and ch
   const { doc } = await fx.target.read(ids[0]!);
   await fx.target.write(ids[0]!, { ...doc, frontmatter: { ...doc.frontmatter, from_bundle_id: "other-bundle" } });
   await assert.rejects(planDocumentRefresh(refreshOf(fx, last)), /does not describe the same import/);
+});
+
+test("a stopped record that no longer says what the plan writes is not adopted, so no copy goes unjournaled", async () => {
+  const ids = await bulkRecordIds();
+  const edits: Array<[string, (frontmatter: Frontmatter) => Frontmatter]> = [
+    ["an entry dropped", (fm) => ({ ...fm, entries: (fm.entries as unknown[]).slice(1) })],
+    ["an entry added", (fm) => ({ ...fm, entries: [...(fm.entries as unknown[]), { source: "memo", source_version: "sha256:" + "0".repeat(64), target: "memo" }] })],
+    ["another source named", (fm) => ({ ...fm, from_label: "elsewhere" })],
+    ["its counts changed", (fm) => ({ ...fm, counts: { ...(fm.counts as object), documents: 1 } })],
+  ];
+  for (const [name, edit] of edits) {
+    const fx = await bulkFixture(ROWS, new CrashingBackend(ids[2]!));
+    const plan = await planDocumentTransfer(bulkRequest(fx));
+    const stopped = await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!).then(() => null, (e: unknown) => e);
+    assert.ok(stopped instanceof TransferInterrupted && stopped.recordsWritten?.length === 2, String(stopped));
+    const { doc } = await fx.target.read(ids[1]!);
+    await fx.target.write(ids[1]!, { ...doc, frontmatter: edit(doc.frontmatter) });
+    const before = await versionsOf(fx.target);
+    await assert.rejects(applyDocumentTransfer(bulkRequest(fx), plan.plan_token!), (error: unknown) => {
+      assert.ok(error instanceof TransferConflictError, `${name}: ${String(error)}`);
+      assert.match(error.message, /those records have changed since; delete those records and plan again/, name);
+      return true;
+    });
+    assert.deepEqual(await versionsOf(fx.target), before, `${name}: nothing is written`);
+  }
+  // The body is part of what the plan writes too.
+  const fx = await bulkFixture(ROWS, new CrashingBackend(ids[2]!));
+  const plan = await planDocumentTransfer(bulkRequest(fx));
+  await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!).catch(() => undefined);
+  const { doc } = await fx.target.read(ids[0]!);
+  await fx.target.write(ids[0]!, { ...doc, body: `${doc.body}Edited.\n` });
+  await assert.rejects(applyDocumentTransfer(bulkRequest(fx), plan.plan_token!), /have changed since/);
+});
+
+test("records written after a stop are laid out like the ones written before it", async () => {
+  const ids = await bulkRecordIds();
+  const fx = await bulkFixture(ROWS, new CrashingBackend(ids[1]!));
+  const plan = await planDocumentTransfer(bulkRequest(fx));
+  await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!).catch(() => undefined);
+  await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!);
+  const keys = async (id: ConceptId) => Object.keys((await fx.target.read(id)).doc.frontmatter);
+  assert.deepEqual(await keys(ids[1]!), await keys(ids[0]!));
+});
+
+test("re-applying an import whose record is mid-refresh still says to resume it", async () => {
+  const fx = await fixture();
+  const plan = await planDocumentTransfer(fx.request());
+  await applyDocumentTransfer(fx.request(), plan.plan_token!);
+  const { doc } = await fx.target.read(plan.record.id);
+  await fx.target.write(plan.record.id, { ...doc, frontmatter: { ...doc.frontmatter, promotion_state: "refreshing", refresh: { plan_token: "document-transfer/v1:refresh:sha256:" + "0".repeat(64), entries: [] } } });
+  await assert.rejects(applyDocumentTransfer(fx.request(), plan.plan_token!), /is still refreshing; resume it to finish/);
 });

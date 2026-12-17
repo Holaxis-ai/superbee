@@ -59,7 +59,7 @@ import { CONVENTIONS_PREFIX, type KindRegistry } from "./kinds.js";
 import { emitLinkHref } from "./link-emit.js";
 import { classifyConceptLink, extractMarkdownLinkSpans, maskMarkdownCode, rewriteMarkdownLinks, type MarkdownLinkSpan } from "./links.js";
 import { authoredOkfActorForms, isOkfActor } from "./okf-actor.js";
-import { isOkfRecord, okfRows } from "./okf-authored-values.js";
+import { isOkfRecord, okfRows, okfValuesEqual } from "./okf-authored-values.js";
 import { SUPERBEE_UPDATED_BY_FIELD } from "./mutation-attribution.js";
 import { assertCanonicalNewDocumentId, assertSafeConceptId, compareStorageKeys, isReservedFile, pathFromConceptId, trimTrailingSlashes } from "./paths.js";
 import { isQualifiedHref, parseQualifiedHref, qualifiedHref } from "./qualified-links.js";
@@ -773,6 +773,25 @@ function partitionJournal(rows: readonly JournalRow[], recordId: ConceptId, head
   return low === 0 ? undefined : split(low);
 }
 
+/** A planned record's frontmatter carrying `token`, with every key where an ordinary apply writes it. */
+function recordWithToken(frontmatter: Frontmatter, token: string): Frontmatter {
+  if (frontmatter.plan_token === token) return structuredClone(frontmatter);
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(frontmatter)) {
+    if (key === "plan_token") continue;
+    if (key === "parts" || (key === "counts" && frontmatter.parts === undefined)) out.plan_token = token;
+    out[key] = structuredClone(value);
+  }
+  if (out.plan_token === undefined) out.plan_token = token;
+  return out as Frontmatter;
+}
+
+/** True when a record on disk still says exactly what the plan would write for it. */
+function isPlannedRecord(stored: OkfDocument, planned: { frontmatter: Frontmatter; body: string }, token: string): boolean {
+  const expected = recordWithToken(planned.frontmatter, token);
+  return stored.body === planned.body && Object.entries(expected).every(([key, value]) => okfValuesEqual(stored.frontmatter[key], value));
+}
+
 function recordBody(recordId: ConceptId, plan: Pick<TransferPlan, "from" | "entries">): string {
   const lines = [
     `Imported ${plan.entries.length} document${plan.entries.length === 1 ? "" : "s"} from the bundle ` +
@@ -1184,16 +1203,22 @@ export async function applyDocumentTransfer(
       if (read.doc.frontmatter.type !== PROMOTION_TYPE || read.doc.frontmatter.plan_token !== token) {
         throw new TransferConflictError([{ code: "record_exists", target: id, detail: `'${id}' exists and is not a record of this plan` }]);
       }
-      members.push({ id, read, record: parseRecord(id, read.doc) });
+      try {
+        members.push({ id, read, record: parseRecord(id, read.doc) });
+      } catch (error) {
+        // An apply refuses as an apply does: there is nothing here for a resume to finish.
+        if (!(error instanceof TransferResumeConflict)) throw error;
+        throw new TransferConflictError([{ code: "record_exists", target: id, detail: `'${id}' carries this plan's token but is not a record it could have written: ${error.message}` }]);
+      }
     }
     if (members.length === ids.length) {
       // Idempotence: the same token applied again after it completed is a no-op success.
-      const open = members.find((member) => member.record.state === "applying");
-      if (open) throw new TransferConflictError([{ code: "record_exists", target: open.id, detail: `'${open.id}' from this plan is still applying; resume it to finish` }]);
-      const results = members.map((member) => ({ ...appliedResult(member.id, member.read.version, member.record.entries, false), state: member.record.state as "applied" | "refreshing" }));
+      const open = members.find((member) => member.record.state !== "applied");
+      if (open) throw new TransferConflictError([{ code: "record_exists", target: open.id, detail: `'${open.id}' from this plan is still ${open.record.state}; resume it to finish` }]);
+      const results = members.map((member) => appliedResult(member.id, member.read.version, member.record.entries, false));
       return {
         record: results[0]!.record,
-        ...(results.length > 1 ? { records: results.map((r) => ({ ...r.record, state: r.state })) } : {}),
+        ...(results.length > 1 ? { records: results.map((r) => r.record) } : {}),
         written: results.flatMap((r) => r.written),
         changed: false,
         ...receipt,
@@ -1201,14 +1226,16 @@ export async function applyDocumentTransfer(
     }
     // Some records are missing, so the apply stopped while writing them and no document exists.
     // Finishing is safe only if this is still the plan those records were written for.
-    const untouched = members.every((member) => member.record.state === "applying" && member.record.entries.every((entry) => entry.target_version === undefined));
+    // The token is written in every record, so carrying it proves nothing about the rest: each
+    // record must still say exactly what this plan writes for it, or a copy would go unjournaled.
     const samePlan = tokenWithoutRecords === token && ids.length === planned.length && ids.every((id, index) => id === planned[index]!.id);
-    if (!untouched || !samePlan) {
+    const untouched = samePlan && members.every((member) => isPlannedRecord(member.read.doc, planned[ids.indexOf(member.id)]!, token));
+    if (!untouched) {
       const left = members.map((member) => `'${member.id}'`).join(", ");
       throw new TransferConflictError([{
         code: "record_exists",
         target: plan.record.id,
-        detail: `an earlier apply of this token stopped after writing ${left} of ${ids.length} records, and the plan has changed since; delete ${members.length === 1 ? "that record" : "those records"} and plan again`,
+        detail: `an earlier apply of this token stopped after writing ${left} of ${ids.length} records, and the plan or ${members.length === 1 ? "that record has" : "those records have"} changed since; delete ${members.length === 1 ? "that record" : "those records"} and plan again`,
       }]);
     }
     for (const member of members) recordVersions.set(member.id, member.read.version);
@@ -1231,7 +1258,7 @@ export async function applyDocumentTransfer(
         ...writes,
         id: record.id,
         mode: "create-only",
-        buildCandidate: () => ({ frontmatter: { ...structuredClone(record.frontmatter), plan_token: token }, body: record.body }),
+        buildCandidate: () => ({ frontmatter: recordWithToken(record.frontmatter, token), body: record.body }),
       })).version);
     } catch (error) {
       const left = [...recordVersions.keys()];
