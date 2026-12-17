@@ -48,6 +48,7 @@ import { versionOfBytes } from "@superbee/core/versioning";
 import type { GitBoardFacts } from "../bundle-home.js";
 import { digestOf, findPathCollision } from "./projection.js";
 import { FRONTMATTER_JSON_BYTES, unsendable, utf8 } from "./sync-scan.js";
+import { unportableEntryPath } from "@superbee/core/portable-export-contract";
 import { foldPath, stripHostText } from "@superbee/core";
 
 type PublishEdition = ReturnType<typeof resolveOkfAuthoringVersion>;
@@ -350,8 +351,13 @@ export async function planPublish(
       skipped.push({ path: entry.rel, reason: "not a plain file" });
       continue;
     }
+    const reservedFile = isReservedFile(entry.rel);
+    if ((reservedFile || !entry.rel.endsWith(".md")) && unportableEntryPath(entry.rel)) {
+      blockers.push({ path: entry.rel, reason: "unsafe_path", message: `${entry.rel} cannot be extracted from a portable archive. Rename it or move it outside the bundle.` });
+      continue;
+    }
     const bytes = await fs.readFile(path.join(folder, entry.rel));
-    if (isReservedFile(entry.rel)) {
+    if (reservedFile) {
       const text = utf8(bytes);
       if (text === null) {
         blockers.push({ path: entry.rel, reason: "not_utf8", message: `${entry.rel} is a reserved file that is not UTF-8 text` });
@@ -389,7 +395,7 @@ export async function planPublish(
       continue;
     }
     if (nonCanonicalDocumentId(id) !== null) {
-      blockers.push({ path: entry.rel, reason: "document_id_not_canonical", message: `${entry.rel} is not in its canonical spelling (a segment starts or ends with a space or an invisible format character, holds a format character other than a joiner, or is not NFC); rename it` });
+      blockers.push({ path: entry.rel, reason: "document_id_not_canonical", message: `${entry.rel} is not in its canonical spelling (a segment starts or ends with a space or an invisible format character, holds a format character other than a joiner, is not NFC, or cannot be extracted from an archive); rename it` });
       continue;
     }
     const refusal = unsendable(id, entry.rel, bytes, null, { bundleId: "publish", okfVersion, documentInputBytes });

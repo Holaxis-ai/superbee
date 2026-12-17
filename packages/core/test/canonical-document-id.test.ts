@@ -6,10 +6,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { nonCanonicalDocumentId } from "../src/paths.js";
+import { nonCanonicalDocumentId } from "../src/new-document-id.js";
 import { nonCanonicalDocumentId as fromStorage } from "../src/storage.js";
 import { nonCanonicalDocumentId as fromRoot } from "../src/index.js";
-import { assertCanonicalNewDocumentId } from "../src/paths.js";
+import { assertCanonicalNewDocumentId } from "../src/new-document-id.js";
 import { FilesystemIdentityAliasError, NonCanonicalDocumentIdError } from "../src/errors.js";
 import { deleteDoc, readDoc, writeDocVersionedGuarded } from "../src/engine.js";
 import { mutateDocument, type MutateDocumentOptions } from "../src/document-mutation.js";
@@ -173,4 +173,11 @@ test("canonical id: a suggestion that is itself an alias of an existing entry is
       && / Choose a different id\.$/.test(error.message) && !/ Use '/.test(error.message),
   );
   assert.deepEqual(await backend.list(), []);
+});
+
+test("new document names survive extraction beside the archive manifest", () => {
+  for (const id of ["notes/.hidden", "bad./one", "notes/NUL.txt", "COM8/one", "SUPERBEE-EXPORT.json/one", "a".repeat(65533)])
+    assert.equal(nonCanonicalDocumentId(id), "unportable_path");
+  for (const id of ["notes/NULsafe", "notes/ok.", "superbee-export.json", "COM10/one"])
+    assert.equal(nonCanonicalDocumentId(id), null);
 });

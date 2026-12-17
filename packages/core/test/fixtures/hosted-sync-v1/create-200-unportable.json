@@ -1,0 +1,26 @@
+{
+  "name": "create-200-unportable",
+  "description": "A new document in a hidden folder cannot round-trip through an archive.",
+  "route": "/sync/v1/create",
+  "rows": [
+    "200 document_id_not_canonical"
+  ],
+  "request": {
+    "method": "POST",
+    "headers": {
+      "content-type": "application/json",
+      "x-superbee-write-request": "4a2f9c1e-8b3d-4e6f-9a1b-000000000063",
+      "x-superbee-checkout": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "body": "{\"bundleId\":\"notes.a\",\"documentId\":\".hidden/note\",\"expectAbsent\":true,\"frontmatter\":{\"type\":\"Note\"},\"body\":\"hidden\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-superbee-write-settled": "4a2f9c1e-8b3d-4e6f-9a1b-000000000063"
+    },
+    "body": "{\"ok\":false,\"operationId\":\"documents.create.v1\",\"error\":{\"code\":\"document_id_not_canonical\",\"message\":\"Nothing was saved. Choose a portable document id in NFC with no hidden names, device names, trailing dots, edge whitespace, invisible formatting or conflicts with superbee-export.json.\",\"retryable\":false,\"writeState\":\"not_applied\"}}",
+    "truncated": false
+  }
+}

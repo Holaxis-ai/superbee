@@ -25,7 +25,7 @@ import {
 } from "./paths.js";
 
 // The export's path and archive rules, with no Node built-ins, for a writer in a runtime without them.
-export { EXPORT_FORMAT, EXPORT_MANIFEST, crc32, findEntryCollision, unsafeEntrySegment } from "./portable-export-contract.js";
+export { EXPORT_FORMAT, EXPORT_MANIFEST, crc32, findEntryCollision, unportableEntryPath, unsafeEntrySegment } from "./portable-export-contract.js";
 export type { UnsafeEntrySegmentReason } from "./portable-export-contract.js";
 
 /**

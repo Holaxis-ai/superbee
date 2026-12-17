@@ -346,7 +346,7 @@ test("fetch carrier: the acknowledgement rides X-Superbee-Recreate, and a malfor
 
 const ID_REFUSALS = {
   document_id_not_canonical:
-    "The document id is not canonical: a path segment starts or ends with whitespace, or the id is not in Unicode NFC. Nothing was saved; create it under its canonical spelling.",
+    "Nothing was saved. Choose a portable document id in NFC with no hidden names, device names, trailing dots, edge whitespace, invisible formatting or conflicts with superbee-export.json.",
   document_id_collision:
     "Another document's id differs from this one only by letter case or Unicode form, so the two would be one file on a case-insensitive filesystem. Nothing was saved; use that document or choose a distinct id.",
 } as const;

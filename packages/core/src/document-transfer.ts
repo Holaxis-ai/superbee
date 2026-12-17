@@ -53,7 +53,8 @@ import { classifyConceptLink, extractMarkdownLinkSpans, maskMarkdownCode, rewrit
 import { authoredOkfActorForms, isOkfActor } from "./okf-actor.js";
 import { isOkfRecord, okfRows } from "./okf-authored-values.js";
 import { SUPERBEE_UPDATED_BY_FIELD } from "./mutation-attribution.js";
-import { assertCanonicalNewDocumentId, assertSafeConceptId, compareStorageKeys, isReservedFile, pathFromConceptId, trimTrailingSlashes } from "./paths.js";
+import { assertCanonicalNewDocumentId } from "./new-document-id.js";
+import { assertSafeConceptId, compareStorageKeys, isReservedFile, pathFromConceptId, trimTrailingSlashes } from "./paths.js";
 import { isQualifiedHref, parseQualifiedHref, qualifiedHref } from "./qualified-links.js";
 import { sha256HexOfUtf8 } from "./sha256.js";
 import { OWNED_LOCATIONS, PROMOTION_TYPE, PROMOTIONS_PREFIX, sectionOf } from "./system-documents.js";

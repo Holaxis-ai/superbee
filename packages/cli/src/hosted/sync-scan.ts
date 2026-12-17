@@ -26,7 +26,7 @@ import path from "node:path";
 import { commitLocal, deleteLocal, UNSETTLED_STATES, type LocalBundle } from "@superbee/browser-local";
 import { DOCUMENT_DELETE_KIND, equalJournalValue } from "@superbee/core/journaled-backend";
 import type { MalformedDocumentCode } from "@superbee/core";
-import { assertSafeConceptId, BodyReplaceError, conceptIdFromPath, foldPath, guardDroppedLinks, CONVENTION_TYPE, InvalidInputError, isConventionId, isReservedFile, MalformedDocumentError, okfValuesEqual, parseMarkdown, VersionConflict, type Frontmatter, type JournaledBackend, type OkfDocument, type OkfAuthoringVersion } from "@superbee/core";
+import { assertSafeConceptId, BodyReplaceError, conceptIdFromPath, foldPath, guardDroppedLinks, CONVENTION_TYPE, InvalidInputError, isConventionId, isReservedFile, MalformedDocumentError, nonCanonicalDocumentId, NonCanonicalDocumentIdError, okfValuesEqual, parseMarkdown, VersionConflict, type Frontmatter, type JournaledBackend, type OkfDocument, type OkfAuthoringVersion } from "@superbee/core";
 import { parseLinks } from "@superbee/core/engine";
 import { DELETIONS_HELD_REFUSAL_CODE, MAXIMUM_ACCEPTED_DELETIONS, type HostedDefinitionWrites, type HostedRootWrites, FRONTMATTER_KEY_LIMIT, HOSTED_MANAGED_FIELDS, isPushableProducer, WHOLE_DOCUMENT_BOUNDS, wholeDocumentRequest, WholeDocumentInputError } from "@superbee/core/hosted-transport";
 import { mintRequestId } from "@superbee/core/uncertain-write";
@@ -875,6 +875,12 @@ export async function scanCheckout(context: ScanContext): Promise<ScanReport> {
       continue;
     }
     if (context.preview) {
+      // Preview skips commitLocal, which enforces the new-ID rule on a real scan.
+      const why = stored.document ? null : nonCanonicalDocumentId(id);
+      if (why) {
+        report.held.push(held(id, rel, "not_sendable", new NonCanonicalDocumentIdError(id, why, undefined).message));
+        continue;
+      }
       const dropped = stored.document ? droppedLinksHeld(id, rel, stored.document.doc, bytes, context.okfVersion) : null;
       if (dropped) report.held.push(dropped);
       else report.pending.push(id);

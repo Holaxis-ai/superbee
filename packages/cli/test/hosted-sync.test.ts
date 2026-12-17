@@ -1053,6 +1053,23 @@ test("a lost answer, then an edit, then a busy refusal (concurrent_change) of th
   assert.equal(h.host.writes.filter((call) => call.route === "replace").length, 2, "nothing is sent again");
 });
 
+test("status and sync hold a new unportable document but allow a legacy edit in the same folder", async () => {
+  const host = new FakeHost();
+  const legacy = "superbee-export.json/old";
+  const fresh = "superbee-export.json/new";
+  host.put(legacy, { type: "Note", title: "Old" }, "Old.\n");
+  const h = await harness(host);
+  await edit(h, legacy, (doc) => void (doc.body = "Edited.\n"));
+  await writeFile(path.join(h.folder, fresh + ".md"), "---\ntype: Note\ntitle: New\n---\nNew.\n");
+  const { sync: state } = await hostedStatus((await bindingForPath(h.home, h.folder))!, h.home);
+  assert.deepEqual(state.held_rows, [{ id: fresh, reason: "not_sendable" }]);
+  assert.deepEqual(state.unsent_ids, [legacy]);
+  const { receipt } = await failingSync(h);
+  assert.equal(rowFor(receipt, fresh)?.reason, "not_sendable");
+  assert.equal(hostDoc(h, legacy).body, "Edited.\n");
+  assert.deepEqual(writeRoutes(h).map((call) => call.route), ["replace"]);
+});
+
 test("held files stay as they are and nothing is sent for them", async () => {
   const h = await harness();
   await edit(h, "notes/alpha", (doc) => void (doc.frontmatter.type = "Decision"));
@@ -2065,6 +2082,21 @@ test("a create the host refuses as path_collision is a refused row naming the ke
   assert.equal(later.error.exitCode, 5); assert.equal(sWire.calls.length, 1);
   assert.match(rowFor(later.receipt, sKey)?.message ?? "", /remains local \(re-create it on the host with promote .*--doc-key notes\/Diagram\.png\)/);
   assert.ok((await retainedBlobRows(s)).every(retained => retained.state !== "unknown" && retained.state !== "in_flight"));
+});
+
+test("a reserved manifest blob refusal settles and explains portability without a retry", async () => {
+  const h = await harness(), key = "superbee-export.json", file = path.join(h.folder, key);
+  await writeFile(file, "{}");
+  await admitOfflineBlob({ operation: "promote", key, source: file, dir: h.folder, home: h.home, cwd: h.cwd });
+  const wire = blobAuthority(h, { collides: () => true });
+  h.fetch = wire.fetch;
+  const { receipt } = await failingSync(h);
+  const blobs = receipt?.blobs as { rows: { state: string; message: string }[] };
+  assert.equal(blobs.rows[0]!.state, "refused");
+  assert.match(blobs.rows[0]!.message, /superbee-export\.json was not created.*unsafe to extract/);
+  const later = await failingSync(h);
+  assert.match(rowFor(later.receipt, key)?.message ?? "", /rename.*portable/);
+  assert.equal(wire.calls.length, 1);
 });
 
 test("artifact create refused as path_collision releases its publication: a rerun is refused again, and proceeds once the path is free", async () => {

@@ -81,7 +81,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { buildKindRegistry, CONVENTION_TYPE, headsDigest, inspectDocumentLinks, isConventionId, stringifyDoc, validateAgainstKind, type OkfDocument } from "@superbee/core";
+import { nonCanonicalDocumentId, buildKindRegistry, CONVENTION_TYPE, headsDigest, inspectDocumentLinks, isConventionId, stringifyDoc, validateAgainstKind, type OkfDocument } from "@superbee/core";
 import { versionOfBytes } from "@superbee/core/versioning";
 import { isAcceptedDeletionCount, isAgentLabelVia, isPushableProducer } from "@superbee/core/hosted-transport";
 import { deletionHold } from "../../src/hosted/sync-scan.js";
@@ -999,8 +999,9 @@ export class FakeHost {
   private apply(route: "create" | "replace", operationId: string, body: Record<string, unknown>, recreate: string | null = null, via: string | null = null, producer: string | null = null): Recorded {
     const id = String(body.documentId);
     const existing = this.docs.get(id);
-    if (route === "create" && existing) return { result: failure(operationId, "document_exists", existing.version) };
     if (route === "create") {
+      if (nonCanonicalDocumentId(id)) return { result: failure(operationId, "document_id_not_canonical") };
+      if (existing) return { result: failure(operationId, "document_exists", existing.version) };
       // The tombstone check on a sync create: admitted only when it names the id's latest deletion.
       const latest = this.latestTombstone(id)?.tombstone;
       if ((latest ?? null) !== recreate) return { result: failure(operationId, "version_conflict", latest) };

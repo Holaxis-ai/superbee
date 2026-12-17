@@ -1,3 +1,4 @@
+import { unsafeEntrySegment } from "./portable-export-contract.js";
 import { InvalidInputError } from "./errors.js";
 import { isManagedDocumentMetadataField } from "./managed-document-metadata.js";
 import type { OkfDocument } from "./types.js";
@@ -115,7 +116,8 @@ export function conventionSlugForType(type: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
-  return slug === "" ? "kind" : slug;
+  if (!slug) return "kind";
+  return unsafeEntrySegment(slug) ? `kind-${slug}` : slug;
 }
 
 /** Per-key/per-heading presence over one type's instances — the stats the token binds. */

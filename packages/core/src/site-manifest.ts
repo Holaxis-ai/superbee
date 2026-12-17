@@ -1,5 +1,5 @@
 /** Portable Site declaration grammar. Parsing grants no build, install or publication authority. */
-import { assertSafeBlobKey, assertSafeConceptId, nonCanonicalDocumentId } from "./paths.js";
+import { assertSafeBlobKey, assertSafeConceptId, nonCanonicalSpelling } from "./paths.js";
 import { isJsonData } from "./json-data.js";
 import { isOkfStandardField } from "./okf-standard-fields.js";
 import { isManagedDocumentMetadataField } from "./managed-document-metadata.js";
@@ -60,7 +60,7 @@ function presentationReference(raw: unknown): SitePresentationReference | undefi
 }
 const concept = (raw: unknown): raw is string => {
   if (typeof raw !== "string") return false;
-  try { assertSafeConceptId(raw); return nonCanonicalDocumentId(raw) === null; } catch { return false; }
+  try { assertSafeConceptId(raw); return nonCanonicalSpelling(raw) === null; } catch { return false; }
 };
 const blob = (raw: unknown): raw is string => {
   if (typeof raw !== "string") return false;

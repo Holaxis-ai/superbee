@@ -42,6 +42,14 @@ export function unsafeEntrySegment(segment: string): UnsafeEntrySegmentReason | 
   return null;
 }
 
+/** Archive-only constraints on an otherwise safe bundle-relative file path.
+ * The manifest occupies its root path as a file, so it cannot be a folder either. */
+export function unportableEntryPath(path: string): boolean {
+  const parts = path.split("/");
+  return foldPath(parts[0]!) === EXPORT_MANIFEST || parts.some(part => unsafeEntrySegment(part) !== null)
+    || new TextEncoder().encode(path).length > 0xffff;
+}
+
 /**
  * The first two paths that one folder cannot hold apart: the same file under folding, a file where
  * a folder must be, or one folder spelled two ways (a case-insensitive disk would merge them, and

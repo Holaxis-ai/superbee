@@ -56,3 +56,12 @@ test("JSON data validation has one owner shared with source acquisition",()=>{
  assert.equal(sourceJsonData,isJsonData);
  for(const [value,accepted] of [[{nested:[null,true,3,"text"]},true],[undefined,false],[new Date(),false],[{nested:[undefined]},false],[Infinity,false]] as const)assert.equal(isJsonData(value),accepted);
 });
+
+test("Site references preserve older names while requiring canonical spelling", () => {
+  const doc = base();
+  doc.frontmatter.landing = "notes/AUX";
+  doc.frontmatter.views = ["views/.legacy"];
+  assert.equal(parseSiteManifestDoc(doc).ok, true);
+  doc.frontmatter.landing = "notes/ leading";
+  assert.equal(parseSiteManifestDoc(doc).ok, false);
+});

@@ -86,6 +86,19 @@ test("create: one command promotes the blob + writes the record (no Artifact con
   }
 });
 
+test("create: a device-name title gives both the HTML and record a portable name", async () => {
+  const { dir, html, cleanup } = await makeBundle();
+  try {
+    const receipt = await runJson(["create", html, "--title", "Con", "--dir", dir, "--actor", "process:test"]);
+    assert.equal(receipt.id, "artifacts/artifact-con");
+    assert.equal(receipt.entry, "artifacts/artifact-con.html");
+    assert.deepEqual(await readFile(path.join(dir, String(receipt.entry))), await readFile(html));
+    assert.match(await readFile(path.join(dir, "artifacts/artifact-con.md"), "utf8"), /title: "?Con/);
+  } finally {
+    await cleanup();
+  }
+});
+
 test("create: a second same-title artifact gets a collision-safe id", async () => {
   const { dir, html, cleanup } = await makeBundle();
   try {

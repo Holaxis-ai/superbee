@@ -627,6 +627,28 @@ test("an id the host's canonical spelling refuses blocks before any request; a j
   assert.equal(fake.requests.length, 0);
 });
 
+test("publish blocks the export manifest and unportable reserved folders before sending anything", async () => {
+  const h = await harness();
+  const folder = path.join(h.cwd, "b");
+  await writeBundle(folder);
+  await writeFile(path.join(folder, "superbee-export.json"), "{}");
+  await mkdir(path.join(folder, "SUPERBEE-EXPORT.JSON-alt"));
+  await writeFile(path.join(folder, "SUPERBEE-EXPORT.JSON-alt", "index.md"), "ok");
+  const blocked = ["superbee-export.json"];
+  if (process.platform !== "win32") {
+    await mkdir(path.join(folder, "aux"));
+    await writeFile(path.join(folder, "aux", "index.md"), "reserved");
+    blocked.push("aux/index.md");
+  }
+  const fake = new FakeCreateHost();
+  const preview = await run(h, ["--to", "hosted", "--dir", folder, "--host", HOST], fake);
+  assert.equal(preview.ready, false);
+  const rows = (preview.blockers as { rows: { path: string; reason: string }[] }).rows;
+  assert.deepEqual(rows.map(row => row.path).sort(), blocked.sort());
+  assert.ok(rows.every(row => row.reason === "unsafe_path"));
+  assert.equal(fake.requests.length, 0);
+});
+
 test("a saved conflict copy alone does not block publish, and the preview counts it", async () => {
   const h = await harness();
   const project = path.join(h.cwd, "project");

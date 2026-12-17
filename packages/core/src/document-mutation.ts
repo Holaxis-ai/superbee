@@ -16,7 +16,7 @@ import { appendVerificationEvent, verificationEvents, type AppendVerificationOpt
 import { okfValuesEqual } from "./okf-authored-values.js";
 import { isRequestIdentity } from "./uncertain-write.js";
 import { FilesystemIdentityAliasError, InvalidInputError, NonCanonicalDocumentIdError } from "./errors.js";
-import { assertCanonicalNewDocumentId, nonCanonicalDocumentId, suggestCanonicalDocumentId } from "./paths.js";
+import { assertCanonicalNewDocumentId, nonCanonicalDocumentId, suggestCanonicalDocumentId } from "./new-document-id.js";
 import { kindDeprecationTransition } from "./kind-deprecation.js";
 import { KindConformanceError } from "./kind-conformance-error.js";
 import { undeclaredFieldWarnings } from "./kind-undeclared-fields.js";

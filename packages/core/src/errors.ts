@@ -32,6 +32,7 @@ export class NonCanonicalDocumentIdError extends InvalidInputError {
   readonly existingId: string | undefined;
   constructor(id: string, why: NonCanonicalDocumentId, suggestion: { id: string; exists: boolean } | undefined) {
     const explanation = {
+      unportable_path: "the archive path contains a hidden or device name, ends a segment in a dot or space, conflicts with the manifest, or exceeds the ZIP path limit",
       segment_whitespace: "a path segment starts or ends with whitespace",
       format_character: "a path segment holds an invisible format character",
       not_nfc: "it writes a letter as two characters (a base letter and a separate combining mark) instead of one, and some filesystems treat the two spellings as the same name",
