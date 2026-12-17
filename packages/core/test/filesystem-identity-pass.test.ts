@@ -167,6 +167,30 @@ test("pass does not reuse a listing whose directory times have not settled", asy
   assert.deepEqual(await pass.finish(), []);
 });
 
+test("final checks report the first input error even when its read completed last", async () => {
+  const scripted = new ScriptedPort({ aliasing: true });
+  const [seed, first, second] = scriptedTree(scripted, 3);
+  const { port } = witnessed(scripted);
+  const pass = openObservationPass(port, SCRIPTED_ROOT, settledClock);
+  await pass.observe(seed!, handle => scripted.readAll(handle));
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const held = pass.observe(first!, async handle => {
+    await gate;
+    return scripted.readAll(handle);
+  });
+  await pass.observe(second!, handle => scripted.readAll(handle));
+  release();
+  await held;
+  const error = new Error("first final probe");
+  port.probe = async target => {
+    if (target === path.join(SCRIPTED_ROOT, first!)) throw error;
+    if (target === path.join(SCRIPTED_ROOT, second!)) throw new Error("second final probe");
+    return scripted.probe(target);
+  };
+  await assert.rejects(pass.finish(), actual => actual === error);
+});
+
 test("pass relists when the witness changes and reaches the single-read verdict for a mid-pass alias", async () => {
   const scripted = new ScriptedPort({ aliasing: true });
   const rels = scriptedTree(scripted, 10);

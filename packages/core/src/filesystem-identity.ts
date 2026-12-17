@@ -901,13 +901,15 @@ export interface ObservationPass {
 export function openObservationPass(port: FilesystemIdentityPort, root: string, now: () => number = Date.now): ObservationPass {
   const rootResolved = path.resolve(root);
   const kept = new Map<string, KeptListing>();
-  const reusedVerdicts: ReusedVerdict[] = [];
+  const reusedVerdicts: (ReusedVerdict | undefined)[] = [];
 
   /** Listings for one observation; `reused()` says whether any came from the kept set. */
   const listingsFor = () => witnessedListings(port, kept, now);
 
   return {
     async observe<T>(rel: string, read: (handle: PortHandle, target: string) => Promise<T | null>): Promise<Observation<T>> {
+      // Reserve input order before any I/O. Completion order must not choose the first error.
+      const index = reusedVerdicts.push(undefined) - 1;
       const listings = listingsFor();
       let exact: ReusedVerdict | undefined;
       let observed: Observation<T>;
@@ -921,7 +923,7 @@ export function openObservationPass(port: FilesystemIdentityPort, root: string, 
       }
       if (!listings.reused()) return observed;
       if (observed.state === "absent") return observeExact(port, rootResolved, rel, read);
-      if (exact !== undefined) reusedVerdicts.push(exact);
+      reusedVerdicts[index] = exact;
       return observed;
     },
     async finish() {
@@ -936,7 +938,8 @@ export function openObservationPass(port: FilesystemIdentityPort, root: string, 
         return listing;
       };
       try {
-        const checks = await mapFileReads(reusedVerdicts, verdict => holdsAtEnd(port, rootResolved, verdict, listedAtEnd));
+        const checks = await mapFileReads(reusedVerdicts, async verdict =>
+          verdict === undefined || holdsAtEnd(port, rootResolved, verdict, listedAtEnd));
         checks.forEach((holds, i) => {
           if (!holds) retry.add(reusedVerdicts[i]!.rel);
         });
