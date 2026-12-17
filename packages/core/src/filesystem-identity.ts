@@ -832,11 +832,27 @@ function witnessedListings(
 const prefixListings = new WeakMap<FilesystemIdentityPort, Map<string, KeptListing>>();
 const PREFIX_LISTING_CAPACITY = 64;
 
+/** Overlap a bounded number of filesystem reads. Drain outstanding handles before a
+ * failed batch can be retried, and surface failures in input order, not completion order. */
+export async function mapFileReads<T, R>(items: readonly T[], read: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = [];
+  const width = 8;
+  for (let start = 0; start < items.length; start += width) {
+    const window = items.slice(start, start + width);
+    for (const result of await Promise.allSettled(window.map(item => read(item)))) {
+      if (result.status === "rejected") throw result.reason;
+      results.push(result.value);
+    }
+  }
+  return results;
+}
+
 /**
  * An observation pass: many observations over one bundle that share each directory's listing
  * instead of listing the parent twice per observation. One pass belongs to one bulk operation
- * (a `readMany`, a publication inventory) and to one sequential caller: `observe` calls must not
- * overlap each other or `finish`. Nothing about it is global, and `finish` discards it.
+ * (a `readMany`, a publication inventory). Observations may overlap: each tracks its own reuse
+ * and exact verdict. Racing listings still check their own witnesses. The caller must wait
+ * for every observation to settle before `finish` rechecks the verdicts and discards the pass.
  */
 export interface ObservationPass {
   /** {@link observeExact} for one path, with this pass's listings. Refusals and absence are final. */
@@ -910,18 +926,20 @@ export function openObservationPass(port: FilesystemIdentityPort, root: string, 
     },
     async finish() {
       const retry = new Set<string>();
-      const endListings = new Map<string, Set<string> | null>();
-      const listedAtEnd = async (dir: string): Promise<Set<string> | null> => {
-        if (!endListings.has(dir)) {
-          const listing = await port.entries(dir);
-          endListings.set(dir, listing === null ? null : new Set(listing.map((entry) => entry.name)));
+      const endListings = new Map<string, Promise<Set<string> | null>>();
+      const listedAtEnd = (dir: string) => {
+        let listing = endListings.get(dir);
+        if (!listing) {
+          listing = port.entries(dir).then(entries => entries && new Set(entries.map(entry => entry.name)));
+          endListings.set(dir, listing);
         }
-        return endListings.get(dir)!;
+        return listing;
       };
       try {
-        for (const verdict of reusedVerdicts) {
-          if (!(await holdsAtEnd(port, rootResolved, verdict, listedAtEnd))) retry.add(verdict.rel);
-        }
+        const checks = await mapFileReads(reusedVerdicts, verdict => holdsAtEnd(port, rootResolved, verdict, listedAtEnd));
+        checks.forEach((holds, i) => {
+          if (!holds) retry.add(reusedVerdicts[i]!.rel);
+        });
       } finally {
         kept.clear();
         reusedVerdicts.length = 0;

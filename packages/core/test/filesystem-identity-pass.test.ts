@@ -275,6 +275,40 @@ test("a whole-bundle query over 3,000 documents in one directory lists that dire
   }
 });
 
+test("readMany drains overlapping reads before reporting the first failure in input order", async () => {
+  const root = await generateBundle("drain", 4);
+  const original = fsp.open;
+  try {
+    const backend = new FilesystemBackend(root);
+    const ids = await backend.list();
+    const first = new Error("earlier id");
+    let release!: () => void;
+    const laterStarted = new Promise<void>(resolve => { release = resolve; });
+    let drained = false;
+    fsp.open = (async (file, flags, mode) => {
+      const name = String(file);
+      if (name === path.join(root, ids[1]! + ".md")) {
+        await laterStarted;
+        throw first;
+      }
+      if (name === path.join(root, ids[2]! + ".md")) {
+        release();
+        throw new Error("later id");
+      }
+      if (name === path.join(root, ids[3]! + ".md")) {
+        await sleep(20);
+        drained = true;
+      }
+      return original(file, flags, mode);
+    }) as typeof original;
+    await assert.rejects(backend.readMany(ids), error => error === first);
+    assert.ok(drained);
+  } finally {
+    fsp.open = original;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("readMany answers exactly what per-document reads answer, including the first failure", async () => {
   const root = await generateBundle("equivalence", 60);
   try {
