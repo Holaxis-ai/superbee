@@ -4,6 +4,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -92,6 +93,38 @@ test("a blob too large to share a batch is still read", () => {
     const texts = readTextsAt(dir, names);
     assert.equal(texts[80]!.length, large.length);
     assert.equal(texts[81], shown(dir, names[81]!));
+    assert.equal(texts[0], shown(dir, names[0]!));
+  } finally {
+    cleanup();
+  }
+});
+
+test("a commit that cannot be listed leaves every name to be resolved on its own", () => {
+  const { dir, paths, cleanup } = repo();
+  try {
+    const names = paths.slice(0, 80).map((p) => `nosuchrev:${p}`);
+    assert.deepEqual(readTextsAt(dir, names), names.map(() => null));
+  } finally {
+    cleanup();
+  }
+});
+
+test("two paths that differ only in bytes that are not UTF-8 never read as each other", () => {
+  const { dir, paths, cleanup } = repo();
+  try {
+    const blob = (text: string): string => `blob\nmark :${text.length}\ndata ${text.length}\n${text}\n`;
+    const stream = Buffer.concat([
+      Buffer.from(`${blob("acute")}${blob("grave!")}commit refs/heads/latin\ncommitter T <t@example.com> 0 +0000\ndata 1\nx\nfrom refs/heads/board\nM 100644 :5 notes/caf`),
+      Buffer.from([0xe9]),
+      Buffer.from(".md\nM 100644 :6 notes/caf"),
+      Buffer.from([0xe8]),
+      Buffer.from(".md\n\n"),
+    ]);
+    execFileSync("git", ["-C", dir, "fast-import", "--quiet"], { input: stream });
+    const names = [...paths.slice(0, 70).map((p) => `latin:${p}`), "latin:notes/caf�.md"];
+    const texts = readTextsAt(dir, names);
+    assert.equal(texts.at(-1), shown(dir, names.at(-1)!));
+    assert.equal(texts.at(-1), null);
     assert.equal(texts[0], shown(dir, names[0]!));
   } finally {
     cleanup();

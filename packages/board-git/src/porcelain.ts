@@ -1746,7 +1746,8 @@ const READ_BATCH_BYTES = 16 * 1024 * 1024;
 const LIST_TREE_FROM = 64;
 
 /**
- * The text of each `<rev>:<path>` name, in order; `null` where git has no such blob. Each name is
+ * The text of the file each `<rev>:<path>` names, in order; `null` where git has no such blob (a
+ * folder is not one). Each name is
  * resolved to a blob and its size, then the blobs are read in batches that fit the output buffer,
  * so a sync of tens of thousands of documents costs a few dozen git processes and not one per
  * document. A name that cannot sit on a line of its own, or a blob too large to share a batch, is
@@ -1796,6 +1797,30 @@ export function readTextsAt(dir: string, names: readonly string[], runOptions: R
 }
 
 /**
+ * Every blob under the top-level folders of `paths` at `rev`, by path from the repository root; or
+ * `null` when the listing cannot be had whole (no such commit, or more rows than the output buffer
+ * holds), which leaves the paths to be resolved one by one.
+ */
+function listTree(dir: string, rev: string, paths: readonly string[], runOptions: RunOptions): Map<string, { oid: string; size: number }> | null {
+  const tops = [...new Set(paths.map((relPath) => relPath.split("/")[0]!))].map((top) => `:(literal)${top}`);
+  let out: Buffer;
+  try {
+    const listing = runGitBytes(dir, ["ls-tree", "-r", "-l", "-z", "--full-tree", rev, "--", ...tops], runOptions);
+    if (listing.status !== 0) return null;
+    out = listing.stdout;
+  } catch (error) {
+    if (!isBoardGitError(error)) throw error;
+    return null;
+  }
+  const tree = new Map<string, { oid: string; size: number }>();
+  for (const row of nulFields(out.toString("utf8"))) {
+    const entry = /^\d+ blob ([0-9a-f]{40,64}) +(\d+)\t([\s\S]*)$/.exec(row);
+    if (entry) tree.set(entry[3]!, { oid: entry[1]!, size: Number(entry[2]) });
+  }
+  return tree;
+}
+
+/**
  * The blob each `<rev>:<path>` name resolves to: `undefined` where there is none, `null` for a name
  * that must be read on its own. Git resolves a path by walking the commit's trees, which is slow
  * across thousands of paths in large folders, so many paths at one commit are answered from one
@@ -1820,17 +1845,16 @@ function resolveBlobs(dir: string, names: readonly string[], runOptions: RunOpti
     byRev.set(rev, [...(byRev.get(rev) ?? []), { index, path: name.slice(colon + 1) }]);
   });
   for (const [rev, wanted] of byRev) {
-    const listing = wanted.length < LIST_TREE_FROM ? null : runGitBytes(dir, ["ls-tree", "-r", "-l", "-z", "--full-tree", rev], runOptions);
-    if (!listing || listing.status !== 0) {
+    const listing = wanted.length < LIST_TREE_FROM ? null : listTree(dir, rev, wanted.map(({ path: relPath }) => relPath), runOptions);
+    if (listing === null) {
       asked.push(...wanted.map(({ index }) => index));
       continue;
     }
-    const tree = new Map<string, { oid: string; size: number }>();
-    for (const row of nulFields(listing.stdout.toString("utf8"))) {
-      const entry = /^\d+ blob ([0-9a-f]{40,64}) +(\d+)\t([\s\S]*)$/.exec(row);
-      if (entry) tree.set(entry[3]!, { oid: entry[1]!, size: Number(entry[2]) });
+    for (const { index, path: relPath } of wanted) {
+      // A path with bytes that are not UTF-8 decodes to the same text as its neighbours: ask git.
+      if (relPath.includes("\uFFFD")) asked.push(index);
+      else blobs[index] = listing.get(relPath);
     }
-    for (const { index, path: relPath } of wanted) blobs[index] = tree.get(relPath);
   }
   asked.sort((a, b) => a - b);
   for (let start = 0; start < asked.length; start += READ_BATCH_NAMES) {
