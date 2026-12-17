@@ -1,5 +1,5 @@
 /** Pure Kind schema editing. The mutation engine supplies the fresh convention. */
-import { isKindFieldType, RESERVED_KIND_FIELD_NAMES, type KindFieldType } from "./kinds.js";
+import { isKindFieldType, parseConventionDoc, RESERVED_KIND_FIELD_NAMES, type KindFieldType } from "./kinds.js";
 import { InvalidInputError } from "./errors.js";
 import type { Frontmatter, OkfDocument } from "./types.js";
 import type { DocumentMutationCandidate } from "./document-mutation.js";
@@ -43,6 +43,22 @@ function deleteOwn(record: Record<string, unknown>, key: string): boolean {
   return hasOwn(record, key) && delete record[key];
 }
 
+
+/**
+ * From OKF v0.2 `status` is the lifecycle field, and a Kind whose `status` enum holds any other
+ * value can never be satisfied: the standard-field check refuses the Kind's values and the Kind
+ * refuses the standard's. The convention parser owns that rule (OKF_WORKFLOW_STATUS_COLLISION), as
+ * recipe install and evolution already rely on. An edit that introduces the collision is refused;
+ * a convention that already has it, carried forward from v0.1, stays editable.
+ */
+function assertNoNewStatusCollision(existing: OkfDocument, next: Frontmatter, okfVersion: OkfAuthoringVersion): void {
+  if (okfVersion === "0.1") return;
+  const collision = (frontmatter: Frontmatter) =>
+    parseConventionDoc({ ...existing, frontmatter }, { okfVersion }).warnings.find((warning) => warning.code === "OKF_WORKFLOW_STATUS_COLLISION");
+  const introduced = collision(next);
+  if (introduced === undefined || collision(existing.frontmatter) !== undefined) return;
+  throw new InvalidInputError(`${introduced.message} Nothing was written.`);
+}
 
 export function prepareKindFieldMutation(existing: OkfDocument, input: KindFieldMutation, okfVersion: OkfAuthoringVersion): DocumentMutationCandidate {
   if (typeof input.field !== "string" || input.field.trim() === "" || !["add", "remove"].includes(input.action)) throw new InvalidInputError("A Kind field mutation requires add/remove and a nonempty field name.");
@@ -171,5 +187,6 @@ export function prepareKindFieldMutation(existing: OkfDocument, input: KindField
       if (Object.keys(newFields).length > 0) newFm.fields = newFields;
       else delete newFm.fields;
 
+      assertNoNewStatusCollision(existing, newFm, okfVersion);
       return { frontmatter: newFm, body: existing.body };
 }
