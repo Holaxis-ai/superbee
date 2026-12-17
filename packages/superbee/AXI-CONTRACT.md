@@ -434,12 +434,13 @@ document fail with the same `RUNTIME` error. Editing its frontmatter in the file
 ## Document import
 
 `doc import` copies documents from a declared, bound bundle with new ids, rewritten links, a
-`sources` entry on each and one Promotion record. Without `--apply` it reads only and prints the
-plan with a `plan_token`; `--apply <token>` recomputes the plan from fresh reads and writes only if
-the token still matches. Writes are create-only. `--refresh <record-id>` follows the same plan and
-apply steps, writes each copy only if it is still the version the plan saw, and reports a copy edited
-since the record wrote it as a `target_edited` conflict unless named with `--overwrite` or `--skip`.
-`--resume <record-id>` finishes an interrupted run. Hosted checkouts are `USAGE`.
+`sources` entry on each and a Promotion record, or several when the selection is too large for one.
+Without `--apply` it reads only and prints the plan with a `plan_token`; `--apply <token>`
+recomputes the plan from fresh reads and writes only if the token still matches. Writes are
+create-only. `--refresh <record-id>` follows the same plan and apply steps, writes each copy only if
+it is still the version the plan saw, and reports a copy edited since the record wrote it as a
+`target_edited` conflict unless named with `--overwrite` or `--skip`. `--resume <record-id>`
+finishes an interrupted run. Hosted checkouts are `USAGE`.
 
 Exit 5 codes: `TRANSFER_CONFLICT` (the plan has conflicts, with rows in `details.conflicts`),
 `TRANSFER_PLAN_CHANGED` (the token no longer matches, with `details.expected_plan` and

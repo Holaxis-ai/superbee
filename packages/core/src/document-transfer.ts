@@ -1,6 +1,6 @@
 /**
  * Document transfer: copy chosen documents from one bundle into another with ids remapped, links
- * rewritten, provenance extended and one Promotion record of the act.
+ * rewritten, provenance extended and a Promotion record of the act.
  *
  * Plan and apply share one computation. A plan reads every source document, every governing
  * convention, the target's `docs/dependencies` and the existence of every target id once, and
@@ -13,6 +13,12 @@
  * marks the record `applied`. A failed write stops the apply and leaves the record at `applying`;
  * {@link resumeDocumentTransfer} is the one recovery path. Nothing here deletes a document, and only a
  * refresh replaces one.
+ *
+ * A record journals every document in its frontmatter, which has a size limit, so a selection too
+ * large for one record is journaled by several: the entries in target order, split into runs, each
+ * record naming all of them in `parts.records`. It is still one import. Links are decided against
+ * the whole selection, every record is written before any document, a resume of any one record
+ * finishes them all, and a resume or refresh reads the other records to keep those links local.
  *
  * A refresh ({@link planDocumentRefresh}, {@link applyDocumentRefresh}) brings the copies an
  * applied record names up to date with their sources. The record's `source_version` and
@@ -44,7 +50,9 @@ import {
 } from "./dependencies.js";
 import { DocumentNotFoundError, mutateDocument, prepareDocumentMutationCandidate, type DocumentMutationCandidate } from "./document-mutation.js";
 import { readManyExisting } from "./engine.js";
-import { FilesystemIdentityAliasError, InvalidInputError, OkfActorError } from "./errors.js";
+import { FilesystemIdentityAliasError, FrontmatterRefusedError, InvalidInputError, OkfActorError } from "./errors.js";
+import { FRONTMATTER_LIMITS } from "./bounded-yaml.js";
+import { stringifyFrontmatter } from "./frontmatter.js";
 import { foldPath } from "./path-fold.js";
 import { loadKinds } from "./kinds-load.js";
 import { CONVENTIONS_PREFIX, type KindRegistry } from "./kinds.js";
@@ -109,6 +117,8 @@ export type TransferConflictCode =
   | "kind_missing"
   | "qualified_alias_mismatch"
   | "record_exists"
+  /** The Promotion record that would journal this many documents cannot be stored. */
+  | "record_too_large"
   /** Refresh: the copy was changed in the target since the record last wrote it. */
   | "target_edited"
   /** Refresh: the source changed but the copy is gone; a refresh never recreates it. */
@@ -171,6 +181,8 @@ export interface TransferEntry {
   /** Frontmatter string values equal to a selected source id; reported, never changed. */
   frontmatter_id_mentions: string[];
   kind_state: TransferKindState;
+  /** The Promotion record that journals this entry; present only when the import needs several. */
+  record?: ConceptId;
   /** Against the target registry, as `doc write` reports them. */
   validation_warnings: ValidationWarning[];
 }
@@ -190,7 +202,13 @@ export interface TransferPlan {
   target: { okf_version: TransferEdition; bundle_id?: string; dependencies_version: Version | null };
   /** Ordered by target id. */
   entries: TransferEntry[];
+  /** The Promotion record; the first of {@link TransferPlan.records} when the import needs several. */
   record: { id: ConceptId; frontmatter: Frontmatter; body: string };
+  /**
+   * Present only when the selection is too large for one record: every record of the import, in
+   * order. Each journals its own share of the entries and names the others in `parts.records`.
+   */
+  records?: Array<{ id: ConceptId; frontmatter: Frontmatter; body: string }>;
   /** Source document counts by type that were not selected. */
   left_behind: Record<string, number>;
   counts: TransferCounts;
@@ -208,7 +226,9 @@ export interface TransferWritten {
 
 export interface TransferResult {
   record: { id: ConceptId; version: Version; state: "applied" };
-  /** Every document the record names, with its version. */
+  /** Present only for an import that spans several records: every one of them, in order. */
+  records?: Array<{ id: ConceptId; version: Version; state: "applied" | "refreshing" }>;
+  /** Every document the import's records name, with its version. */
   written: TransferWritten[];
   /** False when the record was already applied and this call wrote nothing. */
   changed: boolean;
@@ -255,6 +275,11 @@ export class TransferInterrupted extends Error {
   readonly pending: Array<{ source: ConceptId; target: ConceptId }>;
   /** The state the record was left in: `applying` for an import, `refreshing` for a refresh. */
   readonly state: "applying" | "refreshing";
+  /**
+   * Present when an import over several records stopped before all of them were written: the
+   * records that were. No document exists yet; those records are deleted and the import planned again.
+   */
+  readonly recordsWritten?: ConceptId[];
   override readonly cause: unknown;
   constructor(
     recordId: ConceptId,
@@ -262,9 +287,13 @@ export class TransferInterrupted extends Error {
     pending: Array<{ source: ConceptId; target: ConceptId }>,
     cause: unknown,
     state: "applying" | "refreshing" = "applying",
+    recordsWritten?: { written: ConceptId[]; of: number },
   ) {
     const why = cause instanceof Error ? cause.message : String(cause);
-    super(
+    super(recordsWritten !== undefined
+      ? `the import stopped while writing its records (${recordsWritten.written.length} of ${recordsWritten.of} written, no document yet): ${why}. ` +
+        `Delete ${recordsWritten.written.length === 0 ? "nothing: plan again" : `${recordsWritten.written.map((id) => `'${id}'`).join(", ")} and plan again`}.`
+      :
       `the ${state === "applying" ? "import" : "refresh"} stopped after writing ${written.length} document${written.length === 1 ? "" : "s"}` +
         `${pending.length > 0 ? ` (${pending.length} not written, first '${pending[0]!.target}')` : ""}: ${why}. ` +
         `'${recordId}' stays at promotion_state ${state}; resume it to finish.`,
@@ -274,6 +303,7 @@ export class TransferInterrupted extends Error {
     this.written = written;
     this.pending = pending;
     this.state = state;
+    if (recordsWritten !== undefined) this.recordsWritten = recordsWritten.written;
     this.cause = cause;
   }
 }
@@ -283,12 +313,15 @@ export class TransferResumeConflict extends Error {
   readonly recordId: ConceptId;
   readonly id?: ConceptId;
   readonly written: TransferWritten[];
-  constructor(recordId: ConceptId, detail: string, options: { id?: ConceptId; written?: TransferWritten[]; verb?: "resume" | "refresh" } = {}) {
+  /** A record of the same import that does not exist, so there is nothing a resume could finish. */
+  readonly missingRecord?: ConceptId;
+  constructor(recordId: ConceptId, detail: string, options: { id?: ConceptId; written?: TransferWritten[]; verb?: "resume" | "refresh"; missingRecord?: ConceptId } = {}) {
     super(`cannot ${options.verb ?? "resume"} '${recordId}': ${detail}`);
     this.name = "TransferResumeConflict";
     this.recordId = recordId;
     if (options.id !== undefined) this.id = options.id;
     this.written = options.written ?? [];
+    if (options.missingRecord !== undefined) this.missingRecord = options.missingRecord;
   }
 }
 
@@ -640,6 +673,7 @@ function recordFrontmatter(
   state: "applying" | "applied",
   token: string | undefined,
   targetVersions: ReadonlyMap<ConceptId, Version>,
+  parts?: RecordParts,
 ): Frontmatter {
   const n = plan.entries.length;
   const frontmatter: Frontmatter = {
@@ -654,6 +688,7 @@ function recordFrontmatter(
   if (plan.from.pin) frontmatter.from_pin = plan.from.pin.value;
   if (prefix !== undefined) frontmatter.target_prefix = prefix;
   if (token !== undefined) frontmatter.plan_token = token;
+  if (parts !== undefined) frontmatter.parts = { index: parts.index, of: parts.records.length, records: [...parts.records] };
   frontmatter.counts = { ...plan.counts };
   frontmatter.left_behind = { ...plan.left_behind };
   frontmatter.entries = plan.entries.map((entry) => {
@@ -663,6 +698,77 @@ function recordFrontmatter(
     return row;
   });
   return frontmatter;
+}
+
+/** Where one record sits among the records of an import that needs several. `index` counts from 1. */
+interface RecordParts {
+  index: number;
+  records: ConceptId[];
+}
+
+/** The id of record `index` (from 1) of an import whose first record is `recordId`. */
+function partRecordId(recordId: ConceptId, index: number): ConceptId {
+  return index === 1 ? recordId : `${recordId}-part-${index}`;
+}
+
+interface JournalRow {
+  source: ConceptId;
+  source_version: Version;
+  target: ConceptId;
+}
+
+/** Share of the frontmatter limit a record may plan to use; the rest absorbs counts and labels. */
+const RECORD_FILL = 0.85;
+
+/**
+ * True when a record journaling `rows` stays storable in every state it can reach: applied with a
+ * version and an edited mark on every copy, and refreshing with a pending row for every copy.
+ */
+function journalFits(rows: readonly JournalRow[], header: Frontmatter): boolean {
+  const version = (row: JournalRow): Version => row.source_version;
+  const frontmatter: Frontmatter = {
+    ...header,
+    entries: rows.map((row) => ({ source: row.source, source_version: row.source_version, target: row.target, target_version: version(row), target_edited: true })),
+    refresh: {
+      plan_token: header.plan_token,
+      entries: rows.map((row) => ({ source: row.source, source_version: row.source_version, target: row.target, replaces_version: version(row) })),
+    },
+  };
+  try {
+    return stringifyFrontmatter(frontmatter).length <= FRONTMATTER_LIMITS.sourceChars * RECORD_FILL;
+  } catch (error) {
+    if (error instanceof FrontmatterRefusedError && error.code === "FRONTMATTER_TOO_LARGE") return false;
+    throw error;
+  }
+}
+
+/**
+ * Split the journal into as few records as store it. One record when it fits, which is every
+ * import of ordinary size; otherwise runs of rows in target order, all but the last the same
+ * length. `undefined` when even one row cannot be journaled.
+ */
+function partitionJournal(rows: readonly JournalRow[], recordId: ConceptId, header: (parts: RecordParts | undefined) => Frontmatter): JournalRow[][] | undefined {
+  if (journalFits(rows, header(undefined))) return [[...rows]];
+  const split = (size: number): JournalRow[][] => {
+    const groups: JournalRow[][] = [];
+    for (let start = 0; start < rows.length; start += size) groups.push(rows.slice(start, start + size));
+    return groups;
+  };
+  // Every record names every other, so the list of ids is part of what must fit.
+  const fits = (groups: JournalRow[][]): boolean => {
+    const records = groups.map((_, index) => partRecordId(recordId, index + 1));
+    return groups.every((group, index) => journalFits(group, header({ index: index + 1, records })));
+  };
+  // The longest run that fits: fewer, fuller records. Rows differ in length, so a run length is
+  // only taken once every record cut at it has been measured.
+  let low = 0;
+  let high = rows.length - 1;
+  while (low < high) {
+    const size = Math.ceil((low + high) / 2);
+    if (fits(split(size))) low = size;
+    else high = size - 1;
+  }
+  return low === 0 ? undefined : split(low);
 }
 
 function recordBody(recordId: ConceptId, plan: Pick<TransferPlan, "from" | "entries">): string {
@@ -860,8 +966,34 @@ async function computeTransfer(request: TransferRequest): Promise<Computed> {
   const selectedIds = [...selected].sort(compareStorageKeys);
   const mapping = new Map<ConceptId, ConceptId>(selectedIds.map((id) => [id, prefix === undefined ? id : `${prefix}/${id}`]));
   const recordId = request.recordId?.trim() || defaultRecordId(request.from.alias, bundleId, prefix, selectedIds);
+
+  const leftBehind: Record<string, number> = {};
+  for (const [id, { doc }] of [...source.docs].sort(([a], [b]) => compareStorageKeys(a, b))) {
+    if (selected.has(id) || SOURCE_SELF_DOCS.has(id)) continue;
+    const type = String(doc.frontmatter.type);
+    leftBehind[type] = (leftBehind[type] ?? 0) + 1;
+  }
+  const from: TransferPlan["from"] = { alias: request.from.alias, bundle_id: bundleId, label: request.from.label ?? request.from.binding.label };
+  if (pin) from.pin = pin;
+
+  // The journal is split before anything is built: each copy names the record that journals it.
+  const journal: JournalRow[] = selectedIds
+    .map((id) => ({ source: id, source_version: source.docs.get(id)!.version, target: mapping.get(id)! }))
+    .sort((a, b) => compareStorageKeys(a.target, b.target));
+  const widest: TransferCounts = { documents: Number.MAX_SAFE_INTEGER, local: Number.MAX_SAFE_INTEGER, qualified: Number.MAX_SAFE_INTEGER, dequalified: Number.MAX_SAFE_INTEGER, unchanged: Number.MAX_SAFE_INTEGER, dangling_in_source: Number.MAX_SAFE_INTEGER };
+  const groups = partitionJournal(journal, recordId, (parts) =>
+    recordFrontmatter({ from, counts: widest, left_behind: leftBehind, entries: [] }, prefix, "applying", `${DOCUMENT_TRANSFER_CONTRACT}:sha256:${"0".repeat(64)}`, new Map(), parts));
+  if (groups === undefined) {
+    conflicts.push({ code: "record_too_large", target: recordId, detail: `a Promotion record cannot journal even one of these documents within the ${FRONTMATTER_LIMITS.sourceChars} characters frontmatter allows; shorten the record id, the prefix or the document ids` });
+  }
+  const journalGroups = groups ?? [journal];
+  const recordIds = journalGroups.map((_, index) => partRecordId(recordId, index + 1));
+  const several = recordIds.length > 1;
+  const recordOf = new Map<ConceptId, ConceptId>();
+  journalGroups.forEach((group, index) => { for (const row of group) recordOf.set(row.source, recordIds[index]!); });
+
   checkTargetIds(
-    [...[...mapping].map(([s, t]) => ({ source: s, target: t })), { target: recordId, record: true as const }],
+    [...[...mapping].map(([s, t]) => ({ source: s, target: t })), ...recordIds.map((id) => ({ target: id, record: true as const }))],
     target.ids,
     conflicts,
   );
@@ -879,10 +1011,13 @@ async function computeTransfer(request: TransferRequest): Promise<Computed> {
     conflict.detail += `; it is a copy promoted by '${promotedBy}', which a refresh of that record updates`;
   }
 
+  // Links are decided against the whole selection, whichever record journals each end.
   const ctx: RewriteContext = { alias: request.from.alias, source, target, mapping };
   const built: BuiltEntry[] = [];
   for (const id of selectedIds) {
-    built.push(buildEntry(ctx, bundleId, recordId, source.docs.get(id)!, mapping.get(id)!, selected, request.allowUngoverned === true, request.actor, now, conflicts));
+    const entry = buildEntry(ctx, bundleId, recordOf.get(id)!, source.docs.get(id)!, mapping.get(id)!, selected, request.allowUngoverned === true, request.actor, now, conflicts);
+    if (several) entry.entry.record = recordOf.get(id)!;
+    built.push(entry);
   }
   built.sort((a, b) => compareStorageKeys(a.entry.target, b.entry.target));
 
@@ -892,23 +1027,19 @@ async function computeTransfer(request: TransferRequest): Promise<Computed> {
     conflicts.push({ code: "kind_missing", detail: `'${type}' is governed in the source but not in the target (${count} selected document${count === 1 ? "" : "s"}); declare the Kind in the target or allow ungoverned documents` });
   }
 
-  const leftBehind: Record<string, number> = {};
-  for (const [id, { doc }] of [...source.docs].sort(([a], [b]) => compareStorageKeys(a, b))) {
-    if (selected.has(id) || SOURCE_SELF_DOCS.has(id)) continue;
-    const type = String(doc.frontmatter.type);
-    leftBehind[type] = (leftBehind[type] ?? 0) + 1;
-  }
-
-  const counts: TransferCounts = { documents: built.length, local: 0, qualified: 0, dequalified: 0, unchanged: 0, dangling_in_source: 0 };
-  for (const { entry } of built) {
-    for (const rewrite of entry.rewrites) {
-      counts[rewrite.kind]++;
-      if (rewrite.kind === "qualified" && rewrite.target_present_in_source === false) counts.dangling_in_source++;
+  const countsOf = (list: readonly TransferEntry[]): TransferCounts => {
+    const counts: TransferCounts = { documents: list.length, local: 0, qualified: 0, dequalified: 0, unchanged: 0, dangling_in_source: 0 };
+    for (const entry of list) {
+      for (const rewrite of entry.rewrites) {
+        counts[rewrite.kind]++;
+        if (rewrite.kind === "qualified" && rewrite.target_present_in_source === false) counts.dangling_in_source++;
+      }
     }
-  }
+    return counts;
+  };
+  const entries = built.map((b) => b.entry);
+  const counts = countsOf(entries);
 
-  const from: TransferPlan["from"] = { alias: request.from.alias, bundle_id: bundleId, label: request.from.label ?? request.from.binding.label };
-  if (pin) from.pin = pin;
   const targetFacts: TransferPlan["target"] = { okf_version: target.okfVersion, dependencies_version: target.dependenciesVersion };
   if (target.bundleId !== undefined) targetFacts.bundle_id = target.bundleId;
 
@@ -924,9 +1055,7 @@ async function computeTransfer(request: TransferRequest): Promise<Computed> {
     });
   }
 
-  const entries = built.map((b) => b.entry);
   const ready = conflicts.length === 0;
-  const partial = { from, counts, left_behind: leftBehind, entries };
   let token: string | undefined;
   if (ready) {
     token = `${DOCUMENT_TRANSFER_CONTRACT}:sha256:${hashOf({
@@ -934,18 +1063,28 @@ async function computeTransfer(request: TransferRequest): Promise<Computed> {
       from: { bundle_id: bundleId, pin: pin?.value ?? null },
       target: { okf_version: target.okfVersion, bundle_id: target.bundleId ?? null, dependencies_version: target.dependenciesVersion },
       record: recordId,
+      // Which record journals which entry is part of what was shown; one record adds nothing.
+      ...(several ? { records: recordIds } : {}),
       prefix: prefix ?? null,
       allow_ungoverned: request.allowUngoverned === true,
       conventions: conventionVersions,
-      entries: built.map((b) => ({ source: b.entry.source, source_version: b.entry.source_version, target: b.entry.target, candidate: hashOf(b.candidate) })),
+      entries: built.map((b) => ({ source: b.entry.source, source_version: b.entry.source_version, target: b.entry.target, candidate: hashOf(b.candidate), ...(several ? { record: b.entry.record } : {}) })),
     })}`;
   }
+  const bySource = new Map(entries.map((entry) => [entry.source, entry]));
+  const records = journalGroups.map((group, index) => {
+    const own = group.map((row) => bySource.get(row.source)!);
+    const part = { from, counts: several ? countsOf(own) : counts, left_behind: leftBehind, entries: own };
+    const id = recordIds[index]!;
+    return { id, frontmatter: recordFrontmatter(part, prefix, "applying", token, new Map(), several ? { index: index + 1, records: recordIds } : undefined), body: recordBody(id, part) };
+  });
   const plan: TransferPlan = {
     contract: DOCUMENT_TRANSFER_CONTRACT,
     from,
     target: targetFacts,
     entries,
-    record: { id: recordId, frontmatter: recordFrontmatter(partial, prefix, "applying", token, new Map()), body: recordBody(recordId, partial) },
+    record: records[0]!,
+    ...(several ? { records } : {}),
     left_behind: leftBehind,
     counts,
     conflicts,
@@ -1022,63 +1161,117 @@ export async function applyDocumentTransfer(
 ): Promise<TransferResult> {
   const { plan, candidates } = await computeTransfer(request);
   const receipt = options?.includeReceipt ? { from: plan.from, counts: plan.counts } : {};
+  const planned = plan.records ?? [plan.record];
+  const token = planToken.trim();
+  const recordVersions = new Map<ConceptId, Version>();
   if (!plan.ready) {
-    // Idempotence: the same token applied again after it completed is a no-op success.
-    const prior = plan.conflicts.some((c) => c.code === "record_exists") ? await readOptional(request.target, plan.record.id) : null;
-    if (prior && prior.doc.frontmatter.type === PROMOTION_TYPE && prior.doc.frontmatter.plan_token === planToken.trim()) {
-      const record = parseRecord(plan.record.id, prior.doc);
-      if (record.state === "applied") return { ...appliedResult(plan.record.id, prior.version, record.entries, false), ...receipt };
-      throw new TransferConflictError([{ code: "record_exists", target: plan.record.id, detail: `'${plan.record.id}' from this plan is still ${record.state}; resume it to finish` }]);
+    // What is on disk decides, not a fresh split: the source may have moved since the import.
+    const first = plan.conflicts.some((c) => c.code === "record_exists") ? await readOptional(request.target, plan.record.id) : null;
+    if (!first || first.doc.frontmatter.type !== PROMOTION_TYPE || first.doc.frontmatter.plan_token !== token) throw new TransferConflictError(plan.conflicts);
+    const record = parseRecord(plan.record.id, first.doc);
+    const ids = record.family ?? [plan.record.id];
+    const members: Array<{ id: ConceptId; read: ReadResult; record: ParsedRecord }> = [];
+    for (const id of ids) {
+      const read = id === plan.record.id ? first : await readOptional(request.target, id);
+      if (!read) continue;
+      if (read.doc.frontmatter.type !== PROMOTION_TYPE || read.doc.frontmatter.plan_token !== token) {
+        throw new TransferConflictError([{ code: "record_exists", target: id, detail: `'${id}' exists and is not a record of this plan` }]);
+      }
+      try {
+        members.push({ id, read, record: parseRecord(id, read.doc) });
+      } catch (error) {
+        // An apply refuses as an apply does: there is nothing here for a resume to finish.
+        if (!(error instanceof TransferResumeConflict)) throw error;
+        throw new TransferConflictError([{ code: "record_exists", target: id, detail: `'${id}' carries this plan's token but is not a record it could have written: ${error.message}` }]);
+      }
     }
-    throw new TransferConflictError(plan.conflicts);
+    if (members.length === ids.length) {
+      // Idempotence: the same token applied again after it completed is a no-op success.
+      const open = members.find((member) => member.record.state !== "applied");
+      if (open) throw new TransferConflictError([{ code: "record_exists", target: open.id, detail: `'${open.id}' from this plan is still ${open.record.state}; resume it to finish` }]);
+      const results = members.map((member) => appliedResult(member.id, member.read.version, member.record.entries, false));
+      return {
+        record: results[0]!.record,
+        ...(results.length > 1 ? { records: results.map((r) => r.record) } : {}),
+        written: results.flatMap((r) => r.written),
+        changed: false,
+        ...receipt,
+      };
+    }
+    // Some records are missing: the apply stopped while writing them, before any document.
+    const left = members.map((member) => `'${member.id}'`).join(", ");
+    throw new TransferConflictError([{
+      code: "record_exists",
+      target: plan.record.id,
+      detail: `an earlier apply of this token stopped after writing ${left} of ${ids.length} records; delete ${members.length === 1 ? "that record" : "those records"} and plan again`,
+    }]);
+  } else if (plan.plan_token !== token) {
+    throw new TransferPlanChanged(token, plan.plan_token!);
   }
-  if (plan.plan_token !== planToken.trim()) throw new TransferPlanChanged(planToken.trim(), plan.plan_token!);
 
   const okfVersion = plan.target.okf_version;
   const registry = await loadKinds(request.target, { okfVersion });
   const writes = transferWrites(request.target, { okfVersion, registry }, request);
-  const recordId = plan.record.id;
-  let recordVersion: Version;
-  try {
-    recordVersion = (await mutateDocument({
-      ...writes,
-      id: recordId,
-      mode: "create-only",
-      buildCandidate: () => ({ frontmatter: structuredClone(plan.record.frontmatter), body: plan.record.body }),
-    })).version;
-  } catch (error) {
-    if (error instanceof VersionConflict) {
-      throw new TransferConflictError([{ code: "record_exists", target: recordId, detail: `the Promotion record '${recordId}' was created by another writer` }]);
+  const bySource = new Map(plan.entries.map((entry) => [entry.source, entry]));
+  const entriesOf = (record: { frontmatter: Frontmatter }): TransferEntry[] => (record.frontmatter.entries as Array<{ source: ConceptId }>).map((row) => bySource.get(row.source)!);
+  const pendingFrom = (part: number): Array<{ source: ConceptId; target: ConceptId }> => planned.slice(part).flatMap(entriesOf).map((e) => ({ source: e.source, target: e.target }));
+  // Every record is written before any document, so the whole import is journaled from the start
+  // and a resume of any one record can finish all of them.
+  for (const record of planned) {
+    try {
+      recordVersions.set(record.id, (await mutateDocument({
+        ...writes,
+        id: record.id,
+        mode: "create-only",
+        buildCandidate: () => ({ frontmatter: structuredClone(record.frontmatter), body: record.body }),
+      })).version);
+    } catch (error) {
+      const left = [...recordVersions.keys()];
+      if (error instanceof VersionConflict) {
+        throw new TransferConflictError([{
+          code: "record_exists",
+          target: record.id,
+          detail: `the Promotion record '${record.id}' was created by another writer` +
+            (left.length > 0 ? `; ${left.map((id) => `'${id}'`).join(", ")} ${left.length === 1 ? "was" : "were"} already written for this import and stay${left.length === 1 ? "s" : ""} applying with no documents` : ""),
+        }]);
+      }
+      // With one record nothing was written. With several, the ones written are named for removal.
+      if (planned.length === 1) throw error;
+      throw new TransferInterrupted(planned[0]!.id, [], pendingFrom(0), error, "applying", { written: left, of: planned.length });
     }
-    throw error;
   }
 
   const written: TransferWritten[] = [];
-  const versions = new Map<ConceptId, Version>();
-  for (let index = 0; index < plan.entries.length; index++) {
-    const entry = plan.entries[index]!;
+  const closed: Array<{ id: ConceptId; version: Version; state: "applied" }> = [];
+  for (let part = 0; part < planned.length; part++) {
+    const record = planned[part]!;
+    const own = entriesOf(record);
+    const versions = new Map<ConceptId, Version>();
+    for (let index = 0; index < own.length; index++) {
+      const entry = own[index]!;
+      try {
+        const result = await mutateDocument({
+          ...writes,
+          id: entry.target,
+          mode: "create-only",
+          seedGenerationClock: false,
+          buildCandidate: () => structuredClone(candidates.get(entry.source)!),
+        });
+        written.push({ source: entry.source, target: entry.target, version: result.version });
+        versions.set(entry.target, result.version);
+      } catch (cause) {
+        // Best effort: record the versions written so far; the record stays `applying` either way.
+        await writeRecordState(writes, record.id, recordVersions.get(record.id)!, "applying", versions).catch(() => undefined);
+        throw new TransferInterrupted(record.id, written, [...own.slice(index).map((e) => ({ source: e.source, target: e.target })), ...pendingFrom(part + 1)], cause);
+      }
+    }
     try {
-      const result = await mutateDocument({
-        ...writes,
-        id: entry.target,
-        mode: "create-only",
-        seedGenerationClock: false,
-        buildCandidate: () => structuredClone(candidates.get(entry.source)!),
-      });
-      written.push({ source: entry.source, target: entry.target, version: result.version });
-      versions.set(entry.target, result.version);
+      closed.push({ id: record.id, version: await writeRecordState(writes, record.id, recordVersions.get(record.id)!, "applied", versions), state: "applied" });
     } catch (cause) {
-      // Best effort: record the versions written so far; the record stays `applying` either way.
-      await writeRecordState(writes, recordId, recordVersion, "applying", versions).catch(() => undefined);
-      throw new TransferInterrupted(recordId, written, plan.entries.slice(index).map((e) => ({ source: e.source, target: e.target })), cause);
+      throw new TransferInterrupted(record.id, written, pendingFrom(part + 1), cause);
     }
   }
-  try {
-    recordVersion = await writeRecordState(writes, recordId, recordVersion, "applied", versions);
-  } catch (cause) {
-    throw new TransferInterrupted(recordId, written, [], cause);
-  }
-  return { record: { id: recordId, version: recordVersion, state: "applied" }, written, changed: true, ...receipt };
+  return { record: closed[0]!, ...(closed.length > 1 ? { records: closed } : {}), written, changed: true, ...receipt };
 }
 
 interface RecordEntry {
@@ -1108,6 +1301,8 @@ interface ParsedRecord {
   entries: RecordEntry[];
   /** Present only while `refreshing`. */
   refresh?: RefreshJournalEntry[];
+  /** Present only on a record of an import that spans several: every record of it, this one included, in order. */
+  family?: ConceptId[];
 }
 
 function parseRecord(recordId: ConceptId, doc: OkfDocument, verb: "resume" | "refresh" = "resume"): ParsedRecord {
@@ -1144,6 +1339,19 @@ function parseRecord(recordId: ConceptId, doc: OkfDocument, verb: "resume" | "re
     entries.push(entry);
   }
   const parsed: ParsedRecord = { state: state as RecordState, alias: fm.from_alias as string, bundleId: fm.from_bundle_id as string, ...(prefix === undefined ? {} : { prefix }), entries };
+  if (fm.parts !== undefined) {
+    const parts = fm.parts as Record<string, unknown> | null;
+    const records = parts && typeof parts === "object" ? parts.records : undefined;
+    if (!Array.isArray(records) || records.length < 2 || records.some((id) => typeof id !== "string")) refuse("parts.records must list every record of the import");
+    const family = records as string[];
+    if (new Set(family).size !== family.length) refuse("parts.records names a record twice");
+    if (!Number.isInteger(parts!.index) || parts!.of !== family.length || family[(parts!.index as number) - 1] !== recordId) {
+      refuse("parts.index and parts.of must place this record in parts.records");
+    }
+    // The list is a document anyone can edit: each record is read back and checked before it is trusted.
+    family.forEach((id, index) => { if (id !== partRecordId(family[0]!, index + 1)) refuse(`parts.records names '${id}', which is not record ${index + 1} of '${family[0]}'`); });
+    parsed.family = family;
+  }
   if (state === "refreshing") {
     const journal = fm.refresh as Record<string, unknown> | null | undefined;
     if (!journal || typeof journal !== "object" || !Array.isArray(journal.entries)) refuse("a refreshing record needs refresh.entries");
@@ -1216,7 +1424,8 @@ async function promotingRecord(target: Bundle, id: ConceptId, alias: string): Pr
 }
 
 /**
- * Finish an `applying` Promotion record. For each entry: an absent target is created from the
+ * Finish an `applying` Promotion record, and with it every other record of the same import that is
+ * still `applying`. For each entry: an absent target is created from the
  * source at the recorded source version (a changed source refuses); a present target carrying a
  * `sources` entry with this record's id is already done; anything else refuses. When every entry
  * is done the record becomes `applied`. Running it again on an `applied` record is a no-op.
@@ -1235,8 +1444,15 @@ export async function resumeDocumentTransfer(
   if (from.binding.identity !== record.bundleId) {
     throw new TransferResumeConflict(recordId, `${from.binding.label} is '${from.binding.identity ?? "undeclared"}', not '${record.bundleId}'`);
   }
-  if (record.state === "applied") return appliedResult(recordId, read.version, record.entries, false);
   if (record.state === "refreshing") return finishRefresh(target, recordId, read, record, from, options);
+  const family = await readFamily(target, recordId, read, record, "resume");
+  // An import that spans several records is finished as a whole, whichever record is named.
+  if (family.every((member) => member.record.state !== "applying")) {
+    const results = family.map((member) => appliedResult(member.id, member.read.version, member.record.entries, false));
+    const own = results[family.findIndex((member) => member.id === recordId)]!;
+    const records = results.map((r, index) => ({ ...r.record, state: family[index]!.record.state as "applied" | "refreshing" }));
+    return { record: own.record, ...(family.length > 1 ? { records } : {}), written: results.flatMap((r) => r.written), changed: false };
+  }
 
   const snapshot = await readTarget(target);
   assertActor(options.actor, snapshot.okfVersion);
@@ -1245,70 +1461,123 @@ export async function resumeDocumentTransfer(
   await sourceIdentity(from, snapshot, identity);
   if (identity.length > 0) throw new TransferResumeConflict(recordId, `${identity[0]!.code}: ${identity[0]!.detail}`);
   const source = await readSource(from.binding);
-  const mapping = new Map(record.entries.map((e) => [e.source, e.target]));
+  const mapping = familyMapping(recordId, family, "resume");
   const selected = new Set(mapping.keys());
   const ctx: RewriteContext = { alias: from.alias, source, target: snapshot, mapping };
   const now = options.now ?? (() => new Date().toISOString());
   const writes = transferWrites(target, snapshot, options);
 
   const written: TransferWritten[] = [];
-  const versions = new Map<ConceptId, Version>();
-  const edited = new Set<ConceptId>();
-  for (const entry of record.entries) {
-    let existing: ReadResult | null;
-    try {
-      existing = await readOptional(target, entry.target);
-    } catch (error) {
-      if (error instanceof FilesystemIdentityAliasError) {
-        throw new TransferResumeConflict(recordId, `'${entry.target}' is spelled differently on disk: ${error.message}`, { id: entry.target, written });
-      }
-      throw error;
-    }
-    if (existing) {
-      if (!hasProvenance(existing.doc, recordId)) {
-        throw new TransferResumeConflict(recordId, `'${entry.target}' exists and was not written by this import`, { id: entry.target, written });
-      }
-      written.push({ source: entry.source, target: entry.target, version: existing.version });
-      versions.set(entry.target, existing.version);
-      // A copy edited after the interrupted write still carries the provenance; it is adopted, but
-      // flagged so a refresh treats it as edited instead of as the import's own baseline.
-      const sourceRead = source.docs.get(entry.source);
-      const conflicts: TransferConflict[] = [];
-      const built = sourceRead?.version === entry.source_version
-        ? buildEntry(ctx, record.bundleId, recordId, sourceRead, entry.target, selected, true, options.actor, now, conflicts)
-        : undefined;
-      if (!built || conflicts.length > 0 || !isWrittenCopy(existing.doc, built.candidate, snapshot.registry, snapshot.okfVersion)) edited.add(entry.target);
+  const closed: Array<{ id: ConceptId; version: Version; state: "applied" | "refreshing" }> = [];
+  for (const member of family) {
+    if (member.record.state !== "applying") {
+      const done = appliedResult(member.id, member.read.version, member.record.entries, false);
+      written.push(...done.written);
+      closed.push({ ...done.record, state: member.record.state });
       continue;
     }
-    const sourceDoc = source.docs.get(entry.source);
-    if (!sourceDoc || sourceDoc.version !== entry.source_version) {
-      throw new TransferResumeConflict(recordId, `the source '${entry.source}' is ${sourceDoc ? "changed" : "missing"} since the import was planned`, { id: entry.target, written });
+    const versions = new Map<ConceptId, Version>();
+    const edited = new Set<ConceptId>();
+    for (const entry of member.record.entries) {
+      let existing: ReadResult | null;
+      try {
+        existing = await readOptional(target, entry.target);
+      } catch (error) {
+        if (error instanceof FilesystemIdentityAliasError) {
+          throw new TransferResumeConflict(member.id, `'${entry.target}' is spelled differently on disk: ${error.message}`, { id: entry.target, written });
+        }
+        throw error;
+      }
+      if (existing) {
+        if (!hasProvenance(existing.doc, member.id)) {
+          throw new TransferResumeConflict(member.id, `'${entry.target}' exists and was not written by this import`, { id: entry.target, written });
+        }
+        written.push({ source: entry.source, target: entry.target, version: existing.version });
+        versions.set(entry.target, existing.version);
+        // A copy edited after the interrupted write still carries the provenance; it is adopted, but
+        // flagged so a refresh treats it as edited instead of as the import's own baseline.
+        const sourceRead = source.docs.get(entry.source);
+        const conflicts: TransferConflict[] = [];
+        const built = sourceRead?.version === entry.source_version
+          ? buildEntry(ctx, record.bundleId, member.id, sourceRead, entry.target, selected, true, options.actor, now, conflicts)
+          : undefined;
+        if (!built || conflicts.length > 0 || !isWrittenCopy(existing.doc, built.candidate, snapshot.registry, snapshot.okfVersion)) edited.add(entry.target);
+        continue;
+      }
+      const sourceDoc = source.docs.get(entry.source);
+      if (!sourceDoc || sourceDoc.version !== entry.source_version) {
+        throw new TransferResumeConflict(member.id, `the source '${entry.source}' is ${sourceDoc ? "changed" : "missing"} since the import was planned`, { id: entry.target, written });
+      }
+      const conflicts: TransferConflict[] = [];
+      const built = buildEntry(ctx, record.bundleId, member.id, sourceDoc, entry.target, selected, true, options.actor, now, conflicts);
+      if (conflicts.length > 0) throw new TransferResumeConflict(member.id, `${conflicts[0]!.code}: ${conflicts[0]!.detail}`, { id: entry.target, written });
+      try {
+        const result = await mutateDocument({
+          ...writes,
+          id: entry.target,
+          mode: "create-only",
+          seedGenerationClock: false,
+          buildCandidate: () => built.candidate,
+        });
+        written.push({ source: entry.source, target: entry.target, version: result.version });
+        versions.set(entry.target, result.version);
+      } catch (error) {
+        if (error instanceof VersionConflict) {
+          throw new TransferResumeConflict(member.id, `'${entry.target}' was created by another writer during the resume`, { id: entry.target, written });
+        }
+        if (error instanceof FilesystemIdentityAliasError) {
+          throw new TransferResumeConflict(member.id, `'${entry.target}' is spelled differently on disk: ${error.message}`, { id: entry.target, written });
+        }
+        throw error;
+      }
     }
-    const conflicts: TransferConflict[] = [];
-    const built = buildEntry(ctx, record.bundleId, recordId, sourceDoc, entry.target, selected, true, options.actor, now, conflicts);
-    if (conflicts.length > 0) throw new TransferResumeConflict(recordId, `${conflicts[0]!.code}: ${conflicts[0]!.detail}`, { id: entry.target, written });
-    try {
-      const result = await mutateDocument({
-        ...writes,
-        id: entry.target,
-        mode: "create-only",
-        seedGenerationClock: false,
-        buildCandidate: () => built.candidate,
-      });
-      written.push({ source: entry.source, target: entry.target, version: result.version });
-      versions.set(entry.target, result.version);
-    } catch (error) {
-      if (error instanceof VersionConflict) {
-        throw new TransferResumeConflict(recordId, `'${entry.target}' was created by another writer during the resume`, { id: entry.target, written });
-      }
-      if (error instanceof FilesystemIdentityAliasError) {
-        throw new TransferResumeConflict(recordId, `'${entry.target}' is spelled differently on disk: ${error.message}`, { id: entry.target, written });
-      }
-      throw error;
+    closed.push({ id: member.id, version: await writeRecordState(writes, member.id, member.read.version, "applied", versions, edited), state: "applied" });
+  }
+  const own = closed.find((entry) => entry.id === recordId)!;
+  return { record: { id: own.id, version: own.version, state: "applied" }, ...(closed.length > 1 ? { records: closed } : {}), written, changed: true };
+}
+
+interface FamilyMember {
+  id: ConceptId;
+  read: ReadResult;
+  record: ParsedRecord;
+}
+
+/**
+ * Every record of the import `record` belongs to, in order: itself alone for an import of one
+ * record. Each other record is read back and must name the same source, prefix and records.
+ */
+async function readFamily(target: Bundle, recordId: ConceptId, read: ReadResult, record: ParsedRecord, verb: "resume" | "refresh"): Promise<FamilyMember[]> {
+  if (!record.family) return [{ id: recordId, read, record }];
+  const members: FamilyMember[] = [];
+  for (const id of record.family) {
+    if (id === recordId) {
+      members.push({ id, read, record });
+      continue;
+    }
+    const other = await readOptional(target, id);
+    if (!other) {
+      throw new TransferResumeConflict(recordId, `'${id}', another record of the same import, is missing; restore it, or if no document of the import was written yet, delete the records it did write and plan again`, { verb, missingRecord: id });
+    }
+    const parsed = parseRecord(id, other.doc, verb);
+    const same = parsed.alias === record.alias && parsed.bundleId === record.bundleId && parsed.prefix === record.prefix
+      && parsed.family !== undefined && parsed.family.length === record.family.length && parsed.family.every((member, index) => member === record.family![index]);
+    if (!same) throw new TransferResumeConflict(recordId, `'${id}' does not describe the same import as '${recordId}'`, { verb });
+    members.push({ id, read: other, record: parsed });
+  }
+  return members;
+}
+
+/** Source id to target id across every record of an import, so a link between two of its copies stays local. */
+function familyMapping(recordId: ConceptId, family: readonly FamilyMember[], verb: "resume" | "refresh"): Map<ConceptId, ConceptId> {
+  const mapping = new Map<ConceptId, ConceptId>();
+  for (const member of family) {
+    for (const entry of member.record.entries) {
+      if (mapping.has(entry.source)) throw new TransferResumeConflict(recordId, `'${entry.source}' is journaled by more than one record of the import`, { verb });
+      mapping.set(entry.source, entry.target);
     }
   }
-  const version = await writeRecordState(writes, recordId, read.version, "applied", versions, edited);
-  return { record: { id: recordId, version, state: "applied" }, written, changed: true };
+  return mapping;
 }
 
 // ── Refresh ────────────────────────────────────────────────────────────────
@@ -1412,7 +1681,13 @@ async function computeRefresh(request: RefreshRequest): Promise<ComputedRefresh>
   }
 
   const source = await readSource(request.from.binding);
-  const mapping = new Map(record.entries.map((e) => [e.source, e.target]));
+  // A copy's links to copies another record of the same import journals stay local.
+  const family = await readFamily(request.target, request.recordId, read, record, "refresh");
+  for (const member of family) {
+    if (member.id === request.recordId || member.record.state !== "applying") continue;
+    conflicts.push({ code: "record_state", target: member.id, detail: `'${member.id}', another record of the same import, is applying; resume it before a refresh` });
+  }
+  const mapping = familyMapping(request.recordId, family, "refresh");
   const selected = new Set(mapping.keys());
   const ctx: RewriteContext = { alias: request.from.alias, source, target, mapping };
   const candidates = new Map<ConceptId, DocumentMutationCandidate>();
@@ -1677,7 +1952,7 @@ async function finishRefresh(
   const { pin } = await sourceIdentity(from, snapshot, identity);
   if (identity.length > 0) throw new TransferResumeConflict(recordId, `${identity[0]!.code}: ${identity[0]!.detail}`);
   const source = await readSource(from.binding);
-  const mapping = new Map(record.entries.map((e) => [e.source, e.target]));
+  const mapping = familyMapping(recordId, await readFamily(target, recordId, read, record, "resume"), "resume");
   const ctx: RewriteContext = { alias: from.alias, source, target: snapshot, mapping };
   const now = options.now ?? (() => new Date().toISOString());
   const writes = transferWrites(target, snapshot, options);

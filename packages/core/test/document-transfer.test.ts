@@ -1054,3 +1054,351 @@ test("href chunk assembly retains descending callbacks, unchanged spans and vali
   assert.equal(rewriteMarkdownLinks(body, spans, span => span.href), body);
   assert.throws(() => rewriteMarkdownLinks(body, [spans[0]!, spans[0]!], () => "x"), /overlap/);
 });
+
+// ── an import that needs several Promotion records ─────────────────────────
+
+const ROWS = 1600;
+const rowId = (i: number): ConceptId => `rows/row-${String(i).padStart(5, "0")}`;
+const resumer = (fx: Fixture) => ({ target: { root: "/t", backend: fx.target }, from: { alias: "wave", binding: fx.binding }, options: { actor: "process:importer" } });
+
+/** A fixture whose source also holds `count` Row documents, each linking to the next and to the one halfway round. */
+async function bulkFixture(count: number, target?: NoDeleteBackend): Promise<Fixture> {
+  const fx = await fixture(target ? { target } : {});
+  for (let i = 0; i < count; i++) {
+    const next = String((i + 1) % count).padStart(5, "0");
+    const far = String((i + Math.floor(count / 2)) % count).padStart(5, "0");
+    await put(fx.source, rowId(i), { type: "Row", title: `Row ${i}` }, `Next: [row](row-${next}.md). Far: [row](row-${far}.md).\n`);
+  }
+  return fx;
+}
+const bulkRequest = (fx: Fixture) => fx.request({ select: { types: ["Row"] }, prefix: undefined });
+
+/** Every record of a planned import, in order. */
+const recordsOf = (plan: { record: { id: ConceptId }; records?: Array<{ id: ConceptId }> }): ConceptId[] => (plan.records ?? [plan.record]).map((r) => r.id);
+
+async function rowsOf(fx: Fixture, recordId: ConceptId): Promise<Array<Record<string, string>>> {
+  return (await fx.target.read(recordId)).doc.frontmatter.entries as Array<Record<string, string>>;
+}
+
+test("a selection too large for one record plans as one import over several, with every link local", async () => {
+  const fx = await bulkFixture(ROWS);
+  const plan = await planDocumentTransfer(bulkRequest(fx));
+  assert.equal(plan.ready, true, JSON.stringify(plan.conflicts));
+  const ids = recordsOf(plan);
+  assert.ok(ids.length > 1, "1600 documents do not fit in one record");
+  assert.equal(plan.record.id, ids[0]);
+  assert.deepEqual(ids, ids.map((_, i) => (i === 0 ? ids[0]! : `${ids[0]}-part-${i + 1}`)));
+  assert.equal(plan.counts.documents, ROWS);
+  assert.deepEqual([plan.counts.local, plan.counts.qualified], [ROWS * 2, 0], "a link to a copy another record journals is still a local link");
+
+  // The records partition the entries: each entry in exactly one, and each record names all of them.
+  const journaled: string[] = [];
+  plan.records!.forEach((record, index) => {
+    assert.deepEqual(record.frontmatter.parts, { index: index + 1, of: ids.length, records: ids });
+    const rows = record.frontmatter.entries as Array<Record<string, string>>;
+    assert.equal((record.frontmatter.counts as { documents: number }).documents, rows.length);
+    journaled.push(...rows.map((r) => r.target));
+  });
+  assert.deepEqual(journaled, plan.entries.map((e) => e.target));
+  for (const entry of plan.entries) assert.ok(ids.includes(entry.record!));
+  assert.deepEqual(await planDocumentTransfer(bulkRequest(fx)), plan, "planning is deterministic");
+
+  const result = await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!);
+  assert.equal(result.changed, true);
+  assert.equal(result.written.length, ROWS);
+  assert.deepEqual(result.records!.map((r) => [r.id, r.state]), ids.map((id) => [id, "applied"]));
+  assert.deepEqual(result.record, result.records![0]);
+  for (const id of ids) {
+    const record = (await fx.target.read(id)).doc;
+    assert.equal(record.frontmatter.promotion_state, "applied");
+    for (const row of record.frontmatter.entries as Array<Record<string, string>>) assert.ok(row.target_version, `${row.target} carries its version`);
+  }
+  // A copy names the record that journals it, and links across records as plainly as within one.
+  const first = (await fx.target.read(rowId(0))).doc;
+  const last = (await fx.target.read(rowId(ROWS - 1))).doc;
+  assert.equal(first.body, `Next: [row](row-00001.md). Far: [row](row-${String(ROWS / 2).padStart(5, "0")}.md).\n`);
+  assert.equal((first.frontmatter.sources as Array<{ id: string }>)[0]!.id, ids[0]);
+  assert.equal((last.frontmatter.sources as Array<{ id: string }>)[0]!.id, ids.at(-1));
+
+  const before = await versionsOf(fx.target);
+  const again = await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!);
+  assert.equal(again.changed, false);
+  assert.deepEqual(again.records, result.records);
+  assert.equal(again.written.length, ROWS);
+  assert.deepEqual(await versionsOf(fx.target), before, "applying the same token again writes nothing");
+  assert.equal(fx.target.deletes, 0);
+});
+
+test("an import that fits one record is exactly what it was: no parts, no records list", async () => {
+  const fx = await bulkFixture(200);
+  const plan = await planDocumentTransfer(bulkRequest(fx));
+  assert.equal(plan.ready, true, JSON.stringify(plan.conflicts));
+  assert.equal(plan.records, undefined);
+  assert.equal(plan.record.frontmatter.parts, undefined);
+  assert.ok(plan.entries.every((e) => e.record === undefined));
+  const result = await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!);
+  assert.deepEqual(Object.keys(result), ["record", "written", "changed"]);
+});
+
+for (const [name, crashAt] of [["the first record's documents", 10], ["a later record's documents", ROWS - 10]] as const) {
+  test(`a crash in ${name} leaves every record journaled, and resuming any one finishes the whole import`, async () => {
+    const reference = await bulkFixture(ROWS);
+    const referencePlan = await planDocumentTransfer(bulkRequest(reference));
+    await applyDocumentTransfer(bulkRequest(reference), referencePlan.plan_token!);
+
+    const fx = await bulkFixture(ROWS, new CrashingBackend(rowId(crashAt)));
+    const plan = await planDocumentTransfer(bulkRequest(fx));
+    const ids = recordsOf(plan);
+    const error = await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!).then(() => null, (e: unknown) => e);
+    assert.ok(error instanceof TransferInterrupted, String(error));
+    assert.equal(error.written.length, crashAt);
+    assert.equal(error.pending.length, ROWS - crashAt, "pending counts what every later record still owes");
+    assert.equal(error.pending[0]!.target, rowId(crashAt));
+    const stoppedIn = plan.entries.find((e) => e.target === rowId(crashAt))!.record!;
+    assert.equal(error.recordId, stoppedIn);
+    // Every record exists from the start, so nothing the import owes is unrecorded.
+    const states = await Promise.all(ids.map(async (id) => (await fx.target.read(id)).doc.frontmatter.promotion_state));
+    assert.deepEqual(states, ids.map((id) => (ids.indexOf(id) < ids.indexOf(stoppedIn) ? "applied" : "applying")));
+
+    // Resume through a record other than the one that stopped.
+    const through = ids.find((id) => id !== stoppedIn)!;
+    const { target, from, options } = resumer(fx);
+    const resumed = await resumeDocumentTransfer(target, through, from, options);
+    assert.equal(resumed.changed, true);
+    assert.equal(resumed.record.id, through);
+    assert.deepEqual(resumed.records!.map((r) => [r.id, r.state]), ids.map((id) => [id, "applied"]));
+    assert.equal(resumed.written.length, ROWS);
+    for (let i = 0; i < ROWS; i++) {
+      const copy = (await fx.target.read(rowId(i))).doc;
+      const want = (await reference.target.read(rowId(i))).doc;
+      assert.equal(copy.body, want.body, `${rowId(i)} links as the uninterrupted import's copy does`);
+      assert.deepEqual(copy.frontmatter.sources, want.frontmatter.sources);
+    }
+    assert.ok(!(await fx.target.read(rowId(ROWS - 1))).doc.body.includes("okf://"), "a copy written by the resume links locally across records");
+
+    const before = await versionsOf(fx.target);
+    const again = await resumeDocumentTransfer(target, ids.at(-1)!, from, options);
+    assert.equal(again.changed, false);
+    assert.equal(again.written.length, ROWS);
+    assert.deepEqual(await versionsOf(fx.target), before);
+    assert.equal(fx.target.deletes, 0);
+  });
+}
+
+test("refreshing one record of a larger import keeps links into its other records local", async () => {
+  const fx = await bulkFixture(ROWS);
+  const plan = await planDocumentTransfer(bulkRequest(fx));
+  await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!);
+  const ids = recordsOf(plan);
+  // Row 0 is journaled by the first record; its new body points at a copy the last record journals.
+  await put(fx.source, rowId(0), { type: "Row", title: "Row 0 v2" }, `Now: [row](row-${String(ROWS - 1).padStart(5, "0")}.md).\n`);
+  const refresh: RefreshRequest = { target: { root: "/t", backend: fx.target }, recordId: ids[0]!, from: { alias: "wave", binding: fx.binding }, actor: "process:importer" };
+  const refreshPlan = await planDocumentRefresh(refresh);
+  assert.equal(refreshPlan.ready, true, JSON.stringify(refreshPlan.conflicts));
+  assert.equal(refreshPlan.counts.update, 1);
+  await applyDocumentRefresh(refresh, refreshPlan.plan_token!);
+  assert.equal((await fx.target.read(rowId(0))).doc.body, `Now: [row](row-${String(ROWS - 1).padStart(5, "0")}.md).\n`);
+  assert.equal((await fx.target.read(ids.at(-1)!)).doc.frontmatter.promotion_state, "applied", "the other records are read, not written");
+});
+
+test("resume and refresh refuse a record whose import no longer holds together", async () => {
+  const cases: Array<[string, (fx: Fixture, ids: ConceptId[]) => Promise<void>, RegExp]> = [
+    ["another record is gone", async (fx, ids) => { await MemoryBackend.prototype.delete.call(fx.target, ids[1]!); }, /another record of the same import, is missing/],
+    ["another record names a different source", async (fx, ids) => {
+      const { doc } = await fx.target.read(ids[1]!);
+      await fx.target.write(ids[1]!, { ...doc, frontmatter: { ...doc.frontmatter, from_bundle_id: "other-bundle" } });
+    }, /does not describe the same import/],
+    ["another record lists different records", async (fx, ids) => {
+      const { doc } = await fx.target.read(ids[1]!);
+      const parts = doc.frontmatter.parts as { index: number; of: number; records: string[] };
+      await fx.target.write(ids[1]!, { ...doc, frontmatter: { ...doc.frontmatter, parts: { index: 2, of: 2, records: parts.records.slice(0, 2) } } });
+    }, /does not describe the same import/],
+    ["two records journal the same document", async (fx, ids) => {
+      const { doc } = await fx.target.read(ids[1]!);
+      const borrowed = (await rowsOf(fx, ids[0]!))[0]!;
+      await fx.target.write(ids[1]!, { ...doc, frontmatter: { ...doc.frontmatter, entries: [borrowed, ...(doc.frontmatter.entries as unknown[])] } });
+    }, /journaled by more than one record/],
+    ["the record misplaces itself in its own list", async (fx, ids) => {
+      const { doc } = await fx.target.read(ids[0]!);
+      await fx.target.write(ids[0]!, { ...doc, frontmatter: { ...doc.frontmatter, parts: { index: 2, of: ids.length, records: ids } } });
+    }, /parts\.index and parts\.of must place this record/],
+    ["the list names a record that is not one of this import's", async (fx, ids) => {
+      const { doc } = await fx.target.read(ids[0]!);
+      await fx.target.write(ids[0]!, { ...doc, frontmatter: { ...doc.frontmatter, parts: { index: 1, of: ids.length, records: [ids[0]!, "conventions/row", ...ids.slice(2)] } } });
+    }, /which is not record 2 of/],
+  ];
+  for (const [name, tamper, expected] of cases) {
+    const fx = await bulkFixture(ROWS, new CrashingBackend(rowId(ROWS - 10)));
+    const plan = await planDocumentTransfer(bulkRequest(fx));
+    const ids = recordsOf(plan);
+    await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!).catch(() => undefined);
+    await tamper(fx, ids);
+    const before = await versionsOf(fx.target);
+    const { target, from, options } = resumer(fx);
+    await assert.rejects(resumeDocumentTransfer(target, ids[0]!, from, options), (error: unknown) => {
+      assert.ok(error instanceof TransferResumeConflict, `${name}: ${String(error)}`);
+      assert.match(error.message, expected, name);
+      return true;
+    });
+    assert.deepEqual(await versionsOf(fx.target), before, `${name}: a refused resume writes nothing`);
+  }
+});
+
+test("a record that cannot journal even one document is a conflict in the plan, and nothing is written", async () => {
+  const fx = await fixture();
+  // One journal row names its document four times across the states a record passes through.
+  await put(fx.source, `rows/${"x".repeat(60_000)}`, { type: "Row", title: "Row" }, "Body.\n");
+  const request = fx.request({ select: { types: ["Row"] }, prefix: undefined });
+  const before = await versionsOf(fx.target);
+  const plan = await planDocumentTransfer(request);
+  assert.equal(plan.ready, false);
+  assert.equal(plan.plan_token, undefined);
+  assert.ok(plan.conflicts.some((c) => c.code === "record_too_large"), JSON.stringify(plan.conflicts.map((c) => c.code)));
+  await assert.rejects(() => applyDocumentTransfer(request, "document-transfer/v1:sha256:" + "0".repeat(64)), TransferConflictError);
+  assert.deepEqual(await versionsOf(fx.target), before);
+});
+
+// ── an import over several records: failures outside the document loop ─────
+
+/** A target that fails the n-th write of one id, once. */
+class NthWriteBackend extends NoDeleteBackend {
+  readonly crashOn: ConceptId;
+  readonly nth: number;
+  private seen = 0;
+  crashed = false;
+  constructor(crashOn: ConceptId, nth: number) { super(); this.crashOn = crashOn; this.nth = nth; }
+  override async write(id: ConceptId, doc: OkfDocument, options?: WriteOptions): Promise<Version> {
+    if (id === this.crashOn && !this.crashed && ++this.seen === this.nth) {
+      this.crashed = true;
+      throw Object.assign(new Error("EIO: simulated crash"), { code: "EIO" });
+    }
+    return super.write(id, doc, options);
+  }
+}
+
+/** The record ids an import of the bulk fixture plans, found on a throwaway copy. */
+async function bulkRecordIds(): Promise<ConceptId[]> {
+  const ids = recordsOf(await planDocumentTransfer(bulkRequest(await bulkFixture(ROWS))));
+  assert.ok(ids.length > 2, "the fixture needs at least three records");
+  return ids;
+}
+
+test("a record of another plan at one of the ids is never adopted", async () => {
+  const ids = await bulkRecordIds();
+  const fx = await bulkFixture(ROWS, new CrashingBackend(ids[2]!));
+  const plan = await planDocumentTransfer(bulkRequest(fx));
+  await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!).catch(() => undefined);
+  const { doc } = await fx.target.read(ids[1]!);
+  await fx.target.write(ids[1]!, { ...doc, frontmatter: { ...doc.frontmatter, plan_token: "document-transfer/v1:sha256:" + "f".repeat(64) } });
+  const before = await versionsOf(fx.target);
+  await assert.rejects(applyDocumentTransfer(bulkRequest(fx), plan.plan_token!), /exists and is not a record of this plan/);
+  assert.deepEqual(await versionsOf(fx.target), before);
+});
+
+test("a crash while closing one record leaves it applying with its documents, and resume closes it", async () => {
+  const ids = await bulkRecordIds();
+  // A record is written once when created and once when closed.
+  const fx = await bulkFixture(ROWS, new NthWriteBackend(ids[1]!, 2));
+  const plan = await planDocumentTransfer(bulkRequest(fx));
+  const error = await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!).then(() => null, (e: unknown) => e);
+  assert.ok(error instanceof TransferInterrupted, String(error));
+  assert.equal(error.recordId, ids[1]);
+  assert.equal(error.recordsWritten, undefined);
+  const laterDocs = plan.records!.slice(2).reduce((n, r) => n + (r.frontmatter.entries as unknown[]).length, 0);
+  assert.equal(error.pending.length, laterDocs, "only the later records' documents are still owed");
+  assert.deepEqual(await Promise.all(ids.slice(0, 3).map(async (id) => (await fx.target.read(id)).doc.frontmatter.promotion_state)), ["applied", "applying", "applying"]);
+  const { target, from, options } = resumer(fx);
+  const resumed = await resumeDocumentTransfer(target, ids.at(-1)!, from, options);
+  assert.deepEqual(resumed.records!.map((r) => r.state), ids.map(() => "applied"));
+  assert.equal(resumed.written.length, ROWS);
+  for (const row of await rowsOf(fx, ids[1]!)) assert.ok(row.target_version, `${row.target} has its version after the resume`);
+});
+
+test("re-applying a finished import reads its records from disk, whatever a fresh plan would split", async () => {
+  const fx = await bulkFixture(ROWS);
+  const plan = await planDocumentTransfer(bulkRequest(fx));
+  const result = await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!);
+  // The source moves on: more left behind, and enough new rows to change how a plan would split.
+  await put(fx.source, "extras/one", { type: "Extra", title: "Extra" }, "Later.\n");
+  for (let i = ROWS; i < ROWS + 400; i++) await put(fx.source, rowId(i), { type: "Row", title: `Row ${i}` }, "Later.\n");
+  const explicit = { ...bulkRequest(fx), recordId: plan.record.id };
+  const before = await versionsOf(fx.target);
+  const again = await applyDocumentTransfer(explicit, plan.plan_token!);
+  assert.equal(again.changed, false);
+  assert.deepEqual(again.records, result.records);
+  assert.equal(again.written.length, ROWS);
+  assert.deepEqual(await versionsOf(fx.target), before);
+});
+
+test("a refresh waits for every record of the import, names its own part, and checks the others", async () => {
+  const ids = await bulkRecordIds();
+  const last = ids.at(-1)!;
+  const refreshOf = (fx: Fixture, recordId: ConceptId): RefreshRequest => ({ target: { root: "/t", backend: fx.target }, recordId, from: { alias: "wave", binding: fx.binding }, actor: "process:importer" });
+
+  // While a later record is still applying, an applied one is not refreshed.
+  const stopped = await bulkFixture(ROWS, new CrashingBackend(rowId(ROWS - 10)));
+  await applyDocumentTransfer(bulkRequest(stopped), (await planDocumentTransfer(bulkRequest(stopped))).plan_token!).catch(() => undefined);
+  const waiting = await planDocumentRefresh(refreshOf(stopped, ids[0]!));
+  assert.equal(waiting.ready, false);
+  assert.deepEqual(waiting.conflicts.map((c) => [c.code, c.target]), [["record_state", last]]);
+
+  // A record that is not the first refreshes its own copies and keeps naming itself as their origin.
+  const fx = await bulkFixture(ROWS);
+  await applyDocumentTransfer(bulkRequest(fx), (await planDocumentTransfer(bulkRequest(fx))).plan_token!);
+  const mine = (await rowsOf(fx, last))[0]!.source;
+  await put(fx.source, mine, { type: "Row", title: "Changed" }, "Back to [row](row-00000.md).\n");
+  const refreshPlan = await planDocumentRefresh(refreshOf(fx, last));
+  assert.equal(refreshPlan.ready, true, JSON.stringify(refreshPlan.conflicts));
+  assert.equal(refreshPlan.counts.update, 1);
+  await applyDocumentRefresh(refreshOf(fx, last), refreshPlan.plan_token!);
+  const copy = (await fx.target.read(mine)).doc;
+  assert.equal(copy.body, "Back to [row](row-00000.md).\n", "a link into the first record's copies is local");
+  assert.equal((copy.frontmatter.sources as Array<{ id: string }>).at(-1)!.id, last);
+
+  // The other records are read back and checked before a refresh trusts them.
+  const { doc } = await fx.target.read(ids[0]!);
+  await fx.target.write(ids[0]!, { ...doc, frontmatter: { ...doc.frontmatter, from_bundle_id: "other-bundle" } });
+  await assert.rejects(planDocumentRefresh(refreshOf(fx, last)), /does not describe the same import/);
+});
+
+test("re-applying an import whose record is mid-refresh still says to resume it", async () => {
+  const fx = await fixture();
+  const plan = await planDocumentTransfer(fx.request());
+  await applyDocumentTransfer(fx.request(), plan.plan_token!);
+  const { doc } = await fx.target.read(plan.record.id);
+  await fx.target.write(plan.record.id, { ...doc, frontmatter: { ...doc.frontmatter, promotion_state: "refreshing", refresh: { plan_token: "document-transfer/v1:refresh:sha256:" + "0".repeat(64), entries: [] } } });
+  await assert.rejects(applyDocumentTransfer(fx.request(), plan.plan_token!), /is still refreshing; resume it to finish/);
+});
+
+test("a crash while the records are being written names them, and nothing finishes the import until they are gone", async () => {
+  const ids = await bulkRecordIds();
+  const fx = await bulkFixture(ROWS, new CrashingBackend(ids[1]!));
+  const plan = await planDocumentTransfer(bulkRequest(fx));
+  assert.deepEqual(recordsOf(plan), ids);
+  const error = await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!).then(() => null, (e: unknown) => e);
+  assert.ok(error instanceof TransferInterrupted, String(error));
+  assert.deepEqual(error.recordsWritten, [ids[0]]);
+  assert.deepEqual([error.written.length, error.pending.length], [0, ROWS]);
+  assert.match(error.message, new RegExp(`stopped while writing its records \\(1 of \\d+ written, no document yet\\).*Delete '${ids[0]}' and plan again\\.`));
+  assert.equal(await fx.target.exists(rowId(0)), false, "no document is written before every record is");
+
+  const before = await versionsOf(fx.target);
+  await assert.rejects(applyDocumentTransfer(bulkRequest(fx), plan.plan_token!), /stopped after writing .* of \d+ records; delete that record and plan again/);
+  const { target, from, options } = resumer(fx);
+  await assert.rejects(resumeDocumentTransfer(target, ids[0]!, from, options), (failure: unknown) => {
+    assert.ok(failure instanceof TransferResumeConflict, String(failure));
+    assert.equal(failure.missingRecord, ids[1]);
+    assert.match(failure.message, /delete the records it did write and plan again/);
+    return true;
+  });
+  assert.deepEqual(await versionsOf(fx.target), before, "neither refusal writes anything");
+
+  // With the record gone, the import plans and applies as if the stop had not happened.
+  // The person removes it; the import itself never deletes.
+  await MemoryBackend.prototype.delete.call(fx.target, ids[0]!);
+  const replan = await planDocumentTransfer(bulkRequest(fx));
+  assert.equal(replan.ready, true, JSON.stringify(replan.conflicts));
+  const result = await applyDocumentTransfer(bulkRequest(fx), replan.plan_token!);
+  assert.deepEqual(result.records!.map((r) => [r.id, r.state]), ids.map((id) => [id, "applied"]));
+  assert.equal(result.written.length, ROWS);
+});
