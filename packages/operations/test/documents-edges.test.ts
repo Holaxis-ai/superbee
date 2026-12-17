@@ -121,6 +121,7 @@ test("selectors outside the schema are refused before the source is asked", asyn
     walk: async () => assert.fail("the source must not be asked"),
   };
   for (const input of [
+    { titles: "both" },
     { from: "" },
     { from: "   " },
     { to: "../up" },
@@ -159,4 +160,66 @@ test("the definition names its id, bounds and every refusal it can give, in wire
     "internal_error",
     "links_unavailable",
   ]);
+});
+
+test("titles use one distinct endpoint batch, omit missing and untitled documents, and preserve duplicate links", async () => {
+  const ids = ["__proto__", "__proto__", "untitled", "missing", "constructor"];
+  const links = ids.map((to) => ({ ...ROWS[0]!, to }));
+  const { edges } = source({ status: "ready", edges: links, more: false });
+  const batches: string[][] = [];
+  const titled: EdgeSource = {
+    ...edges,
+    async heads(request) {
+      batches.push([...request]);
+      const heads = ["__proto__", "untitled", "constructor", "tasks/a", "unrelated"].map((id) => ({
+        id, title: id === "untitled" ? null : "Title " + id, type: "Note",
+      }));
+      return { status: "ready", heads: new Map(heads.map((head) => [head.id, head])) };
+    },
+  };
+  for (const titles of ["from", "to"] as const) {
+    const answer = await runOperation(documentsEdges, { titles }, { edges: titled }, context());
+    assert.equal(answer.ok, true);
+    if (!answer.ok) return;
+    assert.deepEqual(answer.data.edges, links.map(({ from, to, text }) => ({ from, to, text })));
+    assert.deepEqual(answer.data.titles, titles === "from"
+      ? { "tasks/a": "Title tasks/a" }
+      : { ["__proto__"]: "Title __proto__", constructor: "Title constructor" });
+  }
+  assert.deepEqual(batches, [["tasks/a"], ["__proto__", "untitled", "missing", "constructor"]]);
+  const empty = await runOperation(documentsEdges, { titles: "to" }, source({ status: "ready", edges: [], more: false }), context());
+  assert.deepEqual(empty, { ok: true, operationId: "documents.edges.v1", data: { edges: [], titles: {} } });
+});
+
+test("title bytes cut pages at a link boundary and never return titles beyond that page", async () => {
+  const links = ["a", "a", "b", "c"].map((to) => ({ ...ROWS[0]!, to }));
+  const title = "界".repeat(200_000);
+  const edges = memoryEdgeSource([
+    { id: "tasks/a", title: null, links },
+    { id: "a", title, links: [] },
+    { id: "b", title, links: [] },
+    { id: "c", title: title.repeat(2), links: [] },
+  ]);
+  let after: string | undefined;
+  for (const expected of [["a", "a"], ["b"]]) {
+    const reply = await runOperation(documentsEdges, { titles: "to", after }, { edges }, context());
+    assert.equal(reply.ok, true);
+    if (!reply.ok) return;
+    assert.deepEqual(reply.data.edges.map(({ to }) => to), expected);
+    assert.deepEqual(Object.keys(reply.data.titles!), [expected[0]]);
+    assert.ok(reply.data.next);
+    after = reply.data.next;
+  }
+  const huge = await runOperation(documentsEdges, { titles: "to", after }, { edges }, context());
+  assert.ok(!huge.ok && huge.error.code === "result_too_large");
+});
+
+test("title lookup cannot return partial results when the source is unavailable", async () => {
+  const { edges } = source();
+  for (const status of ["pending", "uninstalled"] as const) {
+    const reply = await runOperation(documentsEdges, { titles: "from" }, {
+      edges: { ...edges, heads: async () => ({ status }) },
+    }, context());
+    assert.ok(!reply.ok && reply.error.code === (status === "pending" ? "backend_unavailable" : "links_unavailable"));
+  }
 });

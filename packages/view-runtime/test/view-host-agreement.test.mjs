@@ -75,6 +75,10 @@ test("the browser View host and the bridge service answer every request they bot
   const longId = (bytes) => `notes/${Array.from({ length: 6 }, () => "x".repeat(80)).join("/")}/${"y".repeat(bytes - 6 - 6 * 81)}`;
   assert.equal(Buffer.byteLength(longId(512)), 512);
   const context = () => ({ requestId: "r", now: new Date(), deadline: new Date(8.64e15), signal: new AbortController().signal });
+  await writeDoc(bundle, {
+    id: "bulk/links", frontmatter: { type: "Note", title: "Links" },
+    body: "[z](/notes/missing.md) " + "[a](/notes/a.md) ".repeat(1000),
+  });
   const local = {
     "documents.query.v1": [documentsQuery, { store: bundle.backend }],
     "documents.read.v1": [documentsRead, { store: bundle.backend }],
@@ -87,7 +91,7 @@ test("the browser View host and the bridge service answer every request they bot
     const { bundleId: _bundle, ...params } = input;
     const [op, ports] = local[operation];
     return runOperation(op, params, ports, context());
-  }, { operations: Object.keys(local), renderDocument: render });
+  }, { operations: Object.keys(local), renderDocument: render, edgePages: true });
   // The browser host's declared capabilities: the laptop declares the same set here, so every reply
   // is comparable (the laptop's own hosts add the Kind projection, relationships, open-page and deltas).
   const service = new BridgeService({
@@ -97,7 +101,7 @@ test("the browser View host and the bridge service answer every request they bot
     renderDocument: render,
     host: {
       kind: "oss",
-      capabilities: [CAPS.edges, CAPS.queryCount, CAPS.queryFieldOr, CAPS.queryNewest, CAPS.queryOpen, CAPS.renderDocument],
+      capabilities: [CAPS.edges, CAPS.edgesPage, CAPS.queryCount, CAPS.queryFieldOr, CAPS.queryNewest, CAPS.queryOpen, CAPS.renderDocument],
       limits: BRIDGE_SERVICE_LIMITS,
     },
   });
@@ -110,7 +114,7 @@ test("the browser View host and the bridge service answer every request they bot
     ...["notes/a", "notes/missing", "notes/bad", "../x", longId(512), longId(513)].flatMap((docId) => [
       { type: "read", docId }, { type: "render-document", docId }, { bridge: "v1", type: "read-versioned", docId },
     ]),
-    ...[{}, { to: "notes/a" }, { from: "notes/", text: "a" }, { from: "notes/../a" }, { from: [] }, { after: "0:notes/a" }]
+    ...[{ from: "notes/" }, { from: "notes/", to: "notes/a" }, { from: "notes/", text: "a" }, { from: "notes/../a" }, { from: [] }, { after: "0:notes/a" }]
       .map((params) => ({ type: "edges", params })),
     { type: "query", params: {}, extra: true },
     { type: "delete", docId: "notes/a" },
@@ -125,6 +129,24 @@ test("the browser View host and the bridge service answer every request they bot
     // Byte for byte, key order included: a View reads the serialized reply.
     assert.equal(JSON.stringify(laptop.reply), JSON.stringify(replies.at(-1)), JSON.stringify(request));
   }
+  let serial = 0;
+  const ask = async (type, params) => {
+    const message = { bridge: "v0", id: "page-" + ++serial, type, params };
+    await host.receive({ source: frame, origin: "null", data: message });
+    const { reply } = await service.handle("l", message);
+    assert.deepEqual(reply, replies.pop());
+    return reply;
+  };
+  const params = { from: "bulk/" };
+  assert.equal((await ask("edges", params)).error.code, "TOO_LARGE");
+  const first = (await ask("edges-page", { ...params, titles: "to" })).result;
+  assert.equal(first.edges.length, 1000);
+  assert.equal(first.edges[0].text, "z");
+  assert.deepEqual(first.titles, { "notes/a": "A" });
+  assert.ok(first.next);
+  const last = (await ask("edges-page", { ...params, titles: "to", after: first.next })).result;
+  assert.deepEqual(last, { edges: [first.edges.at(-1)], titles: { "notes/a": "A" } });
+  assert.equal((await ask("edges-page", { ...params, after: "bogus" })).error.code, "USAGE");
   const { documentsRead: read } = await import("@superbee/operations");
   const bad = await runOperation(read, { documentId: "notes/bad" }, { store: bundle.backend }, context());
   assert.equal(bad.ok ? "ok" : bad.error.code, "validation_failed");

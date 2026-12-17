@@ -112,6 +112,7 @@
     readVersioned: function (docId) { return send("read-versioned", { docId: docId }, ACTION_PROTO); },
     renderDocument: function (docId) { return send("render-document", { docId: docId }); },
     edges: function (params) { return send("edges", { params: params }); },
+    edgesPage: function (params) { return send("edges-page", { params: params }); },
     graph: function (includeBodies) { return send("graph", includeBodies === undefined ? undefined : { includeBodies: includeBodies === true }); },
     host: function (capability, input) {
       return send("host", input === undefined ? { capability: capability } : { capability: capability, input: input });

@@ -1,6 +1,6 @@
 /** `documents.edges.v1`: link facts matching selectors, read through Core's edge interface a page
  * at a time. */
-import { edgeSelection, type EdgeReadV1, type EdgeSource } from "@superbee/core/edges";
+import { edgeSelection, type EdgeHeadV1, type EdgeReadV1, type EdgeSource } from "@superbee/core/edges";
 import { canonicalJsonByteLength } from "./canonical-json.js";
 import {
   EDGES_MAX_OUTPUT_BYTES,
@@ -38,14 +38,44 @@ export const documentsEdges = defineOperation(documentsEdgesContract, async ({ e
   // The written href is left out of the answer.
   const rows = (result: typeof page) => result.edges.map(({ from, to, text }) => ({ from, to, text }));
   let answer = rows(page);
+  const side = input.titles;
+  let heads: ReadonlyMap<string, EdgeHeadV1> | undefined;
+  if (side && answer.length) {
+    const result = await edges.heads([...new Set(answer.map((row) => row[side]))]);
+    checkActive(context);
+    if (result.status !== "ready")
+      throw new OperationRefusal(result.status === "uninstalled" ? "links_unavailable" : "backend_unavailable");
+    heads = result.heads;
+  }
+  // Charge each title once, and only publish entries for the prefix that fits.
+  const titles = new Map<string, string>();
   let bytes = 0;
-  const fit = answer.findIndex((row) => (bytes += canonicalJsonByteLength(row) + 1) > PAGE_BYTES);
-  if (fit === 0) throw new OperationRefusal("result_too_large", "One link's text is too large to answer.");
+  const fit = answer.findIndex((row) => {
+    bytes += canonicalJsonByteLength(row) + 1;
+    if (side && !titles.has(row[side])) {
+      const id = row[side];
+      const title = heads?.get(id)?.title;
+      if (title) {
+        bytes += canonicalJsonByteLength(id) + canonicalJsonByteLength(title) + 2;
+        if (bytes <= PAGE_BYTES) titles.set(id, title);
+      }
+    }
+    return bytes > PAGE_BYTES;
+  });
+  if (fit === 0)
+    throw new OperationRefusal("result_too_large", side ? "One link and its title are too large to answer." : "One link's text is too large to answer.");
   if (fit > 0) {
     // Read again for the shorter page, so its `next` is the source's own.
     page = await read(fit);
-    answer = rows(page);
+    const prefix = rows(page);
+    if (side && (prefix.length !== fit || prefix.some((row, i) => row[side] !== answer[i]![side])))
+      throw new OperationRefusal("backend_unavailable");
+    answer = prefix;
   }
   if (page.more && page.next === undefined) throw new Error("An edge source answered more without next");
-  return { edges: answer, ...(page.more ? { next: encodeEdgesCursor(page.next!) } : {}) };
+  return {
+    edges: answer,
+    ...(side ? { titles: Object.fromEntries(titles) } : {}),
+    ...(page.more ? { next: encodeEdgesCursor(page.next!) } : {}),
+  };
 });

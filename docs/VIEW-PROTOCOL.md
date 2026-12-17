@@ -50,6 +50,7 @@ messages from the exact current frame and validates every request before touchin
 | `read` | v0 | `{ docId }` | `{ id, frontmatter, body }` |
 | `read-versioned` | v1 | `{ docId }` | `{ doc: { id, frontmatter, body }, version }` |
 | `render-document` | v0 | `{ docId }` | `{ document: { id, version }, html, bounded }` |
+| `edges-page` | v0 | `{ params: { from?, to?, text?, after?, titles? } }` | `{ edges: { from, to, text }[], next?, titles? }` |
 | `edges` | v0 | `{ params: { from?, to?, text? } }` | `{ edges: { from, to, text }[], count }` |
 | `graph` | v0 | `{ includeBodies? }` | `{ okfVersion, documents, relationships, counts }` |
 | `relationships` | v0 | `{ docId, cursor? }` | `{ documentId, rows, cursor?, skipped? }` |
@@ -73,7 +74,7 @@ that performs no writes answers `"read"` regardless of the declaration.
 ```json
 {
   "kind": "oss",
-  "capabilities": ["edges", "graph", "open-page", "query.count", "query.field-or", "query.kind-projection", "query.newest", "query.open", "render-document", "subscribe-deltas"],
+  "capabilities": ["edges", "edges-page", "graph", "open-page", "query.count", "query.field-or", "query.kind-projection", "query.newest", "query.open", "render-document", "subscribe-deltas"],
   "limits": { "query": 500, "edges": 1000, "graphDocuments": 1000, "graphRelationships": 10000, "replyBytes": 2097152 }
 }
 ```
@@ -232,6 +233,23 @@ Backlinks are `edges({ to: docId })`; a container's contents are `edges({ from: 
   JavaScript) only where a character above U+FFFF meets one from U+E000 to U+FFFF.
 - **Cap:** more rows than `limits.edges` answers `TOO_LARGE` with no rows; a host never returns the
   first `limits.edges` rows as if they were all.
+
+### `edges-page`
+
+Check `hello.result.host.capabilities` for `edges-page` before calling `Bridge.edgesPage(params)`.
+The operation-mapped host offers it only when the caller opts in with `edgePages: true` and
+provides both `documents.edges.v1` (with paging and titles) and `documents.read.v1`.
+
+Use the same selectors as `edges`. The reply carries one page in **source id then written order**
+from `documents.edges.v1`, including duplicates. It may contain fewer than `limits.edges` rows
+to fit the operation byte limit. Pass `next` unchanged as `after` with the same parameters until
+`next` is absent. Pages read current data. Restart after an edit to include changes before the
+cursor. A single row that cannot fit gives `TOO_LARGE`.
+
+Optionally request `titles: "to"` or `titles: "from"`. The reply includes a `titles` object keyed
+by id on the requested side of this page. Missing or untitled endpoints have no entry. Use
+`Object.hasOwn(page.titles, id)` before reading a title because document ids can also be names
+on the object prototype.
 
 ### `relationships`
 
@@ -419,6 +437,7 @@ Names a host may list in `hello.host.capabilities`. `BRIDGE_HOST_CAPABILITIES` i
 | `query.open` | `open: true` drops Kind-declared terminal rows | none; a host without it refuses `open: true` with `USAGE` |
 | `query.count` | `count` is the total matched before the cap | none |
 | `query.newest` | `query` accepts `order: "id" \| "newest"` (newest meaningful change first, then id in code-unit order) | none; a host without it refuses `order` with `USAGE` like any unknown key |
+| `edges-page` | reads a page of link occurrences with optional endpoint titles | see `edges-page` |
 | `edges` | the `edges` request is answered | none |
 | `render-document` | the `render-document` request is answered | none |
 | `open-page` | `open-page` navigates the shell | none |
@@ -469,6 +488,7 @@ works, because the operation resolves it.
 | `query.count` | yes | yes | yes | its `hello` says |
 | `query.newest` | yes | yes | yes | its `hello` says |
 | `limits.query` | 500 | 500 | 500 | its `hello` says |
+| `edges-page` | yes | yes | yes | its `hello` says |
 | `edges` | yes | yes | yes | its `hello` says |
 | `graph` | yes, without `model` | yes, without `model` | yes, through the shared service | its `hello` says |
 | `relationships` | yes | yes | no | its `hello` says |
@@ -619,6 +639,7 @@ example Views.
     readVersioned: function (docId) { return send("read-versioned", { docId: docId }, ACTION_PROTO); },
     renderDocument: function (docId) { return send("render-document", { docId: docId }); },
     edges: function (params) { return send("edges", { params: params }); },
+    edgesPage: function (params) { return send("edges-page", { params: params }); },
     graph: function (includeBodies) { return send("graph", includeBodies === undefined ? undefined : { includeBodies: includeBodies === true }); },
     host: function (capability, input) {
       return send("host", input === undefined ? { capability: capability } : { capability: capability, input: input });

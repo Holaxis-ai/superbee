@@ -68,6 +68,7 @@ client below wraps all of them.
 | `read` | `docId` | `{ id, frontmatter, body }` |
 | `read-versioned` | `docId` | `{ doc, version }` |
 | `render-document` | `docId` | `{ document: { id, version }, html, bounded }` |
+| `edges-page` | `{ from?, to?, text?, after?, titles? }` | `{ edges: [{ from, to, text }], next?, titles? }` |
 | `edges` | `{ from?, to?, text? }` | `{ edges: [{ from, to, text }], count }` |
 | `graph` | `includeBodies?` | `{ okfVersion, documents, relationships, counts }` |
 | `subscribe` | none | `{ ok: true }`, then `change` events |
@@ -79,6 +80,12 @@ client below wraps all of them.
 `query.open`, `edges`, `graph`, `subscribe-deltas`) instead of assuming; every host refuses what it
 does not offer with an error (`FORBIDDEN` for request types, `USAGE` for query params), never
 silently.
+
+When the host declares `edges-page`, `Bridge.edgesPage({ from: "tasks/", titles: "to" })`
+returns links in source id then written order and the available destination titles keyed by id.
+Check `Object.hasOwn(page.titles, id)` before reading a title. Use `"from"` for source titles
+or omit `titles` for links alone. Repeat the same request with `after: page.next` until `next` is
+absent. Restart after edits. The original `edges` still returns a complete sorted result or refuses.
 
 Hosts differ in how many rows a `query` returns. Pass `limit: 0` to mean "up to this host's
 ceiling" and read the ceiling from `hello.result.host.limits.query`; a fixed larger `limit` is
@@ -241,6 +248,7 @@ A byte-for-byte copy of the reference client in `docs/VIEW-PROTOCOL.md`.
     readVersioned: function (docId) { return send("read-versioned", { docId: docId }, ACTION_PROTO); },
     renderDocument: function (docId) { return send("render-document", { docId: docId }); },
     edges: function (params) { return send("edges", { params: params }); },
+    edgesPage: function (params) { return send("edges-page", { params: params }); },
     graph: function (includeBodies) { return send("graph", includeBodies === undefined ? undefined : { includeBodies: includeBodies === true }); },
     host: function (capability, input) {
       return send("host", input === undefined ? { capability: capability } : { capability: capability, input: input });
