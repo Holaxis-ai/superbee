@@ -111,6 +111,8 @@ export interface ViewBridgeHostOptions {
   /** The operations the caller runs on the person's behalf for this View; a request mapped to any
    * other is not declared in `hello` and is refused with FORBIDDEN. */
   readonly operations: readonly ViewBridgeOperation[];
+  /** Opt in only when the bound documents.edges.v1 accepts after and titles. */
+  readonly edgePages?: boolean;
   /** Whether the View may still be answered (the page's binding, grant or lifetime). Checked before
    * and after every operation; when false the host calls `invalidate` and answers nothing. */
   admitted?(): boolean;
@@ -149,10 +151,12 @@ export interface ViewBridgeHostOptions {
  * not. Whether `query` is offered at all is `limits.query`, not a capability. */
 export function bridgeCapabilities(
   operations: ReadonlySet<ViewBridgeOperation>,
-  services: { renderDocument?: boolean; recordOpen?: boolean; frameResize?: boolean; openPage?: boolean } = {},
+  services: { edgePages?: boolean; renderDocument?: boolean; recordOpen?: boolean; frameResize?: boolean; openPage?: boolean } = {},
 ) {
   const capabilities: string[] = [];
   if (operations.has("documents.edges.v1")) capabilities.push("edges");
+  if (operations.has("documents.edges.v1") && operations.has("documents.read.v1") && services.edgePages)
+    capabilities.push("edges-page");
   if (operations.has("bundles.graph.v1")) capabilities.push("graph");
   if (operations.has("documents.query.v1"))
     capabilities.push("query.count", "query.field-or", "query.newest", "query.open");
@@ -194,6 +198,7 @@ const operationFor = {
   "render-document": "documents.read.v1",
   relationships: "documents.relationships.v1",
   edges: "documents.edges.v1",
+  "edges-page": "documents.edges.v1",
   graph: "bundles.graph.v1",
 } as const satisfies Record<DataRequest["kind"], ViewBridgeOperation>;
 /** Thrown out of a request the host no longer answers (stopped, withdrawn, or not admitted). */
@@ -287,7 +292,7 @@ export function createViewBridgeHost(
     }
   }
   const capabilities = () =>
-    new Set(bridgeCapabilities(operations, { renderDocument, recordOpen: recordOpen(), frameResize: !!options.frame, openPage }));
+    new Set(bridgeCapabilities(operations, { edgePages: options.edgePages, renderDocument, recordOpen: recordOpen(), frameResize: !!options.frame, openPage }));
   const allows = (request: DataRequest) =>
     operations.has(operationFor[request.kind]) &&
     !(request.kind === "graph" && request.includeBodies && !operations.has("documents.read.v1"));

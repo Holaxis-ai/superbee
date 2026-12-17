@@ -9,7 +9,7 @@ that runs a View in a sandboxed frame. Its one runtime dependency is `@superbee/
 | Entry | What it holds |
 | --- | --- |
 | `@superbee/view-host/view-bridge-host` | `createViewBridgeHost`: the browser's shell (frame transport, admission, `hello`) around the shared requests, running each operation through the page's `execute` callback |
-| `@superbee/view-host/view-requests` | The one implementation of a View's requests: the request grammar and the answer to `query`, `read`, `read-versioned`, `render-document`, `edges`, `relationships` and `graph`, reached only through a "run this operation" callback. The local View bridge in `@superbee/view-runtime` uses it too |
+| `@superbee/view-host/view-requests` | The one implementation of a View's requests: the request grammar and the answer to `query`, `read`, `read-versioned`, `render-document`, `edges`, `edges-page`, `relationships` and `graph`, reached only through a "run this operation" callback. The local View bridge in `@superbee/view-runtime` uses it too |
 | `@superbee/view-host/action-bridge` | The v1 View action contract: message parsing and replies |
 | `@superbee/view-host/action-preparation` | `prepareViewDocumentAction`: the host-neutral proposal policy over Core |
 | `@superbee/view-host/view-frame` | `viewFrameHeaders` and `viewFramePolicy`: the response headers a View entry is served with |
@@ -33,12 +33,16 @@ window.addEventListener("message", (event) => void host.receive(event));
 | `read`, `read-versioned`, `render-document` | `documents.read.v1` |
 | `relationships` | `documents.relationships.v1` |
 | `edges` | `documents.edges.v1` |
+| `edges-page` | `documents.edges.v1` with `edgePages: true` and both edge and document reads available |
 | `graph` | `bundles.graph.v1` |
 | `action.propose` (v1) | the page's `proposeAction` |
 
 `execute(operation, input, signal)` runs the operation on the person's behalf and answers its
 result envelope, `{ ok: true, data }` or `{ ok: false, error: { code, message } }`. Every input
 carries the host's fixed `bundleId`.
+
+Set `edgePages: true` only when the connected operation supports cursors and endpoint titles.
+Older servers can expose the same operation ID without supporting titles.
 
 ## `query`: up to 500 rows, a page at a time
 

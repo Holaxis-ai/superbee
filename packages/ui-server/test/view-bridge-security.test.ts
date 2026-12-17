@@ -103,6 +103,11 @@ test("active View data is denied before exact-byte approval and revoked when tho
       request: { bridge: "v0", type: "edges", id: "edges", params },
     });
     assert.equal((await edges()).body.reply.error.code, "FORBIDDEN");
+    const deniedPage = await post("/__ui/views/bridge", {
+      launchId: minted.body.launchId,
+      request: { bridge: "v0", type: "edges-page", id: "ep", params: { ...params, titles: "to" } },
+    });
+    assert.equal(deniedPage.body.reply.error.code, "FORBIDDEN");
     assert.deepEqual(calls, []);
 
     const approved = await post("/__ui/views/authorize", {
@@ -266,6 +271,7 @@ test("the web host declares itself in hello, forwards the v1 read, and refuses w
       kind: "oss",
       capabilities: [
         "edges",
+        "edges-page",
         "graph",
         "open-page",
         "query.count",

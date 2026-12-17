@@ -62,6 +62,8 @@ export const documentsEdgesContract = defineContract({
       to: selectors.optional(),
       /** The link's text, exactly: no trimming, no case folding. */
       text: bounded.optional(),
+      /** Include titles for this end of the links on the page. */
+      titles: z.enum(["to", "from"]).optional(),
       /** The last page's `next`, with the same selectors: the rows after that page. A write between
        * pages that adds or removes links before it in its document repeats or skips that many. */
       after: cursor.optional(),
@@ -71,6 +73,8 @@ export const documentsEdgesContract = defineContract({
     .object({
       /** In the order links are written: by linking document in code points, then as written in it. */
       edges: z.array(edge).max(EDGES_MAX_ROWS),
+      /** Only when requested. Missing documents and untitled nodes have no entry. */
+      titles: z.record(z.string(), z.string()).optional(),
       /** Present only when more rows match: pass it as `after` for the next page. */
       next: z.string().max(MAX_CURSOR_BYTES).optional(),
     })

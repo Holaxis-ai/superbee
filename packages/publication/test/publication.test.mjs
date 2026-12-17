@@ -382,6 +382,7 @@ test("static View bridge reuses canonical read semantics and rejects mismatched 
       kind: "oss",
       capabilities: [
         "edges",
+        "edges-page",
         "graph",
         "open-page",
         "query.count",
@@ -427,6 +428,8 @@ test("static View bridge reuses canonical read semantics and rejects mismatched 
     assert.match(rendered.reply.result.html, /<h1[^>]*>Alpha<\/h1>/);
     const edges = await bridge.handle({ bridge: "v0", type: "edges", id: "e", params: {} });
     assert.deepEqual(edges.reply.result.edges, [{ from: "notes/alpha", to: "notes/beta", text: "Beta" }]);
+    const page = await bridge.handle({ bridge: "v0", type: "edges-page", id: "ep", params: { titles: "to" } });
+    assert.deepEqual(page.reply.result, { edges: edges.reply.result.edges, titles: { "notes/beta": "Beta" } });
     const graph = await bridge.handle({ bridge: "v0", type: "graph", id: "g" });
     assert.equal(graph.reply.type, "graph:result", "the static bridge inherits graph from the shared service");
     assert.equal(graph.reply.result.okfVersion, "0.2");

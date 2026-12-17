@@ -56,7 +56,7 @@ const envelope = (operationId: string, data: unknown) => ({ ok: true, operationI
 
 function fixture(
   operations: AppOperation[] = ["documents.read.v1", "documents.query.v1", "bundles.graph.v1"],
-  extra: { renderDocument?: false } = {},
+  extra: { renderDocument?: false; edgePages?: boolean } = {},
 ) {
   const replies: any[] = [];
   const calls: { operation: AppOperation; input: any; signal: AbortSignal }[] = [];
@@ -1409,4 +1409,21 @@ test("a proposal answered after access was lost invalidates and posts nothing", 
   await pending;
   assert.equal(replies.length, 0);
   assert.equal(invalidated, 1);
+});
+
+test("paged edges require explicit backend support and both reads, and keep the bundle fixed", async () => {
+  const both: AppOperation[] = ["documents.edges.v1", "documents.read.v1"];
+  const page = { id: "p", type: "edges-page", params: { titles: "to" } };
+  for (const f of [fixture(both), fixture(["documents.edges.v1"], { edgePages: true }), fixture(["documents.read.v1"], { edgePages: true })]) {
+    assert.equal((await f.request(page)).error.code, "FORBIDDEN");
+    assert.equal(f.calls.length, 0);
+  }
+  const f = fixture(both, { edgePages: true });
+  assert.ok((await f.request({ type: "hello", id: "h" })).result.host.capabilities.includes("edges-page"));
+  for (const params of [{ bundleId: "other" }, { after: [] }, { titles: "both" }]) {
+    assert.equal((await f.request({ ...page, id: Object.keys(params)[0], params })).error.code, "USAGE");
+  }
+  assert.equal(f.calls.length, 0);
+  await f.request(page);
+  assert.deepEqual(f.calls[0]!.input, { bundleId: "bound", titles: "to" });
 });

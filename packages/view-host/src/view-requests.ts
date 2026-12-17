@@ -59,6 +59,7 @@ export const BRIDGE_HOST_CAPABILITIES = Object.freeze({
   queryCount: "query.count",
   queryNewest: "query.newest",
   edges: "edges",
+  edgesPage: "edges-page",
   renderDocument: "render-document",
   openPage: "open-page",
   subscribeDeltas: "subscribe-deltas",
@@ -110,6 +111,10 @@ export interface EdgeParams {
   to?: string | string[];
   text?: string;
 }
+interface EdgePageParams extends EdgeParams {
+  after?: string;
+  titles?: "from" | "to";
+}
 export type ParsedRequest =
   | { kind: "hello"; bridge: Bridge; id: string }
   | { kind: "subscribe"; bridge: Bridge; id: string }
@@ -118,6 +123,7 @@ export type ParsedRequest =
   /** `cursor` is whatever the host answered for the previous page, sent back unchanged. */
   | { kind: "relationships"; bridge: Bridge; id: string; docId: string; cursor?: Record<string, unknown> }
   | { kind: "edges"; bridge: Bridge; id: string; params: EdgeParams }
+  | { kind: "edges-page"; bridge: Bridge; id: string; params: EdgePageParams }
   | { kind: "graph"; bridge: Bridge; id: string; includeBodies: boolean }
   | { kind: "host"; bridge: Bridge; id: string; capability: string; input?: Record<string, unknown> }
   /** Fire-and-forget: `id` is optional, and `pageId` is `null` when the envelope is malformed. */
@@ -125,7 +131,7 @@ export type ParsedRequest =
   | { kind: "refused"; bridge: Bridge; id: string | undefined; code: "USAGE" | "FORBIDDEN"; message: string };
 export type DataRequest = Extract<
   ParsedRequest,
-  { kind: "query" | "read" | "read-versioned" | "render-document" | "edges" | "graph" | "relationships" }
+  { kind: "query" | "read" | "read-versioned" | "render-document" | "edges" | "edges-page" | "graph" | "relationships" }
 >;
 
 export function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -249,6 +255,14 @@ export function parseBridgeRequest(value: Record<string, unknown> & { bridge: Br
       const params = keys("params") ? normalizeQueryParams(value.params) : null;
       return params ? { kind: "query", bridge, id, params } : usage;
     }
+    case "edges-page": {
+      if (!keys("params") || !isPlainRecord(value.params)) return usage;
+      const { after, titles, ...selectors } = value.params;
+      const params = edgeParams(selectors);
+      if (!params || (after !== undefined && !boundedString(after, 1024)) ||
+          (titles !== undefined && titles !== "from" && titles !== "to")) return usage;
+      return { kind: type, bridge, id, params: value.params as EdgePageParams };
+    }
     case "edges": {
       const params = keys("params") ? edgeParams(value.params) : null;
       return params ? { kind: "edges", bridge, id, params } : usage;
@@ -280,7 +294,7 @@ export function parseBridgeRequest(value: Record<string, unknown> & { bridge: Br
   }
 }
 const V0_TYPES = new Set([
-  "hello", "query", "read", "render-document", "edges", "graph", "relationships", "subscribe", "host", "open-page",
+  "hello", "query", "read", "render-document", "edges", "edges-page", "graph", "relationships", "subscribe", "host", "open-page",
 ]);
 
 /** A reply and an error reply, in the protocol's envelope. */
@@ -451,6 +465,7 @@ function boundedBody(body: string) {
  * that runs them. */
 const DECLARED: Partial<Record<DataRequest["kind"], string>> = {
   edges: BRIDGE_HOST_CAPABILITIES.edges,
+  "edges-page": BRIDGE_HOST_CAPABILITIES.edgesPage,
   graph: BRIDGE_HOST_CAPABILITIES.graph,
   relationships: BRIDGE_HOST_CAPABILITIES.relationships,
   "render-document": BRIDGE_HOST_CAPABILITIES.renderDocument,
@@ -508,6 +523,9 @@ export async function answerDataRequest(request: DataRequest, context: ViewReque
       const projected = frontmatter === doc.frontmatter ? doc : { ...doc, frontmatter };
       return request.kind === "read" ? projected : { doc: projected, version };
     }
+    case "edges-page":
+      // Keep the operation's written order. Sorting pages individually would break continuation.
+      return data(context, "documents.edges.v1", { ...request.params });
     case "edges": {
       // Every row or none, in the protocol's order: the rule every View host shares (`./edges-page.ts`).
       const answer = edgesReply((await data(context, "documents.edges.v1", { ...request.params })) as EdgesPage);

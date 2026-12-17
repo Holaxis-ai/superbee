@@ -136,6 +136,7 @@ export const BRIDGE_SERVICE_CAPABILITIES: readonly BridgeHostCapability[] = Obje
   BRIDGE_HOST_CAPABILITIES.queryCount,
   BRIDGE_HOST_CAPABILITIES.queryNewest,
   BRIDGE_HOST_CAPABILITIES.edges,
+  BRIDGE_HOST_CAPABILITIES.edgesPage,
   BRIDGE_HOST_CAPABILITIES.graph,
   BRIDGE_HOST_CAPABILITIES.renderDocument,
 ]);
@@ -532,6 +533,7 @@ export class BridgeService {
   private hostDescriptor(): BridgeHostDescriptor {
     const declared = new Set<string>(this.options.host.capabilities);
     for (const name of Object.keys(this.options.hostHandlers ?? {})) declared.add(name);
+    if (!declared.has(BRIDGE_HOST_CAPABILITIES.edges)) declared.delete(BRIDGE_HOST_CAPABILITIES.edgesPage);
     return {
       kind: this.options.host.kind,
       capabilities: [...declared].sort(),
