@@ -72,11 +72,13 @@ refresh never deletes, recreates or adds documents; import new source documents 
 Each replaced copy is written only if it is still the version the plan saw. The record becomes
 promotion_state refreshing while it writes, and --resume <record-id> finishes an interrupted refresh.
 
-A Promotion record lists every document it journals, and one record holds only so many. A larger
-selection is still one import: the plan lists its records (the first, then <record>-part-2 and so
-on), each journaling its own share and naming the others. Links between the copies are local
-whichever record journals each end. Every record is written before any document, --resume with any
-one of them finishes them all, and --refresh takes one record at a time.
+A Promotion record lists every document it journals and is sized so a refresh of all of them still
+fits, which is a few hundred documents. A larger selection is still one import: the plan lists its
+records (the first, then <record>-part-2 and so on), each journaling its own share and naming the
+others. Links between the copies are local whichever record journals each end. Every record is
+written before any document. If the apply stops while writing the records, apply the same token
+again; once they are all written, --resume with any one of them finishes every record still
+applying. --refresh takes one record at a time, after every record of the import is applied.
 
 Caveats: resume writes the remaining documents even if this bundle has since dropped their Kind.
 Reference-style definitions ([x]: ../f.md) are copied unchanged and listed as reference_definition.
@@ -298,12 +300,19 @@ export async function docImport(argv: string[], deps: Partial<DocCliDeps> & { ho
     }
     const classified = classifyBundleError(error);
     // A record rejected while planning a refresh is not resumable by implication.
-    const recordId = error instanceof TransferInterrupted || (error instanceof TransferResumeConflict && refresh === undefined)
-      ? error.recordId
-      : error instanceof TransferConflictError
-        ? error.conflicts.find((c) => c.code === "record_exists")?.target
-        : undefined;
-    const help = recordId !== undefined
+    // An import that stopped while writing its records has nothing to resume yet: the same
+    // token finishes it. A record id another writer holds is not this import's to resume either.
+    const reapply = error instanceof TransferInterrupted && error.recordsWritten !== undefined && values.apply !== undefined;
+    const recordId = reapply
+      ? undefined
+      : error instanceof TransferInterrupted || (error instanceof TransferResumeConflict && refresh === undefined)
+        ? error.recordId
+        : error instanceof TransferConflictError
+          ? error.conflicts.find((c) => c.code === "record_exists" && c.detail.includes("resume it to finish"))?.target
+          : undefined;
+    const help = reapply
+      ? `${importCommand(commandFragment`--apply ${commandToken(values.apply!.trim())}`)}   # the same token writes the remaining records, then the documents`
+      : recordId !== undefined
       ? resumeCommand(recordId)
       : classified.code === "TRANSFER_PLAN_CHANGED" || classified.code === "TRANSFER_CONFLICT"
         ? importCommand()
@@ -325,7 +334,7 @@ export async function docImport(argv: string[], deps: Partial<DocCliDeps> & { ho
       written: cap(result.written.map((w) => ({ source: w.source, target: w.target, version: w.version })), limit),
       ...(result.left ? { left: cap(result.left, limit) } : {}),
       record: { id: result.record.id, state: result.record.state, version: result.record.version },
-      ...recordsField(result),
+      ...recordsField(result, limit),
       help: [
         ...(result.left ? [`${refreshCommand(result.record.id)}   # plan again: ${result.left.length} cop${result.left.length === 1 ? "y was" : "ies were"} left as they are`] : []),
         statusCommand,
@@ -387,14 +396,14 @@ export async function docImport(argv: string[], deps: Partial<DocCliDeps> & { ho
     links: linksRecord(result),
     written: cap(result.written.map((w) => ({ source: w.source, target: w.target, version: w.version })), limit),
     record: { id: result.record.id, state: result.record.state, version: result.record.version },
-    ...recordsField(result),
+    ...recordsField(result, limit),
     help: [statusCommand, `${inv} doc read ${commandToken(result.record.id)}`],
   }, resolveMode(values)));
 }
 
-/** Every record of an import that spans several; nothing for an import of one record. */
-function recordsField(result: { records?: Array<{ id: string; state: string; version: string }> }): Record<string, unknown> {
-  return result.records ? { records: result.records.map((r) => ({ id: r.id, state: r.state, version: r.version })) } : {};
+/** Every record of an import that spans several, capped like every list; nothing for an import of one record. */
+function recordsField(result: { records?: Array<{ id: string; state: string; version: string }> }, limit: number): Record<string, unknown> {
+  return result.records ? { records: cap(result.records.map((r) => ({ id: r.id, state: r.state, version: r.version })), limit) } : {};
 }
 
 function fromRecord(plan: Pick<TransferPlan, "from"> | Pick<RefreshPlan, "from">): Record<string, unknown> {
@@ -429,6 +438,7 @@ function planRecord(
     source: e.source,
     target: e.target,
     type: e.type,
+    ...(e.record === undefined ? {} : { record: e.record }),
     local: e.rewrite_counts.local + e.rewrite_counts.dequalified,
     qualified: e.rewrite_counts.qualified,
     unchanged: e.rewrite_counts.unchanged,
@@ -440,7 +450,7 @@ function planRecord(
     .map((r) => ({ source: e.source, href: r.from_href, reason: r.reason ?? "" })));
   if (untouched.length > 0) out.untouched_links = cap(untouched, limit);
   out.record = { id: plan.record.id, state: "planned" };
-  if (plan.records) out.records = plan.records.map((record) => ({ id: record.id, state: "planned", documents: (record.frontmatter.entries as unknown[]).length }));
+  if (plan.records) out.records = cap(plan.records.map((record) => ({ id: record.id, state: "planned", documents: (record.frontmatter.entries as unknown[]).length })), limit);
   out.ready = plan.ready;
   const help: string[] = [];
   if (plan.ready) {

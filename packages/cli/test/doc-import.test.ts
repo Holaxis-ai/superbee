@@ -419,3 +419,55 @@ test("plan: a source id outside the canonical spelling is an unsafe_target_id co
     assert.match(rows[0]!.detail, /invisible format character/);
   } finally { await fx.cleanup(); }
 });
+
+test("a selection too large for one record imports as several: capped lists, local links, one resume", async () => {
+  const fx = await makeFixture();
+  try {
+    const count = 520;
+    const row = (i: number): string => `rows/row-${String(i % count).padStart(5, "0")}`;
+    for (let i = 0; i < count; i++) {
+      await put(fx.source, { id: row(i), frontmatter: { type: "Row", title: `Row ${i}` }, body: `Next: [row](${row(i + 1).slice(5)}.md). Far: [row](${row(i + count / 2).slice(5)}.md).\n` });
+    }
+    const args = ["import", "--from", "wave", "--with", `wave=${fx.source.root}`, "--select", "type=Row", "--actor", "process:import-test", "--dir", fx.target.root];
+
+    const plan = await run(fx, [...args, "--limit", "1"]);
+    assert.equal(plan.ready, true, JSON.stringify(plan.conflicts));
+    assert.equal(plan.documents, count);
+    assert.deepEqual([(plan.links as { local: number }).local, (plan.links as { qualified: number }).qualified], [count * 2, 0]);
+    const planned = plan.records as { shown: number; total: number; rows: Array<{ id: string; state: string; documents: number }> };
+    assert.ok(planned.total > 1, "520 documents need more than one record");
+    assert.equal(planned.shown, 1, "the records list is capped like every list");
+    assert.deepEqual(planned.rows[0], { id: (plan.record as { id: string }).id, state: "planned", documents: planned.rows[0]!.documents });
+    assert.equal((plan.entries as { rows: Array<{ record?: string }> }).rows[0]!.record, planned.rows[0]!.id, "a plan row names the record that journals it");
+    assert.match((plan.help as string[])[0]!, new RegExp(`writes ${count} documents and ${planned.total} records`));
+
+    const applied = await run(fx, [...args, "--apply", plan.plan_token as string, "--limit", "0"]);
+    assert.equal(applied.changed, true);
+    assert.equal(applied.documents, count);
+    const records = (applied.records as { total: number; rows: Array<{ id: string; state: string }> });
+    assert.equal(records.total, planned.total);
+    assert.ok(records.rows.every((r) => r.state === "applied"));
+    assert.deepEqual(records.rows.map((r) => r.id), records.rows.map((_, i) => (i === 0 ? records.rows[0]!.id : `${records.rows[0]!.id}-part-${i + 1}`)));
+
+    const last = await readFile(path.join(fx.target.root, `${row(count - 1)}.md`), "utf8");
+    assert.match(last, /\[row\]\(row-00000\.md\)/, "a link to a copy another record journals is local");
+    assert.doesNotMatch(last, /\]\(okf:\/\//, "no link in the body points back into the source");
+    assert.match(last, new RegExp(`id: ${records.rows.at(-1)!.id.replace(/[/-]/g, "\\$&")}\\b`), "the copy names the record that journals it");
+
+    const resumed = await run(fx, ["import", "--from", "wave", "--with", `wave=${fx.source.root}`, "--resume", records.rows.at(-1)!.id, "--actor", "process:import-test", "--dir", fx.target.root]);
+    assert.equal(resumed.changed, false);
+    assert.equal((resumed.records as { total: number }).total, planned.total);
+    assert.equal(resumed.documents, count);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test("an import that stopped while writing its records points back at the same token, not at a resume", () => {
+  const pending = [{ source: "s/a", target: "s/a" }, { source: "s/b", target: "s/b" }];
+  const stopped = new TransferInterrupted("promotions/x", [], pending, Object.assign(new Error("EIO"), { code: "EIO" }), "applying", { written: ["promotions/x"], of: 3 });
+  const error = cliErrorFromTransfer(stopped)!;
+  assert.match(error.message, /stopped while writing its records \(1 of 3 written, no document yet\).*Apply the same plan token again/);
+  assert.deepEqual((error.details as { records_written: string[] }).records_written, ["promotions/x"]);
+  assert.equal((error.details as { written_count: number }).written_count, 0);
+});

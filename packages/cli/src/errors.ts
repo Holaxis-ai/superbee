@@ -377,6 +377,7 @@ export function cliErrorFromTransfer(err: unknown): CliError | null {
       pending_count: err.pending.length,
       written: err.written.slice(0, TRANSFER_ERROR_ROW_CAP).map((w) => ({ source: w.source, target: w.target })),
       pending: err.pending.slice(0, TRANSFER_ERROR_ROW_CAP),
+      ...(err.recordsWritten === undefined ? {} : { records_written: err.recordsWritten.slice(0, TRANSFER_ERROR_ROW_CAP) }),
     };
     if (err.cause instanceof VersionConflict) return new CliError("TRANSFER_INTERRUPTED", err.message, { details: progress });
     const classified = classifyBundleError(err.cause);

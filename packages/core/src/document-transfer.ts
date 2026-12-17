@@ -226,7 +226,7 @@ export interface TransferWritten {
 export interface TransferResult {
   record: { id: ConceptId; version: Version; state: "applied" };
   /** Present only for an import that spans several records: every one of them, in order. */
-  records?: Array<{ id: ConceptId; version: Version; state: "applied" }>;
+  records?: Array<{ id: ConceptId; version: Version; state: "applied" | "refreshing" }>;
   /** Every document the import's records name, with its version. */
   written: TransferWritten[];
   /** False when the record was already applied and this call wrote nothing. */
@@ -274,6 +274,11 @@ export class TransferInterrupted extends Error {
   readonly pending: Array<{ source: ConceptId; target: ConceptId }>;
   /** The state the record was left in: `applying` for an import, `refreshing` for a refresh. */
   readonly state: "applying" | "refreshing";
+  /**
+   * Present when an import over several records stopped before all of them were written: the
+   * records that were. No document exists yet, and applying the same plan token again finishes.
+   */
+  readonly recordsWritten?: ConceptId[];
   override readonly cause: unknown;
   constructor(
     recordId: ConceptId,
@@ -281,9 +286,13 @@ export class TransferInterrupted extends Error {
     pending: Array<{ source: ConceptId; target: ConceptId }>,
     cause: unknown,
     state: "applying" | "refreshing" = "applying",
+    recordsWritten?: { written: ConceptId[]; of: number },
   ) {
     const why = cause instanceof Error ? cause.message : String(cause);
-    super(
+    super(recordsWritten !== undefined
+      ? `the import stopped while writing its records (${recordsWritten.written.length} of ${recordsWritten.of} written, no document yet): ${why}. ` +
+        "Apply the same plan token again to finish."
+      :
       `the ${state === "applying" ? "import" : "refresh"} stopped after writing ${written.length} document${written.length === 1 ? "" : "s"}` +
         `${pending.length > 0 ? ` (${pending.length} not written, first '${pending[0]!.target}')` : ""}: ${why}. ` +
         `'${recordId}' stays at promotion_state ${state}; resume it to finish.`,
@@ -293,6 +302,7 @@ export class TransferInterrupted extends Error {
     this.written = written;
     this.pending = pending;
     this.state = state;
+    if (recordsWritten !== undefined) this.recordsWritten = recordsWritten.written;
     this.cause = cause;
   }
 }
@@ -536,6 +546,12 @@ function rewriteTransferBody(
 interface Computed {
   plan: TransferPlan;
   candidates: Map<ConceptId, DocumentMutationCandidate>;
+  /**
+   * The token this plan would carry if its own records were absent: set only when the plan's one
+   * kind of conflict is that some of those records exist. Apply uses it to tell an import of its
+   * own that stopped while writing its records from anything else occupying those ids.
+   */
+  tokenWithoutRecords?: string;
 }
 
 function emptyRewriteCounts(): Record<LinkRewriteKind, number> {
@@ -1042,9 +1058,11 @@ async function computeTransfer(request: TransferRequest): Promise<Computed> {
   }
 
   const ready = conflicts.length === 0;
+  const onlyOwnRecords = !ready && conflicts.every((c) => c.code === "record_exists" && c.target !== undefined && recordIds.includes(c.target));
   let token: string | undefined;
-  if (ready) {
-    token = `${DOCUMENT_TRANSFER_CONTRACT}:sha256:${hashOf({
+  let tokenWithoutRecords: string | undefined;
+  if (ready || onlyOwnRecords) {
+    const computed = `${DOCUMENT_TRANSFER_CONTRACT}:sha256:${hashOf({
       contract: DOCUMENT_TRANSFER_CONTRACT,
       from: { bundle_id: bundleId, pin: pin?.value ?? null },
       target: { okf_version: target.okfVersion, bundle_id: target.bundleId ?? null, dependencies_version: target.dependenciesVersion },
@@ -1056,6 +1074,8 @@ async function computeTransfer(request: TransferRequest): Promise<Computed> {
       conventions: conventionVersions,
       entries: built.map((b) => ({ source: b.entry.source, source_version: b.entry.source_version, target: b.entry.target, candidate: hashOf(b.candidate), ...(several ? { record: b.entry.record } : {}) })),
     })}`;
+    if (ready) token = computed;
+    else tokenWithoutRecords = computed;
   }
   const bySource = new Map(entries.map((entry) => [entry.source, entry]));
   const records = journalGroups.map((group, index) => {
@@ -1077,7 +1097,7 @@ async function computeTransfer(request: TransferRequest): Promise<Computed> {
     ready,
   };
   if (token !== undefined) plan.plan_token = token;
-  return { plan, candidates: new Map(built.map((b) => [b.entry.source, b.candidate])) };
+  return { plan, candidates: new Map(built.map((b) => [b.entry.source, b.candidate])), ...(tokenWithoutRecords === undefined ? {} : { tokenWithoutRecords }) };
 }
 
 /** Read-only: compute what an import would write, its conflicts and, when it has none, its plan token. */
@@ -1145,55 +1165,77 @@ export function applyDocumentTransfer(request: TransferRequest, planToken: strin
 export async function applyDocumentTransfer(
   request: TransferRequest, planToken: string, options?: { includeReceipt: true },
 ): Promise<TransferResult> {
-  const { plan, candidates } = await computeTransfer(request);
+  const { plan, candidates, tokenWithoutRecords } = await computeTransfer(request);
   const receipt = options?.includeReceipt ? { from: plan.from, counts: plan.counts } : {};
   const planned = plan.records ?? [plan.record];
+  const token = planToken.trim();
+  // Records of this same plan already on disk, from an apply that stopped while writing them.
+  const recordVersions = new Map<ConceptId, Version>();
   if (!plan.ready) {
-    // Idempotence: the same token applied again after it completed is a no-op success.
-    if (plan.conflicts.some((c) => c.code === "record_exists")) {
-      const prior: Array<{ id: ConceptId; read: ReadResult; record: ParsedRecord }> = [];
-      for (const { id } of planned) {
-        const read = await readOptional(request.target, id);
-        if (!read || read.doc.frontmatter.type !== PROMOTION_TYPE || read.doc.frontmatter.plan_token !== planToken.trim()) break;
-        prior.push({ id, read, record: parseRecord(id, read.doc) });
+    // What is on disk decides, not a fresh split: the source may have moved since the import.
+    const first = plan.conflicts.some((c) => c.code === "record_exists") ? await readOptional(request.target, plan.record.id) : null;
+    if (!first || first.doc.frontmatter.type !== PROMOTION_TYPE || first.doc.frontmatter.plan_token !== token) throw new TransferConflictError(plan.conflicts);
+    const record = parseRecord(plan.record.id, first.doc);
+    const ids = record.family ?? [plan.record.id];
+    const members: Array<{ id: ConceptId; read: ReadResult; record: ParsedRecord }> = [];
+    for (const id of ids) {
+      const read = id === plan.record.id ? first : await readOptional(request.target, id);
+      if (!read) continue;
+      if (read.doc.frontmatter.type !== PROMOTION_TYPE || read.doc.frontmatter.plan_token !== token) {
+        throw new TransferConflictError([{ code: "record_exists", target: id, detail: `'${id}' exists and is not a record of this plan` }]);
       }
-      if (prior.length > 0) {
-        const open = prior.find((p) => p.record.state !== "applied");
-        if (open || prior.length < planned.length) {
-          const id = open?.id ?? prior[0]!.id;
-          throw new TransferConflictError([{ code: "record_exists", target: id, detail: `'${id}' from this plan is still ${open?.record.state ?? "applying"}; resume it to finish` }]);
-        }
-        const results = prior.map((p) => appliedResult(p.id, p.read.version, p.record.entries, false));
-        return {
-          record: results[0]!.record,
-          ...(results.length > 1 ? { records: results.map((r) => r.record) } : {}),
-          written: results.flatMap((r) => r.written),
-          changed: false,
-          ...receipt,
-        };
-      }
+      members.push({ id, read, record: parseRecord(id, read.doc) });
     }
-    throw new TransferConflictError(plan.conflicts);
+    if (members.length === ids.length) {
+      // Idempotence: the same token applied again after it completed is a no-op success.
+      const open = members.find((member) => member.record.state === "applying");
+      if (open) throw new TransferConflictError([{ code: "record_exists", target: open.id, detail: `'${open.id}' from this plan is still applying; resume it to finish` }]);
+      const results = members.map((member) => ({ ...appliedResult(member.id, member.read.version, member.record.entries, false), state: member.record.state as "applied" | "refreshing" }));
+      return {
+        record: results[0]!.record,
+        ...(results.length > 1 ? { records: results.map((r) => ({ ...r.record, state: r.state })) } : {}),
+        written: results.flatMap((r) => r.written),
+        changed: false,
+        ...receipt,
+      };
+    }
+    // Some records are missing, so the apply stopped while writing them and no document exists.
+    // Finishing is safe only if this is still the plan those records were written for.
+    const untouched = members.every((member) => member.record.state === "applying" && member.record.entries.every((entry) => entry.target_version === undefined));
+    const samePlan = tokenWithoutRecords === token && ids.length === planned.length && ids.every((id, index) => id === planned[index]!.id);
+    if (!untouched || !samePlan) {
+      const left = members.map((member) => `'${member.id}'`).join(", ");
+      throw new TransferConflictError([{
+        code: "record_exists",
+        target: plan.record.id,
+        detail: `an earlier apply of this token stopped after writing ${left} of ${ids.length} records, and the plan has changed since; delete ${members.length === 1 ? "that record" : "those records"} and plan again`,
+      }]);
+    }
+    for (const member of members) recordVersions.set(member.id, member.read.version);
+  } else if (plan.plan_token !== token) {
+    throw new TransferPlanChanged(token, plan.plan_token!);
   }
-  if (plan.plan_token !== planToken.trim()) throw new TransferPlanChanged(planToken.trim(), plan.plan_token!);
 
   const okfVersion = plan.target.okf_version;
   const registry = await loadKinds(request.target, { okfVersion });
   const writes = transferWrites(request.target, { okfVersion, registry }, request);
+  const bySource = new Map(plan.entries.map((entry) => [entry.source, entry]));
+  const entriesOf = (record: { frontmatter: Frontmatter }): TransferEntry[] => (record.frontmatter.entries as Array<{ source: ConceptId }>).map((row) => bySource.get(row.source)!);
+  const pendingFrom = (part: number): Array<{ source: ConceptId; target: ConceptId }> => planned.slice(part).flatMap(entriesOf).map((e) => ({ source: e.source, target: e.target }));
   // Every record is written before any document, so the whole import is journaled from the start
   // and a resume of any one record can finish all of them.
-  const recordVersions = new Map<ConceptId, Version>();
   for (const record of planned) {
+    if (recordVersions.has(record.id)) continue;
     try {
       recordVersions.set(record.id, (await mutateDocument({
         ...writes,
         id: record.id,
         mode: "create-only",
-        buildCandidate: () => ({ frontmatter: structuredClone(record.frontmatter), body: record.body }),
+        buildCandidate: () => ({ frontmatter: { ...structuredClone(record.frontmatter), plan_token: token }, body: record.body }),
       })).version);
     } catch (error) {
+      const left = [...recordVersions.keys()];
       if (error instanceof VersionConflict) {
-        const left = [...recordVersions.keys()];
         throw new TransferConflictError([{
           code: "record_exists",
           target: record.id,
@@ -1201,16 +1243,17 @@ export async function applyDocumentTransfer(
             (left.length > 0 ? `; ${left.map((id) => `'${id}'`).join(", ")} ${left.length === 1 ? "was" : "were"} already written for this import and stay${left.length === 1 ? "s" : ""} applying with no documents` : ""),
         }]);
       }
-      throw error;
+      // One record needs no recovery: nothing was written. Several are finished by applying again.
+      if (planned.length === 1) throw error;
+      throw new TransferInterrupted(planned[0]!.id, [], pendingFrom(0), error, "applying", { written: left, of: planned.length });
     }
   }
 
   const written: TransferWritten[] = [];
   const closed: Array<{ id: ConceptId; version: Version; state: "applied" }> = [];
-  const bySource = new Map(plan.entries.map((entry) => [entry.source, entry]));
   for (let part = 0; part < planned.length; part++) {
     const record = planned[part]!;
-    const own = (record.frontmatter.entries as Array<{ source: ConceptId }>).map((row) => bySource.get(row.source)!);
+    const own = entriesOf(record);
     const versions = new Map<ConceptId, Version>();
     for (let index = 0; index < own.length; index++) {
       const entry = own[index]!;
@@ -1227,15 +1270,13 @@ export async function applyDocumentTransfer(
       } catch (cause) {
         // Best effort: record the versions written so far; the record stays `applying` either way.
         await writeRecordState(writes, record.id, recordVersions.get(record.id)!, "applying", versions).catch(() => undefined);
-        const pending = [...own.slice(index), ...planned.slice(part + 1).flatMap((later) => (later.frontmatter.entries as Array<{ source: ConceptId }>).map((row) => bySource.get(row.source)!))];
-        throw new TransferInterrupted(record.id, written, pending.map((e) => ({ source: e.source, target: e.target })), cause);
+        throw new TransferInterrupted(record.id, written, [...own.slice(index).map((e) => ({ source: e.source, target: e.target })), ...pendingFrom(part + 1)], cause);
       }
     }
     try {
       closed.push({ id: record.id, version: await writeRecordState(writes, record.id, recordVersions.get(record.id)!, "applied", versions), state: "applied" });
     } catch (cause) {
-      const pending = planned.slice(part + 1).flatMap((later) => (later.frontmatter.entries as Array<{ source: ConceptId }>).map((row) => bySource.get(row.source)!));
-      throw new TransferInterrupted(record.id, written, pending.map((e) => ({ source: e.source, target: e.target })), cause);
+      throw new TransferInterrupted(record.id, written, pendingFrom(part + 1), cause);
     }
   }
   return { record: closed[0]!, ...(closed.length > 1 ? { records: closed } : {}), written, changed: true, ...receipt };
@@ -1417,7 +1458,8 @@ export async function resumeDocumentTransfer(
   if (family.every((member) => member.record.state !== "applying")) {
     const results = family.map((member) => appliedResult(member.id, member.read.version, member.record.entries, false));
     const own = results[family.findIndex((member) => member.id === recordId)]!;
-    return { record: own.record, ...(family.length > 1 ? { records: results.map((r) => r.record) } : {}), written: results.flatMap((r) => r.written), changed: false };
+    const records = results.map((r, index) => ({ ...r.record, state: family[index]!.record.state as "applied" | "refreshing" }));
+    return { record: own.record, ...(family.length > 1 ? { records } : {}), written: results.flatMap((r) => r.written), changed: false };
   }
 
   const snapshot = await readTarget(target);
@@ -1434,12 +1476,12 @@ export async function resumeDocumentTransfer(
   const writes = transferWrites(target, snapshot, options);
 
   const written: TransferWritten[] = [];
-  const closed: Array<{ id: ConceptId; version: Version; state: "applied" }> = [];
+  const closed: Array<{ id: ConceptId; version: Version; state: "applied" | "refreshing" }> = [];
   for (const member of family) {
     if (member.record.state !== "applying") {
       const done = appliedResult(member.id, member.read.version, member.record.entries, false);
       written.push(...done.written);
-      closed.push(done.record);
+      closed.push({ ...done.record, state: member.record.state });
       continue;
     }
     const versions = new Map<ConceptId, Version>();
@@ -1500,7 +1542,7 @@ export async function resumeDocumentTransfer(
     closed.push({ id: member.id, version: await writeRecordState(writes, member.id, member.read.version, "applied", versions, edited), state: "applied" });
   }
   const own = closed.find((entry) => entry.id === recordId)!;
-  return { record: own, ...(closed.length > 1 ? { records: closed } : {}), written, changed: true };
+  return { record: { id: own.id, version: own.version, state: "applied" }, ...(closed.length > 1 ? { records: closed } : {}), written, changed: true };
 }
 
 interface FamilyMember {
@@ -1522,7 +1564,9 @@ async function readFamily(target: Bundle, recordId: ConceptId, read: ReadResult,
       continue;
     }
     const other = await readOptional(target, id);
-    if (!other) throw new TransferResumeConflict(recordId, `'${id}', another record of the same import, is missing`, { verb });
+    if (!other) {
+      throw new TransferResumeConflict(recordId, `'${id}', another record of the same import, is missing; if the import stopped while writing its records, apply its plan token again`, { verb });
+    }
     const parsed = parseRecord(id, other.doc, verb);
     const same = parsed.alias === record.alias && parsed.bundleId === record.bundleId && parsed.prefix === record.prefix
       && parsed.family !== undefined && parsed.family.length === record.family.length && parsed.family.every((member, index) => member === record.family![index]);
@@ -1646,7 +1690,12 @@ async function computeRefresh(request: RefreshRequest): Promise<ComputedRefresh>
 
   const source = await readSource(request.from.binding);
   // A copy's links to copies another record of the same import journals stay local.
-  const mapping = familyMapping(request.recordId, await readFamily(request.target, request.recordId, read, record, "refresh"), "refresh");
+  const family = await readFamily(request.target, request.recordId, read, record, "refresh");
+  for (const member of family) {
+    if (member.id === request.recordId || member.record.state !== "applying") continue;
+    conflicts.push({ code: "record_state", target: member.id, detail: `'${member.id}', another record of the same import, is applying; resume it before a refresh` });
+  }
+  const mapping = familyMapping(request.recordId, family, "refresh");
   const selected = new Set(mapping.keys());
   const ctx: RewriteContext = { alias: request.from.alias, source, target, mapping };
   const candidates = new Map<ConceptId, DocumentMutationCandidate>();
