@@ -1283,62 +1283,6 @@ async function bulkRecordIds(): Promise<ConceptId[]> {
   return ids;
 }
 
-test("a crash while the records are being written is finished by applying the same token again", async () => {
-  const ids = await bulkRecordIds();
-  const reference = await bulkFixture(ROWS);
-  await applyDocumentTransfer(bulkRequest(reference), (await planDocumentTransfer(bulkRequest(reference))).plan_token!);
-
-  const fx = await bulkFixture(ROWS, new CrashingBackend(ids[1]!));
-  const plan = await planDocumentTransfer(bulkRequest(fx));
-  assert.deepEqual(recordsOf(plan), ids);
-  const error = await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!).then(() => null, (e: unknown) => e);
-  assert.ok(error instanceof TransferInterrupted, String(error));
-  assert.deepEqual(error.recordsWritten, [ids[0]]);
-  assert.deepEqual([error.written.length, error.pending.length], [0, ROWS]);
-  assert.match(error.message, /stopped while writing its records \(1 of \d+ written, no document yet\).*Apply the same plan token again/);
-  assert.equal(await fx.target.exists(ids[1]!), false);
-  assert.equal(await fx.target.exists(rowId(0)), false, "no document is written before every record is");
-
-  // Resume cannot rebuild a record that was never written, and says what can.
-  const { target, from, options } = resumer(fx);
-  await assert.rejects(resumeDocumentTransfer(target, ids[0]!, from, options), (error: unknown) => {
-    assert.ok(error instanceof TransferResumeConflict, String(error));
-    assert.equal(error.missingRecord, ids[1]);
-    assert.match(error.message, /is missing; if the import stopped while writing its records, apply its plan token again/);
-    return true;
-  });
-  const replan = await planDocumentTransfer(bulkRequest(fx));
-  assert.deepEqual([replan.ready, replan.conflicts.map((c) => c.code)], [false, ["record_exists"]]);
-
-  const result = await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!);
-  assert.equal(result.changed, true);
-  assert.deepEqual(result.records!.map((r) => [r.id, r.state]), ids.map((id) => [id, "applied"]));
-  assert.equal(result.written.length, ROWS);
-  for (const i of [0, ROWS / 2, ROWS - 1]) {
-    assert.deepEqual((await fx.target.read(rowId(i))).doc, (await reference.target.read(rowId(i))).doc, `${rowId(i)} is the uninterrupted import's copy`);
-  }
-  for (const id of ids) assert.equal((await fx.target.read(id)).doc.frontmatter.plan_token, plan.plan_token);
-  const before = await versionsOf(fx.target);
-  assert.equal((await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!)).changed, false);
-  assert.deepEqual(await versionsOf(fx.target), before);
-  assert.equal(fx.target.deletes, 0);
-});
-
-test("records left by a stopped apply are not finished once the plan they were written for has changed", async () => {
-  const ids = await bulkRecordIds();
-  const fx = await bulkFixture(ROWS, new CrashingBackend(ids[2]!));
-  const plan = await planDocumentTransfer(bulkRequest(fx));
-  await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!).catch(() => undefined);
-  await put(fx.source, rowId(7), { type: "Row", title: "Row 7 changed" }, "Different.\n");
-  const before = await versionsOf(fx.target);
-  await assert.rejects(applyDocumentTransfer(bulkRequest(fx), plan.plan_token!), (error: unknown) => {
-    assert.ok(error instanceof TransferConflictError, String(error));
-    assert.match(error.message, /stopped after writing .* of \d+ records, and the plan or those records have changed since; delete those records and plan again/);
-    return true;
-  });
-  assert.deepEqual(await versionsOf(fx.target), before, "nothing is written for a plan that is no longer the one journaled");
-});
-
 test("a record of another plan at one of the ids is never adopted", async () => {
   const ids = await bulkRecordIds();
   const fx = await bulkFixture(ROWS, new CrashingBackend(ids[2]!));
@@ -1417,48 +1361,6 @@ test("a refresh waits for every record of the import, names its own part, and ch
   await assert.rejects(planDocumentRefresh(refreshOf(fx, last)), /does not describe the same import/);
 });
 
-test("a stopped record that no longer says what the plan writes is not adopted, so no copy goes unjournaled", async () => {
-  const ids = await bulkRecordIds();
-  const edits: Array<[string, (frontmatter: Frontmatter) => Frontmatter]> = [
-    ["an entry dropped", (fm) => ({ ...fm, entries: (fm.entries as unknown[]).slice(1) })],
-    ["an entry added", (fm) => ({ ...fm, entries: [...(fm.entries as unknown[]), { source: "memo", source_version: "sha256:" + "0".repeat(64), target: "memo" }] })],
-    ["another source bundle named", (fm) => ({ ...fm, from_bundle_id: "other-bundle" })],
-    ["its counts changed", (fm) => ({ ...fm, counts: { ...(fm.counts as object), documents: 1 } })],
-  ];
-  for (const [name, edit] of edits) {
-    const fx = await bulkFixture(ROWS, new CrashingBackend(ids[2]!));
-    const plan = await planDocumentTransfer(bulkRequest(fx));
-    const stopped = await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!).then(() => null, (e: unknown) => e);
-    assert.ok(stopped instanceof TransferInterrupted && stopped.recordsWritten?.length === 2, String(stopped));
-    const { doc } = await fx.target.read(ids[1]!);
-    await fx.target.write(ids[1]!, { ...doc, frontmatter: edit(doc.frontmatter) });
-    const before = await versionsOf(fx.target);
-    await assert.rejects(applyDocumentTransfer(bulkRequest(fx), plan.plan_token!), (error: unknown) => {
-      assert.ok(error instanceof TransferConflictError, `${name}: ${String(error)}`);
-      assert.match(error.message, /those records have changed since; delete those records and plan again/, name);
-      return true;
-    });
-    assert.deepEqual(await versionsOf(fx.target), before, `${name}: nothing is written`);
-  }
-  // The body is part of what the plan writes too.
-  const fx = await bulkFixture(ROWS, new CrashingBackend(ids[2]!));
-  const plan = await planDocumentTransfer(bulkRequest(fx));
-  await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!).catch(() => undefined);
-  const { doc } = await fx.target.read(ids[0]!);
-  await fx.target.write(ids[0]!, { ...doc, body: `${doc.body}Edited.\n` });
-  await assert.rejects(applyDocumentTransfer(bulkRequest(fx), plan.plan_token!), /have changed since/);
-});
-
-test("records written after a stop are laid out like the ones written before it", async () => {
-  const ids = await bulkRecordIds();
-  const fx = await bulkFixture(ROWS, new CrashingBackend(ids[1]!));
-  const plan = await planDocumentTransfer(bulkRequest(fx));
-  await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!).catch(() => undefined);
-  await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!);
-  const keys = async (id: ConceptId) => Object.keys((await fx.target.read(id)).doc.frontmatter);
-  assert.deepEqual(await keys(ids[1]!), await keys(ids[0]!));
-});
-
 test("re-applying an import whose record is mid-refresh still says to resume it", async () => {
   const fx = await fixture();
   const plan = await planDocumentTransfer(fx.request());
@@ -1468,17 +1370,35 @@ test("re-applying an import whose record is mid-refresh still says to resume it"
   await assert.rejects(applyDocumentTransfer(fx.request(), plan.plan_token!), /is still refreshing; resume it to finish/);
 });
 
-test("a stopped apply is finished by the same token when only what the token does not cover has changed", async () => {
+test("a crash while the records are being written names them, and nothing finishes the import until they are gone", async () => {
   const ids = await bulkRecordIds();
-  const fx = await bulkFixture(ROWS, new CrashingBackend(ids[2]!));
+  const fx = await bulkFixture(ROWS, new CrashingBackend(ids[1]!));
   const plan = await planDocumentTransfer(bulkRequest(fx));
-  await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!).catch(() => undefined);
-  // The source named another way, and an unselected document added: the token is the same.
-  await put(fx.source, "extras/one", { type: "Extra", title: "Extra" }, "Later.\n");
-  const renamed = { ...bulkRequest(fx), from: { ...bulkRequest(fx).from, label: "/elsewhere/wave" } };
-  assert.equal((await planDocumentTransfer(renamed)).conflicts.length, 2, "the two written records are the only conflicts");
-  const result = await applyDocumentTransfer(renamed, plan.plan_token!);
-  assert.equal(result.changed, true);
-  assert.deepEqual(result.records!.map((r) => r.state), ids.map(() => "applied"));
+  assert.deepEqual(recordsOf(plan), ids);
+  const error = await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!).then(() => null, (e: unknown) => e);
+  assert.ok(error instanceof TransferInterrupted, String(error));
+  assert.deepEqual(error.recordsWritten, [ids[0]]);
+  assert.deepEqual([error.written.length, error.pending.length], [0, ROWS]);
+  assert.match(error.message, new RegExp(`stopped while writing its records \\(1 of \\d+ written, no document yet\\).*Delete '${ids[0]}' and plan again\\.`));
+  assert.equal(await fx.target.exists(rowId(0)), false, "no document is written before every record is");
+
+  const before = await versionsOf(fx.target);
+  await assert.rejects(applyDocumentTransfer(bulkRequest(fx), plan.plan_token!), /stopped after writing .* of \d+ records and no document; delete that record and plan again/);
+  const { target, from, options } = resumer(fx);
+  await assert.rejects(resumeDocumentTransfer(target, ids[0]!, from, options), (failure: unknown) => {
+    assert.ok(failure instanceof TransferResumeConflict, String(failure));
+    assert.equal(failure.missingRecord, ids[1]);
+    assert.match(failure.message, /delete the ones it wrote and plan again/);
+    return true;
+  });
+  assert.deepEqual(await versionsOf(fx.target), before, "neither refusal writes anything");
+
+  // With the record gone, the import plans and applies as if the stop had not happened.
+  // The person removes it; the import itself never deletes.
+  await MemoryBackend.prototype.delete.call(fx.target, ids[0]!);
+  const replan = await planDocumentTransfer(bulkRequest(fx));
+  assert.equal(replan.ready, true, JSON.stringify(replan.conflicts));
+  const result = await applyDocumentTransfer(bulkRequest(fx), replan.plan_token!);
+  assert.deepEqual(result.records!.map((r) => [r.id, r.state]), ids.map((id) => [id, "applied"]));
   assert.equal(result.written.length, ROWS);
 });

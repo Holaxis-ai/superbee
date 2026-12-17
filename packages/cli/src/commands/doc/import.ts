@@ -76,9 +76,9 @@ A Promotion record lists every document it journals and is sized so a refresh of
 fits, which is a few hundred documents. A larger selection is still one import: the plan lists its
 records (the first, then <record>-part-2 and so on), each journaling its own share and naming the
 others. Links between the copies are local whichever record journals each end. Every record is
-written before any document. If the apply stops while writing the records, apply the same token
-again; once they are all written, --resume with any one of them finishes every record still
-applying. --refresh takes one record at a time, after every record of the import is applied.
+written before any document. If the apply stops while writing the records, it names the ones it
+wrote: delete them and plan again. Once they are all written, --resume with any one of them
+finishes every record still applying. --refresh takes one record at a time, after every record of the import is applied.
 
 Caveats: resume writes the remaining documents even if this bundle has since dropped their Kind.
 Reference-style definitions ([x]: ../f.md) are copied unchanged and listed as reference_definition.
@@ -300,21 +300,20 @@ export async function docImport(argv: string[], deps: Partial<DocCliDeps> & { ho
     }
     const classified = classifyBundleError(error);
     // A record rejected while planning a refresh is not resumable by implication.
-    // An import that stopped while writing its records has nothing to resume yet: the same
-    // token finishes it. A record id another writer holds is not this import's to resume either.
-    const reapply = error instanceof TransferInterrupted && error.recordsWritten !== undefined && values.apply !== undefined;
-    const recordId = reapply
+    // An import that stopped while writing its records has nothing to resume, and a record id
+    // another writer holds is not this import's to resume: both are planned again.
+    const stoppedInRecords = error instanceof TransferInterrupted && error.recordsWritten !== undefined;
+    const recordId = stoppedInRecords
       ? undefined
-      // A resume that found a record of the import missing cannot be answered by another resume.
       : error instanceof TransferInterrupted || (error instanceof TransferResumeConflict && refresh === undefined && error.missingRecord === undefined)
         ? error.recordId
         : error instanceof TransferConflictError
           ? error.conflicts.find((c) => c.code === "record_exists" && c.detail.includes("resume it to finish"))?.target
           : undefined;
-    const help = reapply
-      ? `${importCommand(commandFragment`--apply ${commandToken(values.apply!.trim())}`)}   # the same token writes the remaining records, then the documents`
-      : recordId !== undefined
+    const help = recordId !== undefined
       ? resumeCommand(recordId)
+      : stoppedInRecords
+      ? importCommand()
       : classified.code === "TRANSFER_PLAN_CHANGED" || classified.code === "TRANSFER_CONFLICT"
         ? importCommand()
         : classified.help;

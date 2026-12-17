@@ -463,11 +463,11 @@ test("a selection too large for one record imports as several: capped lists, loc
   }
 });
 
-test("an import that stopped while writing its records points back at the same token, not at a resume", () => {
+test("an import that stopped while writing its records names the records to delete", () => {
   const pending = [{ source: "s/a", target: "s/a" }, { source: "s/b", target: "s/b" }];
   const stopped = new TransferInterrupted("promotions/x", [], pending, Object.assign(new Error("EIO"), { code: "EIO" }), "applying", { written: ["promotions/x"], of: 3 });
   const error = cliErrorFromTransfer(stopped)!;
-  assert.match(error.message, /stopped while writing its records \(1 of 3 written, no document yet\).*Apply the same plan token again/);
+  assert.match(error.message, /stopped while writing its records \(1 of 3 written, no document yet\).*Delete 'promotions\/x' and plan again/);
   assert.deepEqual((error.details as { records_written: string[] }).records_written, ["promotions/x"]);
   assert.equal((error.details as { written_count: number }).written_count, 0);
 });
@@ -483,15 +483,14 @@ async function severalRecords(): Promise<{ fx: Fixture; args: string[]; count: n
   return { fx, count, row, args: ["import", "--from", "wave", "--with", `wave=${fx.source.root}`, "--select", "type=Row", "--actor", "process:import-test", "--dir", fx.target.root] };
 }
 
-test("on disk, the same token finishes an import that stopped after its first record, and a resume says so", async () => {
+test("on disk, an import that stopped after its first record is refused until that record is deleted", async () => {
   const { fx, args, count, row } = await severalRecords();
   try {
     const plan = await run(fx, [...args, "--limit", "0"]);
     const ids = (plan.records as { rows: Array<{ id: string }> }).rows.map((r) => r.id);
     assert.ok(ids.length > 1);
     const token = plan.plan_token as string;
-    const applied = await run(fx, [...args, "--apply", token]);
-    assert.equal(applied.changed, true);
+    await run(fx, [...args, "--apply", token]);
 
     // Put the bundle back where a stop after the first record would have left it: that record as
     // it was first written, and nothing else of the import.
@@ -502,26 +501,25 @@ test("on disk, the same token finishes an import that stopped after its first re
       .replace(/^promotion_state: applied$/m, "promotion_state: applying")
       .replace(/^\s+target_version: .*\n/gm, "");
     await writeFile(file(ids[0]!), first);
+    const resumeArgs = ["import", "--from", "wave", "--with", `wave=${fx.source.root}`, "--resume", ids[0]!, "--actor", "process:import-test", "--dir", fx.target.root];
 
-    const resume = await refusal(fx, ["import", "--from", "wave", "--with", `wave=${fx.source.root}`, "--resume", ids[0]!, "--actor", "process:import-test", "--dir", fx.target.root]);
+    const resume = await refusal(fx, resumeArgs);
     assert.equal(resume.code, "TRANSFER_RESUME_CONFLICT");
-    assert.match(resume.message, /is missing; if the import stopped while writing its records, apply its plan token again/);
+    assert.match(resume.message, /is missing; if the import stopped while writing its records, delete the ones it wrote and plan again/);
     assert.doesNotMatch(String(resume.help ?? ""), /--resume/, "a resume that cannot work is not suggested again");
+    const again = await refusal(fx, [...args, "--apply", token]);
+    assert.equal(again.code, "TRANSFER_CONFLICT");
+    assert.match(again.message, /and no document; delete that record and plan again/);
+    assert.doesNotMatch(String(again.help ?? ""), /--resume/);
+    assert.equal(existsSync(path.join(fx.target.root, "rows")), false, "neither refusal writes a document");
 
-    const finished = await run(fx, [...args, "--apply", token, "--limit", "0"]);
-    assert.equal(finished.changed, true);
+    await rm(file(ids[0]!));
+    const replan = await run(fx, args);
+    assert.equal(replan.ready, true);
+    const finished = await run(fx, [...args, "--apply", replan.plan_token as string, "--limit", "0"]);
     assert.equal(finished.documents, count);
     assert.deepEqual((finished.records as { rows: Array<{ id: string; state: string }> }).rows.map((r) => [r.id, r.state]), ids.map((id) => [id, "applied"]));
     assert.ok(existsSync(file(row(count - 1))));
-
-    // The same record with one entry edited away is refused, and nothing more is written.
-    for (const id of ids.slice(1)) await rm(file(id));
-    await rm(path.join(fx.target.root, "rows"), { recursive: true });
-    await writeFile(file(ids[0]!), first.replace(/^\s+- source: rows\/row-00000\n(?:\s+\w+: .*\n)+?(?=\s+- source: )/m, ""));
-    const refused = await refusal(fx, [...args, "--apply", token]);
-    assert.equal(refused.code, "TRANSFER_CONFLICT");
-    assert.match(refused.message, /changed since; delete that record and plan again/);
-    assert.equal(existsSync(path.join(fx.target.root, "rows")), false);
   } finally {
     await fx.cleanup();
   }
