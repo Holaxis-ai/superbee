@@ -24,7 +24,8 @@ export const SNAPSHOT_REFUSAL_CODES = ["SNAPSHOT_DECLARATION_INVALID", "SNAPSHOT
 export type SnapshotRefusalCode = typeof SNAPSHOT_REFUSAL_CODES[number];
 export class SnapshotRefusal extends Error {
   readonly code: SnapshotRefusalCode;
-  constructor(code: SnapshotRefusalCode) { super(code); this.code = code; this.name = "SnapshotRefusal"; }
+  readonly capacity?: SnapshotCapacityFacts;
+  constructor(code: SnapshotRefusalCode, capacity?: SnapshotCapacityFacts) { super(code); this.capacity = capacity; this.code = code; this.name = "SnapshotRefusal"; }
 }
 const refuse = (code: SnapshotRefusalCode): never => { throw new SnapshotRefusal(code); };
 const object = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -189,7 +190,7 @@ export function capacityFacts(bound: BoundSnapshotSource, snapshot: DecodedSnaps
     + bytes({ v: 1, profile: SNAPSHOT_PROFILE, cursor: { v: 1, generation: Number.MAX_SAFE_INTEGER, sha256: snapshot.sha256 }, open: false,
       records, pending, complete_observations: Number.MAX_SAFE_INTEGER, last_complete_at: time }) + bytes({ v: 1, entries: candidates });
   const facts = { retainedIds: bags.size, acceptedTuples: tupleKeys.size, upperBoundBytes, maxEnvelopeBytes: input.maxEnvelopeBytes };
-  if (facts.retainedIds > SNAPSHOT_MAX_RECORDS || facts.acceptedTuples > SNAPSHOT_MAX_RECORDS || facts.upperBoundBytes > facts.maxEnvelopeBytes) return refuse("SNAPSHOT_CAPACITY_EXCEEDED");
+  if (facts.upperBoundBytes > facts.maxEnvelopeBytes) throw new SnapshotRefusal("SNAPSHOT_CAPACITY_EXCEEDED", facts);
   return facts;
 }
 

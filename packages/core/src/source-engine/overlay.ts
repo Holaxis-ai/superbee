@@ -9,6 +9,7 @@ import type { Finding, OverlayBundle, OverlayHooks, OverlayPolicy, OverlayReceip
 import type { SourceState } from "./machine-state.js";
 import type { CommitResult, PageCommit } from "./types.js";
 
+/** @deprecated Use the storage adapter's serialized checkpoint budget. */
 export const MAX_SOURCE_OVERLAY_ENTRIES = 10_000;
 export interface SourceOverlayEntry {
   feed: string;
@@ -35,7 +36,7 @@ const object = (v: unknown): v is Record<string, unknown> => v !== null && typeo
 const key = (e: Omit<SourceOverlayEntry, "after">): string => JSON.stringify([e.feed, e.resource, e.external_id, e.target]);
 /** Validate before admitting private persisted acceptance; never silently reset malformed state. */
 export function isSourceOverlaySnapshot(value: unknown): value is SourceOverlaySnapshot {
-  if (!object(value) || value.v !== 1 || !Array.isArray(value.entries) || value.entries.length > MAX_SOURCE_OVERLAY_ENTRIES) return false;
+  if (!object(value) || value.v !== 1 || !Array.isArray(value.entries)) return false;
   const keys = new Set<string>();
   return value.entries.every((entry: unknown) => {
     if (!object(entry) || ![entry.feed, entry.resource, entry.external_id, entry.target].every(v => typeof v === "string" && v.length > 0) || !object(entry.after)) return false;
@@ -78,7 +79,6 @@ export function createSourceOverlayAdapter(options: SourceOverlayOptions) {
       candidates.push({ ...entry, after: diff.after! });
       return { ...change, ...diff };
     });
-    if (committed.size + candidates.filter(e => !committed.has(key(e))).length > MAX_SOURCE_OVERLAY_ENTRIES) throw new Error("source overlay acceptance limit exceeded");
     const plan = await planRecordOverlay({ content, ops, policy, changes: adjusted, observedAt, overlays,
       sameBundle: options.sameBundle ?? ops === content, hooks: options.hooks, signals: options.signals,
       ...(page ? { records: { ...page.records }, observation: { baseline: page.baseline, replay: page.replay } } : {}) });
@@ -90,15 +90,16 @@ export function createSourceOverlayAdapter(options: SourceOverlayOptions) {
       else if (row.code && HOLD_STORE.has(row.code)) hold.add(row.external_id);
     }
     staged = new Map(committed);
+    const failed = new Set(receipt.refusals.filter(r => r.code !== "OVERLAY_DOC_CONFLICT").map(r => r.external_id));
+    for (const row of receipt.results) if (row.outcome === "refused") failed.add(row.external_id);
     for (const candidate of candidates) {
-      const id = candidate.external_id;
-      const failed = receipt.results.some(r => r.external_id === id && r.outcome === "refused")
-        || receipt.refusals.some(r => r.external_id === id && r.code !== "OVERLAY_DOC_CONFLICT");
-      if (!failed) staged.set(key(candidate), structuredClone(candidate));
+      if (!failed.has(candidate.external_id)) staged.set(key(candidate), structuredClone(candidate));
     }
     return { receipt, changes: adjusted, retry: [...retry], hold: [...hold] };
   }
   return {
+    hasAccepted: (external_id: string, target: string) =>
+      committed.has(key({ feed: policy.feed, resource: policy.provider, external_id, target })),
     snapshot: (): SourceOverlaySnapshot => snapshotOf(committed),
     stagedSnapshot: (): SourceOverlaySnapshot | null => staged === null ? null : snapshotOf(staged),
     consume(): void { if (staged !== null) committed = staged; staged = null; },

@@ -8,7 +8,8 @@ import { isSourceState, isSourceOverlaySnapshot, MachineStateConflict, type Pend
 import { OverlayRefusal } from "@superbee/core/record-overlay";
 import { CliError } from "../errors.js";
 import { withCliFilesystemMutationLock } from "../filesystem-runtime.js";
-import { canonicalUserStateDir, ensureUserStateRoot, readUserStateFile, writeReadyUserStateFileAtomic0600, type UserStateInput } from "../user-state.js";
+import { canonicalUserStateDir, ensureUserStateRoot, type UserStateInput } from "../user-state.js";
+import { readCheckpoint, writeCheckpoint, SNAPSHOT_CHECKPOINT_BYTES } from "./checkpoint.js";
 export const SOURCE_STATE_MAX_BYTES = PRIVATE_STATE_MAX_RECORD_BYTES;
 export function sourceCanonical(v: unknown): unknown {
     if (v instanceof RegExp) return {regexp:v.source,flags:v.flags};
@@ -64,8 +65,7 @@ export function commitRefusal(error:unknown):Record<string,string> {
 }
 export async function readSourceEnvelope(file:string,input:UserStateInput=homedir()):Promise<SourceEnvelope|null> {
   try {
-    const raw = await readUserStateFile(input,join(canonicalUserStateDir(input),file),SOURCE_STATE_MAX_BYTES);
-    const e = JSON.parse(raw) as SourceEnvelope;
+    const e = await readCheckpoint(input,file) as SourceEnvelope;
     if (e?.product!=="superbee" || e.schema_version!==1 || e.v!==1 || !Number.isSafeInteger(e.version) || e.version<0 || e.binding?.v!==1 || typeof e.binding.root!=="string" || typeof e.binding.feed!=="string" || typeof e.binding.digest!=="string" || !e.binding.consent || typeof e.binding.consent!=="object" || !["none","env"].includes(e.binding.credential?.kind) || e.binding.credential.kind==="env" && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(e.binding.credential.name) || !isSourceOverlaySnapshot(e.accepted) || e.observation!==null && !isSourceState(e.observation)) throw new Error();
     if (!consentValid(e.binding) || sourceDigest(e.binding.consent)!==e.binding.digest || sourceStateFile(e.binding.root,e.binding.feed)!==file) throw new Error();
     return e;
@@ -73,8 +73,10 @@ export async function readSourceEnvelope(file:string,input:UserStateInput=homedi
 }
 export async function writeSourceEnvelope(file:string,e:SourceEnvelope,input:UserStateInput=homedir()):Promise<void> {
   const raw = JSON.stringify(e)+"\n";
-  if (Buffer.byteLength(raw)>SOURCE_STATE_MAX_BYTES) throw sourceRefusal("state_too_large");
-  try { await writeReadyUserStateFileAtomic0600(input,file,raw); } catch { throw sourceRefusal("state_persist_failed","RUNTIME"); }
+  const limit = isSnapshotBinding(e.binding) && e.binding.consent.bounds.envelope_bytes === SNAPSHOT_CHECKPOINT_BYTES
+    ? SNAPSHOT_CHECKPOINT_BYTES : SOURCE_STATE_MAX_BYTES;
+  if (Buffer.byteLength(raw)>limit) throw sourceRefusal("state_too_large");
+  try { await writeCheckpoint(input,file,raw); } catch { throw sourceRefusal("state_persist_failed","RUNTIME"); }
 }
 export async function withSourceState<T>(root:string,feed:string,body:(file:string)=>Promise<T>,input:UserStateInput=homedir(),lockRoot?:string):Promise<T> {
   await ensureUserStateRoot(input);

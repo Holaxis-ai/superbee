@@ -5,7 +5,7 @@ import { isRequestIdentity } from "../uncertain-write.js";
 import { diffPage } from "./driver.js";
 import type { LinkedSnapshotOptions } from "./linked.js";
 import type { SourceOverlayOptions } from "./overlay.js";
-import { type SnapshotDocument, SNAPSHOT_MAX_RECORDS, SnapshotRefusal, type SnapshotAdmission } from "./snapshot.js";
+import { type SnapshotDocument, SnapshotRefusal, type SnapshotAdmission } from "./snapshot.js";
 import { createSourceTargetAdapter } from "./target.js";
 
 export const SNAPSHOT_CREATE_LIMIT = 100;
@@ -49,7 +49,7 @@ export async function planSnapshotTargets(options: LinkedSnapshotOptions, overla
     // Paths are bundle-relative. Two feeds racing for the same identity must contend for one path.
     overlay, bound, namespace: { contract: 1, authority: "local-snapshot", bundle: "local" },
     generation: admission.sha256, intentScope: bound.bindingDigest,
-    limits: { inventory: SNAPSHOT_MAX_RECORDS, establishmentsPerPage: SNAPSHOT_CREATE_LIMIT, intentBytes: 262144 },
+    limits: { inventory: Math.max(1, overlay.overlays.size), establishmentsPerPage: SNAPSHOT_CREATE_LIMIT, intentBytes: 262144 },
     async admit({ action, target, expectedVersion }) {
       return action === "create" || pending && Object.hasOwn(pending.targets, target) && pending.targets[target] === expectedVersion
         ? { kind: "admitted" } : { kind: "held", code: "adoption_required" };
