@@ -1,4 +1,5 @@
 /** Finite local data acquisition; Core owns admission, mapping, replay and overlay decisions. */
+import { SNAPSHOT_CHECKPOINT_BYTES } from "./checkpoint.js";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
@@ -44,6 +45,12 @@ async function selectedBytes(file:string,maximum:number,home:UserStateInput,root
   try{return await boundedLocalFileBytes(selected,maximum);}catch{throw sourceRefusal("snapshot_file_unreadable");}
 }
 function safeError(error:unknown):never {
+  if(error instanceof SnapshotRefusal && error.capacity) {
+    const {retainedIds,upperBoundBytes,maxEnvelopeBytes}=error.capacity;
+    const hint=maxEnvelopeBytes===SOURCE_STATE_MAX_BYTES?" Preview and accept source snapshot bind with the original settings to increase the recovery budget.":"";
+    throw new CliError("USAGE", "Checkpoint for "+retainedIds+" identities requires up to "+upperBoundBytes+" bytes. Budget is "+maxEnvelopeBytes+" bytes."+hint,
+      {details:{reason:error.code,retainedIds,upperBoundBytes,maxEnvelopeBytes}});
+  }
   if(error instanceof SnapshotRefusal || error instanceof SnapshotEvidenceRefusal) throw sourceRefusal(error.code);
   if(error instanceof LinkedSourceError) throw sourceRefusal(error.code,error.code==="state_persist_failed"?"RUNTIME":"USAGE");
   if(error instanceof CliError) throw error;
@@ -56,9 +63,9 @@ async function context(feed:string,dir:string|undefined,home:UserStateInput) {
   const [registry,edition,source]=await Promise.all([loadKinds(bundle),readBundleOkfVersion(bundle),readDocVersioned(bundle,feed)]);
   const okfVersion=sourceEdition(edition);
   const bound=bindSnapshotSource(source.doc,registry,{okfVersion});
-  function bindingFor(createMissing=false):SourceBinding {
+  function bindingFor(createMissing=false, envelopeBytes=SNAPSHOT_CHECKPOINT_BYTES):SourceBinding {
     const consent:SnapshotConsent={...(createMissing?{create_missing:true as const}:{}),v:1,acquisition:"local-snapshot",root,feed,document_version:source.version,core_binding_digest:bound.bindingDigest,edition:okfVersion,
-    bounds:{input_bytes:SNAPSHOT_MAX_BYTES,records:SNAPSHOT_MAX_RECORDS,envelope_bytes:SOURCE_STATE_MAX_BYTES}};
+    bounds:{input_bytes:SNAPSHOT_MAX_BYTES,records:SNAPSHOT_MAX_RECORDS,envelope_bytes:envelopeBytes}};
     return {v:1,root,feed,consent,digest:sourceDigest(consent),credential:{kind:"none"}};
   }
   return {bundle,root,registry,okfVersion,bound,bindingFor,sourceKind:source.doc.frontmatter.type};
@@ -67,19 +74,25 @@ function assertBinding(current:SourceEnvelope|null,binding:SourceBinding):void {
   if(current && !isSnapshotBinding(current.binding)) throw sourceRefusal("acquisition_mismatch");
   if((current?.observation||current?.pendingCreation) && current.binding.digest!==binding.digest) throw sourceRefusal("SNAPSHOT_BINDING_CHANGED","CONFLICT");
 }
+// Only explicit bind acceptance may increase the budget. Never reset the cursor, accepted
+// values or an interruption marker to change storage capacity.
+function checkRebind(current:SourceEnvelope|null, binding:SourceBinding, legacy:SourceBinding):void {
+  if (current?.binding.digest===legacy.digest && !current.pendingCreation) return;
+  assertBinding(current,binding);
+}
 export async function bindLocalSnapshot(feed:string,options:SnapshotOptions,deps:SnapshotDeps={}):Promise<Record<string,unknown>> {
   try {
     const home=deps.stateInput??homedir(),c=await context(feed,options.dir,home),binding=c.bindingFor(options.createMissing);
-    const current=await readSourceEnvelope(sourceStateFile(c.root,feed),home);assertBinding(current,binding);
+    const current=await readSourceEnvelope(sourceStateFile(c.root,feed),home);checkRebind(current,binding,c.bindingFor(options.createMissing,SOURCE_STATE_MAX_BYTES));
     const preview={operation:"source snapshot bind",source:feed,acquisition:"local-snapshot",digest:binding.digest,accepted:false,resource:c.bound.resource,
       target_kind:c.bound.kind.governs,prefix:c.bound.kind.path,create_missing:!!options.createMissing,create_limit:options.createMissing?SNAPSHOT_CREATE_LIMIT:0,
       owned_fields:c.bound.policy.owned_fields,bounds:binding.consent.bounds};
     if(!options.accept)return preview;
     return await withSourceState(c.root,feed,async file=>{
-      const fresh=await context(feed,options.dir,home),confirmed=fresh.bindingFor(options.createMissing),stored=await readSourceEnvelope(file,home);assertBinding(stored,confirmed);
+      const fresh=await context(feed,options.dir,home),confirmed=fresh.bindingFor(options.createMissing),stored=await readSourceEnvelope(file,home);checkRebind(stored,confirmed,fresh.bindingFor(options.createMissing,SOURCE_STATE_MAX_BYTES));
       if(fresh.root!==c.root || confirmed.digest!==binding.digest || confirmed.digest!==options.accept)throw sourceRefusal("binding_changed","CONFLICT");
-      if(stored?.binding.digest!==confirmed.digest) await (deps.publish??writeSourceEnvelope)(file,{product:"superbee",schema_version:1,v:1,binding:confirmed,
-        version:(stored?.version??0)+1,observation:null,accepted:emptyAccepted()},home);
+      if(stored?.binding.digest!==confirmed.digest) await (deps.publish??writeSourceEnvelope)(file,stored?{...stored,binding:confirmed,version:stored.version+1}:{product:"superbee",schema_version:1,v:1,binding:confirmed,
+        version:1,observation:null,accepted:emptyAccepted()},home);
       return {...preview,accepted:true};
     },home,deps.lockRoot);
   }catch(error){return safeError(error);}
@@ -96,7 +109,9 @@ async function prepared(feed:string,options:SnapshotOptions,home:UserStateInput)
   const envelope=await readSourceEnvelope(sourceStateFile(c.root,feed),home);
   if(!envelope)throw sourceRefusal("binding_missing");
   const createMissing=envelope.binding.consent.create_missing===true;
-  const binding=c.bindingFor(createMissing);
+  const legacy=envelope.binding.digest===c.bindingFor(createMissing,SOURCE_STATE_MAX_BYTES).digest;
+  const maxEnvelopeBytes=legacy?SOURCE_STATE_MAX_BYTES:SNAPSHOT_CHECKPOINT_BYTES;
+  const binding=c.bindingFor(createMissing,maxEnvelopeBytes);
   assertBinding(envelope,binding);
   if(envelope.binding.digest!==binding.digest)throw sourceRefusal("binding_changed","CONFLICT");
   if(!isSnapshotBinding(envelope.binding))throw sourceRefusal("acquisition_mismatch");
@@ -105,7 +120,7 @@ async function prepared(feed:string,options:SnapshotOptions,home:UserStateInput)
   const snapshot=decodeSnapshot(await selectedBytes(options.snapshot,SNAPSHOT_MAX_BYTES,home,c.root));
   const run:LinkedSnapshotOptions={createMissing,resume:options.resume,bound:c.bound,snapshot,previousBindingDigest:envelope.binding.consent.core_binding_digest,
     content:{bundle:c.bundle,registry:c.registry,okfVersion:c.okfVersion},actor,signals:{feedKind:c.sourceKind},
-    checkpoint:{observation:envelope.observation,accepted:envelope.accepted,pendingCreation:envelope.pendingCreation},envelopeOverheadBytes:capacityOverhead(envelope),maxEnvelopeBytes:SOURCE_STATE_MAX_BYTES};
+    checkpoint:{observation:envelope.observation,accepted:envelope.accepted,pendingCreation:envelope.pendingCreation},envelopeOverheadBytes:capacityOverhead(envelope),maxEnvelopeBytes};
   const digest=sourceDigest({v:1,acquisition:"local-snapshot",binding:binding.digest,snapshot:snapshot.sha256,state_version:envelope.version,actor,...(options.resume?{resume:true}:{})});
   return {c,binding,envelope,snapshot,run,digest};
 }

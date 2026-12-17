@@ -55,7 +55,7 @@ export function sourceTargetId(input: { namespace: SourceTargetNamespace; target
   const id = `${prefix}source-${sha256Hex(parts.map(s => `${bytes(s)}:${s}`).join(""))}`;
   assertSafeConceptId(id); return id;
 }
-const ceilings: SourceTargetLimits = { inventory: 10000, establishmentsPerPage: 100, intentBytes: 262144 };
+const ceilings: SourceTargetLimits = { inventory: Number.MAX_SAFE_INTEGER, establishmentsPerPage: 100, intentBytes: 262144 };
 const protectedFields = new Set(["type", "sources", "body", "tags", "claims", "generated", "timestamp", "actor", "updated_by", "verification", "links"]);
 export function createSourceTargetAdapter(input: SourceTargetAdapterOptions) {
   const options = { ...input, bound: structuredClone(input.bound), namespace: structuredClone(input.namespace), limits: structuredClone(input.limits),
@@ -73,7 +73,7 @@ export function createSourceTargetAdapter(input: SourceTargetAdapterOptions) {
   if (!cfg.policy.owned_fields.includes("title")) throw new Error("source target title ownership required");
   const overlay = createSourceOverlayAdapter(cfg);
   const canonical = (id: string) => sourceTargetId({ namespace: options.namespace, targetKind: kind.governs, prefix: kind.path!, resource: bound.resource, externalId: id });
-  const accepted = (id: string, target: string) => overlay.snapshot().entries.some(e => e.feed === cfg.policy.feed && e.resource === bound.resource && e.external_id === id && e.target === target);
+  const accepted = overlay.hasAccepted;
   async function read(id: string): Promise<ReadResult | null> {
     try { return await readDocVersioned(cfg.content.bundle, id); }
     catch (error) { if ((error as { code?: string })?.code === "ENOENT") return null; throw error; }

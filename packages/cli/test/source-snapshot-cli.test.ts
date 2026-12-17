@@ -98,17 +98,57 @@ editions("membership added after the captured index is detected on the next run,
 editions("history refuses changed policy rebind without resetting old envelope",edition=>fixture(edition,async f=>{
  await bind(f);await execute(f);const before=await stateBytes(f);await writeFile(f.sourceFile,'---\n'+JSON.stringify({...declaration,title:"Changed policy head"})+'\n---\n');await assert.rejects(bindLocalSnapshot(feed,{dir:f.root},f.deps),reason("SNAPSHOT_BINDING_CHANGED"));assert.equal(await stateBytes(f),before);
 }));
+async function bindLegacy(f: Fixture) {
+  await bind(f);
+  const current = await state(f);
+  assert.ok(isSnapshotBinding(current.binding));
+  current.binding.consent.bounds.envelope_bytes = 4 * 1024 * 1024;
+  current.binding.digest = sourceDigest(current.binding.consent);
+  await writeSourceEnvelope(f.stateFile, current, f.home);
+}
+
+test("large checkpoints remain private, atomic, and fail closed on missing parts", () => fixture("0.3", async f => {
+  await bind(f);
+  const current = await state(f);
+  const dir = canonicalUserStateDir(f.home);
+  const large = { ...current, summary: { text: "🍐".repeat(1100000) } };
+  await writeSourceEnvelope(f.stateFile, large, f.home);
+  const first = await stateBytes(f);
+  assert.deepEqual(await state(f), large);
+  await writeSourceEnvelope(f.stateFile, { ...large, version: large.version + 1 }, f.home);
+  assert.equal((await state(f)).version, large.version + 1);
+  // Simulate interruption after staging parts and before replacing the manifest.
+  await writeFile(join(dir, f.stateFile), first);
+  assert.deepEqual(await state(f), large);
+  const parts = (await readdir(dir)).filter(name => name.startsWith(f.stateFile + "."));
+  assert.ok(parts.length >= 2);
+  for (const name of parts) {
+    const bytes = await readFile(join(dir, name));
+    assert.ok(bytes.length <= 4 * 1024 * 1024);
+    assert.equal(JSON.parse(bytes.toString()).product, "superbee");
+    await rm(join(dir, name));
+  }
+  await assert.rejects(state(f), reason("state_invalid"));
+}));
+
 editions("duplicate/invalid records and cumulative mapped capacity refuse with target/envelope unchanged",edition=>fixture(edition,async f=>{
- await bind(f);await target(f);const before=await tree(f.root),bytes=await stateBytes(f);
+ await bindLegacy(f);await target(f);const before=await tree(f.root),bytes=await stateBytes(f);
  for(const [data,code]of [[snapshot(1,[record(),record()]),"SNAPSHOT_IDENTITY_DUPLICATE"],[snapshot(1,[{key:"",result:{}}]),"SNAPSHOT_IDENTITY_INVALID"],[snapshot(1,[record()]),null]] as const){if(code){await writeFile(f.file,JSON.stringify(data));await assert.rejects(preview(f),reason(code));}}
  assert.deepEqual(await tree(f.root),before);assert.equal(await stateBytes(f),bytes);
  // Small input, large retained/mapped duplication: the pre-write admission budgets all retry/tuple copies.
  const huge="x".repeat(1000000);await writeFile(f.file,JSON.stringify(snapshot(1,[{key:"trial-001",result:{label:huge,score:12,labels:[]}}])));await assert.rejects(preview(f),reason("SNAPSHOT_CAPACITY_EXCEEDED"));assert.deepEqual(await tree(f.root),before);assert.equal(await stateBytes(f),bytes);
 }));
 editions("cumulative partial retained data refuses before newly linked reconciliation",edition=>fixture(edition,async f=>{
- await bind(f);await writeFile(f.file,JSON.stringify(snapshot(1,[{key:"trial-001",result:{label:"x".repeat(550000),score:12,labels:[]}}])));await execute(f);
+ await bindLegacy(f);await writeFile(f.file,JSON.stringify(snapshot(1,[{key:"trial-001",result:{label:"x".repeat(550000),score:12,labels:[]}}])));await execute(f);
  const path=await target(f),before=await tree(f.root),bytes=await stateBytes(f);await writeFile(f.file,JSON.stringify(snapshot(2,[record(13,"trial-002")])));
  await assert.rejects(preview(f),reason("SNAPSHOT_CAPACITY_EXCEEDED"));await assert.rejects(runLocalSnapshot(feed,{dir:f.root,snapshot:f.file,accept:"sha256:capacity-probe"},f.deps),reason("SNAPSHOT_CAPACITY_EXCEEDED"));assert.deepEqual(await tree(f.root),before);assert.equal(await stateBytes(f),bytes);assert.equal(parseMarkdown(await readFile(path,"utf8")).frontmatter.score,undefined);
+ const prior = await state(f);
+ await bind(f);
+ const fresh = await state(f);
+ assert.deepEqual(fresh.observation, prior.observation);
+ assert.deepEqual(fresh.accepted, prior.accepted);
+ assert.notEqual(fresh.binding.digest, prior.binding.digest);
+ assert.equal((await preview(f)).generation, 2);
 }));
 editions("invalid existing attention Kind refuses before pending/reconciliation or private writes",edition=>fixture(edition,async f=>{
  await bind(f);await execute(f);await target(f);await rm(join(f.root,"conventions/signal.md"));const before=await tree(f.root),bytes=await stateBytes(f);

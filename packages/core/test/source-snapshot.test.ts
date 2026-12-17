@@ -170,6 +170,10 @@ test("capacity counts mapping fanout, retry duplication and accumulated partial 
   const many = Object.fromEntries(Array.from({ length: 10_000 }, (_, i) => [`old-${i}`, { after: {}, digest: stored.records["stable-1"]!.digest, missing: 0, seen_at: AT }]));
   const cumulative = { ...stored, records: many };
   assert.throws(() => admitSnapshot(options({ state: cumulative, previousBindingDigest: b.bindingDigest })), code("SNAPSHOT_CAPACITY_EXCEEDED"));
+  // A per-input row limit must not cap an accumulated collection.
+  const expanded = admitSnapshot(options({ state: cumulative, previousBindingDigest: b.bindingDigest,
+    capacity: capacity({ maxEnvelopeBytes: 128 * 1024 * 1024 }) }));
+  assert.equal(expanded.capacity.retainedIds, 10_001);
   const ordinary = options(); const facts = admitSnapshot(ordinary).capacity;
   assert.throws(() => admitSnapshot({ ...ordinary, capacity: capacity({ maxEnvelopeBytes: facts.upperBoundBytes - 1 }) }), code("SNAPSHOT_CAPACITY_EXCEEDED"));
   assert.equal(admitSnapshot({ ...ordinary, capacity: capacity({ maxEnvelopeBytes: facts.upperBoundBytes }) }).capacity.upperBoundBytes, facts.upperBoundBytes);

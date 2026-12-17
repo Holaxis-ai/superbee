@@ -31,3 +31,16 @@ The empty bundle already has the Item and Signal conventions.
 For your own data, use a fresh copy and replace the Item convention, mapping and records.
 Keep the external key stable across renames. Use a separate source document for a different
 mapping. The producer supplies JSON only. Keep credentials and downloads outside the bundle.
+
+## Growing a collection
+
+Each input can contain up to 10,000 records and 2 MiB, with at most 100 new targets
+per run. Send successive partial snapshots with increasing generations. These limits apply
+to each input. The preview reports a separate byte estimate for the entire collection,
+including the space needed to recover interrupted writes.
+
+A local snapshot binding reserves up to 128 MiB for recovery. A feed bound with the
+older 4 MiB budget keeps that budget until you repeat step 1 with the same options
+and accept its new digest. Finish interrupted creation first. The change preserves
+accepted values and the last generation. Keep the whole private state directory
+together when backing up or restoring a feed.

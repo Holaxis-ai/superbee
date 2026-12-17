@@ -120,8 +120,16 @@ export async function planRecordOverlay(input: PlanInput): Promise<OverlayPlan> 
   const overlays: SourceIndex | null = policy.target_kind
     ? input.overlays ?? await buildSourceIndex(content.bundle, { type: policy.target_kind })
     : null;
-  const existingSignals = (await queryHeads(ops.bundle, { type: signalName }))
+  const existingSignals = changes.length === 0 ? [] : (await queryHeads(ops.bundle, { type: signalName }))
     .filter((h) => h.frontmatter.provider === providerOut);
+
+  const byIdentity = new Map<unknown, HeadResult[]>();
+  for (const signal of existingSignals) {
+    const id = signal.frontmatter.external_id;
+    const rows = byIdentity.get(id);
+    if (rows) rows.push(signal);
+    else byIdentity.set(id, [signal]);
+  }
 
   // Records superseded by a record of this same observation (`collapse_with`): their successor
   // carries the news, so their own disappearance needs no Signal activity.
@@ -141,7 +149,8 @@ export async function planRecordOverlay(input: PlanInput): Promise<OverlayPlan> 
     // missing; without that time the phase is unknown and the record is raised.
     const phase = change.change_kind === "disappeared" && change.first_missing_at ? disappearedPhase(change.before, change.first_missing_at, timeZone, hooks.interval) : null;
     // A record with an open, unclaimed Signal is not retired quietly: that Signal is told it ended.
-    const hasOpen = existingSignals.some((h) => h.frontmatter.external_id === change.external_id && isOpen(h));
+    const mine = byIdentity.get(change.external_id) ?? [];
+    const hasOpen = mine.some(isOpen);
     if (phase === "ended" && !hasOpen) {
       const [, endMs] = lastKnownInterval(change.before, timeZone, hooks.interval)!;
       steps.push({ op: "record-only", external_id: change.external_id, change_kind: change.change_kind, ended: true, reason: "ended", last_known_end: new Date(endMs).toISOString() });
@@ -180,10 +189,9 @@ export async function planRecordOverlay(input: PlanInput): Promise<OverlayPlan> 
       refusals.push({ code: REFUSAL_CODES.OVERLAY_DOC_CONFLICT, external_id: change.external_id, target: overlay!.id, field: c.field, message: "owned field was edited in the document since the last accepted feed value" });
     }
 
-    const mine = existingSignals.filter((h) => h.frontmatter.external_id === change.external_id);
     // A record that supersedes another (`collapse_with`) joins that record's open Signal.
     const predecessors = new Set(change.collapse_with ?? []);
-    const open = mine.find(isOpen) ?? existingSignals.find((h) => predecessors.has(h.frontmatter.external_id as string) && isOpen(h));
+    const open = mine.find(isOpen) ?? (predecessors.size ? existingSignals.find((h) => predecessors.has(h.frontmatter.external_id as string) && isOpen(h)) : undefined);
     // A record with an open, unclaimed Signal keeps that Signal current even for changes that
     // would otherwise be record-only, so the eventual claimant sees the latest facts.
     if (!decision.signal && open) decision.signal = { priority: "low", reasons: ["update-open-signal"] };
