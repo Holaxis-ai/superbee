@@ -306,7 +306,7 @@ export async function docImport(argv: string[], deps: Partial<DocCliDeps> & { ho
     const recordId = reapply
       ? undefined
       // A resume that found a record of the import missing cannot be answered by another resume.
-      : error instanceof TransferInterrupted || (error instanceof TransferResumeConflict && refresh === undefined && !error.message.includes("apply its plan token again"))
+      : error instanceof TransferInterrupted || (error instanceof TransferResumeConflict && refresh === undefined && error.missingRecord === undefined)
         ? error.recordId
         : error instanceof TransferConflictError
           ? error.conflicts.find((c) => c.code === "record_exists" && c.detail.includes("resume it to finish"))?.target

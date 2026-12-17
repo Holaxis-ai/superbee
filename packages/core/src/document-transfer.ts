@@ -312,12 +312,15 @@ export class TransferResumeConflict extends Error {
   readonly recordId: ConceptId;
   readonly id?: ConceptId;
   readonly written: TransferWritten[];
-  constructor(recordId: ConceptId, detail: string, options: { id?: ConceptId; written?: TransferWritten[]; verb?: "resume" | "refresh" } = {}) {
+  /** A record of the same import that does not exist, so there is nothing a resume could finish. */
+  readonly missingRecord?: ConceptId;
+  constructor(recordId: ConceptId, detail: string, options: { id?: ConceptId; written?: TransferWritten[]; verb?: "resume" | "refresh"; missingRecord?: ConceptId } = {}) {
     super(`cannot ${options.verb ?? "resume"} '${recordId}': ${detail}`);
     this.name = "TransferResumeConflict";
     this.recordId = recordId;
     if (options.id !== undefined) this.id = options.id;
     this.written = options.written ?? [];
+    if (options.missingRecord !== undefined) this.missingRecord = options.missingRecord;
   }
 }
 
@@ -786,10 +789,14 @@ function recordWithToken(frontmatter: Frontmatter, token: string): Frontmatter {
   return out as Frontmatter;
 }
 
-/** True when a record on disk still says exactly what the plan would write for it. */
+/** What a record says about its source that the plan token does not cover, so may differ between two plans of one token. */
+const DESCRIPTIVE_RECORD_KEYS: ReadonlySet<string> = new Set(["from_label", "left_behind"]);
+
+/** True when a record on disk still says what the plan would write for it, in everything the plan token covers. */
 function isPlannedRecord(stored: OkfDocument, planned: { frontmatter: Frontmatter; body: string }, token: string): boolean {
   const expected = recordWithToken(planned.frontmatter, token);
-  return stored.body === planned.body && Object.entries(expected).every(([key, value]) => okfValuesEqual(stored.frontmatter[key], value));
+  return stored.body === planned.body &&
+    Object.entries(expected).every(([key, value]) => DESCRIPTIVE_RECORD_KEYS.has(key) || okfValuesEqual(stored.frontmatter[key], value));
 }
 
 function recordBody(recordId: ConceptId, plan: Pick<TransferPlan, "from" | "entries">): string {
@@ -1592,7 +1599,7 @@ async function readFamily(target: Bundle, recordId: ConceptId, read: ReadResult,
     }
     const other = await readOptional(target, id);
     if (!other) {
-      throw new TransferResumeConflict(recordId, `'${id}', another record of the same import, is missing; if the import stopped while writing its records, apply its plan token again`, { verb });
+      throw new TransferResumeConflict(recordId, `'${id}', another record of the same import, is missing; if the import stopped while writing its records, apply its plan token again`, { verb, missingRecord: id });
     }
     const parsed = parseRecord(id, other.doc, verb);
     const same = parsed.alias === record.alias && parsed.bundleId === record.bundleId && parsed.prefix === record.prefix

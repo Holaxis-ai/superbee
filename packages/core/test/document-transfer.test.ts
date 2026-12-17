@@ -1301,7 +1301,12 @@ test("a crash while the records are being written is finished by applying the sa
 
   // Resume cannot rebuild a record that was never written, and says what can.
   const { target, from, options } = resumer(fx);
-  await assert.rejects(resumeDocumentTransfer(target, ids[0]!, from, options), /is missing; if the import stopped while writing its records, apply its plan token again/);
+  await assert.rejects(resumeDocumentTransfer(target, ids[0]!, from, options), (error: unknown) => {
+    assert.ok(error instanceof TransferResumeConflict, String(error));
+    assert.equal(error.missingRecord, ids[1]);
+    assert.match(error.message, /is missing; if the import stopped while writing its records, apply its plan token again/);
+    return true;
+  });
   const replan = await planDocumentTransfer(bulkRequest(fx));
   assert.deepEqual([replan.ready, replan.conflicts.map((c) => c.code)], [false, ["record_exists"]]);
 
@@ -1417,7 +1422,7 @@ test("a stopped record that no longer says what the plan writes is not adopted, 
   const edits: Array<[string, (frontmatter: Frontmatter) => Frontmatter]> = [
     ["an entry dropped", (fm) => ({ ...fm, entries: (fm.entries as unknown[]).slice(1) })],
     ["an entry added", (fm) => ({ ...fm, entries: [...(fm.entries as unknown[]), { source: "memo", source_version: "sha256:" + "0".repeat(64), target: "memo" }] })],
-    ["another source named", (fm) => ({ ...fm, from_label: "elsewhere" })],
+    ["another source bundle named", (fm) => ({ ...fm, from_bundle_id: "other-bundle" })],
     ["its counts changed", (fm) => ({ ...fm, counts: { ...(fm.counts as object), documents: 1 } })],
   ];
   for (const [name, edit] of edits) {
@@ -1461,4 +1466,19 @@ test("re-applying an import whose record is mid-refresh still says to resume it"
   const { doc } = await fx.target.read(plan.record.id);
   await fx.target.write(plan.record.id, { ...doc, frontmatter: { ...doc.frontmatter, promotion_state: "refreshing", refresh: { plan_token: "document-transfer/v1:refresh:sha256:" + "0".repeat(64), entries: [] } } });
   await assert.rejects(applyDocumentTransfer(fx.request(), plan.plan_token!), /is still refreshing; resume it to finish/);
+});
+
+test("a stopped apply is finished by the same token when only what the token does not cover has changed", async () => {
+  const ids = await bulkRecordIds();
+  const fx = await bulkFixture(ROWS, new CrashingBackend(ids[2]!));
+  const plan = await planDocumentTransfer(bulkRequest(fx));
+  await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!).catch(() => undefined);
+  // The source named another way, and an unselected document added: the token is the same.
+  await put(fx.source, "extras/one", { type: "Extra", title: "Extra" }, "Later.\n");
+  const renamed = { ...bulkRequest(fx), from: { ...bulkRequest(fx).from, label: "/elsewhere/wave" } };
+  assert.equal((await planDocumentTransfer(renamed)).conflicts.length, 2, "the two written records are the only conflicts");
+  const result = await applyDocumentTransfer(renamed, plan.plan_token!);
+  assert.equal(result.changed, true);
+  assert.deepEqual(result.records!.map((r) => r.state), ids.map(() => "applied"));
+  assert.equal(result.written.length, ROWS);
 });
