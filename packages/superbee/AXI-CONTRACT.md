@@ -434,7 +434,7 @@ document fail with the same `RUNTIME` error. Editing its frontmatter in the file
 ## Document import
 
 `doc import` copies documents from a declared, bound bundle with new ids, rewritten links, a
-`sources` entry on each and one Promotion record. Without `--apply` it reads only and prints the
+`sources` entry on each and a Promotion record, or several when the selection is too large for one. Without `--apply` it reads only and prints the
 plan with a `plan_token`; `--apply <token>` recomputes the plan from fresh reads and writes only if
 the token still matches. Writes are create-only. `--refresh <record-id>` follows the same plan and
 apply steps, writes each copy only if it is still the version the plan saw, and reports a copy edited

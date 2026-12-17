@@ -79,7 +79,7 @@ write is checked against the same limits. `FRONTMATTER_LIMITS` is the source of 
 
 `planDocumentTransfer`, `applyDocumentTransfer` and `resumeDocumentTransfer` copy selected documents
 from a bound bundle into a local bundle or Git board, with new ids, rewritten links, a `sources`
-entry on each and one Promotion record. `planDocumentRefresh` and `applyDocumentRefresh` update those
+entry on each and a Promotion record, or several when the selection is too large for one. `planDocumentRefresh` and `applyDocumentRefresh` update those
 copies from their sources. A plan only reads. Applying takes the plan's token, recomputes the plan
 from fresh reads, and throws `TransferPlanChanged` if it differs. `TransferConflictError`,
 `TransferInterrupted` and `TransferResumeConflict` are the other typed refusals. A transfer's writes

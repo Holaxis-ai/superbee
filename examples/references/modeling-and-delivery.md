@@ -71,7 +71,7 @@ superbee doc import --from <alias> --with <alias>=<path> --refresh <record-id>
 ```
 
 Without `--apply` the command only prints the plan. Show the person the plan, then apply its exact
-token. An import writes new documents plus one Promotion record and never overwrites. A refresh
+token. An import writes new documents plus a Promotion record (several for a large selection) and never overwrites. A refresh
 treats a copy edited since the import as a `target_edited` conflict: ask the person whether to name
 it with `--overwrite <id>` (discards the edit) or `--skip <id>`. On `TRANSFER_PLAN_CHANGED`, read
 the new plan before applying again. On `TRANSFER_INTERRUPTED`, run `--resume <record-id>`. Hosted
