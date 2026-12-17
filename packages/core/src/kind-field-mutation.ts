@@ -1,7 +1,6 @@
 /** Pure Kind schema editing. The mutation engine supplies the fresh convention. */
-import { isKindFieldType, RESERVED_KIND_FIELD_NAMES, type KindFieldType } from "./kinds.js";
+import { isKindFieldType, parseConventionDoc, RESERVED_KIND_FIELD_NAMES, type KindFieldType } from "./kinds.js";
 import { InvalidInputError } from "./errors.js";
-import { OKF_LIFECYCLE_STATUSES, isOkfLifecycleStatus } from "./okf-lifecycle.js";
 import type { Frontmatter, OkfDocument } from "./types.js";
 import type { DocumentMutationCandidate } from "./document-mutation.js";
 import type { OkfAuthoringVersion } from "./okf-authoring.js";
@@ -45,33 +44,20 @@ function deleteOwn(record: Record<string, unknown>, key: string): boolean {
 }
 
 
-/** OKF's document lifecycle field from v0.2 on. Every write validates it against the lifecycle vocabulary. */
-const OKF_STATUS_FIELD = "status";
-
-/** True when the convention already says something about `status`, as a first-edition workflow Kind does. */
-function declaresStatus(fields: unknown): boolean {
-  if (!isRecord(fields)) return false;
-  if (toStringList(fields.required).includes(OKF_STATUS_FIELD) || toStringList(fields.optional).includes(OKF_STATUS_FIELD)) return true;
-  return ["values", "terminal", "types"].some((key) => isRecord(fields[key]) && hasOwn(fields[key] as object, OKF_STATUS_FIELD));
-}
-
 /**
- * From v0.2 a Kind may newly declare `status` only as the lifecycle field it is. An enum outside
- * the lifecycle vocabulary, or a value type, would be accepted here and then make every instance
- * unwritable: the standard-field check refuses the Kind's values and the Kind refuses the
- * standard's. v0.1 stores workflow state in `status`, and a convention that already declares it is
- * a carried-forward one this command must still be able to edit, so neither is refused.
+ * From OKF v0.2 `status` is the lifecycle field, and a Kind whose `status` enum holds any other
+ * value can never be satisfied: the standard-field check refuses the Kind's values and the Kind
+ * refuses the standard's. The convention parser owns that rule (OKF_WORKFLOW_STATUS_COLLISION), as
+ * recipe install and evolution already rely on. An edit that introduces the collision is refused;
+ * a convention that already has it, carried forward from v0.1, stays editable.
  */
-function assertStatusDeclarationSatisfiable(input: KindFieldMutation, okfVersion: OkfAuthoringVersion): void {
-  const outside = (input.values ?? []).filter((value) => !isOkfLifecycleStatus(value));
-  if (outside.length === 0 && input.type === undefined) return;
-  const what = outside.length > 0
-    ? `the value${outside.length === 1 ? "" : "s"} ${outside.map((value) => `'${value}'`).join(", ")}`
-    : `the type '${input.type}'`;
-  throw new InvalidInputError(
-    `'${OKF_STATUS_FIELD}' is the OKF v${okfVersion} lifecycle field: a document's status must be ${OKF_LIFECYCLE_STATUSES.join(", ")}, ` +
-      `so a Kind cannot declare ${what} for it. Give the domain field another name.`,
-  );
+function assertNoNewStatusCollision(existing: OkfDocument, next: Frontmatter, okfVersion: OkfAuthoringVersion): void {
+  if (okfVersion === "0.1") return;
+  const collision = (frontmatter: Frontmatter) =>
+    parseConventionDoc({ ...existing, frontmatter }, { okfVersion }).warnings.find((warning) => warning.code === "OKF_WORKFLOW_STATUS_COLLISION");
+  const introduced = collision(next);
+  if (introduced === undefined || collision(existing.frontmatter) !== undefined) return;
+  throw new InvalidInputError(`${introduced.message} Nothing was written.`);
 }
 
 export function prepareKindFieldMutation(existing: OkfDocument, input: KindFieldMutation, okfVersion: OkfAuthoringVersion): DocumentMutationCandidate {
@@ -84,7 +70,6 @@ export function prepareKindFieldMutation(existing: OkfDocument, input: KindField
   const fm = existing.frontmatter;
   const currentGoverns = typeof fm.governs === "string" ? fm.governs.trim() : "";
   if (currentGoverns !== input.governs) throw new KindFieldMutationConflict(`'${existing.id}' no longer governs '${input.governs}'; it now governs '${currentGoverns}'. Reload the Kind.`);
-  if (input.action === "add" && input.field === OKF_STATUS_FIELD && okfVersion !== "0.1" && !declaresStatus(fm.fields)) assertStatusDeclarationSatisfiable(input, okfVersion);
       const fieldsObj = isRecord(fm.fields) ? cloneRecord(fm.fields) : {};
       const required = toStringList(fieldsObj.required);
       const optional = toStringList(fieldsObj.optional);
@@ -202,5 +187,6 @@ export function prepareKindFieldMutation(existing: OkfDocument, input: KindField
       if (Object.keys(newFields).length > 0) newFm.fields = newFields;
       else delete newFm.fields;
 
+      assertNoNewStatusCollision(existing, newFm, okfVersion);
       return { frontmatter: newFm, body: existing.body };
 }

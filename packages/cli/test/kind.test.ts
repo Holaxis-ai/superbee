@@ -322,7 +322,7 @@ test("kind field guards: unknown kind, every body control name, and a bad action
       [["field", "Context Note", "add", "type", "--dir", dir], /reserved by the CLI/],
       [["field", "Context Note", "add", "body", "--dir", dir], /reserved by the CLI/],
       [["field", "Context Note", "add", "body-file", "--dir", dir], /reserved by the CLI/],
-      [["field", "Context Note", "add", "status", "--values", "open,closed", "--dir", dir], /'status' is the OKF v0\.[23] lifecycle field/],
+      [["field", "Context Note", "add", "status", "--values", "open,closed", "--dir", dir], /values outside the OKF v0\.[23] lifecycle/],
       [["field", "Context Note", "frobnicate", "x", "--dir", dir], /must be 'add' or 'remove'/],
     ];
     for (const [argv, re] of cases) {
