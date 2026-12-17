@@ -505,7 +505,7 @@ test("on disk, an import that stopped after its first record is refused until th
 
     const resume = await refusal(fx, resumeArgs);
     assert.equal(resume.code, "TRANSFER_RESUME_CONFLICT");
-    assert.match(resume.message, /is missing; if the import stopped while writing its records, delete the ones it wrote and plan again/);
+    assert.match(resume.message, /is missing; restore it, or if no document of the import was written yet, delete the records it did write and plan again/);
     assert.doesNotMatch(String(resume.help ?? ""), /--resume/, "a resume that cannot work is not suggested again");
     const again = await refusal(fx, [...args, "--apply", token]);
     assert.equal(again.code, "TRANSFER_CONFLICT");

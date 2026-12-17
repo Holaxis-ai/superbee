@@ -1388,7 +1388,7 @@ test("a crash while the records are being written names them, and nothing finish
   await assert.rejects(resumeDocumentTransfer(target, ids[0]!, from, options), (failure: unknown) => {
     assert.ok(failure instanceof TransferResumeConflict, String(failure));
     assert.equal(failure.missingRecord, ids[1]);
-    assert.match(failure.message, /delete the ones it wrote and plan again/);
+    assert.match(failure.message, /delete the records it did write and plan again/);
     return true;
   });
   assert.deepEqual(await versionsOf(fx.target), before, "neither refusal writes anything");

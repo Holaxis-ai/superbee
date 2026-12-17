@@ -1556,7 +1556,7 @@ async function readFamily(target: Bundle, recordId: ConceptId, read: ReadResult,
     }
     const other = await readOptional(target, id);
     if (!other) {
-      throw new TransferResumeConflict(recordId, `'${id}', another record of the same import, is missing; if the import stopped while writing its records, delete the ones it wrote and plan again`, { verb, missingRecord: id });
+      throw new TransferResumeConflict(recordId, `'${id}', another record of the same import, is missing; restore it, or if no document of the import was written yet, delete the records it did write and plan again`, { verb, missingRecord: id });
     }
     const parsed = parseRecord(id, other.doc, verb);
     const same = parsed.alias === record.alias && parsed.bundleId === record.bundleId && parsed.prefix === record.prefix
