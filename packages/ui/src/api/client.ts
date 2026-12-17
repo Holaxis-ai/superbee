@@ -51,16 +51,21 @@ function refusalStatus(code: string, retryable: boolean | undefined): number {
 }
 
 /** Run one read operation and answer its data. Throws {@link ApiError} on a non-2xx or a refusal. */
-export async function runOperation<T>(operationId: string, input: Record<string, unknown>): Promise<T> {
+export async function runOperation<T>(operationId: string, input: Record<string, unknown>,
+  observeInventory?: (revision: string | null) => void,
+): Promise<T> {
   const answer = await withReadDeadline(async (signal) => {
     const res = await fetch("/__ui/operations", {
       method: "POST",
       signal,
-      headers: { "content-type": "application/json", "X-Requested-With": "superbee-ui" },
+      headers: { "content-type": "application/json", "X-Requested-With": "superbee-ui",
+        ...(observeInventory ? { "X-Superbee-Inventory": "current" } : {}),
+      },
       credentials: "same-origin",
       body: JSON.stringify({ operationId, input }),
     });
     if (!res.ok) throw await parseErrorEnvelope(res);
+    observeInventory?.(res.headers.get("X-Superbee-Inventory"));
     return (await res.json()) as OperationAnswer<T>;
   });
   if (answer.ok) return answer.data;
@@ -92,7 +97,16 @@ export function listAllHeadsReport(): Promise<HeadsListing> {
   return walk;
 }
 
+// A poll still passes through session admission and the operation. Only a complete
+// walk from a single watcher scan can stand in for the remaining pages.
+let completed: { revision: string; listing: HeadsListing } | undefined;
+
 async function walkAllHeads(): Promise<HeadsListing> {
+  let revision: string | null = null;
+  const observe = (value: string | null) => {
+    if (!after) revision = value;
+    else if (revision !== value) revision = null;
+  };
   const heads: DocHead[] = [];
   const skipped = new Map<string, SkippedDoc>();
   let after = "";
@@ -101,14 +115,17 @@ async function walkAllHeads(): Promise<HeadsListing> {
     const page = await runOperation<{ documents: DocHead[]; skipped?: SkippedDoc[] }>("documents.query.v1", {
       limit: QUERY_PAGE,
       after,
-    });
+    }, observe);
+    if (!after && completed && completed.revision === revision) return completed.listing;
     heads.push(...page.documents);
     for (const row of page.skipped ?? []) skipped.set(row.id, { id: row.id, reason: row.reason });
     // Left-out documents never count toward the limit, so a short page is the last one.
     if (page.documents.length < QUERY_PAGE) break;
     after = page.documents[page.documents.length - 1]!.id;
   }
-  return { heads, skipped: [...skipped.values()].sort((a, b) => a.id.localeCompare(b.id)) };
+  const listing = { heads, skipped: [...skipped.values()].sort((a, b) => a.id.localeCompare(b.id)) };
+  completed = revision ? { revision, listing } : undefined;
+  return listing;
 }
 
 /** One whole document and its version, through `documents.read.v1`. */

@@ -1,3 +1,4 @@
+import { queryHeads } from "@superbee/core/engine";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MemoryBackend } from "@superbee/core/memory-backend";
@@ -46,6 +47,21 @@ const BUNDLE: Seed = [
 
 const ids = (answer: Awaited<ReturnType<typeof runOperation>>) =>
   answer.ok ? (answer.data as { documents: Array<{ id: string }> }).documents.map(({ id }) => id) : answer;
+
+test("an inventory pages a completed scan, while filtered queries still use the live store", async () => {
+  const store = await storeWith(BUNDLE);
+  const heads = await queryHeads(store);
+  const inventory = { heads, skipped: [{ id: "tasks/aa", reason: "invalid YAML" }] };
+  await store.write("tasks/ab", { id: "tasks/ab", frontmatter: { type: "Task" }, body: "" });
+  const page = (after: string, filter = {}) =>
+    runOperation(documentsQuery, { after, limit: 2, ...filter }, { store, inventory }, context());
+  const first = await page("tasks/a");
+  assert.deepEqual(ids(first), ["tasks/b", "tasks/c"]);
+  assert.ok(first.ok);
+  assert.deepEqual(first.data.skipped, inventory.skipped);
+  assert.deepEqual(ids(await page("tasks/c")), ["views/board"]);
+  assert.deepEqual(ids(await page("tasks/a", { prefix: "tasks/" })), ["tasks/ab", "tasks/b"]);
+});
 
 test("a query answers heads in code-unit id order, each as id, frontmatter and version", async () => {
   const store = await storeWith(BUNDLE);

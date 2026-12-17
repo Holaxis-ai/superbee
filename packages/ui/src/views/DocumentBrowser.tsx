@@ -1,3 +1,4 @@
+import { formatWhen } from "./format.js";
 /**
  * The home's "Documents" browser: every bundle doc grouped
  * by kind, so the human can find ANY doc — not just the recent pulse the activity feed shows. Data
@@ -11,7 +12,7 @@
  * kind. Live: any doc change refetches the head list (invalidate-and-refetch, like the feed).
  */
 import { isPermissionDeniedSkip } from "@superbee/core/skip-reasons";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listAllHeadsReport } from "../api/client.js";
 import type { SkippedDoc } from "../api/types.js";
@@ -44,7 +45,10 @@ export function DocumentBrowser() {
 
   const heads = headsQuery.data?.heads ?? [];
   const skipped = headsQuery.data?.skipped ?? [];
-  const collapsedKinds = new Set((kindsQuery.data?.kinds ?? []).filter((k) => k.browseCollapsed).map((k) => k.governs));
+  const groups = useMemo(() => {
+    const collapsed = new Set((kindsQuery.data?.kinds ?? []).filter((k) => k.browseCollapsed).map((k) => k.governs));
+    return browseGroups(heads, collapsed);
+  }, [heads, kindsQuery.data]);
 
   // Wait for BOTH heads AND kinds: collapsedKinds derives from kinds, and a group's collapsed-start
   // is initial-state-only, so rendering groups before kinds lands would leave a browse_collapsed kind
@@ -55,7 +59,6 @@ export function DocumentBrowser() {
     return <p className="view-status view-status-error">Could not load documents: {(headsQuery.error as Error).message}</p>;
   }
 
-  const groups = browseGroups(heads, collapsedKinds);
   const total = groups.reduce((n, g) => n + (g.own ? 0 : g.rows.length), 0);
   const unreadable = skipped.length > 0 ? <UnreadableDocs skipped={skipped} /> : null;
   if (total === 0) {
@@ -143,7 +146,7 @@ function DocRow({ row, showKind = false }: { row: BrowseRow; showKind?: boolean 
       <button type="button" className="browse-row" onClick={() => navigate({ view: "doc", id: row.id })}>
         {showKind && <span className="browse-row-kind">{row.kind}</span>}
         <span className="browse-title">{row.title}</span>
-        {row.when && <span className="browse-when">{row.when}</span>}
+        {row.timestamp && <span className="browse-when">{formatWhen(row.timestamp)}</span>}
       </button>
     </li>
   );

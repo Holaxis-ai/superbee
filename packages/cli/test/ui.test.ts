@@ -524,10 +524,11 @@ test("ui --dir with one document whose frontmatter is invalid YAML: the list, th
       const runRead = async (operationId: string, input: Record<string, unknown>) => {
         const response = await fetch(origin + "/__ui/operations", {
           method: "POST",
-          headers: { cookie, "content-type": "application/json", "X-Requested-With": "superbee-ui" },
+          headers: { cookie, "content-type": "application/json", "X-Requested-With": "superbee-ui", "X-Superbee-Inventory": "current" },
           body: JSON.stringify({ operationId, input }),
         });
         assert.equal(response.status, 200);
+        assert.equal(response.headers.has("X-Superbee-Inventory"), operationId === "documents.query.v1");
         return (await response.json()) as { ok: boolean; data: Record<string, any> };
       };
 

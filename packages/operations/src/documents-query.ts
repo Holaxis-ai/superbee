@@ -16,7 +16,7 @@ import {
   type DocumentQueryFilter,
 } from "./documents-query-contract.js";
 import { OperationRefusal, defineOperation } from "./operation.js";
-import { queryLimitedHeads } from "./query-heads.js";
+import { queryLimitedHeads, type HeadInventory } from "./query-heads.js";
 import { checkActive } from "./run.js";
 
 /** The most frontmatter one head may carry, in UTF-8 bytes of canonical JSON. */
@@ -45,6 +45,7 @@ function uncarriedReason(head: HeadResult): string | undefined {
  * depends on it. */
 export interface QueryPorts {
   readonly store: StorageBackend;
+  readonly inventory?: HeadInventory;
 }
 
 /** The storage filter in a parsed query input. */
@@ -91,7 +92,7 @@ async function selectionOf(
 
 export const documentsQuery = defineOperation(
   documentsQueryContract,
-  async ({ store }: QueryPorts, input, context) => {
+  async ({ store, inventory }: QueryPorts, input, context) => {
     // Keyset paging is defined in id order only.
     if (input.after !== undefined && input.order === "newest") throw new OperationRefusal("invalid_input");
     const skipped = new Map<string, string>();
@@ -123,6 +124,8 @@ export const documentsQuery = defineOperation(
       {
         ...(input.after === undefined ? {} : { after: input.after }),
         select,
+        ...(inventory && Object.keys(input).every((key) => key === "after" || key === "limit") && input.after !== undefined
+          ? { inventory } : {}),
         ...(counting ? { every: true } : {}),
       },
     );

@@ -30,8 +30,15 @@ import { MalformedDocumentError, type HeadResult, type QueryFilter, type Storage
 import { sectionOf, type BundleSection } from "@superbee/core/system-documents";
 import { QUERY_MAX_DOCUMENTS, type QueryOrder } from "./documents-query-contract.js";
 
+/** A complete, caller-scoped Core queryHeads result in canonical id order. */
+export interface HeadInventory {
+  readonly heads: readonly HeadResult[];
+  readonly skipped: readonly { id: string; reason: string }[];
+}
+
 /** Keyset paging, a selection and a count (all optional). */
 export interface QueryPaging {
+  readonly inventory?: HeadInventory;
   /** Only rows whose id sorts after this string, in code-unit order ("" starts a walk). Id order only. */
   readonly after?: string;
   /** Keeps the heads, of those that pass the filter, that the query selects. */
@@ -77,6 +84,28 @@ export async function queryLimitedHeads(
     checkActive();
     return sortByMeaningfulChange(heads, okfVersion).slice(0, limit);
   };
+  // The local watcher already has the unfiltered id walk. Seek directly to the next page,
+  // keeping the same transport checks (including filling a page past unlistable heads).
+  if (paging.inventory && after !== undefined) {
+    const { heads, skipped } = paging.inventory;
+    let lo = 0, hi = heads.length;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (afterCursor(heads[mid]!.id)) hi = mid;
+      else lo = mid + 1;
+    }
+    const result: HeadResult[] = [];
+    while (lo < heads.length && result.length < limit) {
+      checkActive();
+      const batch = heads.slice(lo, lo + limit - result.length);
+      result.push(...await select(batch));
+      lo += batch.length;
+    }
+    for (const skip of skipped) {
+      if (afterCursor(skip.id) && (result.length < limit || skip.id < result[result.length - 1]!.id)) onSkip?.(skip);
+    }
+    return result;
+  }
   if (backend.queryHeads) {
     try {
       const heads = await queryHeads(backend, filter, options);
