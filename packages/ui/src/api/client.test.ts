@@ -46,6 +46,22 @@ describe("client", () => {
     return { url, init, body: JSON.parse(init.body as string) as { operationId: string; input: Record<string, unknown> } };
   };
 
+  it("reuses a complete scan on poll but never caches pages spanning two revisions", async () => {
+    const full = Array.from({ length: 100 }, (_, i) => ({ id: String(i) }));
+    const page = (revision: string, documents: unknown[]) =>
+      jsonResponse(200, { ok: true, data: { documents } }, { "X-Superbee-Inventory": revision });
+    async function poll(...pages: Response[]) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      for (const response of pages) fetchMock.mockResolvedValueOnce(response);
+      return listAllHeadsReport();
+    }
+    const first = await poll(page("one", full), page("one", [{ id: "last" }]));
+    expect(await poll(page("one", full))).toBe(first);
+    await poll(page("two", full), page("three", []));
+    const current = await poll(page("three", full), page("three", [{ id: "new" }]));
+    expect(current.heads.at(-1)?.id).toBe("new");
+  });
+
   it("listAllHeads pages documents.query.v1 in id order until a short page", async () => {
     const page = Array.from({ length: 100 }, (_, i) => ({ id: `tasks/${String(i).padStart(3, "0")}`, version: "v", frontmatter: { type: "Task" } }));
     fetchMock

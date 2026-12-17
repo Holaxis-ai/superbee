@@ -310,6 +310,7 @@ export async function runLocalOperation(
     readonly producer?: string;
     readonly search?: LocalSearchDeps;
     readonly signal?: AbortSignal;
+    readonly inventory?: import("@superbee/operations").QueryPorts["inventory"];
     readonly operations?: readonly string[];
   } = {},
 ): Promise<OperationAnswer> {
@@ -331,6 +332,7 @@ export async function runLocalOperation(
     ...(options.operations === undefined ? {} : { operations: options.operations }),
   });
   try {
+    if (options.inventory && operationId === "documents.query.v1") Object.assign(ports, { inventory: options.inventory });
     return await operation.answer(input, ports, cliOperationContext(options.signal));
   } finally {
     ports.close();

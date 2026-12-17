@@ -53,7 +53,7 @@ import {
 } from "@superbee/view-runtime";
 import { VIEW_HOST_PATH, viewHostCsp, viewHostDocument } from "@superbee/view-runtime/view-host";
 import { SseHub } from "./events.js";
-import { startWatcher, type ChangeEvent, type WatcherHandle } from "./watch.js";
+import { startWatcher, type HeadSnapshot, type ChangeEvent, type WatcherHandle } from "./watch.js";
 
 /** Always loopback: a network-exposed UI is a different feature and security boundary. */
 const HOST = "127.0.0.1";
@@ -162,7 +162,7 @@ export interface UiServerOptions extends CommonUiServerOptions {
    * The shell reads bundle content only through this; the runtime never reads documents itself.
    * It is called only with an id in {@link UI_READ_OPERATIONS}.
    */
-  runOperation: (operationId: string, input: unknown, signal: AbortSignal) => Promise<unknown>;
+  runOperation: (operationId: string, input: unknown, signal: AbortSignal, inventory?: HeadSnapshot) => Promise<unknown>;
   /** Process management exists only for CLI-owned local instances. */
   management?: UiManagementOptions;
 }
@@ -752,7 +752,13 @@ async function runOperation(req: Request, options: UiServerOptions, runtime: UiR
       error: { code: "unknown_operation", message: "the shell runs only its named reads", retryable: false },
     });
   }
-  return actionJson(await options.runOperation(operationId, payload.input, runtime.shutdown.signal));
+  // Only the shell's explicit Browse walk accepts the last completed watcher scan.
+  const inventory = operationId === "documents.query.v1" && req.headers.get("X-Superbee-Inventory") === "current"
+    ? runtime.watcher?.current()
+    : undefined;
+  const response = actionJson(await options.runOperation(operationId, payload.input, runtime.shutdown.signal, inventory));
+  if (inventory) response.headers.set("X-Superbee-Inventory", inventory.revision);
+  return response;
 }
 
 async function handleViewBridge(req: Request, runtime: UiRuntime): Promise<Response> {

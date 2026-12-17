@@ -12,7 +12,6 @@
  */
 import type { DocHead } from "../api/types.js";
 import { isFeedHead } from "./ActivityFeed.js";
-import { formatWhen } from "./format.js";
 import { meaningfulChangeTimeValue } from "@superbee/core/meaningful-change-time";
 import { sectionOf } from "@superbee/core/system-documents";
 
@@ -23,7 +22,7 @@ export interface BrowseRow {
   id: string;
   kind: string;
   title: string;
-  when: string | null;
+  timestamp: string;
 }
 
 export interface BrowseGroup {
@@ -41,22 +40,19 @@ function stringField(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value : undefined;
 }
 
-/** A display row plus the raw timestamp used only for sorting (stripped from the public shape). */
-function toSortableRow(head: DocHead): BrowseRow & { timestamp: string } {
+/** Keep the raw timestamp for ordering. Only visible rows need a localized date. */
+function toSortableRow(head: DocHead): BrowseRow {
   const timestamp = stringField(meaningfulChangeTimeValue(head.frontmatter));
   return {
     id: head.id,
     kind: String(head.frontmatter.type ?? "Doc"),
     title: stringField(head.frontmatter.title) ?? head.id,
-    when: formatWhen(timestamp),
     timestamp: timestamp ?? "",
   };
 }
 
 const byRecencyThenTitle = (a: { timestamp: string; title: string }, b: { timestamp: string; title: string }): number =>
   b.timestamp.localeCompare(a.timestamp) || a.title.localeCompare(b.title);
-
-const strip = ({ timestamp: _timestamp, ...row }: BrowseRow & { timestamp: string }): BrowseRow => row;
 
 /**
  * Group browsable heads by kind, newest-first within each group. Group order: EXPANDED kinds first
@@ -65,7 +61,7 @@ const strip = ({ timestamp: _timestamp, ...row }: BrowseRow & { timestamp: strin
  * one collapsed group. Pure.
  */
 export function browseGroups(heads: DocHead[], collapsedKinds: ReadonlySet<string>): BrowseGroup[] {
-  const byKind = new Map<string, Array<BrowseRow & { timestamp: string }>>();
+  const byKind = new Map<string, BrowseRow[]>();
   for (const head of heads) {
     if (!isFeedHead(head)) continue;
     const row = toSortableRow(head);
@@ -76,14 +72,14 @@ export function browseGroups(heads: DocHead[], collapsedKinds: ReadonlySet<strin
   const groups: BrowseGroup[] = [];
   for (const [kind, rows] of byKind) {
     rows.sort(byRecencyThenTitle);
-    groups.push({ kind, collapsed: collapsedKinds.has(kind), rows: rows.map(strip) });
+    groups.push({ kind, collapsed: collapsedKinds.has(kind), rows });
   }
   groups.sort((a, b) => {
     if (a.collapsed !== b.collapsed) return a.collapsed ? 1 : -1; // expanded tier first
     return b.rows.length - a.rows.length || a.kind.localeCompare(b.kind);
   });
   const own = heads.filter((head) => sectionOf(head) === "superbee").map(toSortableRow).sort(byRecencyThenTitle);
-  if (own.length > 0) groups.push({ kind: OWN_RECORDS_GROUP, collapsed: true, rows: own.map(strip), own: true });
+  if (own.length > 0) groups.push({ kind: OWN_RECORDS_GROUP, collapsed: true, rows: own, own: true });
   return groups;
 }
 
@@ -100,5 +96,5 @@ export function searchRows(heads: DocHead[], query: string, limit: number): { ro
     .map(toSortableRow)
     .filter((row) => row.title.toLowerCase().includes(q) || row.id.toLowerCase().includes(q))
     .sort(byRecencyThenTitle);
-  return { rows: matched.slice(0, limit).map(strip), total: matched.length };
+  return { rows: matched.slice(0, limit), total: matched.length };
 }

@@ -181,6 +181,7 @@ test("native hints still emit before the reconciliation interval and do not dupl
 test("a failed local scan retries on the next reconciliation without needing a new hint", async (t) => {
   const f = await fixture(t);
   await deleteDoc(f.bundle, REGISTRY);
+  const before = f.handle.current()!;
   const failure = new Error("temporary scan failure");
   f.backend.beforeScan = async () => {
     f.backend.beforeScan = undefined;
@@ -188,8 +189,14 @@ test("a failed local scan retries on the next reconciliation without needing a n
   };
   await f.advance();
   assert.deepEqual(f.errors, [failure]);
+  assert.equal(f.handle.current(), undefined);
   assert.equal(f.events.length, 0);
   await f.advance();
+  const recovered = f.handle.current()!;
+  assert.notEqual(recovered.revision, before.revision);
+  assert.ok(!recovered.heads.some((head) => head.id === REGISTRY));
+  await f.advance();
+  assert.equal(f.handle.current()?.revision, recovered.revision);
   assert.deepEqual(f.events.map((e) => e.docs.removed), [[REGISTRY]]);
 });
 

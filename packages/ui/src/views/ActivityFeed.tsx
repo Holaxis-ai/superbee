@@ -1,7 +1,7 @@
 /**
  * Activity feed: the home surface's live pulse — the most recent docs by
  * timestamp, each attributed (actor · kind · title · when). Data is HEAD projections only
- * (`listAllHeads` — frontmatter, never bodies), so a render costs one cheap scan.
+ * (`listAllHeads` — frontmatter, never bodies).
  *
  * LIVE SEMANTICS ARE INVALIDATE-AND-REFETCH, not event append: the SSE `ChangeEvent` carries only
  * `{id, version}` (no frontmatter), so a change/removal DEBOUNCES into one refetch of the head
@@ -16,7 +16,7 @@
  *
  * Beneath the SSE mechanism, the query also inherits the app-wide 5s visible-tab poll
  * (queryClient.ts's default `refetchInterval`) — the same SSE-fallback posture the pages query
- * rides; heads-only and local, so the cost is one cheap scan.
+ * rides.
  */
 import { useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -65,18 +65,24 @@ export function feedRows(heads: DocHead[], okfVersion: string, kinds: readonly M
   const kindsByType = new Map(kinds.map((kind) => [kind.governs, kind]));
   return heads
     .filter(isFeedHead)
-    .map((h) => {
+    .map((h) => ({
+      h,
+      title: stringField(h.frontmatter.title) ?? h.id,
+      timestamp: stringField(meaningfulChangeTimeValue(h.frontmatter)) ?? "",
+    }))
+    .sort((a, b) => b.timestamp.localeCompare(a.timestamp) || a.title.localeCompare(b.title))
+    .slice(0, FEED_LIMIT)
+    .map(({ h, title, timestamp }) => {
       const kindName = String(h.frontmatter.type ?? "Doc");
       const kind = kindsByType.get(kindName);
       const projected = kind
         ? projectLogicalKindFields(okfVersion, kind, h.frontmatter)
         : h.frontmatter;
-      const timestamp = stringField(meaningfulChangeTimeValue(h.frontmatter));
       return {
         id: h.id,
         version: h.version,
         kind: kindName,
-        title: stringField(h.frontmatter.title) ?? h.id,
+        title,
         actor: mutationActorFromFrontmatter(h.frontmatter),
         // Workflow progress is Kind-aware and edition-neutral. In current bundles a lifecycle
         // `status` is never mistaken for task progress; legacy bundles project their declared
@@ -84,12 +90,8 @@ export function feedRows(heads: DocHead[], okfVersion: string, kinds: readonly M
         status: stringField(projected.progress_status),
         assignee: stringField(h.frontmatter.assignee),
         when: formatWhen(timestamp),
-        timestamp: timestamp ?? "",
       };
-    })
-    .sort((a, b) => b.timestamp.localeCompare(a.timestamp) || a.title.localeCompare(b.title))
-    .slice(0, FEED_LIMIT)
-    .map(({ timestamp: _timestamp, ...row }) => row);
+    });
 }
 
 /** Ids whose row is NEW or CHANGED relative to the previous snapshot (best-effort freshness marker). `null` previous = first load, nothing is "fresh". Pure. */

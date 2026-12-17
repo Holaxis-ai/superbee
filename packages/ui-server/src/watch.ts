@@ -7,10 +7,12 @@
 // Native filesystem notifications accelerate updates; periodic reconciliation also catches changes
 // when a successfully attached watcher silently misses a notification. Snapshots ride
 // the same head projection `list` uses (`queryHeads`), with all storage reads owned by the engine.
+import { isDeepStrictEqual } from "node:util";
+import { randomUUID } from "node:crypto";
 import { watch as fsWatch, type FSWatcher } from "node:fs";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
-import { classifyChangedPath, listBlobs, readBlob, queryHeads, toPosix, type Bundle } from "@superbee/core";
+import { classifyChangedPath, listBlobs, readBlob, queryHeads, toPosix, type HeadResult, type SkippedDoc, type Bundle } from "@superbee/core";
 import { PAGE_BLOB_PREFIXES } from "./pages.js";
 
 /** A point-in-time map of every doc id -> version and every page-blob key -> version. */
@@ -57,10 +59,17 @@ export function isEmptyChange(e: ChangeEvent): boolean {
 }
 
 /** Snapshot a local bundle: doc heads via `queryHeads` (no bodies), page-blob versions via `listBlobs` over each accepted page prefix (`views/` + the legacy `pages/` location) + `readBlob` (pages are small; only the hot-reloadable prefixes are scanned). Routes through core's engine wrappers, so the pluggable storage seam is honored. */
-export async function snapshotBundle(bundle: Bundle): Promise<Snapshot> {
+export interface HeadSnapshot {
+  readonly revision: string;
+  readonly heads: readonly HeadResult[];
+  readonly skipped: readonly SkippedDoc[];
+}
+
+export async function snapshotBundle(bundle: Bundle): Promise<Snapshot & HeadSnapshot> {
   // A malformed document is absent from the snapshot (it has no head to watch) rather than failing
   // every poll; it reappears as a change once it parses again.
-  const heads = await queryHeads(bundle, {}, { onSkip: () => {} });
+  const skipped: SkippedDoc[] = [];
+  const heads = await queryHeads(bundle, {}, { onSkip: (row) => skipped.push(row) });
   const docs = new Map<string, string>(heads.map((h) => [h.id, h.version]));
   const blobs = new Map<string, string>();
   const keys: string[] = [];
@@ -79,10 +88,12 @@ export async function snapshotBundle(bundle: Bundle): Promise<Snapshot> {
       // a blob that vanished mid-scan is simply absent from this snapshot
     }
   }
-  return { docs, blobs };
+  return { docs, blobs, heads, skipped, revision: randomUUID() };
 }
 
 export interface WatcherHandle {
+  /** Last complete local inventory, published before the corresponding change event. */
+  current: () => HeadSnapshot | undefined;
   stop: () => Promise<void>;
 }
 
@@ -162,7 +173,8 @@ export type WatcherOptions = CommonWatcherOptions & { mode: "dir"; bundle: Bundl
  */
 export async function startWatcher(opts: WatcherOptions): Promise<WatcherHandle> {
   let lastScanMs = 0;
-  const timedSnapshot = async (): Promise<Snapshot> => {
+  let available = true;
+  const timedSnapshot = async () => {
     const started = performance.now();
     try {
       return await snapshotBundle(opts.bundle);
@@ -189,10 +201,15 @@ export async function startWatcher(opts: WatcherOptions): Promise<WatcherHandle>
         const next = await timedSnapshot();
         if (stopped) return;
         const change = diffSnapshots(last, next);
-        last = next;
+        // A reconciliation with unchanged document versions must not force a new browser walk.
+        const unchanged = !change.docs.changed.length && !change.docs.removed.length &&
+          isDeepStrictEqual(last.skipped, next.skipped);
+        last = unchanged ? { ...next, revision: last.revision } : next;
+        available = true;
         if (!isEmptyChange(change)) opts.onChange(change);
       } while (rerun && !stopped);
     } catch (err) {
+      available = false;
       if (!stopped) opts.onError?.(err);
     } finally {
       running = false;
@@ -279,6 +296,7 @@ export async function startWatcher(opts: WatcherOptions): Promise<WatcherHandle>
   }
 
   return {
+    current: () => (available && !stopped ? last : undefined),
     stop: async () => {
       stopped = true;
       if (timer) clearTimeout(timer);
