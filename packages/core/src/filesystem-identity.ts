@@ -52,6 +52,7 @@
  * and then refused as an alias on every later observation, never silently aliased.
  */
 
+import { mapFileReads } from "./filesystem-read-window.js";
 import { promises as fs } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import type { BigIntStats, Stats } from "node:fs";
@@ -835,8 +836,9 @@ const PREFIX_LISTING_CAPACITY = 64;
 /**
  * An observation pass: many observations over one bundle that share each directory's listing
  * instead of listing the parent twice per observation. One pass belongs to one bulk operation
- * (a `readMany`, a publication inventory) and to one sequential caller: `observe` calls must not
- * overlap each other or `finish`. Nothing about it is global, and `finish` discards it.
+ * (a `readMany`, a publication inventory). Observations may overlap: each tracks its own reuse
+ * and exact verdict. Racing listings still check their own witnesses. The caller must wait
+ * for every observation to settle before `finish` rechecks the verdicts and discards the pass.
  */
 export interface ObservationPass {
   /** {@link observeExact} for one path, with this pass's listings. Refusals and absence are final. */
@@ -885,13 +887,15 @@ export interface ObservationPass {
 export function openObservationPass(port: FilesystemIdentityPort, root: string, now: () => number = Date.now): ObservationPass {
   const rootResolved = path.resolve(root);
   const kept = new Map<string, KeptListing>();
-  const reusedVerdicts: ReusedVerdict[] = [];
+  const reusedVerdicts: (ReusedVerdict | undefined)[] = [];
 
   /** Listings for one observation; `reused()` says whether any came from the kept set. */
   const listingsFor = () => witnessedListings(port, kept, now);
 
   return {
     async observe<T>(rel: string, read: (handle: PortHandle, target: string) => Promise<T | null>): Promise<Observation<T>> {
+      // Reserve input order before any I/O. Completion order must not choose the first error.
+      const index = reusedVerdicts.push(undefined) - 1;
       const listings = listingsFor();
       let exact: ReusedVerdict | undefined;
       let observed: Observation<T>;
@@ -905,23 +909,26 @@ export function openObservationPass(port: FilesystemIdentityPort, root: string, 
       }
       if (!listings.reused()) return observed;
       if (observed.state === "absent") return observeExact(port, rootResolved, rel, read);
-      if (exact !== undefined) reusedVerdicts.push(exact);
+      reusedVerdicts[index] = exact;
       return observed;
     },
     async finish() {
       const retry = new Set<string>();
-      const endListings = new Map<string, Set<string> | null>();
-      const listedAtEnd = async (dir: string): Promise<Set<string> | null> => {
-        if (!endListings.has(dir)) {
-          const listing = await port.entries(dir);
-          endListings.set(dir, listing === null ? null : new Set(listing.map((entry) => entry.name)));
+      const endListings = new Map<string, Promise<Set<string> | null>>();
+      const listedAtEnd = (dir: string) => {
+        let listing = endListings.get(dir);
+        if (!listing) {
+          listing = port.entries(dir).then(entries => entries && new Set(entries.map(entry => entry.name)));
+          endListings.set(dir, listing);
         }
-        return endListings.get(dir)!;
+        return listing;
       };
       try {
-        for (const verdict of reusedVerdicts) {
-          if (!(await holdsAtEnd(port, rootResolved, verdict, listedAtEnd))) retry.add(verdict.rel);
-        }
+        const checks = await mapFileReads(reusedVerdicts, async verdict =>
+          verdict === undefined || holdsAtEnd(port, rootResolved, verdict, listedAtEnd));
+        checks.forEach((holds, i) => {
+          if (!holds) retry.add(reusedVerdicts[i]!.rel);
+        });
       } finally {
         kept.clear();
         reusedVerdicts.length = 0;

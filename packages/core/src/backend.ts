@@ -24,6 +24,7 @@
  * at all — parsing is an implementation detail of THIS adapter, not of the seam.
  */
 
+import { mapFileReads } from "./filesystem-read-window.js";
 import path from "node:path";
 import { assertInventoryGuardBound, bindInventoryGuard, captureInventoryGuardRequest, compareInventoryPremises, guardEdition, inventoryDigest, INVENTORY_GUARD_DOMAIN, InventoryGuardUnsupported, InventoryGuardConflict, type InventoryGuard, type InventoryGuardTarget } from "./inventory-guard.js";
 
@@ -349,9 +350,11 @@ export class FilesystemBackend implements StorageBackend {
     ids: ConceptId[],
     read: (id: ConceptId, pass?: ObservationPass) => Promise<T>,
   ): Promise<T[]> {
+    if (!ids.length) return [];
     const pass = openObservationPass(this.#port, this.#root);
-    const out: T[] = [];
-    for (const id of ids) out.push(await read(id, pass));
+    // Establish the edition and prime directory listings before overlapping reads.
+    const first = await read(ids[0]!, pass);
+    const out = [first, ...await mapFileReads(ids.slice(1), id => read(id, pass))];
     const retry = new Set(await pass.finish());
     for (let index = 0; index < ids.length; index++) {
       if (retry.has(pathFromConceptId(ids[index]!))) out[index] = await read(ids[index]!);
@@ -378,23 +381,11 @@ export class FilesystemBackend implements StorageBackend {
       this.#observeRelationshipSource(id, edition, projection, cached.get(id), pass);
     const backend = { read, readMany: (batch: ConceptId[]) => this.#readBatch(batch, read) };
 
-    // The exact path observation pass is sequential. A bounded cohort of independent passes
-    // keeps the storage I/O busy without letting one scan open the entire bundle at once.
-    const batchSize = Math.ceil(ids.length / 8);
-    const batches = await Promise.all(Array.from({ length: Math.ceil(ids.length / batchSize) }, async (_, index) => {
-      const skipped: SkippedDoc[] = [];
-      const onSkip = options.onSkip ? (row: SkippedDoc) => skipped.push(row) : undefined;
-      const sources = await readManyExisting(
-        backend,
-        ids.slice(index * batchSize, (index + 1) * batchSize),
-        onSkip,
-        undefined,
-        onSkip,
-      );
-      return { sources, skipped };
-    }));
-    const records = batches.flatMap(batch => batch.sources);
-    for (const { skipped } of batches) for (const row of skipped) options.onSkip?.(row);
+    // Report skips only after the entire inventory succeeds.
+    const skipped: SkippedDoc[] = [];
+    const onSkip = options.onSkip ? (row: SkippedDoc) => skipped.push(row) : undefined;
+    const records = await readManyExisting(backend, ids, onSkip, undefined, onSkip);
+    for (const row of skipped) options.onSkip?.(row);
     if (records.length !== cached.size || records.some(record => cached.get(record.id) !== record)) {
       await cache.write(JSON.stringify({
         format: relationshipCacheFormat(projection),

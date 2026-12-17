@@ -167,6 +167,30 @@ test("pass does not reuse a listing whose directory times have not settled", asy
   assert.deepEqual(await pass.finish(), []);
 });
 
+test("final checks report the first input error even when its read completed last", async () => {
+  const scripted = new ScriptedPort({ aliasing: true });
+  const [seed, first, second] = scriptedTree(scripted, 3);
+  const { port } = witnessed(scripted);
+  const pass = openObservationPass(port, SCRIPTED_ROOT, settledClock);
+  await pass.observe(seed!, handle => scripted.readAll(handle));
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const held = pass.observe(first!, async handle => {
+    await gate;
+    return scripted.readAll(handle);
+  });
+  await pass.observe(second!, handle => scripted.readAll(handle));
+  release();
+  await held;
+  const error = new Error("first final probe");
+  port.probe = async target => {
+    if (target === path.join(SCRIPTED_ROOT, first!)) throw error;
+    if (target === path.join(SCRIPTED_ROOT, second!)) throw new Error("second final probe");
+    return scripted.probe(target);
+  };
+  await assert.rejects(pass.finish(), actual => actual === error);
+});
+
 test("pass relists when the witness changes and reaches the single-read verdict for a mid-pass alias", async () => {
   const scripted = new ScriptedPort({ aliasing: true });
   const rels = scriptedTree(scripted, 10);
@@ -271,6 +295,40 @@ test("a whole-bundle query over 3,000 documents in one directory lists that dire
     assert.ok(menuListings >= 2, `menu-items/ was listed ${menuListings} times: the count no longer sees listings`);
     assert.ok(menuListings <= 4, `menu-items/ was listed ${menuListings} times for 3,000 documents`);
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("readMany drains overlapping reads before reporting the first failure in input order", async () => {
+  const root = await generateBundle("drain", 4);
+  const original = fsp.open;
+  try {
+    const backend = new FilesystemBackend(root);
+    const ids = await backend.list();
+    const first = new Error("earlier id");
+    let release!: () => void;
+    const laterStarted = new Promise<void>(resolve => { release = resolve; });
+    let drained = false;
+    fsp.open = (async (file, flags, mode) => {
+      const name = String(file);
+      if (name === path.join(root, ids[1]! + ".md")) {
+        await laterStarted;
+        throw first;
+      }
+      if (name === path.join(root, ids[2]! + ".md")) {
+        release();
+        throw new Error("later id");
+      }
+      if (name === path.join(root, ids[3]! + ".md")) {
+        await sleep(20);
+        drained = true;
+      }
+      return original(file, flags, mode);
+    }) as typeof original;
+    await assert.rejects(backend.readMany(ids), error => error === first);
+    assert.ok(drained);
+  } finally {
+    fsp.open = original;
     await rm(root, { recursive: true, force: true });
   }
 });
