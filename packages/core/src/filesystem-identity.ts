@@ -52,6 +52,7 @@
  * and then refused as an alias on every later observation, never silently aliased.
  */
 
+import { mapFileReads } from "./filesystem-read-window.js";
 import { promises as fs } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import type { BigIntStats, Stats } from "node:fs";
@@ -831,21 +832,6 @@ function witnessedListings(
  */
 const prefixListings = new WeakMap<FilesystemIdentityPort, Map<string, KeptListing>>();
 const PREFIX_LISTING_CAPACITY = 64;
-
-/** Overlap a bounded number of filesystem reads. Drain outstanding handles before a
- * failed batch can be retried, and surface failures in input order, not completion order. */
-export async function mapFileReads<T, R>(items: readonly T[], read: (item: T) => Promise<R>): Promise<R[]> {
-  const results: R[] = [];
-  const width = 8;
-  for (let start = 0; start < items.length; start += width) {
-    const window = items.slice(start, start + width);
-    for (const result of await Promise.allSettled(window.map(item => read(item)))) {
-      if (result.status === "rejected") throw result.reason;
-      results.push(result.value);
-    }
-  }
-  return results;
-}
 
 /**
  * An observation pass: many observations over one bundle that share each directory's listing

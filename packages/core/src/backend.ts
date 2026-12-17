@@ -24,6 +24,7 @@
  * at all — parsing is an implementation detail of THIS adapter, not of the seam.
  */
 
+import { mapFileReads } from "./filesystem-read-window.js";
 import path from "node:path";
 import { assertInventoryGuardBound, bindInventoryGuard, captureInventoryGuardRequest, compareInventoryPremises, guardEdition, inventoryDigest, INVENTORY_GUARD_DOMAIN, InventoryGuardUnsupported, InventoryGuardConflict, type InventoryGuard, type InventoryGuardTarget } from "./inventory-guard.js";
 
@@ -61,7 +62,6 @@ import {
   createNodeFilesystemIdentityPort,
   type FilesystemIdentityPort,
   observeExact,
-  mapFileReads,
   openObservationPass,
   probeExact,
   type ObservationPass,
