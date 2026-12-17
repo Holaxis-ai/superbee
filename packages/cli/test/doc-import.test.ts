@@ -509,7 +509,7 @@ test("on disk, an import that stopped after its first record is refused until th
     assert.doesNotMatch(String(resume.help ?? ""), /--resume/, "a resume that cannot work is not suggested again");
     const again = await refusal(fx, [...args, "--apply", token]);
     assert.equal(again.code, "TRANSFER_CONFLICT");
-    assert.match(again.message, /and no document; delete that record and plan again/);
+    assert.match(again.message, /of \d+ records; delete that record and plan again/);
     assert.doesNotMatch(String(again.help ?? ""), /--resume/);
     assert.equal(existsSync(path.join(fx.target.root, "rows")), false, "neither refusal writes a document");
 

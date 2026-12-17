@@ -1383,7 +1383,7 @@ test("a crash while the records are being written names them, and nothing finish
   assert.equal(await fx.target.exists(rowId(0)), false, "no document is written before every record is");
 
   const before = await versionsOf(fx.target);
-  await assert.rejects(applyDocumentTransfer(bulkRequest(fx), plan.plan_token!), /stopped after writing .* of \d+ records and no document; delete that record and plan again/);
+  await assert.rejects(applyDocumentTransfer(bulkRequest(fx), plan.plan_token!), /stopped after writing .* of \d+ records; delete that record and plan again/);
   const { target, from, options } = resumer(fx);
   await assert.rejects(resumeDocumentTransfer(target, ids[0]!, from, options), (failure: unknown) => {
     assert.ok(failure instanceof TransferResumeConflict, String(failure));

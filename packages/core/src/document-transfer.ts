@@ -1202,7 +1202,7 @@ export async function applyDocumentTransfer(
     throw new TransferConflictError([{
       code: "record_exists",
       target: plan.record.id,
-      detail: `an earlier apply of this token stopped after writing ${left} of ${ids.length} records and no document; delete ${members.length === 1 ? "that record" : "those records"} and plan again`,
+      detail: `an earlier apply of this token stopped after writing ${left} of ${ids.length} records; delete ${members.length === 1 ? "that record" : "those records"} and plan again`,
     }]);
   } else if (plan.plan_token !== token) {
     throw new TransferPlanChanged(token, plan.plan_token!);

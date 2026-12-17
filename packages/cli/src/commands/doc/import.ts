@@ -78,7 +78,8 @@ records (the first, then <record>-part-2 and so on), each journaling its own sha
 others. Links between the copies are local whichever record journals each end. Every record is
 written before any document. If the apply stops while writing the records, it names the ones it
 wrote: delete them and plan again. Once they are all written, --resume with any one of them
-finishes every record still applying. --refresh takes one record at a time, after every record of the import is applied.
+finishes every record still applying. --refresh takes one record at a time, after every record
+of the import is applied.
 
 Caveats: resume writes the remaining documents even if this bundle has since dropped their Kind.
 Reference-style definitions ([x]: ../f.md) are copied unchanged and listed as reference_definition.
