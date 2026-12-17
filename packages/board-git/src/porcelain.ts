@@ -1716,14 +1716,18 @@ export function enrichDocChange(
   runOptions: RunOptions = {},
   idPath: string = relPath,
 ): DocChange {
+  return describeDocChange(relPath, verb, readTextsAt(boardPath, [`${rev}:${relPath}`], runOptions)[0]!, idPath);
+}
+
+/** {@link enrichDocChange} over text already read; `null` is a version that could not be read. */
+export function describeDocChange(relPath: string, verb: DocVerb, text: string | null, idPath: string = relPath): DocChange {
   const docId = conceptIdFromPath(idPath);
   let actor = UNKNOWN;
   let kind = UNKNOWN;
   let title = docId;
-  const shown = runGit(boardPath, ["show", `${rev}:${relPath}`], runOptions);
-  if (shown.status === 0) {
+  if (text !== null) {
     try {
-      const { frontmatter } = parseMarkdown(shown.stdout, relPath);
+      const { frontmatter } = parseMarkdown(text, relPath);
       actor = mutationActorFromFrontmatter(frontmatter) ?? UNKNOWN;
       kind = fmString(frontmatter.type);
       const t = fmString(frontmatter.title);
@@ -1733,6 +1737,111 @@ export function enrichDocChange(
     }
   }
   return { docId, actor, verb, kind, title };
+}
+
+/** Names asked of one `git cat-file` process, and the blob bytes one may return: half the output buffer. */
+const READ_BATCH_NAMES = 1024;
+const READ_BATCH_BYTES = 16 * 1024 * 1024;
+/** From this many paths at one commit, listing its tree once is cheaper than resolving each path in it. */
+const LIST_TREE_FROM = 64;
+
+/**
+ * The text of each `<rev>:<path>` name, in order; `null` where git has no such blob. Each name is
+ * resolved to a blob and its size, then the blobs are read in batches that fit the output buffer,
+ * so a sync of tens of thousands of documents costs a few dozen git processes and not one per
+ * document. A name that cannot sit on a line of its own, or a blob too large to share a batch, is
+ * read alone with `git show`.
+ */
+export function readTextsAt(dir: string, names: readonly string[], runOptions: RunOptions = {}): Array<string | null> {
+  const one = (name: string): string | null => {
+    const shown = runGit(dir, ["show", name], runOptions);
+    return shown.status === 0 ? shown.stdout : null;
+  };
+  if (names.length === 1) return [one(names[0]!)];
+  const texts = new Array<string | null>(names.length).fill(null);
+  const blobs = resolveBlobs(dir, names, runOptions);
+  let batch: number[] = [];
+  let bytes = 0;
+  const flush = (): void => {
+    if (batch.length === 0) return;
+    const out = runGitBytes(dir, ["cat-file", "--batch"], { ...runOptions, input: `${batch.map((index) => blobs[index]!.oid).join("\n")}\n` });
+    let at = 0;
+    for (const index of batch) {
+      const { oid, size } = blobs[index]!;
+      const lineEnd = out.status === 0 ? out.stdout.indexOf(0x0a, at) : -1;
+      if (lineEnd < 0 || out.stdout.toString("utf8", at, lineEnd) !== `${oid} blob ${size}`) {
+        // Not the answer asked for: read this name and the rest of the batch one at a time.
+        batch.slice(batch.indexOf(index)).forEach((rest) => { texts[rest] = one(names[rest]!); });
+        break;
+      }
+      texts[index] = out.stdout.toString("utf8", lineEnd + 1, lineEnd + 1 + size);
+      at = lineEnd + 1 + size + 1;
+    }
+    batch = [];
+    bytes = 0;
+  };
+  names.forEach((name, index) => {
+    const blob = blobs[index];
+    if (blob === undefined) return; // git has no such blob
+    if (blob === null || blob.size > READ_BATCH_BYTES) {
+      texts[index] = one(name);
+      return;
+    }
+    if (bytes + blob.size > READ_BATCH_BYTES || batch.length === READ_BATCH_NAMES) flush();
+    batch.push(index);
+    bytes += blob.size;
+  });
+  flush();
+  return texts;
+}
+
+/**
+ * The blob each `<rev>:<path>` name resolves to: `undefined` where there is none, `null` for a name
+ * that must be read on its own. Git resolves a path by walking the commit's trees, which is slow
+ * across thousands of paths in large folders, so many paths at one commit are answered from one
+ * listing of its tree.
+ */
+function resolveBlobs(dir: string, names: readonly string[], runOptions: RunOptions): Array<{ oid: string; size: number } | null | undefined> {
+  const blobs = new Array<{ oid: string; size: number } | null | undefined>(names.length).fill(undefined);
+  const byRev = new Map<string, Array<{ index: number; path: string }>>();
+  const asked: number[] = [];
+  names.forEach((name, index) => {
+    if (/[\n\r]/.test(name)) {
+      blobs[index] = null;
+      return;
+    }
+    // `:<stage>:<path>` names the index, which git answers directly.
+    const colon = name.startsWith(":") ? -1 : name.indexOf(":");
+    if (colon <= 0) {
+      asked.push(index);
+      return;
+    }
+    const rev = name.slice(0, colon);
+    byRev.set(rev, [...(byRev.get(rev) ?? []), { index, path: name.slice(colon + 1) }]);
+  });
+  for (const [rev, wanted] of byRev) {
+    const listing = wanted.length < LIST_TREE_FROM ? null : runGitBytes(dir, ["ls-tree", "-r", "-l", "-z", "--full-tree", rev], runOptions);
+    if (!listing || listing.status !== 0) {
+      asked.push(...wanted.map(({ index }) => index));
+      continue;
+    }
+    const tree = new Map<string, { oid: string; size: number }>();
+    for (const row of nulFields(listing.stdout.toString("utf8"))) {
+      const entry = /^\d+ blob ([0-9a-f]{40,64}) +(\d+)\t([\s\S]*)$/.exec(row);
+      if (entry) tree.set(entry[3]!, { oid: entry[1]!, size: Number(entry[2]) });
+    }
+    for (const { index, path: relPath } of wanted) blobs[index] = tree.get(relPath);
+  }
+  asked.sort((a, b) => a - b);
+  for (let start = 0; start < asked.length; start += READ_BATCH_NAMES) {
+    const slice = asked.slice(start, start + READ_BATCH_NAMES);
+    const lines = mustGit(dir, ["cat-file", "--batch-check"], { ...runOptions, input: `${slice.map((index) => names[index]!).join("\n")}\n` }).split("\n");
+    slice.forEach((index, row) => {
+      const header = /^([0-9a-f]{40,64}) blob (\d+)$/.exec(lines[row] ?? "");
+      if (header) blobs[index] = { oid: header[1]!, size: Number(header[2]) };
+    });
+  }
+  return blobs;
 }
 
 // ── stage + commit (the commit grammar) ───────────────────────────────────────
@@ -1799,23 +1908,21 @@ export function stageAndCommit(boardPath: string, options: { deletedBy?: string 
   const rows = nameStatusRows(mustGit(boardPath, ["diff", "--cached", "--name-status", "--no-renames", "-z"]));
   // The exact bytes being committed: a file rewritten after sync's worktree check is caught here.
   // Unstaging leaves every file as it is.
-  const held = malformedDocumentsIn(boardPath, rows, ":0");
+  // A pending doc is read from the STAGE (`:0:` — the exact bytes being committed); a deletion
+  // from the outgoing HEAD version.
+  const changed = docRows(rows);
+  const texts = readTextsAt(boardPath, changed.map(({ relPath, verb }) => `${verb === "deleted" ? "HEAD" : ":0"}:${relPath}`));
+  const held = malformedAmong(changed, texts);
   if (held.length > 0) {
     mustGit(boardPath, ["reset", "-q"]);
     return { committed: false, docs: [], held };
   }
-  const docs: DocChange[] = [];
-  for (const { letter, relPath } of rows) {
-    if (!isConceptDocPath(relPath)) continue;
-    const verb = verbOf(letter);
-    if (!verb) continue;
-    // A pending doc's frontmatter is read from the STAGE (`:0:` — the exact bytes being
-    // committed); a deletion's from the outgoing HEAD version.
-    const change = enrichDocChange(boardPath, relPath, verb, verb === "deleted" ? "HEAD" : ":0");
+  const docs = changed.map(({ relPath, verb }, index): DocChange => {
+    const change = describeDocChange(relPath, verb, texts[index]!);
     // The outgoing version names its LAST EDITOR, not whoever is deleting it: credit the actor
     // sync resolved. With none flowing in, that last editor is the only name known.
-    docs.push(verb === "deleted" && options.deletedBy !== undefined ? { ...change, actor: options.deletedBy } : change);
-  }
+    return verb === "deleted" && options.deletedBy !== undefined ? { ...change, actor: options.deletedBy } : change;
+  });
 
   const subject = commitSubject(docs);
   const bodyLines =
@@ -1930,20 +2037,31 @@ export function malformedCommittedDocuments(boardPath: string, base: string, ref
 
 /** The added or edited concept documents among `rows` whose frontmatter at `rev` does not parse. */
 function malformedDocumentsIn(boardPath: string, rows: Array<{ letter: string; relPath: string }>, rev: string): HeldDocument[] {
+  const changed = docRows(rows).filter(({ verb }) => verb !== "deleted");
+  return malformedAmong(changed, readTextsAt(boardPath, changed.map(({ relPath }) => `${rev}:${relPath}`)));
+}
+
+/** The rows of a name-status listing that are documents with a known verb. */
+function docRows(rows: Array<{ letter: string; relPath: string }>): Array<{ relPath: string; verb: DocVerb }> {
+  return rows.flatMap(({ letter, relPath }) => {
+    const verb = isConceptDocPath(relPath) ? verbOf(letter) : null;
+    return verb ? [{ relPath, verb }] : [];
+  });
+}
+
+/** Of documents and the text read for each, the added or edited ones whose frontmatter does not parse. */
+function malformedAmong(changed: Array<{ relPath: string; verb: DocVerb }>, texts: Array<string | null>): HeldDocument[] {
   const held: HeldDocument[] = [];
-  for (const { letter, relPath } of rows) {
-    if (!isConceptDocPath(relPath)) continue;
-    const verb = verbOf(letter);
-    if (verb === null || verb === "deleted") continue;
-    const shown = runGit(boardPath, ["show", `${rev}:${relPath}`]);
-    if (shown.status !== 0) continue;
+  changed.forEach(({ relPath, verb }, index) => {
+    const text = texts[index];
+    if (verb === "deleted" || text === null || text === undefined) return;
     try {
-      parseMarkdown(shown.stdout, relPath);
+      parseMarkdown(text, relPath);
     } catch (error) {
       if (!(error instanceof MalformedDocumentError)) throw error;
       held.push({ id: conceptIdFromPath(relPath), relPath, reason: "malformed_frontmatter", detail: error.detail });
     }
-  }
+  });
   return held.sort((a, b) => a.relPath.localeCompare(b.relPath));
 }
 
@@ -2110,13 +2228,9 @@ export function snapshotBundleCommit(top: string, bundlePath: string): BundleSna
         snapshotOptions,
       ),
     );
-    const docs: DocChange[] = [];
-    for (const { letter, relPath } of rows) {
-      if (!isConceptDocPath(relPath)) continue;
-      const verb = verbOf(letter);
-      if (!verb) continue;
-      docs.push(enrichDocChange(bundlePath, relPath, verb, ":0", snapshotOptions));
-    }
+    const changed = docRows(rows);
+    const texts = readTextsAt(bundlePath, changed.map(({ relPath }) => `:0:${relPath}`), snapshotOptions);
+    const docs = changed.map(({ relPath, verb }, index) => describeDocChange(relPath, verb, texts[index]!));
     const subject = commitSubject(docs);
     const bodyLines =
       docs.length > 0

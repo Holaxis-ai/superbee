@@ -3,16 +3,18 @@
 // (the cursor feed) and `originDocsBetween` (the sync receipt's origin-side delta) are its two
 // named projections. Do not reintroduce a per-caller copy of the name-status parse or the
 // enrichment — porcelain.ts's `stageAndCommit`/`snapshotBundleCommit` share the same vocabulary
-// (`nameStatusRows`/`verbOf`/`enrichDocChange`), which is why it lives there and is imported here.
+// (`nameStatusRows`/`verbOf`/`describeDocChange`), which is why it lives there and is imported here.
 import { isBoardGitError } from "./errors.js";
 import {
-  enrichDocChange,
+  describeDocChange,
   isConceptDocPath,
   mustGit,
   nameStatusRows,
+  readTextsAt,
   runGit,
   verbOf,
   type DocChange,
+  type DocVerb,
   type FfPullHeads,
 } from "./porcelain.js";
 
@@ -70,7 +72,7 @@ export function diffDocsBetween(
   }
   const prefix =
     !opts.prefix ? undefined : opts.prefix.endsWith("/") ? opts.prefix : `${opts.prefix}/`;
-  const changes: DocChange[] = [];
+  const changed: Array<{ relPath: string; idPath: string; verb: DocVerb }> = [];
   for (const { letter, relPath } of nameStatusRows(out)) {
     let idPath = relPath;
     if (prefix !== undefined) {
@@ -80,9 +82,10 @@ export function diffDocsBetween(
     if (!isConceptDocPath(idPath)) continue;
     const verb = verbOf(letter);
     if (!verb) continue;
-    changes.push(enrichDocChange(dir, relPath, verb, verb === "deleted" ? fromRef : toRef, {}, idPath));
+    changed.push({ relPath, idPath, verb });
   }
-  return changes;
+  const texts = readTextsAt(dir, changed.map(({ relPath, verb }) => `${verb === "deleted" ? fromRef : toRef}:${relPath}`));
+  return changed.map(({ relPath, idPath, verb }, index) => describeDocChange(relPath, verb, texts[index]!, idPath));
 }
 
 // ── changes since a cursor token ──────────────────────────────────────────────
