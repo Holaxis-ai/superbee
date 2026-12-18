@@ -73,40 +73,25 @@ export async function runOperation<T>(operationId: string, input: Record<string,
   throw new ApiError(refusalStatus(code, retryable), code, message, details);
 }
 
-/** Every head (frontmatter + version, never a body) in id order, through `documents.query.v1`. */
-export async function listAllHeads(): Promise<DocHead[]> {
-  return (await listAllHeadsReport()).heads;
+export class ListingChangedError extends Error {
+  constructor() {
+    super("Documents changed while loading. Waiting for a consistent listing.");
+  }
 }
 
-/** The walk callers in the same task share, until that task ends. */
-let joinableWalk: Promise<HeadsListing> | undefined;
-
-/**
- * {@link listAllHeads} plus the documents the query left out (frontmatter that does not parse, or
- * that a head cannot carry), each named once. Callers in the same task (the home screen's browse
- * list and activity feed mounting together, or both refetching on one resync) share one walk; a
- * later caller starts its own, so it never gets a walk begun before a change it was told about.
- */
-export function listAllHeadsReport(): Promise<HeadsListing> {
-  if (joinableWalk) return joinableWalk;
-  const walk = walkAllHeads();
-  joinableWalk = walk;
-  setTimeout(() => {
-    if (joinableWalk === walk) joinableWalk = undefined;
-  }, 0);
-  return walk;
+/** Recheck page one even on a cache hit so the session and operation still admit the read. */
+export async function listAllHeadsReport(previous?: HeadsListing): Promise<HeadsListing> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const listing = await walkAllHeads(previous);
+    if (listing) return listing;
+  }
+  throw new ListingChangedError();
 }
 
-// A poll still passes through session admission and the operation. Only a complete
-// walk from a single watcher scan can stand in for the remaining pages.
-let completed: { revision: string; listing: HeadsListing } | undefined;
-
-async function walkAllHeads(): Promise<HeadsListing> {
+async function walkAllHeads(previous?: HeadsListing): Promise<HeadsListing | undefined> {
   let revision: string | null = null;
-  const observe = (value: string | null) => {
-    if (!after) revision = value;
-    else if (revision !== value) revision = null;
-  };
+  let pageRevision: string | null = null;
+  const observe = (value: string | null) => { pageRevision = value; };
   const heads: DocHead[] = [];
   const skipped = new Map<string, SkippedDoc>();
   let after = "";
@@ -116,16 +101,17 @@ async function walkAllHeads(): Promise<HeadsListing> {
       limit: QUERY_PAGE,
       after,
     }, observe);
-    if (!after && completed && completed.revision === revision) return completed.listing;
+    if (!after) {
+      revision = pageRevision;
+      if (revision && previous?.revision === revision) return previous;
+    } else if (revision !== pageRevision) return undefined;
     heads.push(...page.documents);
     for (const row of page.skipped ?? []) skipped.set(row.id, { id: row.id, reason: row.reason });
     // Left-out documents never count toward the limit, so a short page is the last one.
     if (page.documents.length < QUERY_PAGE) break;
     after = page.documents[page.documents.length - 1]!.id;
   }
-  const listing = { heads, skipped: [...skipped.values()].sort((a, b) => a.id.localeCompare(b.id)) };
-  completed = revision ? { revision, listing } : undefined;
-  return listing;
+  return { heads, skipped: [...skipped.values()].sort((a, b) => a.id.localeCompare(b.id)), ...(revision ? { revision } : {}) };
 }
 
 /** One whole document and its version, through `documents.read.v1`. */

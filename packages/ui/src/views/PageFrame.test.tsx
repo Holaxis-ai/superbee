@@ -9,7 +9,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { PageFrame } from "./PageFrame.js";
 import { VIEW_DELIVERY_RETRY_MS, VIEW_LOAD_DEADLINE_MS } from "./viewReadiness.js";
-import { getDoc, listAllHeads } from "../api/client.js";
+import { getDoc } from "../api/client.js";
 import { authorizeViewLaunch, cancelTrustedAction, commitTrustedAction, fetchViewBytes, mintPageNonce, prepareTrustedAction, resolvePageTarget, verifyViewDelivery, ViewBytesMismatchError } from "../api/pages.js";
 import { VIEW_HOST_PATH, VIEW_HOST_PROTOCOL } from "@superbee/view-runtime/view-host";
 import { subscribeToChanges } from "../pages/pageEvents.js";
@@ -19,9 +19,11 @@ import { __resetInterceptorForTests } from "../query/interceptor.js";
 // render still needs this flag set for `act` to batch/flush synchronously instead of warning.
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const bridgeRows = vi.hoisted(() => vi.fn<() => Promise<unknown[]>>());
+
 vi.mock("../api/client.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/client.js")>();
-  return { ...actual, getDoc: vi.fn(), listAllHeads: vi.fn() };
+  return { ...actual, getDoc: vi.fn() };
 });
 
 vi.mock("../api/pages.js", () => ({
@@ -57,7 +59,7 @@ vi.mock("../api/pages.js", () => ({
         : { reply: { bridge: "v0", type: "error" } };
     }
     if (request.type === "query") {
-      const rows = await listAllHeads();
+      const rows = await bridgeRows();
       return {
         reply: {
           bridge: "v0",
@@ -75,7 +77,6 @@ vi.mock("../api/pages.js", () => ({
   fetchConfig: vi.fn(async () => ({ root: "/tmp/b", name: "b", mode: "dir" })),
   fetchKindContext: vi.fn(async () => ({ kinds: [] })),
   fetchEdges: vi.fn(async () => []),
-  invalidateKinds: vi.fn(),
   resolvePageTarget: vi.fn(async () => true),
 }));
 
@@ -447,7 +448,7 @@ describe("PageFrame: bridge revocation race (P1)", () => {
 
   it("registry-doc bundle-read -> none: a bridge request received during the async reload gap is DENIED, never answered under the stale grant", async () => {
     vi.mocked(getDoc).mockResolvedValueOnce(pageDoc({ access: "bundle-read" }));
-    vi.mocked(listAllHeads).mockResolvedValue([]);
+    bridgeRows.mockResolvedValue([]);
 
     await act(async () => {
       root.render(<PageFrame pageId="pages-registry/p" />);
@@ -486,7 +487,7 @@ describe("PageFrame: bridge revocation race (P1)", () => {
 
     // The old document is no longer active as soon as reload advances the generation: no dep and
     // no diagnostic reply cross the boundary.
-    expect(listAllHeads).not.toHaveBeenCalled();
+    expect(bridgeRows).not.toHaveBeenCalled();
     expect(postSpy.mock.calls.find(([msg]) => (msg as { message?: { id?: string } }).message?.id === "q1")).toBeUndefined();
 
     // Let the reload settle so no promise is left dangling.
@@ -510,14 +511,14 @@ describe("PageFrame: bridge revocation race (P1)", () => {
     // A `query` request arrives while this page is still `bundle-read` — captured (correctly) at
     // receipt time — but its dep call is held open so the reload below can race ahead of it.
     const pendingQuery = deferred<[]>();
-    vi.mocked(listAllHeads).mockImplementationOnce(() => pendingQuery.promise);
+    bridgeRows.mockImplementationOnce(() => pendingQuery.promise);
     act(() => {
       window.dispatchEvent(
         new MessageEvent("message", { origin: "null", data: viewMessage({ bridge: "v0", id: "q1", type: "query", params: {} }), source: firstContentWindow }),
       );
     });
     await flush();
-    expect(listAllHeads).toHaveBeenCalledTimes(1); // in flight, not yet resolved
+    expect(bridgeRows).toHaveBeenCalledTimes(1); // in flight, not yet resolved
 
     // The page reloads to a DIFFERENT (downgraded) capability BEFORE that reply is ready — this
     // reload's own getDoc/mint resolve promptly and retarget `entry`, which navigates the SAME

@@ -30,8 +30,9 @@
  * doc change — a freshly-promoted view shows up without a manual reload.
  */
 import { useEffect, useRef, useState } from "react";
+import { useListing } from "../query/useListing.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { fetchConfig, listPages, invalidateKinds, type PageEntry, type SharingSummary, type WorkspaceSummaryEntry } from "../api/pages.js";
+import { fetchConfig, listPages, type PageEntry, type SharingSummary, type WorkspaceSummaryEntry } from "../api/pages.js";
 import { subscribeToChanges, subscribeToResync } from "../pages/pageEvents.js";
 import type { BridgeCapability } from "../pages/registry.js";
 import { getInterceptorStatus, type InterceptorStatus } from "../query/interceptor.js";
@@ -143,6 +144,7 @@ function readOrientationDismissed(root: string): boolean {
 }
 
 export function Launcher() {
+  const listing = useListing();
   const queryClient = useQueryClient();
   const configQuery = useQuery({
     queryKey: ["ui-config"],
@@ -161,7 +163,6 @@ export function Launcher() {
 
   useEffect(() => {
     return subscribeToChanges((e) => {
-      invalidateKinds([...e.docs.changed.map((c) => c.id), ...e.docs.removed]);
       if (e.docs.changed.length > 0 || e.docs.removed.length > 0) {
         void queryClient.invalidateQueries({ queryKey: ["pages"] });
         // Board doc changes are how a mid-session `sync` manifests — refetch the config so the
@@ -177,7 +178,6 @@ export function Launcher() {
   // truth may have moved during the gap.
   useEffect(() => {
     return subscribeToResync(() => {
-      invalidateKinds();
       void queryClient.invalidateQueries({ queryKey: ["pages"] });
       void queryClient.invalidateQueries({ queryKey: ["ui-config"] });
     });
@@ -566,14 +566,14 @@ export function Launcher() {
 
           <section className="launcher-section">
             <h3>Browse</h3>
-            <DocumentBrowser />
+            <DocumentBrowser {...listing} />
           </section>
         </div>
 
         <aside className="home-aside">
           <section className="launcher-section">
             <h3>Activity</h3>
-            <ActivityFeed />
+            <ActivityFeed {...listing} />
           </section>
           {config && (config.workspaces?.length ?? 0) > 0 && <WorkspacesBlock entries={config.workspaces} />}
         </aside>

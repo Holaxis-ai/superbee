@@ -10,15 +10,17 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { DocHead } from "../api/types.js";
 import type { KindConvention } from "@superbee/core/kinds";
-import { ActivityFeed, FEED_LIMIT, FEED_REFETCH_DEBOUNCE_MS, feedRows, freshIds } from "./ActivityFeed.js";
-import { listAllHeads } from "../api/client.js";
+import { ActivityFeed, FEED_LIMIT, feedRows, freshIds } from "./ActivityFeed.js";
+import { REFRESH_DELAY_MS, useListing } from "../query/useListing.js";
+import { DocumentBrowser } from "./DocumentBrowser.js";
+import { listAllHeadsReport } from "../api/client.js";
 import { fetchKindContext } from "../api/pages.js";
 import { subscribeToChanges, subscribeToResync } from "../pages/pageEvents.js";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 vi.mock("../api/client.js", () => ({
-  listAllHeads: vi.fn(async () => []),
+  listAllHeadsReport: vi.fn(async () => ({ heads: [], skipped: [] })),
 }));
 
 const LEGACY_KINDS: KindConvention[] = ["Task", "Errand", "Review Request"].map((governs) => ({
@@ -195,7 +197,7 @@ describe("ActivityFeed live contract", () => {
   let resyncHandler: (() => void) | undefined;
 
   beforeEach(() => {
-    vi.mocked(listAllHeads).mockClear();
+    vi.mocked(listAllHeadsReport).mockClear();
     vi.mocked(fetchKindContext).mockResolvedValue({ okfVersion: "0.1", kinds: LEGACY_KINDS });
     vi.mocked(subscribeToChanges).mockImplementation((handler: (e: never) => void) => {
       changeHandler = handler as (e: unknown) => void;
@@ -217,12 +219,16 @@ describe("ActivityFeed live contract", () => {
     container.remove();
   });
 
-  async function renderFeed(): Promise<void> {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchInterval: false } } });
+  function Home() {
+    const listing = useListing();
+    return <><ActivityFeed {...listing} /><DocumentBrowser {...listing} /></>;
+  }
+
+  async function renderFeed(client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchInterval: false } } }), key = 0): Promise<void> {
     await act(async () => {
       root.render(
         <QueryClientProvider client={client}>
-          <ActivityFeed />
+          <Home key={key} />
         </QueryClientProvider>,
       );
     });
@@ -233,18 +239,18 @@ describe("ActivityFeed live contract", () => {
 
   it("reads a bundle whose root declares no edition as OKF 0.1", async () => {
     vi.mocked(fetchKindContext).mockResolvedValue({ okfVersion: undefined, kinds: LEGACY_KINDS });
-    vi.mocked(listAllHeads).mockResolvedValueOnce([
+    vi.mocked(listAllHeadsReport).mockResolvedValueOnce({ skipped: [], heads: [
       head("tasks/x", { type: "Task", title: "Ship it", status: "doing-now", timestamp: "2026-07-21T10:00:00Z" }),
-    ]);
+    ] });
     await renderFeed();
     // On 0.1 a legacy Kind's `status` is its workflow progress; on 0.2 and 0.3 it is not.
     expect(container.textContent).toContain("doing-now");
   });
 
   it("renders rows from heads and an empty state when the bundle has none", async () => {
-    vi.mocked(listAllHeads).mockResolvedValueOnce([
+    vi.mocked(listAllHeadsReport).mockResolvedValueOnce({ skipped: [], heads: [
       head("tasks/x", { type: "Task", title: "Ship it", actor: "mike", timestamp: "2026-07-21T10:00:00Z" }),
-    ]);
+    ] });
     await renderFeed();
     expect(container.textContent).toContain("Ship it");
     expect(container.textContent).toContain("mike");
@@ -257,7 +263,7 @@ describe("ActivityFeed live contract", () => {
     // it. Ownership must be visible, and the actor must not sit in the subject position.
     // Deliberately a CUSTOM kind, not Task: the rendered row must be kind-agnostic too, so a
     // Task-only projection cannot satisfy this assertion either.
-    vi.mocked(listAllHeads).mockResolvedValueOnce([
+    vi.mocked(listAllHeadsReport).mockResolvedValueOnce({ skipped: [], heads: [
       head("errands/x", {
         type: "Errand",
         title: "Write the onboarding docs",
@@ -266,7 +272,7 @@ describe("ActivityFeed live contract", () => {
         status: "todo",
         timestamp: "2026-07-23T10:00:00Z",
       }),
-    ]);
+    ] });
     await renderFeed();
 
     expect(container.querySelector(".feed-kind")?.textContent).toBe("Errand");
@@ -284,9 +290,9 @@ describe("ActivityFeed live contract", () => {
   });
 
   it("omits ownership and provenance a doc does not carry — no empty labels", async () => {
-    vi.mocked(listAllHeads).mockResolvedValueOnce([
+    vi.mocked(listAllHeadsReport).mockResolvedValueOnce({ skipped: [], heads: [
       head("notes/y", { type: "Context Note", title: "Just a note", timestamp: "2026-07-23T10:00:00Z" }),
-    ]);
+    ] });
     await renderFeed();
     expect(container.querySelector(".feed-assignee")).toBeNull();
     expect(container.querySelector(".feed-status")).toBeNull();
@@ -296,10 +302,45 @@ describe("ActivityFeed live contract", () => {
     expect(container.textContent).toContain("Just a note");
   });
 
+  it("queues one refresh when changes arrive during the shared initial read", async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    vi.mocked(listAllHeadsReport).mockImplementationOnce(async () => {
+      await pending;
+      return { heads: [], skipped: [] };
+    }).mockResolvedValueOnce({
+      heads: [head("tasks/x", { type: "Task", title: "Edited title", timestamp: "2026-07-23T10:00:00Z" })],
+      skipped: [],
+    });
+    await renderFeed();
+    await act(async () => {
+      resyncHandler!();
+      resyncHandler!();
+      expect(listAllHeadsReport).toHaveBeenCalledTimes(1);
+      finish();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(listAllHeadsReport).toHaveBeenCalledTimes(2);
+    expect(container.textContent?.match(/Edited title/g)).toHaveLength(2);
+  });
+
+  it("keeps a convention refresh when the next screen joins the pending model read", async () => {
+    const client = new QueryClient();
+    let finish!: () => void;
+    vi.mocked(fetchKindContext).mockClear().mockImplementationOnce(() =>
+      new Promise((resolve) => { finish = () => resolve({ kinds: [] }); }));
+    await renderFeed(client);
+    changeHandler!({ docs: { changed: [], removed: ["conventions/task"] } });
+    await renderFeed(client, 1);
+    await act(async () => { finish(); });
+    expect(fetchKindContext).toHaveBeenCalledTimes(2);
+    expect(client.getQueryData(["kinds"])).toEqual({ okfVersion: "0.1", kinds: LEGACY_KINDS });
+  });
+
   it("debounces a burst of SSE changes into ONE refetch; resync refetches immediately", async () => {
     await renderFeed();
     expect(container.querySelector(".feed-empty"), "empty bundle renders the empty state").not.toBeNull();
-    const callsAfterMount = vi.mocked(listAllHeads).mock.calls.length;
+    const callsAfterMount = vi.mocked(listAllHeadsReport).mock.calls.length;
 
     // A burst of three change frames within the debounce window → exactly one refetch.
     await act(async () => {
@@ -307,34 +348,34 @@ describe("ActivityFeed live contract", () => {
       changeHandler!(event);
       changeHandler!(event);
       changeHandler!(event);
-      await new Promise((resolve) => setTimeout(resolve, FEED_REFETCH_DEBOUNCE_MS + 100));
+      await new Promise((resolve) => setTimeout(resolve, REFRESH_DELAY_MS + 100));
     });
-    expect(vi.mocked(listAllHeads).mock.calls.length).toBe(callsAfterMount + 1);
+    expect(vi.mocked(listAllHeadsReport).mock.calls.length).toBe(callsAfterMount + 1);
 
     // A doc-free frame (blob-only change) never triggers a refetch.
     await act(async () => {
       changeHandler!({ docs: { changed: [], removed: [] }, blobs: { changed: [{ key: "views/x.html", version: "v2" }], removed: [] } });
-      await new Promise((resolve) => setTimeout(resolve, FEED_REFETCH_DEBOUNCE_MS + 100));
+      await new Promise((resolve) => setTimeout(resolve, REFRESH_DELAY_MS + 100));
     });
-    expect(vi.mocked(listAllHeads).mock.calls.length).toBe(callsAfterMount + 1);
+    expect(vi.mocked(listAllHeadsReport).mock.calls.length).toBe(callsAfterMount + 1);
 
     // Resync = full refetch, immediately (the stream replays nothing).
     await act(async () => {
       resyncHandler!();
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
-    expect(vi.mocked(listAllHeads).mock.calls.length).toBe(callsAfterMount + 2);
+    expect(vi.mocked(listAllHeadsReport).mock.calls.length).toBe(callsAfterMount + 2);
   });
 
   it("unmount with a PENDING debounce clears the timer — no refetch after teardown (review follow-up)", async () => {
     await renderFeed();
-    const callsAfterMount = vi.mocked(listAllHeads).mock.calls.length;
+    const callsAfterMount = vi.mocked(listAllHeadsReport).mock.calls.length;
     await act(async () => {
       changeHandler!({ docs: { changed: [{ id: "tasks/x", version: "v2" }], removed: [] }, blobs: { changed: [], removed: [] } });
       root.unmount(); // before the debounce window elapses
-      await new Promise((resolve) => setTimeout(resolve, FEED_REFETCH_DEBOUNCE_MS + 100));
+      await new Promise((resolve) => setTimeout(resolve, REFRESH_DELAY_MS + 100));
     });
-    expect(vi.mocked(listAllHeads).mock.calls.length).toBe(callsAfterMount);
+    expect(vi.mocked(listAllHeadsReport).mock.calls.length).toBe(callsAfterMount);
     // afterEach unmounts again — recreate so it has a live root to tear down.
     root = createRoot(container);
   });

@@ -49,13 +49,14 @@ const BASE_CONFIG: UiConfig = { mode: "dir", root: BUNDLE_ROOT, name: "bundle", 
 vi.mock("../api/pages.js", () => ({
   fetchConfig: vi.fn(async () => ({ mode: "dir", root: "/tmp/bundle", name: "bundle", sharing: null, workspaces: [] })),
   listPages: vi.fn(async () => []),
-  invalidateKinds: vi.fn(),
 }));
 
 vi.mock("../pages/pageEvents.js", () => ({
   subscribeToChanges: vi.fn(() => () => {}),
   subscribeToResync: vi.fn(() => () => {}),
 }));
+
+vi.mock("../query/useListing.js", () => ({ useListing: () => ({}) }));
 
 // The feed has its own suite (ActivityFeed.test.tsx); the Launcher tests pin the shell around it.
 vi.mock("./ActivityFeed.js", () => ({

@@ -1,29 +1,7 @@
-/**
- * Activity feed: the home surface's live pulse — the most recent docs by
- * timestamp, each attributed (actor · kind · title · when). Data is HEAD projections only
- * (`listAllHeads` — frontmatter, never bodies).
- *
- * LIVE SEMANTICS ARE INVALIDATE-AND-REFETCH, not event append: the SSE `ChangeEvent` carries only
- * `{id, version}` (no frontmatter), so a change/removal DEBOUNCES into one refetch of the head
- * list (chatty bundles collapse to one scan); a reconnect (`subscribeToResync`) refetches
- * immediately — the stream carries no replay, so "trust the stream caught you up" is never an
- * option. Rows whose id/version is new since the previous snapshot get a `fresh` marker (a
- * cosmetic land animation; best-effort by set-membership, never claimed as an authoritative verb).
- *
- * FILTERED, so first-run reads as knowledge rather than plumbing: only people's documents (core's
- * `sectionOf`) appear. Kind declarations, View registrations (the views grid shows those) and
- * Superbee's own records stay out of the feed.
- *
- * Beneath the SSE mechanism, the query also inherits the app-wide 5s visible-tab poll
- * (queryClient.ts's default `refetchInterval`) — the same SSE-fallback posture the pages query
- * rides.
- */
-import { useEffect, useRef } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { listAllHeads } from "../api/client.js";
-import { fetchKindContext, type ModelKind } from "../api/pages.js";
+import { useEffect, useMemo, useRef } from "react";
+import type { Listing } from "../query/useListing.js";
+import type { ModelKind } from "../api/pages.js";
 import type { DocHead } from "../api/types.js";
-import { subscribeToChanges, subscribeToResync } from "../pages/pageEvents.js";
 import { navigate } from "../routing.js";
 import { formatWhen } from "./format.js";
 import { meaningfulChangeTimeValue } from "@superbee/core/meaningful-change-time";
@@ -34,8 +12,6 @@ import { sectionOf } from "@superbee/core/system-documents";
 
 /** How many rows the feed shows — recent pulse, not a history browser. */
 export const FEED_LIMIT = 8;
-/** Collapse a burst of SSE change frames into ONE head-list refetch. */
-export const FEED_REFETCH_DEBOUNCE_MS = 300;
 
 export interface FeedRow {
   id: string;
@@ -104,55 +80,20 @@ export function freshIds(rows: FeedRow[], previous: Map<string, string> | null):
   return fresh;
 }
 
-export function ActivityFeed() {
-  const queryClient = useQueryClient();
-  const feedQuery = useQuery({
-    queryKey: ["activity"],
-    queryFn: async () => {
-      const [heads, kindContext] = await Promise.all([listAllHeads(), fetchKindContext()]);
-      return { heads, ...kindContext };
-    },
-  });
+export function ActivityFeed({ headsQuery, kindsQuery }: Listing) {
   const previousRef = useRef<Map<string, string> | null>(null);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-
-  useEffect(() => {
-    const unsubscribe = subscribeToChanges((e) => {
-      if (e.docs.changed.length === 0 && e.docs.removed.length === 0) return;
-      if (debounceRef.current !== undefined) clearTimeout(debounceRef.current);
-      debounceRef.current = setTimeout(() => {
-        debounceRef.current = undefined;
-        void queryClient.invalidateQueries({ queryKey: ["activity"] });
-      }, FEED_REFETCH_DEBOUNCE_MS);
-    });
-    return () => {
-      unsubscribe();
-      if (debounceRef.current !== undefined) clearTimeout(debounceRef.current);
-    };
-  }, [queryClient]);
-
-  useEffect(() => {
-    return subscribeToResync(() => {
-      void queryClient.invalidateQueries({ queryKey: ["activity"] });
-    });
-  }, [queryClient]);
-
-  const rows = feedQuery.data
-    ? feedRows(feedQuery.data.heads, resolveOkfEdition(feedQuery.data.okfVersion), feedQuery.data.kinds)
-    : [];
+  const rows = useMemo(() => headsQuery.data && kindsQuery.data
+    ? feedRows(headsQuery.data.heads, resolveOkfEdition(kindsQuery.data.okfVersion), kindsQuery.data.kinds)
+    : [], [headsQuery.data, kindsQuery.data]);
   const fresh = freshIds(rows, previousRef.current);
 
-  // Snapshot AFTER computing freshness so the next data change diffs against this render's rows.
   useEffect(() => {
-    if (feedQuery.data === undefined) return;
-    previousRef.current = new Map(rows.map((r) => [r.id, r.version]));
-    // rows derives from feedQuery.data; keying the effect on the data identity is sufficient.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [feedQuery.data]);
+    if (headsQuery.data && kindsQuery.data) previousRef.current = new Map(rows.map((r) => [r.id, r.version]));
+  }, [rows, headsQuery.data, kindsQuery.data]);
 
-  if (feedQuery.isPending) return <p className="view-status">Loading activity…</p>;
-  if (feedQuery.isError) {
-    return <p className="view-status view-status-error">Could not load activity: {(feedQuery.error as Error).message}</p>;
+  if (headsQuery.isPending || kindsQuery.isPending) return <p className="view-status">Loading activity…</p>;
+  if (headsQuery.isError) {
+    return <p className="view-status view-status-error">Could not load activity: {headsQuery.error.message}</p>;
   }
   if (rows.length === 0) {
     return (

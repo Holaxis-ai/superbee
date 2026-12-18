@@ -130,7 +130,7 @@ export interface ModelKind {
 /**
  * The bundle's Kinds and edition, from `bundles.model.v1` (Core's ONE registry; the browser never
  * re-implements discovery). Feeds the browse grouping, the reader's chips and the feed's status.
- * Cached until {@link invalidateKinds}; errors yield an empty registry, the posture of a bundle
+ * Errors yield an empty registry, the posture of a bundle
  * with no Kinds (a display aid, not primary data).
  */
 export interface KindContext {
@@ -139,23 +139,13 @@ export interface KindContext {
   okfVersion?: string;
 }
 
-let kindsCache: Promise<KindContext> | null = null;
-
-export function fetchKindContext(): Promise<KindContext> {
-  kindsCache ??= (async () => {
-    try {
-      const data = await runOperation<{ okfVersion: string; model: { kinds: ModelKind[] } }>("bundles.model.v1", {});
-      return { kinds: data.model.kinds, okfVersion: data.okfVersion };
-    } catch {
-      return { kinds: [] };
-    }
-  })();
-  return kindsCache;
-}
-
-/** Drop the cached kind registry when a `conventions/` doc moved (`ids` = changed+removed doc ids from a change event), or unconditionally when `ids` is omitted (the SSE-resync case: anything may have changed during the gap). */
-export function invalidateKinds(ids?: string[]): void {
-  if (ids === undefined || ids.some((id) => id.startsWith("conventions/"))) kindsCache = null;
+export async function fetchKindContext(): Promise<KindContext> {
+  try {
+    const data = await runOperation<{ okfVersion: string; model: { kinds: ModelKind[] } }>("bundles.model.v1", {});
+    return { kinds: data.model.kinds, okfVersion: data.okfVersion };
+  } catch {
+    return { kinds: [] };
+  }
 }
 
 /**

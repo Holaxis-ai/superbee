@@ -10,7 +10,7 @@
  * rev 2 Realtime: "Polling via TanStack `refetchInterval` (visible-tab only)").
  */
 import { QueryCache, QueryClient } from "@tanstack/react-query";
-import { ApiError } from "../api/client.js";
+import { ApiError, ListingChangedError } from "../api/client.js";
 import { getInterceptorStatus, setInterceptorStatus } from "./interceptor.js";
 
 /** Launcher poll cadence (a fallback beneath the live SSE stream). A local dev tool over a single machine's bundle — no need to be aggressive. */
@@ -32,7 +32,9 @@ export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       retry: false,
-      refetchInterval: (query) => (getInterceptorStatus() === "ok" && query.state.status !== "error" ? POLL_INTERVAL_MS : false),
+      // A moving listing can settle without another event. Keep normal polling for that case.
+      refetchInterval: ({ state }) => getInterceptorStatus() === "ok" &&
+        (state.status !== "error" || state.error instanceof ListingChangedError) ? POLL_INTERVAL_MS : false,
     },
     mutations: {
       retry: false,

@@ -1,3 +1,4 @@
+import { useListing } from "../query/useListing.js";
 /**
  * DocumentBrowser behavior pins: a browse_collapsed kind
  * starts CLOSED and toggles open; an expanded kind caps rows with a "show all" expander; the filter
@@ -8,7 +9,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { DocumentBrowser, GROUP_CAP } from "./DocumentBrowser.js";
-import { listAllHeadsReport } from "../api/client.js";
+import { queryClient as runtimeClient, POLL_INTERVAL_MS } from "../query/queryClient.js";
+import { ListingChangedError, listAllHeadsReport } from "../api/client.js";
 import { fetchKindContext } from "../api/pages.js";
 import { navigate } from "../routing.js";
 
@@ -18,7 +20,7 @@ vi.mock("../api/client.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../api/client.js")>();
   return { ...original, listAllHeadsReport: vi.fn(async () => ({ heads: [], skipped: [] })) };
 });
-vi.mock("../api/pages.js", () => ({ fetchKindContext: vi.fn(async () => ({ kinds: [] })), invalidateKinds: vi.fn() }));
+vi.mock("../api/pages.js", () => ({ fetchKindContext: vi.fn(async () => ({ kinds: [] })) }));
 vi.mock("../pages/pageEvents.js", () => ({
   subscribeToChanges: vi.fn(() => () => {}),
   subscribeToResync: vi.fn(() => () => {}),
@@ -58,17 +60,37 @@ describe("DocumentBrowser", () => {
     container.remove();
   });
 
+  function Browser() { return <DocumentBrowser {...useListing()} />; }
+
   async function render(): Promise<void> {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchInterval: false } } });
     await act(async () => {
       root.render(
         <QueryClientProvider client={client}>
-          <DocumentBrowser />
+          <Browser />
         </QueryClientProvider>,
       );
     });
     for (let i = 0; i < 10; i++) await act(async () => await new Promise((r) => setTimeout(r, 0)));
   }
+
+  it("recovers from repeated revision drift on the next visible poll without an event", async () => {
+    vi.useFakeTimers();
+    runtimeClient.clear();
+    vi.mocked(listAllHeadsReport).mockRejectedValueOnce(new ListingChangedError());
+    try {
+      await act(async () => root.render(<QueryClientProvider client={runtimeClient}><Browser /></QueryClientProvider>));
+      await act(async () => { await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS - 1); });
+      expect(listAllHeadsReport).toHaveBeenCalledTimes(1);
+      expect(container.textContent).toContain("changed while loading");
+      await act(async () => { await vi.advanceTimersByTimeAsync(2); });
+      expect(listAllHeadsReport).toHaveBeenCalledTimes(2);
+      expect(container.textContent).toContain("The design");
+    } finally {
+      runtimeClient.clear();
+      vi.useRealTimers();
+    }
+  });
 
   const groupByKind = (kind: string): HTMLElement =>
     [...container.querySelectorAll(".browse-group")].find((g) => g.querySelector(".browse-group-kind")?.textContent === kind) as HTMLElement;

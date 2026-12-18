@@ -12,12 +12,9 @@ import { formatWhen } from "./format.js";
  * kind. Live: any doc change refetches the head list (invalidate-and-refetch, like the feed).
  */
 import { isPermissionDeniedSkip } from "@superbee/core/skip-reasons";
-import { useEffect, useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { listAllHeadsReport } from "../api/client.js";
+import { useMemo, useState } from "react";
+import type { Listing } from "../query/useListing.js";
 import type { SkippedDoc } from "../api/types.js";
-import { fetchKindContext } from "../api/pages.js";
-import { subscribeToChanges, subscribeToResync } from "../pages/pageEvents.js";
 import { navigate } from "../routing.js";
 import { browseGroups, searchRows, type BrowseGroup, type BrowseRow } from "./browse.js";
 
@@ -26,23 +23,8 @@ export const GROUP_CAP = 6;
 /** Max rows in the flattened search result (with an honest "N of M" when more match). */
 export const SEARCH_LIMIT = 40;
 
-export function DocumentBrowser() {
-  const queryClient = useQueryClient();
-  const headsQuery = useQuery({ queryKey: ["all-heads"], queryFn: () => listAllHeadsReport() });
-  const kindsQuery = useQuery({ queryKey: ["kinds"], queryFn: fetchKindContext, refetchInterval: false });
+export function DocumentBrowser({ headsQuery, kindsQuery }: Listing) {
   const [query, setQuery] = useState("");
-
-  useEffect(() => {
-    return subscribeToChanges((e) => {
-      if (e.docs.changed.length > 0 || e.docs.removed.length > 0) {
-        void queryClient.invalidateQueries({ queryKey: ["all-heads"] });
-      }
-    });
-  }, [queryClient]);
-  useEffect(() => {
-    return subscribeToResync(() => void queryClient.invalidateQueries({ queryKey: ["all-heads"] }));
-  }, [queryClient]);
-
   const heads = headsQuery.data?.heads ?? [];
   const skipped = headsQuery.data?.skipped ?? [];
   const groups = useMemo(() => {
