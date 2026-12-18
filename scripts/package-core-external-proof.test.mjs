@@ -251,6 +251,12 @@ import {
 import { freshnessHorizonMs } from "@superbee/core/kinds";
 import { createFilesystemRuntime } from "@superbee/core/filesystem";
 
+import { isStackExhaustion } from "@superbee/core/document-codec";
+import { isCallStackExhausted, isStackExhaustion as markdownStackExhaustion } from "@superbee/core/markdown-syntax";
+if (isStackExhaustion !== markdownStackExhaustion || isCallStackExhausted !== isStackExhaustion) {
+  throw new Error("packed parsers must share one stack exhaustion predicate");
+}
+
 const root = await mkdtemp(path.join(tmpdir(), "core-packed-runtime-"));
 try {
   const runtime = createFilesystemRuntime({
@@ -468,8 +474,12 @@ if (JSON.stringify(model) !== '{"schemaVersion":0,"kinds":[],"relationships":[],
 if (!Object.isFrozen(model.kinds)) throw Error("model is mutable");
 `);
     await run(process.execPath, ["model.mjs"], scratch);
-    const browser = await build({ entryPoints: [path.join(scratch, "model.mjs")], platform: "browser", format: "iife", globalName: "proof", bundle: true, write: false, metafile: true });
-    assert.equal(Object.keys(browser.metafile.inputs).length, 2);
+    const browser = await build({ absWorkingDir: scratch, entryPoints: ["model.mjs"], platform: "browser", format: "iife", globalName: "proof", bundle: true, write: false, metafile: true });
+    assert.deepEqual(Object.keys(browser.metafile.inputs).sort(), [
+      "model.mjs",
+      "node_modules/@superbee/core/dist/code-unit-order.js",
+      "node_modules/@superbee/core/dist/domain-model.js",
+    ]);
     assert.ok(Object.values(browser.metafile.outputs).every(({ imports }) => imports.length === 0));
     assert.equal(runInNewContext(browser.outputFiles[0].text + "\nproof.model.schemaVersion", {}), 0);
 
