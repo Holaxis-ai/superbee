@@ -52,20 +52,20 @@ function refusalStatus(code: string, retryable: boolean | undefined): number {
 
 /** Run one read operation and answer its data. Throws {@link ApiError} on a non-2xx or a refusal. */
 export async function runOperation<T>(operationId: string, input: Record<string, unknown>,
-  observeInventory?: (revision: string | null) => void,
+  observe?: (headers: Headers) => void,
 ): Promise<T> {
   const answer = await withReadDeadline(async (signal) => {
     const res = await fetch("/__ui/operations", {
       method: "POST",
       signal,
       headers: { "content-type": "application/json", "X-Requested-With": "superbee-ui",
-        ...(observeInventory ? { "X-Superbee-Inventory": "current" } : {}),
+        ...(observe ? { "X-Superbee-Inventory": "current" } : {}),
       },
       credentials: "same-origin",
       body: JSON.stringify({ operationId, input }),
     });
     if (!res.ok) throw await parseErrorEnvelope(res);
-    observeInventory?.(res.headers.get("X-Superbee-Inventory"));
+    observe?.(res.headers);
     return (await res.json()) as OperationAnswer<T>;
   });
   if (answer.ok) return answer.data;
@@ -90,21 +90,45 @@ export async function listAllHeadsReport(previous?: HeadsListing): Promise<Heads
 
 async function walkAllHeads(previous?: HeadsListing): Promise<HeadsListing | undefined> {
   let revision: string | null = null;
-  let pageRevision: string | null = null;
-  const observe = (value: string | null) => { pageRevision = value; };
+  async function readPage(after: string) {
+    let token: string | null = null;
+    let edit = "";
+    const page = await runOperation<{ documents: DocHead[]; skipped?: SkippedDoc[] }>(
+      "documents.query.v1", { limit: QUERY_PAGE, after }, headers => {
+        token = headers.get("X-Superbee-Inventory");
+        edit = headers.get("X-Superbee-Edit") ?? "";
+      },
+    );
+    return { ...page, token, edit };
+  }
   const heads: DocHead[] = [];
   const skipped = new Map<string, SkippedDoc>();
   let after = "";
   // eslint-disable-next-line no-constant-condition
   while (true) {
-    const page = await runOperation<{ documents: DocHead[]; skipped?: SkippedDoc[] }>("documents.query.v1", {
-      limit: QUERY_PAGE,
-      after,
-    }, observe);
+    const page = await readPage(after);
     if (!after) {
-      revision = pageRevision;
+      revision = page.token;
       if (revision && previous?.revision === revision) return previous;
-    } else if (revision !== pageRevision) return undefined;
+      // Only one in-place edit from this exact listing can reuse other pages.
+      // If a head grew past a transport limit, membership changes: walk normally.
+      if (revision && previous?.revision && page.edit.startsWith(previous.revision + " ")) {
+        const id = decodeURIComponent(page.edit.slice(previous.revision.length + 1));
+        const index = previous.heads.findIndex(head => head.id === id);
+        if (index >= 0) {
+          const start = index - (index % QUERY_PAGE);
+          const refreshed = start === 0 ? page : await readPage(previous.heads[start - 1]!.id);
+          if (refreshed.token !== revision) return undefined;
+          const rows = refreshed.documents;
+          if (rows.length === Math.min(QUERY_PAGE, previous.heads.length - start) &&
+              rows.every((row, offset) => row.id === previous.heads[start + offset]!.id)) {
+            const updated = previous.heads.slice();
+            updated.splice(start, rows.length, ...rows);
+            return { ...previous, revision, heads: updated };
+          }
+        }
+      }
+    } else if (revision !== page.token) return undefined;
     heads.push(...page.documents);
     for (const row of page.skipped ?? []) skipped.set(row.id, { id: row.id, reason: row.reason });
     // Left-out documents never count toward the limit, so a short page is the last one.

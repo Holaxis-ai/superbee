@@ -24,7 +24,7 @@
  * at all — parsing is an implementation detail of THIS adapter, not of the seam.
  */
 
-import { mapFileReads } from "./filesystem-read-window.js";
+import { mapFileReads, stampBatches } from "./filesystem-read-window.js";
 import path from "node:path";
 import { assertInventoryGuardBound, bindInventoryGuard, captureInventoryGuardRequest, compareInventoryPremises, guardEdition, inventoryDigest, INVENTORY_GUARD_DOMAIN, InventoryGuardUnsupported, InventoryGuardConflict, type InventoryGuard, type InventoryGuardTarget } from "./inventory-guard.js";
 
@@ -68,7 +68,7 @@ import {
   type PortHandle,
 } from "./filesystem-identity.js";
 import { mutationActorFromFrontmatter } from "./mutation-attribution.js";
-import { blobVersion, VersionConflict, versionOfBytes } from "./versioning.js";
+import { blobVersion, sha256Hex, VersionConflict, versionOfBytes } from "./versioning.js";
 import type {
   BlobKey,
   ConceptId,
@@ -185,7 +185,7 @@ async function readBytes(port: FilesystemIdentityPort, handle: PortHandle): Prom
 }
 
 /** Recursively collect bundle-relative posix paths of files `keep` accepts (skips dot-entries). */
-async function walkFiles(port: FilesystemIdentityPort, root: string, keep: (name: string) => boolean, sub = ""): Promise<string[]> {
+async function walkFiles(port: FilesystemIdentityPort, root: string, keep: (name: string, rel: string) => boolean, sub = ""): Promise<string[]> {
   const entries = (await port.entries(path.join(root, sub))) ?? [];
   const out: string[] = [];
   for (const entry of entries) {
@@ -193,7 +193,7 @@ async function walkFiles(port: FilesystemIdentityPort, root: string, keep: (name
     const rel = sub === "" ? entry.name : `${sub}/${entry.name}`;
     if (entry.kind === "directory") {
       out.push(...(await walkFiles(port, root, keep, rel)));
-    } else if (entry.kind === "file" && keep(entry.name)) {
+    } else if (entry.kind === "file" && keep(entry.name, rel)) {
       // `rel` is already assembled with `/`. Preserve any literal backslash in an entry name so
       // `list()` can reject it as a noncanonical on-disk identity instead of silently converting
       // it into a different nested concept id.
@@ -201,6 +201,18 @@ async function walkFiles(port: FilesystemIdentityPort, root: string, keep: (name
     }
   }
   return out;
+}
+
+/** A listed Markdown file must round-trip to the identical on-disk path. */
+function listedDocumentId(rel: string): ConceptId | undefined {
+  if (isReservedFile(rel)) return undefined;
+  const id = conceptIdFromPath(rel);
+  if (pathFromConceptId(id) !== rel) {
+    throw new InvalidInputError(
+      `Concept path '${rel}' does not round-trip through canonical id '${id}'. Rename the file to '${pathFromConceptId(id)}'.`,
+    );
+  }
+  return id;
 }
 
 /** Bundle-relative reserved-file path for a directory (`""` = bundle root). */
@@ -505,14 +517,8 @@ export class FilesystemBackend implements StorageBackend {
     const files = await walkFiles(this.#port, this.#root, (name) => name.endsWith(".md"));
     const ids: ConceptId[] = [];
     for (const rel of files) {
-      if (isReservedFile(rel)) continue;
-      const id = conceptIdFromPath(rel);
-      assertSafeConceptId(id);
-      if (pathFromConceptId(id) !== rel) {
-        throw new InvalidInputError(
-          `Concept path '${rel}' does not round-trip through canonical id '${id}'. Rename the file to '${pathFromConceptId(id)}'.`,
-        );
-      }
+      const id = listedDocumentId(rel);
+      if (id === undefined) continue;
       if (prefix && !id.startsWith(prefix)) continue;
       ids.push(id);
     }
@@ -699,6 +705,45 @@ export function filesystemDocumentStamp(
   if (!context) return Promise.resolve(undefined);
   const { root, port } = context;
   return port.pathContentStamp?.(path.join(root, pathFromConceptId(id))) ?? Promise.resolve(undefined);
+}
+
+/**
+ * A change hint for the document inventory, root edition and selected blob prefixes. A matching
+ * digest cannot establish readability or replace periodic authoritative scans. Capture it before
+ * a scan so a concurrent edit can still be noticed afterwards. Compare recent stamps too:
+ * a stamp settling without a write should not trigger another scan. Unlike search, this never
+ * uses a matching stamp as permission to reuse bytes.
+ */
+export async function localInventoryFingerprint(
+  backend: StorageBackend,
+  blobPrefixes: readonly string[],
+): Promise<string | undefined> {
+  if (!(backend instanceof FilesystemBackend) || Object.getPrototypeOf(backend) !== FilesystemBackend.prototype) return undefined;
+  const context = publicationContexts.get(backend);
+  if (!context) return undefined;
+  const { root, port } = context;
+  const stampPath = port.pathContentStamp;
+  if (!stampPath) return undefined;
+  try {
+    const paths = await walkFiles(port, root, (name, rel) => {
+      if (name.endsWith(".md")) return rel === "index.md" || listedDocumentId(rel) !== undefined;
+      const key = toPosix(rel);
+      if (hasMarkdownExtension(name) || !blobPrefixes.some(prefix => key.startsWith(prefix))) return false;
+      assertSafeBlobKey(rel);
+      return true;
+    });
+    paths.sort();
+    const values: string[] = [];
+    for await (const { stamps } of stampBatches(paths, rel => stampPath(path.join(root, rel)))) {
+      for (const stamp of stamps) {
+        if (!stamp) return undefined;
+        values.push(stamp.value);
+      }
+    }
+    return sha256Hex(JSON.stringify([paths, values]));
+  } catch {
+    return undefined;
+  }
 }
 
 /** Internal exact-byte authority for the publication adapter; not part of StorageBackend. */

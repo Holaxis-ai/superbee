@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listAllHeadsReport } from "../api/client.js";
 import type { HeadsListing } from "../api/types.js";
 import { fetchKindContext } from "../api/pages.js";
+import { POLL_INTERVAL_MS } from "./queryClient.js";
 import { getInterceptorStatus } from "./interceptor.js";
 import { subscribeToChanges, subscribeToResync } from "../pages/pageEvents.js";
 
@@ -11,13 +12,23 @@ const kinds = { queryKey: ["kinds"] };
 export const REFRESH_DELAY_MS = 300;
 
 /** One observer per screen. Browse and Activity render the same completed listing. */
-export function useListing() {
+export function useListing({ headsEnabled = true } = {}) {
   const client = useQueryClient();
   const headsQuery = useQuery({
     ...heads,
+    enabled: headsEnabled,
     queryFn: () => listAllHeadsReport(client.getQueryData<HeadsListing>(heads.queryKey)),
   });
-  const kindsQuery = useQuery({ ...kinds, queryFn: fetchKindContext, refetchInterval: false });
+  // A live model read can see a temporary change between identical watcher
+  // snapshots. Reconcile independently even when no event arrives.
+  const kindsQuery = useQuery({
+    ...kinds,
+    queryFn: fetchKindContext,
+    refetchInterval: ({ state }) => {
+      if (getInterceptorStatus() !== "ok") return false;
+      return state.data?.okfVersion ? 60_000 : POLL_INTERVAL_MS;
+    },
+  });
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;

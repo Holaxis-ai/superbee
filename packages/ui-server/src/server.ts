@@ -757,7 +757,13 @@ async function runOperation(req: Request, options: UiServerOptions, runtime: UiR
     ? runtime.watcher?.current()
     : undefined;
   const response = actionJson(await options.runOperation(operationId, payload.input, runtime.shutdown.signal, inventory));
-  if (inventory) response.headers.set("X-Superbee-Inventory", inventory.revision);
+  if (inventory) {
+    response.headers.set("X-Superbee-Inventory", inventory.revision);
+    const edit = inventory.edit;
+    if (edit && edit.id.length <= 512 && !/[\uD800-\uDFFF]/u.test(edit.id)) {
+      response.headers.set("X-Superbee-Edit", edit.from + " " + encodeURIComponent(edit.id));
+    }
+  }
   return response;
 }
 

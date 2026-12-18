@@ -27,15 +27,13 @@ vi.mock("../api/pages.js", () => ({
   fetchKindContext: vi.fn(async () => ({ okfVersion: "0.2", kinds: [] })),
 }));
 
-const eventHandlers = vi.hoisted(() => ({ resync: undefined as (() => void) | undefined }));
+const resyncHandlers = vi.hoisted(() => new Set<() => void>());
 
 vi.mock("../pages/pageEvents.js", () => ({
   subscribeToChanges: vi.fn(() => () => {}),
   subscribeToResync: vi.fn((handler: () => void) => {
-    eventHandlers.resync = handler;
-    return () => {
-      if (eventHandlers.resync === handler) eventHandlers.resync = undefined;
-    };
+    resyncHandlers.add(handler);
+    return () => { resyncHandlers.delete(handler); };
   }),
 }));
 
@@ -97,7 +95,7 @@ describe("DocPage", () => {
 
   async function resync(): Promise<void> {
     await act(async () => {
-      eventHandlers.resync?.();
+      for (const handler of resyncHandlers) handler();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     for (let i = 0; i < 10; i++) {
@@ -152,6 +150,7 @@ describe("DocPage", () => {
 
     await render("tasks/alpha");
 
+    expect(listAllHeadsReport).not.toHaveBeenCalled();
     expect(container.querySelector(".doc-head h1")!.textContent).toBe("Ship the reader");
     expect(container.querySelector(".pill")!.textContent).toBe("Task");
     const chips = [...container.querySelectorAll(".doc-chip")].map((c) => c.textContent);
@@ -326,6 +325,37 @@ describe("DocPage", () => {
     expect(rows[1]!.querySelector(".doc-edge-target")!.textContent).toBe("Verify the npm package");
   });
 
+  it("starts and stops listing as edits add and remove the last title lookup", async () => {
+    const id = "tasks/src";
+    const read = (body: string) => ({ doc: { id, frontmatter: { type: "Task" }, body }, version: body });
+    const edge = "[contains](target.md)";
+    const listing = (title: string) => ({
+      heads: [{ id: "tasks/target", version: title, frontmatter: { type: "Task", title } }],
+      skipped: [],
+    });
+    vi.mocked(getDoc)
+      .mockResolvedValueOnce(read("See " + edge + "."))
+      .mockResolvedValueOnce(read(edge))
+      .mockResolvedValueOnce(read(edge))
+      .mockResolvedValue(read("No links."));
+    vi.mocked(listAllHeadsReport)
+      .mockResolvedValueOnce(listing("Original"))
+      .mockResolvedValue(listing("Renamed"));
+
+    await render(id);
+    expect(listAllHeadsReport).not.toHaveBeenCalled();
+    await resync();
+    expect(container.querySelector(".doc-edge-target")?.textContent).toBe("Original");
+    await resync();
+    expect(container.querySelector(".doc-edge-target")?.textContent).toBe("Renamed");
+    await resync();
+    expect(container.querySelector(".doc-body")?.textContent).toBe("No links.");
+
+    vi.mocked(listAllHeadsReport).mockClear();
+    await resync();
+    expect(listAllHeadsReport).not.toHaveBeenCalled();
+  });
+
   it("an inline edge row falls back to the target id when no title is known, and still routes there (dangling target)", async () => {
     vi.mocked(getDoc).mockImplementation(async (id: string) => {
       if (id === "tasks/src") {
@@ -399,6 +429,7 @@ describe("DocPage", () => {
     vi.mocked(getDoc).mockResolvedValue({ doc: { id: "notes/lonely", frontmatter: { type: "Context Note", title: "Lonely" }, body: "" }, version: "v1" });
     vi.mocked(fetchEdges).mockResolvedValue([]);
     await render("notes/lonely");
+    expect(listAllHeadsReport).not.toHaveBeenCalled();
     expect(container.querySelector(".doc-links")).toBeNull();
     expect(container.querySelector(".doc-edge-list")).toBeNull();
     expect(container.querySelector(".doc-backlinks-empty")!.textContent).toBe("Nothing cites this doc yet.");
