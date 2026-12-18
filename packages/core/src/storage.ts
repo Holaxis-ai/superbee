@@ -5,6 +5,7 @@ export type {
   ConceptId,
   DeleteOptions,
   Frontmatter,
+  HeadQueryOptions,
   HeadResult,
   OkfDocument,
   QueryFilter,

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { queryHeads } from "@superbee/core/engine";
 import { MemoryBackend } from "@superbee/core/memory-backend";
-import { MalformedDocumentError, type QueryFilter, type ReadResult } from "@superbee/core/storage";
+import { MalformedDocumentError, type HeadQueryOptions, type QueryFilter, type ReadResult } from "@superbee/core/storage";
 import { localInventory } from "../dist/local.js";
 import { queryLimitedHeads } from "../dist/query-heads.js";
 
@@ -208,6 +208,58 @@ test("after pages in code-unit order on scanned and native stores, reading only 
     queryLimitedHeads(new RecordingBackend(), {}, 2, active, "newest", undefined, { after: "" }),
     /id order only/,
   );
+});
+
+test("native id pages refill past skipped and rejected candidates without enumerating every head", async () => {
+  const store = await fixture(40);
+  const all = await queryHeads(store);
+  const calls: [string, number][] = [];
+  const native = Object.assign(store, {
+    async queryHeads(_filter?: QueryFilter, options?: HeadQueryOptions) {
+      const page = options?.page;
+      if (!page) return all;
+      calls.push([page.after, page.limit]);
+      const rows = all.filter(({ id }) => id > page.after).slice(0, page.limit);
+      if (rows.length === page.limit) page.onMore(rows.at(-1)!.id);
+      return rows.filter(({ id }) => {
+        if (id !== "notes/0003") return true;
+        options?.onSkip?.({ id, reason: "malformed" });
+        return false;
+      });
+    },
+  });
+  const skips: string[] = [];
+  const found = await queryLimitedHeads(native, { type: "Task" }, 2, active, "id", ({ id }) => skips.push(id), {
+    after: "notes/0002",
+    select: (heads) => heads.filter(({ id }) => id !== "notes/0006"),
+  });
+  assert.deepEqual(found.map(({ id }) => id), ["notes/0009", "notes/0012"]);
+  assert.deepEqual(skips, ["notes/0003"]);
+  assert.deepEqual(calls[0], ["notes/0002", 2]);
+  assert.equal(calls[1]![0], "notes/0004");
+  assert.ok(calls.reduce((n, [, size]) => n + size, 0) < all.length);
+  const before = calls.length;
+  assert.equal((await queryLimitedHeads(native, {}, 2, active, "id", undefined, { after: "", every: true })).length, 40);
+  assert.equal(calls.length, before);
+});
+
+test("a native adapter may decline mid-walk but cannot repeat a cursor", async () => {
+  const store = await fixture(4);
+  const all = await queryHeads(store);
+  const native = Object.assign(store, {
+    async queryHeads(_filter?: QueryFilter, options?: HeadQueryOptions) {
+      if (options?.page?.after !== "") return all;
+      options.page.onMore(all[1]!.id);
+      return all.slice(0, 2);
+    },
+  });
+  const page = await queryLimitedHeads(native, {}, 3, active, "id", undefined, { after: "" });
+  assert.deepEqual(page, all.slice(0, 3));
+  native.queryHeads = async (_filter, options) => {
+    options!.page!.onMore(options!.page!.after);
+    return [];
+  };
+  await assert.rejects(queryLimitedHeads(native, {}, 1, active, "id", undefined, { after: "" }), /cursor/);
 });
 
 test("native projection stays native, bound, and canonically filtered/ordered", async () => {

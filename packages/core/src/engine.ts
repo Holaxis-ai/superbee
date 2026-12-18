@@ -25,6 +25,7 @@ import type {
   ConceptId,
   DeleteOptions,
   EdgeFilter,
+  HeadQueryOptions,
   HeadResult,
   Link,
   OkfDocument,
@@ -166,10 +167,10 @@ export const list = query;
 export async function queryHeads(
   backend: StorageBackend,
   filter: QueryFilter = {},
-  options: QueryOptions = {},
+  options: HeadQueryOptions = {},
 ): Promise<HeadResult[]> {
   if (backend.queryHeads) {
-    const rows = (await backend.queryHeads(filter, options.onSkip ? { onSkip: options.onSkip } : undefined))
+    const rows = (await backend.queryHeads(filter, options))
       .filter((row) => matchesFilter(row, filter));
     rows.sort((a, b) => compareCodeUnits(a.id, b.id));
     return rows;
