@@ -9,6 +9,7 @@ export {
   LocalSearchIndexUnavailableError,
   localSearchIndexFileKey,
   openLocalSearchIndex,
+  enableLocalCatalog,
   type LocalSearchIndexOptionsV1,
   type LocalSearchIndexUnavailableReason,
   type LocalSearchIndexV1,

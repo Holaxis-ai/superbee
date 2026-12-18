@@ -296,14 +296,14 @@ test("Home pages a single admitted listing and still checks admission on a hit",
     const { data } = await response.json();
     assert.equal(data.groups[0].total, 112);
     assert.equal(data.groups[0].rows.length, 6);
-    assert.equal(data.groups[0].rows[0].id, heads.at(-1)!.id);
+    assert.equal(data.groups[0].rows[0].id, heads[0]!.id);
     assert.deepEqual(Object.keys(data.groups[0].rows[0]).sort(), ["id", "kind", "timestamp", "title"]);
-    assert.deepEqual(data.activity, heads.slice(-8).reverse());
+    assert.deepEqual(data.activity, heads.slice(0, 8));
     assert.deepEqual(data.skipped, [{ id: "tasks/bad", reason: "invalid" }]);
     afters.length = 0;
     const paged = await (await read({ group: { kind: "Task", offset: 50 } })).json();
     assert.deepEqual(paged.data.groups[0].rows.map((row: { id: string }) => row.id),
-      heads.map(h => h.id).reverse().slice(50, 100));
+      heads.map(h => h.id).slice(50, 100));
     const filtered = await (await read({ filter: " RECORD " })).json();
     assert.equal(filtered.data.search.total, 112);
     assert.equal(filtered.data.search.rows.length, 40);
@@ -341,4 +341,18 @@ test("Home uses the same sections and recency for Activity, Browse and title or 
   assert.deepEqual(search?.rows.map(r => r.title), ["Reader", "notes/reader"]);
   assert.deepEqual(groups.find(g => g.kind === "Design")?.rows, search?.rows);
   assert.equal(select({ filter: "  " }).search, undefined);
+});
+
+
+test("Browse uses Core matching and edition-aware recency for visible rows and activity", () => {
+  const head = (id: string, timestamp: string) => ({ id, version: "v", frontmatter: { type: "Asset", title: "Warehouse", timestamp } });
+  const select = prepareHome([
+    head("a", "2026-01-01T11:00:00+02:00"), head("b", "2026-01-01T10:00:00Z"),
+    head("c", "2026-01-01T12:00:00+02:00"), head("d", "not a date"),
+  ], [], "0.2");
+  const answer = select({ filter: "warehouse ASSET" });
+  const ids = ["b", "c", "a", "d"];
+  assert.deepEqual(answer.activity.map(h => h.id), ids);
+  assert.deepEqual(answer.search?.rows.map(h => h.id), ids);
+  assert.deepEqual(select().groups[0]!.rows.map(h => h.id), ids);
 });

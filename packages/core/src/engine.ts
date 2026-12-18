@@ -38,12 +38,12 @@ import type {
   WriteOptions,
 } from "./types.js";
 
-import { readManyExisting, type QueryOptions, type SkippedDoc } from "./document-scan.js";
+import { scanHeads, scanDocuments, type QueryOptions } from "./document-scan.js";
 export { readManyExisting } from "./document-scan.js";
 export type { QueryOptions, SkippedDoc } from "./document-scan.js";
 
 export { MalformedDocumentError } from "./frontmatter-contract.js";
-export { okfVersionOfRootIndex } from "./portable-frontmatter.js";
+export { okfVersionOfRootIndex, okfVersionOfStoredRoot } from "./portable-frontmatter.js";
 export type { EdgeFilter, Link } from "./types.js";
 
 export type { DocumentInventoryPremise, WriteResult } from "./document-persistence.js";
@@ -140,18 +140,8 @@ export async function deleteDoc(
   return backend.delete(id, { ...deletion, expectedEdition: edition });
 }
 
-async function scanMatching(
-  backend: StorageBackend,
-  filter: QueryFilter,
-  onSkip?: (skip: SkippedDoc) => void,
-): Promise<ReadResult[]> {
-  const ids = await backend.list(filter.prefix);
-  const results: ReadResult[] = [];
-  for (const result of await readManyExisting(backend, ids, onSkip, undefined, onSkip)) {
-    if (matchesFilter(result.doc, filter)) results.push(result);
-  }
-  results.sort((a, b) => compareCodeUnits(a.doc.id, b.doc.id));
-  return results;
+function matchingRows<T extends Pick<OkfDocument, "id" | "frontmatter">>(rows: T[], filter: QueryFilter): T[] {
+  return rows.filter(row => matchesFilter(row, filter)).sort((a, b) => compareCodeUnits(a.id, b.id));
 }
 
 export async function query(
@@ -159,7 +149,8 @@ export async function query(
   filter: QueryFilter = {},
   options: QueryOptions = {},
 ): Promise<OkfDocument[]> {
-  return (await scanMatching(backend, filter, options.onSkip)).map((result) => result.doc);
+  const rows = await scanDocuments(backend, filter.prefix, options);
+  return matchingRows(rows.map(result => result.doc), filter);
 }
 
 export const list = query;
@@ -169,17 +160,10 @@ export async function queryHeads(
   filter: QueryFilter = {},
   options: HeadQueryOptions = {},
 ): Promise<HeadResult[]> {
-  if (backend.queryHeads) {
-    const rows = (await backend.queryHeads(filter, options))
-      .filter((row) => matchesFilter(row, filter));
-    rows.sort((a, b) => compareCodeUnits(a.id, b.id));
-    return rows;
-  }
-  return (await scanMatching(backend, filter, options.onSkip)).map(({ doc, version }) => ({
-    id: doc.id,
-    frontmatter: doc.frontmatter,
-    version,
-  }));
+  const rows = backend.queryHeads
+    ? await backend.queryHeads(filter, options)
+    : await scanHeads(backend, filter.prefix, options);
+  return matchingRows(rows, filter);
 }
 
 export function parseLinks(doc: OkfDocument, okfVersion?: string): Link[] {

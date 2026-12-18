@@ -49,10 +49,10 @@ describe("client", () => {
     const unchanged = (revision: string) => jsonResponse(200, { ok: true, data: null }, { "X-Superbee-Inventory": revision });
     fetchMock.mockResolvedValueOnce(unchanged("v1")).mockResolvedValueOnce(unchanged("v2"))
       .mockResolvedValueOnce(jsonResponse(403, { error: { code: "FORBIDDEN" } }));
-    expect(await listHome({ filter: "test" }, previous)).toBe(previous);
+    expect(await listHome({ filter: "test" }, previous, async () => undefined)).toBe(previous);
     expect(sent(0).body).toMatchObject({ home: { filter: "test", revision: "v1" } });
-    await expect(listHome({}, previous)).rejects.toBeInstanceOf(ListingChangedError);
-    await expect(listHome({}, previous)).rejects.toMatchObject({ status: 403 });
+    await expect(listHome({}, previous, async () => undefined)).rejects.toBeInstanceOf(ListingChangedError);
+    await expect(listHome({}, previous, async () => undefined)).rejects.toMatchObject({ status: 403 });
   });
 
   it("asks for link titles only and continues ordinary pages when the watcher is unavailable", async () => {
@@ -80,6 +80,16 @@ describe("client", () => {
     expect(sent(0).body).toEqual({ operationId: "documents.query.v1", input: { limit: 100, after: "" } });
   });
 
+  it("uses the model edition for Activity and Browse on a page-only host", async () => {
+    fetchMock.mockResolvedValueOnce(ok("documents.query.v1", { documents: [
+      { id: "a", frontmatter: { type: "Task", title: "Garden", timestamp: "2026-12-20" } },
+      { id: "b", frontmatter: { type: "Task", title: "Garden", timestamp: "2026-11-01T12:00:00Z" } },
+    ] }));
+    const home = await listHome({ filter: "garden task" }, undefined, async () => "0.2");
+    expect(home.activity.map(row => row.id)).toEqual(["b", "a"]);
+    expect(home.search?.rows.map(row => row.id)).toEqual(["b", "a"]);
+  });
+
   it("continues a watcherless Home walk with a fresh deadline per page and keeps late matches", async () => {
     vi.useFakeTimers();
     try {
@@ -91,37 +101,11 @@ describe("client", () => {
           setTimeout(() => resolve(ok("documents.query.v1", { documents: rows })), READ_TIMEOUT_MS - 100);
         }));
       }
-      const result = listHome({ filter: "tasks/200" });
+      const result = listHome({ filter: "tasks/200" }, undefined, async () => undefined);
       await vi.advanceTimersByTimeAsync(2 * READ_TIMEOUT_MS);
       expect(await result).toMatchObject({ groups: [{ total: 101 }], search: { total: 1, rows: [{ id: "tasks/200" }] } });
       expect(sent(1).body).toEqual({ operationId: "documents.query.v1", input: { after: "tasks/199", limit: 100 } });
     } finally { vi.useRealTimers(); }
-  });
-
-  it("rechecks only the edited page, falling back if it lost a row or the base is stale", async () => {
-    const heads = Array.from({ length: 304 }, (_, i) => ({ id: "docs/" + (1000 + i), version: "v", frontmatter: { type: "Doc" } }));
-    const previous = { heads, skipped: [{ id: "docs/bad", reason: "yaml" }], revision: "one" };
-    const page = (rows: typeof heads, base = "one", rev = "two") =>
-      jsonResponse(200, { ok: true, data: { documents: rows } }, {
-        "X-Superbee-Inventory": rev, "X-Superbee-Edit": base + " docs%2F1201",
-      });
-    const changed = heads.map((h, i) => i === 201 ? { ...h, version: "edited" } : h);
-    fetchMock.mockResolvedValueOnce(page(heads.slice(0, 100))).mockResolvedValueOnce(page(changed.slice(200, 300)));
-    const answer = await listAllHeadsReport(previous);
-    expect(answer.heads).toEqual(changed);
-    expect(answer.skipped).toEqual(previous.skipped);
-    expect(previous.heads[201]!.version).toBe("v");
-    expect(sent(1).body.input.after).toBe("docs/1199");
-
-    for (const base of ["one", "unrelated"]) {
-      fetchMock.mockResolvedValueOnce(page(heads.slice(0, 100), base));
-      if (base === "one") fetchMock.mockResolvedValueOnce(page(changed.slice(202, 302)));
-      fetchMock.mockResolvedValueOnce(page([]));
-      expect((await listAllHeadsReport(previous)).heads).toEqual(heads.slice(0, 100));
-    }
-    fetchMock.mockResolvedValueOnce(page(heads.slice(0, 100))).mockResolvedValueOnce(page(changed.slice(200, 300), "two", "three"))
-      .mockResolvedValueOnce(page([], "two", "three"));
-    expect((await listAllHeadsReport(previous)).heads).toEqual([]);
   });
 
   it("reuses a complete scan and restarts at page one on revision drift", async () => {

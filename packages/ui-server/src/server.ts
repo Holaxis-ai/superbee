@@ -53,7 +53,7 @@ import {
 } from "@superbee/view-runtime";
 import { VIEW_HOST_PATH, viewHostCsp, viewHostDocument } from "@superbee/view-runtime/view-host";
 import { SseHub } from "./events.js";
-import { MAX_TRUSTED_ACTION_BODY_BYTES, QUERY_PAGE, headIndex, linkTitles, requestedHeads, type HeadsListing } from "./listing.js";
+import { MAX_TRUSTED_ACTION_BODY_BYTES, QUERY_PAGE, linkTitles, requestedHeads, type HeadsListing } from "./listing.js";
 import { prepareHome, type HomeRequest } from "./home.js";
 import { startWatcher, type HeadSnapshot, type ChangeEvent, type WatcherHandle } from "./watch.js";
 
@@ -194,7 +194,7 @@ interface UiRuntime {
   actions?: TrustedActionService;
   sse: SseHub;
   watcher?: WatcherHandle;
-  home?: { listing: HeadsListing; select: ReturnType<typeof prepareHome> };
+  home?: { revision: string; select: ReturnType<typeof prepareHome> };
   shutdown: AbortController;
   management?: {
     state: "ready" | "adopted" | "stopping";
@@ -769,38 +769,21 @@ async function listingAnswer(
   query: (scope: HeadSnapshot & { selection: true }) => Promise<unknown>,
 ) {
   const operationId = "documents.query.v1";
-  const { revision, edit } = inventory;
+  const { revision, okfVersion } = inventory;
   const previous = runtime.home;
   const titles = Array.isArray(request);
-  const hit = !titles && previous?.listing.revision === revision;
-  const changed = !titles && previous && edit && edit.from === previous.listing.revision
-    ? headIndex(previous.listing.heads, edit.id) : -1;
-  const ids = titles ? request : hit ? [] : changed >= 0 ? [edit!.id] : undefined;
-  const select = (ids?: string[]) => query({
+  const hit = !titles && previous?.revision === revision;
+  const ids = titles ? request : hit ? [] : undefined;
+  const answer = await query({
     selection: true, revision,
     heads: ids ? requestedHeads(inventory.heads, ids) : inventory.heads,
     skipped: ids ? [] : inventory.skipped,
-  }) as Promise<{ ok: false } | { ok: true; data: HeadsListing }>;
-  const answer = await select(ids);
+  }) as { ok: false } | { ok: true; data: HeadsListing };
   if (!answer.ok) return answer;
   if (titles) return { ok: true, operationId, data: { titles: linkTitles(answer.data.heads, request) } };
   if (hit) return { ok: true, operationId, data: request.revision === revision ? null : previous.select(request) };
 
-  let listing = answer.data;
-  if (changed >= 0 && previous && edit) {
-    const [head] = listing.heads;
-    if (head?.id === edit.id && listing.heads.length === 1 && !listing.skipped.length) {
-      const heads = previous.listing.heads.slice();
-      heads[changed] = head;
-      listing = { heads, skipped: previous.listing.skipped };
-    } else {
-      // An edit can move a row out of the listing, for example by exceeding the per-head limit.
-      const full = await select();
-      if (!full.ok) return full;
-      listing = full.data;
-    }
-  }
-  const home = { listing: { ...listing, revision }, select: prepareHome(listing.heads, listing.skipped) };
+  const home = { revision, select: prepareHome(answer.data.heads, answer.data.skipped, okfVersion) };
   if (runtime.watcher?.current()?.revision === revision) runtime.home = home;
   return { ok: true, operationId, data: request.revision === revision ? null : home.select(request) };
 }
@@ -836,13 +819,7 @@ async function runOperation(req: Request, options: UiServerOptions, runtime: UiR
   const response = actionJson(request === undefined || !inventory || !options.supportsInventorySelection
     ? await read(inventory)
     : await listingAnswer(runtime, request, inventory, read));
-  if (inventory) {
-    response.headers.set("X-Superbee-Inventory", inventory.revision);
-    const edit = inventory.edit;
-    if (edit && edit.id.length <= 512 && !/[\uD800-\uDFFF]/u.test(edit.id)) {
-      response.headers.set("X-Superbee-Edit", edit.from + " " + encodeURIComponent(edit.id));
-    }
-  }
+  if (inventory) response.headers.set("X-Superbee-Inventory", inventory.revision);
   return response;
 }
 

@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { watch as fsWatch, type FSWatcher } from "node:fs";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
-import { localInventoryFingerprint } from "@superbee/core/filesystem";
+import { okfVersionOfStoredRoot } from "@superbee/core/engine";
 import { backendFor } from "@superbee/core/bundle-ops";
 import { classifyChangedPath, listBlobs, readBlob, queryHeads, toPosix, type HeadResult, type SkippedDoc, type Bundle } from "@superbee/core";
 import { PAGE_BLOB_PREFIXES } from "./pages.js";
@@ -64,8 +64,7 @@ export function isEmptyChange(e: ChangeEvent): boolean {
 /** Snapshot a local bundle: doc heads via `queryHeads` (no bodies), page-blob versions via `listBlobs` over each accepted page prefix (`views/` + the legacy `pages/` location) + `readBlob` (pages are small; only the hot-reloadable prefixes are scanned). Routes through core's engine wrappers, so the pluggable storage seam is honored. */
 export interface HeadSnapshot {
   readonly revision: string;
-  /** Only one existing document changed since this revision. No replay log. */
-  readonly edit?: { from: string; id: string };
+  readonly okfVersion?: string;
   readonly heads: readonly HeadResult[];
   readonly skipped: readonly SkippedDoc[];
 }
@@ -75,7 +74,8 @@ export async function snapshotBundle(bundle: Bundle): Promise<Snapshot & HeadSna
   // every poll; it reappears as a change once it parses again.
   // Root bytes determine how even an unchanged document is decoded.
   const store = backendFor(bundle);
-  const rootVersion = (await store.readReserved("", "index.md"))?.version;
+  const root = await store.readReserved("", "index.md");
+  const rootVersion = root?.version;
   const skipped: SkippedDoc[] = [];
   const heads = await queryHeads(bundle, {}, { onSkip: (row) => skipped.push(row) });
   const docs = new Map<string, string>(heads.map((h) => [h.id, h.version]));
@@ -99,7 +99,7 @@ export async function snapshotBundle(bundle: Bundle): Promise<Snapshot & HeadSna
   if ((await store.readReserved("", "index.md"))?.version !== rootVersion) {
     throw new Error("Bundle root changed during scan");
   }
-  return { docs, blobs, heads, skipped, revision: randomUUID(), rootVersion };
+  return { docs, blobs, heads, skipped, revision: randomUUID(), okfVersion: okfVersionOfStoredRoot(root), rootVersion };
 }
 
 export interface WatcherHandle {
@@ -164,41 +164,26 @@ export type WatcherOptions = CommonWatcherOptions & {
   bundle: Bundle;
   debounceMs?: number;
   watch?: WatchDirectory;
-  fingerprint?: () => Promise<string | undefined>;
 };
 
 /**
- * Only the full snapshot publishes data. Native hints and cheaper filesystem
- * observations can wake it early, but neither can postpone reconciliation.
- * Serialize scans, coalesce hints and rest in proportion to the work done.
+ * A native hint and a periodic reconciliation run the same read. Core decides which
+ * files need opening. Never publish a partial listing or overlap refreshes.
  */
 export async function startWatcher(opts: WatcherOptions): Promise<WatcherHandle> {
   const bundle = { ...opts.bundle, backend: backendFor(opts.bundle) };
-  const fingerprint = opts.fingerprint ?? (() => localInventoryFingerprint(bundle.backend, PAGE_BLOB_PREFIXES));
-  const rest = (cost: number) => Math.max(2000, 10 * cost);
-  let probeRest = 0;
-  const observe = async () => {
-    // Parallel stat calls can cost more CPU than elapsed time.
-    const started = Date.now();
-    const cpu = process.cpuUsage();
-    const stamp = await fingerprint().catch(() => undefined);
-    const { user, system } = process.cpuUsage(cpu);
-    probeRest = rest(Math.max(Date.now() - started, (user + system) / 1000));
-    return stamp;
-  };
-
   let scanRest = 0;
-  const scan = async (observation = observe()) => {
+  const scan = async () => {
     const started = performance.now();
     try {
-      // A stamp taken after reading could hide a concurrent edit until the next full scan.
-      const stamp = await observation;
-      return { ...await snapshotBundle(bundle), stamp };
+      return await snapshotBundle(bundle);
     } finally {
-      scanRest = rest(performance.now() - started);
+      scanRest = Math.max(2000, 10 * (performance.now() - started));
     }
   };
   let last = await scan();
+  // The first pass may have built the catalog. Its cost does not predict a warm refresh.
+  if (bundle.backend.queryHeads) scanRest = 2000;
   let available = true;
   let stopped = false;
   let running = false;
@@ -208,19 +193,17 @@ export async function startWatcher(opts: WatcherOptions): Promise<WatcherHandle>
   let hintPending = false;
   let hintRest: ReturnType<typeof setTimeout> | undefined;
   let reconciliation: ReturnType<typeof setTimeout> | undefined;
-  let probe: ReturnType<typeof setTimeout> | undefined;
 
-  async function startScan(observation?: Promise<string | undefined>) {
+  async function startScan() {
     if (running || stopped) return;
     running = true;
-    clearTimeout(probe);
     clearTimeout(reconciliation);
     clearTimeout(hintRest);
     hintRest = undefined;
     const answeringHint = hintPending;
     hintPending = false;
     try {
-      const next = await scan(observation);
+      const next = await scan();
       if (stopped) return;
       const change = diffSnapshots(last, next);
       // Versions identify stored bytes. An edition change observed only
@@ -233,13 +216,7 @@ export async function startWatcher(opts: WatcherOptions): Promise<WatcherHandle>
           }))) change.reset = true;
       const { changed, removed } = change.docs;
       const moved = change.reset || changed.length || removed.length;
-      const single = !change.reset && !removed.length && changed.length === 1 ? changed[0] : undefined;
-      const edit = single && last.docs.has(single.id) ? { from: last.revision, id: single.id } : undefined;
-      last = {
-        ...next,
-        revision: moved ? next.revision : last.revision,
-        edit: moved ? edit : last.edit,
-      };
+      last = { ...next, revision: moved ? next.revision : last.revision };
       available = true;
       if (!isEmptyChange(change)) opts.onChange(change);
     } catch (err) {
@@ -251,10 +228,10 @@ export async function startWatcher(opts: WatcherOptions): Promise<WatcherHandle>
     }
   }
 
-  function hint(observation?: Promise<string | undefined>) {
+  function hint() {
     if (stopped) return;
     hintPending = true;
-    if (!running && !hintRest) void startScan(observation);
+    if (!running && !hintRest) void startScan();
   }
 
   const armDebounce = (): void => {
@@ -275,21 +252,7 @@ export async function startWatcher(opts: WatcherOptions): Promise<WatcherHandle>
   };
 
   let watcher: ReturnType<WatchDirectory> | undefined;
-  function probeWhileIdle() {
-    if (!available || last.stamp === undefined || probeRest >= scanRest || hintPending) return;
-    const baseline = last;
-    probe = setTimeout(async () => {
-      const observation = observe();
-      const stamp = await observation;
-      if (stopped || running || last !== baseline || !available) return;
-      if (stamp !== baseline.stamp) hint(observation);
-      else probeWhileIdle();
-    }, probeRest);
-    probe.unref?.();
-  }
-
-  // Only a scan answering a hint holds subsequent hints. A lost hint still
-  // gets an independent full scan, even if every probe reports no change.
+  // Coalesce hints without postponing reconciliation indefinitely.
   function schedule(answeringHint: boolean) {
     if (answeringHint) {
       hintRest = setTimeout(() => {
@@ -301,7 +264,6 @@ export async function startWatcher(opts: WatcherOptions): Promise<WatcherHandle>
     if (hintPending && !hintRest) return void startScan();
     reconciliation = setTimeout(startScan, scanRest);
     reconciliation.unref?.();
-    probeWhileIdle();
   }
   schedule(false);
   try {
@@ -318,7 +280,6 @@ export async function startWatcher(opts: WatcherOptions): Promise<WatcherHandle>
     current: () => (available && !stopped ? last : undefined),
     stop: async () => {
       stopped = true;
-      clearTimeout(probe);
       if (timer) clearTimeout(timer);
       if (hintRest) clearTimeout(hintRest);
       watcher?.close();

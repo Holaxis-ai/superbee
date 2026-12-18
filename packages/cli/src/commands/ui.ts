@@ -1,3 +1,4 @@
+import { useCatalog } from "../local-search.js";
 import { offerManagedDocument } from "../ui/managed-authority.js";
 import { currentHost, captureRuntimeCallback } from "../runtime-context.js";
 // `superbee ui [--dir <path>] [--port <n>] [--open]` — boot the local
@@ -429,6 +430,7 @@ async function runUi({ values }: ParsedUiArgs, deps: Partial<UiCliDeps>): Promis
       : `${cliInvocation()} doc open --dir ${commandToken(source)}${actorFlag} -- ${commandToken(id)}`;
   });
   const bundle: Bundle = deps.localBundle ?? await openBundle(values.dir);
+  useCatalog(bundle);
   const options: UiServerOptions = {
     mode: "dir",
     port,

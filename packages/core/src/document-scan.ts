@@ -2,7 +2,7 @@
 import { FilesystemIdentityAliasError } from "./errors.js";
 import { MalformedDocumentError } from "./frontmatter-contract.js";
 import { permissionDeniedReason } from "./skip-reasons.js";
-import type { ConceptId } from "./types.js";
+import type { ConceptId, HeadResult, StorageBackend } from "./types.js";
 
 /** A document a resilient scan skipped because it was malformed or the host denied reading it. */
 export interface SkippedDoc {
@@ -83,4 +83,15 @@ export async function readManyExisting<T>(
     }
   };
   return readBatch(ids);
+}
+
+/** Collect candidates only. The engine applies the same selection to every source. */
+export async function scanDocuments(backend: StorageBackend, prefix: string | undefined, { onSkip }: QueryOptions) {
+  return readManyExisting(backend, await backend.list(prefix), onSkip, undefined, onSkip);
+}
+
+export async function scanHeads(backend: StorageBackend, prefix: string | undefined, options: QueryOptions): Promise<HeadResult[]> {
+  return (await scanDocuments(backend, prefix, options)).map(({ doc, version }) => ({
+    id: doc.id, frontmatter: doc.frontmatter, version,
+  }));
 }

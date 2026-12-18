@@ -140,7 +140,11 @@ function cachedRelationshipSources(
   return records;
 }
 
-const publicationContexts = new WeakMap<FilesystemBackend, { root: string; port: FilesystemIdentityPort }>();
+const publicationContexts = new WeakMap<FilesystemBackend, {
+  root: string;
+  port: FilesystemIdentityPort;
+  atEdition(edition: string | undefined): Pick<StorageBackend, "read" | "readMany">;
+}>();
 /** Each backend's own locked exact mutation, for {@link replaceFilesystemFile}; never handed out. */
 const fileMutations = new WeakMap<FilesystemBackend, <T>(rel: string, body: (context: MutationContext) => Promise<T>) => Promise<T>>();
 
@@ -313,7 +317,18 @@ export class FilesystemBackend implements StorageBackend {
     this.#port = createNodeFilesystemIdentityPort(options.hostPolicy);
     this.#root = path.resolve(root);
     this.#coordinator = createFilesystemMutationCoordinator(this.#port, this.#root, options.hostPolicy);
-    publicationContexts.set(this, { root: this.#root, port: this.#port });
+    publicationContexts.set(this, {
+      root: this.#root, port: this.#port,
+      // A catalog refresh must use the captured interpretation for every batch, even if
+      // another process briefly replaces the root and then restores its original bytes.
+      atEdition: version => {
+        const edition = async () => version;
+        return {
+          read: id => this.#readWithEdition(id, edition),
+          readMany: ids => this.#readBatch(ids, (id, pass) => this.#readWithEdition(id, edition, pass)),
+        };
+      },
+    });
     fileMutations.set(this, (rel, body) => this.#mutateExact(rel, body));
   }
 
@@ -655,6 +670,15 @@ export class FilesystemBackend implements StorageBackend {
       backlinks: false,
     } as const;
   }
+}
+
+/** Only ordinary local folders can reuse observations. Never unwrap a guarded checkout. */
+export function catalogContext(store: StorageBackend) {
+  if (Object.getPrototypeOf(store) !== FilesystemBackend.prototype || !(store instanceof FilesystemBackend)) return;
+  const context = publicationContexts.get(store);
+  if (!context || store.read !== FilesystemBackend.prototype.read || store.readMany !== FilesystemBackend.prototype.readMany ||
+      store.list !== FilesystemBackend.prototype.list || store.readReserved !== FilesystemBackend.prototype.readReserved) return;
+  return { root: context.root, atEdition: context.atEdition };
 }
 
 function publicationContext(backend: FilesystemBackend): { root: string; port: FilesystemIdentityPort } {

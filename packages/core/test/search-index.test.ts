@@ -10,7 +10,9 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { FilesystemBackend } from "../src/backend.js";
+import { promises as fs } from "node:fs";
+import { FilesystemBackend, filesystemDocumentStamp } from "../src/backend.js";
+import { queryHeads } from "../src/engine.js";
 import { MemoryBackend } from "../src/memory-backend.js";
 import {
   SEARCH_LIMITS,
@@ -21,7 +23,7 @@ import {
   type SearchDocumentV1,
   type SearchRequestV1,
 } from "../src/search/index.js";
-import { openLocalSearchIndex, localSearchIndexFileKey, LocalSearchIndexUnavailableError, type LocalSearchIndexV1 } from "../src/search-index.js";
+import { enableLocalCatalog, openLocalSearchIndex, localSearchIndexFileKey, LocalSearchIndexUnavailableError, type LocalSearchIndexV1 } from "../src/search-index.js";
 import { openLocalSearchIndexWith, type ContentStampV1 } from "../src/local-search-index.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -505,4 +507,91 @@ test("the index file key is short, stable and names what built the file", () => 
   const key = localSearchIndexFileKey();
   assert.match(key, /^[0-9a-f]{16}$/);
   assert.equal(localSearchIndexFileKey(), key);
+});
+
+test("a reopened catalog reads only changed or uncertain files and matches a clean scan", async t => {
+  await withBundle(async ({ root, indexPath, backend }) => {
+    const a = path.join(root, "a.md");
+    const b = path.join(root, "b.md");
+    await writeFile(a, "---\ntitle: Alpha\ntags: [one, two]\n---\n");
+    await writeFile(b, "---\ntitle: Bravo\n---\n");
+    if (process.platform === "linux") t.mock.method(fs, "statfs", async () => ({ type: 0xef53 }));
+    const now = Date.now;
+    t.mock.method(Date, "now", () => now() + 4000);
+    const trusted = (await filesystemDocumentStamp(backend, "a"))?.settled;
+    const opened = t.mock.method(fs, "open");
+    const read = async () => {
+      const store = new FilesystemBackend(root);
+      enableLocalCatalog(store, async () => indexPath);
+      const skipped: string[] = [];
+      opened.mock.resetCalls();
+      const heads = await queryHeads(store, {}, { onSkip: skip => skipped.push(skip.id) });
+      const files = opened.mock.calls.map(call => call.arguments[0]).filter(file => file === a || file === b);
+      const expected: string[] = [];
+      assert.deepEqual(heads, await queryHeads(backend, {}, { onSkip: skip => expected.push(skip.id) }));
+      assert.deepEqual(skipped, expected);
+      return { heads, skipped, files };
+    };
+    const first = await read();
+    first.heads[0]!.frontmatter.title = "mutated by caller";
+    const warm = await read();
+    assert.equal(warm.heads[0]!.frontmatter.title, "Alpha");
+    if (trusted) assert.deepEqual(warm.files, []);
+    const before = await stat(a);
+    await writeFile(a, "---\ntitle: Omega\ntags: [one, two]\n---\n");
+    await utimes(a, before.atime, before.mtime);
+    const changed = await read();
+    if (trusted) assert.deepEqual(changed.files, [a]);
+    assert.equal(changed.heads[0]!.frontmatter.title, "Omega");
+    await writeFile(b, "---\nbad: [\n---\n");
+    assert.deepEqual((await read()).skipped, ["b"]);
+    await rename(a, path.join(root, "renamed.md"));
+    await writeFile(b, "---\nvalue: .nan\ntimestamp: 2025-01-02\n---\n");
+    await read();
+    await writeFile(path.join(root, "index.md"), "---\nokf_version: '0.3'\n---\n");
+    await read();
+    await rm(b);
+    assert.deepEqual((await read()).heads.map(head => head.id), ["renamed"]);
+    if (process.getuid?.() && process.platform !== "win32") {
+      const renamed = path.join(root, "renamed.md");
+      await chmod(renamed, 0);
+      try {
+        assert.deepEqual((await read()).skipped, ["renamed"]);
+      } finally {
+        await chmod(renamed, 0o600);
+      }
+      assert.equal((await read()).heads.length, 1);
+      const index = path.join(root, "index.md");
+      await chmod(index, 0);
+      try {
+        assert.deepEqual((await read()).skipped, ["renamed"]);
+        const store = new FilesystemBackend(root);
+        enableLocalCatalog(store, async () => indexPath);
+        assert.deepEqual(await queryHeads(store, { prefix: "missing/" }), []);
+      } finally {
+        await chmod(index, 0o600);
+      }
+    }
+  });
+});
+
+test("catalog storage never replaces guarded reads or makes an unavailable index mandatory", async () => {
+  await withBundle(async ({ root, indexPath, backend }) => {
+    await put({ root, indexPath, backend }, "doc", { title: "Visible" }, "text");
+    enableLocalCatalog(backend, async () => indexPath);
+    await queryHeads(backend);
+    const denied = new Proxy(new FilesystemBackend(root), {
+      get(target, key) {
+        if (key === "readMany" || key === "read") return () => { throw new Error("guard refused"); };
+        const value = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    enableLocalCatalog(denied, async () => indexPath);
+    await assert.rejects(queryHeads(denied), /guard refused/);
+    const direct = new FilesystemBackend(root);
+    enableLocalCatalog(direct, async () => path.join(root, "forbidden.db"));
+    assert.deepEqual(await queryHeads(direct), await queryHeads(backend));
+    assert.deepEqual((await readdir(root)).sort(), ["doc.md", "index.md"]);
+  });
 });

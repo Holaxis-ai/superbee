@@ -79,7 +79,9 @@ export async function runOperation<T>(operationId: string, input: Record<string,
 }
 
 /** A previous result belongs to the same request (the query key includes its filter and page). */
-export async function listHome(request: HomeRequest, previous?: HomeListing): Promise<HomeListing> {
+export async function listHome(
+  request: HomeRequest, previous: HomeListing | undefined, pageEdition: () => Promise<string | undefined>,
+): Promise<HomeListing> {
   let revision: string | undefined;
   const listing = await runOperation<HomeListing | Pick<HeadPage, "documents" | "skipped"> | null>(
     "documents.query.v1", { limit: QUERY_PAGE, after: "" },
@@ -90,7 +92,7 @@ export async function listHome(request: HomeRequest, previous?: HomeListing): Pr
     // A page-only host or an unavailable watcher. Continue without restarting the walk, and
     // let the usual revision check retry if a snapshot becomes available partway through.
     const all = await listAllHeadsReport(undefined, { ...listing, token: revision ?? null });
-    return prepareHome(all.heads, all.skipped)(request);
+    return prepareHome(all.heads, all.skipped, await pageEdition())(request);
   }
   if (listing) return { ...listing, revision };
   if (revision && previous?.revision === revision) return previous;
@@ -127,15 +129,12 @@ export async function listAllHeadsReport(previous?: HeadsListing, first?: HeadPa
 
 async function readPage(after: string): Promise<HeadPage> {
   let token: string | null = null;
-  let edit = "";
   const page = await runOperation<{ documents: DocHead[]; skipped?: SkippedDoc[] }>(
     "documents.query.v1", { limit: QUERY_PAGE, after }, headers => {
       token = headers.get("X-Superbee-Inventory");
-      edit = headers.get("X-Superbee-Edit") ?? "";
     },
   );
-  const [from, id] = edit.split(" ");
-  return { ...page, token, ...(from && id ? { edit: { from, id: decodeURIComponent(id) } } : {}) };
+  return { ...page, token };
 }
 
 /** One whole document and its version, through `documents.read.v1`. */

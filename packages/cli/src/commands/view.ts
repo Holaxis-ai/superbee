@@ -1,3 +1,4 @@
+import { useCatalog } from "../local-search.js";
 import { renderUsage } from "../output.js";
 import { parseArgs } from "node:util";
 import { parseSelectorOrUsage } from "../args.js";
@@ -115,7 +116,9 @@ export async function view(argv: string[], deps: Partial<ViewCliDeps> = {}): Pro
   }
 
   await (deps.autoPull ?? maybeAutoPull)(values.dir);
-  const all = await localViews(await openBundle(values.dir));
+  const bundle = await openBundle(values.dir);
+  useCatalog(bundle);
+  const all = await localViews(bundle);
   const rows = limit === 0 ? all : all.slice(0, limit);
   const truncated = rows.length < all.length;
   stdout(render({
