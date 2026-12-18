@@ -49,10 +49,10 @@ describe("client", () => {
     const unchanged = (revision: string) => jsonResponse(200, { ok: true, data: null }, { "X-Superbee-Inventory": revision });
     fetchMock.mockResolvedValueOnce(unchanged("v1")).mockResolvedValueOnce(unchanged("v2"))
       .mockResolvedValueOnce(jsonResponse(403, { error: { code: "FORBIDDEN" } }));
-    expect(await listHome({ filter: "test" }, previous)).toBe(previous);
+    expect(await listHome({ filter: "test" }, previous, async () => undefined)).toBe(previous);
     expect(sent(0).body).toMatchObject({ home: { filter: "test", revision: "v1" } });
-    await expect(listHome({}, previous)).rejects.toBeInstanceOf(ListingChangedError);
-    await expect(listHome({}, previous)).rejects.toMatchObject({ status: 403 });
+    await expect(listHome({}, previous, async () => undefined)).rejects.toBeInstanceOf(ListingChangedError);
+    await expect(listHome({}, previous, async () => undefined)).rejects.toMatchObject({ status: 403 });
   });
 
   it("asks for link titles only and continues ordinary pages when the watcher is unavailable", async () => {
@@ -80,6 +80,16 @@ describe("client", () => {
     expect(sent(0).body).toEqual({ operationId: "documents.query.v1", input: { limit: 100, after: "" } });
   });
 
+  it("uses the model edition for Activity and Browse on a page-only host", async () => {
+    fetchMock.mockResolvedValueOnce(ok("documents.query.v1", { documents: [
+      { id: "a", frontmatter: { type: "Task", title: "Garden", timestamp: "2026-12-20" } },
+      { id: "b", frontmatter: { type: "Task", title: "Garden", timestamp: "2026-11-01T12:00:00Z" } },
+    ] }));
+    const home = await listHome({ filter: "garden task" }, undefined, async () => "0.2");
+    expect(home.activity.map(row => row.id)).toEqual(["b", "a"]);
+    expect(home.search?.rows.map(row => row.id)).toEqual(["b", "a"]);
+  });
+
   it("continues a watcherless Home walk with a fresh deadline per page and keeps late matches", async () => {
     vi.useFakeTimers();
     try {
@@ -91,7 +101,7 @@ describe("client", () => {
           setTimeout(() => resolve(ok("documents.query.v1", { documents: rows })), READ_TIMEOUT_MS - 100);
         }));
       }
-      const result = listHome({ filter: "tasks/200" });
+      const result = listHome({ filter: "tasks/200" }, undefined, async () => undefined);
       await vi.advanceTimersByTimeAsync(2 * READ_TIMEOUT_MS);
       expect(await result).toMatchObject({ groups: [{ total: 101 }], search: { total: 1, rows: [{ id: "tasks/200" }] } });
       expect(sent(1).body).toEqual({ operationId: "documents.query.v1", input: { after: "tasks/199", limit: 100 } });

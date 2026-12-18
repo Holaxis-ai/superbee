@@ -237,7 +237,7 @@ describe("DocumentBrowser", () => {
       await type("note");
       await advance();
       expect(listHome).toHaveBeenCalledTimes(2);
-      expect(listHome).toHaveBeenLastCalledWith({ filter: "note" }, undefined);
+      expect(listHome).toHaveBeenLastCalledWith({ filter: "note" }, undefined, expect.any(Function));
       expect(document.activeElement).toBe(filter);
       await type("Task 0"); // outside the preview
       await advance();

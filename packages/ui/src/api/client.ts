@@ -79,7 +79,9 @@ export async function runOperation<T>(operationId: string, input: Record<string,
 }
 
 /** A previous result belongs to the same request (the query key includes its filter and page). */
-export async function listHome(request: HomeRequest, previous?: HomeListing): Promise<HomeListing> {
+export async function listHome(
+  request: HomeRequest, previous: HomeListing | undefined, pageEdition: () => Promise<string | undefined>,
+): Promise<HomeListing> {
   let revision: string | undefined;
   const listing = await runOperation<HomeListing | Pick<HeadPage, "documents" | "skipped"> | null>(
     "documents.query.v1", { limit: QUERY_PAGE, after: "" },
@@ -90,7 +92,7 @@ export async function listHome(request: HomeRequest, previous?: HomeListing): Pr
     // A page-only host or an unavailable watcher. Continue without restarting the walk, and
     // let the usual revision check retry if a snapshot becomes available partway through.
     const all = await listAllHeadsReport(undefined, { ...listing, token: revision ?? null });
-    return prepareHome(all.heads, all.skipped)(request);
+    return prepareHome(all.heads, all.skipped, await pageEdition())(request);
   }
   if (listing) return { ...listing, revision };
   if (revision && previous?.revision === revision) return previous;

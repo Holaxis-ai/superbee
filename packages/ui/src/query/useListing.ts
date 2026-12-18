@@ -18,7 +18,11 @@ export function useListing() {
   const queryKey = [...listings.queryKey, "home", request];
   const homeQuery = useQuery({
     queryKey,
-    queryFn: () => listHome(request, client.getQueryData<HomeListing>(queryKey)),
+    queryFn: () => listHome(request, client.getQueryData<HomeListing>(queryKey), async () => {
+      // Page-only hosts share the Kind lookup Browse already needs, including in-flight reads.
+      const model = await client.fetchQuery({ ...kinds, queryFn: fetchKindContext, staleTime: POLL_INTERVAL_MS });
+      return model.okfVersion;
+    }),
     placeholderData: keepPreviousData,
     // Do not retain a collection of old filters and pages across the session.
     gcTime: 0,

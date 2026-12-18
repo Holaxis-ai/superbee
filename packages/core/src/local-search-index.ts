@@ -664,7 +664,11 @@ export function enableLocalCatalog(store: StorageBackend, indexPath: (root: stri
     const context = catalogContext(store);
     if (!context || !(store instanceof FilesystemBackend)) return scanHeads(store, filter, options);
     let db: Database;
+    let index;
     try {
+      // If the root is unreadable, let the ordinary scan decide which documents to
+      // skip. An empty selection would not even have read the root.
+      index = await store.readReserved("", "index.md");
       // UI refreshes can read directly instead of waiting behind an indexing writer.
       const file = await indexPath(context.root);
       ({ db } = await openIndex(context.root, path.resolve(file), {}, 50));
@@ -672,7 +676,6 @@ export function enableLocalCatalog(store: StorageBackend, indexPath: (root: stri
       return scanHeads(store, filter, options);
     }
     try {
-      const index = await store.readReserved("", "index.md");
       const reader = context.atEdition(okfVersionOfStoredRoot(index));
       return await catalogHeads(db, store, reader, index?.version ?? "", filter.prefix, options);
     } finally {

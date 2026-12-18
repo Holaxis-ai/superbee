@@ -561,6 +561,16 @@ test("a reopened catalog reads only changed or uncertain files and matches a cle
         await chmod(renamed, 0o600);
       }
       assert.equal((await read()).heads.length, 1);
+      const index = path.join(root, "index.md");
+      await chmod(index, 0);
+      try {
+        assert.deepEqual((await read()).skipped, ["renamed"]);
+        const store = new FilesystemBackend(root);
+        enableLocalCatalog(store, async () => indexPath);
+        assert.deepEqual(await queryHeads(store, { prefix: "missing/" }), []);
+      } finally {
+        await chmod(index, 0o600);
+      }
     }
   });
 });

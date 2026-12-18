@@ -322,7 +322,7 @@ describe("ActivityFeed live contract", () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     });
     expect(listHome).toHaveBeenCalledTimes(3);
-    expect(listHome).toHaveBeenLastCalledWith(request, page);
+    expect(listHome).toHaveBeenLastCalledWith(request, page, expect.any(Function));
     expect(container.querySelectorAll(".browse-row")).toHaveLength(heads.length);
     expect(container.querySelector(".browse-title")?.textContent).toBe("Edited");
     expect(container.querySelector(".feed-title")?.textContent).toContain("Edited");
