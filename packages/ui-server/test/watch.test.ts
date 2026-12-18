@@ -47,7 +47,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-async function fixture(t: TestContext, attach?: (backend: ScanBackend) => void, now = () => 0, root = "memory://watch-test", fingerprint?: () => Promise<string | undefined>) {
+async function fixture(t: TestContext, attach?: (backend: ScanBackend) => void, now = () => 0, root = "memory://watch-test") {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   t.mock.method(performance, "now", now);
   const backend = new ScanBackend();
@@ -58,7 +58,7 @@ async function fixture(t: TestContext, attach?: (backend: ScanBackend) => void, 
   const errors: unknown[] = [];
   const native = new NativeWatcher();
   let attachments = 0;
-  const handle = await startWatcher({ mode: "dir", bundle, fingerprint, onChange: (e) => events.push(e), onError: (e) => errors.push(e),
+  const handle = await startWatcher({ mode: "dir", bundle, onChange: (e) => events.push(e), onError: (e) => errors.push(e),
     watch: (_root, notify) => {
       attachments++;
       native.notify = notify;
@@ -86,14 +86,7 @@ test("the watcher invalidates the listing when only the root changes", async (t)
   assert.equal(f.handle.current()?.revision, next.revision);
   await deleteDoc(f.bundle, REGISTRY, { expectedVersion: first.heads[0]!.version });
   await f.advance();
-  assert.equal(f.handle.current()?.edit, undefined);
-  await f.backend.write("conventions/task", { id: "conventions/task", frontmatter: { type: "Kind", title: "Task" }, body: "" });
-  await f.advance();
-  const from = f.handle.current()!.revision;
-  await f.backend.write("conventions/task", { id: "conventions/task", frontmatter: { type: "Kind", title: "Tasks" }, body: "" });
-  await f.advance();
-  await f.advance();
-  assert.deepEqual(f.handle.current()?.edit, { from, id: "conventions/task" });
+  assert.equal(f.handle.current()?.heads.length, 0);
 });
 
 test("a transient decode cannot keep the same listing revision after its interpretation recovers", async t => {
@@ -142,44 +135,6 @@ test("a malformed document entering and leaving the skip list refreshes an other
   await done.promise;
   assert.deepEqual(handle.current()?.skipped, []);
   assert.notEqual(handle.current()?.revision, skipped.revision);
-});
-
-test("a changed fingerprint wakes an idle watcher without moving its full reconciliation deadline", async (t) => {
-  let stamp = "a";
-  const f = await fixture(t, undefined, scanCost(4_000), undefined, async () => stamp);
-  await f.advance();
-  assert.equal(f.backend.scans, 1);
-  await f.backend.delete(REGISTRY);
-  stamp = "b";
-  await f.advance();
-  assert.deepEqual(f.events.map(e => e.docs.removed), [[REGISTRY]]);
-  // Even a detector that misses a change cannot suppress the authoritative scan.
-  await writeBlob(f.bundle, "views/board.html", new TextEncoder().encode("new"), "text/html");
-  await f.advance(39_999);
-  assert.equal(f.backend.scans, 2);
-  await f.advance(1);
-  assert.equal(f.events[1]?.blobs.changed[0]?.key, "views/board.html");
-});
-
-test("a late fingerprint cannot start another scan after a native hint or stop", async (t) => {
-  const gate = deferred();
-  let calls = 0;
-  const f = await fixture(t, undefined, scanCost(4_000), undefined, async () => {
-    if (++calls !== 2) return "a";
-    await gate.promise;
-    return "b";
-  });
-  await f.advance();
-  assert.equal(calls, 2);
-  f.native.notify();
-  await f.advance(150);
-  gate.resolve();
-  await f.advance(20_000);
-  assert.equal(f.backend.scans, 2);
-  await f.handle.stop();
-  const before = calls;
-  await f.advance(50_000);
-  assert.equal(calls, before);
 });
 
 test("local reconciliation observes a deleted registration without any native notification", async (t) => {

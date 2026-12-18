@@ -410,8 +410,7 @@ export interface StorageBackend {
    * ENGINE re-applies the one canonical predicate (`matchesFilter`, `engine.ts`) to
    * whatever comes back, so semantics stay in core. A backend MUST NOT under-return for
    * a facet it chooses to honor. A backend that does not implement this method
-   * (FilesystemBackend / MemoryBackend — both local to their data, where a head projection
-   * saves nothing) is served by the engine's fallback (`list` +
+   * (e.g. a memory store or a folder without a private index) is served by the engine's fallback (`list` +
    * `readMany`, bodies read then dropped). Both paths honor the scan's malformed-doc
    * resilience: given `onSkip`, a backend reports each document it could not parse there and
    * leaves it out; without it, a malformed document fails the scan.

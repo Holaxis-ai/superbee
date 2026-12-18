@@ -23,13 +23,14 @@
 import { mkdir, open as openFile, realpath, unlink } from "node:fs/promises";
 import path from "node:path";
 
-import { FilesystemBackend, filesystemDocumentStamp } from "./backend.js";
+import { isDeepStrictEqual } from "node:util";
+import { catalogContext, FilesystemBackend, filesystemDocumentStamp } from "./backend.js";
 import { isConventionRecord } from "./convention-record.js";
-import { readManyExisting, type SkippedDoc } from "./document-scan.js";
+import { readManyExisting, scanHeads, type SkippedDoc } from "./document-scan.js";
 import { assertEdgeReadBounds } from "./edges/read-bounds.js";
 import type { EdgeFacetV1, EdgeHeadV1, EdgePositionV1, EdgeSelectionV1, EdgeSource, EdgeStepV1 } from "./edges/source.js";
 import { assertWalkBounds } from "./edges/walk.js";
-import { deriveRelationshipSource, readBundleOkfVersion } from "./engine.js";
+import { deriveRelationshipSource, readBundleOkfVersion, okfVersionOfStoredRoot } from "./engine.js";
 import { InvalidInputError } from "./errors.js";
 import { stampBatches } from "./filesystem-read-window.js";
 import { headsDigest } from "./heads-digest.js";
@@ -57,7 +58,7 @@ import type {
   SearchTextV1,
 } from "./search/source.js";
 import { RELATIONSHIP_PROJECTION_VERSIONS, relationshipProjectionForEdition } from "./relationships.js";
-import type { Link, StorageBackend } from "./types.js";
+import type { HeadQueryOptions, HeadResult, Link, QueryFilter, StorageBackend } from "./types.js";
 
 type Sqlite = typeof import("node:sqlite");
 type Database = InstanceType<Sqlite["DatabaseSync"]>;
@@ -133,6 +134,8 @@ export interface LocalSearchIndexOptionsV1 {
   readonly root: string;
   /** The index file, outside `root`. Its folder is created (private) when missing. */
   readonly indexPath: string;
+  /** The first text/edge build begins after the folder listing, independently of metadata. */
+  readonly onBuild?: (documents: number) => void;
 }
 
 export interface LocalSearchIndexV1 extends SearchSource {
@@ -174,6 +177,18 @@ export interface LocalSearchIndexSeams {
   readonly contentStamp?: (id: string) => Promise<ContentStampV1 | undefined>;
 }
 
+async function openIndex(root: string, indexPath: string, seams: LocalSearchIndexSeams, busyTimeoutMs: number) {
+  await refuseInsideBundle(root, indexPath);
+  let sqlite: Sqlite;
+  try {
+    sqlite = (await (seams.loadSqlite ?? loadSqlite)()) as Sqlite;
+  } catch (error) {
+    throw new LocalSearchIndexUnavailableError("sqlite-unavailable", { cause: error });
+  }
+  await prepareIndexFile(indexPath);
+  return { sqlite, db: await openDatabase(sqlite, indexPath, busyTimeoutMs) };
+}
+
 /**
  * Opens (creating or rebuilding as needed) the index for one bundle. Throws
  * `LocalSearchIndexUnavailableError` when this host cannot keep one.
@@ -186,25 +201,20 @@ export async function openLocalSearchIndexWith(
   options: LocalSearchIndexOptionsV1,
   seams: LocalSearchIndexSeams,
 ): Promise<LocalSearchIndexV1> {
-  const { backend } = options;
+  const { backend, onBuild } = options;
   if (typeof options.root !== "string" || options.root === "") throw new TypeError("openLocalSearchIndex needs the bundle root");
   if (typeof options.indexPath !== "string" || options.indexPath === "") throw new TypeError("openLocalSearchIndex needs an index path");
   const root = path.resolve(options.root);
   const indexPath = path.resolve(options.indexPath);
-  await refuseInsideBundle(root, indexPath);
-  let sqlite: Sqlite;
-  try {
-    sqlite = (await (seams.loadSqlite ?? loadSqlite)()) as Sqlite;
-  } catch (error) {
-    throw new LocalSearchIndexUnavailableError("sqlite-unavailable", { cause: error });
-  }
-  await prepareIndexFile(indexPath);
+  const busyTimeoutMs = seams.busyTimeoutMs ?? BUSY_TIMEOUT_MS;
+  const opened = await openIndex(root, indexPath, seams, busyTimeoutMs);
+  const sqlite = opened.sqlite;
+  let db = opened.db;
   // Only a filesystem backend's files can vouch for themselves; any other backend is read each search.
   const contentStamp =
     seams.contentStamp ??
     (backend instanceof FilesystemBackend ? (id: string) => filesystemDocumentStamp(backend, id) : async () => undefined);
-  const busyTimeoutMs = seams.busyTimeoutMs ?? BUSY_TIMEOUT_MS;
-  let db = await openDatabase(sqlite, indexPath, busyTimeoutMs);
+
   let closed = false;
 
   /** Runs `body`; a corrupt or non-database file is deleted and rebuilt once. */
@@ -235,7 +245,7 @@ export async function openLocalSearchIndexWith(
       stopIfAsked(stop);
       return typed(() =>
         recovering(async () => {
-          await refresh(db, backend, contentStamp, stop, false);
+          await refresh(db, backend, contentStamp, stop, false, onBuild);
           stopIfAsked(stop);
           return readEvidence(db, terms, filters, bounds, stop);
         }),
@@ -246,7 +256,7 @@ export async function openLocalSearchIndexWith(
       const snapshot = () =>
         (opened ??= typed(() =>
           recovering(async () => {
-            const listed = await refresh(db, backend, contentStamp, undefined, true);
+            const listed = await refresh(db, backend, contentStamp, undefined, true, onBuild);
             return openEdgeSnapshot(db, backend, listed, options.onSkip);
           }),
         ));
@@ -278,7 +288,7 @@ export async function openLocalSearchIndexWith(
             const held = read();
             if (held !== undefined) return held;
           }
-          await refresh(db, backend, contentStamp, undefined, true);
+          await refresh(db, backend, contentStamp, undefined, true, onBuild);
           return read();
         }),
       );
@@ -626,6 +636,132 @@ interface Listed {
   readonly edition: string | undefined;
 }
 
+/** Coverage belongs to each projection. Evidence that a file can be reused is shared. */
+async function staleDocuments(
+  ids: string[],
+  manifest: ReadonlyMap<string, { stamp: string | null; settled: number }>,
+  contentStamp: (id: string) => Promise<ContentStampV1 | undefined>,
+  beforeBatch?: () => void,
+) {
+  const stale: { id: string; stamp: ContentStampV1 | undefined }[] = [];
+  // Take every stamp before reading its file, so a later write moves the stamp again.
+  for await (const { batch, stamps } of stampBatches(ids, contentStamp, beforeBatch)) {
+    for (const [index, id] of batch.entries()) {
+      const stamp = stamps[index];
+      const row = manifest.get(id);
+      if (row !== undefined && stamp?.settled && row.settled === 1 && row.stamp === stamp.value) continue;
+      stale.push({ id, stamp });
+    }
+  }
+  return stale;
+}
+
+/** Opt a command-owned filesystem store into metadata reuse. Each call opens the private
+ * database only for this read. The file is shared with search, but no FTS build is needed. */
+export function enableLocalCatalog(store: StorageBackend, indexPath: (root: string) => Promise<string>): void {
+  if (!catalogContext(store) || store.queryHeads || !Object.isExtensible(store)) return;
+  store.queryHeads = async (filter: QueryFilter = {}, options: HeadQueryOptions = {}) => {
+    const context = catalogContext(store);
+    if (!context || !(store instanceof FilesystemBackend)) return scanHeads(store, filter, options);
+    let db: Database;
+    try {
+      // UI refreshes can read directly instead of waiting behind an indexing writer.
+      const file = await indexPath(context.root);
+      ({ db } = await openIndex(context.root, path.resolve(file), {}, 50));
+    } catch {
+      return scanHeads(store, filter, options);
+    }
+    try {
+      const index = await store.readReserved("", "index.md");
+      const reader = context.atEdition(okfVersionOfStoredRoot(index));
+      return await catalogHeads(db, store, reader, index?.version ?? "", filter.prefix, options);
+    } finally {
+      db.close();
+    }
+  };
+}
+
+interface StoredHead {
+  id: string;
+  version: string;
+  stamp: string;
+  metadata: string;
+  settled: number;
+}
+
+/** Never coerce YAML values that JSON cannot round-trip. Those documents stay on the
+ * authoritative path, as do unreadable, malformed and not-yet-settled files. */
+function encodeMetadata(head: HeadResult): string | undefined {
+  try {
+    const json = JSON.stringify(head.frontmatter);
+    if (isDeepStrictEqual(JSON.parse(json), head.frontmatter)) return json;
+  } catch { /* Unrepresentable metadata. */ }
+  return undefined;
+}
+
+async function catalogHeads(
+  db: Database, store: FilesystemBackend, reader: Pick<StorageBackend, "read" | "readMany">,
+  root: string, prefix: string | undefined, options: HeadQueryOptions,
+) {
+  const manifest = new Map<string, StoredHead>();
+  // A single SELECT reads one SQLite snapshot. Never join it to a later writer's rows.
+  try {
+    db.exec(`CREATE TABLE IF NOT EXISTS main.catalog_v1 (
+      id TEXT PRIMARY KEY, root TEXT NOT NULL, stamp TEXT NOT NULL, version TEXT NOT NULL, metadata TEXT NOT NULL
+    ) WITHOUT ROWID`);
+    const rows = db.prepare("SELECT id, version, stamp, metadata, 1 AS settled FROM main.catalog_v1 WHERE root = ?");
+    for (const row of rows.all(root) as unknown as StoredHead[]) {
+      manifest.set(row.id, row);
+    }
+  } catch {
+    return scanHeads(store, { prefix }, options);
+  }
+  const ids = await store.list(prefix);
+  const stale = await staleDocuments(ids, manifest, id => filesystemDocumentStamp(store, id));
+  const changes = new Map(stale.map(({ id, stamp }) => [id, stamp]));
+  const heads: HeadResult[] = [];
+  for (const id of ids) {
+    const row = manifest.get(id);
+    if (!row || changes.has(id)) continue;
+    try {
+      heads.push({ id, frontmatter: JSON.parse(row.metadata), version: row.version });
+    } catch {
+      changes.set(id, undefined);
+    }
+  }
+  const updates: Omit<StoredHead, "settled">[] = [];
+  const pending = [...changes.keys()];
+  for (let i = 0; i < pending.length; i += BATCH) {
+    const results = await readManyExisting(reader, pending.slice(i, i + BATCH), options.onSkip, undefined, options.onSkip);
+    for (const { doc: { id, frontmatter }, version } of results) {
+      const head = { id, frontmatter, version };
+      heads.push(head);
+      const stamp = changes.get(id);
+      if (!stamp?.settled) continue;
+      const metadata = encodeMetadata(head);
+      if (metadata !== undefined) updates.push({ id, stamp: stamp.value, version, metadata });
+    }
+  }
+
+  const listed = new Set(ids);
+  for (const { id } of updates) changes.delete(id);
+  const removed = [...manifest.keys()].filter(id => (!prefix || id.startsWith(prefix)) && (!listed.has(id) || changes.has(id)));
+  if (updates.length || removed.length) {
+    try {
+      transaction(db, () => {
+        const discard = db.prepare("DELETE FROM main.catalog_v1 WHERE id = ?");
+        for (const id of removed) discard.run(id);
+        const put = db.prepare("INSERT OR REPLACE INTO main.catalog_v1 VALUES (?, ?, ?, ?, ?)");
+        for (const row of updates) put.run(row.id, root, row.stamp, row.version, row.metadata);
+      });
+    } catch (error) {
+      if (!isSqliteError(error)) throw error;
+      // Contention or a full disk cannot invalidate the rows we just read.
+    }
+  }
+  return heads;
+}
+
 /**
  * Brings the index up to the bundle: re-reads every file whose stamp cannot vouch for its row, and
  * derives its search row and its links together. `links`: a file the host refuses to read is kept
@@ -637,6 +773,7 @@ async function refresh(
   contentStamp: (id: string) => Promise<ContentStampV1 | undefined>,
   stop: SearchStopV1 | undefined,
   links: boolean,
+  onBuild?: (documents: number) => void,
 ): Promise<Listed> {
   // The edition decides how every document parses, so a change re-derives every row.
   const okfVersion = await readBundleOkfVersion(backend, { allowMalformedRoot: true });
@@ -650,16 +787,8 @@ async function refresh(
     manifest.set(row.id, row);
 
   const ids = await backend.list();
-  const stale: { id: string; stamp: ContentStampV1 | undefined }[] = [];
-  // Take every stamp before reading its file, so a later write moves the stamp again.
-  for await (const { batch, stamps } of stampBatches(ids, contentStamp, () => stopIfAsked(stop))) {
-    for (const [index, id] of batch.entries()) {
-      const stamp = stamps[index];
-      const row = manifest.get(id);
-      if (row !== undefined && stamp !== undefined && row.settled === 1 && row.stamp === stamp.value) continue;
-      stale.push({ id, stamp });
-    }
-  }
+  if (!manifest.size) onBuild?.(ids.length);
+  const stale = await staleDocuments(ids, manifest, contentStamp, () => stopIfAsked(stop));
 
   let pending: Change[] = [];
   let pendingText = 0;

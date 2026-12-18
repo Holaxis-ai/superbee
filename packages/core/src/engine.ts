@@ -38,12 +38,12 @@ import type {
   WriteOptions,
 } from "./types.js";
 
-import { readManyExisting, type QueryOptions, type SkippedDoc } from "./document-scan.js";
+import { scanHeads, scanMatching, type QueryOptions } from "./document-scan.js";
 export { readManyExisting } from "./document-scan.js";
 export type { QueryOptions, SkippedDoc } from "./document-scan.js";
 
 export { MalformedDocumentError } from "./frontmatter-contract.js";
-export { okfVersionOfRootIndex } from "./portable-frontmatter.js";
+export { okfVersionOfRootIndex, okfVersionOfStoredRoot } from "./portable-frontmatter.js";
 export type { EdgeFilter, Link } from "./types.js";
 
 export type { DocumentInventoryPremise, WriteResult } from "./document-persistence.js";
@@ -140,20 +140,6 @@ export async function deleteDoc(
   return backend.delete(id, { ...deletion, expectedEdition: edition });
 }
 
-async function scanMatching(
-  backend: StorageBackend,
-  filter: QueryFilter,
-  onSkip?: (skip: SkippedDoc) => void,
-): Promise<ReadResult[]> {
-  const ids = await backend.list(filter.prefix);
-  const results: ReadResult[] = [];
-  for (const result of await readManyExisting(backend, ids, onSkip, undefined, onSkip)) {
-    if (matchesFilter(result.doc, filter)) results.push(result);
-  }
-  results.sort((a, b) => compareCodeUnits(a.doc.id, b.doc.id));
-  return results;
-}
-
 export async function query(
   backend: StorageBackend,
   filter: QueryFilter = {},
@@ -175,11 +161,7 @@ export async function queryHeads(
     rows.sort((a, b) => compareCodeUnits(a.id, b.id));
     return rows;
   }
-  return (await scanMatching(backend, filter, options.onSkip)).map(({ doc, version }) => ({
-    id: doc.id,
-    frontmatter: doc.frontmatter,
-    version,
-  }));
+  return scanHeads(backend, filter, options);
 }
 
 export function parseLinks(doc: OkfDocument, okfVersion?: string): Link[] {

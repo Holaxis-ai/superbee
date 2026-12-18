@@ -1381,7 +1381,14 @@ export function createNodeFilesystemIdentityPort(hostPolicy?: FilesystemHostPoli
         return undefined;
       }
       const stamp = contentStampOf(stat);
-      return stamp !== undefined && (await contentWitnessTrustedOn(stat.dev, target)) ? stamp : undefined;
+      if (!stamp || !(await contentWitnessTrustedOn(stat.dev, target))) return undefined;
+      // A matching file identity does not establish that this process may still read it.
+      try {
+        await fs.access(target, fs.constants.R_OK);
+      } catch {
+        return undefined;
+      }
+      return stamp;
     },
     relationshipCache(root: string, key: string) {
       if (!policy.enforcePrivateMode || process.getuid === undefined) return undefined;

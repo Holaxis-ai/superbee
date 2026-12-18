@@ -13,7 +13,6 @@ export interface HeadPage {
   documents: HeadResult[];
   skipped?: HeadsListing["skipped"];
   token: string | null;
-  edit?: { from: string; id: string };
 }
 
 // The watcher and documents.query both use code-unit id order.
@@ -63,25 +62,6 @@ export async function walkHeads<Refusal extends { ok: false } = never>(
     if (!after) {
       revision = page.token;
       if (revision && previous?.revision === revision) return previous;
-      // Only one in-place edit from this exact listing can reuse other pages.
-      // If a head grew past a transport limit, membership changes: walk normally.
-      if (revision && previous?.revision && page.edit?.from === previous.revision) {
-        const id = page.edit.id;
-        const index = headIndex(previous.heads, id);
-        if (index >= 0) {
-          const start = index - (index % QUERY_PAGE);
-          const refreshed = start === 0 ? page : await readPage(previous.heads[start - 1]!.id);
-          if ("ok" in refreshed) return refreshed;
-          if (refreshed.token !== revision) return undefined;
-          const rows = refreshed.documents;
-          if (rows.length === Math.min(QUERY_PAGE, previous.heads.length - start) &&
-              rows.every((row, offset) => row.id === previous.heads[start + offset]!.id)) {
-            const updated = previous.heads.slice();
-            updated.splice(start, rows.length, ...rows);
-            return { ...previous, revision, heads: updated };
-          }
-        }
-      }
     } else if (revision !== page.token) return undefined;
     heads.push(...page.documents);
     for (const row of page.skipped ?? []) skipped.set(row.id, { id: row.id, reason: row.reason });

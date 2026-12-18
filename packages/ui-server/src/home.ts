@@ -1,5 +1,7 @@
 /** The local shell's presentation of a completed document selection. No bodies or storage reads. */
+import { matchesFilter } from "@superbee/core/query-filter";
 import { meaningfulChangeTimeValue } from "@superbee/core/meaningful-change-time";
+import { sortByMeaningfulChange } from "@superbee/core/query-order";
 import type { HeadResult } from "@superbee/core/storage";
 import type { HeadsListing } from "./listing.js";
 import { sectionOf } from "@superbee/core/system-documents";
@@ -48,25 +50,21 @@ function nonblank(value: unknown): string | undefined {
 export function prepareHome(
   heads: readonly HeadResult[],
   skipped: HomeListing["skipped"] = [],
+  okfVersion?: string,
 ): (request?: HomeRequest) => HomeListing {
   const byKind = new Map<string | null, BrowseRow[]>();
   const activity: HeadResult[] = [];
-  const documents: BrowseRow[] = [];
-  const entries: { head: HeadResult; row: BrowseRow; own: boolean }[] = [];
-  for (const head of heads) {
+  const documents: { head: HeadResult; row: BrowseRow }[] = [];
+  for (const head of sortByMeaningfulChange(heads, okfVersion)) {
     const section = sectionOf(head);
     if (section !== "documents" && section !== "superbee") continue;
+    const own = section === "superbee";
     const row = {
       id: head.id,
       kind: String(head.frontmatter.type ?? "Doc"),
       title: nonblank(head.frontmatter.title) ?? head.id,
       timestamp: nonblank(meaningfulChangeTimeValue(head.frontmatter)) ?? "",
     };
-    entries.push({ head, row, own: section === "superbee" });
-  }
-  // Stable ties retain query id order. Browse, Activity and literal search share this ordering.
-  entries.sort(({ row: a }, { row: b }) => b.timestamp.localeCompare(a.timestamp) || a.title.localeCompare(b.title));
-  for (const { row, head, own } of entries) {
     const key = own ? null : row.kind;
     let rows = byKind.get(key);
     if (!rows) {
@@ -76,14 +74,14 @@ export function prepareHome(
     rows.push(row);
     if (own) continue;
     if (activity.length < FEED_LIMIT) activity.push(head);
-    documents.push(row);
+    documents.push({ head, row });
   }
   return ({ filter, group } = {}) => {
-    const query = filter?.trim().toLowerCase();
+    const query = filter?.trim();
     const search = query ? { rows: [] as BrowseRow[], total: 0 } : undefined;
     if (query && search) {
-      for (const row of documents) {
-        if (!row.title.toLowerCase().includes(query) && !row.id.toLowerCase().includes(query)) continue;
+      for (const { head, row } of documents) {
+        if (!matchesFilter(head, { match: query })) continue;
         if (search.total < SEARCH_LIMIT) search.rows.push(row);
         search.total++;
       }

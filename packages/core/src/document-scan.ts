@@ -2,7 +2,9 @@
 import { FilesystemIdentityAliasError } from "./errors.js";
 import { MalformedDocumentError } from "./frontmatter-contract.js";
 import { permissionDeniedReason } from "./skip-reasons.js";
-import type { ConceptId } from "./types.js";
+import { matchesFilter } from "./query-filter.js";
+import { compareCodeUnits } from "./code-unit-order.js";
+import type { ConceptId, HeadQueryOptions, HeadResult, QueryFilter, ReadResult, StorageBackend } from "./types.js";
 
 /** A document a resilient scan skipped because it was malformed or the host denied reading it. */
 export interface SkippedDoc {
@@ -83,4 +85,27 @@ export async function readManyExisting<T>(
     }
   };
   return readBatch(ids);
+}
+
+export async function scanMatching(
+  backend: StorageBackend,
+  filter: QueryFilter,
+  onSkip?: (skip: SkippedDoc) => void,
+): Promise<ReadResult[]> {
+  const ids = await backend.list(filter.prefix);
+  const results: ReadResult[] = [];
+  for (const result of await readManyExisting(backend, ids, onSkip, undefined, onSkip)) {
+    if (matchesFilter(result.doc, filter)) results.push(result);
+  }
+  results.sort((a, b) => compareCodeUnits(a.doc.id, b.doc.id));
+  return results;
+}
+
+/** Authoritative fallback when a derived projection is unavailable. */
+export async function scanHeads(backend: StorageBackend, filter: QueryFilter, options: HeadQueryOptions): Promise<HeadResult[]> {
+  return (await scanMatching(backend, filter, options.onSkip)).map(({ doc, version }) => ({
+    id: doc.id,
+    frontmatter: doc.frontmatter,
+    version,
+  }));
 }

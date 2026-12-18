@@ -1,3 +1,4 @@
+import { useCatalog } from "../local-search.js";
 import { renderUsage } from "../output.js";
 import { detectBoardChannel } from "../board-runtime.js";
 import { resolveProvisionedBoardPath } from "../board-runtime.js";
@@ -416,6 +417,7 @@ export async function defaultSummarizeBundle(
   }
   try {
     const malformed: { id: string; reason: string }[] = [];
+    useCatalog(bundle);
     const docs = await queryHeads(bundle, {}, { onSkip: ({ id, reason }) => malformed.push({ id, reason }) });
     // ONE extra known-id read (absent-tolerant, never throws, fs-only for home's always-local
     // bundle) — the same display-name chain the ui server's config uses (bundle-name.ts).

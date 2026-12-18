@@ -8,7 +8,7 @@ import { chmod, mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/pro
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { initBundle, writeDoc } from "@superbee/core";
+import { initBundle, writeDoc, queryHeads } from "@superbee/core";
 import { SearchBroadQueryError, SEARCH_GUIDANCE, SEARCH_LIMITS } from "@superbee/core/search";
 import {
   LocalSearchIndexUnavailableError,
@@ -21,7 +21,7 @@ import { link } from "../src/commands/link.js";
 import { search } from "../src/commands/search.js";
 import { CliError, EXIT } from "../src/errors.js";
 import { cliOperationContext, localBundlePorts } from "../src/local-operations.js";
-import { SEARCH_INDEX_DIR_NAME, searchIndexPath, type LocalSearchDeps } from "../src/local-search.js";
+import { useCatalog, SEARCH_INDEX_DIR_NAME, searchIndexPath, type LocalSearchDeps } from "../src/local-search.js";
 import { canonicalUserStateDir } from "../src/user-state.js";
 
 interface Run {
@@ -244,6 +244,12 @@ test("op run documents.search.v1 searches through the same disk index", async ()
 test("the first build of a large index says so once on stderr; later searches say nothing", async () => {
   const { dir, home, cleanup } = await fixture();
   try {
+    const { openBundle } = await import("../src/bundle.js");
+    const bundle = await openBundle(dir);
+    useCatalog(bundle, home);
+    const skipped: string[] = [];
+    assert.equal((await queryHeads(bundle, {}, { onSkip: row => skipped.push(row.id) })).length, 6);
+    assert.deepEqual(skipped, ["broken/bad"]);
     const first = await run(["honey", "--dir", dir], { home, buildNoticeDocuments: 5 });
     assert.match(first.err, /^note: building this bundle's search index \(7 documents\); this first search takes a few seconds, later ones are fast\.\n$/);
     assert.equal(JSON.parse(first.out).count, 4);

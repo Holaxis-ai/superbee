@@ -323,7 +323,7 @@ test("N4: production ports are constructed per backend rather than exported as m
   const backend = await parse("backend.ts");
   assert.match(backend.text, /this\.#port = createNodeFilesystemIdentityPort\(options.hostPolicy\)/);
   assert.match(backend.text, /this\.#coordinator = createFilesystemMutationCoordinator\(this\.#port, this\.#root, options.hostPolicy\)/);
-  assert.match(backend.text, /publicationContexts.set\(this, \{ root: this\.#root, port: this\.#port \}\)/);
+  assert.match(backend.text, /publicationContexts\.set\(this, \{\s*root: this\.#root, port: this\.#port[,\s]/);
 });
 
 test("N4: every protocol call uses the backend port or its private publication context", async () => {

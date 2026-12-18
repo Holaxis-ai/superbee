@@ -98,32 +98,6 @@ describe("client", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("rechecks only the edited page, falling back if it lost a row or the base is stale", async () => {
-    const heads = Array.from({ length: 304 }, (_, i) => ({ id: "docs/" + (1000 + i), version: "v", frontmatter: { type: "Doc" } }));
-    const previous = { heads, skipped: [{ id: "docs/bad", reason: "yaml" }], revision: "one" };
-    const page = (rows: typeof heads, base = "one", rev = "two") =>
-      jsonResponse(200, { ok: true, data: { documents: rows } }, {
-        "X-Superbee-Inventory": rev, "X-Superbee-Edit": base + " docs%2F1201",
-      });
-    const changed = heads.map((h, i) => i === 201 ? { ...h, version: "edited" } : h);
-    fetchMock.mockResolvedValueOnce(page(heads.slice(0, 100))).mockResolvedValueOnce(page(changed.slice(200, 300)));
-    const answer = await listAllHeadsReport(previous);
-    expect(answer.heads).toEqual(changed);
-    expect(answer.skipped).toEqual(previous.skipped);
-    expect(previous.heads[201]!.version).toBe("v");
-    expect(sent(1).body.input.after).toBe("docs/1199");
-
-    for (const base of ["one", "unrelated"]) {
-      fetchMock.mockResolvedValueOnce(page(heads.slice(0, 100), base));
-      if (base === "one") fetchMock.mockResolvedValueOnce(page(changed.slice(202, 302)));
-      fetchMock.mockResolvedValueOnce(page([]));
-      expect((await listAllHeadsReport(previous)).heads).toEqual(heads.slice(0, 100));
-    }
-    fetchMock.mockResolvedValueOnce(page(heads.slice(0, 100))).mockResolvedValueOnce(page(changed.slice(200, 300), "two", "three"))
-      .mockResolvedValueOnce(page([], "two", "three"));
-    expect((await listAllHeadsReport(previous)).heads).toEqual([]);
-  });
-
   it("reuses a complete scan and restarts at page one on revision drift", async () => {
     const full = Array.from({ length: 100 }, (_, i) => ({ id: String(i) }));
     const page = (revision: string, documents: unknown[]) =>

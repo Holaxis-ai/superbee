@@ -127,15 +127,12 @@ export async function listAllHeadsReport(previous?: HeadsListing, first?: HeadPa
 
 async function readPage(after: string): Promise<HeadPage> {
   let token: string | null = null;
-  let edit = "";
   const page = await runOperation<{ documents: DocHead[]; skipped?: SkippedDoc[] }>(
     "documents.query.v1", { limit: QUERY_PAGE, after }, headers => {
       token = headers.get("X-Superbee-Inventory");
-      edit = headers.get("X-Superbee-Edit") ?? "";
     },
   );
-  const [from, id] = edit.split(" ");
-  return { ...page, token, ...(from && id ? { edit: { from, id: decodeURIComponent(id) } } : {}) };
+  return { ...page, token };
 }
 
 /** One whole document and its version, through `documents.read.v1`. */

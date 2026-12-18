@@ -28,10 +28,12 @@ import {
   LocalSearchIndexUnavailableError,
   localSearchIndexFileKey,
   openLocalSearchIndex,
+  enableLocalCatalog,
   type LocalSearchIndexV1,
 } from "@superbee/core/search-index";
 import type { StorageBackend } from "@superbee/core/storage";
 
+import { assertBundleOutsidePrivateState } from "./private-state-bundle-boundary.js";
 import { CliError } from "./errors.js";
 import {
   ensureUserStateRoot,
@@ -149,6 +151,32 @@ export async function searchIndexPath(stateRoot: string, bundleRoot: string): Pr
   const identity = process.platform === "darwin" || process.platform === "win32" ? foldPath(real) : real;
   const folder = createHash("sha256").update(identity, "utf8").digest("hex").slice(0, 32);
   return path.join(stateRoot, SEARCH_INDEX_DIR_NAME, `${folder}-${localSearchIndexFileKey()}.sqlite`);
+}
+
+async function privateIndexPath(root: string, home: UserStateInput): Promise<string> {
+  try {
+    assertBundleOutsidePrivateState(root, home);
+    const stateRoot = await ensureUserStateRoot(home);
+    const indexPath = await searchIndexPath(stateRoot, root);
+    const folder = path.dirname(indexPath);
+    await mkdir(folder, { recursive: true, mode: 0o700 });
+    if (!privateStateEntryIsSafe(await lstat(folder), "directory", home))
+      throw new SearchIndexFolderNotPrivate(userStatePathDisplay(home, folder));
+    const file = await lstat(indexPath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+      return undefined;
+    });
+    if (file && (!privateStateEntryIsSafe(file, "file", home) || file.nlink !== 1))
+      throw new Error("Invalid private index file");
+    return indexPath;
+  } catch (error) {
+    throw new StateRootUnusable(stateRootUnavailable(error, home));
+  }
+}
+
+/** Call only on a command's own read bundle. Checkout guards keep their own reads. */
+export function useCatalog(bundle: Bundle, home: UserStateInput = homedir()): void {
+  if (bundle.backend) enableLocalCatalog(bundle.backend, root => privateIndexPath(root, home));
 }
 
 type Opened = { readonly index: LocalSearchIndexV1 } | { readonly unavailable: IndexUnavailable };
@@ -311,26 +339,13 @@ export class LocalSearch {
   }
 
   async #openIndex(store: StorageBackend): Promise<LocalSearchIndexV1> {
-    let indexPath: string;
-    try {
-      const stateRoot = await ensureUserStateRoot(this.#home);
-      indexPath = await searchIndexPath(stateRoot, this.#bundle.root);
-      const folder = path.dirname(indexPath);
-      await mkdir(folder, { recursive: true, mode: 0o700 });
-      if (!privateStateEntryIsSafe(await lstat(folder), "directory", this.#home))
-        throw new SearchIndexFolderNotPrivate(userStatePathDisplay(this.#home, folder));
-    } catch (error) {
-      throw new StateRootUnusable(stateRootUnavailable(error, this.#home));
-    }
-    const fresh = await isEmptyOrAbsent(indexPath);
-    const index = await (this.#deps.openIndex ?? openLocalSearchIndex)({ backend: store, root: this.#bundle.root, indexPath });
-    if (fresh) await this.#announceFirstBuild(store);
-    return index;
+    const indexPath = await privateIndexPath(this.#bundle.root, this.#home);
+    return (this.#deps.openIndex ?? openLocalSearchIndex)({
+      backend: store, root: this.#bundle.root, indexPath, onBuild: documents => this.#announceFirstBuild(documents),
+    });
   }
 
-  /** A first build of a large bundle takes seconds: say so once, before it starts. */
-  async #announceFirstBuild(store: StorageBackend): Promise<void> {
-    const documents = (await store.list()).length;
+  #announceFirstBuild(documents: number): void {
     if (documents < (this.#deps.buildNoticeDocuments ?? SEARCH_INDEX_BUILD_NOTICE_DOCUMENTS)) return;
     this.#note(
       "build",
@@ -349,14 +364,6 @@ class StateRootUnusable extends Error {
   constructor(unavailable: IndexUnavailable) {
     super(unavailable.message);
     this.unavailable = unavailable;
-  }
-}
-
-async function isEmptyOrAbsent(file: string): Promise<boolean> {
-  try {
-    return (await lstat(file)).size === 0;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT";
   }
 }
 
