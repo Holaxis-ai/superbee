@@ -194,9 +194,11 @@ test("scattered large heads and long target ids still resolve together across qu
     // Full pages fit. Packing only the requested rows together would exceed 512 KiB,
     // and put a valid stored id too long for an after cursor on the page boundary.
     for (let i = 0; i < 200; i++) {
-      const id = i === 199 ? "tasks/z/" + ("x".repeat(180) + "/").repeat(3) + "end" : "tasks/" + (100 + i);
+      const large = i % 8 === 1;
+      const suffix = large ? ("/" + '"'.repeat(225)).repeat(13) : i === 199 ? "/" + "x".repeat(550) : "";
+      const id = "tasks/" + (100 + i) + suffix;
       if (i % 2 === 1) titles.push(id);
-      const details = i % 4 === 1 ? "x".repeat(11000) : "";
+      const details = large ? "x".repeat(16250) : "";
       await writeDoc(store, { id, frontmatter: { type: "Task", title: String(i), details }, body: "" });
     }
   });
@@ -204,6 +206,8 @@ test("scattered large heads and long target ids still resolve together across qu
     { "X-Superbee-Inventory": "current" });
   try {
     const expected = titles.map((id, i) => [id, String(2 * i + 1)]);
+    const large = titles.filter((_, i) => i % 4 === 0);
+    assert.equal((await (await read(large)).json()).data.titles.length, large.length);
     assert.deepEqual((await (await read(titles)).json()).data, { titles: expected });
     assert.equal((await (await read([...titles, "tasks/a"])).json()).data.titles.length, 101);
     refuseAfterFirst = true;

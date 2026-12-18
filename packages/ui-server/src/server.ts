@@ -756,10 +756,6 @@ function validHome(value: unknown): value is HomeRequest & { revision?: string }
     ));
 }
 
-// A head may carry 16 KiB of metadata. Leave room under the 512 KiB answer budget
-// for ids and versions. Each batch starts at the beginning, so a long id never becomes a cursor.
-const TITLE_BATCH = 24;
-
 /** Only successful operation answers supply rows. A refusal on any page replaces the entire answer. */
 async function listingAnswer(
   runtime: UiRuntime,
@@ -768,9 +764,10 @@ async function listingAnswer(
   query: (after: string, scope: HeadSnapshot) => Promise<unknown>,
 ) {
   const operationId = "documents.query.v1";
+  type Refusal = { ok: false; error: { code: string } };
   async function collect(scope: HeadSnapshot, previous?: HeadsListing) {
-    const listing = await walkHeads(previous, async after => {
-      const answer = await query(after, scope) as { ok: false } | { ok: true; data: Pick<HeadPage, "documents" | "skipped"> };
+    const listing = await walkHeads<Refusal>(previous, async after => {
+      const answer = await query(after, scope) as Refusal | { ok: true; data: Pick<HeadPage, "documents" | "skipped"> };
       if (!answer.ok) return answer;
       return { ...answer.data, token: scope.revision, edit: scope.edit };
     });
@@ -781,18 +778,26 @@ async function listingAnswer(
   if (Array.isArray(request)) {
     const candidates = requestedHeads(inventory.heads, request);
     const admitted: HeadsListing["heads"] = [];
-    // Even a miss must pass admission.
-    for (let start = 0; start === 0 || start < candidates.length; start += TITLE_BATCH) {
-      const heads = candidates.slice(start, start + TITLE_BATCH);
+    // Keep each scope shorter than a page so long stored ids never become cursors.
+    // Even a miss must pass admission. Let the operation decide what fits in an answer.
+    let width = QUERY_PAGE - 1;
+    let start = 0;
+    do {
+      const heads = candidates.slice(start, start + width);
       const listing = await collect({ revision: inventory.revision, heads, skipped: [] });
-      if ("ok" in listing) return listing;
+      if ("ok" in listing) {
+        if (listing.error.code !== "result_too_large" || heads.length <= 1) return listing;
+        width = Math.floor(heads.length / 2);
+        continue;
+      }
       // A runner that ignores inventory answered the full walk. Filter that answer once.
       const batch = new Set(heads.map(head => head.id));
       if (listing.heads.some(head => !batch.has(head.id))) {
         return { ok: true, operationId, data: { titles: linkTitles(listing.heads, request) } };
       }
       admitted.push(...listing.heads);
-    }
+      start += heads.length;
+    } while (start < candidates.length);
     return { ok: true, operationId, data: { titles: linkTitles(admitted, request) } };
   }
   const previous = runtime.home;
