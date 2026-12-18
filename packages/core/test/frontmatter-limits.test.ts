@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 
 import { FRONTMATTER_LIMITS, loadBoundedYaml } from "../src/bounded-yaml.js";
 import { FrontmatterLimitError, MalformedDocumentError } from "../src/frontmatter-contract.js";
-import { isStackExhaustion, parseFrontmatter, parseMarkdown, stringifyDoc } from "../src/frontmatter.js";
+import { isStackExhaustion } from "../src/document-codec.js";
+import { isCallStackExhausted, isStackExhaustion as markdownStackExhaustion } from "../src/markdown-syntax.js";
+import { parseFrontmatter, parseMarkdown, stringifyDoc } from "../src/frontmatter.js";
 import { FrontmatterRefusedError } from "../src/errors.js";
 import { assertStorableFrontmatter, parseLeadingFrontmatter } from "../src/portable-frontmatter.js";
 import type { Frontmatter } from "../src/types.js";
@@ -295,11 +297,23 @@ test("a value nested past what the serializer can recurse through is refused as 
   );
 });
 
-test("only stack exhaustion counts as nesting: another RangeError is not reported as too deep", () => {
+test("the codec and Markdown parser recognize runtime stack exhaustion and leave other errors visible", () => {
   const exhaust = (): number => exhaust() + 1;
   let overflow: unknown;
   try { exhaust(); } catch (error) { overflow = error; }
+  const internal = (message: string) => Object.assign(new Error(message), { name: "InternalError" });
+  assert.equal(markdownStackExhaustion, isStackExhaustion);
+  assert.equal(isCallStackExhausted, isStackExhaustion);
   assert.equal(isStackExhaustion(overflow), true);
-  assert.equal(isStackExhaustion(new RangeError("Invalid string length")), false);
-  assert.equal(isStackExhaustion(new Error("Maximum call stack size exceeded")), false);
+  assert.equal(isStackExhaustion(internal("too much recursion")), true);
+  for (const other of [
+    new RangeError("Invalid string length"),
+    new RangeError("recursion limit configured incorrectly"),
+    internal("call stack inspection failed"),
+    new Error("Maximum call stack size exceeded"),
+    Object.assign(new Error("call stack"), { name: "RangeError" }),
+    { name: "InternalError", message: "too much recursion" },
+    "Maximum call stack size exceeded",
+    null,
+  ]) assert.equal(isStackExhaustion(other), false, String(other));
 });

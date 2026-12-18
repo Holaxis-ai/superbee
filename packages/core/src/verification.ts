@@ -13,6 +13,7 @@
  * Pure and dependency-light on purpose: the browser UI consumes it through the
  * `@superbee/core/verification` subpath without pulling the storage engine.
  */
+import { isRecord } from "./record.js";
 import { supportsEdition } from "./okf-authoring.js";
 import { InvalidInputError, OkfActorError } from "./errors.js";
 import { authoredOkfActorForms, isHumanActor, isOkfActor } from "./okf-actor.js";
@@ -38,10 +39,6 @@ export const TRUST_TIERS: readonly TrustTier[] = Object.freeze([
 
 /** The derived projection name surfaces expose (`list --fields trust`, receipts, status counts). */
 export const TRUST_TIER_FIELD = "trust";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 function isEvent(value: unknown): value is VerificationEvent {
   return isRecord(value) && typeof value.by === "string" && value.by.trim() !== "";

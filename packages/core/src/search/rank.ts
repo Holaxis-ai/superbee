@@ -3,6 +3,7 @@
  * excerpt window are portal-webmcp 0.3.1's (`search.ts`), read from evidence instead of an index
  * row, so every source ranks with this one code.
  */
+import { compareCodeUnits } from "../code-unit-order.js";
 import { isConventionRecord } from "../convention-record.js";
 import {
   BODY_OCCURRENCE_CAP,
@@ -18,7 +19,6 @@ import {
   type SearchStopV1,
 } from "./contract.js";
 import { stopIfAsked } from "./errors.js";
-import { codeUnitCompare } from "./identity.js";
 import type { SearchEvidenceV1, SearchTextV1 } from "./source.js";
 import {
   backwardBoundary,
@@ -105,14 +105,14 @@ export function rankEvidence(
     (left, right) =>
       (match === "any" ? right.matchedTerms.length - left.matchedTerms.length : 0) ||
       right.score - left.score ||
-      codeUnitCompare(left.evidence.id, right.evidence.id),
+      compareCodeUnits(left.evidence.id, right.evidence.id),
   );
   return Object.freeze(hits);
 }
 
 function facetValues(counts: Map<string, number>): SearchFacetValueV1[] {
   return [...counts.entries()]
-    .sort(([leftValue, left], [rightValue, right]) => right - left || codeUnitCompare(leftValue, rightValue))
+    .sort(([leftValue, left], [rightValue, right]) => right - left || compareCodeUnits(leftValue, rightValue))
     .slice(0, SEARCH_LIMITS.maxFacetValues)
     .map(([value, count]) => ({ value, count }));
 }

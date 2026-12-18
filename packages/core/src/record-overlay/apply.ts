@@ -15,6 +15,7 @@
  *
  * Nothing else is ever created, and nothing is ever deleted.
  */
+import { isRecord } from "../record.js";
 import { editionSupport, supportsEdition, supportedEditionsText } from "../okf-authoring.js";
 import { readBundleEdition } from "../bundle-ops.js";
 import { compareCodePoints } from "../code-point-order.js";
@@ -63,10 +64,6 @@ import type {
 
 const STEP_OPS = new Set(["apply-owned-fields", "create-signal", "collapse-signal", "signal-duplicate", "record-only"]);
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /**
  * The owned and derived lists may never name a never-owned field, core's managed metadata, or the
  * target's work state (the progress storage fields always; the target Kind's claim fields when known).
@@ -110,7 +107,7 @@ function sourcesUpsertOnly(
   properties: Record<string, unknown>,
   okfVersion: OverlayEdition | undefined,
 ): boolean {
-  const shaped = (value: unknown): boolean => Array.isArray(value) || (okfVersion === "0.3" && record(value));
+  const shaped = (value: unknown): boolean => Array.isArray(value) || (okfVersion === "0.3" && isRecord(value));
   if (!shaped(freshValue) || !shaped(nextValue)) return false;
   const fresh = sourceRows(freshValue, okfVersion), next = sourceRows(nextValue, okfVersion);
   const identity = { resource: provider, id: externalId };
@@ -215,7 +212,7 @@ export function signalCreateGuard(attention: AttentionResolution, step: CreateSi
     const outside = Object.keys(fm).filter((key) => !allowed.has(key));
     if (outside.length) throw notOwned(`create-signal would write fields outside the attention record: ${outside.join(", ")}`, { fields: outside, external_id: step.external_id });
     if (fm[stateField] !== "todo") throw notOwned(`create-signal must create an unclaimed ${name} (${stateField}: todo)`, { field: stateField, external_id: step.external_id });
-    if (!Array.isArray(fm.sources) || !fm.sources.every((entry) => record(entry) && typeof entry.resource === "string")) {
+    if (!Array.isArray(fm.sources) || !fm.sources.every((entry) => isRecord(entry) && typeof entry.resource === "string")) {
       throw notOwned("create-signal sources must be a list of entries naming a resource", { field: "sources", external_id: step.external_id });
     }
     if (fm.provider !== redactUrl(run.provider)) throw notOwned("create-signal must name the run's provider", { field: "provider", external_id: step.external_id });
@@ -311,10 +308,10 @@ function malformed(index: number, op: unknown): OverlayRefusal {
 
 /** The whole plan is checked before the first write: a malformed plan touches no document. */
 function validatePlan(plan: OverlayPlan): void {
-  if (!record(plan) || !Array.isArray(plan.steps)) throw new OverlayRefusal(REFUSAL_CODES.INVALID_INPUT, "a plan needs a steps list");
+  if (!isRecord(plan) || !Array.isArray(plan.steps)) throw new OverlayRefusal(REFUSAL_CODES.INVALID_INPUT, "a plan needs a steps list");
   plan.steps.forEach((step: unknown, index) => {
-    if (!record(step) || typeof step.op !== "string" || !STEP_OPS.has(step.op)) {
-      throw new OverlayRefusal(REFUSAL_CODES.INVALID_INPUT, `unknown plan step ${record(step) ? String(step.op) : typeof step}`, { step: index });
+    if (!isRecord(step) || typeof step.op !== "string" || !STEP_OPS.has(step.op)) {
+      throw new OverlayRefusal(REFUSAL_CODES.INVALID_INPUT, `unknown plan step ${isRecord(step) ? String(step.op) : typeof step}`, { step: index });
     }
     const str = (key: string): boolean => typeof step[key] === "string" && step[key] !== "";
     const target = (): boolean => {
@@ -323,15 +320,15 @@ function validatePlan(plan: OverlayPlan): void {
     };
     if (step.op === "apply-owned-fields") {
       const fields = step.fields;
-      if (!target() || !str("expected_version") || typeof step.external_id !== "string" || !record(fields) || Object.keys(fields).length === 0
-        || !Object.entries(fields).every(([key, v]) => !PROTOTYPE_KEYS.has(key) && record(v) && (v.to === undefined || jsonData(v.to)))) throw malformed(index, step.op);
-      if (step.sources !== undefined && (!record(step.sources) || Object.entries(step.sources).some(([key, value]) =>
+      if (!target() || !str("expected_version") || typeof step.external_id !== "string" || !isRecord(fields) || Object.keys(fields).length === 0
+        || !Object.entries(fields).every(([key, v]) => !PROTOTYPE_KEYS.has(key) && isRecord(v) && (v.to === undefined || jsonData(v.to)))) throw malformed(index, step.op);
+      if (step.sources !== undefined && (!isRecord(step.sources) || Object.entries(step.sources).some(([key, value]) =>
         key === "resource" || key === "id" || PROTOTYPE_KEYS.has(key) || !scalar(value)))) throw malformed(index, step.op);
     } else if (step.op === "create-signal") {
       const candidate = step.candidate;
-      if (!target() || !record(candidate) || !record(candidate.frontmatter) || typeof candidate.body !== "string" || !jsonData(candidate.frontmatter)) throw malformed(index, step.op);
+      if (!target() || !isRecord(candidate) || !isRecord(candidate.frontmatter) || typeof candidate.body !== "string" || !jsonData(candidate.frontmatter)) throw malformed(index, step.op);
     } else if (step.op === "collapse-signal") {
-      if (!target() || !str("expected_version") || typeof step.observation_line !== "string" || !record(step.set) || !jsonData(step.set)) throw malformed(index, step.op);
+      if (!target() || !str("expected_version") || typeof step.observation_line !== "string" || !isRecord(step.set) || !jsonData(step.set)) throw malformed(index, step.op);
     } else if (step.op === "signal-duplicate") {
       if (!target()) throw malformed(index, step.op);
     }

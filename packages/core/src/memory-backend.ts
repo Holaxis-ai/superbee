@@ -30,7 +30,7 @@ import { resolveContentType } from "./content-type.js";
 import { assertRootDeclaresEdition } from "./edition-boundary.js";
 import { readBundleOkfVersion } from "./engine.js";
 import { MalformedDocumentError, normalizeDocumentBodyForStorage, parseFrontmatter, stringifyFrontmatter, stringifyWithSerializedFrontmatter } from "./frontmatter.js";
-import { assertSafeBlobKey, assertSafeConceptId, assertSafeReservedDir, assertSafeReservedFilename, compareStorageKeys } from "./paths.js";
+import { assertSafeBlobKey, assertSafeConceptId, assertSafeReservedDir, assertSafeReservedFilename, compareStorageKeys, reservedPath } from "./paths.js";
 import { assertStorableReservedWrite } from "./reserved-write.js";
 import { blobVersion, defaultActor, VersionConflict, versionOfBytes } from "./versioning.js";
 import type {
@@ -78,11 +78,6 @@ function notFound(id: ConceptId): NodeJS.ErrnoException {
   const err = new Error(`no concept document '${id}'`) as NodeJS.ErrnoException;
   err.code = "ENOENT";
   return err;
-}
-
-/** Bundle-relative key for a reserved file (`""` = bundle root), mirroring the fs adapter's layout. */
-function reservedKey(dir: string, name: ReservedFilename): string {
-  return dir === "" ? name : `${dir}/${name}`;
 }
 
 /**
@@ -165,7 +160,7 @@ export class MemoryBackend implements StorageBackend {
   #write(id: ConceptId, doc: OkfDocument, options: WriteOptions): Version {
     assertSafeConceptId(id);
     // Synchronous with the map update below, so no other write can change the root in between.
-    assertRootDeclaresEdition(this.reserved.get(reservedKey("", "index.md")), options.expectedEdition);
+    assertRootDeclaresEdition(this.reserved.get(reservedPath("", "index.md")), options.expectedEdition);
     const chain = this.chains.get(id);
     const current = chain?.[0]?.version ?? null;
     // Enforced compare-and-swap, atomic against the in-process map.
@@ -199,7 +194,7 @@ export class MemoryBackend implements StorageBackend {
 
   async delete(id: ConceptId, options: DeleteOptions = {}): Promise<boolean> {
     assertSafeConceptId(id);
-    assertRootDeclaresEdition(this.reserved.get(reservedKey("", "index.md")), options.expectedEdition);
+    assertRootDeclaresEdition(this.reserved.get(reservedPath("", "index.md")), options.expectedEdition);
     const chain = this.chains.get(id);
     const current = chain?.[0]?.version ?? null;
     if (current === null) return false; // absent ⇒ idempotent no-op, EVEN under CAS
@@ -239,7 +234,7 @@ export class MemoryBackend implements StorageBackend {
   async readReserved(dir: string, name: ReservedFilename): Promise<ReservedReadResult | null> {
     assertSafeReservedDir(dir);
     assertSafeReservedFilename(name);
-    const content = this.reserved.get(reservedKey(dir, name));
+    const content = this.reserved.get(reservedPath(dir, name));
     if (content === undefined) return null;
     // Content-addressed, so the token matches the filesystem adapter's for identical bytes.
     return { content, version: versionOfBytes(content) };
@@ -252,7 +247,7 @@ export class MemoryBackend implements StorageBackend {
     options: WriteOptions = {},
   ): Promise<Version> {
     assertStorableReservedWrite(dir, name, content);
-    const key = reservedKey(dir, name);
+    const key = reservedPath(dir, name);
     const existing = this.reserved.get(key);
     const current = existing === undefined ? null : versionOfBytes(existing);
     // Enforced compare-and-swap, atomic against the in-process map (no check-then-write window).

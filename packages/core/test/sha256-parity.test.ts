@@ -122,6 +122,8 @@ test("blobVersion hashes raw bytes, never a UTF-8 round trip", () => {
   assert.notDeepEqual(Array.from(decodedThenEncoded), Array.from(invalid));
   assert.equal(blobVersion(invalid), `sha256:${nodeHexOfBytes(invalid)}`);
   assert.notEqual(blobVersion(invalid), blobVersion(decodedThenEncoded));
+  // Different invalid bytes can decode to the same replacement character.
+  assert.notEqual(blobVersion(invalid), blobVersion(new Uint8Array([0x81, 0xff, 0xfe])));
 });
 
 for (const fixture of ["okf-v0.2/concepts/revenue.md", "okf-v0.2/concepts/source-data.md", "okf-v0.2/index.md", "security-advisory-convention.md"]) {

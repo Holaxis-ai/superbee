@@ -1,4 +1,6 @@
 /** Read-only structural checks over explicitly supplied snapshots. No storage or admission. */
+import { compareCodeUnits } from './code-unit-order.js';
+import { stampedRecipeDocuments } from './recipe-lifecycle/install.js';
 import { parseRecipeFiles, type LoadedRecipe } from './recipes.js';
 import { parseMarkdown } from './frontmatter.js';
 import { buildKindRegistry, isConventionId, CONVENTION_TYPE, CONVENTIONS_PREFIX, type KindRegistry } from './kinds.js';
@@ -147,7 +149,6 @@ const MALFORMED_MODEL_DIAGNOSTICS = new Set([
     'KIND_CONVENTION_VALUES_TYPE_MISMATCH', 'OKF_WORKFLOW_STATUS_COLLISION',
 ]);
 const modelDiagnosticLevel = (code: string): PreflightIssue['level'] => MALFORMED_MODEL_DIAGNOSTICS.has(code) ? 'refused' : 'partial';
-const compareCodeUnits = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 function canonicalJson(value: unknown): string {
     if (Array.isArray(value)) {
         const ordered = value.every(v => record(v) && typeof v.path === 'string')
@@ -306,9 +307,8 @@ catch {
     return false;
 } }
 function safePath(path: string): boolean { return safeId(path) && !path.startsWith('/'); }
-function ownedDocs(prepared: PreparedRecipeInstall): OkfDocument[] { return [...prepared.docs, ...prepared.connectors.map(c => c.doc), ...prepared.references.map(r => r.doc)]; }
 function assets(prepared: PreparedRecipeInstall): Map<string, OkfDocument | string> {
-    return new Map<string, OkfDocument | string>([...ownedDocs(prepared).map(d => [`${d.id}.md`, d] as [
+    return new Map<string, OkfDocument | string>([...stampedRecipeDocuments(prepared).map(d => [`${d.id}.md`, d] as [
             string,
             OkfDocument
         ]), ...prepared.pages.flatMap(p => [[`${p.registry.id}.md`, p.registry], [p.entry, p.html]] as [
@@ -415,7 +415,7 @@ export async function preflightRecipeSet(value: unknown, { okfVersion = '0.2' }:
         unique(o.definitions, 'id', `definitions:${o.id}`);
         const docs: OkfDocument[] = [];
         for (const d of o.definitions) {
-            const desired = ownedDocs(s.prepared).find(x => x.id === d.id);
+            const desired = stampedRecipeDocuments(s.prepared).find(x => x.id === d.id);
             if (!desired) {
                 issue('refused', 'UNOWNED_DEFINITION', `${o.id}:${d.id}`);
                 continue;
@@ -440,7 +440,7 @@ export async function preflightRecipeSet(value: unknown, { okfVersion = '0.2' }:
             }
         }
         // Catch omitted definitions instead of interpreting an incomplete observation as complete.
-        for (const d of ownedDocs(s.prepared))
+        for (const d of stampedRecipeDocuments(s.prepared))
             if (!o.definitions.some(x => x.id === d.id))
                 issue(o.complete ? 'refused' : 'partial', 'DEFINITION_UNOBSERVED', `${o.id}:${d.id}`);
         const registry = buildKindRegistry(docs.filter(d => isConventionId(d.id) && d.frontmatter.type === CONVENTION_TYPE));
@@ -516,7 +516,7 @@ export async function preflightRecipeSet(value: unknown, { okfVersion = '0.2' }:
                         if (definitionDigest(doc) !== definitionDigest(expected as OkfDocument))
                             issue('refused', 'LOCAL_ADAPTATION', `${scope}:${path}`);
                         // The installer stamps owned definitions, but not View registry documents.
-                        if (ownedDocs(recipe.prepared).some(d => `${d.id}.md` === path)) {
+                        if (stampedRecipeDocuments(recipe.prepared).some(d => `${d.id}.md` === path)) {
                             const checked = inspectRecipeInstallTarget(doc, expected as OkfDocument, recipe.prepared);
                             if (checked.stamp === 'missing')
                                 issue('partial', 'STAMP_UNAVAILABLE', `${scope}:${path}`);

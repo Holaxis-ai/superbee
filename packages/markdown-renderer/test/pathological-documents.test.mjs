@@ -16,7 +16,6 @@ import {
   MAX_LINE_PREFIX,
   MAX_PIPES,
   MAX_TABLES,
-  isCallStackExhausted,
   parseWithinLimits,
 } from "@superbee/core/markdown-syntax";
 import { renderDocumentToStaticHtml, renderMarkdownToStaticHtml } from "../dist/static.js";
@@ -194,16 +193,6 @@ test("a host with a small call stack still renders a bounded document", () => {
   });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), { bounded: true, fallback: true });
-});
-
-test("only an exhausted call stack counts as a parse limit", () => {
-  assert.equal(isCallStackExhausted(new RangeError("Maximum call stack size exceeded")), true);
-  const internal = new Error("too much recursion");
-  internal.name = "InternalError";
-  assert.equal(isCallStackExhausted(internal), true);
-  assert.equal(isCallStackExhausted(new RangeError("Invalid array length")), false);
-  assert.equal(isCallStackExhausted(new TypeError("call stack")), false);
-  assert.equal(isCallStackExhausted("Maximum call stack size exceeded"), false);
 });
 
 /** A long working document: sections of prose, links, quotes, lists, tables, code and footnotes. */

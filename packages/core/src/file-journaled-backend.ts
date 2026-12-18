@@ -109,7 +109,8 @@ import {
   type MetaWriteOptions,
 } from "./journaled-backend.js";
 import { mutationActorFromFrontmatter } from "./mutation-attribution.js";
-import { assertSafeBlobKey, assertSafeConceptId, assertSafeReservedDir, assertSafeReservedFilename, compareStorageKeys, pathFromConceptId } from "./paths.js";
+import { compareCodeUnits } from "./code-unit-order.js";
+import { assertSafeBlobKey, assertSafeConceptId, assertSafeReservedDir, assertSafeReservedFilename, compareStorageKeys, pathFromConceptId, reservedPath } from "./paths.js";
 import { assertStorableReservedWrite } from "./reserved-write.js";
 import { assertRootDeclaresEdition } from "./edition-boundary.js";
 import { okfVersionOfStoredRoot } from "./portable-frontmatter.js";
@@ -585,10 +586,6 @@ function notFound(id: ConceptId): Error & { code: string } {
   return err;
 }
 
-function reservedKey(dir: string, name: ReservedFilename): string {
-  return dir === "" ? name : `${dir}/${name}`;
-}
-
 function firstString(...vals: unknown[]): string | undefined {
   for (const v of vals) {
     if (typeof v === "string" && v.trim() !== "") return v;
@@ -971,7 +968,7 @@ export class FileJournaledBackend implements JournaledBackend, BlobJournaledBack
     for (const id of ids) assertSafeConceptId(id);
     this.#assertOpen();
     const records = ids.map((id) => this.#state.documents.get(id));
-    const edition = okfVersionOfStoredRoot(this.#state.reserved.get(reservedKey("", "index.md")));
+    const edition = okfVersionOfStoredRoot(this.#state.reserved.get(reservedPath("", "index.md")));
     return ids.map((id, position) => {
       const record = records[position];
       if (!record) throw notFound(id);
@@ -990,7 +987,7 @@ export class FileJournaledBackend implements JournaledBackend, BlobJournaledBack
     const edition = options.expectedEdition;
     return this.#mutate((state) => {
       // In the synchronous decide, under the store's exclusive lock: nothing changes the root meanwhile.
-      assertRootDeclaresEdition(state.reserved.get(reservedKey("", "index.md"))?.content, edition);
+      assertRootDeclaresEdition(state.reserved.get(reservedPath("", "index.md"))?.content, edition);
       const current = state.documents.get(id)?.version ?? null;
       if (expected !== undefined && expected !== current) throw new VersionConflict(id, expected, current);
       return { changes: [{ family: "document", key: id, value: { raw, version, updatedBy, updatedAt } }], result: version };
@@ -1002,7 +999,7 @@ export class FileJournaledBackend implements JournaledBackend, BlobJournaledBack
     const expected = options.expectedVersion;
     const edition = options.expectedEdition;
     return this.#mutate((state) => {
-      assertRootDeclaresEdition(state.reserved.get(reservedKey("", "index.md"))?.content, edition);
+      assertRootDeclaresEdition(state.reserved.get(reservedPath("", "index.md"))?.content, edition);
       const current = state.documents.get(id);
       if (!current) return { changes: [], result: false };
       if (expected !== undefined && expected !== current.version) throw new VersionConflict(id, expected, current.version);
@@ -1043,13 +1040,13 @@ export class FileJournaledBackend implements JournaledBackend, BlobJournaledBack
     assertSafeReservedDir(dir);
     assertSafeReservedFilename(name);
     this.#assertOpen();
-    const record = this.#state.reserved.get(reservedKey(dir, name));
+    const record = this.#state.reserved.get(reservedPath(dir, name));
     return record ? { content: record.content, version: record.version } : null;
   }
 
   async writeReserved(dir: string, name: ReservedFilename, content: string, options: WriteOptions = {}): Promise<Version> {
     assertStorableReservedWrite(dir, name, content);
-    const key = reservedKey(dir, name);
+    const key = reservedPath(dir, name);
     const version = versionOfBytes(content);
     const expected = options.expectedVersion;
     return this.#mutate((state) => {
@@ -1153,7 +1150,7 @@ export class FileJournaledBackend implements JournaledBackend, BlobJournaledBack
     const updatedBy = options.actor?.trim() || defaultActor();
     const now = new Date().toISOString();
     return this.#mutate((state) => {
-      assertRootDeclaresEdition(state.reserved.get(reservedKey("", "index.md"))?.content, edition);
+      assertRootDeclaresEdition(state.reserved.get(reservedPath("", "index.md"))?.content, edition);
       this.#checkGuard(state, snapshotGuard);
       assertJournalIntentChanges(snapshotGuard, intent ? state.intents.get(intent.requestId) : undefined, supersede ? state.intents.get(supersede.requestId) : undefined);
       if (intent && state.intents.has(intent.requestId)) throw new JournalSnapshotConflict(id);
@@ -1195,7 +1192,7 @@ export class FileJournaledBackend implements JournaledBackend, BlobJournaledBack
     const edition = options.expectedEdition;
     const now = new Date().toISOString();
     return this.#mutate<JournaledDeleteResult>((state) => {
-      assertRootDeclaresEdition(state.reserved.get(reservedKey("", "index.md"))?.content, edition);
+      assertRootDeclaresEdition(state.reserved.get(reservedPath("", "index.md"))?.content, edition);
       this.#checkGuard(state, guard);
       if (captured.resolveIntents) assertJournalSnapshot(id, captured.resolveIntents.expected, documentIntents(state), captured.intent?.requestId);
       if (captured.intent && state.intents.has(captured.intent.requestId)) throw new JournalSnapshotConflict(id);
@@ -1240,7 +1237,7 @@ export class FileJournaledBackend implements JournaledBackend, BlobJournaledBack
       if (state.meta.has(key)) meta.set(key, structuredClone(state.meta.get(key)));
     }
     if (!record) return { document: null, raw: null, intents, meta };
-    const { frontmatter, body } = parseMarkdown(record.raw, pathFromConceptId(id), { okfVersion: okfVersionOfStoredRoot(state.reserved.get(reservedKey("", "index.md"))) });
+    const { frontmatter, body } = parseMarkdown(record.raw, pathFromConceptId(id), { okfVersion: okfVersionOfStoredRoot(state.reserved.get(reservedPath("", "index.md"))) });
     return { document: { doc: { id, frontmatter, body }, version: record.version }, raw: record.raw, intents, meta };
   }
 
@@ -1251,7 +1248,7 @@ export class FileJournaledBackend implements JournaledBackend, BlobJournaledBack
     const sharedKeys = [...new Set(options.shared ?? [])];
     const project = options.project ?? ((head: JournaledHead) => head as unknown as T);
     // One synchronous pass: no mutation can apply between the first row and the last.
-    const edition = okfVersionOfStoredRoot(state.reserved.get(reservedKey("", "index.md")));
+    const edition = okfVersionOfStoredRoot(state.reserved.get(reservedPath("", "index.md")));
     const byTarget = new Map<ConceptId, IntentRecord[]>();
     for (const row of documentIntents(state)) {
       const list = byTarget.get(row.target);
@@ -1437,7 +1434,7 @@ export class FileJournaledBackend implements JournaledBackend, BlobJournaledBack
     if (typeof prefix !== "string") throw new TypeError("a meta prefix is a string");
     this.#assertOpen();
     const meta = this.#state.meta;
-    const keys = [...meta.keys()].filter((key) => key.startsWith(prefix)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const keys = [...meta.keys()].filter((key) => key.startsWith(prefix)).sort(compareCodeUnits);
     return keys.map((key) => ({ key, value: structuredClone(meta.get(key)) as T }));
   }
 

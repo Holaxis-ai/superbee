@@ -1,5 +1,6 @@
-// Canonical JSON, code-unit order and strict base64url for the index identity and cursors. Moved from
+// Canonical JSON and strict base64url for the index identity and cursors. Moved from
 // portal-webmcp 0.3.1 (`identity.ts`); private to the subpath. SHA-256 is core's (`../sha256.ts`).
+import { compareCodeUnits } from "../code-unit-order.js";
 
 /**
  * Canonical JSON for identity digests, cursor bodies, and byte measurement.
@@ -25,18 +26,13 @@ function serialize(value: unknown): string | undefined {
     if (prototype !== Object.prototype && prototype !== null)
       throw new TypeError("canonical JSON received a non-plain object");
     const members: string[] = [];
-    for (const key of Object.keys(value as Record<string, unknown>).sort(codeUnitCompare)) {
+    for (const key of Object.keys(value as Record<string, unknown>).sort(compareCodeUnits)) {
       const rendered = serialize((value as Record<string, unknown>)[key]);
       if (rendered !== undefined) members.push(`${JSON.stringify(key)}:${rendered}`);
     }
     return `{${members.join(",")}}`;
   }
   throw new TypeError("canonical JSON received a non-JSON value");
-}
-
-/** Locale-independent UTF-16 code-unit ordering; canonical order never uses host collation. */
-export function codeUnitCompare(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 const BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";

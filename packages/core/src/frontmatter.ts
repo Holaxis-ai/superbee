@@ -7,6 +7,7 @@
  * v0.2 §11 permissive consumption).
  */
 
+import { isStackExhaustion } from "./stack-exhaustion.js";
 import yaml from "js-yaml";
 import { FRONTMATTER_LIMITS, loadBoundedYaml } from "./bounded-yaml.js";
 import { FrontmatterRefusedError } from "./errors.js";
@@ -128,12 +129,6 @@ export function parseFrontmatter(
     throw new MalformedDocumentError(context, err);
   }
   return normalizeFrontmatter(parsed as Record<string, unknown>, options);
-}
-
-/** Whether an error is the engine running out of stack, as each JavaScript engine reports it. */
-export function isStackExhaustion(error: unknown): boolean {
-  if (error instanceof RangeError) return /call stack/i.test(error.message);
-  return (error as { name?: unknown } | null)?.name === "InternalError" && /recursion/i.test((error as Error).message);
 }
 
 /**

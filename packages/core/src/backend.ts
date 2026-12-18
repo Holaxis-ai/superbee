@@ -45,6 +45,7 @@ import {
   isHiddenWalkEntry,
   isReservedFile,
   pathFromConceptId,
+  reservedPath,
   toPosix,
 } from "./paths.js";
 import type { WalkPathClass } from "./paths.js";
@@ -213,11 +214,6 @@ function listedDocumentId(rel: string): ConceptId | undefined {
     );
   }
   return id;
-}
-
-/** Bundle-relative reserved-file path for a directory (`""` = bundle root). */
-function reservedPath(dir: string, name: ReservedFilename): string {
-  return dir === "" ? name : `${dir}/${name}`;
 }
 
 /**

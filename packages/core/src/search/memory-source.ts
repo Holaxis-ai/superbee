@@ -7,6 +7,7 @@
  * left out and counted as skipped; the corpus bounds still refuse the whole corpus. A host builds
  * one source per corpus key and keeps it; nothing here re-reads a document after the build.
  */
+import { compareCodeUnits } from "../code-unit-order.js";
 import { sha256HexOfUtf8 } from "../sha256.js";
 import { isConventionRecord } from "../convention-record.js";
 import {
@@ -24,7 +25,7 @@ import {
   type SearchStopV1,
 } from "./contract.js";
 import { SearchLimitError, stopIfAsked } from "./errors.js";
-import { canonicalJson, codeUnitCompare } from "./identity.js";
+import { canonicalJson } from "./identity.js";
 import { documentSourceBytes, fieldTokens } from "./row-text.js";
 import type {
   SearchEvidenceBatchV1,
@@ -292,9 +293,9 @@ function computeIndexDigest(rows: readonly IndexedDocument[]): `sha256:${string}
         titlePhrase: row.titlePhrase,
         type: row.exactType ?? null,
         tags: [...row.exactTags],
-        description: [...row.descriptionTerms].sort(codeUnitCompare),
+        description: [...row.descriptionTerms].sort(compareCodeUnits),
         body: [...row.bodyTerms.keys()]
-          .sort(codeUnitCompare)
+          .sort(compareCodeUnits)
           .map((term) => [term, row.bodyTerms.get(term)!.map((token) => [token.start, token.end])]),
       }),
     ),

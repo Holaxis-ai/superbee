@@ -1,3 +1,4 @@
+import { isRecord } from "./record.js";
 import { constants, promises as fs, realpathSync } from "node:fs";
 import type { BigIntStats, Stats } from "node:fs";
 import { homedir, hostname } from "node:os";
@@ -137,13 +138,9 @@ function filesystemMutationLockPathInRoot(target: string, lockRoot: string): str
   return path.join(lockRoot, `${digest}.lock`);
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /** @internal Pure metadata validator shared by acquisition diagnostics and focused tests. */
 export function parseFilesystemMutationLockOwner(value: unknown): FilesystemMutationLockOwner | null {
-  if (!isObject(value)) return null;
+  if (!isRecord(value)) return null;
   if (
     typeof value.pid !== "number" ||
     !Number.isSafeInteger(value.pid) ||

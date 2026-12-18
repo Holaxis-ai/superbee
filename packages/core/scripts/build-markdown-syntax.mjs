@@ -16,7 +16,7 @@ const result = await build({
   format: "esm",
   platform: "neutral",
   conditions: ["worker"],
-  external: ["./links.js", "./okf-authored-values.js"],
+  external: ["./links.js", "./okf-authored-values.js", "./stack-exhaustion.js"],
 });
 const licenses = collectThirdPartyNotices(metafileModulePaths(result.metafile, absWorkingDir));
 const comments = renderThirdPartyNotices(licenses, "@superbee/core").trimEnd().split("\n").map(line => `//! ${line}`).join("\n");

@@ -244,6 +244,11 @@ export interface PreparedRecipeInstall {
   references: RecipeReference[];
 }
 
+/** Stamped documents in installation order. Page registries are unstamped and handled separately. */
+export function stampedRecipeDocuments(prepared: PreparedRecipeInstall): OkfDocument[] {
+  return [...prepared.docs, ...prepared.connectors.map(c => c.doc), ...prepared.references.map(r => r.doc)];
+}
+
 /** Prepare the same candidates installRecipe creates. The caller retains the explicit preparation
  * time across preview/replay; source identity is calculated before edition materialization.
  * The result shares no mutable data with the parsed source. It is proposal data, not authority. */

@@ -1,4 +1,5 @@
 /** Pure Kind schema editing. The mutation engine supplies the fresh convention. */
+import { isPlainObject, setOwn } from "./record.js";
 import { isKindFieldType, parseConventionDoc, RESERVED_KIND_FIELD_NAMES, type KindFieldType } from "./kinds.js";
 import { InvalidInputError } from "./errors.js";
 import type { Frontmatter, OkfDocument } from "./types.js";
@@ -19,20 +20,6 @@ function toStringList(v: unknown): string[] {
   return Array.isArray(v) ? v.map((x) => String(x)) : [];
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
-function hasOwn(record: object, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(record, key);
-}
-
-function setOwn(record: Record<string, unknown>, key: string, value: unknown): void {
-  Object.defineProperty(record, key, { value, enumerable: true, configurable: true, writable: true });
-}
-
 function cloneRecord(record: Record<string, unknown>): Record<string, unknown> {
   const clone: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(record)) setOwn(clone, key, value);
@@ -40,7 +27,7 @@ function cloneRecord(record: Record<string, unknown>): Record<string, unknown> {
 }
 
 function deleteOwn(record: Record<string, unknown>, key: string): boolean {
-  return hasOwn(record, key) && delete record[key];
+  return Object.hasOwn(record, key) && delete record[key];
 }
 
 
@@ -70,25 +57,25 @@ export function prepareKindFieldMutation(existing: OkfDocument, input: KindField
   const fm = existing.frontmatter;
   const currentGoverns = typeof fm.governs === "string" ? fm.governs.trim() : "";
   if (currentGoverns !== input.governs) throw new KindFieldMutationConflict(`'${existing.id}' no longer governs '${input.governs}'; it now governs '${currentGoverns}'. Reload the Kind.`);
-      const fieldsObj = isRecord(fm.fields) ? cloneRecord(fm.fields) : {};
+      const fieldsObj = isPlainObject(fm.fields) ? cloneRecord(fm.fields) : {};
       const required = toStringList(fieldsObj.required);
       const optional = toStringList(fieldsObj.optional);
       const valuesMap: Record<string, unknown> =
-        hasOwn(fieldsObj, "values") && isRecord(fieldsObj.values)
+        Object.hasOwn(fieldsObj, "values") && isPlainObject(fieldsObj.values)
           ? cloneRecord(fieldsObj.values)
           : {};
       const descriptionsMap: Record<string, unknown> | undefined =
-        hasOwn(fieldsObj, "descriptions") && isRecord(fieldsObj.descriptions)
+        Object.hasOwn(fieldsObj, "descriptions") && isPlainObject(fieldsObj.descriptions)
           ? cloneRecord(fieldsObj.descriptions)
           : undefined;
-      const rawValueDescriptions = hasOwn(fieldsObj, "value_descriptions")
+      const rawValueDescriptions = Object.hasOwn(fieldsObj, "value_descriptions")
         ? fieldsObj.value_descriptions
         : undefined;
       let valueDescriptionsMap: Record<string, unknown> | undefined;
       let valueDescriptionsChanged = false;
       let descriptionDeleted = false;
       let typesMap: Record<string, unknown> | undefined =
-        hasOwn(fieldsObj, "types") && isRecord(fieldsObj.types)
+        Object.hasOwn(fieldsObj, "types") && isPlainObject(fieldsObj.types)
           ? cloneRecord(fieldsObj.types)
           : undefined;
       let typesChanged = false;
@@ -102,7 +89,7 @@ export function prepareKindFieldMutation(existing: OkfDocument, input: KindField
         if (!targetList.includes(input.field)) targetList.push(input.field);
         if (input.type !== undefined) {
           const nextTypes = typesMap ?? {};
-          if (!hasOwn(nextTypes, input.field) || nextTypes[input.field] !== input.type) {
+          if (!Object.hasOwn(nextTypes, input.field) || nextTypes[input.field] !== input.type) {
             setOwn(nextTypes, input.field, input.type);
             typesMap = nextTypes;
             typesChanged = true;
@@ -110,7 +97,7 @@ export function prepareKindFieldMutation(existing: OkfDocument, input: KindField
         }
         if (input.values) {
           const vals = input.values;
-          const prev = hasOwn(valuesMap, input.field) && Array.isArray(valuesMap[input.field])
+          const prev = Object.hasOwn(valuesMap, input.field) && Array.isArray(valuesMap[input.field])
             ? (valuesMap[input.field] as unknown[]).map(String)
             : undefined;
           // Collision-resistant comparison: `prev.join(" ") !==
@@ -121,9 +108,9 @@ export function prepareKindFieldMutation(existing: OkfDocument, input: KindField
           const same = !!prev && prev.length === vals.length && prev.every((v, i) => v === vals[i]);
           if (!same) setOwn(valuesMap, input.field, vals);
 
-          if (isRecord(rawValueDescriptions) && hasOwn(rawValueDescriptions, input.field)) {
+          if (isPlainObject(rawValueDescriptions) && Object.hasOwn(rawValueDescriptions, input.field)) {
             const rawFieldDescriptions = rawValueDescriptions[input.field];
-            if (isRecord(rawFieldDescriptions)) {
+            if (isPlainObject(rawFieldDescriptions)) {
               const retained: Record<string, unknown> = {};
               for (const [value, description] of Object.entries(rawFieldDescriptions)) {
                 if (vals.includes(value)) setOwn(retained, value, description);
@@ -146,9 +133,9 @@ export function prepareKindFieldMutation(existing: OkfDocument, input: KindField
         if (descriptionsMap) descriptionDeleted = deleteOwn(descriptionsMap, input.field);
         // A removed field's declared type goes with it; a stale type would warn as undeclared.
         if (typesMap) typesChanged = deleteOwn(typesMap, input.field);
-        if (isRecord(rawValueDescriptions) && hasOwn(rawValueDescriptions, input.field)) {
+        if (isPlainObject(rawValueDescriptions) && Object.hasOwn(rawValueDescriptions, input.field)) {
           const rawFieldDescriptions = rawValueDescriptions[input.field];
-          if (isRecord(rawFieldDescriptions)) {
+          if (isPlainObject(rawFieldDescriptions)) {
             valueDescriptionsMap = cloneRecord(rawValueDescriptions);
             deleteOwn(valueDescriptionsMap, input.field);
             valueDescriptionsChanged = true;
