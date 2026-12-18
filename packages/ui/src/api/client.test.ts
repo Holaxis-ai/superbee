@@ -1,6 +1,6 @@
 import { READ_TIMEOUT_MS, ReadTimeoutError } from "./read.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getDoc, listAllHeadsReport } from "./client.js";
+import { getDoc, listAllHeadsReport, listHome, ListingChangedError } from "./client.js";
 
 function jsonResponse(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
@@ -43,6 +43,35 @@ describe("client", () => {
     const [url, init] = fetchMock.mock.calls[call] as [string, RequestInit];
     return { url, init, body: JSON.parse(init.body as string) as { operationId: string; input: Record<string, unknown> } };
   };
+
+  it("reuses only a confirmed Home result and surfaces a refused poll", async () => {
+    const previous = { activity: [], groups: [], skipped: [], revision: "v1" };
+    const unchanged = (revision: string) => jsonResponse(200, { ok: true, data: null }, { "X-Superbee-Inventory": revision });
+    fetchMock.mockResolvedValueOnce(unchanged("v1")).mockResolvedValueOnce(unchanged("v2"))
+      .mockResolvedValueOnce(jsonResponse(403, { error: { code: "FORBIDDEN" } }));
+    expect(await listHome({ filter: "test" }, previous)).toBe(previous);
+    expect(sent(0).body).toMatchObject({ home: { filter: "test", revision: "v1" } });
+    await expect(listHome({}, previous)).rejects.toBeInstanceOf(ListingChangedError);
+    await expect(listHome({}, previous)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("continues a watcherless Home walk with a fresh deadline per page and keeps late matches", async () => {
+    vi.useFakeTimers();
+    try {
+      const documents = Array.from({ length: 101 }, (_, i) => ({
+        id: "tasks/" + (100 + i), version: "v", frontmatter: { type: "Task" },
+      }));
+      for (const rows of [documents.slice(0, 100), documents.slice(100)]) {
+        fetchMock.mockImplementationOnce(() => new Promise(resolve => {
+          setTimeout(() => resolve(ok("documents.query.v1", { documents: rows })), READ_TIMEOUT_MS - 100);
+        }));
+      }
+      const result = listHome({ filter: "tasks/200" });
+      await vi.advanceTimersByTimeAsync(2 * READ_TIMEOUT_MS);
+      expect(await result).toMatchObject({ groups: [{ total: 101 }], search: { total: 1, rows: [{ id: "tasks/200" }] } });
+      expect(sent(1).body).toEqual({ operationId: "documents.query.v1", input: { after: "tasks/199", limit: 100 } });
+    } finally { vi.useRealTimers(); }
+  });
 
   it("rechecks only the edited page, falling back if it lost a row or the base is stale", async () => {
     const heads = Array.from({ length: 304 }, (_, i) => ({ id: "docs/" + (1000 + i), version: "v", frontmatter: { type: "Doc" } }));

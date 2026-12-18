@@ -1,24 +1,48 @@
-import { useEffect } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { listAllHeadsReport } from "../api/client.js";
+import { useEffect, useState } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { HomeListing, HomeRequest } from "@superbee/ui-server/home";
+import { listAllHeadsReport, listHome } from "../api/client.js";
 import type { HeadsListing } from "../api/types.js";
 import { fetchKindContext } from "../api/pages.js";
 import { POLL_INTERVAL_MS } from "./queryClient.js";
 import { getInterceptorStatus } from "./interceptor.js";
 import { subscribeToChanges, subscribeToResync } from "../pages/pageEvents.js";
 
-const heads = { queryKey: ["all-heads"] };
+const listings = { queryKey: ["listing"] };
 const kinds = { queryKey: ["kinds"] };
 export const REFRESH_DELAY_MS = 300;
 
-/** One observer per screen. Browse and Activity render the same completed listing. */
-export function useListing({ headsEnabled = true } = {}) {
+/** Browse and Activity share one completed Home response, including during page changes. */
+export function useListing() {
+  const [request, setRequest] = useState<HomeRequest>({});
   const client = useQueryClient();
-  const headsQuery = useQuery({
-    ...heads,
-    enabled: headsEnabled,
-    queryFn: () => listAllHeadsReport(client.getQueryData<HeadsListing>(heads.queryKey)),
+  const queryKey = [...listings.queryKey, "home", request];
+  const homeQuery = useQuery({
+    queryKey,
+    queryFn: () => listHome(request, client.getQueryData<HomeListing>(queryKey)),
+    placeholderData: keepPreviousData,
+    // Do not retain a collection of old filters and pages across the session.
+    gcTime: 0,
   });
+  const kindsQuery = useKindsAndListingRefresh();
+  return { homeQuery, kindsQuery, request, setRequest };
+}
+
+/** Link titles can target documents outside the Home projection. */
+export function useReaderListing(headsEnabled: boolean) {
+  const client = useQueryClient();
+  const queryKey = [...listings.queryKey, "all-heads"];
+  const headsQuery = useQuery({
+    queryKey,
+    enabled: headsEnabled,
+    queryFn: () => listAllHeadsReport(client.getQueryData<HeadsListing>(queryKey)),
+  });
+  const kindsQuery = useKindsAndListingRefresh();
+  return { headsQuery, kindsQuery };
+}
+
+function useKindsAndListingRefresh() {
+  const client = useQueryClient();
   // A live model read can see a temporary change between identical watcher
   // snapshots. Reconcile independently even when no event arrives.
   const kindsQuery = useQuery({
@@ -34,9 +58,10 @@ export function useListing({ headsEnabled = true } = {}) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     // Join an outstanding poll, then check once more for changes since it started.
     // Concurrent notifications share that follow-up through Query's in-flight promise.
-    async function refresh(query: typeof heads) {
+    async function refresh(query: typeof listings) {
       const options = { cancelRefetch: false };
-      if (client.isFetching(query)) await client.refetchQueries({ ...query, type: "active" }, options);
+      const active = { ...query, type: "active" as const };
+      if (client.isFetching(active)) await client.refetchQueries(active, options);
       // The next screen may have joined the same read. Only active queries refetch.
       if (getInterceptorStatus() === "ok") await client.invalidateQueries(query, options);
     }
@@ -47,14 +72,14 @@ export function useListing({ headsEnabled = true } = {}) {
       }
       timer ??= setTimeout(() => {
         timer = undefined;
-        void refresh(heads);
+        void refresh(listings);
       }, REFRESH_DELAY_MS);
     });
     const resync = subscribeToResync(() => {
       clearTimeout(timer);
       timer = undefined;
       void refresh(kinds);
-      void refresh(heads);
+      void refresh(listings);
     });
     return () => {
       clearTimeout(timer);
@@ -62,7 +87,7 @@ export function useListing({ headsEnabled = true } = {}) {
       resync();
     };
   }, [client]);
-  return { headsQuery, kindsQuery };
+  return kindsQuery;
 }
 
 export type Listing = ReturnType<typeof useListing>;

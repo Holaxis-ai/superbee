@@ -14,7 +14,7 @@
  * docs — mechanism in the shell, meaning from the bundle.
  */
 import { useEffect, useMemo, useState } from "react";
-import { useListing } from "../query/useListing.js";
+import { useReaderListing } from "../query/useListing.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getDoc, ApiError } from "../api/client.js";
 import { fetchDocumentOpenCommand, fetchEdges } from "../api/pages.js";
@@ -101,7 +101,7 @@ export function DocPage({ docId }: { docId: string }) {
     return { rendered, targets };
   }, [id, body]);
   const headsEnabled = initial.targets.size > 0;
-  const { headsQuery, kindsQuery } = useListing({ headsEnabled });
+  const { headsQuery, kindsQuery } = useReaderListing(headsEnabled);
   const heads = headsEnabled ? headsQuery.data?.heads : undefined;
   const rendered = useMemo(() => {
     if (!heads) return initial.rendered;

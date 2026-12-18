@@ -1,3 +1,5 @@
+import { QUERY_PAGE, walkHeads, type HeadPage } from "@superbee/ui-server/listing";
+import { prepareHome, type HomeListing, type HomeRequest } from "@superbee/ui-server/home";
 import { withReadDeadline } from "./read.js";
 /**
  * The shell's typed client for bundle content: every read is one `@superbee/operations` read, run
@@ -7,9 +9,6 @@ import { withReadDeadline } from "./read.js";
  * preflight the server never grants.
  */
 import type { DocHead, HeadsListing, ReadDocResponse, SkippedDoc, WireErrorEnvelope } from "./types.js";
-
-/** The most heads one `documents.query.v1` page answers. */
-const QUERY_PAGE = 100;
 
 /** A typed API failure: an HTTP-like status + the code and details, so callers can branch (404 missing, 403 dead session, 429 rate-limited) without re-parsing. */
 export class ApiError extends Error {
@@ -53,6 +52,7 @@ function refusalStatus(code: string, retryable: boolean | undefined): number {
 /** Run one read operation and answer its data. Throws {@link ApiError} on a non-2xx or a refusal. */
 export async function runOperation<T>(operationId: string, input: Record<string, unknown>,
   observe?: (headers: Headers) => void,
+  home?: HomeRequest & { revision?: string },
 ): Promise<T> {
   const answer = await withReadDeadline(async (signal) => {
     const res = await fetch("/__ui/operations", {
@@ -62,7 +62,7 @@ export async function runOperation<T>(operationId: string, input: Record<string,
         ...(observe ? { "X-Superbee-Inventory": "current" } : {}),
       },
       credentials: "same-origin",
-      body: JSON.stringify({ operationId, input }),
+      body: JSON.stringify({ operationId, input, home }),
     });
     if (!res.ok) throw await parseErrorEnvelope(res);
     observe?.(res.headers);
@@ -73,69 +73,52 @@ export async function runOperation<T>(operationId: string, input: Record<string,
   throw new ApiError(refusalStatus(code, retryable), code, message, details);
 }
 
+/** A previous result belongs to the same request (the query key includes its filter and page). */
+export async function listHome(request: HomeRequest, previous?: HomeListing): Promise<HomeListing> {
+  let revision: string | undefined;
+  const listing = await runOperation<HomeListing | Pick<HeadPage, "documents" | "skipped"> | null>(
+    "documents.query.v1", { limit: QUERY_PAGE, after: "" },
+    headers => { revision = headers.get("X-Superbee-Inventory") ?? undefined; },
+    { ...request, revision: previous?.revision },
+  );
+  if (listing && "documents" in listing) {
+    // The watcher was unavailable. Continue this page without restarting the walk, and
+    // let the usual revision check retry if a snapshot becomes available partway through.
+    const all = await listAllHeadsReport(undefined, { ...listing, token: null });
+    return prepareHome(all.heads, all.skipped)(request);
+  }
+  if (listing) return { ...listing, revision };
+  if (revision && previous?.revision === revision) return previous;
+  throw new ListingChangedError();
+}
+
 export class ListingChangedError extends Error {
   constructor() {
     super("Documents changed while loading. Waiting for a consistent listing.");
   }
 }
 
-/** Recheck page one even on a cache hit so the session and operation still admit the read. */
-export async function listAllHeadsReport(previous?: HeadsListing): Promise<HeadsListing> {
+export async function listAllHeadsReport(previous?: HeadsListing, first?: HeadPage): Promise<HeadsListing> {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const listing = await walkAllHeads(previous);
+    const listing = await walkHeads<never>(previous, async after =>
+      attempt === 0 && !after && first ? first : readPage(after),
+    );
     if (listing) return listing;
   }
   throw new ListingChangedError();
 }
 
-async function walkAllHeads(previous?: HeadsListing): Promise<HeadsListing | undefined> {
-  let revision: string | null = null;
-  async function readPage(after: string) {
-    let token: string | null = null;
-    let edit = "";
-    const page = await runOperation<{ documents: DocHead[]; skipped?: SkippedDoc[] }>(
-      "documents.query.v1", { limit: QUERY_PAGE, after }, headers => {
-        token = headers.get("X-Superbee-Inventory");
-        edit = headers.get("X-Superbee-Edit") ?? "";
-      },
-    );
-    return { ...page, token, edit };
-  }
-  const heads: DocHead[] = [];
-  const skipped = new Map<string, SkippedDoc>();
-  let after = "";
-  // eslint-disable-next-line no-constant-condition
-  while (true) {
-    const page = await readPage(after);
-    if (!after) {
-      revision = page.token;
-      if (revision && previous?.revision === revision) return previous;
-      // Only one in-place edit from this exact listing can reuse other pages.
-      // If a head grew past a transport limit, membership changes: walk normally.
-      if (revision && previous?.revision && page.edit.startsWith(previous.revision + " ")) {
-        const id = decodeURIComponent(page.edit.slice(previous.revision.length + 1));
-        const index = previous.heads.findIndex(head => head.id === id);
-        if (index >= 0) {
-          const start = index - (index % QUERY_PAGE);
-          const refreshed = start === 0 ? page : await readPage(previous.heads[start - 1]!.id);
-          if (refreshed.token !== revision) return undefined;
-          const rows = refreshed.documents;
-          if (rows.length === Math.min(QUERY_PAGE, previous.heads.length - start) &&
-              rows.every((row, offset) => row.id === previous.heads[start + offset]!.id)) {
-            const updated = previous.heads.slice();
-            updated.splice(start, rows.length, ...rows);
-            return { ...previous, revision, heads: updated };
-          }
-        }
-      }
-    } else if (revision !== page.token) return undefined;
-    heads.push(...page.documents);
-    for (const row of page.skipped ?? []) skipped.set(row.id, { id: row.id, reason: row.reason });
-    // Left-out documents never count toward the limit, so a short page is the last one.
-    if (page.documents.length < QUERY_PAGE) break;
-    after = page.documents[page.documents.length - 1]!.id;
-  }
-  return { heads, skipped: [...skipped.values()].sort((a, b) => a.id.localeCompare(b.id)), ...(revision ? { revision } : {}) };
+async function readPage(after: string): Promise<HeadPage> {
+  let token: string | null = null;
+  let edit = "";
+  const page = await runOperation<{ documents: DocHead[]; skipped?: SkippedDoc[] }>(
+    "documents.query.v1", { limit: QUERY_PAGE, after }, headers => {
+      token = headers.get("X-Superbee-Inventory");
+      edit = headers.get("X-Superbee-Edit") ?? "";
+    },
+  );
+  const [from, id] = edit.split(" ");
+  return { ...page, token, ...(from && id ? { edit: { from, id: decodeURIComponent(id) } } : {}) };
 }
 
 /** One whole document and its version, through `documents.read.v1`. */

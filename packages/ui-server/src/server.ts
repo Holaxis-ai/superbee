@@ -53,6 +53,8 @@ import {
 } from "@superbee/view-runtime";
 import { VIEW_HOST_PATH, viewHostCsp, viewHostDocument } from "@superbee/view-runtime/view-host";
 import { SseHub } from "./events.js";
+import { QUERY_PAGE, walkHeads, type HeadsListing, type HeadPage } from "./listing.js";
+import { prepareHome, type HomeRequest } from "./home.js";
 import { startWatcher, type HeadSnapshot, type ChangeEvent, type WatcherHandle } from "./watch.js";
 
 /** Always loopback: a network-exposed UI is a different feature and security boundary. */
@@ -188,6 +190,7 @@ interface UiRuntime {
   actions?: TrustedActionService;
   sse: SseHub;
   watcher?: WatcherHandle;
+  home?: { listing: HeadsListing; select: ReturnType<typeof prepareHome> };
   shutdown: AbortController;
   management?: {
     state: "ready" | "adopted" | "stopping";
@@ -631,6 +634,7 @@ async function trustedPayload(
   req: Request,
   keys: readonly string[],
   label = "trusted action",
+  optionalKey?: string,
 ): Promise<Record<string, unknown> | Response> {
   if (!hasRequestedWithMarker(req)) {
     const subject = label === "trusted action" ? "trusted actions" : `${label} requests`;
@@ -658,6 +662,7 @@ async function trustedPayload(
   } catch {
     return jsonError(400, "USAGE", `${label} request body must be valid JSON`);
   }
+  if (optionalKey && exactOwnKeys(value, [...keys, optionalKey])) return value;
   return exactOwnKeys(value, keys) ? value : jsonError(400, "USAGE", `${label} request must contain exactly ${keys.join(", ")}`);
 }
 
@@ -740,9 +745,44 @@ export const UI_READ_OPERATIONS: readonly string[] = Object.freeze([
   "views.list.v1",
 ]);
 
+function validHome(value: unknown): value is HomeRequest & { revision?: string } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const { filter, group, revision } = value as Record<string, unknown>;
+  return Object.keys(value).every(key => ["filter", "group", "revision"].includes(key))
+    && (revision === undefined || typeof revision === "string")
+    && (filter === undefined || typeof filter === "string")
+    && (group === undefined || (
+      (exactOwnKeys(group, ["kind", "offset"]) || exactOwnKeys(group, ["kind", "own", "offset"]))
+      && typeof group.kind === "string" && (group.own === undefined || typeof group.own === "boolean")
+      && typeof group.offset === "number" && Number.isSafeInteger(group.offset) && group.offset >= 0
+    ));
+}
+
+/** Only successful operation answers supply rows. A refusal on any page replaces the entire answer. */
+async function homeAnswer(
+  runtime: UiRuntime,
+  request: HomeRequest & { revision?: string },
+  inventory: HeadSnapshot,
+  query: (after: string) => Promise<unknown>,
+) {
+  const previous = runtime.home;
+  const operationId = "documents.query.v1";
+  const listing = await walkHeads(previous?.listing, async after => {
+    const answer = await query(after) as { ok: false } | { ok: true; data: Pick<HeadPage, "documents" | "skipped"> };
+    if (!answer.ok) return answer;
+    return { ...answer.data, token: inventory.revision, edit: inventory.edit };
+  });
+  if (listing && "ok" in listing) return listing;
+  if (!listing) throw new Error("A pinned document listing changed revision");
+  if (listing.revision && listing.revision === request.revision) return { ok: true, operationId, data: null };
+  const home = previous?.listing === listing ? previous : { listing, select: prepareHome(listing.heads, listing.skipped) };
+  if (runtime.watcher?.current()?.revision === inventory.revision) runtime.home = home;
+  return { ok: true, operationId, data: home.select(request) };
+}
+
 /** The shell's one data path: a read operation, answered as its envelope. */
 async function runOperation(req: Request, options: UiServerOptions, runtime: UiRuntime): Promise<Response> {
-  const payload = await trustedPayload(req, ["operationId", "input"], "operation");
+  const payload = await trustedPayload(req, ["operationId", "input"], "operation", "home");
   if (payload instanceof Response) return payload;
   const operationId = payload.operationId;
   if (typeof operationId !== "string" || !UI_READ_OPERATIONS.includes(operationId)) {
@@ -756,7 +796,15 @@ async function runOperation(req: Request, options: UiServerOptions, runtime: UiR
   const inventory = operationId === "documents.query.v1" && req.headers.get("X-Superbee-Inventory") === "current"
     ? runtime.watcher?.current()
     : undefined;
-  const response = actionJson(await options.runOperation(operationId, payload.input, runtime.shutdown.signal, inventory));
+  const read = (input: unknown) => options.runOperation(operationId, input, runtime.shutdown.signal, inventory);
+  const home = payload.home;
+  if (home !== undefined && (operationId !== "documents.query.v1" || !validHome(home)
+      || !exactOwnKeys(payload.input, ["limit", "after"]) || payload.input.limit !== QUERY_PAGE || payload.input.after !== "")) {
+    return jsonError(400, "USAGE", "Home requires an unfiltered document listing from the first page");
+  }
+  // Without a completed snapshot, let the browser walk the ordinary pages with a deadline per read.
+  const response = actionJson(home === undefined || !inventory ? await read(payload.input)
+    : await homeAnswer(runtime, home, inventory, after => read({ limit: QUERY_PAGE, after })));
   if (inventory) {
     response.headers.set("X-Superbee-Inventory", inventory.revision);
     const edit = inventory.edit;

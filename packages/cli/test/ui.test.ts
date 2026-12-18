@@ -521,22 +521,26 @@ test("ui --dir with one document whose frontmatter is invalid YAML: the list, th
       const receipt = JSON.parse(out) as { url: string };
       const origin = new URL(receipt.url).origin;
       const cookie = ((await fetch(receipt.url)).headers.get("set-cookie") ?? "").split(";")[0] ?? "";
-      const runRead = async (operationId: string, input: Record<string, unknown>) => {
+      const runRead = async (operationId: string, input: Record<string, unknown>, home?: object) => {
         const response = await fetch(origin + "/__ui/operations", {
           method: "POST",
           headers: { cookie, "content-type": "application/json", "X-Requested-With": "superbee-ui", "X-Superbee-Inventory": "current" },
-          body: JSON.stringify({ operationId, input }),
+          body: JSON.stringify({ operationId, input, home }),
         });
         assert.equal(response.status, 200);
         assert.equal(response.headers.has("X-Superbee-Inventory"), operationId === "documents.query.v1");
         return (await response.json()) as { ok: boolean; data: Record<string, any> };
       };
 
-      // The Documents browser's own request.
+      // Reader titles and Home must agree on the documents left out.
       const list = await runRead("documents.query.v1", { limit: 100, after: "" });
       assert.equal(list.ok, true, "one malformed document must not fail the document list");
       assert.ok(list.data.documents.some((row: { id: string }) => row.id === "tasks/good"));
       assert.deepEqual(list.data.skipped.map((row: { id: string }) => row.id), ["tasks/bad"]);
+
+      const home = await runRead("documents.query.v1", { limit: 100, after: "" }, {});
+      assert.deepEqual(home.data.skipped, list.data.skipped);
+      assert.ok(home.data.groups.some((group: { rows: { id: string }[] }) => group.rows.some(row => row.id === "tasks/good")));
 
       const views = await runRead("views.list.v1", {});
       assert.ok(views.data.views.some((row: { registryId: string }) => row.registryId === "views-registry/board"), "the registered View still lists");

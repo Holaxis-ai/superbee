@@ -1,32 +1,10 @@
-/**
- * Response shapes for what the launcher, reader and Views bridge consume, hand-written against the
- * `@superbee/operations` reads the `ui` server runs (`documents.query.v1`, `documents.read.v1`,
- * `documents.edges.v1`). `Frontmatter` is the ONE shared type, imported type-only so it is erased
- * at compile time and never pulls `@superbee/core` runtime code into the browser bundle.
- */
+/** Type-only wire shapes, shared with the local operation and listing walker. */
 import type { Frontmatter } from "@superbee/core";
+import type { HeadsListing } from "@superbee/ui-server/listing";
 
-export type { Frontmatter };
-
-/** One head `documents.query.v1` answers: full frontmatter (never a body), plus its version. */
-export interface DocHead {
-  id: string;
-  version: string;
-  frontmatter: Frontmatter;
-}
-
-/** A document the server could not list, and why. */
-export interface SkippedDoc {
-  id: string;
-  reason: string;
-}
-
-/** Every listed head, plus the documents the listing had to leave out. */
-export interface HeadsListing {
-  revision?: string;
-  heads: DocHead[];
-  skipped: SkippedDoc[];
-}
+export type { Frontmatter, HeadsListing };
+export type { HeadResult as DocHead } from "@superbee/core/storage";
+export type SkippedDoc = HeadsListing["skipped"][number];
 
 /** The document `documents.read.v1` answers (its version travels beside it). */
 export interface ReadDocResponse {
