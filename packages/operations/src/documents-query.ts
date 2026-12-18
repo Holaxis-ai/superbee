@@ -91,6 +91,15 @@ async function selectionOf(
     );
 }
 
+/** A bad stored ID is a storage failure, never an invalid request. */
+function assertStoredId(id: string) {
+  try {
+    assertReadableConceptId(id);
+  } catch (error) {
+    throw new Error("Stored head has an unreadable document ID", { cause: error });
+  }
+}
+
 type Query = z.output<typeof documentsQueryContract.input>;
 
 /** One set of matching and omission rules. Only a paged caller supplies a limit. */
@@ -137,16 +146,7 @@ async function selectHeads(
   // A selection that could not load fails the query even when no document was read.
   await choosing;
   checkActive(context);
-  if (!counting) {
-    for (const head of selected) {
-      try {
-        assertReadableConceptId(head.id);
-      } catch (error) {
-        // A reserved name came from the store, not the caller.
-        throw new Error("Stored head has an unreadable document ID", { cause: error });
-      }
-    }
-  }
+  if (!counting) for (const head of selected) assertStoredId(head.id);
   return {
     heads: selected,
     skipped: [...skipped]
@@ -172,7 +172,12 @@ export async function selectLocalInventory(store: StorageBackend, inventory: Hea
     const data = await selectHeads({ store, inventory }, { after: "", limit: "all" }, context);
     const schema = documentsQueryContract.data.shape;
     for (const head of data.heads) schema.documents.element.parse(head);
-    for (const row of data.skipped) schema.skipped.unwrap().element.parse(row);
+    // Local paths, including skipped ones, need not fit in a wire cursor.
+    const reason = schema.skipped.unwrap().element.shape.reason;
+    for (const row of data.skipped) {
+      assertStoredId(row.id);
+      reason.parse(row.reason);
+    }
     checkActive(context);
     return { ok: true as const, operationId, data };
   } catch (error) {

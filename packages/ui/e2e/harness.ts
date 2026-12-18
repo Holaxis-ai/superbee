@@ -513,6 +513,7 @@ export async function bootUiServerInProcess(opts: { dir: string; port?: number; 
     serveAsset: createEmbeddedAssetHandler(assets),
     resolveBundleDisplayName: async () => path.basename(opts.dir),
     // The shell's reads, as the CLI runs them: the local read operations over the bundle's store.
+    supportsInventorySelection: true,
     runOperation: async (operationId, input, signal, inventory) => {
       const operation = localOperations.find(({ contract }) => contract.id === operationId && contract.writes !== true);
       if (!operation) return { ok: false, operationId, error: { code: "unknown_operation", message: operationId, retryable: false } };

@@ -166,6 +166,9 @@ export interface UiServerOptions extends CommonUiServerOptions {
    * unfiltered documents query over the supplied heads. The server projects it before delivery.
    */
   runOperation: (operationId: string, input: unknown, signal: AbortSignal, inventory?: HeadSnapshot & { readonly selection?: true }) => Promise<unknown>;
+  /** Opt in only if runOperation handles inventory.selection by returning validated
+   * { heads, skipped } in data. Page-only hosts keep the ordinary browser walk. */
+  supportsInventorySelection?: true;
   /** Process management exists only for CLI-owned local instances. */
   management?: UiManagementOptions;
 }
@@ -830,7 +833,8 @@ async function runOperation(req: Request, options: UiServerOptions, runtime: UiR
   }
   const read = (scope?: HeadSnapshot & { selection?: true }) => options.runOperation(operationId, payload.input, runtime.shutdown.signal, scope);
   // Without a completed snapshot, let the browser walk the ordinary pages with a deadline per read.
-  const response = actionJson(request === undefined || !inventory ? await read(inventory)
+  const response = actionJson(request === undefined || !inventory || !options.supportsInventorySelection
+    ? await read(inventory)
     : await listingAnswer(runtime, request, inventory, read));
   if (inventory) {
     response.headers.set("X-Superbee-Inventory", inventory.revision);

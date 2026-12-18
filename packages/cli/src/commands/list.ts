@@ -2,13 +2,9 @@ import { kindTitleCandidates } from "../kind-title-candidates.js";
 import { renderUsage } from "../output.js";
 // `superbee list` / `superbee query` — query concepts over their frontmatter.
 //
-// Reads through `documents.query.v1` (the filter facets are ANDed; reserved index.md/log.md are
-// always excluded), paged in id order at the operation's own maximum — HEAD projections (id +
-// frontmatter + version), never bodies: every row here reads only frontmatter. The OR sets, the
-// logical progress_status field and --open ride the operation's selection options (Core's
-// `applyQuerySelectionFilters`, as Views use); the newest-first order and the total count are this
-// command's own, over every page. Results default to a UNIFORM, flat row shape
-// ({ id, type, title, timestamp }) so TOON renders them as a compact scannable table; the full
+// Uses the selection behind documents.query.v1 for every matching head (id, frontmatter,
+// version). The CLI owns the newest-first order, total and displayed subset.
+// The default columns are id, type, title and timestamp. The full
 // frontmatter + body of any row is available via `superbee doc read <id>`.
 //
 // Two generic kind capabilities (no per-kind code):

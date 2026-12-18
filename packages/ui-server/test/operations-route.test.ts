@@ -16,7 +16,7 @@ import { UI_READ_OPERATIONS, bootUiServer, type UiServerHandle, type UiServerOpt
 
 const SECRET = "operations-route-secret";
 
-async function boot(runOperation: UiServerOptions["runOperation"], seed?: (bundle: Bundle) => Promise<void>) {
+async function boot(runOperation: UiServerOptions["runOperation"], seed?: (bundle: Bundle) => Promise<void>, supportsInventorySelection?: true) {
   const bundle: Bundle = { root: "mem://ui-operations", backend: new MemoryBackend() };
   await writeDoc(bundle, { id: "tasks/a", frontmatter: { type: "Task", title: "A" }, body: "See [B](/tasks/b.md)." });
   await writeDoc(bundle, { id: "tasks/b", frontmatter: { type: "Task", title: "B" }, body: "" });
@@ -27,7 +27,7 @@ async function boot(runOperation: UiServerOptions["runOperation"], seed?: (bundl
     sessionSecret: SECRET,
     renderDocument: ({ body }) => ({ html: body, bounded: false }),
     serveAsset: () => ({ status: 404, headers: { "content-type": "text/plain; charset=utf-8" }, body: new Uint8Array() }),
-    runOperation,
+    runOperation, supportsInventorySelection,
   });
   return { bundle, server };
 }
@@ -67,6 +67,13 @@ test("the route answers the runner's envelope for the shell's id and input", asy
     assert.equal(read.ok, true);
     assert.equal(read.data.document.id, "tasks/a");
     assert.match(read.data.version, /^sha256:/);
+
+    // Existing hosts that only run wire operations leave selection to the browser.
+    for (const presentation of [{ home: {} }, { titles: ["tasks/a"] }]) {
+      const page = await post(server, { operationId: "documents.query.v1", input: { limit: 100, after: "" }, ...presentation },
+        { "X-Superbee-Inventory": "current" });
+      assert.deepEqual((await page.json()).data.documents.map((head: { id: string }) => head.id), ["tasks/a", "tasks/b"]);
+    }
 
     const edges = (await (await post(server, { operationId: "documents.edges.v1", input: { to: "tasks/b" } })).json()) as {
       data: { edges: unknown[] };
@@ -163,7 +170,7 @@ test("reader titles narrow candidates, respect admission and leave the full Home
       ...h, frontmatter: { title: "  B  ", extra: "detail" },
     }));
     return { ok: true, operationId, data: { heads: documents, skipped: [] } };
-  });
+  }, undefined, true);
   const read = (titles: unknown) => post(server, { operationId, input, titles }, headers);
   try {
     assert.equal((await read([null])).status, 400);
@@ -196,13 +203,20 @@ test("Home selects a complete snapshot even when intermediate pages would exceed
         const id = "tasks/" + (100 + i) + (!wide && i === 99 ? "/" + "x".repeat(520) : "");
         await writeDoc(store, { id, frontmatter: { type: "Task", title: String(i), details: wide ? "x".repeat(6000) : "" }, body: "" });
       }
-    });
+      // A skipped local path can also exceed the wire ID bound, even beyond the sample.
+      for (let i = 0; i <= 20; i++) {
+        const id = "tasks/skipped-" + (i < 20 ? i : "z" + ("/" + "a".repeat(180)).repeat(3));
+        await writeDoc(store, { id, frontmatter: { type: "Task", details: "x".repeat(17000) }, body: "" });
+      }
+    }, true);
     try {
       const body = { operationId, input: { limit: 100, after: "" } };
       const response = await post(server, { ...body, home: {} }, { "X-Superbee-Inventory": "current" });
       const answer = await response.json();
       assert.equal(answer.ok, true, answer.error?.code);
       assert.equal(answer.data.groups[0].total, 103);
+      assert.equal(answer.data.skippedTotal, 21);
+      assert.equal(answer.data.skipped.length, 20);
       assert.equal(calls, 1);
       const page = await (await post(server, body, { "X-Superbee-Inventory": "current" })).json();
       if (wide) assert.equal(page.error.code, "result_too_large");
@@ -231,7 +245,7 @@ test("scattered large heads and long target ids still resolve together across qu
       const details = large ? "x".repeat(16250) : "";
       await writeDoc(store, { id, frontmatter: { type: "Task", title: String(i), details }, body: "" });
     }
-  });
+  }, true);
   const read = (ids: string[]) => post(server, { operationId, input: { limit: 100, after: "" }, titles: ids },
     { "X-Superbee-Inventory": "current" });
   try {
@@ -263,7 +277,7 @@ test("Home pages a single admitted listing and still checks admission on a hit",
     return { ok: true, operationId, data: {
       documents: heads.filter(h => h.id > after).slice(0, limit),
     } };
-  });
+  }, undefined, true);
   const body = { operationId: "documents.query.v1", input: { after: "", limit: 100 } };
   const read = (home: unknown) => post(server, { ...body, home }, { "X-Superbee-Inventory": "current" });
   try {
