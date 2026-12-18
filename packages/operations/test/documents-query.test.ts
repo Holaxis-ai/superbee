@@ -93,12 +93,12 @@ test("the exact filters narrow the heads before the limit", async () => {
 test("match finds late heads before selection, counting and code-unit paging", async () => {
   const docs: Seed = Array.from({ length: 501 }, (_, i) => ["notes/0-" + i, { type: "Decision", stage: "open" }]);
   const hit = { type: "Decision", title: "Pilot report", stage: "open" };
-  docs.push(["notes/z", hit], ["notes/Z", hit], ["notes/A", { ...hit, stage: "done" }], ["notes/B", { ...hit, title: "Draft" }]);
+  docs.push(["notes/alpha", hit], ["notes/Zulu", hit], ["notes/A", { ...hit, stage: "done" }], ["notes/B", { ...hit, title: "Draft" }]);
   const store = await storeWith(docs);
   const query = { match: "  LOT  tes/ cisI", fieldsAnyOf: { stage: ["open"] }, limit: 1 };
   const run = (after: string) => runOperation(documentsQuery, { ...query, after }, { store }, context()).then(ids);
-  assert.deepEqual(await run(""), ["notes/Z"]);
-  assert.deepEqual(await run("notes/Z"), ["notes/z"]);
+  assert.deepEqual(await run(""), ["notes/Zulu"]);
+  assert.deepEqual(await run("notes/Zulu"), ["notes/alpha"]);
   const counted = await runOperation(documentsQuery, { ...query, count: true }, { store }, context());
   assert.ok(counted.ok);
   assert.equal(counted.data.count, 2);
