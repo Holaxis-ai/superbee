@@ -115,6 +115,8 @@ describe("createChangeStream", () => {
 
     expect(changes).toEqual([CHANGE]);
     expect(resyncs).toHaveLength(0);
+    sources[0]!.emit({ ...CHANGE, reset: true });
+    expect(resyncs).toHaveLength(1);
   });
 
   it("a retryable drop followed by the browser's own reconnect fires resync exactly once", () => {

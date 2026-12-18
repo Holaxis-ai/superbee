@@ -12,7 +12,7 @@ import { withReadDeadline } from "./read.js";
  * A page's HTML never rides the model/query path: only its registry doc (frontmatter) is read
  * here; the bytes travel opaquely from the nonce route to the View host.
  */
-import { getDoc, parseErrorEnvelope, runOperation } from "./client.js";
+import { ApiError, getDoc, parseErrorEnvelope, runOperation } from "./client.js";
 import type { Edge, Frontmatter } from "./types.js";
 import type { ActionConfirmation, ActionPrepareResult, ActionTerminalResult, DocumentAction, SharingSummary, WorkspaceSummaryEntry } from "@superbee/ui-server";
 import { parseRegisteredPage, type BridgeCapability } from "../pages/registry.js";
@@ -134,6 +134,7 @@ export interface ModelKind {
  * with no Kinds (a display aid, not primary data).
  */
 export interface KindContext {
+  modelRevision?: string;
   kinds: ModelKind[];
   /** Internal storage edition, when the bundle metadata could be read. */
   okfVersion?: string;
@@ -141,9 +142,12 @@ export interface KindContext {
 
 export async function fetchKindContext(): Promise<KindContext> {
   try {
-    const data = await runOperation<{ okfVersion: string; model: { kinds: ModelKind[] } }>("bundles.model.v1", {});
-    return { kinds: data.model.kinds, okfVersion: data.okfVersion };
-  } catch {
+    let modelRevision: string | undefined;
+    const data = await runOperation<{ okfVersion: string; model: { kinds: ModelKind[] } }>("bundles.model.v1", {},
+      headers => { modelRevision = headers.get("X-Superbee-Model") ?? undefined; });
+    return { kinds: data.model.kinds, okfVersion: data.okfVersion, modelRevision };
+  } catch (error) {
+    if (error instanceof ApiError && [401, 403, 429].includes(error.status)) throw error;
     return { kinds: [] };
   }
 }

@@ -12,3 +12,17 @@ export async function mapFileReads<T, R>(items: readonly T[], read: (item: T) =>
   }
   return results;
 }
+
+/** Path stamps use lstat without opening handles, so they can run in wider batches. */
+export async function* stampBatches<T>(
+  paths: readonly string[],
+  contentStamp: (path: string) => Promise<T>,
+  beforeBatch?: () => void,
+) {
+  const width = 64;
+  for (let start = 0; start < paths.length; start += width) {
+    beforeBatch?.();
+    const batch = paths.slice(start, start + width);
+    yield { batch, stamps: await Promise.all(batch.map(path => contentStamp(path))) };
+  }
+}

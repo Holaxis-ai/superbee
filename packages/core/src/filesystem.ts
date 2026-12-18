@@ -9,7 +9,7 @@ import {
 } from "./filesystem-lock.js";
 import type { Bundle, InitBundleOptions } from "./types.js";
 
-export { FilesystemBackend } from "./backend.js";
+export { FilesystemBackend, localInventoryFingerprint } from "./backend.js";
 export type { FilesystemBackendOptions, FilesystemHostPolicy } from "./filesystem-host.js";
 
 export interface FilesystemRuntime {

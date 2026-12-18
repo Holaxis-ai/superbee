@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listAllHeadsReport } from "../api/client.js";
 import type { HeadsListing } from "../api/types.js";
 import { fetchKindContext } from "../api/pages.js";
+import { POLL_INTERVAL_MS } from "./queryClient.js";
 import { getInterceptorStatus } from "./interceptor.js";
 import { subscribeToChanges, subscribeToResync } from "../pages/pageEvents.js";
 
@@ -11,14 +12,22 @@ const kinds = { queryKey: ["kinds"] };
 export const REFRESH_DELAY_MS = 300;
 
 /** One observer per screen. Browse and Activity render the same completed listing. */
-export function useListing({ headsEnabled = true } = {}) {
+export function useListing({ headsEnabled = true, modelRevision }: { headsEnabled?: boolean; modelRevision?: string } = {}) {
   const client = useQueryClient();
   const headsQuery = useQuery({
     ...heads,
     enabled: headsEnabled,
     queryFn: () => listAllHeadsReport(client.getQueryData<HeadsListing>(heads.queryKey)),
   });
-  const kindsQuery = useQuery({ ...kinds, queryFn: fetchKindContext, refetchInterval: false });
+  // The normal document poll also detects a missed convention change. Avoid
+  // reloading an unchanged model, and recover a failed best-effort read.
+  const observed = modelRevision ?? (headsEnabled ? headsQuery.data?.modelRevision : undefined);
+  const kindsQuery = useQuery({
+    ...kinds,
+    queryFn: fetchKindContext,
+    refetchInterval: ({ state }) => getInterceptorStatus() === "ok" &&
+      (!observed || observed !== state.data?.modelRevision) ? POLL_INTERVAL_MS : false,
+  });
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;

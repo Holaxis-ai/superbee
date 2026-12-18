@@ -26,6 +26,7 @@ import type { DocumentOffersSnapshot } from "@superbee/ui-server";
 import { setInterceptorStatus } from "../query/interceptor.js";
 
 export interface ChangeEvent {
+  reset?: true;
   docs: { changed: { id: string; version: string }[]; removed: string[] };
   blobs: { changed: { key: string; version: string }[]; removed: string[] };
 }
@@ -156,7 +157,11 @@ export function createChangeStream(
       }
       if (!parsed?.docs || !Array.isArray(parsed.docs.changed) || !Array.isArray(parsed.docs.removed) ||
           !parsed.blobs || !Array.isArray(parsed.blobs.changed) || !Array.isArray(parsed.blobs.removed)) return;
-      for (const l of changeListeners) l(parsed);
+      if (parsed.reset) {
+        for (const l of resyncListeners) l();
+      } else {
+        for (const l of changeListeners) l(parsed);
+      }
     };
     es.onerror = () => {
       if (source !== es) return;

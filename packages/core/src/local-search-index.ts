@@ -31,6 +31,7 @@ import type { EdgeFacetV1, EdgeHeadV1, EdgePositionV1, EdgeSelectionV1, EdgeSour
 import { assertWalkBounds } from "./edges/walk.js";
 import { deriveRelationshipSource, readBundleOkfVersion } from "./engine.js";
 import { InvalidInputError } from "./errors.js";
+import { stampBatches } from "./filesystem-read-window.js";
 import { headsDigest } from "./heads-digest.js";
 import { sha256HexOfUtf8 } from "./sha256.js";
 import {
@@ -83,8 +84,6 @@ const BATCH = 128;
  * segments, so fewer, larger commits build faster, while a bound keeps the lock and memory short. */
 const WRITE_CHANGES = 2_048;
 const WRITE_TEXT_UNITS = 16 * 1024 * 1024;
-/** Files stamped at once. */
-const STAMP_CONCURRENCY = 64;
 /** How long a search waits for another process's write transaction. */
 const BUSY_TIMEOUT_MS = 10_000;
 
@@ -652,11 +651,8 @@ async function refresh(
 
   const ids = await backend.list();
   const stale: { id: string; stamp: ContentStampV1 | undefined }[] = [];
-  for (let start = 0; start < ids.length; start += STAMP_CONCURRENCY) {
-    stopIfAsked(stop);
-    const batch = ids.slice(start, start + STAMP_CONCURRENCY);
-    // Each stamp is taken before its file is read, so a write after it moves the stamp again.
-    const stamps = await Promise.all(batch.map((id) => contentStamp(id)));
+  // Take every stamp before reading its file, so a later write moves the stamp again.
+  for await (const { batch, stamps } of stampBatches(ids, contentStamp, () => stopIfAsked(stop))) {
     for (const [index, id] of batch.entries()) {
       const stamp = stamps[index];
       const row = manifest.get(id);

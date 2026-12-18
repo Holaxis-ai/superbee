@@ -92,6 +92,23 @@ describe("DocumentBrowser", () => {
     }
   });
 
+  it("repairs a missed Kind change on poll, then stops querying the unchanged model", async () => {
+    vi.useFakeTimers();
+    runtimeClient.clear();
+    vi.mocked(listAllHeadsReport).mockResolvedValue({ heads: HEADS, skipped: [], modelRevision: "new" });
+    vi.mocked(fetchKindContext).mockResolvedValueOnce({ kinds: [], modelRevision: "old" })
+      .mockResolvedValue({ kinds: [], modelRevision: "new" });
+    try {
+      await act(async () => root.render(<QueryClientProvider client={runtimeClient}><Browser /></QueryClientProvider>));
+      await act(async () => { await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 3); });
+      expect(fetchKindContext).toHaveBeenCalledTimes(2);
+      expect(runtimeClient.getQueryData(["kinds"])).toMatchObject({ modelRevision: "new" });
+    } finally {
+      runtimeClient.clear();
+      vi.useRealTimers();
+    }
+  });
+
   const groupByKind = (kind: string): HTMLElement =>
     [...container.querySelectorAll(".browse-group")].find((g) => g.querySelector(".browse-group-kind")?.textContent === kind) as HTMLElement;
 
