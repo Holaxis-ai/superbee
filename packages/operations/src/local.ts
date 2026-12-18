@@ -384,3 +384,6 @@ export const localOperations: readonly LocalOperation[] = Object.freeze([
   local(recipesPreviewInstall, (all) => all),
   local(viewsList, (all) => all),
 ]);
+
+export { selectLocalDocuments, selectLocalInventory } from "./documents-query.js";
+export { selectViews } from "./views-list.js";

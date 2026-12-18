@@ -17,7 +17,7 @@ export interface HeadPage {
 }
 
 // The watcher and documents.query both use code-unit id order.
-function headIndex(heads: readonly HeadResult[], id: string): number {
+export function headIndex(heads: readonly HeadResult[], id: string): number {
   let lo = 0, hi = heads.length;
   while (lo < hi) {
     const mid = Math.floor((lo + hi) / 2);

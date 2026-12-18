@@ -45,21 +45,17 @@ import {
   readKindField,
   progressStatusCoordinate,
   projectKindForAuthoring,
-  type Bundle,
-  type HeadResult,
   type KindRegistry,
   type QueryFilter,
   isPermissionDeniedSkip,
 } from "@superbee/core";
 import {
-  QUERY_MAX_DOCUMENTS,
-  QUERY_MAX_SKIPPED,
   QUERY_OVERSIZED_HEAD_REASON,
   QUERY_UNENCODABLE_HEAD_REASON,
-  documentsQuery,
 } from "@superbee/operations";
 import { backendFor } from "@superbee/core/bundle-ops";
-import { cliOperationContext, runLenient } from "../local-operations.js";
+import { selectLocalDocuments } from "@superbee/operations/local";
+import { cliOperationContext } from "../local-operations.js";
 import { openReadBundle } from "../read-bundle.js";
 import { currentExistingGitBoard } from "../runtime-context.js";
 import { parseLeafOrUsage } from "../args.js";
@@ -118,6 +114,7 @@ Results are ordered by each document's meaningful change time, newest first (v0.
 when present, otherwise \`timestamp\`); invalid or missing times sort last, with canonical ID ties.
 Use the logical field name progress_status when querying workflow state. Superbee resolves the
 bundle's compatible storage coordinate through each document's declared Kind.
+Skipped documents are reported by ID and reason, even when the display limit hides matches.
 `;
 }
 
@@ -266,20 +263,17 @@ export async function list(argv: string[], deps: Partial<ListCliDeps> = {}): Pro
   // A corrupt document (unparseable YAML frontmatter) is skipped and reported, never allowed to
   // fail the whole scan — one bad file must not blind the agent to every other doc (AXI §5/§6).
   // Head projections, not full docs: every row below reads only id + frontmatter.
-  const skipped: { id: string; reason: string }[] = [];
-  // The OR sets, the logical progress_status field and --open are the operation's selection, so
-  // each page holds only matches.
   const fieldsAnyOf = { ...orFieldSets, ...(progressFieldSet ? { [PROGRESS_STATUS_FIELD]: progressFieldSet } : {}) };
-  const queried = await queryEveryHead(
-    bundle,
+  const { heads, skipped } = await selectLocalDocuments(
+    backendFor(bundle),
     {
       ...filter,
       ...(Object.keys(fieldsAnyOf).length > 0 ? { fieldsAnyOf } : {}),
       ...(values.open ? { open: true } : {}),
     },
-    skipped,
+    cliOperationContext(),
   );
-  let docs = queried.heads;
+  let docs = heads;
 
   // Registry cache: loaded AT MOST once per invocation, on demand — only --open's no-op line and the
   // two kind-column forks need it here; the operation loads its own for the selection.
@@ -442,7 +436,8 @@ export async function list(argv: string[], deps: Partial<ListCliDeps> = {}): Pro
   if (skipped.length > 0) {
     out.skipped = skipped;
     const denied = skipped.filter(isPermissionDeniedSkip).length;
-    const { oversized, unencodable } = queried;
+    const oversized = skipped.filter(row => row.reason === QUERY_OVERSIZED_HEAD_REASON).length;
+    const unencodable = skipped.filter(row => row.reason === QUERY_UNENCODABLE_HEAD_REASON).length;
     if (skipped.length > denied + oversized + unencodable) {
       help.push(
         `${skipped.length - denied - oversized - unencodable} document(s) skipped (unparseable frontmatter) — run \`${readHelp()}\` for the full error, then fix the YAML`,
@@ -451,7 +446,6 @@ export async function list(argv: string[], deps: Partial<ListCliDeps> = {}): Pro
     if (oversized > 0) help.push(`${oversized} document(s) skipped (frontmatter too large to list) — read each with \`${readHelp()}\``);
     if (unencodable > 0) help.push(`${unencodable} document(s) skipped (frontmatter holds a value the listing cannot encode) — read each with \`${readHelp()}\``);
     if (denied > 0) help.push(`${denied} document(s) skipped (could not be read: permission denied); make those files readable by your user`);
-    if (queried.unnamed) help.push("More unparseable documents may have been left out unnamed; fix the named ones and list again");
   }
   // --open on a bundle with zero terminal declarations is a structural no-op (nothing to exclude) —
   // said explicitly so the flag is never silently meaningless.
@@ -494,84 +488,4 @@ export async function list(argv: string[], deps: Partial<ListCliDeps> = {}): Pro
   }
   if (help.length > 0) out.help = help;
   stdout(render(out, resolveMode(values)));
-}
-
-interface QueriedHeads {
-  readonly heads: HeadResult[];
-  /** Heads over the operation's frontmatter bound, skipped and named. */
-  readonly oversized: number;
-  /** Heads whose frontmatter the operation cannot encode, skipped and named. */
-  readonly unencodable: number;
-  /** True when a page named as many unparsable documents as the operation names, so more may
-   * have been left out unnamed. */
-  readonly unnamed: boolean;
-}
-
-/**
- * Every head matching `filter`, in id order, through `documents.query.v1` one page of at most its
- * maximum at a time. Documents the operation leaves out (unparsable, over its frontmatter bound, or
- * not encodable as JSON) are added to `skipped` with its reason. A page that names as many as the
- * operation names is retried in smaller pages. Consecutive skips can still exceed that bound.
- */
-async function queryEveryHead(
-  bundle: Bundle,
-  filter: QueryFilter & { fieldsAnyOf?: Record<string, string[]>; open?: boolean },
-  skipped: { id: string; reason: string }[],
-): Promise<QueriedHeads> {
-  // The bundle folder is listed once per command and every page reuses those ids; a store without a
-  // head index would otherwise walk the folder again for each page. Kept here, not in the shared
-  // local ports, so a long-lived caller never reuses a stale listing.
-  const backend = backendFor(bundle);
-  const listings = new Map<string | undefined, Promise<string[]>>();
-  const store = new Proxy(backend, {
-    get(target, property) {
-      if (property === "list")
-        return (prefix?: string) => {
-          let listing = listings.get(prefix);
-          if (listing === undefined) {
-            listing = target.list(prefix);
-            listings.set(prefix, listing);
-          }
-          return listing.then((ids) => ids.slice());
-        };
-      const value = Reflect.get(target, property, target);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
-  const context = cliOperationContext();
-  const heads: HeadResult[] = [];
-  const named = new Set<string>();
-  let oversized = 0;
-  let unencodable = 0;
-  const name = (skips: readonly { id: string; reason: string }[] = []) => {
-    for (const skip of skips) {
-      if (named.has(skip.id)) continue;
-      named.add(skip.id);
-      skipped.push({ id: skip.id, reason: skip.reason });
-      if (skip.reason === QUERY_OVERSIZED_HEAD_REASON) oversized++;
-      else if (skip.reason === QUERY_UNENCODABLE_HEAD_REASON) unencodable++;
-    }
-  };
-  let unnamed = false;
-  let after = "";
-  let limit = QUERY_MAX_DOCUMENTS;
-  for (;;) {
-    const page = await runLenient(documentsQuery, { store }, { ...filter, order: "id", after, limit }, context);
-    if ((page.skipped?.length ?? 0) >= QUERY_MAX_SKIPPED) {
-      if (limit > 1) {
-        // Smaller pages can separate skips with matching rows between them.
-        limit = Math.ceil(limit / 2);
-        continue;
-      }
-      unnamed = true;
-    }
-    name(page.skipped);
-    heads.push(...(page.documents as HeadResult[]));
-    const last = page.documents.at(-1);
-    // A short page is the last one: the operation reads until its limit is met or the ids run out.
-    if (last === undefined || page.documents.length < limit) break;
-    after = last.id;
-    limit = QUERY_MAX_DOCUMENTS;
-  }
-  return { heads, oversized, unencodable, unnamed };
 }

@@ -788,7 +788,7 @@ test("list --limit caps rows: count=total, shown=cap, and a --limit 0 truncation
   }
 });
 
-test("list reads every page of documents.query.v1: --limit 0 lists past 100, an oversized head is skipped and named", async () => {
+test("list reports all matches and every skip even beyond a query page", async () => {
   const dir = await tempDir();
   try {
     const bundle: Bundle = { root: dir };
@@ -819,7 +819,7 @@ test("list reads every page of documents.query.v1: --limit 0 lists past 100, an 
     const ids = (all.docs as Array<{ id: string }>).map((d) => d.id);
     assert.equal(all.count, 230);
     assert.equal(ids.length, 230);
-    assert.equal(new Set(ids).size, 230, "no row repeats across pages");
+    assert.equal(new Set(ids).size, 230, "no row repeats");
     assert.ok(!ids.includes("notes/n150-big"));
     assert.deepEqual(
       (all.skipped as Array<{ id: string; reason: string }>).map((skip) => skip.id).sort(),
@@ -828,7 +828,6 @@ test("list reads every page of documents.query.v1: --limit 0 lists past 100, an 
     const help = all.help as string[];
     assert.ok(help.some((line) => /1 document\(s\) skipped \(frontmatter too large to list\)/.test(line)));
     assert.ok(help.some((line) => /27 document\(s\) skipped \(unparseable frontmatter\)/.test(line)));
-    assert.ok(!help.some((line) => /left out unnamed/.test(line)));
 
     const page = await runJson(["--prefix", "notes/", "--dir", dir]);
     assert.equal(page.count, 230, "count is every match, past one operation page");
@@ -840,7 +839,12 @@ test("list reads every page of documents.query.v1: --limit 0 lists past 100, an 
     }
     const crowded = await runJson(["--prefix", "notes/", "--limit", "0", "--dir", dir]);
     assert.equal(crowded.count, 230);
-    assert.ok((crowded.help as string[]).some((line) => /left out unnamed/.test(line)));
+    const allSkipped = (crowded.skipped as Array<{ id: string }>).map((row) => row.id);
+    assert.deepEqual(allSkipped.sort(), [
+      ...(all.skipped as Array<{ id: string }>).map((row) => row.id),
+      ...Array.from({ length: 21 }, (_, i) => "notes/n200-bad-" + String(i).padStart(2, "0")),
+    ].sort());
+    assert.ok((crowded.help as string[]).some((line) => line.includes("48 document(s) skipped (unparseable frontmatter)")));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

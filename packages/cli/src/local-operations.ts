@@ -8,20 +8,18 @@ import { backendFor } from "@superbee/core/bundle-ops";
 import type { StorageBackend } from "@superbee/core/storage";
 import {
   OperationRefusal,
-  VIEWS_PAGE_SIZE,
   answerSchema,
   documentsVerifyContract,
   jsonSchema,
   runOperation,
   runParsed,
-  viewsList,
   type Operation,
   type OperationAnswer,
   type OperationContext,
   type RefusalAnswer,
   type ViewRow,
 } from "@superbee/operations";
-import { localOperations, localPorts, type LocalPorts } from "@superbee/operations/local";
+import { localOperations, localPorts, selectLocalInventory, selectViews, type LocalPorts } from "@superbee/operations/local";
 import { operationTool, type OperationTool } from "@superbee/operations/tools";
 import type { z } from "zod";
 import { assertActorAcceptedByBundle } from "./actor.js";
@@ -79,23 +77,13 @@ export function localBundlePorts(
  */
 export const runLenient = runParsed;
 
-/** Every registered View in `bundle`, in id order: each page of `views.list.v1`, as `view list` and
- * the web launcher list them. A refusal is said as the CLI says the failure behind it. */
+/** The CLI launcher needs every registration in id order. */
 export async function localViews(bundle: Bundle, context: OperationContext = cliOperationContext()): Promise<ViewRow[]> {
-  const store = backendFor(bundle);
-  const views: ViewRow[] = [];
-  let after: string | undefined;
-  do {
-    let page: Awaited<ReturnType<typeof viewsList.run>>;
-    try {
-      page = await runLenient(viewsList, { store }, { limit: VIEWS_PAGE_SIZE, ...(after === undefined ? {} : { after }) }, context);
-    } catch (error) {
-      throw operationFailure(error);
-    }
-    views.push(...page.views);
-    after = page.next;
-  } while (after !== undefined);
-  return views;
+  try {
+    return await selectViews(backendFor(bundle), context);
+  } catch (error) {
+    throw operationFailure(error);
+  }
 }
 
 /** The bundle id a local relationship cursor names: this folder's root, hashed, so a cursor from
@@ -310,7 +298,7 @@ export async function runLocalOperation(
     readonly producer?: string;
     readonly search?: LocalSearchDeps;
     readonly signal?: AbortSignal;
-    readonly inventory?: import("@superbee/operations").QueryPorts["inventory"];
+    readonly inventory?: import("@superbee/operations").QueryPorts["inventory"] & { readonly selection?: true };
     readonly operations?: readonly string[];
   } = {},
 ): Promise<OperationAnswer> {
@@ -332,8 +320,12 @@ export async function runLocalOperation(
     ...(options.operations === undefined ? {} : { operations: options.operations }),
   });
   try {
-    if (options.inventory && operationId === "documents.query.v1") Object.assign(ports, { inventory: options.inventory });
-    return await operation.answer(input, ports, cliOperationContext(options.signal));
+    const context = cliOperationContext(options.signal);
+    if (options.inventory && operationId === "documents.query.v1") {
+      if (options.inventory.selection) return await selectLocalInventory(ports.store, options.inventory, context);
+      Object.assign(ports, { inventory: options.inventory });
+    }
+    return await operation.answer(input, ports, context);
   } finally {
     ports.close();
   }

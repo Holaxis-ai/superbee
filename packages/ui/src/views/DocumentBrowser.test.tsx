@@ -115,6 +115,15 @@ describe("DocumentBrowser", () => {
   const groupByKind = (kind: string): HTMLElement =>
     [...container.querySelectorAll(".browse-group")].find((g) => g.querySelector(".browse-group-kind")?.textContent === kind) as HTMLElement;
 
+  it("reports the full number of unreadable documents with a bounded sample", async () => {
+    const skipped = Array.from({ length: 25 }, (_, i) => ({ id: "tasks/bad-" + i, reason: "bad indentation" }));
+    vi.mocked(listHome).mockResolvedValue(prepareHome(HEADS, skipped)());
+    await render();
+    expect(container.textContent).toContain("25 documents could not be read");
+    expect(container.textContent).toContain("Showing the first 20");
+    expect(container.textContent).not.toContain("tasks/bad-24");
+  });
+
   it("names a document the listing skipped for invalid frontmatter, above the rest of the bundle", async () => {
     vi.mocked(listHome).mockResolvedValue({
       ...home({}),

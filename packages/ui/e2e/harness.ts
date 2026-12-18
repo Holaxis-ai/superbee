@@ -12,7 +12,7 @@ import type { Readable } from "node:stream";
 import { gzipSync } from "node:zlib";
 import type { Frontmatter } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
-import { localOperations, localPorts } from "@superbee/operations/local";
+import { localOperations, localPorts, selectLocalInventory } from "@superbee/operations/local";
 import type { Frame, FrameLocator, Page, Request } from "@playwright/test";
 import {
   bootUiServer,
@@ -513,11 +513,12 @@ export async function bootUiServerInProcess(opts: { dir: string; port?: number; 
     serveAsset: createEmbeddedAssetHandler(assets),
     resolveBundleDisplayName: async () => path.basename(opts.dir),
     // The shell's reads, as the CLI runs them: the local read operations over the bundle's store.
-    runOperation: async (operationId, input, signal) => {
+    runOperation: async (operationId, input, signal, inventory) => {
       const operation = localOperations.find(({ contract }) => contract.id === operationId && contract.writes !== true);
       if (!operation) return { ok: false, operationId, error: { code: "unknown_operation", message: operationId, retryable: false } };
       const context = { requestId: "e2e", now: new Date(), deadline: new Date(8.64e15), signal };
-      return operation.answer(input, localPorts(backendFor(bundle)), context);
+      if (inventory?.selection) return selectLocalInventory(backendFor(bundle), inventory, context);
+      return operation.answer(input, Object.assign(localPorts(backendFor(bundle)), { inventory }), context);
     },
   });
 }

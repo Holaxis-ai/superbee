@@ -102,7 +102,7 @@ test("a sparse filter reads in growing batches, not one small pass after another
   );
   backend.batches = [];
   // Every match (a count, or newest first) starts small and grows the same way.
-  await queryLimitedHeads(backend, { type: "absent" }, 1, active, "id", undefined, { every: true });
+  await queryLimitedHeads(backend, { type: "absent" }, "all", active);
   assert.deepEqual(
     backend.batches.map((b) => b.length),
     [32, 64, 128, 256, 512, 512, 481],
@@ -239,7 +239,7 @@ test("native id pages refill past skipped and rejected candidates without enumer
   assert.equal(calls[1]![0], "notes/0004");
   assert.ok(calls.reduce((n, [, size]) => n + size, 0) < all.length);
   const before = calls.length;
-  assert.equal((await queryLimitedHeads(native, {}, 2, active, "id", undefined, { after: "", every: true })).length, 40);
+  assert.equal((await queryLimitedHeads(native, {}, "all", active, "id", undefined, { after: "" })).length, 40);
   assert.equal(calls.length, before);
 });
 
