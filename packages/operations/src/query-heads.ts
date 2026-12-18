@@ -106,14 +106,54 @@ export async function queryLimitedHeads(
     }
     return result;
   }
-  if (backend.queryHeads) {
-    try {
-      const heads = await queryHeads(backend, filter, options);
+  // A page bounds candidates, never matches. Both storage paths refill after Core filtering,
+  // section checks and selection. A native adapter can ignore the hint and answer once.
+  const wanted = order === "newest" || paging.every ? Infinity : limit;
+  async function collect(read: (size: number) => Promise<{ heads: HeadResult[]; more: boolean }>) {
+    const selected: HeadResult[] = [];
+    let size = 0;
+    let matched = 0;
+    while (selected.length < wanted) {
       checkActive();
-      return ordered(await select(heads.filter(inSection)));
+      const needed = wanted - selected.length;
+      // Grow sparse walks, but read exactly one page when every candidate matches.
+      if (wanted === Infinity) size = size === 0 ? FIRST_BATCH : Math.min(MAX_BATCH, size * 2);
+      else if (size === 0) size = Math.min(MAX_BATCH, needed);
+      else if (matched === 0) size = Math.min(MAX_BATCH, size * 2);
+      else size = Math.min(MAX_BATCH, Math.max(needed, Math.ceil((needed * size) / matched)));
+      const { heads, more } = await read(size);
+      checkActive();
+      const kept = await select(heads.filter(inSection));
+      matched = kept.length;
+      for (const head of kept) selected.push(head);
+      if (!more) break;
+    }
+    return ordered(selected);
+  }
+  if (backend.queryHeads) {
+    let cursor = after;
+    try {
+      return await collect(async (size) => {
+        let more = false;
+        const start = cursor;
+        if (start === undefined || paging.every) return { heads: await queryHeads(backend, filter, options), more };
+        const heads = await queryHeads(backend, filter, {
+          ...options,
+          page: {
+            after: start,
+            limit: size,
+            onMore(id) {
+              if (more || id <= start) throw new Error("Native query cursor did not advance");
+              cursor = id;
+              more = true;
+            },
+          },
+        });
+        // An adapter may need the complete projection partway through a walk.
+        return { heads: heads.filter(({ id }) => id > start), more };
+      });
     } catch (error) {
-      // A native head projection fails as a whole on one unparsable document. With a skip sink,
-      // fall back to the bounded per-document scan, which names that document and reads the rest.
+      // Older stores may reject a malformed projection instead of naming the skipped document.
       if (!onSkip || malformedDetail(error) === null) throw error;
       checkActive();
     }
@@ -121,35 +161,14 @@ export async function queryLimitedHeads(
   const listed = await backend.list(filter.prefix);
   const ids =
     after === undefined ? listed.slice().sort(compareCodeUnits) : listed.filter(afterCursor).sort(compareCodeUnits);
-  checkActive();
-  const wanted = order === "newest" || paging.every ? Infinity : limit;
-  const selected: HeadResult[] = [];
-  // Each batch is one Core read pass, and a pass has a fixed cost (the store's edition and its
-  // directory observation), so a walk reads few batches, and reads little past its limit, because a
-  // document read past it is read again by the next page. The first batch reads exactly what the
-  // limit still needs, so a page of matching ids reads nothing past itself. Each later one reads
-  // what the rest of the limit needs at the share of the last batch that matched, or double the
-  // last batch when none of it did. A walk that needs every match reads nothing past its end, so
-  // it doubles from FIRST_BATCH. No batch reads more than MAX_BATCH.
-  let size = 0;
-  let matched = 0;
-  for (let offset = 0; offset < ids.length && selected.length < wanted; ) {
-    checkActive();
-    const needed = wanted - selected.length;
-    if (wanted === Infinity) size = size === 0 ? FIRST_BATCH : Math.min(MAX_BATCH, size * 2);
-    else if (size === 0) size = Math.min(MAX_BATCH, needed);
-    // A batch with no match says little about where matches start: double.
-    else if (matched === 0) size = Math.min(MAX_BATCH, size * 2);
-    else size = Math.min(MAX_BATCH, Math.max(needed, Math.ceil((needed * size) / matched)));
+  let offset = 0;
+  return collect(async (size) => {
+    if (!ids.length) return { heads: [], more: false };
     const batch = ids.slice(offset, offset + size);
     offset += batch.length;
     const heads = await queryHeads(checkedScanStore(backend, batch), filter, options);
-    checkActive();
-    const kept = await select(heads.filter(inSection));
-    matched = kept.length;
-    selected.push(...kept);
-  }
-  return ordered(selected);
+    return { heads, more: offset < ids.length };
+  });
 }
 
 /** Check batch identity and normalize foreign parser errors on both local inventories and head scans. */

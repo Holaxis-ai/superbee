@@ -418,7 +418,7 @@ export interface StorageBackend {
    */
   queryHeads?(
     filter?: QueryFilter,
-    options?: { onSkip?: (skip: { id: ConceptId; reason: string }) => void },
+    options?: HeadQueryOptions,
   ): Promise<HeadResult[]>;
 
   /**
@@ -448,6 +448,15 @@ export interface InitBundleOptions {
    * `VersionConflict` instead of opening the existing bundle. Default false (open-or-create).
    */
   expectNew?: boolean;
+}
+
+/** A native store may ignore the entire page hint and return its usual complete projection.
+ * If honored, visit up to limit candidates strictly after the cursor in UTF-16 id order.
+ * Before returning a partial scan, report its last visited id once, even if every candidate
+ * was skipped. Core still filters the rows. This is never a client-visible result limit. */
+export interface HeadQueryOptions {
+  onSkip?: (skip: { id: ConceptId; reason: string }) => void;
+  page?: { after: string; limit: number; onMore: (lastVisited: ConceptId) => void };
 }
 
 /** Filter for {@link query}. Provided facets are ANDed; reserved files are always excluded. */
