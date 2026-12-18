@@ -92,17 +92,20 @@ describe("DocumentBrowser", () => {
     }
   });
 
-  it("repairs a missed Kind change on poll, then stops querying the unchanged model", async () => {
+  it("recovers from a failed model and a temporary edition seen between identical scans", async () => {
     vi.useFakeTimers();
     runtimeClient.clear();
-    vi.mocked(listAllHeadsReport).mockResolvedValue({ heads: HEADS, skipped: [], modelRevision: "new" });
-    vi.mocked(fetchKindContext).mockResolvedValueOnce({ kinds: [], modelRevision: "old" })
-      .mockResolvedValue({ kinds: [], modelRevision: "new" });
+    vi.mocked(listAllHeadsReport).mockResolvedValue({ heads: HEADS, skipped: [], revision: "same" });
+    vi.mocked(fetchKindContext).mockResolvedValueOnce({ kinds: [] })
+      .mockResolvedValueOnce({ kinds: [], okfVersion: "0.3" })
+      .mockResolvedValue({ kinds: [], okfVersion: "0.2" });
     try {
       await act(async () => root.render(<QueryClientProvider client={runtimeClient}><Browser /></QueryClientProvider>));
       await act(async () => { await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 3); });
       expect(fetchKindContext).toHaveBeenCalledTimes(2);
-      expect(runtimeClient.getQueryData(["kinds"])).toMatchObject({ modelRevision: "new" });
+      expect(runtimeClient.getQueryData(["kinds"])).toMatchObject({ okfVersion: "0.3" });
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(runtimeClient.getQueryData(["kinds"])).toMatchObject({ okfVersion: "0.2" });
     } finally {
       runtimeClient.clear();
       vi.useRealTimers();

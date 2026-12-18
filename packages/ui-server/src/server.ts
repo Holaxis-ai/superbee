@@ -753,14 +753,10 @@ async function runOperation(req: Request, options: UiServerOptions, runtime: UiR
     });
   }
   // Only the shell's explicit Browse walk accepts the last completed watcher scan.
-  const snapshot = runtime.watcher?.current();
   const inventory = operationId === "documents.query.v1" && req.headers.get("X-Superbee-Inventory") === "current"
-    ? snapshot
+    ? runtime.watcher?.current()
     : undefined;
   const response = actionJson(await options.runOperation(operationId, payload.input, runtime.shutdown.signal, inventory));
-  if (snapshot && (inventory || operationId === "documents.read.v1" || operationId === "bundles.model.v1")) {
-    response.headers.set("X-Superbee-Model", snapshot.modelRevision);
-  }
   if (inventory) {
     response.headers.set("X-Superbee-Inventory", inventory.revision);
     const edit = inventory.edit;

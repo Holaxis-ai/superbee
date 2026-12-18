@@ -58,15 +58,7 @@ test("the route answers the runner's envelope for the shell's id and input", asy
   const { bundle, server } = await boot((id, input, signal) => runner!(id, input, signal));
   runner = readsOver(bundle);
   try {
-    const response = await post(server, { operationId: "documents.read.v1", input: { documentId: "tasks/a" } });
-    const model = response.headers.get("X-Superbee-Model");
-    assert.ok(model);
-    for (const operationId of ["documents.query.v1", "bundles.model.v1"]) {
-      const page = await post(server, { operationId, input: {} }, { "X-Superbee-Inventory": "current" });
-      assert.equal(page.headers.get("X-Superbee-Model"), model);
-      await page.text();
-    }
-    const read = (await response.json()) as {
+    const read = (await (await post(server, { operationId: "documents.read.v1", input: { documentId: "tasks/a" } })).json()) as {
       ok: boolean;
       data: { document: { id: string; body: string }; version: string };
     };

@@ -59,7 +59,7 @@ export async function runOperation<T>(operationId: string, input: Record<string,
       method: "POST",
       signal,
       headers: { "content-type": "application/json", "X-Requested-With": "superbee-ui",
-        ...(observe && operationId === "documents.query.v1" ? { "X-Superbee-Inventory": "current" } : {}),
+        ...(observe ? { "X-Superbee-Inventory": "current" } : {}),
       },
       credentials: "same-origin",
       body: JSON.stringify({ operationId, input }),
@@ -90,7 +90,6 @@ export async function listAllHeadsReport(previous?: HeadsListing): Promise<Heads
 
 async function walkAllHeads(previous?: HeadsListing): Promise<HeadsListing | undefined> {
   let revision: string | null = null;
-  let modelRevision: string | undefined;
   async function readPage(after: string) {
     let token: string | null = null;
     let edit = "";
@@ -98,7 +97,6 @@ async function walkAllHeads(previous?: HeadsListing): Promise<HeadsListing | und
       "documents.query.v1", { limit: QUERY_PAGE, after }, headers => {
         token = headers.get("X-Superbee-Inventory");
         edit = headers.get("X-Superbee-Edit") ?? "";
-        modelRevision = headers.get("X-Superbee-Model") ?? undefined;
       },
     );
     return { ...page, token, edit };
@@ -126,7 +124,7 @@ async function walkAllHeads(previous?: HeadsListing): Promise<HeadsListing | und
               rows.every((row, offset) => row.id === previous.heads[start + offset]!.id)) {
             const updated = previous.heads.slice();
             updated.splice(start, rows.length, ...rows);
-            return { ...previous, revision, modelRevision, heads: updated };
+            return { ...previous, revision, heads: updated };
           }
         }
       }
@@ -137,13 +135,11 @@ async function walkAllHeads(previous?: HeadsListing): Promise<HeadsListing | und
     if (page.documents.length < QUERY_PAGE) break;
     after = page.documents[page.documents.length - 1]!.id;
   }
-  return { heads, skipped: [...skipped.values()].sort((a, b) => a.id.localeCompare(b.id)), ...(revision ? { revision, modelRevision } : {}) };
+  return { heads, skipped: [...skipped.values()].sort((a, b) => a.id.localeCompare(b.id)), ...(revision ? { revision } : {}) };
 }
 
 /** One whole document and its version, through `documents.read.v1`. */
-export async function getDoc(id: string): Promise<{ doc: ReadDocResponse; version: string; modelRevision?: string }> {
-  let modelRevision: string | undefined;
-  const data = await runOperation<{ document: ReadDocResponse; version: string }>("documents.read.v1", { documentId: id },
-    headers => { modelRevision = headers.get("X-Superbee-Model") ?? undefined; });
-  return { doc: data.document, version: data.version, modelRevision };
+export async function getDoc(id: string): Promise<{ doc: ReadDocResponse; version: string }> {
+  const data = await runOperation<{ document: ReadDocResponse; version: string }>("documents.read.v1", { documentId: id });
+  return { doc: data.document, version: data.version };
 }

@@ -74,29 +74,44 @@ async function fixture(t: TestContext, attach?: (backend: ScanBackend) => void, 
   return { backend, bundle, events, errors, native, handle, advance, attachments };
 }
 
-test("the watcher invalidates the listing and Kind model when only the root changes", async (t) => {
+test("the watcher invalidates the listing when only the root changes", async (t) => {
   const f = await fixture(t);
   const first = f.handle.current()!;
   await f.backend.writeReserved("", "index.md", '---\nokf_version: "0.3"\n---\n');
   await f.advance();
   const next = f.handle.current()!;
   assert.notEqual(next.revision, first.revision);
-  assert.notEqual(next.modelRevision, first.modelRevision);
   assert.deepEqual(f.events.map(event => event.docs.changed), [[]]);
   await f.advance();
   assert.equal(f.handle.current()?.revision, next.revision);
   await deleteDoc(f.bundle, REGISTRY, { expectedVersion: first.heads[0]!.version });
   await f.advance();
-  assert.equal(f.handle.current()?.modelRevision, next.modelRevision);
   assert.equal(f.handle.current()?.edit, undefined);
   await f.backend.write("conventions/task", { id: "conventions/task", frontmatter: { type: "Kind", title: "Task" }, body: "" });
   await f.advance();
-  assert.notEqual(f.handle.current()?.modelRevision, next.modelRevision);
   const from = f.handle.current()!.revision;
   await f.backend.write("conventions/task", { id: "conventions/task", frontmatter: { type: "Kind", title: "Tasks" }, body: "" });
   await f.advance();
   await f.advance();
   assert.deepEqual(f.handle.current()?.edit, { from, id: "conventions/task" });
+});
+
+test("a transient decode cannot keep the same listing revision after its interpretation recovers", async t => {
+  const f = await fixture(t);
+  const original = f.handle.current()!;
+  const read = f.backend.readMany.bind(f.backend);
+  t.mock.method(f.backend, "readMany", async (ids: string[]) => {
+    const rows = await read(ids);
+    // An edition observed only while decoding can change a timestamp without changing the bytes.
+    rows[0]!.doc.frontmatter.timestamp = "2020-01-01T00:00:00Z";
+    return rows;
+  }, { times: 1 });
+  await f.advance();
+  const transient = f.handle.current()!;
+  assert.notEqual(transient.revision, original.revision);
+  await f.advance();
+  assert.notEqual(f.handle.current()?.revision, transient.revision);
+  assert.deepEqual(f.handle.current()?.heads, original.heads);
 });
 
 test("a malformed document entering and leaving the skip list refreshes an otherwise unchanged listing", async t => {
@@ -605,9 +620,10 @@ test("native notifications name the changed path relative to the root, including
   });
   t.after(() => handle.stop());
   // macOS starts the FSEvents stream after fs.watch returns, so a write made at once can go
-  // unreported. Write a probe until the watcher reports one, then make the writes under test.
+  // unreported. Give each probe its own path so a repeated write cannot be coalesced with
+  // a notification from before attachment. Then make the writes under test.
   for (let waited = 0; waited < 15_000 && seen.length === 0; waited += 50) {
-    await writeFile(path.join(root, ".git", "ready"), String(waited));
+    await writeFile(path.join(root, ".git", "ready-" + waited), "ready");
     await sleep(50);
   }
   assert.ok(seen.length > 0, "the native watcher reported no change within 15 s");

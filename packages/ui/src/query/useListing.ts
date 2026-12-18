@@ -12,21 +12,22 @@ const kinds = { queryKey: ["kinds"] };
 export const REFRESH_DELAY_MS = 300;
 
 /** One observer per screen. Browse and Activity render the same completed listing. */
-export function useListing({ headsEnabled = true, modelRevision }: { headsEnabled?: boolean; modelRevision?: string } = {}) {
+export function useListing({ headsEnabled = true } = {}) {
   const client = useQueryClient();
   const headsQuery = useQuery({
     ...heads,
     enabled: headsEnabled,
     queryFn: () => listAllHeadsReport(client.getQueryData<HeadsListing>(heads.queryKey)),
   });
-  // The normal document poll also detects a missed convention change. Avoid
-  // reloading an unchanged model, and recover a failed best-effort read.
-  const observed = modelRevision ?? (headsEnabled ? headsQuery.data?.modelRevision : undefined);
+  // A live model read can see a temporary change between identical watcher
+  // snapshots. Reconcile independently even when no event arrives.
   const kindsQuery = useQuery({
     ...kinds,
     queryFn: fetchKindContext,
-    refetchInterval: ({ state }) => getInterceptorStatus() === "ok" &&
-      (!observed || observed !== state.data?.modelRevision) ? POLL_INTERVAL_MS : false,
+    refetchInterval: ({ state }) => {
+      if (getInterceptorStatus() !== "ok") return false;
+      return state.data?.okfVersion ? 60_000 : POLL_INTERVAL_MS;
+    },
   });
 
   useEffect(() => {

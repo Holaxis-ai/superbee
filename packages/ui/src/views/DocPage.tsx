@@ -101,7 +101,7 @@ export function DocPage({ docId }: { docId: string }) {
     return { rendered, targets };
   }, [id, body]);
   const headsEnabled = initial.targets.size > 0;
-  const { headsQuery, kindsQuery } = useListing({ headsEnabled, modelRevision: docQuery.data?.modelRevision });
+  const { headsQuery, kindsQuery } = useListing({ headsEnabled });
   const heads = headsEnabled ? headsQuery.data?.heads : undefined;
   const rendered = useMemo(() => {
     if (!heads) return initial.rendered;

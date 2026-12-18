@@ -14,7 +14,7 @@ import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { localInventoryFingerprint } from "@superbee/core/filesystem";
 import { backendFor } from "@superbee/core/bundle-ops";
-import { CONVENTIONS_PREFIX, classifyChangedPath, listBlobs, readBlob, queryHeads, toPosix, type HeadResult, type SkippedDoc, type Bundle } from "@superbee/core";
+import { classifyChangedPath, listBlobs, readBlob, queryHeads, toPosix, type HeadResult, type SkippedDoc, type Bundle } from "@superbee/core";
 import { PAGE_BLOB_PREFIXES } from "./pages.js";
 
 /** A point-in-time map of every doc id -> version and every page-blob key -> version. */
@@ -64,7 +64,6 @@ export function isEmptyChange(e: ChangeEvent): boolean {
 /** Snapshot a local bundle: doc heads via `queryHeads` (no bodies), page-blob versions via `listBlobs` over each accepted page prefix (`views/` + the legacy `pages/` location) + `readBlob` (pages are small; only the hot-reloadable prefixes are scanned). Routes through core's engine wrappers, so the pluggable storage seam is honored. */
 export interface HeadSnapshot {
   readonly revision: string;
-  readonly modelRevision: string;
   /** Only one existing document changed since this revision. No replay log. */
   readonly edit?: { from: string; id: string };
   readonly heads: readonly HeadResult[];
@@ -100,7 +99,7 @@ export async function snapshotBundle(bundle: Bundle): Promise<Snapshot & HeadSna
   if ((await store.readReserved("", "index.md"))?.version !== rootVersion) {
     throw new Error("Bundle root changed during scan");
   }
-  return { docs, blobs, heads, skipped, revision: randomUUID(), modelRevision: randomUUID(), rootVersion };
+  return { docs, blobs, heads, skipped, revision: randomUUID(), rootVersion };
 }
 
 export interface WatcherHandle {
@@ -224,10 +223,15 @@ export async function startWatcher(opts: WatcherOptions): Promise<WatcherHandle>
       const next = await scan(observation);
       if (stopped) return;
       const change = diffSnapshots(last, next);
-      if (last.rootVersion !== next.rootVersion || !isDeepStrictEqual(last.skipped, next.skipped)) change.reset = true;
+      // Versions identify stored bytes. An edition change observed only
+      // during decoding can still give those bytes a different meaning.
+      if (last.rootVersion !== next.rootVersion || !isDeepStrictEqual(last.skipped, next.skipped) ||
+          (last.heads.length === next.heads.length && next.heads.some((head, i) => {
+            const prior = last.heads[i]!;
+            return head.id === prior.id && head.version === prior.version &&
+              !isDeepStrictEqual(head.frontmatter, prior.frontmatter);
+          }))) change.reset = true;
       const { changed, removed } = change.docs;
-      const modelChanged = change.reset || changed.some(({ id }) => id.startsWith(CONVENTIONS_PREFIX)) ||
-        removed.some(id => id.startsWith(CONVENTIONS_PREFIX));
       const moved = change.reset || changed.length || removed.length;
       const single = !change.reset && !removed.length && changed.length === 1 ? changed[0] : undefined;
       const edit = single && last.docs.has(single.id) ? { from: last.revision, id: single.id } : undefined;
@@ -235,7 +239,6 @@ export async function startWatcher(opts: WatcherOptions): Promise<WatcherHandle>
         ...next,
         revision: moved ? next.revision : last.revision,
         edit: moved ? edit : last.edit,
-        modelRevision: modelChanged ? next.modelRevision : last.modelRevision,
       };
       available = true;
       if (!isEmptyChange(change)) opts.onChange(change);

@@ -134,7 +134,6 @@ export interface ModelKind {
  * with no Kinds (a display aid, not primary data).
  */
 export interface KindContext {
-  modelRevision?: string;
   kinds: ModelKind[];
   /** Internal storage edition, when the bundle metadata could be read. */
   okfVersion?: string;
@@ -142,10 +141,8 @@ export interface KindContext {
 
 export async function fetchKindContext(): Promise<KindContext> {
   try {
-    let modelRevision: string | undefined;
-    const data = await runOperation<{ okfVersion: string; model: { kinds: ModelKind[] } }>("bundles.model.v1", {},
-      headers => { modelRevision = headers.get("X-Superbee-Model") ?? undefined; });
-    return { kinds: data.model.kinds, okfVersion: data.okfVersion, modelRevision };
+    const data = await runOperation<{ okfVersion: string; model: { kinds: ModelKind[] } }>("bundles.model.v1", {});
+    return { kinds: data.model.kinds, okfVersion: data.okfVersion };
   } catch (error) {
     if (error instanceof ApiError && [401, 403, 429].includes(error.status)) throw error;
     return { kinds: [] };

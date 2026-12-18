@@ -24,7 +24,6 @@ export interface SkippedDoc {
 /** Every listed head, plus the documents the listing had to leave out. */
 export interface HeadsListing {
   revision?: string;
-  modelRevision?: string;
   heads: DocHead[];
   skipped: SkippedDoc[];
 }
