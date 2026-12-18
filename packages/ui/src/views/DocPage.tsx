@@ -14,9 +14,10 @@
  * docs — mechanism in the shell, meaning from the bundle.
  */
 import { useEffect, useMemo, useState } from "react";
+import { useListing } from "../query/useListing.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { getDoc, listAllHeadsReport, ApiError } from "../api/client.js";
-import { fetchDocumentOpenCommand, fetchEdges, fetchKindContext } from "../api/pages.js";
+import { getDoc, ApiError } from "../api/client.js";
+import { fetchDocumentOpenCommand, fetchEdges } from "../api/pages.js";
 import { subscribeToChanges, subscribeToResync } from "../pages/pageEvents.js";
 import { navigate } from "../routing.js";
 import { formatWhen } from "./format.js";
@@ -83,14 +84,11 @@ export function DocPage({ docId }: { docId: string }) {
     retry: false,
     refetchInterval: false,
   });
-  const kindsQuery = useQuery({ queryKey: ["kinds"], queryFn: fetchKindContext, refetchInterval: false });
+  const { headsQuery, kindsQuery } = useListing();
   const backlinksQuery = useQuery({
     queryKey: ["doc-backlinks", docId],
     queryFn: () => fetchEdges({ to: docId }),
   });
-  // Head projections give id → title for the inline "verb → title" edge rows. Heads-only (cheap),
-  // and the browse surface shares this cache.
-  const headsQuery = useQuery({ queryKey: ["all-heads"], queryFn: () => listAllHeadsReport() });
 
   useEffect(() => {
     return subscribeToChanges((e) => {
@@ -99,8 +97,6 @@ export function DocPage({ docId }: { docId: string }) {
       }
       if (e.docs.changed.length > 0 || e.docs.removed.length > 0) {
         void queryClient.invalidateQueries({ queryKey: ["doc-backlinks", docId] });
-        // A target's title may have changed — refresh the id→title map behind the inline edges.
-        void queryClient.invalidateQueries({ queryKey: ["all-heads"] });
       }
     });
   }, [queryClient, docId]);
@@ -121,7 +117,6 @@ export function DocPage({ docId }: { docId: string }) {
     return subscribeToResync(() => {
       void queryClient.invalidateQueries({ queryKey: ["doc", docId] });
       void queryClient.invalidateQueries({ queryKey: ["doc-backlinks", docId] });
-      void queryClient.invalidateQueries({ queryKey: ["all-heads"] });
     });
   }, [queryClient, docId]);
 

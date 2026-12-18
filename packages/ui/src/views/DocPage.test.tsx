@@ -25,7 +25,6 @@ vi.mock("../api/pages.js", () => ({
   fetchDocumentOpenCommand: vi.fn(async (id: string) => `superbee doc open ${id}`),
   fetchEdges: vi.fn(async () => []),
   fetchKindContext: vi.fn(async () => ({ okfVersion: "0.2", kinds: [] })),
-  invalidateKinds: vi.fn(),
 }));
 
 const eventHandlers = vi.hoisted(() => ({ resync: undefined as (() => void) | undefined }));

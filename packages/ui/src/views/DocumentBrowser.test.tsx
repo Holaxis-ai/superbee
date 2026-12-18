@@ -1,3 +1,4 @@
+import { useListing } from "../query/useListing.js";
 /**
  * DocumentBrowser behavior pins: a browse_collapsed kind
  * starts CLOSED and toggles open; an expanded kind caps rows with a "show all" expander; the filter
@@ -18,7 +19,7 @@ vi.mock("../api/client.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../api/client.js")>();
   return { ...original, listAllHeadsReport: vi.fn(async () => ({ heads: [], skipped: [] })) };
 });
-vi.mock("../api/pages.js", () => ({ fetchKindContext: vi.fn(async () => ({ kinds: [] })), invalidateKinds: vi.fn() }));
+vi.mock("../api/pages.js", () => ({ fetchKindContext: vi.fn(async () => ({ kinds: [] })) }));
 vi.mock("../pages/pageEvents.js", () => ({
   subscribeToChanges: vi.fn(() => () => {}),
   subscribeToResync: vi.fn(() => () => {}),
@@ -58,12 +59,14 @@ describe("DocumentBrowser", () => {
     container.remove();
   });
 
+  function Browser() { return <DocumentBrowser {...useListing()} />; }
+
   async function render(): Promise<void> {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchInterval: false } } });
     await act(async () => {
       root.render(
         <QueryClientProvider client={client}>
-          <DocumentBrowser />
+          <Browser />
         </QueryClientProvider>,
       );
     });

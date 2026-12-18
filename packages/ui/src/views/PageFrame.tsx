@@ -25,7 +25,6 @@ import {
   fetchViewBytes,
   mintPageNonce,
   prepareTrustedAction,
-  invalidateKinds,
   sendViewBridge,
   verifyViewDelivery,
   verifyViewLaunch,
@@ -552,7 +551,6 @@ export function PageFrame({ pageId }: { pageId: string }) {
   // this page's own blob change.
   useEffect(() => {
     return subscribeToChanges((e) => {
-      invalidateKinds([...e.docs.changed.map((c) => c.id), ...e.docs.removed]);
       const frame = iframeRef.current;
       const launchId = launchIdRef.current;
       if (
@@ -597,7 +595,6 @@ export function PageFrame({ pageId }: { pageId: string }) {
   // mint fail, and a changed blob comes back as fresh bytes.
   useEffect(() => {
     return subscribeToResync(() => {
-      invalidateKinds(); // anything may have changed during the gap, conventions included
       void loadPage();
     });
   }, [loadPage]);

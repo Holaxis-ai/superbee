@@ -1,6 +1,6 @@
 import { READ_TIMEOUT_MS, ReadTimeoutError } from "./read.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getDoc, listAllHeads, listAllHeadsReport } from "./client.js";
+import { getDoc, listAllHeadsReport } from "./client.js";
 
 function jsonResponse(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
@@ -9,9 +9,7 @@ function jsonResponse(status: number, body: unknown, headers: Record<string, str
 describe("client", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
-  beforeEach(async () => {
-    // A walk is shared only within one task: start each test in a fresh one.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+  beforeEach(() => {
     fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
   });
@@ -46,20 +44,25 @@ describe("client", () => {
     return { url, init, body: JSON.parse(init.body as string) as { operationId: string; input: Record<string, unknown> } };
   };
 
-  it("reuses a complete scan on poll but never caches pages spanning two revisions", async () => {
+  it("reuses a complete scan and restarts at page one on revision drift", async () => {
     const full = Array.from({ length: 100 }, (_, i) => ({ id: String(i) }));
     const page = (revision: string, documents: unknown[]) =>
       jsonResponse(200, { ok: true, data: { documents } }, { "X-Superbee-Inventory": revision });
-    async function poll(...pages: Response[]) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      for (const response of pages) fetchMock.mockResolvedValueOnce(response);
-      return listAllHeadsReport();
+    fetchMock.mockResolvedValueOnce(page("one", full)).mockResolvedValueOnce(page("one", []));
+    const first = await listAllHeadsReport();
+    fetchMock.mockResolvedValueOnce(page("one", full));
+    expect(await listAllHeadsReport(first)).toBe(first);
+    fetchMock.mockResolvedValueOnce(page("two", full)).mockResolvedValueOnce(page("three", []))
+      .mockResolvedValueOnce(page("three", [{ id: "new" }]));
+    const current = await listAllHeadsReport(first);
+    expect(sent(5).body.input).toEqual({ after: "", limit: 100 });
+    expect(current.heads).toEqual([{ id: "new" }]);
+
+    for (let i = 0; i < 2; i++) {
+      fetchMock.mockResolvedValueOnce(page("four", full)).mockResolvedValueOnce(page("five", []));
     }
-    const first = await poll(page("one", full), page("one", [{ id: "last" }]));
-    expect(await poll(page("one", full))).toBe(first);
-    await poll(page("two", full), page("three", []));
-    const current = await poll(page("three", full), page("three", [{ id: "new" }]));
-    expect(current.heads.at(-1)?.id).toBe("new");
+    await expect(listAllHeadsReport()).rejects.toThrow("changed while loading");
+    expect(fetchMock).toHaveBeenCalledTimes(10);
   });
 
   it("listAllHeads pages documents.query.v1 in id order until a short page", async () => {
@@ -77,17 +80,7 @@ describe("client", () => {
     expect(listing.skipped).toEqual([{ id: "tasks/bad", reason: "yaml" }]);
     await new Promise((resolve) => setTimeout(resolve, 0));
     fetchMock.mockResolvedValueOnce(ok("documents.query.v1", { documents: [] }));
-    expect(await listAllHeads()).toEqual([]);
-  });
-
-  it("callers in one task share a walk; a later caller starts its own", async () => {
-    fetchMock.mockImplementation(async () => ok("documents.query.v1", { documents: [{ id: "tasks/a", version: "v", frontmatter: {} }] }));
-    const [a, b] = await Promise.all([listAllHeadsReport(), listAllHeads()]);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(a.heads).toEqual(b);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    await listAllHeads();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect((await listAllHeadsReport()).heads).toEqual([]);
   });
 
   it("getDoc reads one document and its version through documents.read.v1", async () => {
@@ -112,6 +105,6 @@ describe("client", () => {
 
   it("a non-2xx response with an unparseable body still throws a usable ApiError", async () => {
     fetchMock.mockResolvedValueOnce(new Response("not json", { status: 500 }));
-    await expect(listAllHeads()).rejects.toMatchObject({ status: 500, code: "RUNTIME" });
+    await expect(listAllHeadsReport()).rejects.toMatchObject({ status: 500, code: "RUNTIME" });
   });
 });

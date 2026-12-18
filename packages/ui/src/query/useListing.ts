@@ -1,0 +1,58 @@
+import { useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { listAllHeadsReport } from "../api/client.js";
+import type { HeadsListing } from "../api/types.js";
+import { fetchKindContext } from "../api/pages.js";
+import { getInterceptorStatus } from "./interceptor.js";
+import { subscribeToChanges, subscribeToResync } from "../pages/pageEvents.js";
+
+const heads = { queryKey: ["all-heads"] };
+const kinds = { queryKey: ["kinds"] };
+export const REFRESH_DELAY_MS = 300;
+
+/** One observer per screen. Browse and Activity render the same completed listing. */
+export function useListing() {
+  const client = useQueryClient();
+  const headsQuery = useQuery({
+    ...heads,
+    queryFn: () => listAllHeadsReport(client.getQueryData<HeadsListing>(heads.queryKey)),
+  });
+  const kindsQuery = useQuery({ ...kinds, queryFn: fetchKindContext, refetchInterval: false });
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let disposed = false;
+    // Join an outstanding poll, then check once more for changes since it started.
+    // Concurrent notifications share that follow-up through Query's in-flight promise.
+    async function refresh(query: typeof heads) {
+      const options = { cancelRefetch: false };
+      if (client.isFetching(query)) await client.refetchQueries({ ...query, type: "active" }, options);
+      if (!disposed && getInterceptorStatus() === "ok") await client.invalidateQueries(query, options);
+    }
+    const stop = subscribeToChanges(({ docs }) => {
+      if (!docs.changed.length && !docs.removed.length) return;
+      if (docs.changed.some(({ id }) => id.startsWith("conventions/")) || docs.removed.some((id) => id.startsWith("conventions/"))) {
+        void refresh(kinds);
+      }
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        void refresh(heads);
+      }, REFRESH_DELAY_MS);
+    });
+    const resync = subscribeToResync(() => {
+      clearTimeout(timer);
+      timer = undefined;
+      void refresh(kinds);
+      void refresh(heads);
+    });
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      stop();
+      resync();
+    };
+  }, [client]);
+  return { headsQuery, kindsQuery };
+}
+
+export type Listing = ReturnType<typeof useListing>;
