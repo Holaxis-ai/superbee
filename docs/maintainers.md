@@ -55,6 +55,9 @@ several green commits is new evidence and belongs to CI on the integrated SHA.
   or a direct agreement check.
 - When a contract has multiple public surfaces, use one per-row agreement table. Collapse behavior
   into one primitive where possible; test only projections that must remain separate.
+- Use Core's document matching and ordering rules. Operations refill pages until full or out of
+  candidates, even when a whole batch is skipped. Compare optimized reads with a fresh scan after
+  edits and missed updates. Measure rows read and bytes transferred separately from elapsed time.
 - Put deterministic adversarial tests beside risky boundary changes, especially security,
   concurrency, destructive writes, migrations, remote selection, and replay or recovery.
 - A consolidation removes the superseded implementation, tests, and commentary in the same unit.
