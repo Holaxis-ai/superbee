@@ -21,7 +21,7 @@ import { fetchDocumentOpenCommand, fetchEdges } from "../api/pages.js";
 import { subscribeToChanges, subscribeToResync } from "../pages/pageEvents.js";
 import { navigate } from "../routing.js";
 import { formatWhen } from "./format.js";
-import { renderMarkdown } from "@superbee/markdown-renderer";
+import { renderMarkdown, type RenderedMarkdown } from "@superbee/markdown-renderer";
 import { meaningfulChangeTimeValue } from "@superbee/core/meaningful-change-time";
 import {
   mutationActorFromFrontmatter,
@@ -49,14 +49,16 @@ const STANDARD_FIELDS = new Set([
   "tags",
 ]);
 
-function DocBody({ id, body, titleById }: { id: string; body: string; titleById: Map<string, string> }) {
-  const titles = JSON.stringify([...titleById]);
-  const rendered = useMemo(() => renderMarkdown(body, {
+function renderBody(id: string, body: string, titleFor: (target: string) => string | undefined) {
+  return renderMarkdown(body, {
     fromId: id,
     onNavigateDoc: (target) => navigate({ view: "doc", id: target }),
-    titleFor: (target) => titleById.get(target),
+    titleFor,
     externalLinks: "https",
-  }), [id, body, titles]);
+  });
+}
+
+function DocBody({ id, rendered }: { id: string; rendered: RenderedMarkdown }) {
   return (
     <>
       <div className="doc-body">{rendered.element}</div>
@@ -84,7 +86,33 @@ export function DocPage({ docId }: { docId: string }) {
     retry: false,
     refetchInterval: false,
   });
-  const { headsQuery, kindsQuery } = useListing();
+  const refreshFailed =
+    docQuery.isRefetchError && docQuery.data !== undefined && canRetainLastDocument(docQuery.error);
+  const visibleDoc = docQuery.isError && !refreshFailed ? undefined : docQuery.data?.doc;
+  const id = visibleDoc?.id ?? docId;
+  const body = visibleDoc?.body ?? "";
+  // Only the bounded renderer knows which links actually display a target title.
+  const initial = useMemo(() => {
+    const targets = new Set<string>();
+    const rendered = renderBody(id, body, (target) => {
+      targets.add(target);
+      return undefined;
+    });
+    return { rendered, targets };
+  }, [id, body]);
+  const headsEnabled = initial.targets.size > 0;
+  const { headsQuery, kindsQuery } = useListing({ headsEnabled });
+  const heads = headsEnabled ? headsQuery.data?.heads : undefined;
+  const rendered = useMemo(() => {
+    if (!heads) return initial.rendered;
+    const titles = new Map<string, string>();
+    for (const head of heads) {
+      if (!initial.targets.has(head.id)) continue;
+      const title = stringField(head.frontmatter.title);
+      if (title) titles.set(head.id, title);
+    }
+    return titles.size ? renderBody(id, body, (target) => titles.get(target)) : initial.rendered;
+  }, [id, body, initial, heads]);
   const backlinksQuery = useQuery({
     queryKey: ["doc-backlinks", docId],
     queryFn: () => fetchEdges({ to: docId }),
@@ -138,9 +166,6 @@ export function DocPage({ docId }: { docId: string }) {
     );
   }
 
-  const refreshFailed =
-    docQuery.isRefetchError && docQuery.data !== undefined && canRetainLastDocument(docQuery.error);
-
   if (docQuery.isError && !refreshFailed) {
     const err = docQuery.error;
     const gone = err instanceof ApiError && err.status === 404;
@@ -185,13 +210,6 @@ export function DocPage({ docId }: { docId: string }) {
   }
 
   const backlinks = backlinksQuery.data ?? [];
-  // id → title for the inline edge rows; a target without a title (or not yet loaded) falls back to
-  // its id in markdown.tsx.
-  const titleById = new Map<string, string>();
-  for (const head of headsQuery.data?.heads ?? []) {
-    const t = head.frontmatter.title;
-    if (typeof t === "string" && t.trim()) titleById.set(head.id, t);
-  }
 
   return (
     <div className="page-frame">
@@ -239,7 +257,7 @@ export function DocPage({ docId }: { docId: string }) {
             {when && <span className="doc-when">{when}</span>}
           </p>
         </header>
-        <DocBody id={doc.id} body={doc.body ?? ""} titleById={titleById} />
+        <DocBody id={doc.id} rendered={rendered} />
         {/* Outbound edges render inline in the body above (markdown.tsx). Only "Cited by" —
             backlinks from OTHER docs, which are not in this body — needs a section. */}
         <section className="doc-relationships">

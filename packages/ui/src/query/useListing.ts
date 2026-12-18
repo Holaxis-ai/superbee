@@ -11,10 +11,11 @@ const kinds = { queryKey: ["kinds"] };
 export const REFRESH_DELAY_MS = 300;
 
 /** One observer per screen. Browse and Activity render the same completed listing. */
-export function useListing() {
+export function useListing({ headsEnabled = true } = {}) {
   const client = useQueryClient();
   const headsQuery = useQuery({
     ...heads,
+    enabled: headsEnabled,
     queryFn: () => listAllHeadsReport(client.getQueryData<HeadsListing>(heads.queryKey)),
   });
   const kindsQuery = useQuery({ ...kinds, queryFn: fetchKindContext, refetchInterval: false });
