@@ -38,7 +38,7 @@ import type {
   WriteOptions,
 } from "./types.js";
 
-import { scanHeads, scanMatching, type QueryOptions } from "./document-scan.js";
+import { scanHeads, scanDocuments, type QueryOptions } from "./document-scan.js";
 export { readManyExisting } from "./document-scan.js";
 export type { QueryOptions, SkippedDoc } from "./document-scan.js";
 
@@ -140,12 +140,17 @@ export async function deleteDoc(
   return backend.delete(id, { ...deletion, expectedEdition: edition });
 }
 
+function matchingRows<T extends Pick<OkfDocument, "id" | "frontmatter">>(rows: T[], filter: QueryFilter): T[] {
+  return rows.filter(row => matchesFilter(row, filter)).sort((a, b) => compareCodeUnits(a.id, b.id));
+}
+
 export async function query(
   backend: StorageBackend,
   filter: QueryFilter = {},
   options: QueryOptions = {},
 ): Promise<OkfDocument[]> {
-  return (await scanMatching(backend, filter, options.onSkip)).map((result) => result.doc);
+  const rows = await scanDocuments(backend, filter.prefix, options);
+  return matchingRows(rows.map(result => result.doc), filter);
 }
 
 export const list = query;
@@ -155,13 +160,10 @@ export async function queryHeads(
   filter: QueryFilter = {},
   options: HeadQueryOptions = {},
 ): Promise<HeadResult[]> {
-  if (backend.queryHeads) {
-    const rows = (await backend.queryHeads(filter, options))
-      .filter((row) => matchesFilter(row, filter));
-    rows.sort((a, b) => compareCodeUnits(a.id, b.id));
-    return rows;
-  }
-  return scanHeads(backend, filter, options);
+  const rows = backend.queryHeads
+    ? await backend.queryHeads(filter, options)
+    : await scanHeads(backend, filter.prefix, options);
+  return matchingRows(rows, filter);
 }
 
 export function parseLinks(doc: OkfDocument, okfVersion?: string): Link[] {

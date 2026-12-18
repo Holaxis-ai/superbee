@@ -662,7 +662,7 @@ export function enableLocalCatalog(store: StorageBackend, indexPath: (root: stri
   if (!catalogContext(store) || store.queryHeads || !Object.isExtensible(store)) return;
   store.queryHeads = async (filter: QueryFilter = {}, options: HeadQueryOptions = {}) => {
     const context = catalogContext(store);
-    if (!context || !(store instanceof FilesystemBackend)) return scanHeads(store, filter, options);
+    if (!context || !(store instanceof FilesystemBackend)) return scanHeads(store, filter.prefix, options);
     let db: Database;
     let index;
     try {
@@ -673,7 +673,7 @@ export function enableLocalCatalog(store: StorageBackend, indexPath: (root: stri
       const file = await indexPath(context.root);
       ({ db } = await openIndex(context.root, path.resolve(file), {}, 50));
     } catch {
-      return scanHeads(store, filter, options);
+      return scanHeads(store, filter.prefix, options);
     }
     try {
       const reader = context.atEdition(okfVersionOfStoredRoot(index));
@@ -717,7 +717,7 @@ async function catalogHeads(
       manifest.set(row.id, row);
     }
   } catch {
-    return scanHeads(store, { prefix }, options);
+    return scanHeads(store, prefix, options);
   }
   const ids = await store.list(prefix);
   const stale = await staleDocuments(ids, manifest, id => filesystemDocumentStamp(store, id));

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmod, mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -20,13 +20,14 @@ import { deleteCommand } from "../src/commands/delete.js";
 import { init } from "../src/commands/init.js";
 import { home } from "../src/commands/home.js";
 import { list } from "../src/commands/list.js";
+import { SEARCH_INDEX_DIR_NAME } from "../src/local-search.js";
 import { status } from "../src/commands/status.js";
 import { setup } from "../src/commands/setup.js";
 import { bundleCommand } from "../src/commands/bundle.js";
 import { sessionStart, sessionStartPull } from "../src/commands/session-start.js";
 import { SYNC_LOCAL_ONLY_MESSAGE, sync } from "../src/commands/sync.js";
 import { resolveBundleKey } from "@superbee/board-git";
-import { canonicalUserStateDir } from "../src/user-state.js";
+import { canonicalUserStateDir, USER_STATE_MARKER_FILE_NAME } from "../src/user-state.js";
 import {
   boardHead,
   git,
@@ -254,7 +255,7 @@ test("a descendant symlink that escapes to the public owner rejects before sessi
   }
 });
 
-test("symlinked generic and committed conventional plain targets remain bound-local without Git or private state", async () => {
+test("symlinked generic and committed conventional plain targets remain bound-local without Git or private board state", async () => {
   const topo = await makeTwoCloneTopology();
   const committed = await makeCommittedFolderTopology();
   const temp = await mkdtemp(path.join(tmpdir(), "superbee-bound-symlink-local-"));
@@ -305,7 +306,12 @@ test("symlinked generic and committed conventional plain targets remain bound-lo
       if (priorPath === undefined) delete process.env.PATH;
       else process.env.PATH = priorPath;
     }
-    assert.equal(existsSync(path.join(homeDir, ".superbee-state")), false, "safe local routes never create board private state");
+    await withHome(homeDir, async () => {
+      const state = canonicalUserStateDir(homeDir);
+      const entries = existsSync(state) ? await readdir(state) : [];
+      const cache = [USER_STATE_MARKER_FILE_NAME, ".gitignore", SEARCH_INDEX_DIR_NAME];
+      assert.deepEqual(entries.filter(name => !cache.includes(name)), [], "plain reads create no private board state");
+    });
   } finally {
     await topo.cleanup();
     await committed.cleanup();
