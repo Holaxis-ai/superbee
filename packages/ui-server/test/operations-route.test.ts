@@ -191,6 +191,11 @@ test("Home pages a single admitted listing and still checks admission on a hit",
     assert.equal(filtered.data.search.rows.length, 40);
     assert.equal((await (await read({ revision })).json()).data, null);
     assert.deepEqual(afters, ["", "", ""]);
+    // No pinned inventory means only the first page runs under this HTTP request's deadline.
+    afters.length = 0;
+    const first = await post(server, { ...body, home: {} });
+    assert.deepEqual((await first.json()).data.documents, heads.slice(0, 100));
+    assert.deepEqual(afters, [""]);
     refuseAfter = "";
     assert.deepEqual(await (await read({ revision })).json(), refusal);
   } finally {

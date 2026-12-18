@@ -1,5 +1,5 @@
 import { QUERY_PAGE, walkHeads, type HeadPage } from "@superbee/ui-server/listing";
-import type { HomeListing, HomeRequest } from "@superbee/ui-server/home";
+import { prepareHome, type HomeListing, type HomeRequest } from "@superbee/ui-server/home";
 import { withReadDeadline } from "./read.js";
 /**
  * The shell's typed client for bundle content: every read is one `@superbee/operations` read, run
@@ -76,11 +76,17 @@ export async function runOperation<T>(operationId: string, input: Record<string,
 /** A previous result belongs to the same request (the query key includes its filter and page). */
 export async function listHome(request: HomeRequest, previous?: HomeListing): Promise<HomeListing> {
   let revision: string | undefined;
-  const listing = await runOperation<HomeListing | null>(
+  const listing = await runOperation<HomeListing | Pick<HeadPage, "documents" | "skipped"> | null>(
     "documents.query.v1", { limit: QUERY_PAGE, after: "" },
     headers => { revision = headers.get("X-Superbee-Inventory") ?? undefined; },
     { ...request, revision: previous?.revision },
   );
+  if (listing && "documents" in listing) {
+    // The watcher was unavailable. Continue this page without restarting the walk, and
+    // let the usual revision check retry if a snapshot becomes available partway through.
+    const all = await listAllHeadsReport(undefined, { ...listing, token: null });
+    return prepareHome(all.heads, all.skipped)(request);
+  }
   if (listing) return { ...listing, revision };
   if (revision && previous?.revision === revision) return previous;
   throw new ListingChangedError();
@@ -92,9 +98,11 @@ export class ListingChangedError extends Error {
   }
 }
 
-export async function listAllHeadsReport(previous?: HeadsListing): Promise<HeadsListing> {
+export async function listAllHeadsReport(previous?: HeadsListing, first?: HeadPage): Promise<HeadsListing> {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const listing = await walkHeads<never>(previous, readPage);
+    const listing = await walkHeads<never>(previous, async after =>
+      attempt === 0 && !after && first ? first : readPage(after),
+    );
     if (listing) return listing;
   }
   throw new ListingChangedError();

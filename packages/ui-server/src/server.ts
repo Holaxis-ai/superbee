@@ -758,12 +758,11 @@ function validHome(value: unknown): value is HomeRequest & { revision?: string }
     ));
 }
 
-/** Keep the walk inside loopback. Only successful operation answers supply rows, even when
- * the watcher is absent. A refusal on any page replaces the entire answer. */
+/** Only successful operation answers supply rows. A refusal on any page replaces the entire answer. */
 async function homeAnswer(
   runtime: UiRuntime,
   request: HomeRequest & { revision?: string },
-  inventory: HeadSnapshot | undefined,
+  inventory: HeadSnapshot,
   query: (after: string) => Promise<unknown>,
 ) {
   const previous = runtime.home;
@@ -771,13 +770,13 @@ async function homeAnswer(
   const listing = await walkHeads(previous?.listing, async after => {
     const answer = await query(after) as { ok: false } | { ok: true; data: Pick<HeadPage, "documents" | "skipped"> };
     if (!answer.ok) return answer;
-    return { ...answer.data, token: inventory?.revision ?? null, edit: inventory?.edit };
+    return { ...answer.data, token: inventory.revision, edit: inventory.edit };
   });
   if (listing && "ok" in listing) return listing;
   if (!listing) throw new Error("A pinned document listing changed revision");
   if (listing.revision && listing.revision === request.revision) return { ok: true, operationId, data: null };
   const home = previous?.listing === listing ? previous : { listing, select: prepareHome(listing.heads, listing.skipped) };
-  if (inventory && runtime.watcher?.current()?.revision === inventory.revision) runtime.home = home;
+  if (runtime.watcher?.current()?.revision === inventory.revision) runtime.home = home;
   return { ok: true, operationId, data: home.select(request) };
 }
 
@@ -803,7 +802,8 @@ async function runOperation(req: Request, options: UiServerOptions, runtime: UiR
       || !exactOwnKeys(payload.input, ["limit", "after"]) || payload.input.limit !== QUERY_PAGE || payload.input.after !== "")) {
     return jsonError(400, "USAGE", "Home requires an unfiltered document listing from the first page");
   }
-  const response = actionJson(home === undefined ? await read(payload.input)
+  // Without a completed snapshot, let the browser walk the ordinary pages with a deadline per read.
+  const response = actionJson(home === undefined || !inventory ? await read(payload.input)
     : await homeAnswer(runtime, home, inventory, after => read({ limit: QUERY_PAGE, after })));
   if (inventory) {
     response.headers.set("X-Superbee-Inventory", inventory.revision);
