@@ -16,10 +16,11 @@ import { UI_READ_OPERATIONS, bootUiServer, type UiServerHandle, type UiServerOpt
 
 const SECRET = "operations-route-secret";
 
-async function boot(runOperation: UiServerOptions["runOperation"]) {
+async function boot(runOperation: UiServerOptions["runOperation"], seed?: (bundle: Bundle) => Promise<void>) {
   const bundle: Bundle = { root: "mem://ui-operations", backend: new MemoryBackend() };
   await writeDoc(bundle, { id: "tasks/a", frontmatter: { type: "Task", title: "A" }, body: "See [B](/tasks/b.md)." });
   await writeDoc(bundle, { id: "tasks/b", frontmatter: { type: "Task", title: "B" }, body: "" });
+  await seed?.(bundle);
   const server = await bootUiServer({
     mode: "dir",
     bundle,
@@ -175,6 +176,38 @@ test("reader titles narrow candidates, respect admission and leave the full Home
     assert.deepEqual(seen, [["tasks/b"], ["tasks/a", "tasks/b"], ["tasks/a"]]);
     refuse = true;
     assert.equal((await (await read(["tasks/b"])).json()).error.code, "denied");
+  } finally {
+    await server.close();
+  }
+});
+
+test("scattered large heads and long target ids still resolve together across query limits", async () => {
+  const operationId = "documents.query.v1";
+  const operation = localOperations.find(({ contract }) => contract.id === operationId)!;
+  const titles: string[] = [];
+  let refuseAfterFirst = false;
+  const { bundle, server } = await boot(async (_, input, signal, inventory) => {
+    if (refuseAfterFirst && inventory?.heads[0]?.id !== titles[0]) return { ok: false, operationId, error: { code: "denied" } };
+    return operation.answer(input, { ...localPorts(backendFor(bundle)), inventory },
+      { requestId: "test", now: new Date(), deadline: new Date(8.64e15), signal });
+  }, async store => {
+    // Full pages fit. Packing only the requested rows together would exceed 512 KiB,
+    // and put a valid stored id too long for an after cursor on the page boundary.
+    for (let i = 0; i < 200; i++) {
+      const id = i === 199 ? "tasks/z/" + ("x".repeat(180) + "/").repeat(3) + "end" : "tasks/" + (100 + i);
+      if (i % 2 === 1) titles.push(id);
+      const details = i % 4 === 1 ? "x".repeat(11000) : "";
+      await writeDoc(store, { id, frontmatter: { type: "Task", title: String(i), details }, body: "" });
+    }
+  });
+  const read = (ids: string[]) => post(server, { operationId, input: { limit: 100, after: "" }, titles: ids },
+    { "X-Superbee-Inventory": "current" });
+  try {
+    const expected = titles.map((id, i) => [id, String(2 * i + 1)]);
+    assert.deepEqual((await (await read(titles)).json()).data, { titles: expected });
+    assert.equal((await (await read([...titles, "tasks/a"])).json()).data.titles.length, 101);
+    refuseAfterFirst = true;
+    assert.deepEqual(await (await read(titles)).json(), { ok: false, operationId, error: { code: "denied" } });
   } finally {
     await server.close();
   }

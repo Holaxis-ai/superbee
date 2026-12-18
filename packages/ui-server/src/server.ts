@@ -756,23 +756,48 @@ function validHome(value: unknown): value is HomeRequest & { revision?: string }
     ));
 }
 
+// A head may carry 16 KiB of metadata. Leave room under the 512 KiB answer budget
+// for ids and versions. Each batch starts at the beginning, so a long id never becomes a cursor.
+const TITLE_BATCH = 24;
+
 /** Only successful operation answers supply rows. A refusal on any page replaces the entire answer. */
 async function listingAnswer(
   runtime: UiRuntime,
   request: (HomeRequest & { revision?: string }) | string[],
   inventory: HeadSnapshot,
-  query: (after: string) => Promise<unknown>,
+  query: (after: string, scope: HeadSnapshot) => Promise<unknown>,
 ) {
-  const previous = Array.isArray(request) ? undefined : runtime.home;
   const operationId = "documents.query.v1";
-  const listing = await walkHeads(previous?.listing, async after => {
-    const answer = await query(after) as { ok: false } | { ok: true; data: Pick<HeadPage, "documents" | "skipped"> };
-    if (!answer.ok) return answer;
-    return { ...answer.data, token: inventory.revision, edit: inventory.edit };
-  });
-  if (listing && "ok" in listing) return listing;
-  if (!listing) throw new Error("A pinned document listing changed revision");
-  if (Array.isArray(request)) return { ok: true, operationId, data: { titles: linkTitles(listing.heads, request) } };
+  async function collect(scope: HeadSnapshot, previous?: HeadsListing) {
+    const listing = await walkHeads(previous, async after => {
+      const answer = await query(after, scope) as { ok: false } | { ok: true; data: Pick<HeadPage, "documents" | "skipped"> };
+      if (!answer.ok) return answer;
+      return { ...answer.data, token: scope.revision, edit: scope.edit };
+    });
+    if (!listing) throw new Error("A pinned document listing changed revision");
+    return listing;
+  }
+
+  if (Array.isArray(request)) {
+    const candidates = requestedHeads(inventory.heads, request);
+    const admitted: HeadsListing["heads"] = [];
+    // Even a miss must pass admission.
+    for (let start = 0; start === 0 || start < candidates.length; start += TITLE_BATCH) {
+      const heads = candidates.slice(start, start + TITLE_BATCH);
+      const listing = await collect({ revision: inventory.revision, heads, skipped: [] });
+      if ("ok" in listing) return listing;
+      // A runner that ignores inventory answered the full walk. Filter that answer once.
+      const batch = new Set(heads.map(head => head.id));
+      if (listing.heads.some(head => !batch.has(head.id))) {
+        return { ok: true, operationId, data: { titles: linkTitles(listing.heads, request) } };
+      }
+      admitted.push(...listing.heads);
+    }
+    return { ok: true, operationId, data: { titles: linkTitles(admitted, request) } };
+  }
+  const previous = runtime.home;
+  const listing = await collect(inventory, previous?.listing);
+  if ("ok" in listing) return listing;
   if (listing.revision && listing.revision === request.revision) return { ok: true, operationId, data: null };
   const home = previous?.listing === listing ? previous : { listing, select: prepareHome(listing.heads, listing.skipped) };
   if (runtime.watcher?.current()?.revision === inventory.revision) runtime.home = home;
@@ -805,14 +830,10 @@ async function runOperation(req: Request, options: UiServerOptions, runtime: UiR
       || !exactOwnKeys(payload.input, ["limit", "after"]) || payload.input.limit !== QUERY_PAGE || payload.input.after !== "")) {
     return jsonError(400, "USAGE", "Expected an unfiltered document listing from the first page");
   }
-  // Narrow candidates before paging. Only the operation can decide which heads are listable.
-  const scope = inventory && Array.isArray(request)
-    ? { revision: inventory.revision, heads: requestedHeads(inventory.heads, request), skipped: [] }
-    : inventory;
-  const read = (input: unknown) => options.runOperation(operationId, input, runtime.shutdown.signal, scope);
+  const read = (input: unknown, scope = inventory) => options.runOperation(operationId, input, runtime.shutdown.signal, scope);
   // Without a completed snapshot, let the browser walk the ordinary pages with a deadline per read.
-  const response = actionJson(request === undefined || !scope ? await read(payload.input)
-    : await listingAnswer(runtime, request, scope, after => read({ limit: QUERY_PAGE, after })));
+  const response = actionJson(request === undefined || !inventory ? await read(payload.input)
+    : await listingAnswer(runtime, request, inventory, (after, scope) => read({ limit: QUERY_PAGE, after }, scope)));
   if (inventory) {
     response.headers.set("X-Superbee-Inventory", inventory.revision);
     const edit = inventory.edit;
