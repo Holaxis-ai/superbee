@@ -11,6 +11,7 @@ import { localOperations, localPorts } from "@superbee/operations/local";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { prepareHome } from "../src/home.js";
 import { UI_READ_OPERATIONS, bootUiServer, type UiServerHandle } from "../src/server.js";
 
 const SECRET = "operations-route-secret";
@@ -144,4 +145,77 @@ test("the named reads are exactly the ids the shell calls, and each is a read", 
     assert.ok(operation, `${id} is a local operation`);
     assert.notEqual(operation.contract.writes, true, `${id} must not write`);
   }
+});
+
+test("Home pages a single admitted listing and still checks admission on a hit", async () => {
+  const heads = Array.from({ length: 112 }, (_, i) => ({
+    id: "tasks/" + (100 + i), version: "v1",
+    frontmatter: { type: "Task", title: "Record " + (211 - i), privateField: "not a browse field" },
+  }));
+  const afters: string[] = [];
+  const refusal = { ok: false, operationId: "documents.query.v1", error: { code: "denied" } };
+  let refuseAfter: string | undefined = heads[99]!.id;
+  const { server } = await boot(async (operationId, input) => {
+    const { after, limit } = input as { after: string; limit: number };
+    afters.push(after);
+    if (after === refuseAfter) return refusal;
+    return { ok: true, operationId, data: {
+      documents: heads.filter(h => h.id > after).slice(0, limit),
+      ...(after && { skipped: [{ id: "tasks/bad", reason: "invalid" }] }),
+    } };
+  });
+  const body = { operationId: "documents.query.v1", input: { after: "", limit: 100 } };
+  const read = (home: unknown) => post(server, { ...body, home }, { "X-Superbee-Inventory": "current" });
+  try {
+    assert.equal((await read({ group: { kind: "Task", offset: -1 } })).status, 400);
+    assert.equal((await post(server, { ...body, input: { ...body.input, type: "Task" }, home: {} })).status, 400);
+    assert.deepEqual(afters, []);
+    assert.deepEqual(await (await read({})).json(), refusal);
+    refuseAfter = undefined;
+    const response = await read({});
+    const revision = response.headers.get("X-Superbee-Inventory");
+    assert.ok(revision);
+    const { data } = await response.json();
+    assert.equal(data.groups[0].total, 112);
+    assert.equal(data.groups[0].rows.length, 6);
+    assert.equal(data.groups[0].rows[0].id, heads.at(-1)!.id);
+    assert.deepEqual(Object.keys(data.groups[0].rows[0]).sort(), ["id", "kind", "timestamp", "title"]);
+    assert.deepEqual(data.activity, heads.slice(-8).reverse());
+    assert.deepEqual(data.skipped, [{ id: "tasks/bad", reason: "invalid" }]);
+    afters.length = 0;
+    const paged = await (await read({ group: { kind: "Task", offset: 50 } })).json();
+    assert.deepEqual(paged.data.groups[0].rows.map((row: { id: string }) => row.id),
+      heads.map(h => h.id).reverse().slice(50, 100));
+    const filtered = await (await read({ filter: " RECORD " })).json();
+    assert.equal(filtered.data.search.total, 112);
+    assert.equal(filtered.data.search.rows.length, 40);
+    assert.equal((await (await read({ revision })).json()).data, null);
+    assert.deepEqual(afters, ["", "", ""]);
+    refuseAfter = "";
+    assert.deepEqual(await (await read({ revision })).json(), refusal);
+  } finally {
+    await server.close();
+  }
+});
+
+test("Home uses the same sections and recency for Activity, Browse and title or id matches", () => {
+  const head = (id: string, type: string, title: string, timestamp = "") =>
+    ({ id, version: "v1", frontmatter: { type, title, timestamp } });
+  const select = prepareHome([
+    head("conventions/task", "Convention", "Task"),
+    head("views-registry/board", "View", "Board"),
+    head("pages-registry/about", "View", "About"),
+    head("connectors/feed", "Connector", "Reader"),
+    head("docs/bundle", "Bundle Name", "Reader"),
+    head("notes/reader", "Design", " ", "2026-07-01T00:00:00Z"),
+    head("conventions/notes", "Design", "Reader", "2026-07-02T00:00:00Z"),
+    head("tasks/one", "Task", "A"),
+  ]);
+  const { groups, activity } = select();
+  const { search } = select({ filter: "ReAdEr" });
+  assert.deepEqual(activity.map(h => h.id), ["conventions/notes", "notes/reader", "tasks/one"]);
+  assert.deepEqual(groups.find(g => g.own)?.rows.map(r => r.id), ["connectors/feed", "docs/bundle"]);
+  assert.deepEqual(search?.rows.map(r => r.title), ["Reader", "notes/reader"]);
+  assert.deepEqual(groups.find(g => g.kind === "Design")?.rows, search?.rows);
+  assert.equal(select({ filter: "  " }).search, undefined);
 });

@@ -8,10 +8,6 @@ import { meaningfulChangeTimeValue } from "@superbee/core/meaningful-change-time
 import { mutationActorFromFrontmatter } from "@superbee/core/mutation-attribution";
 import { projectLogicalKindFields } from "@superbee/core/kinds";
 import { resolveOkfEdition } from "@superbee/core/okf-authoring";
-import { sectionOf } from "@superbee/core/system-documents";
-
-/** How many rows the feed shows — recent pulse, not a history browser. */
-export const FEED_LIMIT = 8;
 
 export interface FeedRow {
   id: string;
@@ -31,43 +27,31 @@ function stringField(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value : undefined;
 }
 
-/** True iff a head is one of people's documents, not a Kind declaration, View or Superbee's own record. */
-export function isFeedHead(head: DocHead): boolean {
-  return sectionOf(head) === "documents";
-}
-
-/** Project heads into display rows: filtered, newest-first by `timestamp` (undated last), capped at {@link FEED_LIMIT}. Pure — the unit-tested core. */
+/** Home supplies the newest documents. Interpret their display fields with the current Kind model. */
 export function feedRows(heads: DocHead[], okfVersion: string, kinds: readonly ModelKind[]): FeedRow[] {
   const kindsByType = new Map(kinds.map((kind) => [kind.governs, kind]));
-  return heads
-    .filter(isFeedHead)
-    .map((h) => ({
-      h,
-      title: stringField(h.frontmatter.title) ?? h.id,
-      timestamp: stringField(meaningfulChangeTimeValue(h.frontmatter)) ?? "",
-    }))
-    .sort((a, b) => b.timestamp.localeCompare(a.timestamp) || a.title.localeCompare(b.title))
-    .slice(0, FEED_LIMIT)
-    .map(({ h, title, timestamp }) => {
-      const kindName = String(h.frontmatter.type ?? "Doc");
-      const kind = kindsByType.get(kindName);
-      const projected = kind
-        ? projectLogicalKindFields(okfVersion, kind, h.frontmatter)
-        : h.frontmatter;
-      return {
-        id: h.id,
-        version: h.version,
-        kind: kindName,
-        title,
-        actor: mutationActorFromFrontmatter(h.frontmatter),
-        // Workflow progress is Kind-aware and edition-neutral. In current bundles a lifecycle
-        // `status` is never mistaken for task progress; legacy bundles project their declared
-        // status coordinate through the same logical field.
-        status: stringField(projected.progress_status),
-        assignee: stringField(h.frontmatter.assignee),
-        when: formatWhen(timestamp),
-      };
-    });
+  return heads.map((h) => {
+    const title = stringField(h.frontmatter.title) ?? h.id;
+    const timestamp = stringField(meaningfulChangeTimeValue(h.frontmatter)) ?? "";
+    const kindName = String(h.frontmatter.type ?? "Doc");
+    const kind = kindsByType.get(kindName);
+    const projected = kind
+      ? projectLogicalKindFields(okfVersion, kind, h.frontmatter)
+      : h.frontmatter;
+    return {
+      id: h.id,
+      version: h.version,
+      kind: kindName,
+      title,
+      actor: mutationActorFromFrontmatter(h.frontmatter),
+      // Workflow progress is Kind-aware and edition-neutral. In current bundles a lifecycle
+      // `status` is never mistaken for task progress; legacy bundles project their declared
+      // status coordinate through the same logical field.
+      status: stringField(projected.progress_status),
+      assignee: stringField(h.frontmatter.assignee),
+      when: formatWhen(timestamp),
+    };
+  });
 }
 
 /** Ids whose row is NEW or CHANGED relative to the previous snapshot (best-effort freshness marker). `null` previous = first load, nothing is "fresh". Pure. */
@@ -80,20 +64,20 @@ export function freshIds(rows: FeedRow[], previous: Map<string, string> | null):
   return fresh;
 }
 
-export function ActivityFeed({ headsQuery, kindsQuery }: Listing) {
+export function ActivityFeed({ homeQuery, kindsQuery }: Listing) {
   const previousRef = useRef<Map<string, string> | null>(null);
-  const rows = useMemo(() => headsQuery.data && kindsQuery.data
-    ? feedRows(headsQuery.data.heads, resolveOkfEdition(kindsQuery.data.okfVersion), kindsQuery.data.kinds)
-    : [], [headsQuery.data, kindsQuery.data]);
+  const rows = useMemo(() => homeQuery.data && kindsQuery.data
+    ? feedRows(homeQuery.data.activity, resolveOkfEdition(kindsQuery.data.okfVersion), kindsQuery.data.kinds)
+    : [], [homeQuery.data, kindsQuery.data]);
   const fresh = freshIds(rows, previousRef.current);
 
   useEffect(() => {
-    if (headsQuery.data && kindsQuery.data) previousRef.current = new Map(rows.map((r) => [r.id, r.version]));
-  }, [rows, headsQuery.data, kindsQuery.data]);
+    if (homeQuery.data && kindsQuery.data) previousRef.current = new Map(rows.map((r) => [r.id, r.version]));
+  }, [rows, homeQuery.data, kindsQuery.data]);
 
-  if (headsQuery.isPending || kindsQuery.isPending) return <p className="view-status">Loading activity…</p>;
-  if (headsQuery.isError) {
-    return <p className="view-status view-status-error">Could not load activity: {headsQuery.error.message}</p>;
+  if (homeQuery.isPending || kindsQuery.isPending) return <p className="view-status">Loading activity…</p>;
+  if (homeQuery.isError) {
+    return <p className="view-status view-status-error">Could not load activity: {homeQuery.error.message}</p>;
   }
   if (rows.length === 0) {
     return (

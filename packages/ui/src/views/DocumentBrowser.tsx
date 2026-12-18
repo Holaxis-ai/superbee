@@ -1,49 +1,36 @@
-import { formatWhen } from "./format.js";
-/**
- * The home's "Documents" browser: every bundle doc grouped
- * by kind, so the human can find ANY doc — not just the recent pulse the activity feed shows. Data
- * is head projections only (`listAllHeadsReport` — frontmatter, never bodies), shared with the reader's
- * `["all-heads"]` cache, so a render costs one cheap scan.
- *
- * Each group is collapsible; a kind whose convention declares `browse_collapsed: true`
- * (`KindConvention.browseCollapsed`) starts CLOSED — a bundle-declared marker, so the shell never
- * privileges a kind by name. Within a group, the newest {@link GROUP_CAP} show, with a
- * "show all N" expander. Typing in the filter FLATTENS to a recency-sorted match list across every
- * kind. Live: any doc change refetches the head list (invalidate-and-refetch, like the feed).
- */
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isPermissionDeniedSkip } from "@superbee/core/skip-reasons";
-import { useMemo, useState } from "react";
+import { GROUP_CAP, GROUP_PAGE_SIZE, type BrowseGroup, type BrowseRow } from "@superbee/ui-server/home";
 import type { Listing } from "../query/useListing.js";
 import type { SkippedDoc } from "../api/types.js";
 import { navigate } from "../routing.js";
-import { browseGroups, searchRows, type BrowseGroup, type BrowseRow } from "./browse.js";
+import { formatWhen } from "./format.js";
 
-/** Rows shown per kind before the "show all N" expander. */
-export const GROUP_CAP = 6;
-/** Max rows in the flattened search result (with an honest "N of M" when more match). */
-export const SEARCH_LIMIT = 40;
+const FILTER_DELAY_MS = 200;
 
-export function DocumentBrowser({ headsQuery, kindsQuery }: Listing) {
-  const [query, setQuery] = useState("");
-  const heads = headsQuery.data?.heads ?? [];
-  const skipped = headsQuery.data?.skipped ?? [];
+export function DocumentBrowser({ homeQuery, kindsQuery, request, setRequest }: Listing) {
+  const [query, setQuery] = useState(request.filter ?? "");
+  const filter = query.trim();
+  useEffect(() => {
+    if (!filter || filter === request.filter) return;
+    const timer = setTimeout(() => setRequest({ filter }), FILTER_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [filter, request.filter, setRequest]);
+
+  const { data, isPlaceholderData } = homeQuery;
   const groups = useMemo(() => {
     const collapsed = new Set((kindsQuery.data?.kinds ?? []).filter((k) => k.browseCollapsed).map((k) => k.governs));
-    return browseGroups(heads, collapsed);
-  }, [heads, kindsQuery.data]);
+    return (data?.groups ?? [])
+      .map((group) => ({ ...group, collapsed: !!group.own || collapsed.has(group.kind) }))
+      .sort((a, b) => Number(!!a.own) - Number(!!b.own) || Number(a.collapsed) - Number(b.collapsed)
+        || b.total - a.total || a.kind.localeCompare(b.kind));
+  }, [data, kindsQuery.data]);
 
-  // Wait for BOTH heads AND kinds: collapsedKinds derives from kinds, and a group's collapsed-start
-  // is initial-state-only, so rendering groups before kinds lands would leave a browse_collapsed kind
-  // OPEN until remount in --remote mode. fetchKindContext
-  // best-efforts to [] and never rejects, so this can't hang.
-  if (headsQuery.isPending || kindsQuery.isPending) return <p className="view-status">Loading documents…</p>;
-  if (headsQuery.isError) {
-    return <p className="view-status view-status-error">Could not load documents: {(headsQuery.error as Error).message}</p>;
-  }
-
-  const total = groups.reduce((n, g) => n + (g.own ? 0 : g.rows.length), 0);
-  const unreadable = skipped.length > 0 ? <UnreadableDocs skipped={skipped} /> : null;
-  if (total === 0) {
+  // A group's initial state depends on the Kind registry. Wait for both reads before mounting it.
+  if (kindsQuery.isPending || (homeQuery.isPending && !query)) return <p className="view-status">Loading documents…</p>;
+  const total = groups.reduce((n, g) => n + (g.own ? 0 : g.total), 0);
+  const unreadable = data?.skipped.length ? <UnreadableDocs skipped={data.skipped} /> : null;
+  if (data && !total && !query) {
     return (
       <>
         {unreadable}
@@ -52,22 +39,33 @@ export function DocumentBrowser({ headsQuery, kindsQuery }: Listing) {
     );
   }
 
-  const search = query.trim() ? searchRows(heads, query, SEARCH_LIMIT) : null;
-
+  // Keep the input mounted and Activity visible while a different query is in flight.
+  const search = data?.search;
+  const waitingForFilter = filter !== (request.filter ?? "") || (isPlaceholderData && !!(filter || search));
   return (
     <div className="browse">
       {unreadable}
       <input
         type="search"
         className="browse-filter"
-        placeholder={`Filter ${total} documents…`}
+        placeholder={data ? `Filter ${total} documents…` : "Filter documents…"}
         value={query}
-        onChange={(e) => setQuery(e.target.value)}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          if (!e.target.value.trim() && request.filter) setRequest({});
+        }}
         aria-label="Filter documents"
       />
-      {search ? (
+      {homeQuery.isError ? (
+        <p className="view-status view-status-error">
+          Could not load documents: {homeQuery.error.message}
+          {request.group && <button type="button" onClick={() => setRequest({})}>Back to groups</button>}
+        </p>
+      ) : waitingForFilter ? (
+        <p className="view-status">Loading documents…</p>
+      ) : search ? (
         search.total === 0 ? (
-          <p className="browse-empty">No documents match “{query.trim()}”.</p>
+          <p className="browse-empty">No documents match “{filter}”.</p>
         ) : (
           <div className="browse-results">
             <p className="browse-results-count">
@@ -83,7 +81,13 @@ export function DocumentBrowser({ headsQuery, kindsQuery }: Listing) {
       ) : (
         <div className="browse-groups">
           {groups.map((group) => (
-            <KindGroup key={group.kind} group={group} />
+            <KindGroup
+              key={group.own ? "own" : "kind:" + group.kind}
+              group={group}
+              paging={request.group?.kind === group.kind && !!request.group.own === !!group.own}
+              loading={isPlaceholderData}
+              setRequest={setRequest}
+            />
           ))}
         </div>
       )}
@@ -91,33 +95,62 @@ export function DocumentBrowser({ headsQuery, kindsQuery }: Listing) {
   );
 }
 
-function KindGroup({ group }: { group: BrowseGroup }) {
-  const [open, setOpen] = useState(!group.collapsed);
-  const [showAll, setShowAll] = useState(false);
-  const shown = showAll ? group.rows : group.rows.slice(0, GROUP_CAP);
+function KindGroup({ group, paging, loading, setRequest }: {
+  group: BrowseGroup & { collapsed: boolean };
+  paging: boolean;
+  loading: boolean;
+  setRequest: Listing["setRequest"];
+}) {
+  const [open, setOpen] = useState(paging || !group.collapsed);
+  const heading = useRef<HTMLButtonElement>(null);
+  const { kind, own, rows, offset, total } = group;
+  const end = offset + rows.length;
+  // The incoming page can also replace a different group's previously expanded page.
+  const changingPage = loading && (paging || offset > 0 || rows.length > GROUP_CAP);
+  // The paging button can disappear. Return keyboard users to the first row via the heading,
+  // then position the new page once its rows have laid out unless focus has moved elsewhere.
+  useLayoutEffect(() => {
+    if (paging && !loading && heading.current === document.activeElement) {
+      heading.current?.scrollIntoView?.({ block: "start" });
+    }
+  }, [paging, loading, offset]);
+
+  function page(offset: number) {
+    heading.current?.focus();
+    setRequest({ group: { kind, own, offset } });
+  }
   return (
     <section className="browse-group">
       <h4>
-        <button type="button" className="browse-group-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-          <span className="browse-group-kind">{group.kind}</span>
-          <span className="browse-count">{group.rows.length}</span>
+        <button ref={heading} type="button" className="browse-group-head" aria-expanded={open} onClick={() => {
+          if (open && paging) setRequest({});
+          setOpen(!open);
+        }}>
+          <span className="browse-group-kind">{kind}</span>
+          <span className="browse-count">{total}</span>
           <span className="browse-caret" aria-hidden="true">{open ? "−" : "+"}</span>
         </button>
       </h4>
-      {open && (
+      {open && (changingPage ? <p className="view-status">Loading…</p> : (
         <>
           <ul className="browse-rows">
-            {shown.map((row) => (
-              <DocRow key={row.id} row={row} showKind={group.own === true} />
+            {rows.map((row) => (
+              <DocRow key={row.id} row={row} showKind={own} />
             ))}
           </ul>
-          {group.rows.length > GROUP_CAP && !showAll && (
-            <button type="button" className="browse-show-all" onClick={() => setShowAll(true)}>
-              show all {group.rows.length}
+          {paging && total > GROUP_PAGE_SIZE && <span className="browse-results-count">{offset + 1}–{end} of {total} </span>}
+          {offset > 0 && (
+            <button type="button" className="browse-show-all" onClick={() => page(Math.max(0, offset - GROUP_PAGE_SIZE))}>
+              previous
+            </button>
+          )}
+          {end < total && (
+            <button type="button" className="browse-show-all" onClick={() => page(paging ? end : 0)}>
+              {paging ? "next" : total <= GROUP_PAGE_SIZE ? `show all ${total}` : "show more"}
             </button>
           )}
         </>
-      )}
+      ))}
     </section>
   );
 }

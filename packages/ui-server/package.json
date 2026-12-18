@@ -9,6 +9,14 @@
   "types": "./dist/index.d.ts",
   "sideEffects": false,
   "exports": {
+    "./listing": {
+      "types": "./dist/listing.d.ts",
+      "default": "./dist/listing.js"
+    },
+    "./home": {
+      "types": "./dist/home.d.ts",
+      "default": "./dist/home.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"

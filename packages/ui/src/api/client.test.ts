@@ -1,6 +1,6 @@
 import { READ_TIMEOUT_MS, ReadTimeoutError } from "./read.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getDoc, listAllHeadsReport } from "./client.js";
+import { getDoc, listAllHeadsReport, listHome, ListingChangedError } from "./client.js";
 
 function jsonResponse(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
@@ -43,6 +43,17 @@ describe("client", () => {
     const [url, init] = fetchMock.mock.calls[call] as [string, RequestInit];
     return { url, init, body: JSON.parse(init.body as string) as { operationId: string; input: Record<string, unknown> } };
   };
+
+  it("reuses only a confirmed Home result and surfaces a refused poll", async () => {
+    const previous = { activity: [], groups: [], skipped: [], revision: "v1" };
+    const unchanged = (revision: string) => jsonResponse(200, { ok: true, data: null }, { "X-Superbee-Inventory": revision });
+    fetchMock.mockResolvedValueOnce(unchanged("v1")).mockResolvedValueOnce(unchanged("v2"))
+      .mockResolvedValueOnce(jsonResponse(403, { error: { code: "FORBIDDEN" } }));
+    expect(await listHome({ filter: "test" }, previous)).toBe(previous);
+    expect(sent(0).body).toMatchObject({ home: { filter: "test", revision: "v1" } });
+    await expect(listHome({}, previous)).rejects.toBeInstanceOf(ListingChangedError);
+    await expect(listHome({}, previous)).rejects.toMatchObject({ status: 403 });
+  });
 
   it("rechecks only the edited page, falling back if it lost a row or the base is stale", async () => {
     const heads = Array.from({ length: 304 }, (_, i) => ({ id: "docs/" + (1000 + i), version: "v", frontmatter: { type: "Doc" } }));
