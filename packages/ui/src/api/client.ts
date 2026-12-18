@@ -73,13 +73,19 @@ export async function runOperation<T>(operationId: string, input: Record<string,
   throw new ApiError(refusalStatus(code, retryable), code, message, details);
 }
 
+export class ListingChangedError extends Error {
+  constructor() {
+    super("Documents changed while loading. Waiting for a consistent listing.");
+  }
+}
+
 /** Recheck page one even on a cache hit so the session and operation still admit the read. */
 export async function listAllHeadsReport(previous?: HeadsListing): Promise<HeadsListing> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const listing = await walkAllHeads(previous);
     if (listing) return listing;
   }
-  throw new Error("Documents changed while loading. Refresh to try again.");
+  throw new ListingChangedError();
 }
 
 async function walkAllHeads(previous?: HeadsListing): Promise<HeadsListing | undefined> {
