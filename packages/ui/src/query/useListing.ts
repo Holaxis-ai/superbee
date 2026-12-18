@@ -21,13 +21,13 @@ export function useListing() {
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let disposed = false;
     // Join an outstanding poll, then check once more for changes since it started.
     // Concurrent notifications share that follow-up through Query's in-flight promise.
     async function refresh(query: typeof heads) {
       const options = { cancelRefetch: false };
       if (client.isFetching(query)) await client.refetchQueries({ ...query, type: "active" }, options);
-      if (!disposed && getInterceptorStatus() === "ok") await client.invalidateQueries(query, options);
+      // The next screen may have joined the same read. Only active queries refetch.
+      if (getInterceptorStatus() === "ok") await client.invalidateQueries(query, options);
     }
     const stop = subscribeToChanges(({ docs }) => {
       if (!docs.changed.length && !docs.removed.length) return;
@@ -46,7 +46,6 @@ export function useListing() {
       void refresh(heads);
     });
     return () => {
-      disposed = true;
       clearTimeout(timer);
       stop();
       resync();

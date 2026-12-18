@@ -224,12 +224,11 @@ describe("ActivityFeed live contract", () => {
     return <><ActivityFeed {...listing} /><DocumentBrowser {...listing} /></>;
   }
 
-  async function renderFeed(): Promise<void> {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchInterval: false } } });
+  async function renderFeed(client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchInterval: false } } }), key = 0): Promise<void> {
     await act(async () => {
       root.render(
         <QueryClientProvider client={client}>
-          <Home />
+          <Home key={key} />
         </QueryClientProvider>,
       );
     });
@@ -323,6 +322,19 @@ describe("ActivityFeed live contract", () => {
     });
     expect(listAllHeadsReport).toHaveBeenCalledTimes(2);
     expect(container.textContent?.match(/Edited title/g)).toHaveLength(2);
+  });
+
+  it("keeps a convention refresh when the next screen joins the pending model read", async () => {
+    const client = new QueryClient();
+    let finish!: () => void;
+    vi.mocked(fetchKindContext).mockClear().mockImplementationOnce(() =>
+      new Promise((resolve) => { finish = () => resolve({ kinds: [] }); }));
+    await renderFeed(client);
+    changeHandler!({ docs: { changed: [], removed: ["conventions/task"] } });
+    await renderFeed(client, 1);
+    await act(async () => { finish(); });
+    expect(fetchKindContext).toHaveBeenCalledTimes(2);
+    expect(client.getQueryData(["kinds"])).toEqual({ okfVersion: "0.1", kinds: LEGACY_KINDS });
   });
 
   it("debounces a burst of SSE changes into ONE refetch; resync refetches immediately", async () => {
