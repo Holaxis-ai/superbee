@@ -98,21 +98,15 @@ export function DocPage({ docId }: { docId: string }) {
       targets.add(target);
       return undefined;
     });
-    return { rendered, targets };
+    return { rendered, targets: [...targets] };
   }, [id, body]);
-  const headsEnabled = initial.targets.size > 0;
-  const { headsQuery, kindsQuery } = useReaderListing(headsEnabled);
-  const heads = headsEnabled ? headsQuery.data?.heads : undefined;
+  const { titlesQuery, kindsQuery } = useReaderListing(initial.targets);
+  const pairs = titlesQuery.isError ? undefined : titlesQuery.data;
   const rendered = useMemo(() => {
-    if (!heads) return initial.rendered;
-    const titles = new Map<string, string>();
-    for (const head of heads) {
-      if (!initial.targets.has(head.id)) continue;
-      const title = stringField(head.frontmatter.title);
-      if (title) titles.set(head.id, title);
-    }
-    return titles.size ? renderBody(id, body, (target) => titles.get(target)) : initial.rendered;
-  }, [id, body, initial, heads]);
+    if (!pairs?.length) return initial.rendered;
+    const titles = new Map(pairs);
+    return renderBody(id, body, (target) => titles.get(target));
+  }, [id, body, initial, pairs]);
   const backlinksQuery = useQuery({
     queryKey: ["doc-backlinks", docId],
     queryFn: () => fetchEdges({ to: docId }),

@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { HomeListing, HomeRequest } from "@superbee/ui-server/home";
-import { listAllHeadsReport, listHome } from "../api/client.js";
-import type { HeadsListing } from "../api/types.js";
+import { getLinkTitles, listHome } from "../api/client.js";
 import { fetchKindContext } from "../api/pages.js";
 import { POLL_INTERVAL_MS } from "./queryClient.js";
 import { getInterceptorStatus } from "./interceptor.js";
@@ -29,16 +28,15 @@ export function useListing() {
 }
 
 /** Link titles can target documents outside the Home projection. */
-export function useReaderListing(headsEnabled: boolean) {
-  const client = useQueryClient();
-  const queryKey = [...listings.queryKey, "all-heads"];
-  const headsQuery = useQuery({
-    queryKey,
-    enabled: headsEnabled,
-    queryFn: () => listAllHeadsReport(client.getQueryData<HeadsListing>(queryKey)),
+export function useReaderListing(ids: string[]) {
+  const titlesQuery = useQuery({
+    queryKey: [...listings.queryKey, "titles", ids],
+    enabled: ids.length > 0,
+    queryFn: () => getLinkTitles(ids),
+    gcTime: 0,
   });
   const kindsQuery = useKindsAndListingRefresh();
-  return { headsQuery, kindsQuery };
+  return { titlesQuery, kindsQuery };
 }
 
 function useKindsAndListingRefresh() {

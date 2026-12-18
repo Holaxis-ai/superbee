@@ -11,14 +11,14 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { DocPage } from "./DocPage.js";
-import { ApiError, getDoc, listAllHeadsReport } from "../api/client.js";
+import { ApiError, getDoc, getLinkTitles } from "../api/client.js";
 import { fetchDocumentOpenCommand, fetchEdges, fetchKindContext } from "../api/pages.js";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 vi.mock("../api/client.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../api/client.js")>();
-  return { ...original, getDoc: vi.fn(), listAllHeadsReport: vi.fn(async () => ({ heads: [], skipped: [] })) };
+  return { ...original, getDoc: vi.fn(), getLinkTitles: vi.fn(async () => []) };
 });
 
 vi.mock("../api/pages.js", () => ({
@@ -63,8 +63,8 @@ describe("DocPage", () => {
     vi.mocked(fetchKindContext).mockResolvedValue({ okfVersion: "0.2", kinds: [] });
     vi.mocked(fetchDocumentOpenCommand).mockReset();
     vi.mocked(fetchDocumentOpenCommand).mockImplementation(async (id) => `superbee doc open ${id}`);
-    vi.mocked(listAllHeadsReport).mockReset();
-    vi.mocked(listAllHeadsReport).mockResolvedValue({ heads: [], skipped: [] });
+    vi.mocked(getLinkTitles).mockReset();
+    vi.mocked(getLinkTitles).mockResolvedValue([]);
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -150,7 +150,7 @@ describe("DocPage", () => {
 
     await render("tasks/alpha");
 
-    expect(listAllHeadsReport).not.toHaveBeenCalled();
+    expect(getLinkTitles).not.toHaveBeenCalled();
     expect(container.querySelector(".doc-head h1")!.textContent).toBe("Ship the reader");
     expect(container.querySelector(".pill")!.textContent).toBe("Task");
     const chips = [...container.querySelectorAll(".doc-chip")].map((c) => c.textContent);
@@ -301,18 +301,15 @@ describe("DocPage", () => {
       },
       version: "v1",
     });
-    // Heads supply the target titles shown in the rows.
-    vi.mocked(listAllHeadsReport).mockResolvedValue({
-      heads: [
-        { id: "tasks/a", version: "v1", frontmatter: { type: "Task", title: "Inventory the resources" } },
-        { id: "tasks/b", version: "v1", frontmatter: { type: "Task", title: "Verify the npm package" } },
-      ],
-      skipped: [],
-    } as never);
+    vi.mocked(getLinkTitles).mockResolvedValue([
+      ["tasks/a", "Inventory the resources"],
+      ["tasks/b", "Verify the npm package"],
+    ]);
     vi.mocked(fetchEdges).mockResolvedValue([]); // no backlinks
 
     await render("roadmap-items/x");
 
+    expect(getLinkTitles).toHaveBeenCalledWith(["tasks/a", "tasks/b"]);
     // Prose stays; the edges render inline in the body as an aligned edge list (NOT a separate section).
     expect(container.querySelector(".doc-body")!.textContent).toContain("Ships the inventory.");
     expect(container.querySelector(".doc-links")).toBeNull();
@@ -329,21 +326,17 @@ describe("DocPage", () => {
     const id = "tasks/src";
     const read = (body: string) => ({ doc: { id, frontmatter: { type: "Task" }, body }, version: body });
     const edge = "[contains](target.md)";
-    const listing = (title: string) => ({
-      heads: [{ id: "tasks/target", version: title, frontmatter: { type: "Task", title } }],
-      skipped: [],
-    });
     vi.mocked(getDoc)
       .mockResolvedValueOnce(read("See " + edge + "."))
       .mockResolvedValueOnce(read(edge))
       .mockResolvedValueOnce(read(edge))
       .mockResolvedValue(read("No links."));
-    vi.mocked(listAllHeadsReport)
-      .mockResolvedValueOnce(listing("Original"))
-      .mockResolvedValue(listing("Renamed"));
+    vi.mocked(getLinkTitles)
+      .mockResolvedValueOnce([["tasks/target", "Original"]])
+      .mockResolvedValue([["tasks/target", "Renamed"]]);
 
     await render(id);
-    expect(listAllHeadsReport).not.toHaveBeenCalled();
+    expect(getLinkTitles).not.toHaveBeenCalled();
     await resync();
     expect(container.querySelector(".doc-edge-target")?.textContent).toBe("Original");
     await resync();
@@ -351,9 +344,9 @@ describe("DocPage", () => {
     await resync();
     expect(container.querySelector(".doc-body")?.textContent).toBe("No links.");
 
-    vi.mocked(listAllHeadsReport).mockClear();
+    vi.mocked(getLinkTitles).mockClear();
     await resync();
-    expect(listAllHeadsReport).not.toHaveBeenCalled();
+    expect(getLinkTitles).not.toHaveBeenCalled();
   });
 
   it("an inline edge row falls back to the target id when no title is known, and still routes there (dangling target)", async () => {
@@ -363,7 +356,7 @@ describe("DocPage", () => {
       }
       throw new ApiError(404, "NOT_FOUND", "no such doc");
     });
-    vi.mocked(listAllHeadsReport).mockResolvedValue({ heads: [], skipped: [] }); // ghost has no head → no title
+    vi.mocked(getLinkTitles).mockResolvedValue([]); // ghost has no head → no title
 
     await render("tasks/src");
     const row = container.querySelector(".doc-body .doc-edge-row") as HTMLAnchorElement;
@@ -429,7 +422,7 @@ describe("DocPage", () => {
     vi.mocked(getDoc).mockResolvedValue({ doc: { id: "notes/lonely", frontmatter: { type: "Context Note", title: "Lonely" }, body: "" }, version: "v1" });
     vi.mocked(fetchEdges).mockResolvedValue([]);
     await render("notes/lonely");
-    expect(listAllHeadsReport).not.toHaveBeenCalled();
+    expect(getLinkTitles).not.toHaveBeenCalled();
     expect(container.querySelector(".doc-links")).toBeNull();
     expect(container.querySelector(".doc-edge-list")).toBeNull();
     expect(container.querySelector(".doc-backlinks-empty")!.textContent).toBe("Nothing cites this doc yet.");

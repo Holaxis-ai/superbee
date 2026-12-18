@@ -53,7 +53,7 @@ import {
 } from "@superbee/view-runtime";
 import { VIEW_HOST_PATH, viewHostCsp, viewHostDocument } from "@superbee/view-runtime/view-host";
 import { SseHub } from "./events.js";
-import { QUERY_PAGE, walkHeads, type HeadsListing, type HeadPage } from "./listing.js";
+import { MAX_TRUSTED_ACTION_BODY_BYTES, QUERY_PAGE, linkTitles, requestedHeads, walkHeads, type HeadsListing, type HeadPage } from "./listing.js";
 import { prepareHome, type HomeRequest } from "./home.js";
 import { startWatcher, type HeadSnapshot, type ChangeEvent, type WatcherHandle } from "./watch.js";
 
@@ -612,8 +612,6 @@ function exactOwnKeys(value: unknown, keys: readonly string[]): value is Record<
   return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
 }
 
-const MAX_TRUSTED_ACTION_BODY_BYTES = 512 * 1024;
-
 /**
  * The `X-Requested-With` marker a same-origin mutation must carry. Renaming the value cannot be a
  * flag day: a browser holding a cached bundle of the previous UI keeps sending the old marker, and
@@ -634,7 +632,7 @@ async function trustedPayload(
   req: Request,
   keys: readonly string[],
   label = "trusted action",
-  optionalKey?: string,
+  ...optionalKeys: string[]
 ): Promise<Record<string, unknown> | Response> {
   if (!hasRequestedWithMarker(req)) {
     const subject = label === "trusted action" ? "trusted actions" : `${label} requests`;
@@ -662,7 +660,7 @@ async function trustedPayload(
   } catch {
     return jsonError(400, "USAGE", `${label} request body must be valid JSON`);
   }
-  if (optionalKey && exactOwnKeys(value, [...keys, optionalKey])) return value;
+  for (const key of optionalKeys) if (exactOwnKeys(value, [...keys, key])) return value;
   return exactOwnKeys(value, keys) ? value : jsonError(400, "USAGE", `${label} request must contain exactly ${keys.join(", ")}`);
 }
 
@@ -759,21 +757,52 @@ function validHome(value: unknown): value is HomeRequest & { revision?: string }
 }
 
 /** Only successful operation answers supply rows. A refusal on any page replaces the entire answer. */
-async function homeAnswer(
+async function listingAnswer(
   runtime: UiRuntime,
-  request: HomeRequest & { revision?: string },
+  request: (HomeRequest & { revision?: string }) | string[],
   inventory: HeadSnapshot,
-  query: (after: string) => Promise<unknown>,
+  query: (after: string, scope: HeadSnapshot) => Promise<unknown>,
 ) {
-  const previous = runtime.home;
   const operationId = "documents.query.v1";
-  const listing = await walkHeads(previous?.listing, async after => {
-    const answer = await query(after) as { ok: false } | { ok: true; data: Pick<HeadPage, "documents" | "skipped"> };
-    if (!answer.ok) return answer;
-    return { ...answer.data, token: inventory.revision, edit: inventory.edit };
-  });
-  if (listing && "ok" in listing) return listing;
-  if (!listing) throw new Error("A pinned document listing changed revision");
+  type Refusal = { ok: false; error: { code: string } };
+  async function collect(scope: HeadSnapshot, previous?: HeadsListing) {
+    const listing = await walkHeads<Refusal>(previous, async after => {
+      const answer = await query(after, scope) as Refusal | { ok: true; data: Pick<HeadPage, "documents" | "skipped"> };
+      if (!answer.ok) return answer;
+      return { ...answer.data, token: scope.revision, edit: scope.edit };
+    });
+    if (!listing) throw new Error("A pinned document listing changed revision");
+    return listing;
+  }
+
+  if (Array.isArray(request)) {
+    const candidates = requestedHeads(inventory.heads, request);
+    const admitted: HeadsListing["heads"] = [];
+    // Keep each scope shorter than a page so long stored ids never become cursors.
+    // Even a miss must pass admission. Let the operation decide what fits in an answer.
+    let width = QUERY_PAGE - 1;
+    let start = 0;
+    do {
+      const heads = candidates.slice(start, start + width);
+      const listing = await collect({ revision: inventory.revision, heads, skipped: [] });
+      if ("ok" in listing) {
+        if (listing.error.code !== "result_too_large" || heads.length <= 1) return listing;
+        width = Math.floor(heads.length / 2);
+        continue;
+      }
+      // A runner that ignores inventory answered the full walk. Filter that answer once.
+      const batch = new Set(heads.map(head => head.id));
+      if (listing.heads.some(head => !batch.has(head.id))) {
+        return { ok: true, operationId, data: { titles: linkTitles(listing.heads, request) } };
+      }
+      admitted.push(...listing.heads);
+      start += heads.length;
+    } while (start < candidates.length);
+    return { ok: true, operationId, data: { titles: linkTitles(admitted, request) } };
+  }
+  const previous = runtime.home;
+  const listing = await collect(inventory, previous?.listing);
+  if ("ok" in listing) return listing;
   if (listing.revision && listing.revision === request.revision) return { ok: true, operationId, data: null };
   const home = previous?.listing === listing ? previous : { listing, select: prepareHome(listing.heads, listing.skipped) };
   if (runtime.watcher?.current()?.revision === inventory.revision) runtime.home = home;
@@ -782,7 +811,7 @@ async function homeAnswer(
 
 /** The shell's one data path: a read operation, answered as its envelope. */
 async function runOperation(req: Request, options: UiServerOptions, runtime: UiRuntime): Promise<Response> {
-  const payload = await trustedPayload(req, ["operationId", "input"], "operation", "home");
+  const payload = await trustedPayload(req, ["operationId", "input"], "operation", "home", "titles");
   if (payload instanceof Response) return payload;
   const operationId = payload.operationId;
   if (typeof operationId !== "string" || !UI_READ_OPERATIONS.includes(operationId)) {
@@ -792,19 +821,24 @@ async function runOperation(req: Request, options: UiServerOptions, runtime: UiR
       error: { code: "unknown_operation", message: "the shell runs only its named reads", retryable: false },
     });
   }
-  // Only the shell's explicit Browse walk accepts the last completed watcher scan.
+  // Only the shell's explicit listing request accepts the last completed watcher scan.
   const inventory = operationId === "documents.query.v1" && req.headers.get("X-Superbee-Inventory") === "current"
     ? runtime.watcher?.current()
     : undefined;
-  const read = (input: unknown) => options.runOperation(operationId, input, runtime.shutdown.signal, inventory);
-  const home = payload.home;
-  if (home !== undefined && (operationId !== "documents.query.v1" || !validHome(home)
-      || !exactOwnKeys(payload.input, ["limit", "after"]) || payload.input.limit !== QUERY_PAGE || payload.input.after !== "")) {
-    return jsonError(400, "USAGE", "Home requires an unfiltered document listing from the first page");
+  const { home, titles } = payload;
+  if (home !== undefined && !validHome(home)) return jsonError(400, "USAGE", "Invalid Home request");
+  if (titles !== undefined && (!Array.isArray(titles) || !titles.every(id => typeof id === "string"))) {
+    return jsonError(400, "USAGE", "Expected document ids for link titles");
   }
+  const request = home ?? titles;
+  if (request !== undefined && (operationId !== "documents.query.v1"
+      || !exactOwnKeys(payload.input, ["limit", "after"]) || payload.input.limit !== QUERY_PAGE || payload.input.after !== "")) {
+    return jsonError(400, "USAGE", "Expected an unfiltered document listing from the first page");
+  }
+  const read = (input: unknown, scope = inventory) => options.runOperation(operationId, input, runtime.shutdown.signal, scope);
   // Without a completed snapshot, let the browser walk the ordinary pages with a deadline per read.
-  const response = actionJson(home === undefined || !inventory ? await read(payload.input)
-    : await homeAnswer(runtime, home, inventory, after => read({ limit: QUERY_PAGE, after })));
+  const response = actionJson(request === undefined || !inventory ? await read(payload.input)
+    : await listingAnswer(runtime, request, inventory, (after, scope) => read({ limit: QUERY_PAGE, after }, scope)));
   if (inventory) {
     response.headers.set("X-Superbee-Inventory", inventory.revision);
     const edit = inventory.edit;

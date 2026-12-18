@@ -12,21 +12,22 @@ import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { prepareHome } from "../src/home.js";
-import { UI_READ_OPERATIONS, bootUiServer, type UiServerHandle } from "../src/server.js";
+import { UI_READ_OPERATIONS, bootUiServer, type UiServerHandle, type UiServerOptions } from "../src/server.js";
 
 const SECRET = "operations-route-secret";
 
-async function boot(runOperation: (id: string, input: unknown, signal: AbortSignal) => Promise<unknown>) {
+async function boot(runOperation: UiServerOptions["runOperation"], seed?: (bundle: Bundle) => Promise<void>) {
   const bundle: Bundle = { root: "mem://ui-operations", backend: new MemoryBackend() };
   await writeDoc(bundle, { id: "tasks/a", frontmatter: { type: "Task", title: "A" }, body: "See [B](/tasks/b.md)." });
   await writeDoc(bundle, { id: "tasks/b", frontmatter: { type: "Task", title: "B" }, body: "" });
+  await seed?.(bundle);
   const server = await bootUiServer({
     mode: "dir",
     bundle,
     sessionSecret: SECRET,
     renderDocument: ({ body }) => ({ html: body, bounded: false }),
     serveAsset: () => ({ status: 404, headers: { "content-type": "text/plain; charset=utf-8" }, body: new Uint8Array() }),
-    runOperation: (id, input, signal) => runOperation(id, input, signal),
+    runOperation,
   });
   return { bundle, server };
 }
@@ -147,6 +148,75 @@ test("the named reads are exactly the ids the shell calls, and each is a read", 
   }
 });
 
+test("reader titles narrow candidates, respect admission and leave the full Home listing intact", async () => {
+  const operationId = "documents.query.v1";
+  const input = { limit: 100, after: "" };
+  const headers = { "X-Superbee-Inventory": "current" };
+  const seen: string[][] = [];
+  let refuse = false;
+  const { server } = await boot(async (_, __, ___, inventory) => {
+    const heads = inventory!.heads;
+    seen.push(heads.map(h => h.id));
+    if (refuse) return { ok: false, operationId, error: { code: "denied" } };
+    // The runner can omit a candidate or supply a different title. Never answer from raw heads.
+    const documents = heads.filter(h => h.id !== "tasks/a").map(h => ({
+      ...h, frontmatter: { title: "  B  ", extra: "detail" },
+    }));
+    return { ok: true, operationId, data: { documents } };
+  });
+  const read = (titles: unknown) => post(server, { operationId, input, titles }, headers);
+  try {
+    assert.equal((await read([null])).status, 400);
+    assert.equal((await post(server, { operationId, input, titles: [], home: {} }, headers)).status, 400);
+    assert.deepEqual((await (await read(["tasks/b", "tasks/b", "tasks/gone"])).json()).data, {
+      titles: [["tasks/b", "  B  "]],
+    });
+    await post(server, { operationId, input, home: {} }, headers);
+    assert.deepEqual((await (await read(["tasks/a"])).json()).data, { titles: [] });
+    assert.deepEqual(seen, [["tasks/b"], ["tasks/a", "tasks/b"], ["tasks/a"]]);
+    refuse = true;
+    assert.equal((await (await read(["tasks/b"])).json()).error.code, "denied");
+  } finally {
+    await server.close();
+  }
+});
+
+test("scattered large heads and long target ids still resolve together across query limits", async () => {
+  const operationId = "documents.query.v1";
+  const operation = localOperations.find(({ contract }) => contract.id === operationId)!;
+  const titles: string[] = [];
+  let refuseAfterFirst = false;
+  const { bundle, server } = await boot(async (_, input, signal, inventory) => {
+    if (refuseAfterFirst && inventory?.heads[0]?.id !== titles[0]) return { ok: false, operationId, error: { code: "denied" } };
+    return operation.answer(input, { ...localPorts(backendFor(bundle)), inventory },
+      { requestId: "test", now: new Date(), deadline: new Date(8.64e15), signal });
+  }, async store => {
+    // Full pages fit. Packing only the requested rows together would exceed 512 KiB,
+    // and put a valid stored id too long for an after cursor on the page boundary.
+    for (let i = 0; i < 200; i++) {
+      const large = i % 8 === 1;
+      const suffix = large ? ("/" + '"'.repeat(225)).repeat(13) : i === 199 ? "/" + "x".repeat(550) : "";
+      const id = "tasks/" + (100 + i) + suffix;
+      if (i % 2 === 1) titles.push(id);
+      const details = large ? "x".repeat(16250) : "";
+      await writeDoc(store, { id, frontmatter: { type: "Task", title: String(i), details }, body: "" });
+    }
+  });
+  const read = (ids: string[]) => post(server, { operationId, input: { limit: 100, after: "" }, titles: ids },
+    { "X-Superbee-Inventory": "current" });
+  try {
+    const expected = titles.map((id, i) => [id, String(2 * i + 1)]);
+    const large = titles.filter((_, i) => i % 4 === 0);
+    assert.equal((await (await read(large)).json()).data.titles.length, large.length);
+    assert.deepEqual((await (await read(titles)).json()).data, { titles: expected });
+    assert.equal((await (await read([...titles, "tasks/a"])).json()).data.titles.length, 101);
+    refuseAfterFirst = true;
+    assert.deepEqual(await (await read(titles)).json(), { ok: false, operationId, error: { code: "denied" } });
+  } finally {
+    await server.close();
+  }
+});
+
 test("Home pages a single admitted listing and still checks admission on a hit", async () => {
   const heads = Array.from({ length: 112 }, (_, i) => ({
     id: "tasks/" + (100 + i), version: "v1",
@@ -170,8 +240,12 @@ test("Home pages a single admitted listing and still checks admission on a hit",
     assert.equal((await read({ group: { kind: "Task", offset: -1 } })).status, 400);
     assert.equal((await post(server, { ...body, input: { ...body.input, type: "Task" }, home: {} })).status, 400);
     assert.deepEqual(afters, []);
+    const titles = () => post(server, { ...body, titles: ["tasks/211"] }, { "X-Superbee-Inventory": "current" });
+    assert.deepEqual(await (await titles()).json(), refusal);
     assert.deepEqual(await (await read({})).json(), refusal);
     refuseAfter = undefined;
+    // A runner without inventory support can return every row. Keep only the requested late match.
+    assert.deepEqual((await (await titles()).json()).data, { titles: [["tasks/211", "Record 100"]] });
     const response = await read({});
     const revision = response.headers.get("X-Superbee-Inventory");
     assert.ok(revision);
