@@ -17,7 +17,8 @@ export function DocumentBrowser({ homeQuery, kindsQuery, request, setRequest }: 
     return () => clearTimeout(timer);
   }, [filter, request.filter, setRequest]);
 
-  const { data, isPlaceholderData } = homeQuery;
+  const { isPlaceholderData } = homeQuery;
+  const data = homeQuery.isError ? undefined : homeQuery.data;
   const groups = useMemo(() => {
     const collapsed = new Set((kindsQuery.data?.kinds ?? []).filter((k) => k.browseCollapsed).map((k) => k.governs));
     return (data?.groups ?? [])

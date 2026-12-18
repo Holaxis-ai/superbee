@@ -72,17 +72,19 @@ describe("DocumentBrowser", () => {
     for (let i = 0; i < 10; i++) await act(async () => await new Promise((r) => setTimeout(r, 0)));
   }
 
-  it("recovers from repeated revision drift on the next visible poll without an event", async () => {
+  it("shows a failed refresh even with a prior empty listing and recovers on the next poll", async () => {
     vi.useFakeTimers();
     runtimeClient.clear();
-    vi.mocked(listHome).mockRejectedValueOnce(new ListingChangedError());
+    vi.mocked(listHome).mockResolvedValueOnce(prepareHome([])()).mockRejectedValueOnce(new ListingChangedError());
     try {
       await act(async () => root.render(<QueryClientProvider client={runtimeClient}><Browser /></QueryClientProvider>));
       await act(async () => { await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS - 1); });
       expect(listHome).toHaveBeenCalledTimes(1);
+      expect(container.textContent).toContain("No documents yet");
+      await act(async () => { await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS); });
       expect(container.textContent).toContain("changed while loading");
       await act(async () => { await vi.advanceTimersByTimeAsync(2); });
-      expect(listHome).toHaveBeenCalledTimes(2);
+      expect(listHome).toHaveBeenCalledTimes(3);
       expect(container.textContent).toContain("The design");
     } finally {
       runtimeClient.clear();
