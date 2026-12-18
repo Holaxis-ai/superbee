@@ -1,4 +1,4 @@
-import { QUERY_PAGE, walkHeads, type HeadPage } from "@superbee/ui-server/listing";
+import { MAX_TRUSTED_ACTION_BODY_BYTES, QUERY_PAGE, linkTitles, walkHeads, type HeadPage } from "@superbee/ui-server/listing";
 import { prepareHome, type HomeListing, type HomeRequest } from "@superbee/ui-server/home";
 import { withReadDeadline } from "./read.js";
 /**
@@ -52,8 +52,13 @@ function refusalStatus(code: string, retryable: boolean | undefined): number {
 /** Run one read operation and answer its data. Throws {@link ApiError} on a non-2xx or a refusal. */
 export async function runOperation<T>(operationId: string, input: Record<string, unknown>,
   observe?: (headers: Headers) => void,
-  home?: HomeRequest & { revision?: string },
+  presentation?: { home: HomeRequest & { revision?: string } } | { titles: readonly string[] },
 ): Promise<T> {
+  let body = JSON.stringify({ operationId, input, ...presentation });
+  // A long relative path can expand into many long target ids. Use ordinary pages in that case.
+  if (presentation && "titles" in presentation && new TextEncoder().encode(body).length > MAX_TRUSTED_ACTION_BODY_BYTES) {
+    body = JSON.stringify({ operationId, input });
+  }
   const answer = await withReadDeadline(async (signal) => {
     const res = await fetch("/__ui/operations", {
       method: "POST",
@@ -62,7 +67,7 @@ export async function runOperation<T>(operationId: string, input: Record<string,
         ...(observe ? { "X-Superbee-Inventory": "current" } : {}),
       },
       credentials: "same-origin",
-      body: JSON.stringify({ operationId, input, home }),
+      body,
     });
     if (!res.ok) throw await parseErrorEnvelope(res);
     observe?.(res.headers);
@@ -79,7 +84,7 @@ export async function listHome(request: HomeRequest, previous?: HomeListing): Pr
   const listing = await runOperation<HomeListing | Pick<HeadPage, "documents" | "skipped"> | null>(
     "documents.query.v1", { limit: QUERY_PAGE, after: "" },
     headers => { revision = headers.get("X-Superbee-Inventory") ?? undefined; },
-    { ...request, revision: previous?.revision },
+    { home: { ...request, revision: previous?.revision } },
   );
   if (listing && "documents" in listing) {
     // The watcher was unavailable. Continue this page without restarting the walk, and
@@ -90,6 +95,18 @@ export async function listHome(request: HomeRequest, previous?: HomeListing): Pr
   if (listing) return { ...listing, revision };
   if (revision && previous?.revision === revision) return previous;
   throw new ListingChangedError();
+}
+
+export async function getLinkTitles(ids: readonly string[]): Promise<[string, string][]> {
+  let token: string | null = null;
+  const result = await runOperation<{ titles: [string, string][] } | Pick<HeadPage, "documents" | "skipped">>(
+    "documents.query.v1", { limit: QUERY_PAGE, after: "" },
+    headers => { token = headers.get("X-Superbee-Inventory"); },
+    { titles: ids },
+  );
+  if ("titles" in result) return result.titles;
+  const all = await listAllHeadsReport(undefined, { ...result, token });
+  return linkTitles(all.heads, ids);
 }
 
 export class ListingChangedError extends Error {

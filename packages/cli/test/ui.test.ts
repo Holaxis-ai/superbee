@@ -499,6 +499,9 @@ test("ui --dir with one document whose frontmatter is invalid YAML: the list, th
     });
     await mkdir(path.join(dir, "views"), { recursive: true });
     await writeFile(path.join(dir, "views", "board.html"), "<!doctype html><title>Board</title>");
+    await writeDoc({ root: dir }, {
+      id: "tasks/huge", frontmatter: { type: "Task", title: "Too big to list", notes: "x".repeat(20000) }, body: "",
+    });
     // The incident's raw edit: an unquoted ': ' in a title.
     await writeFile(path.join(dir, "tasks", "bad.md"), "---\ntype: Task\ntitle: Import large bundles: archive upload\n---\nbody\n");
 
@@ -521,11 +524,11 @@ test("ui --dir with one document whose frontmatter is invalid YAML: the list, th
       const receipt = JSON.parse(out) as { url: string };
       const origin = new URL(receipt.url).origin;
       const cookie = ((await fetch(receipt.url)).headers.get("set-cookie") ?? "").split(";")[0] ?? "";
-      const runRead = async (operationId: string, input: Record<string, unknown>, home?: object) => {
+      const runRead = async (operationId: string, input: Record<string, unknown>, presentation?: { home: object } | { titles: string[] }) => {
         const response = await fetch(origin + "/__ui/operations", {
           method: "POST",
           headers: { cookie, "content-type": "application/json", "X-Requested-With": "superbee-ui", "X-Superbee-Inventory": "current" },
-          body: JSON.stringify({ operationId, input, home }),
+          body: JSON.stringify({ operationId, input, ...presentation }),
         });
         assert.equal(response.status, 200);
         assert.equal(response.headers.has("X-Superbee-Inventory"), operationId === "documents.query.v1");
@@ -536,9 +539,14 @@ test("ui --dir with one document whose frontmatter is invalid YAML: the list, th
       const list = await runRead("documents.query.v1", { limit: 100, after: "" });
       assert.equal(list.ok, true, "one malformed document must not fail the document list");
       assert.ok(list.data.documents.some((row: { id: string }) => row.id === "tasks/good"));
-      assert.deepEqual(list.data.skipped.map((row: { id: string }) => row.id), ["tasks/bad"]);
+      assert.deepEqual(list.data.skipped.map((row: { id: string }) => row.id), ["tasks/bad", "tasks/huge"]);
 
-      const home = await runRead("documents.query.v1", { limit: 100, after: "" }, {});
+      const links = await runRead("documents.query.v1", { limit: 100, after: "" }, {
+        titles: ["tasks/huge", "tasks/bad", "tasks/good", "tasks/missing"],
+      });
+      assert.deepEqual(links.data, { titles: [["tasks/good", "Good"]] });
+
+      const home = await runRead("documents.query.v1", { limit: 100, after: "" }, { home: {} });
       assert.deepEqual(home.data.skipped, list.data.skipped);
       assert.ok(home.data.groups.some((group: { rows: { id: string }[] }) => group.rows.some(row => row.id === "tasks/good")));
 

@@ -1,6 +1,6 @@
 import { READ_TIMEOUT_MS, ReadTimeoutError } from "./read.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getDoc, listAllHeadsReport, listHome, ListingChangedError } from "./client.js";
+import { getDoc, getLinkTitles, listAllHeadsReport, listHome, ListingChangedError } from "./client.js";
 
 function jsonResponse(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
@@ -53,6 +53,31 @@ describe("client", () => {
     expect(sent(0).body).toMatchObject({ home: { filter: "test", revision: "v1" } });
     await expect(listHome({}, previous)).rejects.toBeInstanceOf(ListingChangedError);
     await expect(listHome({}, previous)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("asks for link titles only and continues ordinary pages when the watcher is unavailable", async () => {
+    const ids = ["tasks/a", "tasks/b"];
+    const titles = [["tasks/b", "  Title  "]];
+    fetchMock.mockResolvedValueOnce(ok("documents.query.v1", { titles }));
+    expect(await getLinkTitles(ids)).toEqual(titles);
+    expect(sent(0).body).toMatchObject({ titles: ids });
+    expect(sent(0).init.headers).toMatchObject({ "X-Superbee-Inventory": "current" });
+    const documents = Array.from({ length: 100 }, (_, i) => ({ id: "tasks/" + (100 + i), frontmatter: { title: "Other" } }));
+    fetchMock.mockResolvedValueOnce(ok("documents.query.v1", { documents }))
+      .mockResolvedValueOnce(ok("documents.query.v1", { documents: [
+        { id: "tasks/a", frontmatter: { title: "  " } }, { id: "tasks/b", frontmatter: { title: "  Title  " } },
+      ] }));
+    expect(await getLinkTitles(ids)).toEqual(titles);
+    expect(sent(2).body.input.after).toBe("tasks/199");
+  });
+
+  it("keeps long expanded target paths within the loopback body budget without dropping links", async () => {
+    const ids = Array.from({ length: 1000 }, (_, i) => "界".repeat(180) + "/" + i);
+    fetchMock.mockResolvedValueOnce(ok("documents.query.v1", { documents: [
+      { id: ids.at(-1), frontmatter: { title: "Found" } },
+    ] }));
+    expect(await getLinkTitles(ids)).toEqual([[ids.at(-1), "Found"]]);
+    expect(sent(0).body).toEqual({ operationId: "documents.query.v1", input: { limit: 100, after: "" } });
   });
 
   it("continues a watcherless Home walk with a fresh deadline per page and keeps late matches", async () => {
