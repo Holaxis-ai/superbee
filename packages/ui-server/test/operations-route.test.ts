@@ -7,7 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { MemoryBackend, writeDoc, type Bundle } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
-import { localOperations, localPorts } from "@superbee/operations/local";
+import { localOperations, localPorts, selectLocalInventory } from "@superbee/operations/local";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,7 +16,7 @@ import { UI_READ_OPERATIONS, bootUiServer, type UiServerHandle, type UiServerOpt
 
 const SECRET = "operations-route-secret";
 
-async function boot(runOperation: UiServerOptions["runOperation"], seed?: (bundle: Bundle) => Promise<void>) {
+async function boot(runOperation: UiServerOptions["runOperation"], seed?: (bundle: Bundle) => Promise<void>, supportsInventorySelection?: true) {
   const bundle: Bundle = { root: "mem://ui-operations", backend: new MemoryBackend() };
   await writeDoc(bundle, { id: "tasks/a", frontmatter: { type: "Task", title: "A" }, body: "See [B](/tasks/b.md)." });
   await writeDoc(bundle, { id: "tasks/b", frontmatter: { type: "Task", title: "B" }, body: "" });
@@ -27,7 +27,7 @@ async function boot(runOperation: UiServerOptions["runOperation"], seed?: (bundl
     sessionSecret: SECRET,
     renderDocument: ({ body }) => ({ html: body, bounded: false }),
     serveAsset: () => ({ status: 404, headers: { "content-type": "text/plain; charset=utf-8" }, body: new Uint8Array() }),
-    runOperation,
+    runOperation, supportsInventorySelection,
   });
   return { bundle, server };
 }
@@ -67,6 +67,13 @@ test("the route answers the runner's envelope for the shell's id and input", asy
     assert.equal(read.ok, true);
     assert.equal(read.data.document.id, "tasks/a");
     assert.match(read.data.version, /^sha256:/);
+
+    // Existing hosts that only run wire operations leave selection to the browser.
+    for (const presentation of [{ home: {} }, { titles: ["tasks/a"] }]) {
+      const page = await post(server, { operationId: "documents.query.v1", input: { limit: 100, after: "" }, ...presentation },
+        { "X-Superbee-Inventory": "current" });
+      assert.deepEqual((await page.json()).data.documents.map((head: { id: string }) => head.id), ["tasks/a", "tasks/b"]);
+    }
 
     const edges = (await (await post(server, { operationId: "documents.edges.v1", input: { to: "tasks/b" } })).json()) as {
       data: { edges: unknown[] };
@@ -162,8 +169,8 @@ test("reader titles narrow candidates, respect admission and leave the full Home
     const documents = heads.filter(h => h.id !== "tasks/a").map(h => ({
       ...h, frontmatter: { title: "  B  ", extra: "detail" },
     }));
-    return { ok: true, operationId, data: { documents } };
-  });
+    return { ok: true, operationId, data: { heads: documents, skipped: [] } };
+  }, undefined, true);
   const read = (titles: unknown) => post(server, { operationId, input, titles }, headers);
   try {
     assert.equal((await read([null])).status, 400);
@@ -181,14 +188,51 @@ test("reader titles narrow candidates, respect admission and leave the full Home
   }
 });
 
-test("scattered large heads and long target ids still resolve together across query limits", async () => {
+test("Home selects a complete snapshot even when intermediate pages would exceed byte or cursor limits", async () => {
   const operationId = "documents.query.v1";
   const operation = localOperations.find(({ contract }) => contract.id === operationId)!;
+  for (const wide of [false, true]) {
+    let calls = 0;
+    const { bundle, server } = await boot(async (_, input, signal, inventory) => {
+      calls++;
+      const context = { requestId: "test", now: new Date(), deadline: new Date(8.64e15), signal };
+      if (inventory?.selection) return selectLocalInventory(backendFor(bundle), inventory, context);
+      return operation.answer(input, Object.assign(localPorts(backendFor(bundle)), { inventory }), context);
+    }, async store => {
+      for (let i = 0; i < 101; i++) {
+        const id = "tasks/" + (100 + i) + (!wide && i === 99 ? "/" + "x".repeat(520) : "");
+        await writeDoc(store, { id, frontmatter: { type: "Task", title: String(i), details: wide ? "x".repeat(6000) : "" }, body: "" });
+      }
+      // A skipped local path can also exceed the wire ID bound, even beyond the sample.
+      for (let i = 0; i <= 20; i++) {
+        const id = "tasks/skipped-" + (i < 20 ? i : "z" + ("/" + "a".repeat(180)).repeat(3));
+        await writeDoc(store, { id, frontmatter: { type: "Task", details: "x".repeat(17000) }, body: "" });
+      }
+    }, true);
+    try {
+      const body = { operationId, input: { limit: 100, after: "" } };
+      const response = await post(server, { ...body, home: {} }, { "X-Superbee-Inventory": "current" });
+      const answer = await response.json();
+      assert.equal(answer.ok, true, answer.error?.code);
+      assert.equal(answer.data.groups[0].total, 103);
+      assert.equal(answer.data.skippedTotal, 21);
+      assert.equal(answer.data.skipped.length, 20);
+      assert.equal(calls, 1);
+      const page = await (await post(server, body, { "X-Superbee-Inventory": "current" })).json();
+      if (wide) assert.equal(page.error.code, "result_too_large");
+      else assert.equal(page.data.documents.length, 100);
+    } finally {
+      await server.close();
+    }
+  }
+});
+
+test("scattered large heads and long target ids still resolve together across query limits", async () => {
+  const operationId = "documents.query.v1";
   const titles: string[] = [];
-  let refuseAfterFirst = false;
   const { bundle, server } = await boot(async (_, input, signal, inventory) => {
-    if (refuseAfterFirst && inventory?.heads[0]?.id !== titles[0]) return { ok: false, operationId, error: { code: "denied" } };
-    return operation.answer(input, { ...localPorts(backendFor(bundle)), inventory },
+    assert.ok(inventory?.selection);
+    return selectLocalInventory(backendFor(bundle), inventory,
       { requestId: "test", now: new Date(), deadline: new Date(8.64e15), signal });
   }, async store => {
     // Full pages fit. Packing only the requested rows together would exceed 512 KiB,
@@ -201,7 +245,7 @@ test("scattered large heads and long target ids still resolve together across qu
       const details = large ? "x".repeat(16250) : "";
       await writeDoc(store, { id, frontmatter: { type: "Task", title: String(i), details }, body: "" });
     }
-  });
+  }, true);
   const read = (ids: string[]) => post(server, { operationId, input: { limit: 100, after: "" }, titles: ids },
     { "X-Superbee-Inventory": "current" });
   try {
@@ -210,8 +254,6 @@ test("scattered large heads and long target ids still resolve together across qu
     assert.equal((await (await read(large)).json()).data.titles.length, large.length);
     assert.deepEqual((await (await read(titles)).json()).data, { titles: expected });
     assert.equal((await (await read([...titles, "tasks/a"])).json()).data.titles.length, 101);
-    refuseAfterFirst = true;
-    assert.deepEqual(await (await read(titles)).json(), { ok: false, operationId, error: { code: "denied" } });
   } finally {
     await server.close();
   }
@@ -224,16 +266,18 @@ test("Home pages a single admitted listing and still checks admission on a hit",
   }));
   const afters: string[] = [];
   const refusal = { ok: false, operationId: "documents.query.v1", error: { code: "denied" } };
-  let refuseAfter: string | undefined = heads[99]!.id;
-  const { server } = await boot(async (operationId, input) => {
+  let refuse = true;
+  const { server } = await boot(async (operationId, input, _, inventory) => {
     const { after, limit } = input as { after: string; limit: number };
     afters.push(after);
-    if (after === refuseAfter) return refusal;
+    if (refuse) return refusal;
+    if (inventory?.selection) return { ok: true, operationId, data: {
+      heads, skipped: [{ id: "tasks/bad", reason: "invalid" }],
+    } };
     return { ok: true, operationId, data: {
       documents: heads.filter(h => h.id > after).slice(0, limit),
-      ...(after && { skipped: [{ id: "tasks/bad", reason: "invalid" }] }),
     } };
-  });
+  }, undefined, true);
   const body = { operationId: "documents.query.v1", input: { after: "", limit: 100 } };
   const read = (home: unknown) => post(server, { ...body, home }, { "X-Superbee-Inventory": "current" });
   try {
@@ -243,8 +287,8 @@ test("Home pages a single admitted listing and still checks admission on a hit",
     const titles = () => post(server, { ...body, titles: ["tasks/211"] }, { "X-Superbee-Inventory": "current" });
     assert.deepEqual(await (await titles()).json(), refusal);
     assert.deepEqual(await (await read({})).json(), refusal);
-    refuseAfter = undefined;
-    // A runner without inventory support can return every row. Keep only the requested late match.
+    refuse = false;
+    // A runner can return extra rows. Keep only the requested late match.
     assert.deepEqual((await (await titles()).json()).data, { titles: [["tasks/211", "Record 100"]] });
     const response = await read({});
     const revision = response.headers.get("X-Superbee-Inventory");
@@ -270,7 +314,7 @@ test("Home pages a single admitted listing and still checks admission on a hit",
     const first = await post(server, { ...body, home: {} });
     assert.deepEqual((await first.json()).data.documents, heads.slice(0, 100));
     assert.deepEqual(afters, [""]);
-    refuseAfter = "";
+    refuse = true;
     assert.deepEqual(await (await read({ revision })).json(), refusal);
   } finally {
     await server.close();

@@ -1,6 +1,7 @@
 /** `documents.query.v1`: document heads matching filters and Core's selection options, over
  * the store. */
 import type { z } from "zod";
+import { compareCodeUnits } from "@superbee/core/code-unit-order";
 import { readBundleOkfVersion } from "@superbee/core/bundle-ops";
 import { assertReadableConceptId } from "@superbee/core/engine";
 import { PROGRESS_STATUS_FIELD, type KindConvention } from "@superbee/core/kinds";
@@ -15,9 +16,9 @@ import {
   documentsQueryContract,
   type DocumentQueryFilter,
 } from "./documents-query-contract.js";
-import { OperationRefusal, defineOperation } from "./operation.js";
+import { OperationRefusal, defineOperation, type OperationContext } from "./operation.js";
 import { queryLimitedHeads, type HeadInventory } from "./query-heads.js";
-import { checkActive } from "./run.js";
+import { checkActive, refusalFor } from "./run.js";
 
 /** The most frontmatter one head may carry, in UTF-8 bytes of canonical JSON. */
 export const QUERY_MAX_FRONTMATTER_BYTES = 16 * 1024;
@@ -90,66 +91,108 @@ async function selectionOf(
     );
 }
 
+/** A bad stored ID is a storage failure, never an invalid request. */
+function assertStoredId(id: string) {
+  try {
+    assertReadableConceptId(id);
+  } catch (error) {
+    throw new Error("Stored head has an unreadable document ID", { cause: error });
+  }
+}
+
+type Query = z.output<typeof documentsQueryContract.input>;
+
+/** One set of matching and omission rules. Only a paged caller supplies a limit. */
+async function selectHeads(
+  { store, inventory }: QueryPorts,
+  input: Omit<Query, "limit"> & { limit: number | "all" },
+  context: OperationContext,
+) {
+  // Keyset paging is defined in id order only.
+  if (input.after !== undefined && input.order === "newest") throw new OperationRefusal("invalid_input");
+  checkActive(context);
+  const skipped = new Map<string, string>();
+  const name = (id: string, reason: string) => {
+    if (!skipped.has(id)) skipped.set(id, reason.slice(0, QUERY_SKIPPED_REASON_CHARS));
+  };
+  // The Kinds the selection needs load while the store lists and reads its first documents.
+  const choosing = selectionOf(store, input);
+  choosing.catch(() => {});
+  // A head the answer cannot carry is named and left out before the limit, like an unparsable
+  // document: one such document never fails the query, and a page is still full when more match.
+  const select = async (heads: HeadResult[]) => {
+    const chosen = await choosing;
+    return (chosen === undefined ? heads : chosen(heads)).filter((head) => {
+      const reason = uncarriedReason(head);
+      if (reason !== undefined) name(head.id, reason);
+      return reason === undefined;
+    });
+  };
+  const counting = input.count === true;
+  const selected = await queryLimitedHeads(
+    store,
+    filterOf(input),
+    counting ? "all" : input.limit,
+    () => checkActive(context),
+    input.order ?? "id",
+    ({ id, reason }) => name(id, reason),
+    {
+      ...(input.after === undefined ? {} : { after: input.after }),
+      select,
+      ...(inventory && Object.keys(input).every((key) => key === "after" || key === "limit") && input.after !== undefined
+        ? { inventory } : {}),
+    },
+  );
+  // A selection that could not load fails the query even when no document was read.
+  await choosing;
+  checkActive(context);
+  if (!counting) for (const head of selected) assertStoredId(head.id);
+  return {
+    heads: selected,
+    skipped: [...skipped]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([id, reason]) => ({ id, reason })),
+  };
+}
+
+/** Complete local selection for CLI reporting, including every skipped document. */
+export async function selectLocalDocuments(store: StorageBackend, filter: DocumentQueryFilter & Selection, context: OperationContext) {
+  const result = await selectHeads({ store }, { ...filter, after: "", limit: "all" }, context);
+  // Native projections and folder scans need not collate the same way.
+  result.heads.sort((a, b) => compareCodeUnits(a.id, b.id));
+  checkActive(context);
+  return result;
+}
+
+/** An admitted, unfiltered watcher snapshot stays in-process. Validate each result before
+ * presentation, independently of the wire page envelope. Never return this as an HTTP answer. */
+export async function selectLocalInventory(store: StorageBackend, inventory: HeadInventory, context: OperationContext) {
+  const operationId = documentsQueryContract.id;
+  try {
+    const data = await selectHeads({ store, inventory }, { after: "", limit: "all" }, context);
+    const schema = documentsQueryContract.data.shape;
+    for (const head of data.heads) schema.documents.element.parse(head);
+    // Local paths, including skipped ones, need not fit in a wire cursor.
+    const reason = schema.skipped.unwrap().element.shape.reason;
+    for (const row of data.skipped) {
+      assertStoredId(row.id);
+      reason.parse(row.reason);
+    }
+    checkActive(context);
+    return { ok: true as const, operationId, data };
+  } catch (error) {
+    return refusalFor(documentsQueryContract, error, context);
+  }
+}
+
 export const documentsQuery = defineOperation(
   documentsQueryContract,
-  async ({ store, inventory }: QueryPorts, input, context) => {
-    // Keyset paging is defined in id order only.
-    if (input.after !== undefined && input.order === "newest") throw new OperationRefusal("invalid_input");
-    const skipped = new Map<string, string>();
-    const name = (id: string, reason: string) => {
-      if (!skipped.has(id)) skipped.set(id, reason.slice(0, QUERY_SKIPPED_REASON_CHARS));
-    };
-    // The Kinds the selection needs load while the store lists and reads its first documents.
-    const choosing = selectionOf(store, input);
-    choosing.catch(() => {});
-    // A head the answer cannot carry is named and left out before the limit, like an unparsable
-    // document: one such document never fails the query, and a page is still full when more match.
-    const select = async (heads: HeadResult[]) => {
-      const chosen = await choosing;
-      return (chosen === undefined ? heads : chosen(heads)).filter((head) => {
-        const reason = uncarriedReason(head);
-        if (reason !== undefined) name(head.id, reason);
-        return reason === undefined;
-      });
-    };
-    checkActive(context);
-    const counting = input.count === true;
-    const selected = await queryLimitedHeads(
-      store,
-      filterOf(input),
-      input.limit,
-      () => checkActive(context),
-      input.order ?? "id",
-      ({ id, reason }) => name(id, reason),
-      {
-        ...(input.after === undefined ? {} : { after: input.after }),
-        select,
-        ...(inventory && Object.keys(input).every((key) => key === "after" || key === "limit") && input.after !== undefined
-          ? { inventory } : {}),
-        ...(counting ? { every: true } : {}),
-      },
-    );
-    // A selection that could not load fails the query even when no document was read.
-    await choosing;
-    checkActive(context);
-    // One malformed or uncarried document is named, never a failed query for the whole bundle.
-    const named = [...skipped]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .slice(0, QUERY_MAX_SKIPPED)
-      .map(([id, reason]) => ({ id, reason }));
-    if (counting)
-      return { documents: [], count: selected.length, ...(named.length > 0 ? { skipped: named } : {}) };
-    for (const head of selected) {
-      try {
-        assertReadableConceptId(head.id);
-      } catch (error) {
-        // This id came from the store, so a reserved name is the store's failure, not the caller's.
-        throw new Error("Stored head has an unreadable document ID", { cause: error });
-      }
-    }
+  async (ports: QueryPorts, input, context) => {
+    const { heads, skipped } = await selectHeads(ports, input, context);
     return {
-      documents: selected,
-      ...(named.length > 0 ? { skipped: named } : {}),
+      documents: input.count ? [] : heads,
+      ...(input.count ? { count: heads.length } : {}),
+      ...(skipped.length ? { skipped: skipped.slice(0, QUERY_MAX_SKIPPED) } : {}),
     };
   },
 );

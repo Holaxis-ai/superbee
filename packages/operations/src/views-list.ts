@@ -9,7 +9,7 @@ import {
   resolveDeclaredAccess,
 } from "@superbee/core/page";
 import type { HeadResult, StorageBackend } from "@superbee/core/storage";
-import { defineOperation } from "./operation.js";
+import { defineOperation, type OperationContext } from "./operation.js";
 import { queryLimitedHeads } from "./query-heads.js";
 import { checkActive } from "./run.js";
 import {
@@ -55,29 +55,35 @@ function rowOf(head: HeadResult): ViewRow | undefined {
   };
 }
 
+/** Both registry prefixes share a single order. Local launchers need the complete result. */
+export async function selectViews(store: StorageBackend, context: OperationContext, after?: string): Promise<ViewRow[]> {
+  // A registration lives under one of the two registry prefixes, so only those are read. A
+  // document there whose frontmatter does not parse is no registration and is left out.
+  const heads: HeadResult[] = [];
+  for (const prefix of [VIEW_REGISTRY_PREFIX, PAGE_REGISTRY_PREFIX]) {
+    heads.push(
+      ...(await queryLimitedHeads(
+        store,
+        { type: "View", prefix },
+        "all",
+        () => checkActive(context),
+        "id",
+        () => {},
+        { after },
+      )),
+    );
+  }
+  const rows = heads
+    .flatMap((head) => rowOf(head) ?? [])
+    .sort((a, b) => compareCodeUnits(a.registryId, b.registryId));
+  checkActive(context);
+  return rows;
+}
+
 export const viewsList = defineOperation(
   viewsListContract,
   async ({ store }: ViewsListPorts, { after, limit }, context) => {
-    // A registration lives under one of the two registry prefixes, so only those are read. A
-    // document there whose frontmatter does not parse is no registration and is left out.
-    const heads: HeadResult[] = [];
-    for (const prefix of [VIEW_REGISTRY_PREFIX, PAGE_REGISTRY_PREFIX]) {
-      heads.push(
-        ...(await queryLimitedHeads(
-          store,
-          { type: "View", prefix },
-          limit,
-          () => checkActive(context),
-          "id",
-          () => {},
-          { ...(after === undefined ? {} : { after }), every: true },
-        )),
-      );
-    }
-    checkActive(context);
-    const rows = heads
-      .flatMap((head) => rowOf(head) ?? [])
-      .sort((a, b) => compareCodeUnits(a.registryId, b.registryId));
+    const rows = await selectViews(store, context, after);
     const views = rows.slice(0, limit);
     return {
       views,

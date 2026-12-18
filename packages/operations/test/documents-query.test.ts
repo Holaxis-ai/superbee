@@ -1,3 +1,4 @@
+import { selectLocalInventory, selectLocalDocuments } from "../dist/local.js";
 import { queryHeads } from "@superbee/core/engine";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -47,6 +48,35 @@ const BUNDLE: Seed = [
 
 const ids = (answer: Awaited<ReturnType<typeof runOperation>>) =>
   answer.ok ? (answer.data as { documents: Array<{ id: string }> }).documents.map(({ id }) => id) : answer;
+
+test("a local selection agrees with the ordered query across page boundaries", async () => {
+  const store = await storeWith([...BUNDLE, ...Array.from({ length: 100 }, (_, i): Seed[number] =>
+    [`tasks/item-${i}`, { type: "Task", title: "Café", stage: "open" }])]);
+  for (const filter of [{}, { fieldsAnyOf: { stage: ["open"] } }]) {
+    const expected = [];
+    let after = "";
+    for (;;) {
+      const page = await runOperation(documentsQuery, { ...filter, after, limit: 100 }, { store }, context());
+      assert.ok(page.ok);
+      expected.push(...page.data.documents);
+      if (page.data.documents.length < 100) break;
+      after = page.data.documents.at(-1)!.id;
+    }
+    const result = await selectLocalDocuments(store, filter, context());
+    assert.deepEqual(result.heads, expected);
+  }
+});
+
+test("selecting a snapshot fails closed on a malformed row or a cancelled request", async () => {
+  const store = await storeWith(BUNDLE);
+  const heads = await queryHeads(store);
+  const cancelled = await selectLocalInventory(store, { heads, skipped: [] }, context({ signal: AbortSignal.abort() }));
+  assert.equal(cancelled.ok, false);
+  const invalid = { ...heads[0]!, version: "invalid" };
+  const result = await selectLocalInventory(store, { heads: [...heads, invalid], skipped: [] }, context());
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.error.code, "internal_error");
+});
 
 test("an inventory pages a completed scan, while filtered queries still use the live store", async () => {
   const store = await storeWith(BUNDLE);

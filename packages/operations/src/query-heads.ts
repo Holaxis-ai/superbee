@@ -20,8 +20,7 @@
  * `section` keeps only the documents Core puts in that section (`sectionOf`), before the limit.
  *
  * `select` narrows the heads that pass the filter, before the limit, as Core's selection options
- * do. `every` answers every matching head (after `after`) unordered and ignores the limit, for a
- * count: it reads what `order: "newest"` reads, under the same store bounds.
+ * do. The internal limit "all" visits every match in growing batches, for counts and local reads.
  */
 import { queryHeads, readBundleOkfVersion } from "@superbee/core/engine";
 import { compareCodeUnits } from "@superbee/core/code-unit-order";
@@ -43,8 +42,6 @@ export interface QueryPaging {
   readonly after?: string;
   /** Keeps the heads, of those that pass the filter, that the query selects. */
   readonly select?: (heads: HeadResult[]) => HeadResult[] | Promise<HeadResult[]>;
-  /** Every matching head, the limit ignored, in no promised order. */
-  readonly every?: boolean;
 }
 
 const sortById = (a: HeadResult, b: HeadResult) => compareCodeUnits(a.id, b.id);
@@ -55,7 +52,7 @@ const MAX_BATCH = 512;
 export async function queryLimitedHeads(
   backend: StorageBackend,
   filter: QueryFilter & { readonly section?: BundleSection },
-  limit: number,
+  limit: number | "all",
   checkActive: () => void,
   order: QueryOrder = "id",
   onSkip?: (skip: { id: string; reason: string }) => void,
@@ -65,12 +62,12 @@ export async function queryLimitedHeads(
   if (after !== undefined && order !== "id") throw new Error("after pages in id order only");
   const afterCursor = (id: string) => after === undefined || compareCodeUnits(id, after) > 0;
   const options = onSkip ? { onSkip } : {};
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > QUERY_MAX_DOCUMENTS) throw new Error("Invalid query limit");
+  if (limit !== "all" && (!Number.isSafeInteger(limit) || limit < 1 || limit > QUERY_MAX_DOCUMENTS)) throw new Error("Invalid query limit");
   checkActive();
   const inSection = (head: HeadResult) => filter.section === undefined || sectionOf(head) === filter.section;
   const select = paging.select ?? ((heads: HeadResult[]) => heads);
   const ordered = async (heads: HeadResult[]) => {
-    if (paging.every) return after === undefined ? heads : heads.filter((head) => afterCursor(head.id));
+    if (limit === "all") return after === undefined ? heads : heads.filter((head) => afterCursor(head.id));
     if (order !== "newest") {
       if (after === undefined) return heads.slice(0, limit);
       return heads
@@ -88,6 +85,10 @@ export async function queryLimitedHeads(
   // keeping the same transport checks (including filling a page past unlistable heads).
   if (paging.inventory && after !== undefined) {
     const { heads, skipped } = paging.inventory;
+    if (limit === "all") {
+      for (const skip of skipped) if (afterCursor(skip.id)) onSkip?.(skip);
+      return select(heads.filter(head => afterCursor(head.id)));
+    }
     let lo = 0, hi = heads.length;
     while (lo < hi) {
       const mid = Math.floor((lo + hi) / 2);
@@ -108,7 +109,7 @@ export async function queryLimitedHeads(
   }
   // A page bounds candidates, never matches. Both storage paths refill after Core filtering,
   // section checks and selection. A native adapter can ignore the hint and answer once.
-  const wanted = order === "newest" || paging.every ? Infinity : limit;
+  const wanted = order === "newest" || limit === "all" ? Infinity : limit;
   async function collect(read: (size: number) => Promise<{ heads: HeadResult[]; more: boolean }>) {
     const selected: HeadResult[] = [];
     let size = 0;
@@ -136,7 +137,7 @@ export async function queryLimitedHeads(
       return await collect(async (size) => {
         let more = false;
         const start = cursor;
-        if (start === undefined || paging.every) return { heads: await queryHeads(backend, filter, options), more };
+        if (start === undefined || limit === "all") return { heads: await queryHeads(backend, filter, options), more };
         const heads = await queryHeads(backend, filter, {
           ...options,
           page: {

@@ -1,4 +1,4 @@
-/** The local shell's presentation of a completed documents.query walk. No bodies or storage reads. */
+/** The local shell's presentation of a completed document selection. No bodies or storage reads. */
 import { meaningfulChangeTimeValue } from "@superbee/core/meaningful-change-time";
 import type { HeadResult } from "@superbee/core/storage";
 import type { HeadsListing } from "./listing.js";
@@ -8,6 +8,7 @@ export const GROUP_CAP = 6;
 export const GROUP_PAGE_SIZE = 50;
 export const SEARCH_LIMIT = 40;
 export const FEED_LIMIT = 8;
+const SKIP_SAMPLE = 20;
 export const OWN_RECORDS_GROUP = "Superbee's own records";
 
 export interface HomeRequest {
@@ -34,6 +35,7 @@ export interface BrowseGroup {
 export interface HomeListing {
   revision?: string;
   skipped: HeadsListing["skipped"];
+  skippedTotal?: number;
   activity: HeadResult[];
   groups: BrowseGroup[];
   search?: { rows: BrowseRow[]; total: number };
@@ -94,6 +96,10 @@ export function prepareHome(
       groups.push({ kind, ...(key === null ? { own: true } : {}), offset, total: rows.length,
         rows: search ? [] : rows.slice(offset, offset + (expanded ? GROUP_PAGE_SIZE : GROUP_CAP)) });
     }
-    return { groups, activity, skipped, ...(search && { search }) };
+    return {
+      groups, activity, skipped: skipped.slice(0, SKIP_SAMPLE),
+      ...(skipped.length > SKIP_SAMPLE && { skippedTotal: skipped.length }),
+      ...(search && { search }),
+    };
   };
 }

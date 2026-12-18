@@ -53,7 +53,7 @@ import {
 } from "@superbee/view-runtime";
 import { VIEW_HOST_PATH, viewHostCsp, viewHostDocument } from "@superbee/view-runtime/view-host";
 import { SseHub } from "./events.js";
-import { MAX_TRUSTED_ACTION_BODY_BYTES, QUERY_PAGE, linkTitles, requestedHeads, walkHeads, type HeadsListing, type HeadPage } from "./listing.js";
+import { MAX_TRUSTED_ACTION_BODY_BYTES, QUERY_PAGE, headIndex, linkTitles, requestedHeads, type HeadsListing } from "./listing.js";
 import { prepareHome, type HomeRequest } from "./home.js";
 import { startWatcher, type HeadSnapshot, type ChangeEvent, type WatcherHandle } from "./watch.js";
 
@@ -162,9 +162,13 @@ export interface UiServerOptions extends CommonUiServerOptions {
    * Consumer-owned: runs one read operation of `@superbee/operations` over `bundle` and answers its
    * envelope (`{ ok: true, operationId, data }` or the refusal), as the CLI's other doors run it.
    * The shell reads bundle content only through this; the runtime never reads documents itself.
-   * It is called only with an id in {@link UI_READ_OPERATIONS}.
+   * It is called only with an id in {@link UI_READ_OPERATIONS}. A selection is an internal,
+   * unfiltered documents query over the supplied heads. The server projects it before delivery.
    */
-  runOperation: (operationId: string, input: unknown, signal: AbortSignal, inventory?: HeadSnapshot) => Promise<unknown>;
+  runOperation: (operationId: string, input: unknown, signal: AbortSignal, inventory?: HeadSnapshot & { readonly selection?: true }) => Promise<unknown>;
+  /** Opt in only if runOperation handles inventory.selection by returning validated
+   * { heads, skipped } in data. Page-only hosts keep the ordinary browser walk. */
+  supportsInventorySelection?: true;
   /** Process management exists only for CLI-owned local instances. */
   management?: UiManagementOptions;
 }
@@ -756,57 +760,49 @@ function validHome(value: unknown): value is HomeRequest & { revision?: string }
     ));
 }
 
-/** Only successful operation answers supply rows. A refusal on any page replaces the entire answer. */
+/** Project an admitted selection, never a raw watcher snapshot. On a cache hit even an
+ * empty scope must pass the same admission as a full read. */
 async function listingAnswer(
   runtime: UiRuntime,
   request: (HomeRequest & { revision?: string }) | string[],
   inventory: HeadSnapshot,
-  query: (after: string, scope: HeadSnapshot) => Promise<unknown>,
+  query: (scope: HeadSnapshot & { selection: true }) => Promise<unknown>,
 ) {
   const operationId = "documents.query.v1";
-  type Refusal = { ok: false; error: { code: string } };
-  async function collect(scope: HeadSnapshot, previous?: HeadsListing) {
-    const listing = await walkHeads<Refusal>(previous, async after => {
-      const answer = await query(after, scope) as Refusal | { ok: true; data: Pick<HeadPage, "documents" | "skipped"> };
-      if (!answer.ok) return answer;
-      return { ...answer.data, token: scope.revision, edit: scope.edit };
-    });
-    if (!listing) throw new Error("A pinned document listing changed revision");
-    return listing;
-  }
-
-  if (Array.isArray(request)) {
-    const candidates = requestedHeads(inventory.heads, request);
-    const admitted: HeadsListing["heads"] = [];
-    // Keep each scope shorter than a page so long stored ids never become cursors.
-    // Even a miss must pass admission. Let the operation decide what fits in an answer.
-    let width = QUERY_PAGE - 1;
-    let start = 0;
-    do {
-      const heads = candidates.slice(start, start + width);
-      const listing = await collect({ revision: inventory.revision, heads, skipped: [] });
-      if ("ok" in listing) {
-        if (listing.error.code !== "result_too_large" || heads.length <= 1) return listing;
-        width = Math.floor(heads.length / 2);
-        continue;
-      }
-      // A runner that ignores inventory answered the full walk. Filter that answer once.
-      const batch = new Set(heads.map(head => head.id));
-      if (listing.heads.some(head => !batch.has(head.id))) {
-        return { ok: true, operationId, data: { titles: linkTitles(listing.heads, request) } };
-      }
-      admitted.push(...listing.heads);
-      start += heads.length;
-    } while (start < candidates.length);
-    return { ok: true, operationId, data: { titles: linkTitles(admitted, request) } };
-  }
+  const { revision, edit } = inventory;
   const previous = runtime.home;
-  const listing = await collect(inventory, previous?.listing);
-  if ("ok" in listing) return listing;
-  if (listing.revision && listing.revision === request.revision) return { ok: true, operationId, data: null };
-  const home = previous?.listing === listing ? previous : { listing, select: prepareHome(listing.heads, listing.skipped) };
-  if (runtime.watcher?.current()?.revision === inventory.revision) runtime.home = home;
-  return { ok: true, operationId, data: home.select(request) };
+  const titles = Array.isArray(request);
+  const hit = !titles && previous?.listing.revision === revision;
+  const changed = !titles && previous && edit && edit.from === previous.listing.revision
+    ? headIndex(previous.listing.heads, edit.id) : -1;
+  const ids = titles ? request : hit ? [] : changed >= 0 ? [edit!.id] : undefined;
+  const select = (ids?: string[]) => query({
+    selection: true, revision,
+    heads: ids ? requestedHeads(inventory.heads, ids) : inventory.heads,
+    skipped: ids ? [] : inventory.skipped,
+  }) as Promise<{ ok: false } | { ok: true; data: HeadsListing }>;
+  const answer = await select(ids);
+  if (!answer.ok) return answer;
+  if (titles) return { ok: true, operationId, data: { titles: linkTitles(answer.data.heads, request) } };
+  if (hit) return { ok: true, operationId, data: request.revision === revision ? null : previous.select(request) };
+
+  let listing = answer.data;
+  if (changed >= 0 && previous && edit) {
+    const [head] = listing.heads;
+    if (head?.id === edit.id && listing.heads.length === 1 && !listing.skipped.length) {
+      const heads = previous.listing.heads.slice();
+      heads[changed] = head;
+      listing = { heads, skipped: previous.listing.skipped };
+    } else {
+      // An edit can move a row out of the listing, for example by exceeding the per-head limit.
+      const full = await select();
+      if (!full.ok) return full;
+      listing = full.data;
+    }
+  }
+  const home = { listing: { ...listing, revision }, select: prepareHome(listing.heads, listing.skipped) };
+  if (runtime.watcher?.current()?.revision === revision) runtime.home = home;
+  return { ok: true, operationId, data: request.revision === revision ? null : home.select(request) };
 }
 
 /** The shell's one data path: a read operation, answered as its envelope. */
@@ -835,10 +831,11 @@ async function runOperation(req: Request, options: UiServerOptions, runtime: UiR
       || !exactOwnKeys(payload.input, ["limit", "after"]) || payload.input.limit !== QUERY_PAGE || payload.input.after !== "")) {
     return jsonError(400, "USAGE", "Expected an unfiltered document listing from the first page");
   }
-  const read = (input: unknown, scope = inventory) => options.runOperation(operationId, input, runtime.shutdown.signal, scope);
+  const read = (scope?: HeadSnapshot & { selection?: true }) => options.runOperation(operationId, payload.input, runtime.shutdown.signal, scope);
   // Without a completed snapshot, let the browser walk the ordinary pages with a deadline per read.
-  const response = actionJson(request === undefined || !inventory ? await read(payload.input)
-    : await listingAnswer(runtime, request, inventory, (after, scope) => read({ limit: QUERY_PAGE, after }, scope)));
+  const response = actionJson(request === undefined || !inventory || !options.supportsInventorySelection
+    ? await read(inventory)
+    : await listingAnswer(runtime, request, inventory, read));
   if (inventory) {
     response.headers.set("X-Superbee-Inventory", inventory.revision);
     const edit = inventory.edit;

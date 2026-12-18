@@ -30,7 +30,7 @@ export function DocumentBrowser({ homeQuery, kindsQuery, request, setRequest }: 
   // A group's initial state depends on the Kind registry. Wait for both reads before mounting it.
   if (kindsQuery.isPending || (homeQuery.isPending && !query)) return <p className="view-status">Loading documents…</p>;
   const total = groups.reduce((n, g) => n + (g.own ? 0 : g.total), 0);
-  const unreadable = data?.skipped.length ? <UnreadableDocs skipped={data.skipped} /> : null;
+  const unreadable = data?.skipped.length ? <UnreadableDocs skipped={data.skipped} total={data.skippedTotal} /> : null;
   if (data && !total && !query) {
     return (
       <>
@@ -173,13 +173,14 @@ function DocRow({ row, showKind = false }: { row: BrowseRow; showKind?: boolean 
  * reading them. One bad file never hides the rest of the bundle; it is named here, with its
  * reason, so it can be fixed. The YAML advice is shown only when some reason is a parse failure.
  */
-function UnreadableDocs({ skipped }: { skipped: SkippedDoc[] }) {
+function UnreadableDocs({ skipped, total = skipped.length }: { skipped: SkippedDoc[]; total?: number }) {
   const anyMalformed = skipped.some((row) => !isPermissionDeniedSkip(row));
   return (
     <div className="view-status view-status-error browse-unreadable" role="alert">
       <p>
-        {skipped.length === 1 ? "1 document" : `${skipped.length} documents`} could not be read and
-        {" "}{skipped.length === 1 ? "is" : "are"} left out below.
+        {total === 1 ? "1 document" : `${total} documents`} could not be read and
+        {" "}{total === 1 ? "is" : "are"} left out below.
+        {total > skipped.length && <> Showing the first {skipped.length}. Run <code>superbee list</code> for the full list.</>}
         {anyMalformed && (
           <>
             {" "}For invalid frontmatter, fix the YAML between the <code>---</code> lines; a value

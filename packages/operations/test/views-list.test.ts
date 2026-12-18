@@ -1,3 +1,4 @@
+import { selectViews } from "../dist/local.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -28,6 +29,22 @@ async function memory(docs: Record<string, Record<string, unknown>>): Promise<Me
 }
 
 const view = (entry: string, extra: Record<string, unknown> = {}) => ({ type: "View", entry, ...extra });
+
+test("a complete local View listing reads each registration once across both prefixes", async () => {
+  const store = await memory(Object.fromEntries(Array.from({ length: 205 }, (_, i) => {
+    const root = i % 2 ? "pages" : "views";
+    return [`${root}-registry/v${i}`, view(`${root}/v${i}.html`)];
+  })));
+  const read = store.readMany.bind(store);
+  const visits: string[] = [];
+  store.readMany = async ids => {
+    visits.push(...ids);
+    return read(ids);
+  };
+  const rows = await selectViews(store, context());
+  assert.equal(rows.length, 205);
+  assert.deepEqual(visits.sort(), rows.map(row => row.registryId));
+});
 
 test("lists exactly the documents Core's registration rule accepts, in id order, without reading entries", async () => {
   const store = await memory({

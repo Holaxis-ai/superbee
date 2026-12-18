@@ -87,9 +87,9 @@ export async function listHome(request: HomeRequest, previous?: HomeListing): Pr
     { home: { ...request, revision: previous?.revision } },
   );
   if (listing && "documents" in listing) {
-    // The watcher was unavailable. Continue this page without restarting the walk, and
+    // A page-only host or an unavailable watcher. Continue without restarting the walk, and
     // let the usual revision check retry if a snapshot becomes available partway through.
-    const all = await listAllHeadsReport(undefined, { ...listing, token: null });
+    const all = await listAllHeadsReport(undefined, { ...listing, token: revision ?? null });
     return prepareHome(all.heads, all.skipped)(request);
   }
   if (listing) return { ...listing, revision };

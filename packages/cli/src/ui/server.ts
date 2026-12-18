@@ -23,6 +23,7 @@ type InjectedUiServerOption =
   | "loadSharingSummary"
   | "loadWorkspaces"
   | "runOperation"
+  | "supportsInventorySelection"
   | "renderDocument";
 export type UiServerOptions = Omit<RuntimeUiServerOptions, InjectedUiServerOption>;
 
@@ -37,6 +38,7 @@ export function bootUiServer(options: UiServerOptions): Promise<UiServerHandle> 
     resolveBundleDisplayName: captureRuntimeCallback(async (bundle: Bundle) => (await deriveBundleDisplayName(bundle)).name),
     loadSharingSummary: createSharingLoader(options.bundle.root),
     loadWorkspaces: createWorkspacesLoader(options.bundle.root),
+    supportsInventorySelection: true,
     runOperation: (operationId, input, signal, inventory) =>
       runLocalOperation(options.bundle, operationId, input, { operations: UI_READ_OPERATIONS, signal, inventory }),
   });
