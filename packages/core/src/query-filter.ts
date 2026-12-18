@@ -14,6 +14,14 @@ export function matchesFilter(
   if (filter.prefix && !doc.id.startsWith(filter.prefix)) return false;
   if (filter.type && doc.frontmatter.type !== filter.type) return false;
   if (filter.excludeConventions && isConventionRecord(doc.id, doc.frontmatter.type)) return false;
+  if (filter.match !== undefined) {
+    const words = filter.match.toLowerCase().split(/\s+/).filter(Boolean);
+    const { title, type } = doc.frontmatter;
+    const text = [typeof title === "string" ? title : "", doc.id, typeof type === "string" ? type : ""]
+      .join(" ")
+      .toLowerCase();
+    if (!words.length || !words.every((word) => text.includes(word))) return false;
+  }
   if (filter.tags && filter.tags.length > 0) {
     const tags = Array.isArray(doc.frontmatter.tags) ? doc.frontmatter.tags : [];
     if (!filter.tags.every((tag) => tags.includes(tag))) return false;

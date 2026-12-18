@@ -452,6 +452,8 @@ export interface InitBundleOptions {
 
 /** Filter for {@link query}. Provided facets are ANDed; reserved files are always excluded. */
 export interface QueryFilter {
+  /** Each whitespace-separated word must occur as a case-insensitive substring of title, id or type. */
+  match?: string;
   /** Exclude records of type Convention under the canonical conventions/ prefix. */
   excludeConventions?: boolean;
   /** Restrict to concepts whose frontmatter `type` equals this value. */

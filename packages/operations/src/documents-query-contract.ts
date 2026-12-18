@@ -1,4 +1,4 @@
-/** `documents.query.v1`'s contract: document heads matching exact filters and Core's selection
+/** `documents.query.v1`'s contract: document heads matching filters and Core's selection
  * options, in id order or newest first, up to 100 at a time, with keyset paging in id order, or
  * only how many match. A head the answer cannot carry (frontmatter that does not parse, or over
  * 16 KiB) is named in `skipped` and left out, never a failed query; a page over 512 KiB is
@@ -21,14 +21,25 @@ export const QUERY_ORDERS = ["id", "newest"] as const;
 export type QueryOrder = (typeof QUERY_ORDERS)[number];
 
 const queryText = boundedString(256);
+const matchCodeUnits = 200;
 const queryPrefix = boundedString(512, true).superRefine((value, ctx) => {
   if (!value) return;
   if (!isSafeConceptId(value.endsWith("/") ? value.slice(0, -1) : value))
     ctx.addIssue({ code: "custom", message: "must be a canonical prefix" });
 });
 
-/** The exact filters a query applies, as Core's `QueryFilter` plus the section. */
+/** The filters a query applies, as Core's `QueryFilter` plus the section. */
 export const documentQueryFilterSchema = z.object({
+  match: z
+    .string()
+    .regex(/\S/)
+    // JSON Schema counts Unicode code points. Enforce the tighter UTF-16 bound here.
+    .refine((value) => value.length <= matchCodeUnits)
+    .meta({
+      maxLength: matchCodeUnits,
+      description: "Each whitespace-separated word must occur as a case-insensitive substring of the title, id or Kind. Up to 200 UTF-16 code units.",
+    })
+    .optional(),
   type: queryText.optional(),
   tags: z
     .array(queryText)
@@ -64,7 +75,7 @@ const selectionFields = z.record(queryText, z.array(selectionValue).min(1).max(3
   }
 });
 
-/** The selection options Core's `applyQuerySelectionFilters` applies after the exact filters, the
+/** The selection options Core's `applyQuerySelectionFilters` applies after the filters, the
  * ones the CLI's `query` and local Views have. All optional; a door that cannot serve them omits
  * these keys from its input schema, so a caller who sends one is refused with `invalid_input`. */
 export const documentQuerySelectionSchema = z.object({

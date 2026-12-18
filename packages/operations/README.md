@@ -18,7 +18,7 @@ View bridge, a hosted service) calls the same code, so callers get the same answ
 | Operation | Answers | Ports |
 |---|---|---|
 | `documents.read.v1` (`documentsRead`) | One whole document and its version | `store` |
-| `documents.query.v1` (`documentsQuery`) | Document heads matching exact filters and Core's selection options (`fieldsAnyOf`, `open`), at most 100, or only their `count` | `store` (the edition is read from the bundle's root) |
+| `documents.query.v1` (`documentsQuery`) | Document heads matching exact filters, title/id/Kind substrings (`match`) and Core's selection options (`fieldsAnyOf`, `open`), at most 100, or only their `count` | `store` (the edition is read from the bundle's root) |
 | `bundles.model.v1` (`bundlesModel`) | The bundle's declared Kinds and relationships | `store` |
 | `documents.search.v1` (`documentsSearch`) | Ranked hits with excerpts | `search` (Core's `SearchSource`), optional `searchScope` |
 | `documents.edges.v1` (`documentsEdges`) | Link rows matching selectors, in written order, up to 1,000 a page; pass `next` as `after` for the next | `edges`, an edge source (`@superbee/core/edges`): Core's in-memory one, the local index, or a door's own link index behind the same interface |

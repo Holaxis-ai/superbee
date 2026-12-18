@@ -1,4 +1,4 @@
-/** `documents.query.v1`: document heads matching exact filters and Core's selection options, over
+/** `documents.query.v1`: document heads matching filters and Core's selection options, over
  * the store. */
 import type { z } from "zod";
 import { readBundleOkfVersion } from "@superbee/core/bundle-ops";
