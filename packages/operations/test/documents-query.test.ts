@@ -61,6 +61,7 @@ test("an inventory pages a completed scan, while filtered queries still use the 
   assert.deepEqual(first.data.skipped, inventory.skipped);
   assert.deepEqual(ids(await page("tasks/c")), ["views/board"]);
   assert.deepEqual(ids(await page("tasks/a", { prefix: "tasks/" })), ["tasks/ab", "tasks/b"]);
+  assert.deepEqual(ids(await page("tasks/a", { match: "s/ab" })), ["tasks/ab"]);
 });
 
 test("a query answers heads in code-unit id order, each as id, frontmatter and version", async () => {
@@ -87,6 +88,20 @@ test("the exact filters narrow the heads before the limit", async () => {
   assert.deepEqual(await run({ section: "conventions" }), ["conventions/task"]);
   assert.deepEqual(await run({ section: "views" }), ["views/board"]);
   assert.deepEqual(await run({ type: "Task", limit: 2 }), ["tasks/a", "tasks/b"]);
+});
+
+test("match finds late heads before selection, counting and code-unit paging", async () => {
+  const docs: Seed = Array.from({ length: 501 }, (_, i) => ["notes/0-" + i, { type: "Decision", stage: "open" }]);
+  const hit = { type: "Decision", title: "Pilot report", stage: "open" };
+  docs.push(["notes/z", hit], ["notes/Z", hit], ["notes/A", { ...hit, stage: "done" }], ["notes/B", { ...hit, title: "Draft" }]);
+  const store = await storeWith(docs);
+  const query = { match: "  LOT  tes/ cisI", fieldsAnyOf: { stage: ["open"] }, limit: 1 };
+  const run = (after: string) => runOperation(documentsQuery, { ...query, after }, { store }, context()).then(ids);
+  assert.deepEqual(await run(""), ["notes/Z"]);
+  assert.deepEqual(await run("notes/Z"), ["notes/z"]);
+  const counted = await runOperation(documentsQuery, { ...query, count: true }, { store }, context());
+  assert.ok(counted.ok);
+  assert.equal(counted.data.count, 2);
 });
 
 test("newest order sorts by the meaningful change before the limit", async () => {
@@ -128,6 +143,10 @@ test("input outside the schema is refused", async () => {
   const store = new MemoryBackend();
   for (const input of [
     { prefix: "../escape" },
+    { match: "" },
+    { match: " \n\t" },
+    { match: "x".repeat(199) + "😀" },
+    { match: ["word"] },
     { type: "" },
     { type: "x".repeat(257) },
     { tags: ["a", "a"] },

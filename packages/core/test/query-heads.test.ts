@@ -65,6 +65,7 @@ const FILTERS: QueryFilter[] = [
   { type: "Task" },
   { tags: ["work", "urgent"] },
   { prefix: "tasks/" },
+  { match: "S/B" },
   { fields: { status: "done" } },
   { fields: { priority: "1" } }, // string-coerced match of an unquoted YAML number
   { type: "Task", fields: { status: "todo" } },
@@ -242,6 +243,21 @@ test("vanished-cursor fallback uses the sort's comparator — no duplicate/skipp
   const p3 = await page("limit=1&cursor=a");
   assert.deepEqual(p3.docs.map((d) => d.id), ["c"]);
   assert.equal(p3.next_cursor, null);
+});
+
+test("match requires every substring across title, id and Kind, alongside the exact filters", () => {
+  const doc = {
+    id: "archive/notes/one",
+    frontmatter: { title: "Überprüfung", type: "Decision", tags: ["urgent"], description: "proposal" },
+    body: "budget",
+  };
+  const match = "  ERPRÜF\tive/NO\ncisi ";
+  assert.equal(matchesFilter(doc, { match, type: "Decision" }), true);
+  assert.equal(matchesFilter(doc, { match, type: "Task" }), false);
+  for (const term of ["budget", "urgent", "proposal", "uberprufung", "missing"]) {
+    assert.equal(matchesFilter(doc, { match: "ive/no " + term }), false, term);
+  }
+  assert.equal(matchesFilter(doc, { match: " \t" }), false);
 });
 
 test("matchesFilter: every facet, ANDed, with string coercion", () => {
