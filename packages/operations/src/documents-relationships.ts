@@ -7,6 +7,7 @@ import { relationshipPage, type RelationshipPageReader } from "@superbee/core/re
 import { readGraph, type GraphPorts } from "./bundles-graph.js";
 import { RELATIONSHIPS_PAGE_SIZE, documentsRelationshipsContract } from "./documents-relationships-contract.js";
 import { OperationRefusal, defineOperation } from "./operation.js";
+import { readEdgeAnswer } from "./documents-edges.js";
 import { checkActive } from "./run.js";
 
 type Input = z.output<typeof documentsRelationshipsContract.input>;
@@ -99,12 +100,12 @@ export const documentsRelationships = defineOperation(
       return page;
     }
     const beyond = ports.relationshipsBeyondGraph;
-    const fromEdges = async () => {
-      const read: RelationshipPageReader = (documentId, limit, after) => relationshipPage(beyond!.edges, documentId, limit, after);
+    const fromEdges = () => readEdgeAnswer(beyond!, context, async (edges) => {
+      const read: RelationshipPageReader = (documentId, limit, after) => relationshipPage(edges, documentId, limit, after);
       const page = await fromIndex(read, beyond!.bundleId, input);
       checkActive(context);
       return page;
-    };
+    });
     // A cursor from an edge-source page continues there.
     if (beyond && input.cursor && "after" in input.cursor) return fromEdges();
     try {

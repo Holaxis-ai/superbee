@@ -140,51 +140,58 @@ test("link show and link list read through the same index, and in memory with on
   }
 });
 
-test("a refresh by another process between a link read's calls is read again, never answered as no links", async () => {
-  const { dir, home, cleanup } = await fixture();
-  try {
-    await writeFile(path.join(dir, "notes/beta.md"), "---\ntype: Note\n---\n[cites](alpha.md)\n");
-    const { openLocalSearchIndex: open } = await import("@superbee/core/search-index");
-    let sources = 0;
-    let pending = 0;
-    // The first source's first call is followed by another handle's refresh after an unrelated file
-    // is added, so that source's next call answers `pending`.
-    const racing: typeof openLocalSearchIndex = async (options) => {
-      const index = await open(options);
-      return {
-        ...index,
-        edgeSource: (sourceOptions) => {
-          const source = index.edgeSource(sourceOptions);
-          if (++sources > 1) return source;
-          let calls = 0;
-          const after = async <T extends { status: string }>(read: Promise<T>): Promise<T> => {
-            const answer = await read;
-            if (answer.status === "pending") pending += 1;
-            if (++calls === 1) {
-              await writeFile(path.join(dir, "notes/gamma.md"), "---\ntype: Note\n---\nunrelated\n");
-              const other = await open(options);
-              await other.edgeSource({ onSkip: () => {} }).heads([]);
-              other.close();
-            }
-            return answer;
-          };
-          return {
-            edges: (selection, limit) => after(source.edges(selection, limit)),
-            heads: (ids) => after(source.heads(ids)),
-            walk: (start, hops, limit) => after(source.walk(start, hops, limit)),
-          };
-        },
+for (const when of ["before reading", "between pages", "between directions"]) {
+  test(`link show discards all buffered rows and skips on a refresh ${when}`, async () => {
+    const { dir, home, cleanup } = await fixture();
+    try {
+      await writeFile(path.join(dir, "notes/beta.md"), "---\ntype: Note\n---\n[cites](alpha.md)\n");
+      const { openLocalSearchIndex: open } = await import("@superbee/core/search-index");
+      const alpha = path.join(dir, "notes/alpha.md");
+      const links = when === "between pages" ? 1001 : 1;
+      await writeFile(alpha, "---\ntype: Note\n---\n" + "[old](beta.md) ".repeat(links));
+      let sources = 0;
+      let pending = 0;
+      // The first call primes the index. The second reads the first outbound page.
+      const racing: typeof openLocalSearchIndex = async (options) => {
+        const index = await open(options);
+        return {
+          ...index,
+          edgeSource: (sourceOptions) => {
+            const source = index.edgeSource(sourceOptions);
+            if (++sources > 1) return source;
+            let calls = 0;
+            const after = async <T extends { status: string }>(read: Promise<T>): Promise<T> => {
+              const answer = await read;
+              if (answer.status === "pending") pending += 1;
+              if (++calls === (when === "before reading" ? 1 : 2)) {
+                await writeFile(alpha, "---\ntype: Note\n---\n[new](../people/bob.md)\n");
+                await writeFile(path.join(dir, "broken/bad.md"), "---\ntype: Note\n---\nfixed\n");
+                const other = await open(options);
+                await other.edgeSource({ onSkip: () => {} }).heads([]);
+                other.close();
+              }
+              return answer;
+            };
+            return {
+              edges: (...args) => after(source.edges(...args)),
+              heads: (ids) => after(source.heads(ids)),
+              walk: (start, hops, limit) => after(source.walk(start, hops, limit)),
+            };
+          },
+        };
       };
-    };
-    let out = "";
-    await link(["show", "notes/alpha", "--dir", dir, "--json"], { stdout: (s) => void (out += s), local: { home, openIndex: racing } });
-    assert.equal(pending, 1, "the race happened");
-    assert.equal(sources, 2, "the read moved to a new source once");
-    assert.deepEqual(JSON.parse(out).backlinks, [{ from: "notes/beta", text: "cites" }]);
-  } finally {
-    await cleanup();
-  }
-});
+      let out = "";
+      await link(["show", "notes/alpha", "--dir", dir, "--json"], { stdout: (s) => void (out += s), local: { home, openIndex: racing } });
+      assert.equal(pending, 1, "the race happened");
+      assert.equal(sources, 2, "the read moved to a new source once");
+      assert.equal(JSON.parse(out).skipped, undefined);
+      assert.deepEqual(JSON.parse(out).outbound, [{ to: "people/bob", text: "new" }]);
+      assert.deepEqual(JSON.parse(out).backlinks, [{ from: "notes/beta", text: "cites" }]);
+    } finally {
+      await cleanup();
+    }
+  });
+}
 
 test("the index lives under the private state root, one file per bundle folder, and nothing is written in the bundle", async () => {
   const one = await fixture();
@@ -387,3 +394,70 @@ test("a bundle over the old 64 MiB in-memory cap searches; without the index it 
     await cleanup();
   }
 });
+for (const operation of ["connected", "edges"] as const) {
+  test(`local ${operation} keeps titles and destinations together and retries at most one whole answer`, async () => {
+    const { dir, home, cleanup } = await fixture();
+    const { openLocalSearchIndex: open } = await import("@superbee/core/search-index");
+    const { openBundle } = await import("../src/bundle.js");
+    const bundle = await openBundle(dir);
+    const op = localOperations.find((entry) => entry.contract.id === `documents.${operation}.v1`)!;
+    const id = "notes/alpha";
+    const edit = (target: string) => writeFile(path.join(dir, "notes/alpha.md"),
+      `---\ntype: Note\ntitle: points to ${target}\n---\n[next](../${target}.md)\n`);
+    try {
+      for (const changes of [0, 1, 2]) {
+        let sources = 0;
+        let moved = 0;
+        await edit("notes/beta");
+        const racing: typeof open = async (options) => {
+          const index = await open(options);
+          return { ...index, edgeSource(opts) {
+            sources++;
+            const source = index.edgeSource(opts);
+            const after = async <T>(read: Promise<T>) => {
+              const result = await read;
+              if (moved < changes) {
+                await edit(++moved === 1 ? "tasks/jars" : "notes/beta");
+                const other = await open(options);
+                try {
+                  await other.edgeSource({ onSkip: () => {} }).heads([]);
+                } finally {
+                  other.close();
+                }
+              }
+              return result;
+            };
+            return {
+              ...source,
+              heads: ids => operation === "connected" && ids.length ? after(source.heads(ids)) : source.heads(ids),
+              edges: (...args) => operation === "edges" ? after(source.edges(...args)) : source.edges(...args),
+            };
+          } };
+        };
+        const ports = localBundlePorts(bundle, { search: { home, openIndex: racing } });
+        try {
+          const input = operation === "connected" ? { documentId: id, hops: 1 } : { from: id, titles: "from" };
+          const result = await op.answer(input, ports, cliOperationContext());
+          if (changes === 2) {
+            assert.ok(!result.ok && result.error.code === "backend_unavailable" && result.error.retryable);
+          } else {
+            assert.ok(result.ok);
+            const data = result.data as {
+              matches: { title: string }[]; connected: { id: string }[]; titles: Record<string, string>; edges: { to: string }[];
+            };
+            const answer = operation === "connected"
+              ? [data.matches[0]!.title, data.connected[0]!.id]
+              : [data.titles[id], data.edges[0]!.to];
+            const target = changes ? "tasks/jars" : "notes/beta";
+            assert.deepEqual(answer, [`points to ${target}`, target]);
+          }
+          assert.equal(sources, changes ? 2 : 1);
+        } finally {
+          ports.close();
+        }
+      }
+    } finally {
+      await cleanup();
+    }
+  });
+}
