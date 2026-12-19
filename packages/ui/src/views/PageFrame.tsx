@@ -551,41 +551,39 @@ export function PageFrame({ pageId }: { pageId: string }) {
   // this page's own blob change.
   useEffect(() => {
     return subscribeToChanges((e) => {
-      const frame = iframeRef.current;
-      const launchId = launchIdRef.current;
-      if (
-        launchId &&
-        subscribedRef.current &&
-        frame?.contentWindow &&
-        (e.docs.changed.length > 0 || e.docs.removed.length > 0)
-      ) {
-        const attempt = launchFence.current();
-        if (!attempt) return;
-        void verifyViewLaunch(launchId).then(
-          (status) => {
-            if (
-              status.authorized &&
-              launchFence.isCurrent(attempt) &&
-              subscribedRef.current &&
-              iframeRef.current?.contentWindow
-            ) {
-              postToView(iframeRef.current, changeMessage(e.docs.changed, e.docs.removed));
-            }
-          },
-          () => {
-            if (launchFence.isCurrent(attempt)) {
-              revoke("This View changed or its local authorization is no longer current.");
-            }
-          },
-        );
-      }
       if (e.docs.removed.includes(pageId)) {
         revoke("This page's registry doc was removed from the bundle — the page has been closed.");
         return;
       }
-      if (e.docs.changed.some((c) => c.id === pageId) || (entryKey !== null && e.blobs.changed.some((b) => b.key === entryKey))) {
+      const entryChanged = entryKey !== null &&
+        (e.blobs.removed.includes(entryKey) || e.blobs.changed.some((b) => b.key === entryKey));
+      if (entryChanged || e.docs.changed.some((c) => c.id === pageId)) {
         void loadPage();
+        return;
       }
+
+      // An edit folded into the first snapshot produces no delta. Recheck the
+      // exact launch at handoff, even for a View that never subscribes.
+      const forward = subscribedRef.current && (e.docs.changed.length > 0 || e.docs.removed.length > 0);
+      const launchId = launchIdRef.current;
+      const attempt = launchFence.current();
+      if (!launchId || !attempt || (!forward && !e.readerReset)) return;
+      void verifyViewLaunch(launchId).then(
+        (status) => {
+          if (!launchFence.isCurrent(attempt)) return;
+          if (!status.authorized) {
+            // A pending approval is expected to be unauthorized.
+            if (activeFrameAttemptRef.current === attempt) void loadPage();
+          } else if (forward && subscribedRef.current && iframeRef.current?.contentWindow) {
+            postToView(iframeRef.current, changeMessage(e.docs.changed, e.docs.removed));
+          }
+        },
+        () => {
+          if (!launchFence.isCurrent(attempt)) return;
+          if (e.readerReset) void loadPage();
+          else revoke("This View changed or its local authorization is no longer current.");
+        },
+      );
     });
   }, [entryKey, pageId, loadPage, revoke, launchFence]);
 

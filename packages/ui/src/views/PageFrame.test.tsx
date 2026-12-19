@@ -10,7 +10,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { PageFrame } from "./PageFrame.js";
 import { VIEW_DELIVERY_RETRY_MS, VIEW_LOAD_DEADLINE_MS } from "./viewReadiness.js";
 import { getDoc } from "../api/client.js";
-import { authorizeViewLaunch, cancelTrustedAction, commitTrustedAction, fetchViewBytes, mintPageNonce, prepareTrustedAction, resolvePageTarget, verifyViewDelivery, ViewBytesMismatchError } from "../api/pages.js";
+import { authorizeViewLaunch, cancelTrustedAction, commitTrustedAction, fetchViewBytes, mintPageNonce, prepareTrustedAction, resolvePageTarget, verifyViewLaunch, verifyViewDelivery, ViewBytesMismatchError } from "../api/pages.js";
 import { VIEW_HOST_PATH, VIEW_HOST_PROTOCOL } from "@superbee/view-runtime/view-host";
 import { subscribeToChanges } from "../pages/pageEvents.js";
 import { __resetInterceptorForTests } from "../query/interceptor.js";
@@ -163,6 +163,39 @@ describe("PageFrame: bridge revocation race (P1)", () => {
       });
     }
     container.remove();
+  });
+
+  it("checks the early launch at discovery handoff without restarting an unchanged View", async () => {
+    vi.mocked(getDoc).mockResolvedValueOnce(pageDoc({ access: "bundle-read" }));
+    await act(async () => root.render(<PageFrame pageId="pages-registry/p" />));
+    const handoff = () => act(async () => {
+      vi.mocked(subscribeToChanges).mock.calls.at(-1)![0]({
+        readerReset: true, docs: { changed: [], removed: [] }, blobs: { changed: [], removed: [] },
+      });
+      await microtasks();
+    });
+    await handoff();
+    expect(verifyViewLaunch).toHaveBeenCalledWith("launch-pages-registry/p");
+    expect(mintPageNonce).toHaveBeenCalledTimes(1);
+    vi.mocked(verifyViewLaunch).mockRejectedValueOnce(new Error("changed"));
+    vi.mocked(getDoc).mockRejectedValueOnce(new Error("registration removed"));
+    await handoff();
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(container.textContent).toContain("registration removed");
+  });
+
+  it("retires the frame when its HTML disappears after handoff", async () => {
+    vi.mocked(getDoc).mockResolvedValueOnce(pageDoc({ access: "bundle-read" }));
+    await act(async () => root.render(<PageFrame pageId="pages-registry/p" />));
+    expect(container.querySelector("iframe")).toBeTruthy();
+    vi.mocked(getDoc).mockRejectedValueOnce(new Error("missing entry"));
+    await act(async () => {
+      vi.mocked(subscribeToChanges).mock.calls.at(-1)![0]({
+        docs: { changed: [], removed: [] }, blobs: { changed: [], removed: ["pages/p.html"] },
+      });
+      await microtasks();
+    });
+    expect(container.querySelector("iframe")).toBeNull();
   });
 
   it("keeps the single delivery retry inside the load deadline", () => {

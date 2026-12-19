@@ -477,7 +477,7 @@ function mintFailureResponse(options: UiServerOptions, registryId: string, error
   return jsonError(500, "RUNTIME", "the View could not be launched");
 }
 
-async function handleMint(req: Request, res: ServerResponse, runtime: UiRuntime, options: UiServerOptions): Promise<Response> {
+async function handleMint(req: Request, runtime: UiRuntime, options: UiServerOptions): Promise<Response> {
   let payload: { registryId?: unknown };
   try {
     payload = (await req.json()) as { registryId?: unknown };
@@ -494,13 +494,15 @@ async function handleMint(req: Request, res: ServerResponse, runtime: UiRuntime,
   const registryId = typeof payload.registryId === "string" ? payload.registryId.trim() : "";
   if (!registryId) return jsonError(400, "USAGE", "request body must include a non-empty registryId");
 
-  await waitForDiscovery(runtime, res);
   let launch: Awaited<ReturnType<typeof mintActiveViewLaunch>>;
   try {
     launch = await mintActiveViewLaunch(options.bundle, runtime.launches, registryId);
   } catch (error) {
     return mintFailureResponse(options, registryId, error);
   }
+  // The exact registration and bytes establish launch identity. Start watching in
+  // parallel with the View. The reader handoff rechecks it against the first scan.
+  startDiscovery(runtime);
   const subject = pageLaunchAuthorizationSubject(launch);
   const required = launch.capability !== "none";
   const authorized = !required || await runtime.authorizations.isAuthorized(subject);
@@ -775,8 +777,7 @@ function listingData(data: ListingData) {
 
 const handoff = { readerReset: true, docs: { changed: [], removed: [] }, blobs: { changed: [], removed: [] } };
 
-// Forget closed sockets even if the initial walk never settles.
-async function waitForDiscovery(runtime: UiRuntime, res: ServerResponse) {
+function startDiscovery(runtime: UiRuntime) {
   if (runtime.discoveryWaiters === null) {
     runtime.discoveryWaiters = new Set();
     void runtime.watcher.discover().then(() => {
@@ -785,6 +786,11 @@ async function waitForDiscovery(runtime: UiRuntime, res: ServerResponse) {
       runtime.sse.broadcast(handoff);
     });
   }
+}
+
+// Forget closed sockets even if the initial walk never settles.
+async function waitForDiscovery(runtime: UiRuntime, res: ServerResponse) {
+  startDiscovery(runtime);
   const waiting = runtime.discoveryWaiters;
   if (waiting && !res.destroyed) await new Promise<void>(resolve => {
     const release = () => {
@@ -853,13 +859,19 @@ async function runOperation(req: Request, res: ServerResponse, options: UiServer
   return actionJson(await options.runOperation(operationId, payload.input, runtime.shutdown.signal));
 }
 
-async function handleViewBridge(req: Request, runtime: UiRuntime): Promise<Response> {
+async function handleViewBridge(req: Request, res: ServerResponse, runtime: UiRuntime): Promise<Response> {
   const payload = await trustedPayload(req, ["launchId", "request"], "View bridge");
   if (payload instanceof Response) return payload;
   const launchId = launchIdFrom(payload);
   if (!launchId) return jsonError(400, "USAGE", "launchId must be a non-empty string of at most 256 characters");
   if (!runtime.bridge) return jsonError(403, "FORBIDDEN", "the View bridge is unavailable for this host");
-  const outcome: BridgeOutcome = await runtime.bridge.handle(launchId, payload.request);
+  // Only a subscription promises future deltas. Establish the baseline before
+  // the bridge checks the live grant, since it can change during discovery.
+  const { request } = payload;
+  if (request && typeof request === "object" && "type" in request && request.type === "subscribe") {
+    await waitForDiscovery(runtime, res);
+  }
+  const outcome: BridgeOutcome = await runtime.bridge.handle(launchId, request);
   return actionJson(outcome);
 }
 
@@ -1012,7 +1024,7 @@ async function handleRequest(
   if (url.pathname === "/__ui/document-offers" && request.method === "GET") {
     response = actionJson(runtime.documentOffers.snapshot());
   } else if (url.pathname === "/__page/mint" && request.method === "POST") {
-    response = await handleMint(request, res, runtime, options);
+    response = await handleMint(request, runtime, options);
   } else if (url.pathname === "/__ui/views/authorize" && request.method === "POST") {
     response = await authorizeView(request, options, runtime);
   } else if (url.pathname === "/__ui/views/verify" && request.method === "POST") {
@@ -1020,7 +1032,7 @@ async function handleRequest(
   } else if (url.pathname === "/__ui/views/delivered" && request.method === "POST") {
     response = await verifyViewDelivery(request, options, runtime);
   } else if (url.pathname === "/__ui/views/bridge" && request.method === "POST") {
-    response = await handleViewBridge(request, runtime);
+    response = await handleViewBridge(request, res, runtime);
   } else if (url.pathname === "/__ui/actions/prepare" && request.method === "POST") {
     response = await prepareAction(request, options, runtime);
   } else if (url.pathname === "/__ui/actions/commit" && request.method === "POST") {
