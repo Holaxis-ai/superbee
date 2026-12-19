@@ -524,16 +524,16 @@ test("ui --dir with one document whose frontmatter is invalid YAML: the list, th
       const receipt = JSON.parse(out) as { url: string };
       const origin = new URL(receipt.url).origin;
       const cookie = ((await fetch(receipt.url)).headers.get("set-cookie") ?? "").split(";")[0] ?? "";
-      const runRead = async (operationId: string, input: Record<string, unknown>, presentation?: { home: object } | { titles: string[] }) => {
-        const response = await fetch(origin + "/__ui/operations", {
+      const post = async (route: string, body: object) => {
+        const response = await fetch(origin + "/__ui/" + route, {
           method: "POST",
-          headers: { cookie, "content-type": "application/json", "X-Requested-With": "superbee-ui", "X-Superbee-Inventory": "current" },
-          body: JSON.stringify({ operationId, input, ...presentation }),
+          headers: { cookie, "content-type": "application/json", "X-Requested-With": "superbee-ui" },
+          body: JSON.stringify(body),
         });
         assert.equal(response.status, 200);
-        assert.equal(response.headers.has("X-Superbee-Inventory"), operationId === "documents.query.v1");
         return (await response.json()) as { ok: boolean; data: Record<string, any> };
       };
+      const runRead = (operationId: string, input: object) => post("operations", { operationId, input });
 
       // Reader titles and Home must agree on the documents left out.
       const list = await runRead("documents.query.v1", { limit: 100, after: "" });
@@ -541,14 +541,15 @@ test("ui --dir with one document whose frontmatter is invalid YAML: the list, th
       assert.ok(list.data.documents.some((row: { id: string }) => row.id === "tasks/good"));
       assert.deepEqual(list.data.skipped.map((row: { id: string }) => row.id), ["tasks/bad", "tasks/huge"]);
 
-      const links = await runRead("documents.query.v1", { limit: 100, after: "" }, {
+      const links = await post("listing", {
         titles: ["tasks/huge", "tasks/bad", "tasks/good", "tasks/missing"],
       });
       assert.deepEqual(links.data, { titles: [["tasks/good", "Good"]] });
 
-      const home = await runRead("documents.query.v1", { limit: 100, after: "" }, { home: {} });
-      assert.deepEqual(home.data.skipped, list.data.skipped);
-      assert.ok(home.data.groups.some((group: { rows: { id: string }[] }) => group.rows.some(row => row.id === "tasks/good")));
+      const { home } = (await post("listing", { home: {} })).data;
+      assert.deepEqual((await post("listing", { home: { revision: home.revision } })).data, { unchanged: home.revision });
+      assert.deepEqual(home.skipped, list.data.skipped);
+      assert.ok(home.groups.some((group: { rows: { id: string }[] }) => group.rows.some(row => row.id === "tasks/good")));
 
       const views = await runRead("views.list.v1", {});
       assert.ok(views.data.views.some((row: { registryId: string }) => row.registryId === "views-registry/board"), "the registered View still lists");

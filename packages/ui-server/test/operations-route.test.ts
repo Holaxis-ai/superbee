@@ -1,5 +1,5 @@
 /**
- * The shell's one data path, `POST /__ui/operations`: it hands the consumer's runner the operation
+ * `POST /__ui/operations`: it hands the consumer's runner the operation
  * id and input exactly as the shell sent them and answers the runner's envelope as given. Here the
  * runner is the real local read operations over one bundle, as the CLI injects them.
  */
@@ -16,7 +16,7 @@ import { UI_READ_OPERATIONS, bootUiServer, type UiServerHandle, type UiServerOpt
 
 const SECRET = "operations-route-secret";
 
-async function boot(runOperation: UiServerOptions["runOperation"], seed?: (bundle: Bundle) => Promise<void>, supportsInventorySelection?: true) {
+async function boot(runOperation: UiServerOptions["runOperation"], seed?: (bundle: Bundle) => Promise<void>, selectInventory?: UiServerOptions["selectInventory"]) {
   const bundle: Bundle = { root: "mem://ui-operations", backend: new MemoryBackend() };
   await writeDoc(bundle, { id: "tasks/a", frontmatter: { type: "Task", title: "A" }, body: "See [B](/tasks/b.md)." });
   await writeDoc(bundle, { id: "tasks/b", frontmatter: { type: "Task", title: "B" }, body: "" });
@@ -27,7 +27,7 @@ async function boot(runOperation: UiServerOptions["runOperation"], seed?: (bundl
     sessionSecret: SECRET,
     renderDocument: ({ body }) => ({ html: body, bounded: false }),
     serveAsset: () => ({ status: 404, headers: { "content-type": "text/plain; charset=utf-8" }, body: new Uint8Array() }),
-    runOperation, supportsInventorySelection,
+    runOperation, selectInventory,
   });
   return { bundle, server };
 }
@@ -42,8 +42,8 @@ function readsOver(bundle: Bundle) {
   };
 }
 
-function post(server: UiServerHandle, body: unknown, headers: Record<string, string> = {}) {
-  return fetch(`http://${server.host}:${server.port}/__ui/operations`, {
+function post(server: UiServerHandle, body: unknown, headers: Record<string, string> = {}, route = "operations") {
+  return fetch(`http://${server.host}:${server.port}/__ui/${route}`, {
     method: "POST",
     headers: {
       cookie: `aslite_ui_session=${SECRET}`,
@@ -53,6 +53,10 @@ function post(server: UiServerHandle, body: unknown, headers: Record<string, str
     },
     body: JSON.stringify(body),
   });
+}
+
+function listing(server: UiServerHandle, body: unknown, headers?: Record<string, string>) {
+  return post(server, body, headers, "listing");
 }
 
 test("the route answers the runner's envelope for the shell's id and input", async () => {
@@ -70,8 +74,7 @@ test("the route answers the runner's envelope for the shell's id and input", asy
 
     // Existing hosts that only run wire operations leave selection to the browser.
     for (const presentation of [{ home: {} }, { titles: ["tasks/a"] }]) {
-      const page = await post(server, { operationId: "documents.query.v1", input: { limit: 100, after: "" }, ...presentation },
-        { "X-Superbee-Inventory": "current" });
+      const page = await listing(server, presentation);
       assert.deepEqual((await page.json()).data.documents.map((head: { id: string }) => head.id), ["tasks/a", "tasks/b"]);
     }
 
@@ -103,6 +106,11 @@ test("the route takes only the shell's own JSON request", async () => {
       403,
       "no session",
     );
+    assert.equal((await listing(server, { home: {} }, { cookie: "" })).status, 403);
+    assert.equal((await listing(server, { titles: [] }, { "x-requested-with": "unknown" })).status, 403);
+    assert.equal((await listing(server, { after: 0 })).status, 400);
+    assert.equal((await listing(server, { titles: ["界".repeat(180000)] })).status, 413);
+    assert.equal((await post(server, { operationId: "documents.query.v1", input: { after: "", limit: 100 }, home: {} })).status, 400);
     assert.equal(calls, 0);
   } finally {
     await server.close();
@@ -142,8 +150,9 @@ test("the route runs only the shell's named reads, before the runner sees anythi
 test("the named reads are exactly the ids the shell calls, and each is a read", async () => {
   const uiSrc = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../ui/src");
   const called = new Set<string>();
-  for (const entry of await readdir(uiSrc, { recursive: true })) {
-    if (!/\.tsx?$/.test(entry) || /\.test\.tsx?$/.test(entry)) continue;
+  const sources = (await readdir(uiSrc, { recursive: true })).filter(entry => /\.tsx?$/.test(entry) && !/\.test\.tsx?$/.test(entry));
+  // The server calls the page operation on behalf of the shell.
+  for (const entry of [...sources, "../../ui-server/src/server.ts"]) {
     const source = await readFile(path.join(uiSrc, entry), "utf8");
     for (const match of source.matchAll(/runOperation(?:<[^(]*>)?\(\s*"([^"]+)"/g)) called.add(match[1]!);
   }
@@ -155,30 +164,49 @@ test("the named reads are exactly the ids the shell calls, and each is a read", 
   }
 });
 
+test("page-only hosts admit one cursor per request at the watcher revision", async () => {
+  const calls: unknown[] = [];
+  const { server } = await boot(async (id, input, _, inventory) => {
+    calls.push({ id, input });
+    assert.ok(inventory?.revision);
+    if (calls.length > 1) return { ok: false, error: { code: "denied" } };
+    return { ok: true, data: { documents: inventory.heads } };
+  });
+  try {
+    const { data } = await (await listing(server, { home: {} })).json();
+    assert.ok(data.revision);
+    assert.equal(data.documents[0].id, "tasks/a");
+    assert.equal((await (await listing(server, { after: "tasks/a" })).json()).error.code, "denied");
+    assert.deepEqual(calls, [
+      { id: "documents.query.v1", input: { limit: 100, after: "" } },
+      { id: "documents.query.v1", input: { limit: 100, after: "tasks/a" } },
+    ]);
+  } finally {
+    await server.close();
+  }
+});
+
 test("reader titles narrow candidates, respect admission and leave the full Home listing intact", async () => {
   const operationId = "documents.query.v1";
-  const input = { limit: 100, after: "" };
-  const headers = { "X-Superbee-Inventory": "current" };
   const seen: string[][] = [];
   let refuse = false;
-  const { server } = await boot(async (_, __, ___, inventory) => {
-    const heads = inventory!.heads;
+  const { server } = await boot(async () => assert.fail("expected a selection"), undefined, async ({ heads }) => {
     seen.push(heads.map(h => h.id));
-    if (refuse) return { ok: false, operationId, error: { code: "denied" } };
+    if (refuse) return { ok: false, operationId, error: { code: "denied", message: "denied" } };
     // The runner can omit a candidate or supply a different title. Never answer from raw heads.
     const documents = heads.filter(h => h.id !== "tasks/a").map(h => ({
       ...h, frontmatter: { title: "  B  ", extra: "detail" },
     }));
     return { ok: true, operationId, data: { heads: documents, skipped: [] } };
-  }, undefined, true);
-  const read = (titles: unknown) => post(server, { operationId, input, titles }, headers);
+  });
+  const read = (titles: unknown) => listing(server, { titles });
   try {
     assert.equal((await read([null])).status, 400);
-    assert.equal((await post(server, { operationId, input, titles: [], home: {} }, headers)).status, 400);
+    assert.equal((await listing(server, { titles: [], home: {} })).status, 400);
     assert.deepEqual((await (await read(["tasks/b", "tasks/b", "tasks/gone"])).json()).data, {
       titles: [["tasks/b", "  B  "]],
     });
-    await post(server, { operationId, input, home: {} }, headers);
+    await listing(server, { home: {} });
     assert.deepEqual((await (await read(["tasks/a"])).json()).data, { titles: [] });
     assert.deepEqual(seen, [["tasks/b"], ["tasks/a", "tasks/b"], ["tasks/a"]]);
     refuse = true;
@@ -194,10 +222,8 @@ test("Home selects a complete snapshot even when intermediate pages would exceed
   for (const wide of [false, true]) {
     let calls = 0;
     const { bundle, server } = await boot(async (_, input, signal, inventory) => {
-      calls++;
-      const context = { requestId: "test", now: new Date(), deadline: new Date(8.64e15), signal };
-      if (inventory?.selection) return selectLocalInventory(backendFor(bundle), inventory, context);
-      return operation.answer(input, Object.assign(localPorts(backendFor(bundle)), { inventory }), context);
+      assert.equal(inventory, undefined, "ordinary queries must read the store");
+      return operation.answer(input, localPorts(backendFor(bundle)), { requestId: "test", now: new Date(), deadline: new Date(8.64e15), signal });
     }, async store => {
       for (let i = 0; i < 101; i++) {
         const id = "tasks/" + (100 + i) + (!wide && i === 99 ? "/" + "x".repeat(520) : "");
@@ -208,17 +234,20 @@ test("Home selects a complete snapshot even when intermediate pages would exceed
         const id = "tasks/skipped-" + (i < 20 ? i : "z" + ("/" + "a".repeat(180)).repeat(3));
         await writeDoc(store, { id, frontmatter: { type: "Task", details: "x".repeat(17000) }, body: "" });
       }
-    }, true);
+    }, (inventory, signal) => {
+      calls++;
+      return selectLocalInventory(backendFor(bundle), inventory, { requestId: "test", now: new Date(), deadline: new Date(8.64e15), signal });
+    });
     try {
       const body = { operationId, input: { limit: 100, after: "" } };
-      const response = await post(server, { ...body, home: {} }, { "X-Superbee-Inventory": "current" });
+      const response = await listing(server, { home: {} });
       const answer = await response.json();
       assert.equal(answer.ok, true, answer.error?.code);
-      assert.equal(answer.data.groups[0].total, 103);
-      assert.equal(answer.data.skippedTotal, 21);
-      assert.equal(answer.data.skipped.length, 20);
+      assert.equal(answer.data.home.groups[0].total, 103);
+      assert.equal(answer.data.home.skippedTotal, 21);
+      assert.equal(answer.data.home.skipped.length, 20);
       assert.equal(calls, 1);
-      const page = await (await post(server, body, { "X-Superbee-Inventory": "current" })).json();
+      const page = await (await post(server, body)).json();
       if (wide) assert.equal(page.error.code, "result_too_large");
       else assert.equal(page.data.documents.length, 100);
     } finally {
@@ -228,13 +257,8 @@ test("Home selects a complete snapshot even when intermediate pages would exceed
 });
 
 test("scattered large heads and long target ids still resolve together across query limits", async () => {
-  const operationId = "documents.query.v1";
   const titles: string[] = [];
-  const { bundle, server } = await boot(async (_, input, signal, inventory) => {
-    assert.ok(inventory?.selection);
-    return selectLocalInventory(backendFor(bundle), inventory,
-      { requestId: "test", now: new Date(), deadline: new Date(8.64e15), signal });
-  }, async store => {
+  const { bundle, server } = await boot(async () => assert.fail("expected a selection"), async store => {
     // Full pages fit. Packing only the requested rows together would exceed 512 KiB,
     // and put a valid stored id too long for an after cursor on the page boundary.
     for (let i = 0; i < 200; i++) {
@@ -245,9 +269,9 @@ test("scattered large heads and long target ids still resolve together across qu
       const details = large ? "x".repeat(16250) : "";
       await writeDoc(store, { id, frontmatter: { type: "Task", title: String(i), details }, body: "" });
     }
-  }, true);
-  const read = (ids: string[]) => post(server, { operationId, input: { limit: 100, after: "" }, titles: ids },
-    { "X-Superbee-Inventory": "current" });
+  }, (inventory, signal) => selectLocalInventory(backendFor(bundle), inventory,
+    { requestId: "test", now: new Date(), deadline: new Date(8.64e15), signal }));
+  const read = (ids: string[]) => listing(server, { titles: ids });
   try {
     const expected = titles.map((id, i) => [id, String(2 * i + 1)]);
     const large = titles.filter((_, i) => i % 4 === 0);
@@ -264,56 +288,43 @@ test("Home pages a single admitted listing and still checks admission on a hit",
     id: "tasks/" + (100 + i), version: "v1",
     frontmatter: { type: "Task", title: "Record " + (211 - i), privateField: "not a browse field" },
   }));
-  const afters: string[] = [];
-  const refusal = { ok: false, operationId: "documents.query.v1", error: { code: "denied" } };
+  const sizes: number[] = [];
+  const refusal = { ok: false as const, operationId: "documents.query.v1", error: { code: "denied", message: "denied" } };
   let refuse = true;
-  const { server } = await boot(async (operationId, input, _, inventory) => {
-    const { after, limit } = input as { after: string; limit: number };
-    afters.push(after);
+  const { server } = await boot(async () => assert.fail("expected a selection"), undefined, async inventory => {
+    sizes.push(inventory.heads.length);
     if (refuse) return refusal;
-    if (inventory?.selection) return { ok: true, operationId, data: {
-      heads, skipped: [{ id: "tasks/bad", reason: "invalid" }],
-    } };
-    return { ok: true, operationId, data: {
-      documents: heads.filter(h => h.id > after).slice(0, limit),
-    } };
-  }, undefined, true);
-  const body = { operationId: "documents.query.v1", input: { after: "", limit: 100 } };
-  const read = (home: unknown) => post(server, { ...body, home }, { "X-Superbee-Inventory": "current" });
+    return { ok: true, data: { heads, skipped: [{ id: "tasks/bad", reason: "invalid" }] } };
+  });
+  const read = (home: unknown) => listing(server, { home });
   try {
     assert.equal((await read({ group: { kind: "Task", offset: -1 } })).status, 400);
-    assert.equal((await post(server, { ...body, input: { ...body.input, type: "Task" }, home: {} })).status, 400);
-    assert.deepEqual(afters, []);
-    const titles = () => post(server, { ...body, titles: ["tasks/211"] }, { "X-Superbee-Inventory": "current" });
+    assert.equal((await listing(server, { after: "", home: {} })).status, 400);
+    assert.deepEqual(sizes, []);
+    const titles = () => listing(server, { titles: ["tasks/211"] });
     assert.deepEqual(await (await titles()).json(), refusal);
     assert.deepEqual(await (await read({})).json(), refusal);
     refuse = false;
     // A runner can return extra rows. Keep only the requested late match.
     assert.deepEqual((await (await titles()).json()).data, { titles: [["tasks/211", "Record 100"]] });
-    const response = await read({});
-    const revision = response.headers.get("X-Superbee-Inventory");
+    const { home: data } = (await (await read({})).json()).data;
+    const { revision } = data;
     assert.ok(revision);
-    const { data } = await response.json();
     assert.equal(data.groups[0].total, 112);
     assert.equal(data.groups[0].rows.length, 6);
     assert.equal(data.groups[0].rows[0].id, heads[0]!.id);
     assert.deepEqual(Object.keys(data.groups[0].rows[0]).sort(), ["id", "kind", "timestamp", "title"]);
     assert.deepEqual(data.activity, heads.slice(0, 8));
     assert.deepEqual(data.skipped, [{ id: "tasks/bad", reason: "invalid" }]);
-    afters.length = 0;
+    sizes.length = 0;
     const paged = await (await read({ group: { kind: "Task", offset: 50 } })).json();
-    assert.deepEqual(paged.data.groups[0].rows.map((row: { id: string }) => row.id),
+    assert.deepEqual(paged.data.home.groups[0].rows.map((row: { id: string }) => row.id),
       heads.map(h => h.id).slice(50, 100));
     const filtered = await (await read({ filter: " RECORD " })).json();
-    assert.equal(filtered.data.search.total, 112);
-    assert.equal(filtered.data.search.rows.length, 40);
-    assert.equal((await (await read({ revision })).json()).data, null);
-    assert.deepEqual(afters, ["", "", ""]);
-    // No pinned inventory means only the first page runs under this HTTP request's deadline.
-    afters.length = 0;
-    const first = await post(server, { ...body, home: {} });
-    assert.deepEqual((await first.json()).data.documents, heads.slice(0, 100));
-    assert.deepEqual(afters, [""]);
+    assert.equal(filtered.data.home.search.total, 112);
+    assert.equal(filtered.data.home.search.rows.length, 40);
+    assert.deepEqual((await (await read({ revision })).json()).data, { unchanged: revision });
+    assert.deepEqual(sizes, [0, 0, 0]);
     refuse = true;
     assert.deepEqual(await (await read({ revision })).json(), refusal);
   } finally {

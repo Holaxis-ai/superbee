@@ -19,7 +19,7 @@ import {
   type RefusalAnswer,
   type ViewRow,
 } from "@superbee/operations";
-import { localOperations, localPorts, selectLocalInventory, selectViews, type LocalPorts } from "@superbee/operations/local";
+import { localOperations, localPorts, selectViews, type LocalPorts } from "@superbee/operations/local";
 import { operationTool, type OperationTool } from "@superbee/operations/tools";
 import type { z } from "zod";
 import { assertActorAcceptedByBundle } from "./actor.js";
@@ -298,7 +298,7 @@ export async function runLocalOperation(
     readonly producer?: string;
     readonly search?: LocalSearchDeps;
     readonly signal?: AbortSignal;
-    readonly inventory?: import("@superbee/operations").QueryPorts["inventory"] & { readonly selection?: true };
+    readonly inventory?: import("@superbee/operations").QueryPorts["inventory"];
     readonly operations?: readonly string[];
   } = {},
 ): Promise<OperationAnswer> {
@@ -321,10 +321,7 @@ export async function runLocalOperation(
   });
   try {
     const context = cliOperationContext(options.signal);
-    if (options.inventory && operationId === "documents.query.v1") {
-      if (options.inventory.selection) return await selectLocalInventory(ports.store, options.inventory, context);
-      Object.assign(ports, { inventory: options.inventory });
-    }
+    if (options.inventory) Object.assign(ports, { inventory: options.inventory });
     return await operation.answer(input, ports, context);
   } finally {
     ports.close();

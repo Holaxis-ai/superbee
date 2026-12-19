@@ -1,10 +1,14 @@
+import type { HomeListing, HomeRequest } from "./home.js";
 import type { HeadResult } from "@superbee/core/storage";
 
 export const MAX_TRUSTED_ACTION_BODY_BYTES = 512 * 1024;
 export const QUERY_PAGE = 100;
 
+/** A page-only host answers either presentation request with page one. */
+export type ListingRequest = { home: HomeRequest & { revision?: string } } | { titles: readonly string[] } | { after: string };
+export type ListingData = { home: HomeListing } | { unchanged: string } | { titles: [string, string][] } | HeadPage;
+
 export interface HeadsListing {
-  revision?: string;
   heads: HeadResult[];
   skipped: { id: string; reason: string }[];
 }
@@ -12,11 +16,11 @@ export interface HeadsListing {
 export interface HeadPage {
   documents: HeadResult[];
   skipped?: HeadsListing["skipped"];
-  token: string | null;
+  revision?: string;
 }
 
 // The watcher and documents.query both use code-unit id order.
-export function headIndex(heads: readonly HeadResult[], id: string): number {
+function headIndex(heads: readonly HeadResult[], id: string): number {
   let lo = 0, hi = heads.length;
   while (lo < hi) {
     const mid = Math.floor((lo + hi) / 2);
@@ -44,32 +48,4 @@ export function linkTitles(heads: readonly HeadResult[], ids: readonly string[])
     if (wanted.has(id) && typeof title === "string" && title.trim()) titles.push([id, title]);
   }
   return titles;
-}
-
-/** Home and reader titles share the same revision checks. Return undefined on a moving walk.
- * Read page one even on a hit, so both the session and operation must still admit the read. */
-export async function walkHeads<Refusal extends { ok: false } = never>(
-  previous: HeadsListing | undefined,
-  readPage: (after: string) => Promise<HeadPage | Refusal>,
-): Promise<HeadsListing | Refusal | undefined> {
-  let revision: string | null = null;
-  const heads: HeadResult[] = [];
-  const skipped = new Map<string, HeadsListing["skipped"][number]>();
-  let after = "";
-  for (;;) {
-    const page = await readPage(after);
-    if ("ok" in page) return page;
-    if (!after) {
-      revision = page.token;
-      if (revision && previous?.revision === revision) return previous;
-    } else if (revision !== page.token) return undefined;
-    heads.push(...page.documents);
-    for (const row of page.skipped ?? []) skipped.set(row.id, { id: row.id, reason: row.reason });
-    // Left-out documents never count toward the limit, so a short page is the last one.
-    if (page.documents.length < QUERY_PAGE) break;
-    const next = page.documents[page.documents.length - 1]!.id;
-    if (next <= after) throw new Error("Non-advancing document query");
-    after = next;
-  }
-  return { heads, skipped: [...skipped.values()].sort((a, b) => a.id.localeCompare(b.id)), ...(revision ? { revision } : {}) };
 }
