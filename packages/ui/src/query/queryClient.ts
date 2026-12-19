@@ -10,6 +10,7 @@
  * rev 2 Realtime: "Polling via TanStack `refetchInterval` (visible-tab only)").
  */
 import { QueryCache, QueryClient } from "@tanstack/react-query";
+import { ReadTimeoutError } from "../api/read.js";
 import { ApiError, ListingChangedError } from "../api/client.js";
 import { getInterceptorStatus, setInterceptorStatus } from "./interceptor.js";
 
@@ -41,3 +42,28 @@ export const queryClient = new QueryClient({
     },
   },
 });
+
+// Join an outstanding poll, then check once more for changes since it started.
+// Concurrent notifications share that follow-up through Query's in-flight promise.
+export async function refreshAfterRead(client: QueryClient, query: { queryKey: string[] }) {
+  const options = { cancelRefetch: false };
+  const active = { ...query, type: "active" as const };
+  if (client.isFetching(active)) await client.refetchQueries(active, options);
+  // The next screen may have joined the same read. Only active queries refetch.
+  if (getInterceptorStatus() === "ok") await client.invalidateQueries(query, options);
+}
+
+// Discovery can outlast the first request. Follow only the attempt present at
+// handoff, including a deadline that fires just after it. Never replay a
+// successful read, a refusal, or the retry itself.
+export function recoverDiscoveryReads(client: QueryClient) {
+  for (const query of client.getQueryCache().findAll({ type: "active" })) {
+    const [key] = query.queryKey;
+    if (key !== "listing" && key !== "pages" && key !== "kinds" && key !== "doc-backlinks") continue;
+    void query.promise?.catch(error => {
+      if (error instanceof ReadTimeoutError && query.state.error === error && query.isActive() && getInterceptorStatus() === "ok") {
+        return client.refetchQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false });
+      }
+    });
+  }
+}

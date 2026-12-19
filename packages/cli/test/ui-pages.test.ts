@@ -133,7 +133,8 @@ test("uiUrlFile: writes the URL 0600, and clear removes it ONLY when it still po
 // ── diffSnapshots ─────────────────────────────────────────────────────────────
 
 function snap(docs: Record<string, string>, blobs: Record<string, string> = {}): Snapshot {
-  return { docs: new Map(Object.entries(docs)), blobs: new Map(Object.entries(blobs)) };
+  const heads = Object.keys(docs).sort().map(id => ({ id, version: docs[id]!, frontmatter: {} }));
+  return { revision: "revision", skipped: [], heads, blobs: new Map(Object.entries(blobs)) };
 }
 
 test("diffSnapshots: reports changed (new + moved) and removed docs", () => {
@@ -145,6 +146,16 @@ test("diffSnapshots: reports changed (new + moved) and removed docs", () => {
     { id: "c", version: "v1" },
   ]);
   assert.deepEqual(d.docs.removed, []);
+});
+
+test("diffSnapshots: detects reinterpreted bytes even when insertions move the matching head", () => {
+  const previous = snap({ b: "b1", c: "c1", f: "f1", g: "g1" });
+  const next = snap({ a: "a1", b: "b1", d: "d1", f: "f2", h: "h1" });
+  const heads = next.heads.map(head => head.id === "b" ? { ...head, frontmatter: { title: "New meaning" } } : head);
+  const change = diffSnapshots(previous, { ...next, heads });
+  assert.equal(change.reset, true);
+  assert.deepEqual(change.docs.removed, ["c", "g"]);
+  assert.deepEqual(change.docs.changed.map(row => row.id), ["a", "d", "f", "h"]);
 });
 
 test("diffSnapshots: reports removed docs and blob changes independently", () => {

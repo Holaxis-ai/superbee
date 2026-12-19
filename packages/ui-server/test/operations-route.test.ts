@@ -42,9 +42,9 @@ function readsOver(bundle: Bundle) {
   };
 }
 
-function post(server: UiServerHandle, body: unknown, headers: Record<string, string> = {}, route = "operations") {
+function post(server: UiServerHandle, body: unknown, headers: Record<string, string> = {}, route = "operations", signal?: AbortSignal) {
   return fetch(`http://${server.host}:${server.port}/__ui/${route}`, {
-    method: "POST",
+    method: "POST", signal,
     headers: {
       cookie: `aslite_ui_session=${SECRET}`,
       "content-type": "application/json",
@@ -58,6 +58,113 @@ function post(server: UiServerHandle, body: unknown, headers: Record<string, str
 function listing(server: UiServerHandle, body: unknown, headers?: Record<string, string>) {
   return post(server, body, headers, "listing");
 }
+
+const readRequest = (documentId: string) => ({ operationId: "documents.read.v1", input: { documentId } });
+
+test("a direct read precedes discovery, then joins live updates without starting another walk", { timeout: 5000 }, async t => {
+  const held = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  let scans = 0;
+  const { bundle, server } = await boot(async (id, input, signal) => {
+    calls.push(id);
+    return readsOver(bundle)(id, input, signal);
+  }, async bundle => {
+    const store = backendFor(bundle);
+    const list = store.list.bind(store);
+    store.list = async prefix => {
+      scans++;
+      started.resolve();
+      await held.promise;
+      return list(prefix);
+    };
+  }, async inventory => ({ ok: true, data: { heads: [...inventory.heads], skipped: [] } }));
+  t.after(() => server.close());
+  await started.promise;
+  const events = await fetch(`http://${server.host}:${server.port}/events`, { headers: { cookie: `aslite_ui_session=${SECRET}` } });
+  const frames = events.body!.pipeThrough(new TextDecoderStream()).getReader();
+  const home = listing(server, { home: {} });
+  const titles = listing(server, { titles: ["tasks/a"] });
+  const edges = post(server, { operationId: "documents.edges.v1", input: { to: "tasks/b" } });
+  const pending = Promise.allSettled([home, titles, edges]);
+  t.after(async () => { await pending; });
+  const read = async (id: string) => (await post(server, readRequest(id))).json();
+  assert.equal((await post(server, readRequest("tasks/a"), { cookie: "" })).status, 403);
+  assert.equal((await read("tasks/missing")).error.code, "document_not_found");
+  assert.equal((await read("tasks/a")).data.document.body, "See [B](/tasks/b.md).\n");
+  assert.deepEqual(calls, ["documents.read.v1", "documents.read.v1"]);
+  assert.equal(scans, 1);
+  await writeDoc(bundle, { id: "tasks/a", frontmatter: { type: "Task", title: "Edited" }, body: "New body" });
+  held.resolve();
+  const checkHandoff = async (frames: ReadableStreamDefaultReader<string>) => {
+    let stream = "";
+    while (!stream.includes("data: ") || !stream.endsWith("\n\n")) {
+      const chunk = await frames.read();
+      assert.ok(!chunk.done);
+      stream += chunk.value;
+    }
+    assert.equal(JSON.parse(stream.split("data: ")[1]!).readerReset, true);
+    await frames.cancel();
+  };
+  await checkHandoff(frames);
+  // A reader can finish its first request before the event connection opens.
+  const late = await fetch(events.url, { headers: { cookie: `aslite_ui_session=${SECRET}` } });
+  await checkHandoff(late.body!.pipeThrough(new TextDecoderStream()).getReader());
+  assert.equal((await read("tasks/a")).data.document.body, "New body\n");
+  assert.deepEqual((await (await titles).json()).data.titles, [["tasks/a", "Edited"]]);
+  assert.equal((await (await home).json()).data.home.groups[0].total, 2);
+  assert.deepEqual((await (await edges).json()).data.edges, []);
+  assert.equal(calls.filter(id => id === "documents.edges.v1").length, 1);
+  assert.ok(!calls.includes("documents.query.v1"));
+});
+
+test("a disconnected reader leaves the discovery wait without starting a background index", { timeout: 5000 }, async t => {
+  const held = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  const { server } = await boot(async id => { calls.push(id); return {}; }, async bundle => {
+    backendFor(bundle).list = async () => { await held.promise; return []; };
+  });
+  t.after(() => server.close());
+  const controller = new AbortController();
+  const edges = post(server, { operationId: "documents.edges.v1", input: { to: "tasks/a" } }, {}, "operations", controller.signal);
+  await post(server, readRequest("tasks/a"));
+  controller.abort();
+  await assert.rejects(edges, { name: "AbortError" });
+  await post(server, readRequest("tasks/b"));
+  held.resolve();
+  await post(server, { operationId: "bundles.model.v1", input: {} });
+  assert.deepEqual(calls, ["documents.read.v1", "documents.read.v1", "bundles.model.v1"]);
+});
+
+test("a failed initial scan leaves listings on the admitted page path", async () => {
+  const { server } = await boot(async (id, _input, _signal, inventory) => {
+    assert.equal(id, "documents.query.v1");
+    assert.equal(inventory, undefined);
+    return { ok: false, error: { code: "denied" } };
+  }, async bundle => {
+    backendFor(bundle).list = async () => { throw new Error("discovery unavailable"); };
+  }, async () => assert.fail("no snapshot available"));
+  try {
+    assert.equal((await (await listing(server, { home: {} })).json()).error.code, "denied");
+  } finally {
+    await server.close();
+  }
+});
+
+test("shutdown releases pending listings without executing a late read", { timeout: 3000 }, async () => {
+  const held = Promise.withResolvers<void>();
+  let calls = 0;
+  const { server } = await boot(async () => { calls++; return {}; }, async bundle => {
+    backendFor(bundle).list = async () => { await held.promise; return []; };
+  });
+  const home = listing(server, { home: {} }).catch(() => undefined);
+  await post(server, readRequest("tasks/a"));
+  await server.close();
+  held.resolve();
+  await home;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 1);
+});
 
 test("the route answers the runner's envelope for the shell's id and input", async () => {
   let runner: ReturnType<typeof readsOver> | undefined;

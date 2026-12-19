@@ -11,6 +11,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { DocPage } from "./DocPage.js";
+import type { ChangeEvent } from "../pages/pageEvents.js";
 import { ApiError, getDoc, getLinkTitles } from "../api/client.js";
 import { fetchDocumentOpenCommand, fetchEdges, fetchKindContext } from "../api/pages.js";
 
@@ -27,10 +28,14 @@ vi.mock("../api/pages.js", () => ({
   fetchKindContext: vi.fn(async () => ({ okfVersion: "0.2", kinds: [] })),
 }));
 
+const changeHandlers = vi.hoisted(() => new Set<(event: ChangeEvent) => void>());
 const resyncHandlers = vi.hoisted(() => new Set<() => void>());
 
 vi.mock("../pages/pageEvents.js", () => ({
-  subscribeToChanges: vi.fn(() => () => {}),
+  subscribeToChanges: vi.fn((handler: (event: ChangeEvent) => void) => {
+    changeHandlers.add(handler);
+    return () => { changeHandlers.delete(handler); };
+  }),
   subscribeToResync: vi.fn((handler: () => void) => {
     resyncHandlers.add(handler);
     return () => { resyncHandlers.delete(handler); };
@@ -77,6 +82,14 @@ describe("DocPage", () => {
     container.remove();
   });
 
+  async function flush() {
+    for (let i = 0; i < 10; i++) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+  }
+
   async function render(docId: string): Promise<void> {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchInterval: false } } });
     await act(async () => {
@@ -86,11 +99,7 @@ describe("DocPage", () => {
         </QueryClientProvider>,
       );
     });
-    for (let i = 0; i < 10; i++) {
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-    }
+    await flush();
   }
 
   async function resync(): Promise<void> {
@@ -98,11 +107,7 @@ describe("DocPage", () => {
       for (const handler of resyncHandlers) handler();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    for (let i = 0; i < 10; i++) {
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-    }
+    await flush();
   }
 
   it("keeps a timed-out initial read recoverable instead of polling back into loading", async () => {
@@ -124,6 +129,39 @@ describe("DocPage", () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(container.textContent).toContain("Recovered body");
     } finally { runtimeQueryClient.clear(); vi.useRealTimers(); }
+  });
+
+  it("refreshes an in-flight early read while titles load and lets citations retry separately", async () => {
+    const id = "tasks/a";
+    const read = (text: string) => ({
+      doc: { id, frontmatter: { type: "Task" }, body: text + "\n\n[contains](b.md)" }, version: text,
+    });
+    let first!: (doc: ReturnType<typeof read>) => void;
+    let fail!: (error: Error) => void;
+    vi.mocked(getDoc).mockReturnValueOnce(new Promise(resolve => { first = resolve; })).mockResolvedValue(read("Edited"));
+    vi.mocked(fetchEdges).mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    vi.mocked(getLinkTitles).mockReturnValue(new Promise(() => {}));
+    await render(id);
+    await act(async () => {
+      for (const handler of changeHandlers) {
+        handler({ readerReset: true, docs: { changed: [], removed: [] }, blobs: { changed: [], removed: [] } });
+      }
+      first(read("Old"));
+    });
+    await flush();
+    expect(container.querySelector(".doc-body")?.textContent).toContain("Edited");
+    expect(container.querySelector(".doc-backlinks")?.textContent).toContain("Loading citations");
+    expect(fetchEdges).toHaveBeenCalledOnce();
+    expect(getLinkTitles).toHaveBeenCalledOnce();
+    await act(async () => { fail(new Error("unavailable")); });
+    await flush();
+    expect(container.querySelector(".doc-backlinks")?.textContent).toContain("Could not load citations");
+    expect(container.querySelector(".doc-backlinks-empty")).toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>(".doc-backlinks button")!.click());
+    await flush();
+    expect(container.querySelector(".doc-backlinks-empty")).not.toBeNull();
+    expect(fetchEdges).toHaveBeenCalledTimes(2);
+    expect(getLinkTitles).toHaveBeenCalledOnce();
   });
 
   it("renders header (kind pill + declared chips only), body, and backlinks", async () => {
@@ -266,11 +304,7 @@ describe("DocPage", () => {
       retry.click();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    for (let i = 0; i < 10; i++) {
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-    }
+    await flush();
 
     expect(container.querySelector(".doc-body")!.textContent).toContain("Version two");
     expect(container.querySelector(".doc-refresh-warning")).toBeNull();

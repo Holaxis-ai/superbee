@@ -149,6 +149,10 @@ export async function fetchKindContext(): Promise<KindContext> {
   }
 }
 
+// A cold local link lookup builds the bundle index in the background while
+// the document is already readable. Keep foreground reads on their usual deadline.
+const LINK_INDEX_TIMEOUT_MS = 60_000;
+
 /**
  * The links matching `from`/`to` (each an id, an `id/` prefix, or several) and exact `text`, every
  * page of `documents.edges.v1`, for the reader's backlinks. Primary data like `read`: a refusal
@@ -164,7 +168,7 @@ export async function fetchEdges(params: { from?: string | string[]; to?: string
       ...(params.to === undefined ? {} : { to: params.to }),
       ...(params.text ? { text: params.text } : {}),
       ...(after === undefined ? {} : { after }),
-    });
+    }, LINK_INDEX_TIMEOUT_MS);
     edges.push(...page.edges);
     after = page.next;
   } while (after !== undefined);

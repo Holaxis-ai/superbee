@@ -8,7 +8,7 @@ export class ReadTimeoutError extends TypeError {
   }
 }
 
-export async function withReadDeadline<T>(read: (signal: AbortSignal) => Promise<T>): Promise<T> {
+export async function withReadDeadline<T>(read: (signal: AbortSignal) => Promise<T>, timeoutMs = READ_TIMEOUT_MS): Promise<T> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -16,7 +16,7 @@ export async function withReadDeadline<T>(read: (signal: AbortSignal) => Promise
       timer = setTimeout(() => {
         reject(new ReadTimeoutError());
         controller.abort();
-      }, READ_TIMEOUT_MS);
+      }, timeoutMs);
     });
     return await Promise.race([read(controller.signal), timeout]);
   } finally {

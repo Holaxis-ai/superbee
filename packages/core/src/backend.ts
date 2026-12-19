@@ -73,6 +73,7 @@ import type {
   BlobKey,
   ConceptId,
   DeleteOptions,
+  HeadResult,
   Link,
   OkfDocument,
   ReadBlobResult,
@@ -143,7 +144,7 @@ function cachedRelationshipSources(
 const publicationContexts = new WeakMap<FilesystemBackend, {
   root: string;
   port: FilesystemIdentityPort;
-  atEdition(edition: string | undefined): Pick<StorageBackend, "read" | "readMany">;
+  readHeads(ids: ConceptId[], edition: string | undefined, onSkip?: QueryOptions["onSkip"]): Promise<HeadResult[]>;
 }>();
 /** Each backend's own locked exact mutation, for {@link replaceFilesystemFile}; never handed out. */
 const fileMutations = new WeakMap<FilesystemBackend, <T>(rel: string, body: (context: MutationContext) => Promise<T>) => Promise<T>>();
@@ -321,12 +322,13 @@ export class FilesystemBackend implements StorageBackend {
       root: this.#root, port: this.#port,
       // A catalog refresh must use the captured interpretation for every batch, even if
       // another process briefly replaces the root and then restores its original bytes.
-      atEdition: version => {
-        const edition = async () => version;
-        return {
-          read: id => this.#readWithEdition(id, edition),
-          readMany: ids => this.#readBatch(ids, (id, pass) => this.#readWithEdition(id, edition, pass)),
+      readHeads: (ids, okfVersion, onSkip) => {
+        const edition = async () => okfVersion;
+        const read = async (id: ConceptId, pass?: ObservationPass) => {
+          const { doc, version } = await this.#readWithEdition(id, edition, pass);
+          return { id, frontmatter: doc.frontmatter, version };
         };
+        return readManyExisting({ read, readMany: batch => this.#readBatch(batch, read) }, ids, onSkip, undefined, onSkip);
       },
     });
     fileMutations.set(this, (rel, body) => this.#mutateExact(rel, body));
@@ -678,7 +680,7 @@ export function catalogContext(store: StorageBackend) {
   const context = publicationContexts.get(store);
   if (!context || store.read !== FilesystemBackend.prototype.read || store.readMany !== FilesystemBackend.prototype.readMany ||
       store.list !== FilesystemBackend.prototype.list || store.readReserved !== FilesystemBackend.prototype.readReserved) return;
-  return { root: context.root, atEdition: context.atEdition };
+  return { root: context.root, readHeads: context.readHeads };
 }
 
 function publicationContext(backend: FilesystemBackend): { root: string; port: FilesystemIdentityPort } {
