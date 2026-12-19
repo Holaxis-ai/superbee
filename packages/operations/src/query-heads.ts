@@ -38,6 +38,8 @@ export interface HeadInventory {
 /** Keyset paging, a selection and a count (all optional). */
 export interface QueryPaging {
   readonly inventory?: HeadInventory;
+  /** An internal listing can reuse a single complete projection with no cursor to skip. */
+  readonly wholeProjection?: boolean;
   /** Only rows whose id sorts after this string, in code-unit order ("" starts a walk). Id order only. */
   readonly after?: string;
   /** Keeps the heads, of those that pass the filter, that the query selects. */
@@ -148,7 +150,7 @@ export async function queryLimitedHeads(
       return await collect(async (size) => {
         let more = false;
         const start = cursor;
-        if (order === "newest" || limit === "all") return { heads: await queryHeads(backend, filter, options), more };
+        if (paging.wholeProjection && !start) return { heads: await queryHeads(backend, filter, options), more };
         const onMore = (id: string) => {
           if (more || id <= (start ?? "")) throw new Error("Native query cursor did not advance");
           cursor = id;
@@ -156,7 +158,7 @@ export async function queryLimitedHeads(
         };
         const heads = await queryHeads(backend, filter, {
           ...options,
-          ...(start === undefined ? {} : { page: { after: start, limit: size, onMore } }),
+          ...(start === undefined || wanted === Infinity ? {} : { page: { after: start, limit: size, onMore } }),
           candidates: () => candidates(size, onMore),
         });
         // An adapter may need the complete projection partway through a walk.

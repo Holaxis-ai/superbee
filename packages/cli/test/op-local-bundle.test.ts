@@ -135,6 +135,34 @@ test("list and local query pages share current heads without opening files beyon
   }
 });
 
+test("a local count names only skipped documents after its cursor", async () => {
+  const where = await bundle();
+  for (const id of ["people/bob", "tasks/b"]) await writeFile(path.join(where.dir, id + ".md"), "---\ntitle: [\n---\n");
+  const input = JSON.stringify({ count: true, after: "people/bob" });
+  const { data } = JSON.parse(await opIn(where, ["run", "documents.query.v1", "--input", input, "--json"]));
+  assert.equal(data.count, 1);
+  assert.deepEqual(data.skipped.map((row: { id: string }) => row.id), ["tasks/b"]);
+});
+
+test("cancelling a local query during listing stops before the first document read", async t => {
+  const { dir, home } = await bundle();
+  const opened = t.mock.method(fs, "open");
+  const readdir = fs.readdir;
+  let controller: AbortController;
+  t.mock.method(fs, "readdir", (...args: Parameters<typeof readdir>) => {
+    if (args[0] === path.join(dir, "tasks")) controller.abort();
+    return readdir(...args);
+  });
+  for (const input of [{ limit: 1 }, { count: true }, { order: "newest", limit: 1 }]) {
+    controller = new AbortController();
+    const result = await runLocalOperation({ root: dir, backend: new FilesystemBackend(dir) },
+      "documents.query.v1", input, { signal: controller.signal, search: { home } });
+    assert.ok(!result.ok && result.error.code === "cancelled");
+    const files = opened.mock.calls.map(call => path.relative(dir, String(call.arguments[0])));
+    assert.deepEqual(files.filter(file => /^(tasks|people)[/\\].*\.md$/.test(file)), [], JSON.stringify(input));
+  }
+});
+
 test("op list on a local bundle names every packaged read with its inputs, and asks nothing of a host", async () => {
   const where = await bundle();
   const record = JSON.parse(await opIn(where, ["list", "--json"])) as {

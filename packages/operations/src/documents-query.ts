@@ -138,6 +138,7 @@ async function selectHeads(
     ({ id, reason }) => name(id, reason),
     {
       ...(input.after === undefined ? {} : { after: input.after }),
+      wholeProjection: input.limit === "all",
       select,
       ...(inventory && Object.keys(input).every((key) => key === "after" || key === "limit") && input.after !== undefined
         ? { inventory } : {}),
