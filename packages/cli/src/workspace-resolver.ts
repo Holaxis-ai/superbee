@@ -120,6 +120,7 @@ export function createCatalogWorkspaceResolver(
     }
     // The door's own list goes to the ports, so `bundles.inspect.v1` names only what this door runs.
     const answer = await runLocalOperation(workspace.bundle, operationId, isObject ? rest : input, {
+      search: { home },
       operations: localReads().map(({ operationId }) => operationId),
       ...(options.actor === undefined ? {} : { actor: options.actor }),
     });

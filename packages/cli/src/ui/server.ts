@@ -13,6 +13,7 @@ import { deriveBundleDisplayName } from "../bundle-name.js";
 import { backendFor } from "@superbee/core/bundle-ops";
 import { selectLocalInventory } from "@superbee/operations/local";
 import { cliOperationContext, runLocalOperation } from "../local-operations.js";
+import { localReader } from "../local-search.js";
 import { serveEmbeddedUiAsset } from "./assets.js";
 import { createSharingLoader, createWorkspacesLoader } from "./sharing.js";
 import { LocalViewAuthorizationStore } from "./view-authorizations.js";
@@ -32,6 +33,7 @@ export type UiServerOptions = Omit<RuntimeUiServerOptions, InjectedUiServerOptio
 export function bootUiServer(options: UiServerOptions): Promise<UiServerHandle> {
   return bootUiServerRuntime({
     ...options,
+    bundle: localReader(options.bundle),
     viewAuthorization: new LocalViewAuthorizationStore(options.bundle.root),
     renderDocument: renderDocumentToStaticHtml,
     serveAsset: serveEmbeddedUiAsset,

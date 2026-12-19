@@ -291,6 +291,8 @@ export function localSearchSource(store: StorageBackend, build: SearchSourceBuil
 export function localPorts(
   store: StorageBackend,
   options: {
+    /** Raw history may require the original filesystem handle behind a head projection. */
+    readonly history?: HistoryReader;
     readonly searchScope?: string;
     readonly searchSource?: SearchSourceBuilder;
     readonly edgeSource?: EdgeSourceBuilder;
@@ -329,7 +331,7 @@ export function localPorts(
     describeBundle: async () => localBundleDescription(store),
     offeredTools: localToolLister(offered),
     capabilities: async () => localCapabilities(store),
-    history: localHistoryReader(store),
+    history: options.history ?? localHistoryReader(store),
     get search(): SearchSource {
       return localSearchSource(store, options.searchSource);
     },

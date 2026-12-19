@@ -19,12 +19,12 @@ import {
   type RefusalAnswer,
   type ViewRow,
 } from "@superbee/operations";
-import { localOperations, localPorts, selectViews, type LocalPorts } from "@superbee/operations/local";
+import { localHistoryReader, localOperations, localPorts, selectViews, type LocalPorts } from "@superbee/operations/local";
 import { operationTool, type OperationTool } from "@superbee/operations/tools";
 import type { z } from "zod";
 import { assertActorAcceptedByBundle } from "./actor.js";
 import { CliError, type CliErrorCode } from "./errors.js";
-import { LocalSearch, type LocalSearchDeps } from "./local-search.js";
+import { LocalSearch, localReadStore, type LocalSearchDeps } from "./local-search.js";
 import { operationsDoorRecipeSources } from "./recipe-resolver.js";
 
 /** A context with no deadline: a command runs until it finishes or `signal` aborts. */
@@ -52,12 +52,15 @@ export function localBundlePorts(
   } = {},
 ): LocalPorts & { readonly close: () => void } {
   const local = new LocalSearch(bundle, options.search);
-  const ports = localPorts(backendFor(bundle), {
+  const store = backendFor(bundle);
+  const ports = localPorts(localReadStore(store, options.search?.home), {
+    // Search, edges and raw history need the original filesystem identity.
+    history: localHistoryReader(store),
     searchScope: versionOfBytes(bundle.root),
-    searchSource: async (store) => local.source(store),
+    searchSource: async () => local.source(store),
     // As Core's in-memory source for an operation: an unreadable document has no links.
-    edgeSource: (store) => local.edges(store, { onSkip: () => {} }),
-    linksOf: (documents, okfVersion) => local.linksOf(backendFor(bundle), documents, okfVersion),
+    edgeSource: () => local.edges(store, { onSkip: () => {} }),
+    linksOf: (documents, okfVersion) => local.linksOf(store, documents, okfVersion),
     relationshipScope: localRelationshipScope(bundle.root),
     recipeSources: operationsDoorRecipeSources(),
     ...(options.actor === undefined ? {} : { actor: options.actor }),
@@ -80,7 +83,7 @@ export const runLenient = runParsed;
 /** The CLI launcher needs every registration in id order. */
 export async function localViews(bundle: Bundle, context: OperationContext = cliOperationContext()): Promise<ViewRow[]> {
   try {
-    return await selectViews(backendFor(bundle), context);
+    return await selectViews(localReadStore(backendFor(bundle)), context);
   } catch (error) {
     throw operationFailure(error);
   }

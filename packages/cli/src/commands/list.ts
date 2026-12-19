@@ -1,4 +1,3 @@
-import { useCatalog } from "../local-search.js";
 import { kindTitleCandidates } from "../kind-title-candidates.js";
 import { renderUsage } from "../output.js";
 // `superbee list` / `superbee query` — query concepts over their frontmatter.
@@ -256,7 +255,6 @@ export async function list(argv: string[], deps: Partial<ListCliDeps> = {}): Pro
     .filter((f) => f && !DEFAULT_KEYS.has(f));
 
   const bundle = await openReadBundle(values.dir, BOARD_LIST_USAGE, deps.autoPull);
-  useCatalog(bundle);
   const readHelp = () => docReadCommand(cliInvocation(), undefined, boardOnly ? values.dir : undefined);
   // A corrupt document (unparseable YAML frontmatter) is skipped and reported, never allowed to
   // fail the whole scan — one bad file must not blind the agent to every other doc (AXI §5/§6).

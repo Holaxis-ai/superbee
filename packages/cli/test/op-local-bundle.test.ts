@@ -1,22 +1,23 @@
 // `superbee op list` and `superbee op run <id>` on a local bundle: the packaged reads run on the
 // folder's own files over ports built from Core, each answer printed as the operation gives it.
 import test, { after } from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { promises as fs, mkdtempSync, rmSync } from "node:fs";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { versionOfBytes } from "@superbee/core";
-import { FilesystemBackend } from "@superbee/core/filesystem";
+import { FilesystemBackend, localInventoryFingerprint } from "@superbee/core/filesystem";
 import { localOperations, localPorts } from "@superbee/operations/local";
 import { decode } from "@toon-format/toon";
 
 import { CliError } from "../src/errors.js";
 import { init } from "../src/commands/init.js";
+import { list } from "../src/commands/list.js";
 import { op } from "../src/commands/op.js";
 import { recipe } from "../src/commands/recipe.js";
-import { cliOperationContext } from "../src/local-operations.js";
+import { cliOperationContext, runLocalOperation } from "../src/local-operations.js";
 import { defaultHostedAuthDeps } from "../src/hosted-auth/session.js";
 
 const noNetwork = (async () => assert.fail("a local bundle makes no request")) as typeof fetch;
@@ -90,6 +91,49 @@ const INPUTS: Record<string, object> = {
   "kinds.preview-draft.v1": { kind: "Task" },
   "views.list.v1": { limit: 10 },
 };
+
+test("list and local query pages share current heads without opening files beyond a full page", async t => {
+  const where = { ...await bundle(), home: searchHome };
+  const store = new FilesystemBackend(where.dir);
+  const now = Date.now;
+  t.mock.method(Date, "now", () => now() + 4000);
+  if (process.platform === "linux") t.mock.method(fs, "statfs", async () => ({ type: 0xef53 }));
+  const trusted = await localInventoryFingerprint(store, []) !== undefined;
+  const opened = t.mock.method(fs, "open");
+  const files = () => opened.mock.calls.map(call => path.relative(where.dir, String(call.arguments[0])))
+    .filter(file => /^(tasks|people)[/\\].*\.md$/.test(file));
+  const query = async (input: object) => {
+    opened.mock.resetCalls();
+    const result = await opIn(where, ["run", "documents.query.v1", "--input", JSON.stringify(input), "--json"]);
+    return JSON.parse(result).data.documents.map((row: { id: string }) => row.id);
+  };
+  assert.deepEqual(await query({ limit: 1 }), ["people/bob"]);
+  assert.deepEqual(files(), [path.join("people", "bob.md")]);
+  const listed = async (title: string) => {
+    let out = "";
+    await list(["--dir", where.dir, "--field", `title=${title}`, "--json"], { stdout: text => void (out += text) });
+    return JSON.parse(out).docs.map((row: { id: string }) => row.id);
+  };
+  const ids = await listed("Order jars");
+  assert.deepEqual(ids, ["tasks/b"]);
+  assert.deepEqual(await query({ after: "", limit: 1, fields: { title: "Order jars" } }), ids);
+  if (trusted) assert.deepEqual(files(), []);
+  const target = path.join("tasks", "b.md");
+  await writeFile(path.join(where.dir, target), "---\ntype: Task\ntitle: Collect jars\n---\n");
+  assert.deepEqual(await query({ after: "", limit: 1, fields: { title: "Collect jars" } }), ids);
+  if (trusted) assert.deepEqual(files(), [target]);
+  opened.mock.resetCalls();
+  assert.deepEqual(await listed("Collect jars"), ids);
+  if (trusted) assert.deepEqual(files(), []);
+  // An unavailable private index must keep the same bound on a reader sharing this store.
+  for (const after of [undefined, "people/bob"]) {
+    opened.mock.resetCalls();
+    const result = await runLocalOperation({ root: where.dir, backend: store }, "documents.query.v1",
+      { limit: 1, ...(after ? { after } : {}) }, { search: { home: where.dir } });
+    assert.ok(result.ok);
+    assert.deepEqual(files(), [after ? path.join("tasks", "a.md") : path.join("people", "bob.md")]);
+  }
+});
 
 test("op list on a local bundle names every packaged read with its inputs, and asks nothing of a host", async () => {
   const where = await bundle();

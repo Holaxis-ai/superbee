@@ -86,12 +86,12 @@ export async function readManyExisting<T>(
 }
 
 /** Collect candidates only. The engine applies the same selection to every source. */
-export async function scanDocuments(backend: StorageBackend, prefix: string | undefined, { onSkip }: QueryOptions) {
-  return readManyExisting(backend, await backend.list(prefix), onSkip, undefined, onSkip);
+export async function scanDocuments(backend: StorageBackend, prefix: string | undefined, { onSkip }: QueryOptions, ids?: string[]) {
+  return readManyExisting(backend, ids ?? await backend.list(prefix), onSkip, undefined, onSkip);
 }
 
-export async function scanHeads(backend: StorageBackend, prefix: string | undefined, options: QueryOptions): Promise<HeadResult[]> {
-  return (await scanDocuments(backend, prefix, options)).map(({ doc, version }) => ({
+export async function scanHeads(backend: StorageBackend, prefix: string | undefined, options: QueryOptions, ids?: string[]): Promise<HeadResult[]> {
+  return (await scanDocuments(backend, prefix, options, ids)).map(({ doc, version }) => ({
     id: doc.id, frontmatter: doc.frontmatter, version,
   }));
 }
