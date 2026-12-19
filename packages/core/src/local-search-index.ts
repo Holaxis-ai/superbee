@@ -14,7 +14,8 @@
  * The same file keeps the bundle's link facts, refreshed by the same pass: a document read again
  * has its links derived again, in the same write transaction as its search row, and `edgeSource()`
  * answers Core's `EdgeSource` with indexed queries over them, as `edgeSourceFromBackend` answers on
- * the same folder.
+ * the same folder. A private index can also keep the document heads for later listings.
+ * These are optional, checked separately and never required to answer a graph or search.
  *
  * The file is derived state: a missing, corrupt, foreign, older-schema or other-text-version file is
  * rebuilt. Several processes may share it: SQLite's WAL journal and a busy timeout serialize the
@@ -24,7 +25,9 @@ import { randomUUID } from "node:crypto";
 import { mkdir, open as openFile, realpath, unlink } from "node:fs/promises";
 import path from "node:path";
 
-import { isDeepStrictEqual } from "node:util";
+import { catalogHeads, reusableHead, saveHeads, type HeadUpdate } from "./local-document-heads.js";
+import { isBusy, isCorruption, isSqliteError, staleDocuments, transaction, type ContentStampV1, type Database } from "./local-index-storage.js";
+export type { ContentStampV1 } from "./local-index-storage.js";
 import { catalogContext, FilesystemBackend, filesystemDocumentStamp, filesystemHeadQuery } from "./backend.js";
 import { isConventionRecord } from "./convention-record.js";
 import { readManyExisting, scanHeads, type SkippedDoc } from "./document-scan.js";
@@ -34,7 +37,6 @@ import { assertWalkBounds } from "./edges/walk.js";
 import { queryReaders, queryRoot, withReads } from "./head-query.js";
 import { deriveRelationshipSource, readBundleOkfVersion } from "./engine.js";
 import { InvalidInputError } from "./errors.js";
-import { stampBatches } from "./filesystem-read-window.js";
 import { headsDigest } from "./heads-digest.js";
 import { sha256HexOfUtf8 } from "./sha256.js";
 import {
@@ -60,10 +62,9 @@ import type {
   SearchTextV1,
 } from "./search/source.js";
 import { RELATIONSHIP_PROJECTION_VERSIONS, relationshipProjectionForEdition } from "./relationships.js";
-import type { HeadQueryOptions, HeadResult, Link, QueryFilter, StorageBackend } from "./types.js";
+import type { HeadQueryOptions, Link, QueryFilter, StorageBackend } from "./types.js";
 
 type Sqlite = typeof import("node:sqlite");
-type Database = InstanceType<Sqlite["DatabaseSync"]>;
 
 /** Bumped whenever the tables below change shape; an index of another schema is rebuilt. 3 uses
  * non-repeating generation tokens, including across rebuilds. */
@@ -83,9 +84,6 @@ export function localSearchIndexFileKey(): string {
 }
 /** Documents read and derived between cancellation checks and memory bounds. */
 const BATCH = 128;
-/** The catalog drops each body before collecting the batch. Share directory listings
- * across more heads while limiting the work retried after an unreadable document. */
-const CATALOG_BATCH = 1_024;
 /** A write transaction's most changes and most token text: each commit flushes and merges FTS5
  * segments, so fewer, larger commits build faster, while a bound keeps the lock and memory short. */
 const WRITE_CHANGES = 2_048;
@@ -139,6 +137,9 @@ export interface LocalSearchIndexOptionsV1 {
   readonly root: string;
   /** The index file, outside `root`. Its folder is created (private) when missing. */
   readonly indexPath: string;
+  /** Also keep losslessly encoded frontmatter for listings in this private index.
+   * Opt in only when the file may hold full document metadata. */
+  readonly cacheDocumentHeads?: boolean;
   /** The first text/edge build begins after the folder listing, independently of metadata. */
   readonly onBuild?: (documents: number) => void;
 }
@@ -163,12 +164,6 @@ export interface LocalSearchIndexV1 extends SearchSource {
   linksOf(documents: readonly { readonly id: string; readonly version: string }[], okfVersion: string | undefined): Promise<readonly Link[] | undefined>;
   /** Releases the database handle; the source cannot be used afterwards. */
   close(): void;
-}
-
-/** A file's content stamp: equal stamps mean equal bytes once the stamp has settled. */
-export interface ContentStampV1 {
-  readonly value: string;
-  readonly settled: boolean;
 }
 
 /** Replaceable host edges, for tests. */
@@ -206,7 +201,8 @@ export async function openLocalSearchIndexWith(
   options: LocalSearchIndexOptionsV1,
   seams: LocalSearchIndexSeams,
 ): Promise<LocalSearchIndexV1> {
-  const { backend, onBuild } = options;
+  const { backend, cacheDocumentHeads, onBuild } = options;
+  const { contentStamp } = seams;
   if (typeof options.root !== "string" || options.root === "") throw new TypeError("openLocalSearchIndex needs the bundle root");
   if (typeof options.indexPath !== "string" || options.indexPath === "") throw new TypeError("openLocalSearchIndex needs an index path");
   const root = path.resolve(options.root);
@@ -215,11 +211,6 @@ export async function openLocalSearchIndexWith(
   const opened = await openIndex(root, indexPath, seams, busyTimeoutMs);
   const sqlite = opened.sqlite;
   let db = opened.db;
-  // Only a filesystem backend's files can vouch for themselves; any other backend is read each search.
-  const contentStamp =
-    seams.contentStamp ??
-    (backend instanceof FilesystemBackend ? (id: string) => filesystemDocumentStamp(backend, id) : async () => undefined);
-
   let closed = false;
 
   // Competing builders may each publish several batches. Re-list against the winner's
@@ -254,13 +245,14 @@ export async function openLocalSearchIndexWith(
     }
   };
 
+  const refreshIndex = (links: boolean, stop?: SearchStopV1) => refresh(db, { backend, cacheDocumentHeads, onBuild }, contentStamp, links, stop);
   const source: LocalSearchIndexV1 = {
     async evidence(terms, filters, bounds, stop) {
       if (closed) throw new TypeError("the local search index is closed");
       stopIfAsked(stop);
       return typed(() =>
         recovering(async () => {
-          const listed = await refresh(db, backend, contentStamp, stop, false, onBuild);
+          const listed = await refreshIndex(false, stop);
           stopIfAsked(stop);
           return readEvidence(db, listed.generation, terms, filters, bounds, stop);
         }),
@@ -271,7 +263,7 @@ export async function openLocalSearchIndexWith(
       const snapshot = () =>
         (opened ??= typed(() =>
           recovering(async () => {
-            const listed = await refresh(db, backend, contentStamp, undefined, true, onBuild);
+            const listed = await refreshIndex(true);
             return openEdgeSnapshot(db, backend, listed, options.onSkip);
           }),
         ));
@@ -303,7 +295,7 @@ export async function openLocalSearchIndexWith(
             const held = read();
             if (held !== undefined) return held;
           }
-          await refresh(db, backend, contentStamp, undefined, true, onBuild);
+          await refreshIndex(true);
           return read();
         }),
       );
@@ -430,40 +422,6 @@ function probeFts5(sqlite: Sqlite): void {
   } finally {
     probe.close();
   }
-}
-
-// SQLite's own result codes when the error carries them, else its fixed result-code text, so a
-// Node whose `node:sqlite` errors have no `errcode` still classifies them.
-const SQLITE_BUSY = 5;
-const SQLITE_CORRUPT = 11;
-const SQLITE_NOTADB = 26;
-
-function sqliteCode(error: unknown): number | undefined {
-  const code = (error as { errcode?: unknown } | null)?.errcode;
-  return typeof code === "number" ? code & 0xff : undefined;
-}
-
-function sqliteMessage(error: unknown): string {
-  const record = error as { errstr?: unknown; message?: unknown } | null;
-  return `${typeof record?.errstr === "string" ? record.errstr : ""} ${typeof record?.message === "string" ? record.message : ""}`;
-}
-
-/** An error raised by `node:sqlite` (by its code, or SQLite's result code). */
-function isSqliteError(error: unknown): boolean {
-  return sqliteCode(error) !== undefined || (error as { code?: unknown } | null)?.code === "ERR_SQLITE_ERROR";
-}
-
-/** SQLITE_CORRUPT or SQLITE_NOTADB: the file is not an index this source can read. */
-function isCorruption(error: unknown): boolean {
-  const code = sqliteCode(error);
-  if (code !== undefined) return code === SQLITE_CORRUPT || code === SQLITE_NOTADB;
-  return isSqliteError(error) && /database disk image is malformed|file is not a database/.test(sqliteMessage(error));
-}
-
-function isBusy(error: unknown): boolean {
-  const code = sqliteCode(error);
-  if (code !== undefined) return code === SQLITE_BUSY;
-  return isSqliteError(error) && /database is locked/.test(sqliteMessage(error));
 }
 
 async function discardAndReopen(sqlite: Sqlite, db: Database, indexPath: string, busyTimeoutMs: number): Promise<Database> {
@@ -600,21 +558,6 @@ function ensureVocabulary(db: Database): void {
   `);
 }
 
-function transaction(db: Database, body: () => void): void {
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    body();
-    db.exec("COMMIT");
-  } catch (error) {
-    try {
-      db.exec("ROLLBACK");
-    } catch {
-      // The failed statement may already have ended the transaction.
-    }
-    throw error;
-  }
-}
-
 // ── refresh ──────────────────────────────────────────────────────────────────
 
 interface ManifestRow {
@@ -657,26 +600,6 @@ interface Listed {
   readonly generation: string;
   readonly ids: readonly string[];
   readonly edition: string | undefined;
-}
-
-/** Coverage belongs to each projection. Evidence that a file can be reused is shared. */
-async function staleDocuments(
-  ids: string[],
-  manifest: ReadonlyMap<string, { stamp: string | null; settled: number }>,
-  contentStamp: (id: string) => Promise<ContentStampV1 | undefined>,
-  beforeBatch?: () => void,
-) {
-  const stale: { id: string; stamp: ContentStampV1 | undefined }[] = [];
-  // Take every stamp before reading its file, so a later write moves the stamp again.
-  for await (const { batch, stamps } of stampBatches(ids, contentStamp, beforeBatch)) {
-    for (const [index, id] of batch.entries()) {
-      const stamp = stamps[index];
-      const row = manifest.get(id);
-      if (row !== undefined && stamp?.settled && row.settled === 1 && row.stamp === stamp.value) continue;
-      stale.push({ id, stamp });
-    }
-  }
-  return stale;
 }
 
 /** Opt a command-owned filesystem store into metadata reuse. Each call opens the private
@@ -733,88 +656,6 @@ function catalogProjection(store: StorageBackend, indexPath: (root: string) => P
   };
 }
 
-interface StoredHead {
-  id: string;
-  version: string;
-  stamp: string;
-  metadata: string;
-  settled: number;
-}
-
-/** Never coerce YAML values that JSON cannot round-trip. Those documents stay on the
- * authoritative path, as do unreadable, malformed and not-yet-settled files. */
-function encodeMetadata(head: HeadResult): string | undefined {
-  try {
-    const json = JSON.stringify(head.frontmatter);
-    if (isDeepStrictEqual(JSON.parse(json), head.frontmatter)) return json;
-  } catch { /* Unrepresentable metadata. */ }
-  return undefined;
-}
-
-async function catalogHeads(
-  db: Database, store: FilesystemBackend, readHeads: (ids: string[]) => Promise<HeadResult[]>,
-  root: string, prefix: string | undefined, batch?: string[],
-) {
-  const manifest = new Map<string, StoredHead>();
-  // A single SELECT reads one SQLite snapshot. Never join it to a later writer's rows.
-  try {
-    db.exec(`CREATE TABLE IF NOT EXISTS main.catalog_v1 (
-      id TEXT PRIMARY KEY, root TEXT NOT NULL, stamp TEXT NOT NULL, version TEXT NOT NULL, metadata TEXT NOT NULL
-    ) WITHOUT ROWID`);
-    const select = "SELECT id, version, stamp, metadata, 1 AS settled FROM main.catalog_v1 WHERE root = ?";
-    const rows = batch
-      ? db.prepare(select + " AND id IN (SELECT value FROM json_each(?))").all(root, JSON.stringify(batch))
-      : db.prepare(select).all(root);
-    for (const row of rows as unknown as StoredHead[]) {
-      manifest.set(row.id, row);
-    }
-  } catch {
-    return readHeads(batch ?? await store.list(prefix));
-  }
-  const ids = batch ?? await store.list(prefix);
-  const stale = await staleDocuments(ids, manifest, id => filesystemDocumentStamp(store, id));
-  const changes = new Map(stale.map(({ id, stamp }) => [id, stamp]));
-  const heads: HeadResult[] = [];
-  for (const id of ids) {
-    const row = manifest.get(id);
-    if (!row || changes.has(id)) continue;
-    try {
-      heads.push({ id, frontmatter: JSON.parse(row.metadata), version: row.version });
-    } catch {
-      changes.set(id, undefined);
-    }
-  }
-  const updates: Omit<StoredHead, "settled">[] = [];
-  const pending = [...changes.keys()];
-  for (let i = 0; i < pending.length; i += CATALOG_BATCH) {
-    for (const head of await readHeads(pending.slice(i, i + CATALOG_BATCH))) {
-      heads.push(head);
-      const stamp = changes.get(head.id);
-      if (!stamp?.settled) continue;
-      const metadata = encodeMetadata(head);
-      if (metadata !== undefined) updates.push({ id: head.id, stamp: stamp.value, version: head.version, metadata });
-    }
-  }
-
-  const listed = new Set(ids);
-  for (const { id } of updates) changes.delete(id);
-  const removed = [...manifest.keys()].filter(id => (!prefix || id.startsWith(prefix)) && (!listed.has(id) || changes.has(id)));
-  if (updates.length || removed.length) {
-    try {
-      transaction(db, () => {
-        const discard = db.prepare("DELETE FROM main.catalog_v1 WHERE id = ?");
-        for (const id of removed) discard.run(id);
-        const put = db.prepare("INSERT OR REPLACE INTO main.catalog_v1 VALUES (?, ?, ?, ?, ?)");
-        for (const row of updates) put.run(row.id, root, row.stamp, row.version, row.metadata);
-      });
-    } catch (error) {
-      if (!isSqliteError(error)) throw error;
-      // Contention or a full disk cannot invalidate the rows we just read.
-    }
-  }
-  return heads;
-}
-
 /**
  * Brings the index up to the bundle: re-reads every file whose stamp cannot vouch for its row, and
  * derives its search row and its links together. `links`: a file the host refuses to read is kept
@@ -822,19 +663,23 @@ async function catalogHeads(
  */
 async function refresh(
   db: Database,
-  backend: LocalSearchIndexOptionsV1["backend"],
-  contentStamp: (id: string) => Promise<ContentStampV1 | undefined>,
-  stop: SearchStopV1 | undefined,
+  { backend, cacheDocumentHeads, onBuild }: Pick<LocalSearchIndexOptionsV1, "backend" | "cacheDocumentHeads" | "onBuild">,
+  customStamp: LocalSearchIndexSeams["contentStamp"],
   links: boolean,
-  onBuild?: (documents: number) => void,
+  stop?: SearchStopV1,
 ): Promise<Listed> {
   const observed = readMeta(db);
   // The edition decides how every document parses, so a change re-derives every row.
-  const okfVersion = await readBundleOkfVersion(backend, { allowMalformedRoot: true });
+  const folder = backend instanceof FilesystemBackend ? backend : undefined;
+  const context = folder && catalogContext(folder);
+  const root = cacheDocumentHeads && folder && context && !customStamp ? queryRoot(folder) : undefined;
+  const okfVersion = root ? await root.edition() : await readBundleOkfVersion(backend, { allowMalformedRoot: true });
+  const contentStamp = customStamp ??
+    (folder ? (id: string) => filesystemDocumentStamp(folder, id) : async () => undefined);
+  const headRoot = root ? (await root.index())?.version ?? "" : undefined;
   const edition = JSON.stringify(okfVersion ?? null);
   const projection = relationshipProjectionForEdition(okfVersion);
   ensureSchema(db, edition, observed);
-  const context = backend instanceof FilesystemBackend ? catalogContext(backend) : undefined;
   const reader = context?.readAt(async () => okfVersion) ?? backend;
   const manifest = new Map<string, ManifestRow>();
   let generation: string;
@@ -854,9 +699,12 @@ async function refresh(
   const stale = await staleDocuments(ids, manifest, contentStamp, () => stopIfAsked(stop));
 
   let pending: Change[] = [];
+  const heads: HeadUpdate[] = [];
   let pendingText = 0;
   const flush = (): void => {
     generation = apply(db, pending, generation, manifest);
+    if (headRoot !== undefined) saveHeads(db, headRoot, heads);
+    heads.length = 0;
     pending = [];
     pendingText = 0;
   };
@@ -900,6 +748,13 @@ async function refresh(
         continue;
       }
       next += 1;
+      if (headRoot !== undefined) {
+        const head = reusableHead({ id, frontmatter: result.doc.frontmatter, version: result.version }, stamp);
+        if (head) {
+          heads.push(head);
+          pendingText += head.metadata.length;
+        }
+      }
       const row = manifest.get(id);
       if (row !== undefined && row.state !== MALFORMED && row.version === result.version) {
         // An unchanged stamp (an untrusted one is always null) needs no write, so a search that
