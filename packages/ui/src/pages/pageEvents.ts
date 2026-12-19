@@ -27,6 +27,7 @@ import { setInterceptorStatus } from "../query/interceptor.js";
 
 export interface ChangeEvent {
   reset?: true;
+  readerReset?: true;
   docs: { changed: { id: string; version: string }[]; removed: string[] };
   blobs: { changed: { key: string; version: string }[]; removed: string[] };
 }

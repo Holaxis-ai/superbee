@@ -168,6 +168,7 @@ export type WatcherOptions = CommonWatcherOptions & {
   bundle: Bundle;
   debounceMs?: number;
   watch?: WatchDirectory;
+  startupSignal?: AbortSignal;
 };
 
 /**
@@ -186,6 +187,7 @@ export async function startWatcher(opts: WatcherOptions): Promise<WatcherHandle>
     }
   };
   let last = await scan();
+  opts.startupSignal?.throwIfAborted();
   // The first pass may have built the catalog. Its cost does not predict a warm refresh.
   if (bundle.backend.queryHeads) scanRest = 2000;
   let available = true;

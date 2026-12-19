@@ -194,6 +194,7 @@ interface UiRuntime {
   actions?: TrustedActionService;
   sse: SseHub;
   watcher?: WatcherHandle;
+  starting?: Promise<void>;
   home?: { revision: string; select: ReturnType<typeof prepareHome> };
   shutdown: AbortController;
   management?: {
@@ -492,6 +493,7 @@ async function handleMint(req: Request, runtime: UiRuntime, options: UiServerOpt
   const registryId = typeof payload.registryId === "string" ? payload.registryId.trim() : "";
   if (!registryId) return jsonError(400, "USAGE", "request body must include a non-empty registryId");
 
+  await waitForDiscovery(runtime);
   let launch: Awaited<ReturnType<typeof mintActiveViewLaunch>>;
   try {
     launch = await mintActiveViewLaunch(options.bundle, runtime.launches, registryId);
@@ -770,10 +772,16 @@ function listingData(data: ListingData) {
   return actionJson({ ok: true, data });
 }
 
+async function waitForDiscovery(runtime: UiRuntime) {
+  await runtime.starting;
+  runtime.shutdown.signal.throwIfAborted();
+}
+
 async function readListing(req: Request, options: UiServerOptions, runtime: UiRuntime): Promise<Response> {
   const request = await trustedPayload(req, ["home"], "listing", ["titles"], ["after"]);
   if (request instanceof Response) return request;
   if (!validListing(request)) return jsonError(400, "USAGE", "Invalid listing request");
+  await waitForDiscovery(runtime);
   const inventory = runtime.watcher?.current();
   const { signal } = runtime.shutdown;
   if (!inventory || !options.selectInventory || "after" in request) {
@@ -813,6 +821,9 @@ async function runOperation(req: Request, options: UiServerOptions, runtime: UiR
       error: { code: "unknown_operation", message: "the shell runs only its named reads", retryable: false },
     });
   }
+  // A single document uses the store directly. Discovery and relationship
+  // queries must not start a competing walk while the catalog is being built.
+  if (operationId !== "documents.read.v1") await waitForDiscovery(runtime);
   return actionJson(await options.runOperation(operationId, payload.input, runtime.shutdown.signal));
 }
 
@@ -1009,22 +1020,28 @@ async function handleRequest(
   await writeResponseToServerResponse(res, response);
 }
 
-/**
- * Boot the change watcher for live updates, feeding each diff into the SSE hub. Best-effort: a
- * watcher that can't start leaves the UI fully usable, just without live push. The failure is
- * logged to stderr (`onError`) — never a silent no-watch and never a hung boot.
- */
-async function bootWatcher(options: UiServerOptions, sse: SseHub): Promise<WatcherHandle | undefined> {
-  const onChange = (e: ChangeEvent): void => sse.broadcast(e);
+/** Start only once the port is ours. Closing releases all waiting requests
+ * even if the underlying store cannot cancel an enumeration. */
+async function bootWatcher(options: UiServerOptions, runtime: UiRuntime): Promise<void> {
+  const { signal } = runtime.shutdown;
+  const onChange = (e: ChangeEvent): void => runtime.sse.broadcast(e);
   const onError = (err: unknown): void => {
-    process.stderr.write(`[ui watcher] ${err instanceof Error ? err.message : String(err)}\n`);
+    if (!signal.aborted) process.stderr.write(`[ui watcher] ${err instanceof Error ? err.message : String(err)}\n`);
   };
-  try {
-    return await startWatcher({ mode: "dir", bundle: options.bundle, onChange, onError });
-  } catch (err) {
-    onError(err);
-    return undefined;
-  }
+  const stopped = new Promise<void>(resolve => signal.addEventListener("abort", () => {
+    void runtime.watcher?.stop();
+    resolve();
+  }, { once: true }));
+  const starting = startWatcher({ mode: "dir", bundle: options.bundle, startupSignal: signal, onChange, onError })
+    .then(watcher => {
+      if (signal.aborted) return watcher.stop();
+      runtime.watcher = watcher;
+    }, onError);
+  await Promise.race([starting, stopped]);
+  if (signal.aborted) return;
+  // A startup edit can already be in the baseline and never produce a delta.
+  // Refresh only the reader. Other queries are just starting their first read.
+  runtime.sse.broadcast({ readerReset: true, docs: { changed: [], removed: [] }, blobs: { changed: [], removed: [] } });
 }
 
 /** How long close() waits for accepted request handlers to settle before shutting down without them (a backstop for a pathological handler; severed sockets settle ordinary blocked reads well within this). */
@@ -1073,7 +1090,6 @@ export async function bootUiServer(options: UiServerOptions): Promise<UiServerHa
     shutdown: new AbortController(),
     ...(options.management ? { management: managementRuntime() } : {}),
   };
-  runtime.watcher = await bootWatcher(options, runtime.sse);
 
   return new Promise((resolve, reject) => {
     // Every ACCEPTED request's handler promise, tracked until it settles: close() drains this
@@ -1096,7 +1112,7 @@ export async function bootUiServer(options: UiServerOptions): Promise<UiServerHa
       void handled.finally(() => inFlight.delete(handled));
     });
     server.once("error", (err) => {
-      void runtime.watcher?.stop();
+      runtime.shutdown.abort();
       runtime.sse.close();
       reject(err);
     });
@@ -1106,6 +1122,7 @@ export async function bootUiServer(options: UiServerOptions): Promise<UiServerHa
         reject(new Error("failed to bind a TCP address"));
         return;
       }
+      runtime.starting = bootWatcher(options, runtime);
       resolve({
         host: HOST,
         port: addr.port,
@@ -1122,7 +1139,6 @@ export async function bootUiServer(options: UiServerOptions): Promise<UiServerHa
         close: async () => {
           runtime.management?.reserveStop();
           runtime.browserLaunches.clear();
-          void runtime.watcher?.stop();
           runtime.sse.close();
           const listenerClosed = new Promise<void>((resolveClose, rejectClose) =>
             server.close((err) => (err ? rejectClose(err) : resolveClose())),

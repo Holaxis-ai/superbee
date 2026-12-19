@@ -3,7 +3,7 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import type { HomeListing, HomeRequest } from "@superbee/ui-server/home";
 import { getLinkTitles, listHome } from "../api/client.js";
 import { fetchKindContext } from "../api/pages.js";
-import { POLL_INTERVAL_MS } from "./queryClient.js";
+import { POLL_INTERVAL_MS, refreshAfterRead } from "./queryClient.js";
 import { getInterceptorStatus } from "./interceptor.js";
 import { subscribeToChanges, subscribeToResync } from "../pages/pageEvents.js";
 
@@ -58,30 +58,21 @@ function useKindsAndListingRefresh() {
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // Join an outstanding poll, then check once more for changes since it started.
-    // Concurrent notifications share that follow-up through Query's in-flight promise.
-    async function refresh(query: typeof listings) {
-      const options = { cancelRefetch: false };
-      const active = { ...query, type: "active" as const };
-      if (client.isFetching(active)) await client.refetchQueries(active, options);
-      // The next screen may have joined the same read. Only active queries refetch.
-      if (getInterceptorStatus() === "ok") await client.invalidateQueries(query, options);
-    }
     const stop = subscribeToChanges(({ docs }) => {
       if (!docs.changed.length && !docs.removed.length) return;
       if (docs.changed.some(({ id }) => id.startsWith("conventions/")) || docs.removed.some((id) => id.startsWith("conventions/"))) {
-        void refresh(kinds);
+        void refreshAfterRead(client, kinds);
       }
       timer ??= setTimeout(() => {
         timer = undefined;
-        void refresh(listings);
+        void refreshAfterRead(client, listings);
       }, REFRESH_DELAY_MS);
     });
     const resync = subscribeToResync(() => {
       clearTimeout(timer);
       timer = undefined;
-      void refresh(kinds);
-      void refresh(listings);
+      void refreshAfterRead(client, kinds);
+      void refreshAfterRead(client, listings);
     });
     return () => {
       clearTimeout(timer);

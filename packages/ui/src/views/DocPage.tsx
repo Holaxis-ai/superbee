@@ -14,6 +14,7 @@
  * docs — mechanism in the shell, meaning from the bundle.
  */
 import { useEffect, useMemo, useState } from "react";
+import { refreshAfterRead } from "../query/queryClient.js";
 import { useReaderListing } from "../query/useListing.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getDoc, ApiError } from "../api/client.js";
@@ -114,8 +115,8 @@ export function DocPage({ docId }: { docId: string }) {
 
   useEffect(() => {
     return subscribeToChanges((e) => {
-      if (e.docs.changed.some((c) => c.id === docId) || e.docs.removed.includes(docId)) {
-        void queryClient.invalidateQueries({ queryKey: ["doc", docId] });
+      if (e.readerReset || e.docs.changed.some((c) => c.id === docId) || e.docs.removed.includes(docId)) {
+        void refreshAfterRead(queryClient, { queryKey: ["doc", docId] });
       }
       if (e.docs.changed.length > 0 || e.docs.removed.length > 0) {
         void queryClient.invalidateQueries({ queryKey: ["doc-backlinks", docId] });
@@ -137,7 +138,7 @@ export function DocPage({ docId }: { docId: string }) {
 
   useEffect(() => {
     return subscribeToResync(() => {
-      void queryClient.invalidateQueries({ queryKey: ["doc", docId] });
+      void refreshAfterRead(queryClient, { queryKey: ["doc", docId] });
       void queryClient.invalidateQueries({ queryKey: ["doc-backlinks", docId] });
     });
   }, [queryClient, docId]);
@@ -203,7 +204,7 @@ export function DocPage({ docId }: { docId: string }) {
     if (chips.length >= 6) break;
   }
 
-  const backlinks = backlinksQuery.data ?? [];
+  const backlinks = backlinksQuery.data;
 
   return (
     <div className="page-frame">
@@ -257,7 +258,14 @@ export function DocPage({ docId }: { docId: string }) {
         <section className="doc-relationships">
           <div className="doc-backlinks">
             <h2>Cited by</h2>
-            {backlinks.length === 0 ? (
+            {backlinksQuery.isError ? (
+              <p role="status">
+                Could not load citations.{" "}
+                <button type="button" onClick={() => void backlinksQuery.refetch()}>Retry</button>
+              </p>
+            ) : !backlinks ? (
+              <p role="status">Loading citations…</p>
+            ) : backlinks.length === 0 ? (
               <p className="doc-backlinks-empty">Nothing cites this doc yet.</p>
             ) : (
               <ul>

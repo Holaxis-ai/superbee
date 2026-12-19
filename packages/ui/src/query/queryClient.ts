@@ -41,3 +41,13 @@ export const queryClient = new QueryClient({
     },
   },
 });
+
+// Join an outstanding poll, then check once more for changes since it started.
+// Concurrent notifications share that follow-up through Query's in-flight promise.
+export async function refreshAfterRead(client: QueryClient, query: { queryKey: string[] }) {
+  const options = { cancelRefetch: false };
+  const active = { ...query, type: "active" as const };
+  if (client.isFetching(active)) await client.refetchQueries(active, options);
+  // The next screen may have joined the same read. Only active queries refetch.
+  if (getInterceptorStatus() === "ok") await client.invalidateQueries(query, options);
+}
