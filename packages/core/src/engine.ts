@@ -18,7 +18,7 @@ import { parseQualifiedLinks } from "./qualified-links.js";
 import { assertSafeConceptId, isReservedFile, pathFromConceptId } from "./paths.js";
 import { okfVersionOfRootIndex } from "./portable-frontmatter.js";
 import { MAX_RELATIONSHIP_PAGE_ROWS, relationshipPage, relationshipProjectionForEdition, resolveRelationshipSources, type IndexedRelationshipPage, type RelationshipPosition, type RelationshipProjection, type RelationshipSource } from "./relationships.js";
-import { edgeScope } from "./edges/find.js";
+import { edgeInventory, edgeScope } from "./edges/find.js";
 import { scopedMemoryEdgeSource } from "./edges/memory-source.js";
 import { edgeSelection, findEdges, memoryEdgeSource, type EdgeSelectionV1, type EdgeSource } from "./edges/index.js";
 import { matchesFilter } from "./query-filter.js";
@@ -40,7 +40,7 @@ import type {
   WriteOptions,
 } from "./types.js";
 
-import { scanHeads, scanDocuments, type QueryOptions } from "./document-scan.js";
+import { scanHeads, scanDocuments, type QueryOptions, type SkippedDoc } from "./document-scan.js";
 export { headQueryStore } from "./head-query.js";
 export { readManyExisting } from "./document-scan.js";
 export type { QueryOptions, SkippedDoc } from "./document-scan.js";
@@ -205,8 +205,8 @@ function parseRelationshipBodyLinks(doc: OkfDocument, projection: RelationshipPr
   return resolveDocumentLinks(doc.id, bodyLinks, "0.3");
 }
 
-/** Read links from a folder's cached facts or the documents themselves. With both endpoints
- * specified, read and report skips only for their union. Wider reads then return pending. */
+/** Read links from a folder's cached facts or the documents themselves. With a source selector,
+ * read only those sources and their selected or discovered targets. Wider reads then return pending. */
 export async function edgeSourceFromBackend(
   backend: StorageBackend,
   options: QueryOptions & { readonly selection?: EdgeSelectionV1 } = {},
@@ -216,13 +216,31 @@ export async function edgeSourceFromBackend(
     const indexed = await backend.relationshipSources?.(options);
     if (indexed !== undefined) return memoryEdgeSource(indexed);
   }
-  const ids = scope && (await backend.list()).filter(scope.includes);
+  const inventory = await backend.list();
+  const { ids, includes, outgoing } = edgeInventory(scope, inventory);
+  // Both passes report skips in the original listing order, just like the index.
+  const skipped = new Map<string, SkippedDoc>();
+  const { onSkip } = options;
+  const scan = outgoing && onSkip ? { onSkip: (row: SkippedDoc) => void skipped.set(row.id, row) } : options;
   const [docs, edition] = await Promise.all([
-    scanDocuments(backend, undefined, options, ids),
+    scanDocuments(backend, undefined, scan, ids),
     readBundleOkfVersion(backend, { allowMalformedRoot: true }),
   ]);
   const sources = docs.map(({ doc }) => relationshipSource(doc, edition));
-  return scope ? scopedMemoryEdgeSource(sources, scope) : memoryEdgeSource(resolveRelationshipSources(sources, edition));
+  if (!scope) return memoryEdgeSource(resolveRelationshipSources(sources, edition));
+  if (!outgoing) return scopedMemoryEdgeSource(sources, { ...scope, includes: includes ?? (() => true) });
+
+  const targets = new Set<string>();
+  for (const source of sources) for (const link of source.links) {
+    if ((outgoing.text === undefined || link.text === outgoing.text) && !includes(link.to)) targets.add(link.to);
+  }
+  const others = inventory.filter(id => targets.has(id));
+  for (const { doc } of await scanDocuments(backend, undefined, scan, others)) sources.push(relationshipSource(doc, edition));
+  if (onSkip && skipped.size) for (const id of inventory) {
+    const row = skipped.get(id);
+    if (row) onSkip(row);
+  }
+  return scopedMemoryEdgeSource(sources, { ...scope, includes: id => includes(id) || targets.has(id) });
 }
 
 export async function queryEdges(

@@ -160,6 +160,103 @@ for (const edition of ["0.2", "0.3"])
     });
   });
 
+for (const edition of ["0.2", "0.3"])
+  test(`OKF ${edition}: outgoing reads follow just the authored targets, including absent ones`, async () => {
+    await withBundle(edition, async (fixture) => {
+      const selection = edgeSelection({ from: "notes/", text: "ref" });
+      const source = (body: string) => put(fixture, "notes/a", doc("type: Note", body));
+      await source("[ref](../people/z.md) [ref](../missing.md) [ref](../people/z.md) [other](../extra.md)");
+      await put(fixture, "people/z", doc("type: Person\ntitle: Zed", "[further](../extra.md)"));
+      await put(fixture, "extra", doc("type: Note", ""));
+      const seen: string[] = [];
+      const read = fixture.backend.readMany.bind(fixture.backend);
+      fixture.backend.readMany = async ids => { seen.push(...ids); return read(ids); };
+      const index = await openLocalSearchIndex(fixture);
+      try {
+        const open = () => index.edgeSource({ selection });
+        const first = open();
+        const page = await first.edges(selection, 1);
+        assert.deepEqual(seen, ["notes/a", "people/z"]);
+        assert.ok(page.status === "ready" && page.more && page.next);
+        seen.length = 0;
+        const memory = await edgeSourceFromBackend(fixture.backend, { selection });
+        assert.deepEqual(seen, ["notes/a", "people/z"]);
+        const full = await edgeSourceFromBackend(new FilesystemBackend(fixture.root));
+        for (const reader of [first, memory]) {
+          assert.deepEqual(await reader.edges(selection, 1, page.next), await full.edges(selection, 1, page.next));
+          assert.deepEqual(await reader.heads(["people/z", "missing"]), await full.heads(["people/z", "missing"]));
+          assert.equal((await reader.heads(["extra"])).status, "pending");
+          assert.equal((await reader.edges(edgeSelection({ from: "people/z" }))).status, "pending");
+          assert.equal((await reader.edges(edgeSelection({ from: "notes/" }))).status, "pending");
+          assert.equal((await reader.walk(["notes/a"], 1, 5)).status, "pending");
+        }
+        const check = async () => {
+          const scoped = open();
+          const reference = await edgeSourceFromBackend(new FilesystemBackend(fixture.root));
+          for (const limit of [1, 10])
+            assert.deepEqual(await findEdges(scoped, selection, limit), await findEdges(reference, selection, limit));
+        };
+        // The first read across the missing target must keep its written cursor
+        // even when an edition hides the dangling occurrence.
+        const two = await first.edges(selection, 2);
+        assert.ok(two.status === "ready" && (edition === "0.3" ? !two.more : two.next?.ordinal === 1));
+        await put(fixture, "missing", doc("type: Person", ""));
+        await check();
+        assert.equal((await first.edges(selection, 1, page.next)).status, "pending");
+        await rename(path.join(fixture.root, "people/z.md"), path.join(fixture.root, "people/y.md"));
+        await check();
+        await put(fixture, "missing", doc("title: No type", ""));
+        await check();
+        await source("[ref](../people/y.md)");
+        await check();
+        await unlink(path.join(fixture.root, "notes/a.md"));
+        await check();
+      } finally {
+        index.close();
+      }
+    });
+  });
+
+test("a discovered target with no trusted stamp must still be readable on every refresh", async () => {
+  await withBundle("0.3", async (fixture) => {
+    await put(fixture, "notes/source", doc("type: Note", "[ref](../a.md)"));
+    await put(fixture, "notes/broken", "---\ntitle: [\n---\n");
+    await put(fixture, "a", doc("type: Person\ntitle: Alice", ""));
+    const selection = edgeSelection({ from: "notes/" });
+    let denied = false;
+    const check = (id: string) => {
+      if (denied && id === "a") throw Object.assign(new Error("private path"), { code: "EACCES" });
+    };
+    const { backend } = fixture;
+    const read = backend.read.bind(backend);
+    const many = backend.readMany.bind(backend);
+    backend.read = async id => { check(id); return read(id); };
+    backend.readMany = async ids => { ids.forEach(check); return many(ids); };
+    const { openLocalSearchIndexWith } = await import("../src/local-search-index.js");
+    const index = await openLocalSearchIndexWith(fixture, { contentStamp: async () => undefined });
+    try {
+      for (denied of [false, true, false]) {
+        const skipped: string[] = [];
+        const options = { selection, onSkip: (row: SkippedDoc) => skipped.push(row.id) };
+        const source = index.edgeSource(options);
+        const page = await source.edges(selection);
+        assert.ok(page.status === "ready");
+        assert.equal(page.edges.length, denied ? 0 : 1);
+        const heads = await source.heads(["a"]);
+        assert.ok(heads.status === "ready");
+        assert.equal(heads.heads.get("a")?.title, denied ? undefined : "Alice");
+        const expected = denied ? ["a", "notes/broken"] : ["notes/broken"];
+        assert.deepEqual(skipped, expected);
+        skipped.length = 0;
+        assert.deepEqual(await (await edgeSourceFromBackend(backend, options)).edges(selection), page);
+        assert.deepEqual(skipped, expected);
+      }
+    } finally {
+      index.close();
+    }
+  });
+});
+
 test("a document whose links cannot be derived fails a link read with Core's error, and is still searched", async () => {
   await withBundle("0.3", async (fixture) => {
     await writeCorpus(fixture);
@@ -364,8 +461,8 @@ test("a reader stays invalid after a rebuild, even when the original edition ret
   });
 });
 
-for (const edition of ["0.3", "0.2"]) {
-  test(`a slower refresh cannot restore a removed row or invalidate the winning reader (0.3 to ${edition})`, async () => {
+for (const edition of ["0.3", "0.2"]) for (const outgoing of [false, true]) {
+  test(`a slower ${outgoing ? "outgoing" : "full"} refresh cannot restore a removed row or invalidate the winning reader (0.3 to ${edition})`, async () => {
     await withBundle("0.3", async (fixture) => {
       await put(fixture, "notes/a", doc("type: Note", "[old](b.md)"));
       await put(fixture, "notes/c", doc("type: Note", ""));
@@ -378,7 +475,8 @@ for (const edition of ["0.3", "0.2"]) {
       let paused = false;
       fixture.backend.readMany = async (ids) => {
         const rows = await read(ids);
-        if (!paused) {
+        // For the scoped read, let the competing writer win during target refresh.
+        if (!paused && (!outgoing || ids.includes("notes/b"))) {
           paused = true;
           await unlink(path.join(fixture.root, "notes", "b.md"));
           await put(fixture, "notes/a", doc("type: Note", "[new](c.md)"));
@@ -388,7 +486,8 @@ for (const edition of ["0.3", "0.2"]) {
         return rows;
       };
       try {
-        const answer = await slow.edgeSource().edges({});
+        const selection = outgoing ? edgeSelection({ from: "notes/a" }) : {};
+        const answer = await slow.edgeSource({ selection }).edges(selection);
         assert.ok(paused);
         assert.deepEqual(await winner.edges({}), expected);
         assert.deepEqual(answer, expected);

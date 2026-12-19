@@ -36,7 +36,7 @@ export async function readEdgeAnswer<T>(
   read: (source: EdgeSource) => Promise<T>,
   selection?: EdgeSelectionV1,
 ): Promise<T> {
-  const acquire = () => selection?.from && selection.to && ports.edgesFor ? ports.edgesFor(selection) : ports.edges;
+  const acquire = () => selection?.from && ports.edgesFor ? ports.edgesFor(selection) : ports.edges;
   const edges = acquire();
   try {
     return await read(edges);
