@@ -891,10 +891,11 @@ async function linkShow(
   const { exists, outbound, inbound, qualified, textsPresent } = impossibleExactId
     ? { exists: false, outbound: [], inbound: [], qualified: [], textsPresent: [] }
     : await commandEdges(bundle, local, skipped, async (read) => {
-      const source = await readSource(bundle, id);
-      const remote = source ? parseQualifiedLinks(source, await readBundleOkfVersion(bundle, { allowMalformedRoot: true })) : [];
       const exact = textFilter === undefined ? {} : { text: textFilter };
       const outbound = await read({ from: id, ...exact });
+      // The first page binds the index. The inbound read detects a refresh during the file read.
+      const source = await readSource(bundle, id);
+      const remote = source ? parseQualifiedLinks(source, await readBundleOkfVersion(bundle, { allowMalformedRoot: true })) : [];
       const inbound = await read({ to: id, ...exact });
       const qualified = textFilter === undefined ? remote : remote.filter((row) => row.text === textFilter);
       let textsPresent: string[] = [];
