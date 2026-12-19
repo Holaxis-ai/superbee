@@ -26,8 +26,9 @@ import { mkdir, open as openFile, realpath, unlink } from "node:fs/promises";
 import path from "node:path";
 
 import { catalogHeads, reusableHead, saveHeads, type HeadUpdate } from "./local-document-heads.js";
-import { isBusy, isCorruption, isSqliteError, staleDocuments, transaction, type ContentStampV1, type Database } from "./local-index-storage.js";
-export type { ContentStampV1 } from "./local-index-storage.js";
+import { MAX_OBSERVATION_BATCH, bodyBatches, type ContentStampV1 } from "./filesystem-read-window.js";
+import { isBusy, isCorruption, isSqliteError, staleDocuments, transaction, type Database } from "./local-index-storage.js";
+export type { ContentStampV1 } from "./filesystem-read-window.js";
 import { catalogContext, FilesystemBackend, filesystemDocumentStamp, filesystemHeadQuery } from "./backend.js";
 import { isConventionRecord } from "./convention-record.js";
 import { readManyExisting, scanHeads, type SkippedDoc } from "./document-scan.js";
@@ -82,8 +83,6 @@ const LINKS_VERSION = RELATIONSHIP_PROJECTION_VERSIONS.join(" ");
 export function localSearchIndexFileKey(): string {
   return sha256HexOfUtf8(`local-search-index\u0000${SCHEMA_VERSION}\u0000${textVersion()}\u0000${LINKS_VERSION}`).slice(0, 16);
 }
-/** Documents read and derived between cancellation checks and memory bounds. */
-const BATCH = 128;
 /** A write transaction's most changes and most token text: each commit flushes and merges FTS5
  * segments, so fewer, larger commits build faster, while a bound keeps the lock and memory short. */
 const WRITE_CHANGES = 2_048;
@@ -680,7 +679,13 @@ async function refresh(
   const edition = JSON.stringify(okfVersion ?? null);
   const projection = relationshipProjectionForEdition(okfVersion);
   ensureSchema(db, edition, observed);
-  const reader = context?.readAt(async () => okfVersion) ?? backend;
+  // Only the native reader can check for cancellation inside a larger observation pass.
+  const batchLimit = context ? MAX_OBSERVATION_BATCH : SIGNAL_INTERVAL;
+  let reads = 0;
+  const checkRead = () => {
+    if (++reads % SIGNAL_INTERVAL === 0) stopIfAsked(stop);
+  };
+  const reader = context?.readAt(async () => okfVersion, stop ? checkRead : undefined) ?? backend;
   const manifest = new Map<string, ManifestRow>();
   let generation: string;
   db.exec("BEGIN");
@@ -713,9 +718,8 @@ async function refresh(
     if (change.kind === "row") for (const column of change.columns ?? []) pendingText += column.length;
     if (pending.length >= WRITE_CHANGES || pendingText >= WRITE_TEXT_UNITS) flush();
   };
-  for (let start = 0; start < stale.length; start += BATCH) {
+  for (const batch of bodyBatches(stale, batchLimit)) {
     stopIfAsked(stop);
-    const batch = stale.slice(start, start + BATCH);
     const malformed = new Map<string, SkippedDoc>();
     const denied = new Map<string, SkippedDoc>();
     const results = await readManyExisting(

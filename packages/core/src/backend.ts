@@ -25,7 +25,7 @@
  */
 
 import { queryReaders, queryRoot, withReads } from "./head-query.js";
-import { mapFileReads, stampBatches } from "./filesystem-read-window.js";
+import { mapFileReads, stampBatches, type ContentStampV1 } from "./filesystem-read-window.js";
 import path from "node:path";
 import { assertInventoryGuardBound, bindInventoryGuard, captureInventoryGuardRequest, compareInventoryPremises, guardEdition, inventoryDigest, INVENTORY_GUARD_DOMAIN, InventoryGuardUnsupported, InventoryGuardConflict, type InventoryGuard, type InventoryGuardTarget } from "./inventory-guard.js";
 
@@ -145,7 +145,7 @@ function cachedRelationshipSources(
 const publicationContexts = new WeakMap<FilesystemBackend, {
   root: string;
   port: FilesystemIdentityPort;
-  readAt(edition: () => Promise<string | undefined>): Pick<StorageBackend, "read" | "readMany">;
+  readAt(edition: () => Promise<string | undefined>, beforeRead?: () => void): Pick<StorageBackend, "read" | "readMany">;
   readHeads(ids: ConceptId[], edition: () => Promise<string | undefined>, onSkip?: QueryOptions["onSkip"]): Promise<HeadResult[]>;
 }>();
 /** Each backend's own locked exact mutation, for {@link replaceFilesystemFile}; never handed out. */
@@ -328,9 +328,12 @@ export class FilesystemBackend implements StorageBackend {
       root: this.#root, port: this.#port,
       // A catalog refresh must use the captured interpretation for every batch, even if
       // another process briefly replaces the root and then restores its original bytes.
-      readAt: (edition) => {
-        const read = (id: ConceptId, pass?: ObservationPass) => this.#readWithEdition(id, edition, pass);
-        return { read, readMany: ids => this.#readManyAt(ids, edition) };
+      readAt: (edition, beforeRead) => {
+        const read = async (id: ConceptId, pass?: ObservationPass) => {
+          beforeRead?.();
+          return this.#readWithEdition(id, edition, pass);
+        };
+        return { read, readMany: ids => this.#readManyWith(ids, read) };
       },
       readHeads: (ids, edition, onSkip) => {
         const read = async (id: ConceptId, pass?: ObservationPass) => {
@@ -372,10 +375,10 @@ export class FilesystemBackend implements StorageBackend {
     // lookup preserves document-before-root error ordering and avoids I/O for an empty batch.
     let editionPromise: Promise<string | undefined> | undefined;
     const edition = () => editionPromise ??= this.#readEdition();
-    return this.#readManyAt(ids, edition);
+    return this.#readManyWith(ids, (id, pass) => this.#readWithEdition(id, edition, pass));
   }
 
-  async #readManyAt(ids: ConceptId[], edition: () => Promise<string | undefined>): Promise<ReadResult[]> {
+  async #readManyWith(ids: ConceptId[], read: (id: ConceptId, pass?: ObservationPass) => Promise<ReadResult>): Promise<ReadResult[]> {
     // Validate the entire batch before any document or metadata I/O.
     for (const id of ids) assertSafeConceptId(id);
     const out: ReadResult[] = [];
@@ -386,7 +389,7 @@ export class FilesystemBackend implements StorageBackend {
     }
     // One observation pass per batch, so each directory is listed once rather than twice per
     // document; a path the pass's end check reports is read again on its own.
-    return this.#readBatch(ids, (id, pass) => this.#readWithEdition(id, edition, pass));
+    return this.#readBatch(ids, read);
   }
 
   async #readBatch<T>(
@@ -747,7 +750,7 @@ export async function probeFilesystemPath(backend: FilesystemBackend, key: strin
 export function filesystemDocumentStamp(
   backend: FilesystemBackend,
   id: ConceptId,
-): Promise<{ value: string; settled: boolean } | undefined> {
+): Promise<ContentStampV1 | undefined> {
   // A guarded checkout proxy passes instanceof but has no file identity of its own.
   // Leave the stamp unknown so the index reads through the guard on every refresh.
   const context = publicationContexts.get(backend);
