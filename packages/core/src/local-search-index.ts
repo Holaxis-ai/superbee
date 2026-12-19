@@ -31,13 +31,13 @@ import { isBusy, isCorruption, isSqliteError, staleDocuments, transaction, type 
 export type { ContentStampV1 } from "./filesystem-read-window.js";
 import { catalogContext, FilesystemBackend, filesystemDocumentStamp, filesystemHeadQuery } from "./backend.js";
 import { isConventionRecord } from "./convention-record.js";
-import { confirmEdgeInventory, readManyExisting, scanHeads, type SkippedDoc } from "./document-scan.js";
+import { readManyExisting, scanHeads, type SkippedDoc } from "./document-scan.js";
 import { edgeInventory, edgeScope } from "./edges/find.js";
 import { assertEdgeReadBounds } from "./edges/read-bounds.js";
 import type { EdgeFacetV1, EdgeHeadV1, EdgePositionV1, EdgeSelectionV1, EdgeSource, EdgeStepV1 } from "./edges/source.js";
 import { assertWalkBounds } from "./edges/walk.js";
 import { queryReaders, queryRoot, withReads } from "./head-query.js";
-import { deriveRelationshipSource, readBundleOkfVersion } from "./engine.js";
+import { confirmEdgeInventory, deriveRelationshipSource, readBundleOkfVersion } from "./engine.js";
 import { InvalidInputError } from "./errors.js";
 import { headsDigest } from "./heads-digest.js";
 import { sha256HexOfUtf8 } from "./sha256.js";
@@ -744,7 +744,6 @@ async function refresh(
   if (!targets.size) return { ids, edition: okfVersion, generation, includes };
   await reconcile(all.filter(target), target);
   const covered = (id: string) => includes(id) || target(id);
-
 
   // An editor can change a source without advancing SQLite's generation. Recheck
   // the inputs that selected the targets after reading them, using the usual

@@ -1,7 +1,6 @@
 /** Runtime-neutral document scan policy, shared by engine queries and backend-fed search. */
 import { FilesystemIdentityAliasError } from "./errors.js";
 import { MalformedDocumentError } from "./frontmatter-contract.js";
-import { okfVersionOfStoredRoot } from "./portable-frontmatter.js";
 import { permissionDeniedReason } from "./skip-reasons.js";
 import type { ConceptId, HeadResult, StorageBackend } from "./types.js";
 
@@ -95,18 +94,4 @@ export async function scanHeads(backend: StorageBackend, prefix: string | undefi
   return (await scanDocuments(backend, prefix, options, ids)).map(({ doc, version }) => ({
     id: doc.id, frontmatter: doc.frontmatter, version,
   }));
-}
-
-/** After discovering targets from sources, check that both still belong to
- * the same inventory and edition. Readers separately validate source versions. */
-export async function confirmEdgeInventory(
-  backend: Pick<StorageBackend, "list" | "readReserved">,
-  inventory: readonly string[],
-  includes: (id: string) => boolean,
-  edition: string | undefined,
-): Promise<string[] | undefined> {
-  const before = inventory.filter(includes);
-  const after = (await backend.list()).filter(includes);
-  if (before.length !== after.length || before.some((id, i) => id !== after[i])) return undefined;
-  return okfVersionOfStoredRoot(await backend.readReserved("", "index.md")) === edition ? before : undefined;
 }

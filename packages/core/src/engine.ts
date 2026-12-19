@@ -40,7 +40,7 @@ import type {
   WriteOptions,
 } from "./types.js";
 
-import { confirmEdgeInventory, scanHeads, scanDocuments, type QueryOptions, type SkippedDoc } from "./document-scan.js";
+import { scanHeads, scanDocuments, type QueryOptions, type SkippedDoc } from "./document-scan.js";
 export { headQueryStore } from "./head-query.js";
 export { readManyExisting } from "./document-scan.js";
 export type { QueryOptions, SkippedDoc } from "./document-scan.js";
@@ -221,6 +221,20 @@ export async function edgeSourceFromBackend(
     if (result) return result;
   }
   throw new InvalidInputError("Source documents changed while reading their links. Read again.");
+}
+
+/** After discovering targets from sources, check that both still belong to
+ * the same inventory and edition. Readers separately validate source versions. */
+export async function confirmEdgeInventory(
+  backend: Pick<StorageBackend, "list" | "readReserved">,
+  inventory: readonly string[],
+  includes: (id: string) => boolean,
+  edition: string | undefined,
+): Promise<string[] | undefined> {
+  const before = inventory.filter(includes);
+  const after = (await backend.list()).filter(includes);
+  if (before.length !== after.length || before.some((id, i) => id !== after[i])) return undefined;
+  return (await readBundleOkfVersion(backend, { allowMalformedRoot: true })) === edition ? before : undefined;
 }
 
 async function readEdgeInventory(backend: StorageBackend, options: QueryOptions, scope: ReturnType<typeof edgeScope>) {
