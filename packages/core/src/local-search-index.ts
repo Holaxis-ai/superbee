@@ -81,6 +81,9 @@ export function localSearchIndexFileKey(): string {
 }
 /** Documents read and derived between cancellation checks and memory bounds. */
 const BATCH = 128;
+/** The catalog drops each body before collecting the batch. Share directory listings
+ * across more heads while limiting the work retried after an unreadable document. */
+const CATALOG_BATCH = 1_024;
 /** A write transaction's most changes and most token text: each commit flushes and merges FTS5
  * segments, so fewer, larger commits build faster, while a bound keeps the lock and memory short. */
 const WRITE_CHANGES = 2_048;
@@ -684,8 +687,9 @@ export function localCatalogProjection(store: StorageBackend, indexPath: (root: 
       return scanHeads(store, filter.prefix, options, batch);
     }
     try {
-      const reader = context.atEdition(okfVersionOfStoredRoot(index));
-      return await catalogHeads(db, store, reader, index?.version ?? "", filter.prefix, options, batch);
+      const edition = okfVersionOfStoredRoot(index);
+      const readHeads = (ids: string[]) => context.readHeads(ids, edition, options.onSkip);
+      return await catalogHeads(db, store, readHeads, index?.version ?? "", filter.prefix, options, batch);
     } finally {
       db.close();
     }
@@ -711,7 +715,7 @@ function encodeMetadata(head: HeadResult): string | undefined {
 }
 
 async function catalogHeads(
-  db: Database, store: FilesystemBackend, reader: Pick<StorageBackend, "read" | "readMany">,
+  db: Database, store: FilesystemBackend, readHeads: (ids: string[]) => Promise<HeadResult[]>,
   root: string, prefix: string | undefined, options: HeadQueryOptions, batch?: string[],
 ) {
   const manifest = new Map<string, StoredHead>();
@@ -745,15 +749,13 @@ async function catalogHeads(
   }
   const updates: Omit<StoredHead, "settled">[] = [];
   const pending = [...changes.keys()];
-  for (let i = 0; i < pending.length; i += BATCH) {
-    const results = await readManyExisting(reader, pending.slice(i, i + BATCH), options.onSkip, undefined, options.onSkip);
-    for (const { doc: { id, frontmatter }, version } of results) {
-      const head = { id, frontmatter, version };
+  for (let i = 0; i < pending.length; i += CATALOG_BATCH) {
+    for (const head of await readHeads(pending.slice(i, i + CATALOG_BATCH))) {
       heads.push(head);
-      const stamp = changes.get(id);
+      const stamp = changes.get(head.id);
       if (!stamp?.settled) continue;
       const metadata = encodeMetadata(head);
-      if (metadata !== undefined) updates.push({ id, stamp: stamp.value, version, metadata });
+      if (metadata !== undefined) updates.push({ id: head.id, stamp: stamp.value, version: head.version, metadata });
     }
   }
 

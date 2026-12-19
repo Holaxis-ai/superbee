@@ -509,6 +509,35 @@ test("the index file key is short, stable and names what built the file", () => 
   assert.equal(localSearchIndexFileKey(), key);
 });
 
+test("a cold catalog shares directory listings across a large selection and bounds retries after a bad file", async t => {
+  await withBundle(async ({ root, indexPath, backend }) => {
+    const dir = path.join(root, "notes");
+    await mkdir(dir);
+    const ids = Array.from({ length: 1_500 }, (_, i) => `notes/${String(i).padStart(4, "0")}`);
+    for (const id of ids) await writeFile(path.join(root, id + ".md"), `---\ntitle: ${id}\n---\nBody\n`);
+    if (process.platform === "linux") t.mock.method(fs, "statfs", async () => ({ type: 0xef53 }));
+    const now = Date.now;
+    t.mock.method(Date, "now", () => now() + 4000);
+    const listed = t.mock.method(fs, "readdir");
+    enableLocalCatalog(backend, async () => indexPath);
+    const expected = await queryHeads(new FilesystemBackend(root));
+    listed.mock.resetCalls();
+    assert.deepEqual(await queryHeads(backend), expected);
+    const listings = listed.mock.calls.filter(call => call.arguments[0] === dir).length;
+    assert.ok(listings > 1 && listings <= 8, `listed notes/ ${listings} times`);
+
+    const broken = ids.at(-1)!;
+    await writeFile(path.join(root, broken + ".md"), "---\ntitle: [\n---\n");
+    const fresh = new FilesystemBackend(root);
+    enableLocalCatalog(fresh, async () => indexPath + ".fresh");
+    const opened = t.mock.method(fs, "open");
+    const skipped: string[] = [];
+    assert.deepEqual(await queryHeads(fresh, {}, { onSkip: skip => skipped.push(skip.id) }), expected.slice(0, -1));
+    assert.deepEqual(skipped, [broken]);
+    assert.equal(opened.mock.calls.filter(call => call.arguments[0] === path.join(root, ids[0] + ".md")).length, 1);
+  });
+});
+
 test("a reopened catalog reads only changed or uncertain files and matches a clean scan", async t => {
   await withBundle(async ({ root, indexPath, backend }) => {
     const a = path.join(root, "a.md");
