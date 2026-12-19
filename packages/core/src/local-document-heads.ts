@@ -43,10 +43,13 @@ export function saveHeads(db: Database, root: string, updates: HeadUpdate[], rem
     transaction(db, () => {
       ensureHeads(db);
       const discard = db.prepare("DELETE FROM main.catalog_v1 WHERE id = ?");
-      for (const id of removed) discard.run(id);
       const put = db.prepare(`INSERT INTO main.catalog_v1 VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET root=excluded.root, stamp=excluded.stamp, version=excluded.version, metadata=excluded.metadata
         WHERE root <> excluded.root OR stamp <> excluded.stamp OR version <> excluded.version OR metadata <> excluded.metadata`);
+      // A pre-existing table may use rowids beyond JavaScript's safe integer range.
+      discard.setReadBigInts(true);
+      put.setReadBigInts(true);
+      for (const id of removed) discard.run(id);
       for (const row of updates) put.run(row.id, root, row.stamp, row.version, row.metadata);
     });
   } catch (error) {

@@ -586,19 +586,26 @@ test("standalone search keeps arbitrary frontmatter out of the index by default"
   });
 });
 
-test("a failed metadata write cannot abort a graph refresh", async t => {
+test("incompatible metadata storage cannot abort a graph refresh", async t => {
   settleFileStamps(t);
-  await withBundle(async fixture => {
-    const { DatabaseSync } = await import("node:sqlite");
-    const index = await openLocalSearchIndex({ ...fixture, cacheDocumentHeads: true });
-    try {
-      const db = new DatabaseSync(fixture.indexPath);
-      try { db.exec("CREATE VIEW catalog_v1 AS SELECT 1 AS id"); }
-      finally { db.close(); }
-      await put(fixture, "a", { title: "Alpha" }, "honey");
-      assert.equal((await index.edgeSource().heads(["a"])).status, "ready");
-    } finally { index.close(); }
-  });
+  const { DatabaseSync } = await import("node:sqlite");
+  for (const setup of [
+    "CREATE VIEW catalog_v1 AS SELECT 1 AS id",
+    // A foreign table can hand node:sqlite a lastInsertRowid outside the safe number range.
+    `CREATE TABLE catalog_v1 (id TEXT PRIMARY KEY, root TEXT, stamp TEXT, version TEXT, metadata TEXT);
+     INSERT INTO catalog_v1 (rowid,id) VALUES (9007199254740993, 'other')`,
+  ]) {
+    await withBundle(async fixture => {
+      const index = await openLocalSearchIndex({ ...fixture, cacheDocumentHeads: true });
+      try {
+        const db = new DatabaseSync(fixture.indexPath);
+        try { db.exec(setup); }
+        finally { db.close(); }
+        await put(fixture, "a", { title: "Alpha" }, "honey");
+        assert.equal((await index.edgeSource().heads(["a"])).status, "ready");
+      } finally { index.close(); }
+    });
+  }
 });
 
 test("a reopened catalog reads only changed or uncertain files and matches a clean scan", async t => {
