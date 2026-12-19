@@ -34,6 +34,7 @@ const SUBSTITUTED = "<!doctype html><p>substituted</p>";
 const LIE = `sha256:${"0".repeat(64)}`;
 
 interface ProbeBody {
+  reply?: { type?: string; error?: { code?: string } };
   error?: { message?: unknown };
   launchId?: unknown;
   url?: unknown;
@@ -223,4 +224,35 @@ test("an approval for the honest bytes does not admit substituted bytes under th
   } finally {
     await upstream.close();
   }
+});
+
+test("a named View opens before discovery, but subscription needs a baseline and a still-current grant", { timeout: 5000 }, async t => {
+  const { bundle, serve } = await lyingUpstream();
+  const held = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const list = bundle.backend.list.bind(bundle.backend);
+  bundle.backend.list = async prefix => {
+    started.resolve();
+    await held.promise;
+    return list(prefix);
+  };
+  const server = await bootUiServer({
+    mode: "dir", bundle, sessionSecret: SECRET, renderDocument, runOperation: async () => null,
+  });
+  t.after(async () => { held.resolve(); await server.close(); });
+  const mint = await post(server, "/__page/mint", { registryId: "views-registry/board" });
+  assert.equal(mint.status, 200);
+  await started.promise;
+  const { launchId } = mint.body;
+  assert.equal((await post(server, "/__ui/views/authorize", { launchId })).body.authorized, true);
+  const bridge = (type: string) => post(server, "/__ui/views/bridge", {
+    launchId, request: { bridge: "v0", type, id: type },
+  });
+  const subscription = bridge("subscribe");
+  assert.equal((await bridge("hello")).body.reply?.type, "hello:result");
+  // The changed bytes become part of the first snapshot. There will be no delta for them.
+  await serve(SUBSTITUTED);
+  held.resolve();
+  assert.equal((await subscription).body.reply?.error?.code, "FORBIDDEN");
+  assert.equal((await post(server, "/__ui/views/authorize", { launchId })).status, 403);
 });

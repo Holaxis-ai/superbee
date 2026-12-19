@@ -119,6 +119,7 @@ export function PageFrame({ pageId }: { pageId: string }) {
     const current = launchFence.current();
     if (current) launchFence.retire(current);
   }, [launchFence]);
+  const mintRef = useRef<Promise<MintedView> | null>(null);
   const launchIdRef = useRef<string | null>(null);
   const pendingActionRef = useRef<PendingAction | null>(null);
   const deliveryRef = useRef<FrameDelivery | null>(null);
@@ -340,7 +341,8 @@ export function PageFrame({ pageId }: { pageId: string }) {
     setAuthorizationBusy(false);
 
     try {
-      const minted = await mintPageNonce(pageId);
+      mintRef.current = mintPageNonce(pageId);
+      const minted = await mintRef.current;
       if (!launchFence.isCurrent(attempt)) return;
       subscribedRef.current = false;
       launchIdRef.current = minted.launchId;
@@ -551,41 +553,48 @@ export function PageFrame({ pageId }: { pageId: string }) {
   // this page's own blob change.
   useEffect(() => {
     return subscribeToChanges((e) => {
-      const frame = iframeRef.current;
-      const launchId = launchIdRef.current;
-      if (
-        launchId &&
-        subscribedRef.current &&
-        frame?.contentWindow &&
-        (e.docs.changed.length > 0 || e.docs.removed.length > 0)
-      ) {
-        const attempt = launchFence.current();
-        if (!attempt) return;
-        void verifyViewLaunch(launchId).then(
-          (status) => {
-            if (
-              status.authorized &&
-              launchFence.isCurrent(attempt) &&
-              subscribedRef.current &&
-              iframeRef.current?.contentWindow
-            ) {
-              postToView(iframeRef.current, changeMessage(e.docs.changed, e.docs.removed));
-            }
-          },
-          () => {
-            if (launchFence.isCurrent(attempt)) {
-              revoke("This View changed or its local authorization is no longer current.");
-            }
-          },
-        );
-      }
       if (e.docs.removed.includes(pageId)) {
         revoke("This page's registry doc was removed from the bundle — the page has been closed.");
         return;
       }
-      if (e.docs.changed.some((c) => c.id === pageId) || (entryKey !== null && e.blobs.changed.some((b) => b.key === entryKey))) {
+      const entryChanged = entryKey !== null &&
+        (e.blobs.removed.includes(entryKey) || e.blobs.changed.some((b) => b.key === entryKey));
+      if (entryChanged || e.docs.changed.some((c) => c.id === pageId)) {
         void loadPage();
+        return;
       }
+
+      // An edit folded into the first snapshot produces no delta. Recheck the
+      // exact launch at handoff, even for a View that never subscribes.
+      const forward = subscribedRef.current && (e.docs.changed.length > 0 || e.docs.removed.length > 0);
+      const attempt = launchFence.current();
+      if (!attempt || (!forward && !e.readerReset)) return;
+      const check = async () => {
+        // The stream can overtake the mint response. Join that request instead
+        // of minting twice. loadPage owns failures and publishes the launch id.
+        if (!launchIdRef.current) {
+          try { await mintRef.current; } catch { return; }
+          if (!launchFence.isCurrent(attempt)) return;
+        }
+        if (launchIdRef.current) return verifyViewLaunch(launchIdRef.current);
+      };
+      const wasMounted = activeFrameAttemptRef.current === attempt;
+      void check().then(
+        (status) => {
+          if (!status || !launchFence.isCurrent(attempt)) return;
+          if (!status.authorized) {
+            // A prompt may have been approved while this check was in flight.
+            if (wasMounted) void loadPage();
+          } else if (forward && subscribedRef.current && iframeRef.current?.contentWindow) {
+            postToView(iframeRef.current, changeMessage(e.docs.changed, e.docs.removed));
+          }
+        },
+        () => {
+          if (!launchFence.isCurrent(attempt)) return;
+          if (e.readerReset) void loadPage();
+          else revoke("This View changed or its local authorization is no longer current.");
+        },
+      );
     });
   }, [entryKey, pageId, loadPage, revoke, launchFence]);
 
