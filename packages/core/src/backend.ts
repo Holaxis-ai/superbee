@@ -144,6 +144,7 @@ function cachedRelationshipSources(
 const publicationContexts = new WeakMap<FilesystemBackend, {
   root: string;
   port: FilesystemIdentityPort;
+  readAt(edition: () => Promise<string | undefined>): Pick<StorageBackend, "read" | "readMany">;
   readHeads(ids: ConceptId[], edition: string | undefined, onSkip?: QueryOptions["onSkip"]): Promise<HeadResult[]>;
 }>();
 /** Each backend's own locked exact mutation, for {@link replaceFilesystemFile}; never handed out. */
@@ -326,6 +327,10 @@ export class FilesystemBackend implements StorageBackend {
       root: this.#root, port: this.#port,
       // A catalog refresh must use the captured interpretation for every batch, even if
       // another process briefly replaces the root and then restores its original bytes.
+      readAt: (edition) => {
+        const read = (id: ConceptId, pass?: ObservationPass) => this.#readWithEdition(id, edition, pass);
+        return { read, readMany: ids => this.#readBatch(ids, read) };
+      },
       readHeads: (ids, okfVersion, onSkip) => {
         const edition = async () => okfVersion;
         const read = async (id: ConceptId, pass?: ObservationPass) => {
@@ -681,7 +686,7 @@ export function catalogContext(store: StorageBackend) {
   const context = publicationContexts.get(store);
   if (!context || store.read !== FilesystemBackend.prototype.read || store.readMany !== FilesystemBackend.prototype.readMany ||
       store.list !== FilesystemBackend.prototype.list || store.readReserved !== FilesystemBackend.prototype.readReserved) return;
-  return { root: context.root, readHeads: context.readHeads };
+  return { root: context.root, readHeads: context.readHeads, readAt: context.readAt };
 }
 
 function publicationContext(backend: FilesystemBackend): { root: string; port: FilesystemIdentityPort } {

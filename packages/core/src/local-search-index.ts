@@ -20,6 +20,7 @@
  * rebuilt. Several processes may share it: SQLite's WAL journal and a busy timeout serialize the
  * short write transactions, and each search reads one consistent snapshot.
  */
+import { randomUUID } from "node:crypto";
 import { mkdir, open as openFile, realpath, unlink } from "node:fs/promises";
 import path from "node:path";
 
@@ -63,9 +64,9 @@ import type { HeadQueryOptions, HeadResult, Link, QueryFilter, StorageBackend } 
 type Sqlite = typeof import("node:sqlite");
 type Database = InstanceType<Sqlite["DatabaseSync"]>;
 
-/** Bumped whenever the tables below change shape; an index of another schema is rebuilt. 2: the
- * link facts (`edges`, and the node columns of `docs`). */
-const SCHEMA_VERSION = "2";
+/** Bumped whenever the tables below change shape; an index of another schema is rebuilt. 3 uses
+ * non-repeating generation tokens, including across rebuilds. */
+const SCHEMA_VERSION = "3";
 /** The link projections the `edges` rows were derived under; another set rebuilds the file. */
 const LINKS_VERSION = RELATIONSHIP_PROJECTION_VERSIONS.join(" ");
 
@@ -220,14 +221,24 @@ export async function openLocalSearchIndexWith(
 
   let closed = false;
 
-  /** Runs `body`; a corrupt or non-database file is deleted and rebuilt once. */
+  // Competing builders may each publish several batches. Re-list against the winner's
+  // manifest, sharing the existing busy budget. Contention never discards the file.
   const recovering = async <T>(body: () => Promise<T>): Promise<T> => {
-    try {
-      return await body();
-    } catch (error) {
-      if (!isCorruption(error)) throw error;
-      db = await discardAndReopen(sqlite, db, indexPath, busyTimeoutMs);
-      return body();
+    let rebuilt = false;
+    let retryUntil: number | undefined;
+    for (;;) {
+      try {
+        return await body();
+      } catch (error) {
+        if (error instanceof IndexMoved) {
+          retryUntil ??= performance.now() + busyTimeoutMs;
+          if (performance.now() >= retryUntil) throw new LocalSearchIndexUnavailableError("index-unusable", { cause: error });
+        } else {
+          if (rebuilt || !isCorruption(error)) throw error;
+          rebuilt = true;
+          db = await discardAndReopen(sqlite, db, indexPath, busyTimeoutMs);
+        }
+      }
     }
   };
 
@@ -248,9 +259,9 @@ export async function openLocalSearchIndexWith(
       stopIfAsked(stop);
       return typed(() =>
         recovering(async () => {
-          await refresh(db, backend, contentStamp, stop, false, onBuild);
+          const listed = await refresh(db, backend, contentStamp, stop, false, onBuild);
           stopIfAsked(stop);
-          return readEvidence(db, terms, filters, bounds, stop);
+          return readEvidence(db, listed.generation, terms, filters, bounds, stop);
         }),
       );
     },
@@ -531,7 +542,7 @@ function createSchema(db: Database, edition: string): void {
   put.run("textVersion", textVersion());
   put.run("links", LINKS_VERSION);
   put.run("edition", edition);
-  put.run("generation", "0");
+  put.run("generation", randomUUID());
 }
 
 function readMeta(db: Database): Map<string, string> | undefined {
@@ -551,6 +562,7 @@ function ownSchema(meta: Map<string, string> | undefined): meta is Map<string, s
   return (
     meta !== undefined &&
     meta.get("schema") === SCHEMA_VERSION &&
+    meta.has("generation") &&
     meta.get("textVersion") === textVersion() &&
     meta.get("links") === LINKS_VERSION
   );
@@ -560,12 +572,18 @@ function current(meta: Map<string, string> | undefined, edition: string): boolea
   return ownSchema(meta) && meta.get("edition") === edition;
 }
 
+class IndexMoved extends Error {}
+
 /** Rebuilds the tables when the file holds another schema, text version or bundle edition. */
-function ensureSchema(db: Database, edition: string): void {
-  if (current(readMeta(db), edition)) return ensureVocabulary(db);
+function ensureSchema(db: Database, edition: string, observed: Map<string, string> | undefined): void {
+  if (current(observed, edition)) return ensureVocabulary(db);
   transaction(db, () => {
     // Another process may have rebuilt it while this one waited for the lock.
-    if (!current(readMeta(db), edition)) createSchema(db, edition);
+    const held = readMeta(db);
+    if (current(held, edition)) return;
+    // Do not rebuild over a writer that committed while we were reading the root.
+    if (held?.get("generation") !== observed?.get("generation")) throw new IndexMoved();
+    createSchema(db, edition);
   });
   ensureVocabulary(db);
 }
@@ -635,6 +653,7 @@ type Change =
 
 /** What one refresh listed: the ids in listing order, and the edition every row was derived under. */
 interface Listed {
+  readonly generation: string;
   readonly ids: readonly string[];
   readonly edition: string | undefined;
 }
@@ -791,16 +810,26 @@ async function refresh(
   links: boolean,
   onBuild?: (documents: number) => void,
 ): Promise<Listed> {
+  const observed = readMeta(db);
   // The edition decides how every document parses, so a change re-derives every row.
   const okfVersion = await readBundleOkfVersion(backend, { allowMalformedRoot: true });
   const edition = JSON.stringify(okfVersion ?? null);
   const projection = relationshipProjectionForEdition(okfVersion);
-  ensureSchema(db, edition);
+  ensureSchema(db, edition, observed);
+  const context = backend instanceof FilesystemBackend ? catalogContext(backend) : undefined;
+  const reader = context?.readAt(async () => okfVersion) ?? backend;
   const manifest = new Map<string, ManifestRow>();
-  for (const row of db.prepare("SELECT id, version, stamp, settled, state, reason FROM main.docs").all() as unknown as (ManifestRow & {
-    id: string;
-  })[])
-    manifest.set(row.id, row);
+  let generation: string;
+  db.exec("BEGIN");
+  try {
+    const meta = readMeta(db);
+    if (!current(meta, edition)) throw new IndexMoved();
+    generation = meta!.get("generation")!;
+    const rows = db.prepare("SELECT id, version, stamp, settled, state, reason FROM main.docs").all();
+    for (const row of rows as unknown as (ManifestRow & { id: string })[]) manifest.set(row.id, row);
+  } finally {
+    db.exec("COMMIT");
+  }
 
   const ids = await backend.list();
   if (!manifest.size) onBuild?.(ids.length);
@@ -809,7 +838,7 @@ async function refresh(
   let pending: Change[] = [];
   let pendingText = 0;
   const flush = (): void => {
-    apply(db, pending, manifest);
+    generation = apply(db, pending, generation, manifest);
     pending = [];
     pendingText = 0;
   };
@@ -824,7 +853,7 @@ async function refresh(
     const malformed = new Map<string, SkippedDoc>();
     const denied = new Map<string, SkippedDoc>();
     const results = await readManyExisting(
-      backend,
+      reader,
       batch.map((entry) => entry.id),
       (skip) => void malformed.set(skip.id, skip),
       undefined,
@@ -868,7 +897,7 @@ async function refresh(
   const listed = new Set(ids);
   for (const id of manifest.keys()) if (!listed.has(id)) queue({ kind: "delete", id });
   flush();
-  return { ids, edition: okfVersion };
+  return { ids, edition: okfVersion, generation };
 }
 
 function unreadRow(id: string, stamp: ContentStampV1 | undefined, state: typeof MALFORMED | typeof DENIED, reason: string): Change {
@@ -946,15 +975,11 @@ function derivedRow(
   };
 }
 
-/**
- * One write transaction. A stored row is replaced only while it still has the version this refresh
- * found in `manifest`: when another process wrote it in between, that write stands, so a slower
- * process never puts back an older read over a newer one. A file changed again since is read on the
- * next refresh, as its stamp no longer matches.
- */
-function apply(db: Database, changes: readonly Change[], manifest: ReadonlyMap<string, ManifestRow>): void {
-  if (changes.length === 0) return;
-  const find = db.prepare("SELECT rowid, state, version FROM main.docs WHERE id = ?");
+/** Publish only against the manifest we read, including rows absent at the time.
+ * Each batch carries forward its own commit. A stamp alone changes no answer. */
+function apply(db: Database, changes: readonly Change[], generation: string, manifest: ReadonlyMap<string, ManifestRow>): string {
+  if (changes.length === 0) return generation;
+  const find = db.prepare("SELECT rowid, state, stamp, settled FROM main.docs WHERE id = ?");
   const stampOnly = db.prepare("UPDATE main.docs SET stamp = ?, settled = ? WHERE id = ? AND version = ? AND state != ?");
   const update = db.prepare(
     "UPDATE main.docs SET version = ?, stamp = ?, settled = ?, state = ?, reason = ?, title = ?, type = ?, tags = ?, title_phrase = ?, id_phrase = ?, node = ?, head_title = ?, head_type = ?, link_error = ? WHERE rowid = ?",
@@ -967,24 +992,24 @@ function apply(db: Database, changes: readonly Change[], manifest: ReadonlyMap<s
   const index = db.prepare(`INSERT INTO main.fts (rowid, ${FTS_COLUMNS.join(", ")}) VALUES (?, ${FTS_COLUMNS.map(() => "?").join(", ")})`);
   const dropLinks = db.prepare("DELETE FROM main.edges WHERE source = ?");
   const addLink = db.prepare("INSERT INTO main.edges (source, ordinal, target, text, href) VALUES (?, ?, ?, ?, ?)");
-  // A change to any row moves the generation, so an edge source that read before it can tell; a
-  // new stamp alone changes no answer.
-  const advance = db.prepare("UPDATE main.meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) WHERE key = 'generation'");
+  const advance = db.prepare("UPDATE main.meta SET value = ? WHERE key = 'generation'");
   // A write through FTS5 can report a shadow-table rowid past 2^53 as its last insert rowid, which
   // Node 26 refuses to convert to a number; nothing here reads it.
   for (const statement of [stampOnly, update, insert, remove, unindex, index, dropLinks, addLink, advance]) statement.setReadBigInts(true);
   transaction(db, () => {
+    if (generationOf(db) !== generation) throw new IndexMoved();
     let changed = false;
     for (const change of changes) {
-      const existing = find.get(change.id) as { rowid: number; state: number; version: string | null } | undefined;
+      // Restoring the same bytes can commit a new stamp without invalidating readers.
+      // A writer that observed different bytes in between must still start over.
+      const existing = find.get(change.id) as { rowid: number; state: number; stamp: string | null; settled: number } | undefined;
+      const seen = manifest.get(change.id);
+      if (existing?.stamp !== seen?.stamp || existing?.settled !== seen?.settled) throw new IndexMoved();
       if (change.kind === "stamp") {
         stampOnly.run(change.stamp?.value ?? null, change.stamp?.settled ? 1 : 0, change.id, change.version, MALFORMED);
         continue;
       }
-      // Another process wrote this row since the manifest was read: its write stands. A missing row is
-      // always written (a file every reader lists must have one, even after another rebuilt the file).
-      const seen = manifest.get(change.id);
-      if (existing !== undefined && (seen === undefined || existing.version !== seen.version)) continue;
+      if (change.kind === "delete" && !existing) continue;
       changed = true;
       if (existing !== undefined && existing.state === INDEXED) unindex.run(existing.rowid);
       // A document's links change with its row, in this transaction.
@@ -1020,8 +1045,12 @@ function apply(db: Database, changes: readonly Change[], manifest: ReadonlyMap<s
       for (const [ordinal, occurrence] of change.links.entries())
         addLink.run(change.id, ordinal, occurrence.to, occurrence.text, occurrence.href);
     }
-    if (changed) advance.run();
+    if (changed) {
+      generation = randomUUID();
+      advance.run(generation);
+    }
   });
+  return generation;
 }
 
 // ── reads ────────────────────────────────────────────────────────────────────
@@ -1040,6 +1069,7 @@ interface DocRow {
 /** One read transaction: the corpus identity and sizes, the volume and the evidence agree. */
 function readEvidence(
   db: Database,
+  generation: string,
   terms: readonly string[],
   filters: SearchFiltersV1,
   bounds: SearchEvidenceBoundsV1,
@@ -1047,6 +1077,7 @@ function readEvidence(
 ): SearchEvidenceBatchV1 {
   db.exec("BEGIN");
   try {
+    if (generationOf(db) !== generation) throw new IndexMoved();
     const corpus = db.prepare("SELECT id, version, state, reason FROM main.docs").all() as unknown as {
       id: string;
       version: string | null;
@@ -1178,11 +1209,11 @@ async function openEdgeSnapshot(
   onSkip: ((skip: SkippedDoc) => void) | undefined,
 ): Promise<EdgeSnapshot> {
   db.exec("BEGIN");
-  let generation: string;
+  const { generation } = listed;
   let unread: Map<string, string>;
   let failed: Map<string, string>;
   try {
-    generation = generationOf(db);
+    if (generationOf(db) !== generation) throw new IndexMoved();
     const rows = db
       .prepare("SELECT id, state, reason, link_error FROM main.docs WHERE state IN (?, ?) OR link_error IS NOT NULL")
       .all(MALFORMED, DENIED) as unknown as { id: string; state: number; reason: string | null; link_error: string | null }[];
