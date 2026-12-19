@@ -169,6 +169,11 @@ export async function runManagedUiWorkerInput(
       const receipt = JSON.parse(raw) as { url: string; mode: string };
       const url = new URL(receipt.url);
       readyWritten = true;
+      // The launcher closes this private startup pipe on receipt. A later diagnostic
+      // (for example, building the link index) must not kill the detached reader.
+      process.stderr.on("error", (error: NodeJS.ErrnoException) => {
+        if (error.code !== "EPIPE" && error.code !== "ECONNRESET") throw error;
+      });
       process.stdout.write(`${JSON.stringify({
         host: "127.0.0.1",
         port: Number(url.port),

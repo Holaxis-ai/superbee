@@ -707,7 +707,22 @@ test("built CLI returns while its managed document remains live, then reuses, re
   try {
     const first = run(["doc", "open", "docs/live", "--dir", bundleRoot]);
     assert.equal(first.state, "started");
-    assert.equal((await fetch(String(first.url))).status, 200);
+    const page = await fetch(String(first.url));
+    assert.equal(page.status, 200);
+
+    // The launcher has exited. Force a late diagnostic by blocking the private index folder.
+    // The worker must still answer from memory and remain available for the next open.
+    await writeUserStateFileAtomic0600(home, userStateDir(home), "search-index", "blocked");
+    const links = await fetch(new URL("/__ui/operations", String(first.url)), {
+      method: "POST",
+      headers: {
+        cookie: page.headers.get("set-cookie")!.split(";")[0]!,
+        "content-type": "application/json",
+        "x-requested-with": "superbee-ui",
+      },
+      body: JSON.stringify({ operationId: "documents.edges.v1", input: { to: "docs/live" } }),
+    });
+    assert.equal((await links.json() as { ok: boolean }).ok, true);
 
     const second = run(["doc", "open", "docs/live", "--dir", bundleRoot]);
     assert.equal(second.state, "reused");
