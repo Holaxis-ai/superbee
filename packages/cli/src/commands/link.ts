@@ -76,7 +76,7 @@ import { resolveActor } from "../actor.js";
 import { conceptIdFromCliArgument, resolveConceptIdCliArgument } from "../concept-id.js";
 import { mutationCliError, readStored } from "../mutate.js";
 import { backendFor } from "@superbee/core/bundle-ops";
-import { sortEdges, type EdgeSource } from "@superbee/core/edges";
+import { sortEdges } from "@superbee/core/edges";
 import { LocalSearch, type LocalSearchDeps } from "../local-search.js";
 import {
   documentsEdges,
@@ -85,6 +85,7 @@ import {
   type LinkAddPorts,
   type SavedWrite,
 } from "@superbee/operations";
+import { EdgeSourceMoved, readEdgeAnswer } from "@superbee/operations/local";
 import { cliOperationContext, guardedForWrites, operationFailure, runWhole, runLenient } from "../local-operations.js";
 import { commandQuoted, commandToken } from "../command-text.js";
 import { linkConnected } from "./link-connected.js";
@@ -884,48 +885,26 @@ async function linkShow(
   const bundle = await openBundle(values.dir);
   if (!impossibleExactId) id = await resolveConceptIdCliArgument(bundle, rawId);
 
-  // Both directions come from one operation, `documents.edges.v1`: outbound with `from`, backlinks
-  // with `to`, so both follow the edition's one rule for which links are edges. Backlinks are valid
-  // even for a not-yet-written target. The source document itself is read with `documents.read.v1`,
-  // for whether it exists and for its cross-bundle (okf://) links, which are not edges here.
-  let qualified: QualifiedLink[] = [];
-  let exists = !impossibleExactId;
-  if (!impossibleExactId) {
-    const source = await readSource(bundle, id);
-    if (source === undefined) {
-      // No document at this id YET. NOT an error — a concept can be CITED before it is written
-      // (backlinks stay meaningful). Report `exists:false` so an agent can distinguish "doc exists,
-      // zero outbound links" from "no doc here" — which a bare outbound_count:0 could not.
-      exists = false;
-    } else {
-      qualified = parseQualifiedLinks(source, await readBundleOkfVersion(bundle, { allowMalformedRoot: true }));
-    }
-  }
-
+  // Backlinks remain meaningful for missing documents. Re-read the local source
+  // on restart too, so a hint cannot retain qualified links from a discarded attempt.
   const skipped: SkippedDoc[] = [];
-  let outbound: Edge[] = [];
-  let inbound: Edge[] = [];
-  let textsPresent: string[] = [];
-  // A trailing slash names no document: it links nowhere and nothing cites it.
-  if (!impossibleExactId) {
-    const source = commandEdges(bundle, local, skipped);
-    try {
-      const read = (selection: EdgeRead) => edgesThroughOperation(source.edges, selection);
+  const { exists, outbound, inbound, qualified, textsPresent } = impossibleExactId
+    ? { exists: false, outbound: [], inbound: [], qualified: [], textsPresent: [] }
+    : await commandEdges(bundle, local, skipped, async (read) => {
       const exact = textFilter === undefined ? {} : { text: textFilter };
-      outbound = await read({ from: id, ...exact });
-      inbound = await read({ to: id, ...exact });
-      // Distinct link texts across BOTH directions when `--text` matched nothing — fuel for the
-      // near-miss hint below. Exact match means a typo ('contain' for 'contains') would otherwise
-      // read as an empty graph; naming what IS there mirrors `doc read --field`'s absent-field behavior.
-      if (textFilter !== undefined && outbound.length === 0 && inbound.length === 0) {
-        const every = [...(await read({ from: id }).catch(() => [])), ...(await read({ to: id }).catch(() => []))];
-        textsPresent = [...new Set([...every, ...qualified].map((l) => l.text))].sort((a, b) => a.localeCompare(b));
+      const outbound = await read({ from: id, ...exact });
+      // The first page binds the index. The inbound read detects a refresh during the file read.
+      const source = await readSource(bundle, id);
+      const remote = source ? parseQualifiedLinks(source, await readBundleOkfVersion(bundle, { allowMalformedRoot: true })) : [];
+      const inbound = await read({ to: id, ...exact });
+      const qualified = textFilter === undefined ? remote : remote.filter((row) => row.text === textFilter);
+      let textsPresent: string[] = [];
+      if (textFilter !== undefined && !outbound.length && !inbound.length && !qualified.length) {
+        const every = [...(await read({ from: id }).catch(optionalHint)), ...(await read({ to: id }).catch(optionalHint))];
+        textsPresent = [...new Set([...every, ...remote].map((row) => row.text))].sort((a, b) => a.localeCompare(b));
       }
-    } finally {
-      source.close();
-    }
-  }
-  if (textFilter !== undefined) qualified = qualified.filter((l) => l.text === textFilter);
+      return { exists: source !== undefined, outbound, inbound, qualified, textsPresent };
+    });
   const qualifiedRows = await qualifiedOutboundRows(bundle, qualified, {
     withValues: values.with ?? [],
     withDeps: values["with-deps"] === true,
@@ -1070,16 +1049,11 @@ async function linkList(argv: string[], stdout: (s: string) => void, local: Loca
   if (fromSelectors.length > 0) scope.from = fromSelectors;
   if (toSelectors.length > 0) scope.to = toSelectors;
   const skipped: SkippedDoc[] = [];
-  const source = commandEdges(bundle, local, skipped);
-  let edges: Edge[];
-  let scoped: Edge[] = [];
-  try {
-    const selected: EdgeRead = { ...scope, ...(textFilter === undefined ? {} : { text: textFilter }) };
-    edges = await edgesThroughOperation(source.edges, selected);
-    if (textFilter !== undefined && edges.length === 0) scoped = await edgesThroughOperation(source.edges, scope).catch(() => []);
-  } finally {
-    source.close();
-  }
+  const { edges, scoped } = await commandEdges(bundle, local, skipped, async (read) => {
+    const edges = await read({ ...scope, ...(textFilter === undefined ? {} : { text: textFilter }) });
+    const scoped = textFilter !== undefined && edges.length === 0 ? await read(scope).catch(optionalHint) : [];
+    return { edges, scoped };
+  });
 
   // Print.
 
@@ -1117,34 +1091,41 @@ interface EdgeRead {
   text?: string;
 }
 
-/**
- * The bundle's edge source for one command: its local index (in memory when the index cannot be
- * used here, `LocalSearch.edges`), the door's port for `documents.edges.v1`. Documents it skips as
- * unreadable are added to `skipped`. `close()` releases the index.
- */
-function commandEdges(bundle: Bundle, deps: LocalSearchDeps, skipped: SkippedDoc[]): { edges: EdgeSource; close: () => void } {
-  const local = new LocalSearch(bundle, deps);
-  return { edges: local.edges(backendFor(bundle), { onSkip: (row) => skipped.push(row) }), close: () => local.close() };
+function optionalHint(error: unknown): Edge[] {
+  if (error instanceof EdgeSourceMoved) throw error;
+  return [];
 }
 
-/**
- * Every edge `selection` matches, from `documents.edges.v1` over `edges`, read a page at a time
- * (each page's `next` as the following one's `after`), sorted by from, to and text. A refusal is
- * the operation's.
- */
-async function edgesThroughOperation(edges: EdgeSource, selection: EdgeRead): Promise<Edge[]> {
-  const rows: Edge[] = [];
+/** All directions, pages, skips and hints form one buffered answer. Keep the
+ * per-page operation on a fixed source so only this boundary can restart it. */
+async function commandEdges<T>(
+  bundle: Bundle, deps: LocalSearchDeps, skipped: SkippedDoc[],
+  collect: (read: (selection: EdgeRead) => Promise<Edge[]>) => Promise<T>,
+): Promise<T> {
+  const local = new LocalSearch(bundle, deps);
+  const context = cliOperationContext();
+  const ports = {
+    get edges() {
+      skipped.length = 0;
+      return local.edges(backendFor(bundle), { onSkip: (row) => skipped.push(row) });
+    },
+  };
   try {
-    let after: string | undefined;
-    do {
-      const page = await runLenient(documentsEdges, { edges }, { ...selection, ...(after === undefined ? {} : { after }) }, cliOperationContext());
-      rows.push(...page.edges);
-      after = page.next;
-    } while (after !== undefined);
+    return await readEdgeAnswer(ports, context, (edges) => collect(async (selection) => {
+      const rows: Edge[] = [];
+      let after: string | undefined;
+      do {
+        const page = await runLenient(documentsEdges, { edges }, { ...selection, ...(after === undefined ? {} : { after }) }, context);
+        rows.push(...page.edges);
+        after = page.next;
+      } while (after !== undefined);
+      return sortEdges(rows);
+    }));
   } catch (error) {
     throw classifyBundleError(operationFailure(error));
+  } finally {
+    local.close();
   }
-  return sortEdges(rows);
 }
 
 /** The source document through `documents.read.v1`, or `undefined` when there is none yet. */

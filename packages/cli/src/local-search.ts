@@ -13,8 +13,9 @@ import { lstat, mkdir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { foldPath, type Bundle, type Link } from "@superbee/core";
+import { foldPath, type Bundle, type Link, type SkippedDoc } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
+import { EdgeSourceMoved } from "@superbee/operations/local";
 import type { EdgeSource } from "@superbee/core/edges";
 import { edgeSourceFromBackend, type QueryOptions } from "@superbee/core/engine";
 import {
@@ -254,21 +255,15 @@ export class LocalSearch {
    * first read brings the file up to the folder), else Core's in-memory source with the same kind of
    * note as a search's. Unreadable documents go to `onSkip`, as Core's in-memory read reports them.
    *
-   * Another process's refresh between two calls makes the index answer `pending` (its state moved).
-   * Then the read moves once to a new source, which refreshes and pins the new state, and asks
-   * again; still not ready, it throws. It never answers `pending` as an empty read.
+   * Never switch readers underneath an answer. Only the owner of the buffered
+   * result can safely discard it and start over.
    */
   edges(store: StorageBackend = backendFor(this.#bundle), options: Pick<QueryOptions, "onSkip"> = {}): EdgeSource {
     let chosen: Promise<EdgeSource> | undefined;
-    const source = () => (chosen ??= this.#edgeSource(store, options));
-    // The skipped documents were reported by the first source; a later one keeps its tolerance only.
-    const again = () => (chosen = this.#edgeSource(store, options.onSkip === undefined ? {} : { onSkip: () => {} }));
     const ready = async <T extends { readonly status: string }>(read: (source: EdgeSource) => Promise<T>): Promise<T> => {
-      const first = await read(await source());
-      if (first.status === "ready") return first;
-      const second = await read(await again());
-      if (second.status === "ready") return second;
-      throw new Error("The local index kept changing while links were read. Read again.");
+      const result = await read(await (chosen ??= this.#edgeSource(store, options)));
+      if (result.status === "pending") throw new EdgeSourceMoved();
+      return result;
     };
     return {
       edges: (selection, limit, after) => ready((source) => source.edges(selection, limit, after)),
@@ -279,9 +274,12 @@ export class LocalSearch {
 
   async #edgeSource(store: StorageBackend, options: Pick<QueryOptions, "onSkip">): Promise<EdgeSource> {
     const source = await this.#withIndex(store, async (index) => {
-      const source = index.edgeSource(options.onSkip === undefined ? {} : { onSkip: options.onSkip });
+      // A failed prime falls back to memory, which reports its own skips.
+      const skipped: SkippedDoc[] = [];
+      const source = index.edgeSource(options.onSkip === undefined ? {} : { onSkip: row => skipped.push(row) });
       // Its first read refreshes the file; an index that cannot be used says so here, before any answer.
-      await source.heads([]);
+      if ((await source.heads([])).status === "pending") throw new EdgeSourceMoved();
+      for (const row of skipped) options.onSkip?.(row);
       return source;
     });
     return source ?? edgeSourceFromBackend(store, options);

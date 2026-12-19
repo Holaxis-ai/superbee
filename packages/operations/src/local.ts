@@ -29,6 +29,7 @@ import { documentsCreate } from "./documents-create.js";
 import type { WriteRule } from "./write-rules.js";
 import { documentsDelete, type DocumentDeleter } from "./documents-delete.js";
 import { documentsEdges } from "./documents-edges.js";
+export { EdgeSourceMoved, readEdgeAnswer } from "./documents-edges.js";
 import { documentsHistory, type HistoryReader, type HistoryVersion } from "./documents-history.js";
 import { documentsQuery } from "./documents-query.js";
 import { viewsList } from "./views-list.js";
@@ -322,7 +323,7 @@ export function localPorts(
       return edges();
     },
     get relationshipsBeyondGraph(): RelationshipsBeyondGraph | undefined {
-      return options.relationshipScope === undefined ? undefined : { edges: edges(), bundleId: options.relationshipScope };
+      return options.relationshipScope === undefined ? undefined : { get edges() { return edges(); }, bundleId: options.relationshipScope };
     },
     listFolder: localFolderLister(store),
     // Every id, whatever the maximum: the graph refuses a list longer than its own.
