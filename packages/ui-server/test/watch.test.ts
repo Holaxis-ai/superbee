@@ -585,9 +585,12 @@ test("native notifications name the changed path relative to the root, including
   seen.length = 0;
   await writeFile(path.join(root, ".git", "index"), "x");
   await writeDoc(bundle, { id: "docs/native", frontmatter: { type: "Doc", title: "Native" }, body: "" });
-  for (let waited = 0; waited < 15_000 && !events.some((e) => e.docs.changed.some((d) => d.id === "docs/native")); waited += 50) await sleep(50);
-  assert.ok(events.some((e) => e.docs.changed.some((d) => d.id === "docs/native")), "the document change was reported");
-  for (let waited = 0; waited < 5_000 && !seen.some((f) => typeof f === "string" && toPosix(f) === "docs/native.md"); waited += 50) await sleep(50);
-  assert.ok(seen.some((f) => typeof f === "string" && toPosix(f) === "docs/native.md"), `native paths: ${JSON.stringify(seen)}`);
+  // Reconciliation may report the edit before macOS delivers the native rename.
+  // Give both signals the same window, independent of which arrives first.
+  const observed = () => events.some((e) => e.docs.changed.some((d) => d.id === "docs/native"));
+  const named = () => seen.some((f) => typeof f === "string" && toPosix(f) === "docs/native.md");
+  for (let waited = 0; waited < 15_000 && !(observed() && named()); waited += 50) await sleep(50);
+  assert.ok(observed(), "the document change was reported");
+  assert.ok(named(), `native paths: ${JSON.stringify(seen)}`);
   assert.equal(seen.filter((f): f is string => typeof f === "string" && toPosix(f).startsWith(".git")).every((f) => bundle.backend!.classifyChangedPath!(f) === "hidden"), true);
 });
