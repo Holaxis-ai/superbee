@@ -1,5 +1,6 @@
 /** Explicit Node filesystem construction, independent of executable or CLI startup. */
-import { FilesystemBackend, withFilesystemRootMutationLock } from "./backend.js";
+import { FilesystemBackend, catalogContext, filesystemHeadQuery, withFilesystemRootMutationLock } from "./backend.js";
+import { queryReaders } from "./head-query.js";
 import { initBundle } from "./bundle.js";
 import { captureFilesystemHostPolicy, type FilesystemHostPolicy } from "./filesystem-host.js";
 import {
@@ -7,10 +8,20 @@ import {
   withFilesystemMutationLock,
   type FilesystemMutationLockOptions,
 } from "./filesystem-lock.js";
-import type { Bundle, InitBundleOptions } from "./types.js";
+import type { Bundle, InitBundleOptions, StorageBackend } from "./types.js";
 
 export { FilesystemBackend, localInventoryFingerprint } from "./backend.js";
 export type { FilesystemBackendOptions, FilesystemHostPolicy } from "./filesystem-host.js";
+
+/** Apply the same guard to each query's filesystem scan. A guarded folder does
+ * not opt into catalog reuse, and other stores keep their own read behavior. */
+export function guardFilesystemBackend(store: StorageBackend, guard: ProxyHandler<StorageBackend>): StorageBackend {
+  const guarded = new Proxy(store, guard);
+  if (catalogContext(store) && !store.queryHeads) {
+    queryReaders.set(guarded, () => new Proxy(filesystemHeadQuery(store), guard));
+  }
+  return guarded;
+}
 
 export interface FilesystemRuntime {
   backend(root: string): FilesystemBackend;
