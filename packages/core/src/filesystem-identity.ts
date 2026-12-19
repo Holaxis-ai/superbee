@@ -52,7 +52,7 @@
  * and then refused as an alias on every later observation, never silently aliased.
  */
 
-import { mapFileReads } from "./filesystem-read-window.js";
+import { mapFileReads, type ContentStampV1 } from "./filesystem-read-window.js";
 import { promises as fs } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import type { BigIntStats, Stats } from "node:fs";
@@ -135,14 +135,14 @@ export interface FilesystemIdentityPort {
   /** Open for reading and `fstat` the handle; throws the filesystem error otherwise. */
   open(target: string): Promise<OpenedFile>;
   readAll(handle: PortHandle): Promise<Buffer>;
-  contentStamp?(handle: PortHandle): Promise<{ value: string; settled: boolean } | undefined>;
+  contentStamp?(handle: PortHandle): Promise<ContentStampV1 | undefined>;
   /**
    * {@link contentStamp} for the file at `target`, by `lstat` instead of an open handle: the same
    * value, settling rule and volume trust. A link, a missing file or an untrusted volume gives
    * `undefined`. For derived state kept outside the bundle that must notice any change to a file's
    * bytes without reading them.
    */
-  pathContentStamp?(target: string): Promise<{ value: string; settled: boolean } | undefined>;
+  pathContentStamp?(target: string): Promise<ContentStampV1 | undefined>;
   relationshipCache?(root: string, key: string): ReturnType<typeof filesystemRelationshipCache> | undefined;
   close(handle: PortHandle): Promise<void>;
   stat(target: string): Promise<{ mtime: Date }>;
@@ -1313,10 +1313,11 @@ function contentWitnessTrust(): (dev: bigint, mount: string) => Promise<boolean>
 }
 
 /** A regular file's content stamp from its stats, or `undefined` when the stats cannot vouch for it. */
-function contentStampOf(stat: BigIntStats): { value: string; settled: boolean } | undefined {
+function contentStampOf(stat: BigIntStats): ContentStampV1 | undefined {
   if (!stat.isFile() || stat.ctimeNs <= 0n) return undefined;
   const latest = stat.mtimeNs > stat.ctimeNs ? stat.mtimeNs : stat.ctimeNs;
   return {
+    bytes: Number(stat.size),
     value: [stat.dev, stat.ino, stat.birthtimeNs, stat.ctimeNs, stat.mtimeNs, stat.size].join(":"),
     settled: BigInt(Date.now()) * 1_000_000n - latest >= SETTLED_AFTER_NS,
   };

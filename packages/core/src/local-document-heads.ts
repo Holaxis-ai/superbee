@@ -3,12 +3,9 @@
  * No cached row is authoritative. Every reader verifies the root, access and stamp. */
 import { isDeepStrictEqual } from "node:util";
 import { filesystemDocumentStamp, type FilesystemBackend } from "./backend.js";
-import { isSqliteError, staleDocuments, transaction, type ContentStampV1, type Database } from "./local-index-storage.js";
+import { MAX_OBSERVATION_BATCH, type ContentStampV1 } from "./filesystem-read-window.js";
+import { isSqliteError, staleDocuments, transaction, type Database } from "./local-index-storage.js";
 import type { HeadResult } from "./types.js";
-
-/** The catalog drops each body before collecting the batch. Share directory listings
- * across more heads while limiting the work retried after an unreadable document. */
-const CATALOG_BATCH = 1_024;
 
 interface StoredHead {
   id: string;
@@ -90,8 +87,8 @@ export async function catalogHeads(
   }
   const updates: HeadUpdate[] = [];
   const pending = [...changes.keys()];
-  for (let i = 0; i < pending.length; i += CATALOG_BATCH) {
-    for (const head of await readHeads(pending.slice(i, i + CATALOG_BATCH))) {
+  for (let i = 0; i < pending.length; i += MAX_OBSERVATION_BATCH) {
+    for (const head of await readHeads(pending.slice(i, i + MAX_OBSERVATION_BATCH))) {
       heads.push(head);
       const update = reusableHead(head, changes.get(head.id));
       if (update) updates.push(update);

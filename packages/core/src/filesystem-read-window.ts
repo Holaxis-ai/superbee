@@ -26,3 +26,37 @@ export async function* stampBatches<T>(
     yield { batch, stamps: await Promise.all(batch.map(path => contentStamp(path))) };
   }
 }
+
+/** Equal settled stamps identify the same bytes. Size only estimates read cost. */
+export interface ContentStampV1 {
+  readonly value: string;
+  readonly settled: boolean;
+  readonly bytes?: number;
+}
+
+/** Share the directory walk across small documents, but bound retries on unreadable files. */
+export const MAX_OBSERVATION_BATCH = 1_024;
+
+export interface StaleDocument {
+  id: string;
+  stamp: ContentStampV1 | undefined;
+}
+
+/** Unlike heads, a full read holds bodies through the observation pass. Plan by
+ * observed input size. A file may change before open, so always cap the count too.
+ * Unknown sizes pay a conservative share of the budget. Oversize files go alone. */
+export function* bodyBatches(stale: StaleDocument[], limit: number) {
+  const budget = 8 * 1024 * 1024;
+  let start = 0;
+  let remaining = budget;
+  for (const [i, entry] of stale.entries()) {
+    const size = entry.stamp?.bytes ?? budget / 128;
+    if (i > start && (i - start >= limit || size > remaining)) {
+      yield stale.slice(start, i);
+      start = i;
+      remaining = budget;
+    }
+    remaining -= size;
+  }
+  if (start < stale.length) yield stale.slice(start);
+}

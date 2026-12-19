@@ -1,13 +1,7 @@
 /** Storage mechanics shared by the derived local indexes. */
-import { stampBatches } from "./filesystem-read-window.js";
+import { stampBatches, type ContentStampV1, type StaleDocument } from "./filesystem-read-window.js";
 
 export type Database = import("node:sqlite").DatabaseSync;
-
-/** A file's content stamp: equal stamps mean equal bytes once the stamp has settled. */
-export interface ContentStampV1 {
-  readonly value: string;
-  readonly settled: boolean;
-}
 
 // SQLite's own result codes when the error carries them, else its fixed result-code text, so a
 // Node whose `node:sqlite` errors have no `errcode` still classifies them.
@@ -65,7 +59,7 @@ export async function staleDocuments(
   contentStamp: (id: string) => Promise<ContentStampV1 | undefined>,
   beforeBatch?: () => void,
 ) {
-  const stale: { id: string; stamp: ContentStampV1 | undefined }[] = [];
+  const stale: StaleDocument[] = [];
   // Take every stamp before reading its file, so a later write moves the stamp again.
   for await (const { batch, stamps } of stampBatches(ids, contentStamp, beforeBatch)) {
     for (const [index, id] of batch.entries()) {

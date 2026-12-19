@@ -542,6 +542,72 @@ test("a cold catalog shares directory listings across a large selection and boun
   });
 });
 
+test("a wide index read still stops within a search interval and can resume on the same folder", async t => {
+  await withBundle(async fixture => {
+    const dir = path.join(fixture.root, "notes");
+    await mkdir(dir);
+    const file = (i: number) => path.join(dir, String(i).padStart(3, "0") + ".md");
+    for (let i = 0; i < 384; i++) await writeFile(file(i), "honey\n");
+    settleFileStamps(t);
+    const index = await openLocalSearchIndex(fixture);
+    try {
+      const opened = t.mock.method(fs, "open");
+      const reads = () => opened.mock.calls.filter(call => path.dirname(String(call.arguments[0])) === dir).length;
+      async function interrupt(deadline: Error) {
+        opened.mock.resetCalls();
+        let fired = false;
+        await assert.rejects(searchDocuments(index, { query: "honey" }, {}, {
+          check() {
+            if (!fired && reads()) {
+              fired = true;
+              throw deadline;
+            }
+          },
+        }), error => error === deadline);
+        assert.ok(reads() > 0 && reads() <= 128, `stopped after ${reads()} reads`);
+      }
+      // A host error can look like a vanished file. A malformed sibling can also
+      // fail earlier in the same concurrent window as the first deadline check.
+      await interrupt(Object.assign(new Error("host stopped"), { code: "ENOENT" }));
+      await writeFile(file(122), "---\ntitle: [\n---\n");
+      await interrupt(new Error("deadline"));
+      await writeFile(file(122), "honey\n");
+
+      const listed = t.mock.method(fs, "readdir");
+      const graph = await index.edgeSource().heads(["notes/000"]);
+      assert.equal(graph.status, "ready");
+      const listings = listed.mock.calls.filter(call => call.arguments[0] === dir).length;
+      if (await filesystemDocumentStamp(fixture.backend, "notes/000"))
+        assert.ok(listings > 1 && listings <= 4, `listed notes/ ${listings} times`);
+      assert.equal((await searchDocuments(index, { query: "honey" })).total, 384);
+    } finally {
+      index.close();
+    }
+  });
+});
+
+test("a refresh keeps oversized inputs separate without losing their neighbours", async () => {
+  await withBundle(async fixture => {
+    const ids = ["a", "b", "c"];
+    for (const id of ids) await writeFile(path.join(fixture.root, id + ".md"), "honey\n");
+    const read = fixture.backend.readMany.bind(fixture.backend);
+    const batches: string[][] = [];
+    fixture.backend.readMany = async batch => {
+      batches.push(batch);
+      return read(batch);
+    };
+    const index = await openLocalSearchIndexWith(fixture, {
+      contentStamp: async id => ({ value: id, settled: true, bytes: id === "b" ? 32 * 1024 * 1024 : 10 }),
+    });
+    try {
+      await index.edgeSource().heads(ids);
+      assert.deepEqual(batches, [["a"], ["b"], ["c"]]);
+    } finally {
+      index.close();
+    }
+  });
+});
+
 test("a graph or search refresh supplies settled document heads for a later listing", async t => {
   await withBundle(async fixture => {
     const { root, indexPath, backend } = fixture;
