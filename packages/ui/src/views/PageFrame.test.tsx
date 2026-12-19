@@ -165,21 +165,54 @@ describe("PageFrame: bridge revocation race (P1)", () => {
     container.remove();
   });
 
+  const handoff = () => vi.mocked(subscribeToChanges).mock.calls.at(-1)![0]({
+    readerReset: true, docs: { changed: [], removed: [] }, blobs: { changed: [], removed: [] },
+  });
+  const unapproved = {
+    url: "/__page/first", launchId: "first", title: "First", entry: "pages/p.html",
+    capability: "bundle-read", authorization: { required: true, authorized: false, contentVersion: "bytes-1" },
+  } as const;
+
+  it("discards a stale approval when discovery finishes before the mint response", async () => {
+    const delayed = deferred<typeof unapproved>();
+    vi.mocked(mintPageNonce).mockReturnValueOnce(delayed.promise);
+    vi.mocked(getDoc).mockRejectedValueOnce(new Error("registration removed"));
+    await act(async () => root.render(<PageFrame pageId="pages-registry/p" />));
+    vi.mocked(verifyViewLaunch).mockRejectedValueOnce(new Error("launch changed"));
+    act(() => { handoff(); });
+    expect(mintPageNonce).toHaveBeenCalledTimes(1);
+    await act(async () => delayed.resolve(unapproved));
+    expect(verifyViewLaunch).toHaveBeenCalledWith("first");
+    expect(container.textContent).toContain("registration removed");
+    expect(container.querySelector(".action-apply")).toBeNull();
+  });
+
+  it("keeps a freshly approved frame when a pre-approval check finishes late", async () => {
+    vi.useFakeTimers();
+    vi.mocked(mintPageNonce).mockResolvedValueOnce(unapproved);
+    const checking = deferred<{ required: boolean; authorized: boolean }>();
+    vi.mocked(verifyViewLaunch).mockReturnValueOnce(checking.promise);
+    await act(async () => root.render(<PageFrame pageId="pages-registry/p" />));
+    act(() => { handoff(); });
+    expect(verifyViewLaunch).toHaveBeenCalledWith("first");
+    act(() => vi.advanceTimersByTime(500));
+    await act(async () => container.querySelector<HTMLButtonElement>(".action-apply")!.click());
+    const frame = container.querySelector("iframe");
+    expect(frame).toBeTruthy();
+    await act(async () => checking.resolve({ required: true, authorized: false }));
+    expect(mintPageNonce).toHaveBeenCalledTimes(1);
+    expect(container.querySelector("iframe")).toBe(frame);
+  });
+
   it("checks the early launch at discovery handoff without restarting an unchanged View", async () => {
     vi.mocked(getDoc).mockResolvedValueOnce(pageDoc({ access: "bundle-read" }));
     await act(async () => root.render(<PageFrame pageId="pages-registry/p" />));
-    const handoff = () => act(async () => {
-      vi.mocked(subscribeToChanges).mock.calls.at(-1)![0]({
-        readerReset: true, docs: { changed: [], removed: [] }, blobs: { changed: [], removed: [] },
-      });
-      await microtasks();
-    });
-    await handoff();
+    await act(async () => handoff());
     expect(verifyViewLaunch).toHaveBeenCalledWith("launch-pages-registry/p");
     expect(mintPageNonce).toHaveBeenCalledTimes(1);
     vi.mocked(verifyViewLaunch).mockRejectedValueOnce(new Error("changed"));
     vi.mocked(getDoc).mockRejectedValueOnce(new Error("registration removed"));
-    await handoff();
+    await act(async () => handoff());
     expect(container.querySelector("iframe")).toBeNull();
     expect(container.textContent).toContain("registration removed");
   });

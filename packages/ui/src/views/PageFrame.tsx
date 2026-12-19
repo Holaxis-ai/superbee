@@ -119,6 +119,7 @@ export function PageFrame({ pageId }: { pageId: string }) {
     const current = launchFence.current();
     if (current) launchFence.retire(current);
   }, [launchFence]);
+  const mintRef = useRef<Promise<MintedView> | null>(null);
   const launchIdRef = useRef<string | null>(null);
   const pendingActionRef = useRef<PendingAction | null>(null);
   const deliveryRef = useRef<FrameDelivery | null>(null);
@@ -340,7 +341,8 @@ export function PageFrame({ pageId }: { pageId: string }) {
     setAuthorizationBusy(false);
 
     try {
-      const minted = await mintPageNonce(pageId);
+      mintRef.current = mintPageNonce(pageId);
+      const minted = await mintRef.current;
       if (!launchFence.isCurrent(attempt)) return;
       subscribedRef.current = false;
       launchIdRef.current = minted.launchId;
@@ -565,15 +567,24 @@ export function PageFrame({ pageId }: { pageId: string }) {
       // An edit folded into the first snapshot produces no delta. Recheck the
       // exact launch at handoff, even for a View that never subscribes.
       const forward = subscribedRef.current && (e.docs.changed.length > 0 || e.docs.removed.length > 0);
-      const launchId = launchIdRef.current;
       const attempt = launchFence.current();
-      if (!launchId || !attempt || (!forward && !e.readerReset)) return;
-      void verifyViewLaunch(launchId).then(
-        (status) => {
+      if (!attempt || (!forward && !e.readerReset)) return;
+      const check = async () => {
+        // The stream can overtake the mint response. Join that request instead
+        // of minting twice. loadPage owns failures and publishes the launch id.
+        if (!launchIdRef.current) {
+          try { await mintRef.current; } catch { return; }
           if (!launchFence.isCurrent(attempt)) return;
+        }
+        if (launchIdRef.current) return verifyViewLaunch(launchIdRef.current);
+      };
+      const wasMounted = activeFrameAttemptRef.current === attempt;
+      void check().then(
+        (status) => {
+          if (!status || !launchFence.isCurrent(attempt)) return;
           if (!status.authorized) {
-            // A pending approval is expected to be unauthorized.
-            if (activeFrameAttemptRef.current === attempt) void loadPage();
+            // A prompt may have been approved while this check was in flight.
+            if (wasMounted) void loadPage();
           } else if (forward && subscribedRef.current && iframeRef.current?.contentWindow) {
             postToView(iframeRef.current, changeMessage(e.docs.changed, e.docs.removed));
           }
