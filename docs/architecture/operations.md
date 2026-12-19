@@ -101,6 +101,20 @@ Not here yet: `documents.relationships.v1` (its cursor names its bundle, and cha
 its schema), `bundles.graph.v1` (its read identity covers a door's bundle key, and it reads a
 door's graph index and cache), `bundles.inspect.v1` and `bundles.list.v1`.
 
+## Local document heads
+
+A document head contains its ID, version and full frontmatter. Operations owns matching,
+ordering and page refill. Core's `headQueryStore` keeps one bundle edition for the query.
+The CLI and local UI use `localCatalogReader` with the same private index. Listings can
+read heads without building a full-text or link index.
+
+When opening that private index, the CLI enables `cacheDocumentHeads`. Graph and search
+refreshes can then supply heads from documents they already parsed. Standalone Core callers
+must opt in because frontmatter can include arbitrary fields. The reader still checks the
+root version, file access and current stamp before reusing a row. Uncertain or lossy rows
+require a file read. A failed metadata write only costs a future read. The graph and search
+generation protects their own answers and does not certify a listing.
+
 ## The pieces
 
 - `OperationContract`: `id`; `input` and `data` (strict zod objects); `refusals` (every code it

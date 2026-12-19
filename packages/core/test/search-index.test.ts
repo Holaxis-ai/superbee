@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 import { mkdtemp, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile, chmod, truncate } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -509,15 +509,19 @@ test("the index file key is short, stable and names what built the file", () => 
   assert.equal(localSearchIndexFileKey(), key);
 });
 
+function settleFileStamps(t: TestContext) {
+  if (process.platform === "linux") t.mock.method(fs, "statfs", async () => ({ type: 0xef53 }));
+  const now = Date.now;
+  t.mock.method(Date, "now", () => now() + 4000);
+}
+
 test("a cold catalog shares directory listings across a large selection and bounds retries after a bad file", async t => {
   await withBundle(async ({ root, indexPath, backend }) => {
     const dir = path.join(root, "notes");
     await mkdir(dir);
     const ids = Array.from({ length: 1_500 }, (_, i) => `notes/${String(i).padStart(4, "0")}`);
     for (const id of ids) await writeFile(path.join(root, id + ".md"), `---\ntitle: ${id}\n---\nBody\n`);
-    if (process.platform === "linux") t.mock.method(fs, "statfs", async () => ({ type: 0xef53 }));
-    const now = Date.now;
-    t.mock.method(Date, "now", () => now() + 4000);
+    settleFileStamps(t);
     const listed = t.mock.method(fs, "readdir");
     enableLocalCatalog(backend, async () => indexPath);
     const expected = await queryHeads(new FilesystemBackend(root));
@@ -538,15 +542,79 @@ test("a cold catalog shares directory listings across a large selection and boun
   });
 });
 
+test("a graph or search refresh supplies settled document heads for a later listing", async t => {
+  await withBundle(async fixture => {
+    const { root, indexPath, backend } = fixture;
+    const file = path.join(root, "a.md");
+    await writeFile(file, "---\ntitle: Alpha\nextra: {nested: [one, two]}\n---\nhoney\n");
+    settleFileStamps(t);
+    const opened = t.mock.method(fs, "open");
+    async function verify() {
+      const expected = await queryHeads(backend);
+      const trusted = (await filesystemDocumentStamp(backend, "a"))?.settled;
+      const reader = new FilesystemBackend(root);
+      enableLocalCatalog(reader, async () => indexPath);
+      opened.mock.resetCalls();
+      assert.deepEqual(await queryHeads(reader), expected);
+      assert.equal(opened.mock.calls.filter(call => call.arguments[0] === file).length, trusted ? 0 : 1);
+    }
+    const index = await openLocalSearchIndex({ ...fixture, cacheDocumentHeads: true });
+    try {
+      assert.equal((await index.edgeSource().heads(["a"])).status, "ready");
+      await verify();
+      await writeFile(file, "---\ntitle: New title\nextra: 42\n---\nhoney\n");
+      await searchDocuments(index, { query: "honey" });
+    } finally {
+      index.close();
+    }
+    await verify();
+  });
+});
+
+test("standalone search keeps arbitrary frontmatter out of the index by default", async t => {
+  settleFileStamps(t);
+  await withBundle(async fixture => {
+    await put(fixture, "a", { title: "Alpha", extra: "unrelated metadata" }, "honey");
+    const index = await openLocalSearchIndex(fixture);
+    try {
+      await searchDocuments(index, { query: "honey" });
+      const { DatabaseSync } = await import("node:sqlite");
+      const db = new DatabaseSync(fixture.indexPath, { readOnly: true });
+      try { assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name='catalog_v1'").get(), undefined); }
+      finally { db.close(); }
+    } finally { index.close(); }
+  });
+});
+
+test("incompatible metadata storage cannot abort a graph refresh", async t => {
+  settleFileStamps(t);
+  const { DatabaseSync } = await import("node:sqlite");
+  for (const setup of [
+    "CREATE VIEW catalog_v1 AS SELECT 1 AS id",
+    // A foreign table can hand node:sqlite a lastInsertRowid outside the safe number range.
+    `CREATE TABLE catalog_v1 (id TEXT PRIMARY KEY, root TEXT, stamp TEXT, version TEXT, metadata TEXT);
+     INSERT INTO catalog_v1 (rowid,id) VALUES (9007199254740993, 'other')`,
+  ]) {
+    await withBundle(async fixture => {
+      const index = await openLocalSearchIndex({ ...fixture, cacheDocumentHeads: true });
+      try {
+        const db = new DatabaseSync(fixture.indexPath);
+        try { db.exec(setup); }
+        finally { db.close(); }
+        await put(fixture, "a", { title: "Alpha" }, "honey");
+        assert.equal((await index.edgeSource().heads(["a"])).status, "ready");
+      } finally { index.close(); }
+    });
+  }
+});
+
 test("a reopened catalog reads only changed or uncertain files and matches a clean scan", async t => {
   await withBundle(async ({ root, indexPath, backend }) => {
     const a = path.join(root, "a.md");
     const b = path.join(root, "b.md");
     await writeFile(a, "---\ntitle: Alpha\ntags: [one, two]\n---\n");
     await writeFile(b, "---\ntitle: Bravo\n---\n");
-    if (process.platform === "linux") t.mock.method(fs, "statfs", async () => ({ type: 0xef53 }));
-    const now = Date.now;
-    t.mock.method(Date, "now", () => now() + 4000);
+    settleFileStamps(t);
     const trusted = (await filesystemDocumentStamp(backend, "a"))?.settled;
     const opened = t.mock.method(fs, "open");
     const read = async () => {

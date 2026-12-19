@@ -344,7 +344,8 @@ export class LocalSearch {
   async #openIndex(store: StorageBackend): Promise<LocalSearchIndexV1> {
     const indexPath = await privateIndexPath(this.#bundle.root, this.#home);
     return (this.#deps.openIndex ?? openLocalSearchIndex)({
-      backend: store, root: this.#bundle.root, indexPath, onBuild: documents => this.#announceFirstBuild(documents),
+      backend: store, root: this.#bundle.root, indexPath, cacheDocumentHeads: true,
+      onBuild: documents => this.#announceFirstBuild(documents),
     });
   }
 
