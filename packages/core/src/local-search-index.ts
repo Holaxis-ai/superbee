@@ -32,12 +32,12 @@ export type { ContentStampV1 } from "./filesystem-read-window.js";
 import { catalogContext, FilesystemBackend, filesystemDocumentStamp, filesystemHeadQuery } from "./backend.js";
 import { isConventionRecord } from "./convention-record.js";
 import { readManyExisting, scanHeads, type SkippedDoc } from "./document-scan.js";
-import { edgeScope } from "./edges/find.js";
+import { edgeInventory, edgeScope } from "./edges/find.js";
 import { assertEdgeReadBounds } from "./edges/read-bounds.js";
 import type { EdgeFacetV1, EdgeHeadV1, EdgePositionV1, EdgeSelectionV1, EdgeSource, EdgeStepV1 } from "./edges/source.js";
 import { assertWalkBounds } from "./edges/walk.js";
 import { queryReaders, queryRoot, withReads } from "./head-query.js";
-import { deriveRelationshipSource, readBundleOkfVersion } from "./engine.js";
+import { confirmEdgeInventory, deriveRelationshipSource, readBundleOkfVersion } from "./engine.js";
 import { InvalidInputError } from "./errors.js";
 import { headsDigest } from "./heads-digest.js";
 import { sha256HexOfUtf8 } from "./sha256.js";
@@ -151,8 +151,9 @@ export interface LocalSearchIndexV1 extends SearchSource {
    * listing order, as Core's in-memory link read does; every read after that answers from the same
    * state, or `pending` when another refresh changed the file in between (read again with a new
    * source). A document whose links cannot be derived fails the read with Core's error, as there.
-   * Give a selection with both endpoints to refresh only their union. Skips are then limited to
-   * that set. Wider reads and walks return pending and require a new, unrestricted source.
+   * Give a source selection to refresh only those sources and their targets. Explicit target
+   * selectors bound the targets instead. Skips are limited to the refreshed set. Wider reads
+   * and walks return pending and require a new, unrestricted source.
    */
   edgeSource(options?: { readonly selection?: EdgeSelectionV1; readonly onSkip?: (skip: SkippedDoc) => void }): EdgeSource;
   /**
@@ -280,7 +281,7 @@ export async function openLocalSearchIndexWith(
         },
         async heads(ids: readonly string[]) {
           const state = await snapshot();
-          if (scope && !ids.every(scope.includes)) return { status: "pending" as const };
+          if (state.includes && !ids.every(state.includes)) return { status: "pending" as const };
           return typed(() => readHeads(db, state, ids));
         },
         async walk(start: readonly string[], hops: number, limit: number) {
@@ -604,6 +605,7 @@ type Change =
 
 /** What one refresh listed: the ids in listing order, and the edition every row was derived under. */
 interface Listed {
+  readonly includes?: (id: string) => boolean;
   readonly generation: string;
   readonly ids: readonly string[];
   readonly edition: string | undefined;
@@ -706,101 +708,135 @@ async function refresh(
   };
   const reader = context?.readAt(async () => okfVersion, stop ? checkRead : undefined) ?? backend;
   const manifest = new Map<string, ManifestRow>();
+  const columns = "SELECT id, version, stamp, settled, state, reason FROM main.docs";
   let generation: string;
   db.exec("BEGIN");
   try {
     const meta = readMeta(db);
     if (!current(meta, edition)) throw new IndexMoved();
     generation = meta!.get("generation")!;
-    const rows = db.prepare("SELECT id, version, stamp, settled, state, reason FROM main.docs").all();
-    for (const row of rows as unknown as (ManifestRow & { id: string })[]) {
-      // Reconcile the same set on both sides. An unrequested document is not a deletion.
-      if (!scope || scope.includes(row.id)) manifest.set(row.id, row);
-    }
+    const rows = db.prepare(columns).all();
+    for (const row of rows as unknown as (ManifestRow & { id: string })[]) manifest.set(row.id, row);
   } finally {
     db.exec("COMMIT");
   }
 
   const all = await backend.list();
-  const ids = scope ? all.filter(scope.includes) : all;
+  const { ids, includes, outgoing } = edgeInventory(scope, all);
   if (!manifest.size) onBuild?.(ids.length);
-  const stale = await staleDocuments(ids, manifest, contentStamp, () => stopIfAsked(stop));
+  await reconcile(ids, includes);
+  if (!outgoing) return { ids, edition: okfVersion, generation, ...(includes && { includes }) };
 
-  let pending: Change[] = [];
-  const heads: HeadUpdate[] = [];
-  let pendingText = 0;
-  const flush = (): void => {
-    generation = apply(db, pending, generation, manifest);
-    if (headRoot !== undefined) saveHeads(db, headRoot, heads);
-    heads.length = 0;
-    pending = [];
-    pendingText = 0;
-  };
-  const queue = (change: Change): void => {
-    pending.push(change);
-    if (change.kind === "row") for (const column of change.columns ?? []) pendingText += column.length;
-    if (pending.length >= WRITE_CHANGES || pendingText >= WRITE_TEXT_UNITS) flush();
-  };
-  for (const batch of bodyBatches(stale, batchLimit)) {
-    stopIfAsked(stop);
-    const malformed = new Map<string, SkippedDoc>();
-    const denied = new Map<string, SkippedDoc>();
-    const results = await readManyExisting(
-      reader,
-      batch.map((entry) => entry.id),
-      (skip) => void malformed.set(skip.id, skip),
-      undefined,
-      links ? (skip) => void denied.set(skip.id, skip) : undefined,
-    ).catch(error => {
-      if (interrupted) throw interrupted.cause;
-      throw error;
-    });
-    let next = 0;
-    for (const [position, { id, stamp }] of batch.entries()) {
-      if (position % SIGNAL_INTERVAL === 0) stopIfAsked(stop);
-      const unread = malformed.has(id)
-        ? ([MALFORMED, malformed.get(id)!.reason, stamp] as const)
-        : denied.has(id)
-          ? ([DENIED, denied.get(id)!.reason, undefined] as const)
-          : undefined;
-      if (unread !== undefined) {
-        const [state, reason, kept] = unread;
-        // Unreadable as recorded: nothing to write.
-        const row = manifest.get(id);
-        const same =
-          row !== undefined && row.state === state && row.reason === reason && row.stamp === (kept?.value ?? null) && row.settled === (kept?.settled ? 1 : 0);
-        if (!same) queue(unreadRow(id, kept, state, reason));
-        continue;
-      }
-      const result = results[next];
-      if (result === undefined || result.doc.id !== id) {
-        queue({ kind: "delete", id }); // Gone between the listing and the read.
-        continue;
-      }
-      next += 1;
-      if (headRoot !== undefined) {
-        const head = reusableHead({ id, frontmatter: result.doc.frontmatter, version: result.version }, stamp);
-        if (head) {
-          heads.push(head);
-          pendingText += head.metadata.length;
-        }
-      }
-      const row = manifest.get(id);
-      if (row !== undefined && row.state !== MALFORMED && row.version === result.version) {
-        // An unchanged stamp (an untrusted one is always null) needs no write, so a search that
-        // finds nothing changed takes no write lock.
-        if (row.stamp !== (stamp?.value ?? null) || row.settled !== (stamp?.settled ? 1 : 0))
-          queue({ kind: "stamp", id, version: result.version, stamp });
-        continue;
-      }
-      queue(derivedRow({ ...result.doc, version: result.version }, stamp, projection));
-    }
-    if (next !== results.length) throw new TypeError("Search backend returned a different document identity.");
+  // Seek raw occurrences before testing node eligibility. A dangling target may
+  // have appeared since the previous read. Both passes share the manifest,
+  // listing and generation fence, so a competing commit restarts both.
+  const params: (string | number)[] = [];
+  const where = facetSql("source", outgoing.from, params);
+  const label = outgoing.text;
+  if (label !== undefined) params.push(label);
+  const targets = new Set<string>();
+  const sql = `SELECT DISTINCT e.target FROM main.edges e WHERE ${where}${label === undefined ? "" : " AND e.text = ?"}`;
+  for (const row of db.prepare(sql).iterate(...params)) {
+    const id = row.target as string;
+    if (!includes(id)) targets.add(id);
   }
-  const listed = new Set(ids);
-  for (const id of manifest.keys()) if (!listed.has(id)) queue({ kind: "delete", id });
-  flush();
-  return { ids, edition: okfVersion, generation };
+  const target = (id: string) => targets.has(id);
+  if (!targets.size) return { ids, edition: okfVersion, generation, includes };
+  await reconcile(all.filter(target), target);
+  const covered = (id: string) => includes(id) || target(id);
+
+  // An editor can change a source without advancing SQLite's generation. Recheck
+  // the inputs that selected the targets after reading them, using the usual
+  // stamp and version rules. Any change invalidates the entire discovery pass.
+  const pinned = generation;
+  const coveredIds = await confirmEdgeInventory(backend, all, covered, okfVersion);
+  if (!coveredIds) throw new IndexMoved();
+  manifest.clear();
+  const refreshed = db.prepare(columns + " WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(ids));
+  for (const row of refreshed as unknown as (ManifestRow & { id: string })[]) manifest.set(row.id, row);
+  await reconcile(ids);
+  if (generation !== pinned) throw new IndexMoved();
+  return { ids: coveredIds, edition: okfVersion, generation, includes: covered };
+
+  async function reconcile(ids: string[], includes?: (id: string) => boolean) {
+    const stale = await staleDocuments(ids, manifest, contentStamp, () => stopIfAsked(stop));
+
+    let pending: Change[] = [];
+    const heads: HeadUpdate[] = [];
+    let pendingText = 0;
+    const flush = (): void => {
+      generation = apply(db, pending, generation, manifest);
+      if (headRoot !== undefined) saveHeads(db, headRoot, heads);
+      heads.length = 0;
+      pending = [];
+      pendingText = 0;
+    };
+    const queue = (change: Change): void => {
+      pending.push(change);
+      if (change.kind === "row") for (const column of change.columns ?? []) pendingText += column.length;
+      if (pending.length >= WRITE_CHANGES || pendingText >= WRITE_TEXT_UNITS) flush();
+    };
+    for (const batch of bodyBatches(stale, batchLimit)) {
+      stopIfAsked(stop);
+      const malformed = new Map<string, SkippedDoc>();
+      const denied = new Map<string, SkippedDoc>();
+      const results = await readManyExisting(
+        reader,
+        batch.map((entry) => entry.id),
+        (skip) => void malformed.set(skip.id, skip),
+        undefined,
+        links ? (skip) => void denied.set(skip.id, skip) : undefined,
+      ).catch(error => {
+        if (interrupted) throw interrupted.cause;
+        throw error;
+      });
+      let next = 0;
+      for (const [position, { id, stamp }] of batch.entries()) {
+        if (position % SIGNAL_INTERVAL === 0) stopIfAsked(stop);
+        const unread = malformed.has(id)
+          ? ([MALFORMED, malformed.get(id)!.reason, stamp] as const)
+          : denied.has(id)
+            ? ([DENIED, denied.get(id)!.reason, undefined] as const)
+            : undefined;
+        if (unread !== undefined) {
+          const [state, reason, kept] = unread;
+          // Unreadable as recorded: nothing to write.
+          const row = manifest.get(id);
+          const same =
+            row !== undefined && row.state === state && row.reason === reason && row.stamp === (kept?.value ?? null) && row.settled === (kept?.settled ? 1 : 0);
+          if (!same) queue(unreadRow(id, kept, state, reason));
+          continue;
+        }
+        const result = results[next];
+        if (result === undefined || result.doc.id !== id) {
+          queue({ kind: "delete", id }); // Gone between the listing and the read.
+          continue;
+        }
+        next += 1;
+        if (headRoot !== undefined) {
+          const head = reusableHead({ id, frontmatter: result.doc.frontmatter, version: result.version }, stamp);
+          if (head) {
+            heads.push(head);
+            pendingText += head.metadata.length;
+          }
+        }
+        const row = manifest.get(id);
+        if (row !== undefined && row.state !== MALFORMED && row.version === result.version) {
+          // An unchanged stamp (an untrusted one is always null) needs no write, so a search that
+          // finds nothing changed takes no write lock.
+          if (row.stamp !== (stamp?.value ?? null) || row.settled !== (stamp?.settled ? 1 : 0))
+            queue({ kind: "stamp", id, version: result.version, stamp });
+          continue;
+        }
+        queue(derivedRow({ ...result.doc, version: result.version }, stamp, projection));
+      }
+      if (next !== results.length) throw new TypeError("Search backend returned a different document identity.");
+    }
+    // Reconcile the same set on both sides. An unrequested document is not a deletion.
+    const listed = new Set(ids);
+    for (const id of manifest.keys()) if ((!includes || includes(id)) && !listed.has(id)) queue({ kind: "delete", id });
+    flush();
+  }
 }
 
 function unreadRow(id: string, stamp: ContentStampV1 | undefined, state: typeof MALFORMED | typeof DENIED, reason: string): Change {
@@ -1079,8 +1115,7 @@ function readEvidence(
 
 /** What an edge source answers from: the file's generation when it first read, and the edition's
  * node rule. */
-interface EdgeSnapshot {
-  readonly generation: string;
+interface EdgeSnapshot extends Pick<Listed, "generation" | "includes"> {
   readonly conceptsOnly: boolean;
 }
 
@@ -1135,7 +1170,7 @@ async function openEdgeSnapshot(
     throw new InvalidInputError(message ?? `'${id}' changed while its links were read. Read again.`);
   }
   if (onSkip !== undefined) for (const id of listed.ids) if (unread.has(id)) onSkip({ id, reason: unread.get(id)! });
-  return { generation, conceptsOnly: projection?.conceptsOnly === true };
+  return { generation, conceptsOnly: projection?.conceptsOnly === true, ...(listed.includes && { includes: listed.includes }) };
 }
 
 /** The least string above every string that starts with `prefix`, in code point (UTF-8 byte) order;

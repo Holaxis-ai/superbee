@@ -28,16 +28,30 @@ export function edgeSelection(filter: EdgeFilter): EdgeSelectionV1 {
   return { ...(from ? { from } : {}), ...(to ? { to } : {}), ...(filter.text === undefined ? {} : { text: filter.text }) };
 }
 
-/** Only a two-sided read bounds both authored links and their target metadata.
- * Capture the union before any I/O. Wider requests must never see unrefreshed rows. */
+/** Capture before I/O. Without a target selector, follow one hop of authored links.
+ * Discovered targets supply heads only. They never widen the source selection. */
 export function edgeScope(selection?: EdgeSelectionV1) {
-  if (!selection?.from || !selection.to) return undefined;
-  const ids = new Set([...selection.from.ids, ...selection.to.ids]);
-  const prefixes = [...selection.from.prefixes, ...selection.to.prefixes];
+  if (!selection?.from) return undefined;
+  const ids = new Set([...selection.from.ids, ...(selection.to?.ids ?? [])]);
+  const prefixes = [...selection.from.prefixes, ...(selection.to?.prefixes ?? [])];
+  const outgoing = selection.to ? undefined : { from: { ids: [...ids], prefixes }, text: selection.text };
   const underPrefix = (id: string) => prefixes.some(prefix => id.startsWith(prefix));
   const includes = (id: string) => ids.has(id) || underPrefix(id);
   const covers = (facet?: EdgeFacetV1) => !!facet && facet.ids.every(includes) && facet.prefixes.every(underPrefix);
-  return { includes, covers: ({ from, to }: EdgeSelectionV1) => covers(from) && covers(to) };
+  return {
+    includes,
+    outgoing,
+    covers: ({ from, to, text }: EdgeSelectionV1) =>
+      covers(from) && (outgoing ? outgoing.text === undefined || text === outgoing.text : covers(to)),
+  };
+}
+
+/** Plan once per inventory, including on retry. A full pass already covers every
+ * possible head. Otherwise the reader can add target heads after reading the sources. */
+export function edgeInventory(scope: ReturnType<typeof edgeScope>, all: string[]) {
+  const ids = scope ? all.filter(scope.includes) : all;
+  if (!scope || (scope.outgoing && ids.length === all.length)) return { ids: all };
+  return { ids, includes: scope.includes, outgoing: scope.outgoing };
 }
 
 const byFromToText = (a: Pick<Link, "from" | "to" | "text">, b: Pick<Link, "from" | "to" | "text">) =>

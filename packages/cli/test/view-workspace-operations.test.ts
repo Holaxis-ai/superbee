@@ -112,7 +112,7 @@ test("an approved View uses the workspace link index and sees later edits, inclu
 type: Note
 ---
 [x](notes/agenda.md) ${"a".repeat(270_000)}`);
-    const params = { from: "notes/", to: "notes/offsite" };
+    const params: { from: string; to?: string } = { from: "notes/", to: "notes/offsite" };
     const read = async () => (await workspace.request(view.id, { bridge: "v0", type: "edges", id: "r", params })).reply;
     assert.equal((await read())?.type, "error");
     await assert.rejects(stat(index), { code: "ENOENT" });
@@ -120,6 +120,7 @@ type: Note
     const expected = (text: string) => [{ from: "notes/agenda", to: "notes/offsite", text }];
     assert.deepEqual((await read())?.result, { edges: expected("cites"), count: 1 });
     assert.ok((await stat(index)).size > 0);
+    delete params.to; // Discover targets from these sources, still excluding other.md.
     await link("depends on");
     const edited = await read();
     assert.deepEqual(edited?.result, { edges: expected("depends on"), count: 1 });
