@@ -176,11 +176,11 @@ for (const edition of ["0.2", "0.3"])
         const open = () => index.edgeSource({ selection });
         const first = open();
         const page = await first.edges(selection, 1);
-        assert.deepEqual(seen, ["notes/a", "people/z"]);
+        assert.deepEqual([...new Set(seen)], ["notes/a", "people/z"]);
         assert.ok(page.status === "ready" && page.more && page.next);
         seen.length = 0;
         const memory = await edgeSourceFromBackend(fixture.backend, { selection });
-        assert.deepEqual(seen, ["notes/a", "people/z"]);
+        assert.deepEqual([...new Set(seen)], ["notes/a", "people/z"]);
         const full = await edgeSourceFromBackend(new FilesystemBackend(fixture.root));
         for (const reader of [first, memory]) {
           assert.deepEqual(await reader.edges(selection, 1, page.next), await full.edges(selection, 1, page.next));
@@ -216,6 +216,36 @@ for (const edition of ["0.2", "0.3"])
       }
     });
   });
+
+for (const path of ["index", "memory"]) test(`a direct edit during ${path} target discovery cannot manufacture an edge`, async () => {
+  await withBundle("0.3", async fixture => {
+    await put(fixture, "a", doc("type: Note", "[ref](b.md)"));
+    await put(fixture, "b", doc("title: Untyped", ""));
+    await put(fixture, "c", doc("type: Note", ""));
+    const read = fixture.backend.readMany.bind(fixture.backend);
+    let edited = false;
+    fixture.backend.readMany = async ids => {
+      const rows = await read(ids);
+      if (!edited && ids.includes("a")) {
+        edited = true;
+        // No other index writer. The edge to b is invalid both before and after the edit.
+        await put(fixture, "a", doc("type: Note", "[ref](c.md)"));
+        await put(fixture, "b", doc("type: Note", ""));
+      }
+      return rows;
+    };
+    const selection = edgeSelection({ from: "a" });
+    const index = await openLocalSearchIndex(fixture);
+    try {
+      const source = path === "index" ? index.edgeSource({ selection }) : await edgeSourceFromBackend(fixture.backend, { selection });
+      const page = await source.edges(selection);
+      assert.ok(edited && page.status === "ready");
+      assert.deepEqual(page.edges.map(edge => edge.to), ["c"]);
+    } finally {
+      index.close();
+    }
+  });
+});
 
 test("a discovered target with no trusted stamp must still be readable on every refresh", async () => {
   await withBundle("0.3", async (fixture) => {

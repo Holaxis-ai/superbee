@@ -31,7 +31,7 @@ import { isBusy, isCorruption, isSqliteError, staleDocuments, transaction, type 
 export type { ContentStampV1 } from "./filesystem-read-window.js";
 import { catalogContext, FilesystemBackend, filesystemDocumentStamp, filesystemHeadQuery } from "./backend.js";
 import { isConventionRecord } from "./convention-record.js";
-import { readManyExisting, scanHeads, type SkippedDoc } from "./document-scan.js";
+import { confirmEdgeInventory, readManyExisting, scanHeads, type SkippedDoc } from "./document-scan.js";
 import { edgeInventory, edgeScope } from "./edges/find.js";
 import { assertEdgeReadBounds } from "./edges/read-bounds.js";
 import type { EdgeFacetV1, EdgeHeadV1, EdgePositionV1, EdgeSelectionV1, EdgeSource, EdgeStepV1 } from "./edges/source.js";
@@ -708,13 +708,14 @@ async function refresh(
   };
   const reader = context?.readAt(async () => okfVersion, stop ? checkRead : undefined) ?? backend;
   const manifest = new Map<string, ManifestRow>();
+  const columns = "SELECT id, version, stamp, settled, state, reason FROM main.docs";
   let generation: string;
   db.exec("BEGIN");
   try {
     const meta = readMeta(db);
     if (!current(meta, edition)) throw new IndexMoved();
     generation = meta!.get("generation")!;
-    const rows = db.prepare("SELECT id, version, stamp, settled, state, reason FROM main.docs").all();
+    const rows = db.prepare(columns).all();
     for (const row of rows as unknown as (ManifestRow & { id: string })[]) manifest.set(row.id, row);
   } finally {
     db.exec("COMMIT");
@@ -740,9 +741,23 @@ async function refresh(
     if (!includes(id)) targets.add(id);
   }
   const target = (id: string) => targets.has(id);
-  if (targets.size) await reconcile(all.filter(target), target);
+  if (!targets.size) return { ids, edition: okfVersion, generation, includes };
+  await reconcile(all.filter(target), target);
   const covered = (id: string) => includes(id) || target(id);
-  return { ids: all.filter(covered), edition: okfVersion, generation, includes: covered };
+
+
+  // An editor can change a source without advancing SQLite's generation. Recheck
+  // the inputs that selected the targets after reading them, using the usual
+  // stamp and version rules. Any change invalidates the entire discovery pass.
+  const pinned = generation;
+  const coveredIds = await confirmEdgeInventory(backend, all, covered, okfVersion);
+  if (!coveredIds) throw new IndexMoved();
+  manifest.clear();
+  const refreshed = db.prepare(columns + " WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(ids));
+  for (const row of refreshed as unknown as (ManifestRow & { id: string })[]) manifest.set(row.id, row);
+  await reconcile(ids);
+  if (generation !== pinned) throw new IndexMoved();
+  return { ids: coveredIds, edition: okfVersion, generation, includes: covered };
 
   async function reconcile(ids: string[], includes?: (id: string) => boolean) {
     const stale = await staleDocuments(ids, manifest, contentStamp, () => stopIfAsked(stop));

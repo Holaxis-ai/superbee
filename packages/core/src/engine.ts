@@ -40,7 +40,7 @@ import type {
   WriteOptions,
 } from "./types.js";
 
-import { scanHeads, scanDocuments, type QueryOptions, type SkippedDoc } from "./document-scan.js";
+import { confirmEdgeInventory, scanHeads, scanDocuments, type QueryOptions, type SkippedDoc } from "./document-scan.js";
 export { headQueryStore } from "./head-query.js";
 export { readManyExisting } from "./document-scan.js";
 export type { QueryOptions, SkippedDoc } from "./document-scan.js";
@@ -216,6 +216,14 @@ export async function edgeSourceFromBackend(
     const indexed = await backend.relationshipSources?.(options);
     if (indexed !== undefined) return memoryEdgeSource(indexed);
   }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await readEdgeInventory(backend, options, scope);
+    if (result) return result;
+  }
+  throw new InvalidInputError("Source documents changed while reading their links. Read again.");
+}
+
+async function readEdgeInventory(backend: StorageBackend, options: QueryOptions, scope: ReturnType<typeof edgeScope>) {
   const inventory = await backend.list();
   const { ids, includes, outgoing } = edgeInventory(scope, inventory);
   // Both passes report skips in the original listing order, just like the index.
@@ -236,11 +244,18 @@ export async function edgeSourceFromBackend(
   }
   const others = inventory.filter(id => targets.has(id));
   for (const { doc } of await scanDocuments(backend, undefined, scan, others)) sources.push(relationshipSource(doc, edition));
+  const covered = (id: string) => includes(id) || targets.has(id);
+  if (targets.size) {
+    if (!await confirmEdgeInventory(backend, inventory, covered, edition)) return undefined;
+    const checked = await scanDocuments(backend, undefined, { onSkip: () => {} }, ids);
+    if (docs.length !== checked.length || docs.some(({ doc, version }, i) =>
+      doc.id !== checked[i]!.doc.id || version !== checked[i]!.version)) return undefined;
+  }
   if (onSkip && skipped.size) for (const id of inventory) {
     const row = skipped.get(id);
     if (row) onSkip(row);
   }
-  return scopedMemoryEdgeSource(sources, { ...scope, includes: id => includes(id) || targets.has(id) });
+  return scopedMemoryEdgeSource(sources, { ...scope, includes: covered });
 }
 
 export async function queryEdges(
