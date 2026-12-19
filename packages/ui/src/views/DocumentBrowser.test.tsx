@@ -1,3 +1,5 @@
+import { ReadTimeoutError } from "../api/read.js";
+import { subscribeToChanges } from "../pages/pageEvents.js";
 /** Browse ordering, paging, live query recovery and filtering. */
 import { useListing } from "../query/useListing.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -71,6 +73,22 @@ describe("DocumentBrowser", () => {
     });
     for (let i = 0; i < 10; i++) await act(async () => await new Promise((r) => setTimeout(r, 0)));
   }
+
+  it.each(["before", "after"])("recovers a discovery timeout %s the live handoff without duplicating successful reads", async (when) => {
+    let fail!: (error: Error) => void;
+    vi.mocked(listHome).mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    await render();
+    const notify = vi.mocked(subscribeToChanges).mock.calls.at(-1)![0];
+    const ready = () => notify({ readerReset: true, docs: { changed: [], removed: [] }, blobs: { changed: [], removed: [] } });
+    if (when === "after") await act(async () => ready());
+    expect(listHome).toHaveBeenCalledOnce();
+    await act(async () => { fail(new ReadTimeoutError()); });
+    if (when === "before") await act(async () => ready());
+    expect(listHome).toHaveBeenCalledTimes(2);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(container.textContent).toContain("The design");
+    expect(fetchKindContext).toHaveBeenCalledOnce();
+  });
 
   it("shows a failed refresh even with a prior empty listing and recovers on the next poll", async () => {
     vi.useFakeTimers();

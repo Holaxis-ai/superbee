@@ -3,7 +3,7 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import type { HomeListing, HomeRequest } from "@superbee/ui-server/home";
 import { getLinkTitles, listHome } from "../api/client.js";
 import { fetchKindContext } from "../api/pages.js";
-import { POLL_INTERVAL_MS, refreshAfterRead } from "./queryClient.js";
+import { POLL_INTERVAL_MS, refreshAfterRead, recoverDiscoveryReads } from "./queryClient.js";
 import { getInterceptorStatus } from "./interceptor.js";
 import { subscribeToChanges, subscribeToResync } from "../pages/pageEvents.js";
 
@@ -58,7 +58,8 @@ function useKindsAndListingRefresh() {
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const stop = subscribeToChanges(({ docs }) => {
+    const stop = subscribeToChanges(({ docs, readerReset }) => {
+      if (readerReset) recoverDiscoveryReads(client);
       if (!docs.changed.length && !docs.removed.length) return;
       if (docs.changed.some(({ id }) => id.startsWith("conventions/")) || docs.removed.some((id) => id.startsWith("conventions/"))) {
         void refreshAfterRead(client, kinds);
