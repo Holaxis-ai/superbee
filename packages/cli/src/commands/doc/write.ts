@@ -423,7 +423,7 @@ export async function docWrite(argv: string[], deps: Partial<DocCliDeps>): Promi
   // Post-write findings (links that will not register, absent targets, an undeclared type) on
   // a changed write only; advisory, so they never fail the write and print nothing when empty.
   // Title-selection guidance also explains unchanged writes: no matching titled schema was used.
-  const findings = result.changed ? await writeFindings(bundle, saved, registry, prior, scoped) : [];
+  const findings = result.changed ? await writeFindings(bundle, saved, registry, prior, edition, scoped) : [];
   const candidates = typeof saved.frontmatter.type === "string" ? kindTitleCandidates(registry, saved.frontmatter.type) : undefined;
   const warnings = [...result.warnings, ...findings].filter((warning) => !candidates || warning.code !== "KIND_TYPE_UNDECLARED");
   if (candidates) warnings.push({

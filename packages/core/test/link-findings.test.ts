@@ -8,6 +8,7 @@ import {
   linkTypeFinding,
   type LinkTargetReader,
 } from "../src/link-findings.js";
+import { parseLinks } from "../src/engine.js";
 import { parseLinksFromDoc } from "../src/links.js";
 import type { KindConvention, KindRegistry } from "../src/kinds.js";
 import type { OkfDocument } from "../src/types.js";
@@ -126,6 +127,14 @@ test("suggestions are dropped when they cannot register or would point outside t
   assert.equal(details[2]!.reason, "missing-md-extension");
   assert.equal(details[2]!.suggestedHref, undefined);
   assert.equal(details[2]!.suggestedTo, undefined);
+});
+
+test("0.3 findings use graph targets and locate each reference at its own use", async () => {
+  const source = doc("notes/a", '😀 [a [b]](<p.md> "title") [x][id] and [y][id] `[example](skip.md)`\n\n[id]: q.md\n[id]: shadow.md');
+  const report = await documentLinkReport(source, { okfVersion: "0.3", readTarget: store() });
+  assert.deepEqual(report.links, parseLinks(source, "0.3"));
+  assert.deepEqual(report.findings.map(({ details }) => source.body.slice(details.start, details.end)),
+    ['[a [b]](<p.md> "title")', "[x][id]", "[y][id]"]);
 });
 
 test("link-shaped text inside code is not reported, while edges inside code stay edges", () => {

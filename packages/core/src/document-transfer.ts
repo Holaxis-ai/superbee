@@ -30,15 +30,15 @@
  * refresh never creates, deletes or picks up documents the record does not already name.
  *
  * v1 caveats: resume writes the remaining documents even if the target has since dropped a Kind
- * that governed them. Reference-style link definitions (`[x]: ../f.md`) are copied unchanged and
- * reported as `reference_definition`, so the caller sees links that may not resolve in the target.
+ * that governed them. In OKF 0.3 a referenced destination is rewritten once. Earlier editions
+ * report reference definitions and leave them unchanged.
  *
  * Storage-neutral: the source is a {@link BundleBinding} (any backend), the target is written
  * through the shared document mutation policy, and no Node module is imported.
  */
 
 import { supportsEdition, supportedEditionsText, type OkfFeatureEdition } from "./okf-authoring.js";
-import { computeDroppedLinks, outboundLinks } from "./body-replace-guards.js";
+import { droppedLinks } from "./body-replace-guards.js";
 import { backendFor, readBundleEdition, readBundleOkfVersion, readDocVersioned } from "./bundle-ops.js";
 import type { BundleBinding, CommitPin } from "./cross-bundle.js";
 import {
@@ -57,7 +57,8 @@ import { foldPath } from "./path-fold.js";
 import { loadKinds } from "./kinds-load.js";
 import { CONVENTIONS_PREFIX, type KindRegistry } from "./kinds.js";
 import { emitLinkHref } from "./link-emit.js";
-import { classifyConceptLink, extractMarkdownLinkSpans, maskMarkdownCode, rewriteMarkdownLinks, type MarkdownLinkSpan } from "./links.js";
+import { classifyConceptLink, extractMarkdownLinkSpans, maskMarkdownCode, parsePathFieldLinks, resolveConceptId, rewriteMarkdownLinks } from "./links.js";
+import { markdownDestinations, type Destination } from "./markdown-syntax.js";
 import { authoredOkfActorForms, isOkfActor } from "./okf-actor.js";
 import { isOkfRecord, okfRows } from "./okf-authored-values.js";
 import { SUPERBEE_UPDATED_BY_FIELD } from "./mutation-attribution.js";
@@ -110,6 +111,7 @@ export type TransferConflictCode =
   | "selection_empty"
   | "source_missing"
   | "source_malformed"
+  | "link_remap"
   | "target_exists"
   | "duplicate_target"
   | "unsafe_target_id"
@@ -427,16 +429,17 @@ function planLink(
   ctx: RewriteContext,
   sourceId: ConceptId,
   targetId: ConceptId,
-  span: MarkdownLinkSpan,
+  span: Destination,
   conflicts: TransferConflict[],
 ): LinkRewrite {
-  const href = span.href;
+  const href = span.url;
   const base = { offset: span.hrefStart, from_href: href };
   const keep = (reason: LinkUntouchedReason, extra: Partial<LinkRewrite> = {}): LinkRewrite =>
     ({ ...base, to_href: href, kind: "unchanged", reason, ...extra });
 
+  if (span.usage === "in_code" || span.usage === "reference_definition") return keep(span.usage);
   if (isQualifiedHref(href)) {
-    if (span.image) return keep("image");
+    if (span.usage === "image") return keep("image");
     const parsed = parseQualifiedHref(href);
     if (!parsed.ok) return keep("invalid_qualified");
     const declared = ctx.source.dependencies.dependencies.get(parsed.ref.alias);
@@ -464,7 +467,7 @@ function planLink(
   }
   if (ANY_SCHEME.test(href) || href.startsWith("//")) return keep("external");
   if (href.startsWith("#")) return keep("anchor");
-  if (span.image) return keep("image");
+  if (span.usage === "image") return keep("image");
 
   const hash = href.indexOf("#");
   const pathPart = hash < 0 ? href : href.slice(0, hash);
@@ -512,36 +515,76 @@ function referenceDefinitions(body: string): Array<{ offset: number; href: strin
   return out;
 }
 
-/** Rewrite every link of one body. Links inside code are reported as `in_code` and left alone. */
+function legacyDestinations(body: string): Destination[] {
+  const live = new Set(extractMarkdownLinkSpans(body, { skipCode: true }).map(span => span.hrefStart));
+  const spans = extractMarkdownLinkSpans(body).map((span): Destination => ({
+    ...span, url: span.href, usage: !live.has(span.hrefStart) ? "in_code" : span.image ? "image" : "link",
+  }));
+  for (const { offset, href } of referenceDefinitions(body)) {
+    spans.push({ hrefStart: offset, hrefEnd: offset + href.length, href, url: href, usage: "reference_definition" });
+  }
+  return spans;
+}
+
 function rewriteTransferBody(
   ctx: RewriteContext,
-  sourceId: ConceptId,
+  doc: OkfDocument,
   targetId: ConceptId,
-  body: string,
   conflicts: TransferConflict[],
 ): { body: string; rewrites: LinkRewrite[] } {
-  const spans = extractMarkdownLinkSpans(body, { skipCode: true });
-  const live = new Set(spans.map((span) => span.hrefStart));
-  const rewrites: LinkRewrite[] = [];
-  for (const span of extractMarkdownLinkSpans(body)) {
-    if (!live.has(span.hrefStart)) {
-      rewrites.push({ offset: span.hrefStart, from_href: span.href, to_href: span.href, kind: "unchanged", reason: "in_code" });
+  const { body, id } = doc;
+  const current = ctx.source.okfVersion === "0.3";
+  const spans = current ? markdownDestinations(body) : legacyDestinations(body);
+  const block = (detail: string) => conflicts.push({ code: "link_remap", source: id, target: targetId, detail });
+  if (!spans) {
+    block("Markdown exceeds parser limits. Split the document before importing it.");
+    return { body, rewrites: [] };
+  }
+  // Only allow a copied path to bind to the corresponding copy. Missing path fields can describe assets.
+  const changesTarget = (href: string, to: ConceptId) => {
+    const copied = resolveConceptId(targetId, href, "0.3");
+    return ctx.mapping.get(to) !== copied && (ctx.source.ids.has(to) || (copied !== null && ctx.target.ids.has(copied)));
+  };
+  if (current) {
+    for (const { href, to, text } of parsePathFieldLinks(doc)) {
+      if (changesTarget(href, to)) {
+        block(`'${text}' path '${href}' would change target. Import its target alongside it or make the reference explicit.`);
+      }
     }
   }
-  const byOffset = new Map<number, LinkRewrite>();
-  for (const span of spans) {
-    const rewrite = planLink(ctx, sourceId, targetId, span, conflicts);
-    byOffset.set(span.hrefStart, rewrite);
-    rewrites.push(rewrite);
-  }
-  for (const definition of referenceDefinitions(body)) {
-    rewrites.push({ offset: definition.offset, from_href: definition.href, to_href: definition.href, kind: "unchanged", reason: "reference_definition" });
-  }
-  rewrites.sort((a, b) => a.offset - b.offset);
+  const rewrites: LinkRewrite[] = [];
   const next = rewriteMarkdownLinks(body, spans, (span) => {
-    const rewrite = byOffset.get(span.hrefStart)!;
-    return rewrite.kind === "unchanged" ? undefined : rewrite.to_href;
+    // A fragment is opaque to remapping. It may include punctuation the legacy emitter rejects.
+    const hash = current && ctx.target.okfVersion === "0.3" ? span.url.indexOf("#") : -1;
+    const pathOnly = hash > 0 ? { ...span, url: span.url.slice(0, hash) } : span;
+    const rewrite = planLink(ctx, id, targetId, pathOnly, conflicts);
+    if (hash > 0) {
+      rewrite.from_href = span.url;
+      rewrite.to_href += span.url.slice(hash);
+    }
+    rewrites.push(rewrite);
+    if (rewrite.kind === "unchanged") {
+      if (current && (rewrite.reason === "has_query" || rewrite.reason === "not_qualifiable" || rewrite.reason === "case_variant")) {
+        const to = resolveConceptId(id, span.url, "0.3");
+        if (to && changesTarget(span.url, to)) block(`Cannot preserve the target of '${span.href}' (${rewrite.reason}).`);
+      }
+      return;
+    }
+    if (rewrite.to_href === span.url) return;
+    if (span.usage === "autolink") {
+      block(`Use an explicit Markdown link for autolink '${span.href}' before changing its alias.`);
+      return;
+    }
+    if (span.usage === "shared") {
+      block(`'${span.href}' is shared by a link and an image. Give them separate definitions before importing.`);
+      return;
+    }
+    // A resolved URL can contain literal Markdown punctuation decoded from an entity.
+    return current && ctx.target.okfVersion === "0.3"
+      ? rewrite.to_href.replace(/[&<>()|\\\s]/g, char => `&#${char.charCodeAt(0)};`)
+      : rewrite.to_href;
   });
+  rewrites.reverse(); // rewriteMarkdownLinks visits destination offsets in descending order.
   return { body: next, rewrites };
 }
 
@@ -667,8 +710,19 @@ function checkTargetIds(
   }
 }
 
+// Document versions alone cannot detect a changed link grammar after an interruption.
+function assertSourceEdition(id: ConceptId, doc: OkfDocument, edition: string | undefined): void {
+  const expected = doc.frontmatter.source_edition;
+  const actual = edition ?? "unset";
+  // Older journals did not record the source edition.
+  if (expected !== undefined && expected !== actual) {
+    throw new TransferResumeConflict(id, `the source edition changed (expected ${expected}, found ${actual}). Restore the original source edition before resuming.`);
+  }
+}
+
 function recordFrontmatter(
   plan: Pick<TransferPlan, "from" | "counts" | "left_behind" | "entries">,
+  sourceEdition: string,
   prefix: string | undefined,
   state: "applying" | "applied",
   token: string | undefined,
@@ -681,6 +735,7 @@ function recordFrontmatter(
     title: `Import of ${n} document${n === 1 ? "" : "s"} from ${plan.from.alias}`,
     description: `${n} document${n === 1 ? "" : "s"} from ${plan.from.bundle_id} into ${prefix ?? "the same ids"}, ${plan.counts.qualified} link${plan.counts.qualified === 1 ? "" : "s"} qualified.`,
     promotion_state: state,
+    source_edition: sourceEdition,
     from_alias: plan.from.alias,
     from_bundle_id: plan.from.bundle_id,
     from_label: plan.from.label,
@@ -816,7 +871,7 @@ function buildEntry(
 ): BuiltEntry {
   const { doc, version } = read;
   const type = String(doc.frontmatter.type ?? "");
-  const { body, rewrites } = rewriteTransferBody(ctx, doc.id, targetId, doc.body, conflicts);
+  const { body, rewrites } = rewriteTransferBody(ctx, doc, targetId, conflicts);
   const counts = emptyRewriteCounts();
   for (const rewrite of rewrites) counts[rewrite.kind]++;
   const mentions = new Set<string>();
@@ -927,6 +982,7 @@ async function computeTransfer(request: TransferRequest): Promise<Computed> {
   assertActor(request.actor, target.okfVersion);
   const { bundleId, pin } = await sourceIdentity(request.from, target, conflicts);
   const source = await readSource(request.from.binding);
+  const sourceEdition = source.okfVersion ?? "unset";
   const prefix = normalizePrefix(request.prefix);
 
   // Selection: the union of ids, types and prefixes. Reserved files are never listed.
@@ -982,7 +1038,7 @@ async function computeTransfer(request: TransferRequest): Promise<Computed> {
     .sort((a, b) => compareStorageKeys(a.target, b.target));
   const widest: TransferCounts = { documents: Number.MAX_SAFE_INTEGER, local: Number.MAX_SAFE_INTEGER, qualified: Number.MAX_SAFE_INTEGER, dequalified: Number.MAX_SAFE_INTEGER, unchanged: Number.MAX_SAFE_INTEGER, dangling_in_source: Number.MAX_SAFE_INTEGER };
   const groups = partitionJournal(journal, recordId, (parts) =>
-    recordFrontmatter({ from, counts: widest, left_behind: leftBehind, entries: [] }, prefix, "applying", `${DOCUMENT_TRANSFER_CONTRACT}:sha256:${"0".repeat(64)}`, new Map(), parts));
+    recordFrontmatter({ from, counts: widest, left_behind: leftBehind, entries: [] }, sourceEdition, prefix, "applying", `${DOCUMENT_TRANSFER_CONTRACT}:sha256:${"0".repeat(64)}`, new Map(), parts));
   if (groups === undefined) {
     conflicts.push({ code: "record_too_large", target: recordId, detail: `a Promotion record cannot journal even one of these documents within the ${FRONTMATTER_LIMITS.sourceChars} characters frontmatter allows; shorten the record id, the prefix or the document ids` });
   }
@@ -1060,6 +1116,7 @@ async function computeTransfer(request: TransferRequest): Promise<Computed> {
   if (ready) {
     token = `${DOCUMENT_TRANSFER_CONTRACT}:sha256:${hashOf({
       contract: DOCUMENT_TRANSFER_CONTRACT,
+      sourceEdition,
       from: { bundle_id: bundleId, pin: pin?.value ?? null },
       target: { okf_version: target.okfVersion, bundle_id: target.bundleId ?? null, dependencies_version: target.dependenciesVersion },
       record: recordId,
@@ -1076,7 +1133,7 @@ async function computeTransfer(request: TransferRequest): Promise<Computed> {
     const own = group.map((row) => bySource.get(row.source)!);
     const part = { from, counts: several ? countsOf(own) : counts, left_behind: leftBehind, entries: own };
     const id = recordIds[index]!;
-    return { id, frontmatter: recordFrontmatter(part, prefix, "applying", token, new Map(), several ? { index: index + 1, records: recordIds } : undefined), body: recordBody(id, part) };
+    return { id, frontmatter: recordFrontmatter(part, sourceEdition, prefix, "applying", token, new Map(), several ? { index: index + 1, records: recordIds } : undefined), body: recordBody(id, part) };
   });
   const plan: TransferPlan = {
     contract: DOCUMENT_TRANSFER_CONTRACT,
@@ -1129,6 +1186,7 @@ async function writeRecordState(
     buildCandidate: (existing) => {
       const frontmatter = structuredClone(existing!.frontmatter);
       frontmatter.promotion_state = state;
+      if (state === "applied") delete frontmatter.source_edition;
       if (Array.isArray(frontmatter.entries)) {
         frontmatter.entries = frontmatter.entries.map((row: unknown) => {
           if (row === null || typeof row !== "object") return row;
@@ -1461,6 +1519,9 @@ export async function resumeDocumentTransfer(
   await sourceIdentity(from, snapshot, identity);
   if (identity.length > 0) throw new TransferResumeConflict(recordId, `${identity[0]!.code}: ${identity[0]!.detail}`);
   const source = await readSource(from.binding);
+  for (const member of family) {
+    if (member.record.state === "applying") assertSourceEdition(member.id, member.read.doc, source.okfVersion);
+  }
   const mapping = familyMapping(recordId, family, "resume");
   const selected = new Set(mapping.keys());
   const ctx: RewriteContext = { alias: from.alias, source, target: snapshot, mapping };
@@ -1639,6 +1700,7 @@ export interface RefreshPlan {
 }
 
 interface ComputedRefresh {
+  sourceEdition: string;
   okfVersion: TransferEdition;
   plan: RefreshPlan;
   candidates: Map<ConceptId, DocumentMutationCandidate>;
@@ -1681,6 +1743,7 @@ async function computeRefresh(request: RefreshRequest): Promise<ComputedRefresh>
   }
 
   const source = await readSource(request.from.binding);
+  const sourceEdition = source.okfVersion ?? "unset";
   // A copy's links to copies another record of the same import journals stay local.
   const family = await readFamily(request.target, request.recordId, read, record, "refresh");
   for (const member of family) {
@@ -1753,10 +1816,15 @@ async function computeRefresh(request: RefreshRequest): Promise<ComputedRefresh>
       block("target_edited", `'${entry.target}' was edited in the target since '${request.recordId}' wrote it; overwrite or skip it explicitly`);
       continue;
     }
-    const built = buildEntry(ctx, record.bundleId, request.recordId, sourceRead, entry.target, selected, true, request.actor, now, conflicts);
+    const problems: TransferConflict[] = [];
+    const built = buildEntry(ctx, record.bundleId, request.recordId, sourceRead, entry.target, selected, true, request.actor, now, problems);
+    if (problems.length) {
+      for (const problem of problems) block(problem.code, problem.detail);
+      continue;
+    }
     candidates.set(entry.source, built.candidate);
     row.action = overwriting ? "overwrite" : "update";
-    row.dropped_links = computeDroppedLinks(outboundLinks(current.doc), outboundLinks({ ...current.doc, body: built.candidate.body })).length;
+    row.dropped_links = droppedLinks(request.target, current.doc, built.candidate.body, ctx.target.okfVersion).length;
   }
 
   const counts: Record<RefreshAction, number> = { update: 0, overwrite: 0, unchanged: 0, skip: 0, conflict: 0 };
@@ -1776,6 +1844,7 @@ async function computeRefresh(request: RefreshRequest): Promise<ComputedRefresh>
   if (ready && counts.update + counts.overwrite > 0) {
     plan.plan_token = `${DOCUMENT_REFRESH_TOKEN_PREFIX}:sha256:${hashOf({
       contract: DOCUMENT_REFRESH_TOKEN_PREFIX,
+      sourceEdition,
       record: { id: request.recordId, version: read.version },
       from: { bundle_id: identity.bundleId, pin: identity.pin?.value ?? null },
       target: { okf_version: target.okfVersion, bundle_id: target.bundleId ?? null, dependencies_version: target.dependenciesVersion },
@@ -1789,7 +1858,7 @@ async function computeRefresh(request: RefreshRequest): Promise<ComputedRefresh>
       })),
     })}`;
   }
-  return { plan, candidates, read, okfVersion: target.okfVersion };
+  return { plan, candidates, read, sourceEdition, okfVersion: target.okfVersion };
 }
 
 /** Read-only: compute what a refresh of an applied Promotion record would write, and its conflicts. */
@@ -1816,6 +1885,7 @@ async function closeRefresh(
       const frontmatter = structuredClone(existing!.frontmatter);
       frontmatter.promotion_state = "applied";
       delete frontmatter.refresh;
+      delete frontmatter.source_edition;
       if (token !== undefined) frontmatter.refresh_token = token;
       if (pin) frontmatter.from_pin = pin.value;
       frontmatter.entries = (frontmatter.entries as unknown[]).map((row) => {
@@ -1854,7 +1924,7 @@ export async function applyDocumentRefresh(
   request: RefreshRequest, planToken: string, options?: { includeReceipt: true },
 ): Promise<TransferResult> {
   const token = planToken.trim();
-  const { plan, candidates, read, okfVersion } = await computeRefresh(request);
+  const { plan, candidates, read, sourceEdition, okfVersion } = await computeRefresh(request);
   const receipt = options?.includeReceipt ? { from: plan.from } : {};
   if (!plan.ready) throw new TransferConflictError(plan.conflicts);
   if (plan.plan_token === undefined && read.doc.frontmatter.refresh_token === token) {
@@ -1882,6 +1952,7 @@ export async function applyDocumentRefresh(
       buildCandidate: (existing) => {
         const frontmatter = structuredClone(existing!.frontmatter);
         frontmatter.promotion_state = "refreshing";
+        frontmatter.source_edition = sourceEdition;
         frontmatter.refresh = { plan_token: token, entries: journal.map((row) => ({ ...row })) };
         return { frontmatter, body: existing!.body };
       },
@@ -1952,6 +2023,7 @@ async function finishRefresh(
   const { pin } = await sourceIdentity(from, snapshot, identity);
   if (identity.length > 0) throw new TransferResumeConflict(recordId, `${identity[0]!.code}: ${identity[0]!.detail}`);
   const source = await readSource(from.binding);
+  assertSourceEdition(recordId, read.doc, source.okfVersion);
   const mapping = familyMapping(recordId, await readFamily(target, recordId, read, record, "resume"), "resume");
   const ctx: RewriteContext = { alias: from.alias, source, target: snapshot, mapping };
   const now = options.now ?? (() => new Date().toISOString());

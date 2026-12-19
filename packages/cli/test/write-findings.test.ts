@@ -48,6 +48,18 @@ type Warning = { code: string; message: string; field?: string; severity: string
 const warningsOf = (receipt: Record<string, unknown>) => (receipt.warnings ?? []) as Warning[];
 const codes = (receipt: Record<string, unknown>) => warningsOf(receipt).map((w) => w.code);
 
+test("0.3 writes check actual CommonMark links and ignore escaped examples and code", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "superbee-03-findings-"));
+  try {
+    await initBundle(dir, { okfVersion: "0.3" });
+    const body = '[a [b]](missing.md "title") [x][ref] `[code](c.md)` \\[escaped](e.md)\n\n[ref]: <gone.md>';
+    const receipt = await runJson(doc, ["write", "notes/one", "--type", "Note", "--actor", "process:writer", "--body", body, "--dir", dir]);
+    assert.deepEqual(warningsOf(receipt).map(w => w.details?.to), ["notes/missing", "notes/gone"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("doc write: links that will not register, an absent target and an undeclared type are named with the fix", async () => {
   await withBundle(async (dir) => {
     const receipt = await runJson(doc, ["write", "notes/one", "--type", "task", "--title", "One", "--body", BAD_BODY, "--dir", dir]);

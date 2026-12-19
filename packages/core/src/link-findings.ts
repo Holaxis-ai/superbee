@@ -18,6 +18,8 @@
  */
 import { collectLinkDeclarations, localEdgeQualifiedDeclaration, localEdgeViolation, type LinkTypeDeclaration } from "./link-types.js";
 import { extractMarkdownLinkSpans, isExternalHref, maskMarkdownCode, resolveConceptId } from "./links.js";
+import { InvalidInputError } from "./errors.js";
+import { readCommonMarkLinks } from "./markdown-syntax.js";
 import { isReservedFile } from "./paths.js";
 import { isQualifiedHref, parseQualifiedKindTarget } from "./qualified-links.js";
 import type { KindRegistry } from "./kinds.js";
@@ -120,7 +122,7 @@ export type LinkTargetReader = (id: ConceptId) => Promise<OkfDocument | undefine
 
 /** A document's registered edges and the findings about its links, in body order. */
 export interface DocumentLinkReport {
-  /** Exactly the edges {@link parseLinksFromDoc} returns. */
+  /** Resolved body links, including targets that are missing. */
   links: Link[];
   findings: LinkFinding[];
 }
@@ -152,9 +154,9 @@ function hrefPath(href: string): string {
 const UNREGISTRABLE = /[\s()<>[\]]/;
 
 /** Return the suggestion only if it would actually register a document link. */
-function suggestion(fromId: ConceptId, href: string): { suggestedHref: string; suggestedTo: ConceptId } | Record<string, never> {
+function suggestion(fromId: ConceptId, href: string, okfVersion?: string): { suggestedHref: string; suggestedTo: ConceptId } | Record<string, never> {
   if (UNREGISTRABLE.test(href)) return {};
-  const suggestedTo = resolveConceptId(fromId, href);
+  const suggestedTo = resolveConceptId(fromId, href, okfVersion);
   return suggestedTo === null ? {} : { suggestedHref: href, suggestedTo };
 }
 
@@ -177,7 +179,7 @@ function notRecognized(
 }
 
 /** Why a markdown link that {@link resolveConceptId} drops still looks meant for a document, if it does. */
-function classifyUnresolved(fromId: ConceptId, text: string, href: string, at: LinkFindingLocation): LinkNotRecognizedFinding | undefined {
+function classifyUnresolved(fromId: ConceptId, text: string, href: string, at: LinkFindingLocation, okfVersion?: string): LinkNotRecognizedFinding | undefined {
   if (isQualifiedHref(href)) return undefined; // cross-bundle links have their own grammar and lint
   const path = hrefPath(href);
   if (path === "" || isExternalHref(path) || ANY_SCHEME.test(path)) return undefined;
@@ -188,10 +190,11 @@ function classifyUnresolved(fromId: ConceptId, text: string, href: string, at: L
   const last = path.slice(path.lastIndexOf("/") + 1);
   // A last segment with its own extension is an asset link (a PDF, an image), not a near miss.
   if (last === "" || last.includes(".")) return undefined;
-  return notRecognized("missing-md-extension", { text, href, ...at, ...suggestion(fromId, `${path}.md`) });
+  return notRecognized("missing-md-extension", { text, href, ...at, ...suggestion(fromId, `${path}.md`, okfVersion) });
 }
 
-function wikilinkFindings(doc: OkfDocument): LinkNotRecognizedFinding[] {
+function wikilinkFindings(doc: OkfDocument, okfVersion?: string): LinkNotRecognizedFinding[] {
+  if (!doc.body.includes("[[")) return [];
   const masked = maskMarkdownCode(doc.body);
   const out: LinkNotRecognizedFinding[] = [];
   for (const match of masked.matchAll(WIKILINK)) {
@@ -207,36 +210,38 @@ function wikilinkFindings(doc: OkfDocument): LinkNotRecognizedFinding[] {
       href: target,
       start,
       end,
-      ...(path === "" ? {} : suggestion(doc.id, `/${path.endsWith(".md") ? path : `${path}.md`}`)),
+      ...(path === "" ? {} : suggestion(doc.id, `/${path.endsWith(".md") ? path : `${path}.md`}`, okfVersion)),
     }));
   }
   return out;
 }
 
-/**
- * A document's registered edges plus the link-shaped text that will not register
- * (`LINK_NOT_RECOGNIZED`), in body order. Pure; reads nothing. Edges are exactly the graph's,
- * including any written inside code; link-shaped text inside code is never reported, since
- * there it is an example rather than an attempt to link.
- */
-export function inspectDocumentLinks(doc: OkfDocument): DocumentLinkReport {
-  const links: Link[] = [];
+/** Keep each resolved link paired with the occurrence that produced it, including references. */
+function inspectBody(doc: OkfDocument, okfVersion?: string) {
+  const current = okfVersion === "0.3";
+  const spans = current ? readCommonMarkLinks(doc.body) : extractMarkdownLinkSpans(doc.body).filter(span => !span.image);
+  if (!spans) throw new InvalidInputError(`Cannot check links for '${doc.id}': Markdown exceeds parser limits.`);
+  const outsideCode = current ? undefined : new Set(extractMarkdownLinkSpans(doc.body, { skipCode: true }).map(span => span.start));
+  const occurrences: { link: Link; where: LinkFindingLocation }[] = [];
   const findings: LinkFinding[] = [];
-  const outsideCode = new Set(extractMarkdownLinkSpans(doc.body, { skipCode: true }).map((span) => span.start));
-  for (const span of extractMarkdownLinkSpans(doc.body)) {
-    if (span.image) continue;
-    const to = resolveConceptId(doc.id, span.href);
+  for (const { text, href, start, end } of spans) {
+    const to = resolveConceptId(doc.id, href, okfVersion);
     if (to !== null) {
-      links.push({ from: doc.id, to, text: span.text, href: span.href });
-      continue;
+      occurrences.push({ link: { from: doc.id, to, text, href }, where: { start, end } });
+    } else if (!outsideCode || outsideCode.has(start)) {
+      const finding = classifyUnresolved(doc.id, text, href, { start, end }, okfVersion);
+      if (finding) findings.push(finding);
     }
-    if (!outsideCode.has(span.start)) continue;
-    const finding = classifyUnresolved(doc.id, span.text, span.href, { start: span.start, end: span.end });
-    if (finding) findings.push(finding);
   }
-  findings.push(...wikilinkFindings(doc));
+  findings.push(...wikilinkFindings(doc, okfVersion));
+  return { occurrences, findings };
+}
+
+/** Pure body inspection. Omit the edition for the legacy scanner, which includes links in code. */
+export function inspectDocumentLinks(doc: OkfDocument, okfVersion?: string): DocumentLinkReport {
+  const { occurrences, findings } = inspectBody(doc, okfVersion);
   findings.sort((a, b) => (a.details.start ?? 0) - (b.details.start ?? 0));
-  return { links, findings };
+  return { links: occurrences.map(o => o.link), findings };
 }
 
 /**
@@ -328,9 +333,9 @@ export function linkTypeFinding(
  */
 export async function documentLinkReport(
   doc: OkfDocument,
-  opts: { readTarget: LinkTargetReader; registry?: KindRegistry },
+  opts: { readTarget: LinkTargetReader; registry?: KindRegistry; okfVersion?: string },
 ): Promise<DocumentLinkReport> {
-  const { links, findings } = inspectDocumentLinks(doc);
+  const { occurrences, findings } = inspectBody(doc, opts.okfVersion);
   const cache = new Map<ConceptId, Promise<OkfDocument | undefined>>();
   const read: LinkTargetReader = (id) => {
     let pending = cache.get(id);
@@ -341,7 +346,7 @@ export async function documentLinkReport(
     return pending;
   };
   const exists = async (id: ConceptId) => (await read(id)) !== undefined;
-  const rootReading = (path: string): ConceptId | null => (isBareRelative(path) ? resolveConceptId(doc.id, `/${path}`) : null);
+  const rootReading = (path: string): ConceptId | null => (isBareRelative(path) ? resolveConceptId(doc.id, `/${path}`, opts.okfVersion) : null);
 
   for (const finding of findings) {
     if (finding.code !== LINK_NOT_RECOGNIZED || finding.details.reason !== "missing-md-extension") continue;
@@ -357,11 +362,8 @@ export async function documentLinkReport(
 
   const declarations = opts.registry ? collectLinkDeclarations(opts.registry) : new Map<string, LinkTypeDeclaration[]>();
   const sourceType = docType(doc);
-  const spans = extractMarkdownLinkSpans(doc.body).filter((span) => !span.image && resolveConceptId(doc.id, span.href) !== null);
-  for (const [index, link] of links.entries()) {
-    if (isQualifiedHref(link.href)) continue; // a malformed okf: href is a cross-bundle finding, not a local edge
-    const span = spans[index]!;
-    const where = { start: span.start, end: span.end };
+  for (const { link, where } of occurrences) {
+    if (isQualifiedHref(link.href)) continue;
     const absent = await linkTargetAbsentFinding({ to: link.to, href: link.href, text: link.text, ...where }, read);
     if (absent) {
       const path = hrefPath(link.href);
@@ -376,5 +378,5 @@ export async function documentLinkReport(
     if (typed) findings.push(typed);
   }
   findings.sort((a, b) => (a.details.start ?? 0) - (b.details.start ?? 0));
-  return { links, findings };
+  return { links: occurrences.map(o => o.link), findings };
 }
