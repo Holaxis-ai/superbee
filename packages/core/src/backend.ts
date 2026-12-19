@@ -330,7 +330,7 @@ export class FilesystemBackend implements StorageBackend {
       // another process briefly replaces the root and then restores its original bytes.
       readAt: (edition) => {
         const read = (id: ConceptId, pass?: ObservationPass) => this.#readWithEdition(id, edition, pass);
-        return { read, readMany: ids => this.#readBatch(ids, read) };
+        return { read, readMany: ids => this.#readManyAt(ids, edition) };
       },
       readHeads: (ids, edition, onSkip) => {
         const read = async (id: ConceptId, pass?: ObservationPass) => {
@@ -367,7 +367,15 @@ export class FilesystemBackend implements StorageBackend {
     return { doc: { id, frontmatter, body }, version: versionOfBytes(raw) };
   }
 
-  async readMany(ids: ConceptId[]): Promise<ReadResult[]> {
+  readMany(ids: ConceptId[]): Promise<ReadResult[]> {
+    // Share metadata only within this batch, including absent/malformed roots. Deferring the
+    // lookup preserves document-before-root error ordering and avoids I/O for an empty batch.
+    let editionPromise: Promise<string | undefined> | undefined;
+    const edition = () => editionPromise ??= this.#readEdition();
+    return this.#readManyAt(ids, edition);
+  }
+
+  async #readManyAt(ids: ConceptId[], edition: () => Promise<string | undefined>): Promise<ReadResult[]> {
     // Validate the entire batch before any document or metadata I/O.
     for (const id of ids) assertSafeConceptId(id);
     const out: ReadResult[] = [];
@@ -376,10 +384,6 @@ export class FilesystemBackend implements StorageBackend {
       for (const id of ids) out.push(await this.read(id));
       return out;
     }
-    // Share metadata only within this batch, including absent/malformed roots. Deferring the
-    // lookup preserves document-before-root error ordering and avoids I/O for an empty batch.
-    let editionPromise: Promise<string | undefined> | undefined;
-    const edition = () => editionPromise ??= this.#readEdition();
     // One observation pass per batch, so each directory is listed once rather than twice per
     // document; a path the pass's end check reports is read again on its own.
     return this.#readBatch(ids, (id, pass) => this.#readWithEdition(id, edition, pass));
