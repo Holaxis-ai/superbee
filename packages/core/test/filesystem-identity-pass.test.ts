@@ -25,6 +25,7 @@ import { FilesystemIdentityAliasError } from "../src/errors.js";
 import {
   createNodeFilesystemIdentityPort,
   directoryWitnessTrusted,
+  isApfsDataVolume,
   observeExact,
   openObservationPass,
   probeExact,
@@ -226,6 +227,16 @@ test("end-of-pass listing reports every path verified against a listing a missed
   assert.deepEqual(await outcome(observeExact(scripted, SCRIPTED_ROOT, "items/item-7.md", (handle) => scripted.readAll(handle))), {
     error: "FilesystemIdentityAliasError",
   });
+});
+
+test("Darwin file stamps require one APFS answer for the system data mount", () => {
+  const data = "/System/Volumes/Data";
+  const row = `/dev/disk3s5  apfs  100  60  40  60%  ${data}`;
+  const header = "Filesystem Type 512-blocks Used Available Capacity Mounted on\n";
+  assert.equal(isApfsDataVolume(header + row + "\n"), true);
+  for (const invalid of ["", row.replace("apfs", "hfs"), row.replace(data, "/Volumes/Other"), row + "\n" + row]) {
+    assert.equal(isApfsDataVolume(header + invalid), false);
+  }
 });
 
 test("on Linux only known local filesystem types offer a directory witness; other platforms always do", () => {
