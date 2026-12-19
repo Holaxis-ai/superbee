@@ -17,10 +17,17 @@ import { backendFor } from "@superbee/core/bundle-ops";
 import { classifyChangedPath, listBlobs, readBlob, queryHeads, toPosix, type HeadResult, type SkippedDoc, type Bundle } from "@superbee/core";
 import { PAGE_BLOB_PREFIXES } from "./pages.js";
 
-/** A point-in-time map of every doc id -> version and every page-blob key -> version. */
-export interface Snapshot {
-  docs: Map<string, string>;
-  blobs: Map<string, string>;
+export interface HeadSnapshot {
+  readonly revision: string;
+  readonly okfVersion?: string;
+  readonly heads: readonly HeadResult[];
+  readonly skipped: readonly SkippedDoc[];
+}
+
+/** One completed scan. Core returns document heads in code-unit id order. */
+export interface Snapshot extends HeadSnapshot {
+  readonly rootVersion?: string;
+  readonly blobs: ReadonlyMap<string, string>;
 }
 
 /** The delta between two snapshots: what changed/appeared, and what was removed, on each side. */
@@ -33,13 +40,17 @@ export interface ChangeEvent {
 /** Diff two snapshots into a {@link ChangeEvent}. A key present in `next` with a different (or new) version is `changed`; a key only in `prev` is `removed`. Pure — the unit-tested core of the watcher. */
 export function diffSnapshots(prev: Snapshot, next: Snapshot): ChangeEvent {
   const docsChanged: { id: string; version: string }[] = [];
-  for (const [id, version] of next.docs) {
-    if (prev.docs.get(id) !== version) docsChanged.push({ id, version });
-  }
   const docsRemoved: string[] = [];
-  for (const id of prev.docs.keys()) {
-    if (!next.docs.has(id)) docsRemoved.push(id);
+  let reset = prev.rootVersion !== next.rootVersion || !isDeepStrictEqual(prev.skipped, next.skipped);
+  let i = 0;
+  for (const { id, version, frontmatter } of next.heads) {
+    while (i < prev.heads.length && prev.heads[i]!.id < id) docsRemoved.push(prev.heads[i++]!.id);
+    const prior = prev.heads[i]?.id === id ? prev.heads[i++] : undefined;
+    if (!prior || prior.version !== version) docsChanged.push({ id, version });
+    // An edition change during decoding can reinterpret the same bytes.
+    else if (!reset && !isDeepStrictEqual(prior.frontmatter, frontmatter)) reset = true;
   }
+  while (i < prev.heads.length) docsRemoved.push(prev.heads[i++]!.id);
   const blobsChanged: { key: string; version: string }[] = [];
   for (const [key, version] of next.blobs) {
     if (prev.blobs.get(key) !== version) blobsChanged.push({ key, version });
@@ -49,6 +60,7 @@ export function diffSnapshots(prev: Snapshot, next: Snapshot): ChangeEvent {
     if (!next.blobs.has(key)) blobsRemoved.push(key);
   }
   return {
+    ...(reset ? { reset: true as const } : {}),
     docs: { changed: docsChanged, removed: docsRemoved },
     blobs: { changed: blobsChanged, removed: blobsRemoved },
   };
@@ -61,15 +73,7 @@ export function isEmptyChange(e: ChangeEvent): boolean {
   );
 }
 
-/** Snapshot a local bundle: doc heads via `queryHeads` (no bodies), page-blob versions via `listBlobs` over each accepted page prefix (`views/` + the legacy `pages/` location) + `readBlob` (pages are small; only the hot-reloadable prefixes are scanned). Routes through core's engine wrappers, so the pluggable storage seam is honored. */
-export interface HeadSnapshot {
-  readonly revision: string;
-  readonly okfVersion?: string;
-  readonly heads: readonly HeadResult[];
-  readonly skipped: readonly SkippedDoc[];
-}
-
-export async function snapshotBundle(bundle: Bundle): Promise<Snapshot & HeadSnapshot & { rootVersion?: string }> {
+export async function snapshotBundle(bundle: Bundle): Promise<Snapshot> {
   // A malformed document is absent from the snapshot (it has no head to watch) rather than failing
   // every poll; it reappears as a change once it parses again.
   // Root bytes determine how even an unchanged document is decoded.
@@ -78,7 +82,7 @@ export async function snapshotBundle(bundle: Bundle): Promise<Snapshot & HeadSna
   const rootVersion = root?.version;
   const skipped: SkippedDoc[] = [];
   const heads = await queryHeads(bundle, {}, { onSkip: (row) => skipped.push(row) });
-  const docs = new Map<string, string>(heads.map((h) => [h.id, h.version]));
+  if (heads.some(({ id }, i) => i > 0 && heads[i - 1]!.id === id)) throw new Error("Duplicate document in snapshot");
   const blobs = new Map<string, string>();
   const keys: string[] = [];
   for (const prefix of PAGE_BLOB_PREFIXES) {
@@ -99,7 +103,7 @@ export async function snapshotBundle(bundle: Bundle): Promise<Snapshot & HeadSna
   if ((await store.readReserved("", "index.md"))?.version !== rootVersion) {
     throw new Error("Bundle root changed during scan");
   }
-  return { docs, blobs, heads, skipped, revision: randomUUID(), okfVersion: okfVersionOfStoredRoot(root), rootVersion };
+  return { blobs, heads, skipped, revision: randomUUID(), okfVersion: okfVersionOfStoredRoot(root), rootVersion };
 }
 
 export interface WatcherHandle {
@@ -123,7 +127,7 @@ export const HELD_HINT_MAX_WAIT_MS = 20_000;
 
 function hasEntriesBeneath(snapshot: Snapshot, relPath: string): boolean {
   const prefix = `${relPath}/`;
-  for (const id of snapshot.docs.keys()) if (id.startsWith(prefix)) return true;
+  for (const { id } of snapshot.heads) if (id.startsWith(prefix)) return true;
   for (const key of snapshot.blobs.keys()) if (key.startsWith(prefix)) return true;
   return false;
 }
@@ -206,14 +210,6 @@ export async function startWatcher(opts: WatcherOptions): Promise<WatcherHandle>
       const next = await scan();
       if (stopped) return;
       const change = diffSnapshots(last, next);
-      // Versions identify stored bytes. An edition change observed only
-      // during decoding can still give those bytes a different meaning.
-      if (last.rootVersion !== next.rootVersion || !isDeepStrictEqual(last.skipped, next.skipped) ||
-          (last.heads.length === next.heads.length && next.heads.some((head, i) => {
-            const prior = last.heads[i]!;
-            return head.id === prior.id && head.version === prior.version &&
-              !isDeepStrictEqual(head.frontmatter, prior.frontmatter);
-          }))) change.reset = true;
       const { changed, removed } = change.docs;
       const moved = change.reset || changed.length || removed.length;
       last = { ...next, revision: moved ? next.revision : last.revision };
