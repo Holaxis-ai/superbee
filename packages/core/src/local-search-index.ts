@@ -682,8 +682,18 @@ async function refresh(
   // Only the native reader can check for cancellation inside a larger observation pass.
   const batchLimit = context ? MAX_OBSERVATION_BATCH : SIGNAL_INTERVAL;
   let reads = 0;
+  // A host stop can look like a file error, or lose the race to a malformed sibling.
+  // Keep it distinct and sticky across retries until the concurrent reads drain.
+  let interrupted: Error | undefined;
   const checkRead = () => {
-    if (++reads % SIGNAL_INTERVAL === 0) stopIfAsked(stop);
+    if (interrupted) throw interrupted;
+    if (++reads % SIGNAL_INTERVAL === 0) {
+      try { stopIfAsked(stop); }
+      catch (cause) {
+        interrupted = new Error("Index read interrupted", { cause });
+        throw interrupted;
+      }
+    }
   };
   const reader = context?.readAt(async () => okfVersion, stop ? checkRead : undefined) ?? backend;
   const manifest = new Map<string, ManifestRow>();
@@ -728,7 +738,10 @@ async function refresh(
       (skip) => void malformed.set(skip.id, skip),
       undefined,
       links ? (skip) => void denied.set(skip.id, skip) : undefined,
-    );
+    ).catch(error => {
+      if (interrupted) throw interrupted.cause;
+      throw error;
+    });
     let next = 0;
     for (const [position, { id, stamp }] of batch.entries()) {
       if (position % SIGNAL_INTERVAL === 0) stopIfAsked(stop);
