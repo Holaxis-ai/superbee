@@ -107,7 +107,12 @@ test("an approved View uses the workspace link index and sees later edits, inclu
     const link = (text: string) => writeFile(file, `---\ntype: Note\n---\n[${text}](offsite.md)\n`);
     await link("cites");
     const view = await workspace.open({ title: "References", html: "<p>References</p>", access: "bundle-read" });
-    const params = { to: "notes/offsite" };
+    // A link parse failure outside both endpoints must not block this View, even on fallback.
+    await writeFile(path.join(dir, "other.md"), `---
+type: Note
+---
+[x](notes/agenda.md) ${"a".repeat(270_000)}`);
+    const params = { from: "notes/", to: "notes/offsite" };
     const read = async () => (await workspace.request(view.id, { bridge: "v0", type: "edges", id: "r", params })).reply;
     assert.equal((await read())?.type, "error");
     await assert.rejects(stat(index), { code: "ENOENT" });

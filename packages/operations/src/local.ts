@@ -7,7 +7,7 @@
  */
 import { builtinRecipeSource } from "@superbee/core/builtin-recipes";
 import { BUNDLE_NAME_DOC_ID, BUNDLE_NAME_DOC_TYPE, declaredBundleId } from "@superbee/core/dependencies";
-import type { EdgeSource } from "@superbee/core/edges";
+import type { EdgeSelectionV1, EdgeSource } from "@superbee/core/edges";
 import { docVersions, edgeSourceFromBackend, query, queryHeads } from "@superbee/core/engine";
 import { stringifyDoc, type Frontmatter } from "@superbee/core/document-codec";
 import { FilesystemBackend } from "@superbee/core/filesystem";
@@ -76,9 +76,9 @@ function compareCodePoints(a: string, b: string): number {
  * source: one operation's reads see one set of facts. A document whose frontmatter does not parse
  * has no links here, as it would have none in an index.
  */
-export function localEdgeSource(store: StorageBackend): EdgeSource {
+export function localEdgeSource(store: StorageBackend, selection?: EdgeSelectionV1): EdgeSource {
   let built: Promise<EdgeSource> | undefined;
-  const source = () => (built ??= edgeSourceFromBackend(store, { onSkip: () => {} }));
+  const source = () => (built ??= edgeSourceFromBackend(store, { onSkip: () => {}, ...(selection && { selection }) }));
   return {
     edges: async (selection, limit, after) => (await source()).edges(selection, limit, after),
     heads: async (ids) => (await source()).heads(ids),
@@ -245,7 +245,7 @@ export function localToolLister(offered: readonly string[]): InspectPorts["offer
 
 /** Builds an edge source over a store, for one operation. Core's in-memory source
  * ({@link localEdgeSource}) is the default; a door may hand in another, such as its disk index. */
-export type EdgeSourceBuilder = (store: StorageBackend) => EdgeSource;
+export type EdgeSourceBuilder = (store: StorageBackend, selection?: EdgeSelectionV1) => EdgeSource;
 
 /** Builds a search source over a store. Core's in-memory source is the default; a door may hand in
  * another, such as a disk-backed index. */
@@ -310,8 +310,8 @@ export function localPorts(
   } = {},
 ) {
   const offered = options.operations ?? localOperations.map(({ contract }) => contract.id);
-  const edges = () => (options.edgeSource ?? localEdgeSource)(store);
-  return {
+  const edges = (selection?: EdgeSelectionV1) => (options.edgeSource ?? localEdgeSource)(store, selection);
+  const ports = {
     store,
     recipeSources: options.recipeSources ?? [builtinRecipeSource()],
     ...(options.actor === undefined ? {} : { actor: options.actor }),
@@ -338,6 +338,9 @@ export function localPorts(
     },
     ...(options.searchScope === undefined ? {} : { searchScope: options.searchScope }),
   };
+  // Spreading these ports captures a fixed source. Never copy a factory alongside it
+  // that could silently replace that snapshot or bypass a caller's restricted source.
+  return Object.defineProperty(ports, "edgesFor", { value: edges });
 }
 
 export type LocalPorts = ReturnType<typeof localPorts>;

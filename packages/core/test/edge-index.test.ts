@@ -13,7 +13,7 @@ import { promisify } from "node:util";
 
 import { FilesystemBackend } from "../src/backend.js";
 import type { SkippedDoc } from "../src/document-scan.js";
-import { findEdges, type EdgeSelectionV1, type EdgeSource } from "../src/edges/index.js";
+import { edgeSelection, findEdges, type EdgeSelectionV1, type EdgeSource } from "../src/edges/index.js";
 import { edgeSourceFromBackend } from "../src/engine.js";
 import { relationshipPage } from "../src/relationships.js";
 import { searchDocuments, searchSourceFromBackend } from "../src/search/index.js";
@@ -115,6 +115,51 @@ for (const edition of ["0.2", "0.3"])
     });
   });
 
+for (const edition of ["0.2", "0.3"])
+  test(`OKF ${edition}: an endpoint refresh keeps complete link positions and leaves other sources intact`, async () => {
+    await withBundle(edition, async (fixture) => {
+      const selection = edgeSelection({ from: "notes/", to: ["tasks/b", "tasks/gone"] });
+      await put(fixture, "notes/a", doc("type: Note", "[outside](../other/c.md) [b](../tasks/b.md) [gone](../tasks/gone.md) [again](../tasks/b.md)"));
+      await put(fixture, "tasks/b", doc("type: Task", ""));
+      await put(fixture, "other/c", doc("type: Other", "[back](../notes/a.md)"));
+      const builds: number[] = [];
+      const index = await openLocalSearchIndex({ ...fixture, onBuild: n => builds.push(n) });
+      try {
+        const scoped = () => index.edgeSource({ selection });
+        const first = await scoped().edges(selection, 1);
+        assert.deepEqual(builds, [2]);
+        assert.ok(first.status === "ready" && first.more);
+        assert.deepEqual(first.next, { from: "notes/a", ordinal: 1 });
+        const expected = edition === "0.3" ? ["again"] : ["gone", "again"];
+        for (const source of [scoped(), await edgeSourceFromBackend(fixture.backend, { selection })]) {
+          const rest = await source.edges(selection, 10, first.next);
+          assert.ok(rest.status === "ready");
+          assert.deepEqual(rest.edges.map(row => row.text), expected);
+          assert.equal((await source.edges({ from: selection.from! })).status, "pending");
+          assert.equal((await source.heads(["other/c"])).status, "pending");
+          assert.equal((await source.walk(["notes/a"], 1, 10)).status, "pending");
+        }
+        const full = await index.edgeSource().edges({});
+        assert.ok(full.status === "ready");
+        assert.deepEqual(full.edges.map(row => row.text), ["outside", "b", ...expected, "back"]);
+        await unlink(path.join(fixture.root, "tasks/b.md"));
+        const removed = await scoped().edges(selection);
+        assert.ok(removed.status === "ready");
+        assert.equal(removed.edges.length, edition === "0.3" ? 0 : 3);
+        await put(fixture, "tasks/b", doc("title: Untyped", ""));
+        assert.deepEqual(await scoped().edges(selection), removed);
+        await put(fixture, "tasks/b", doc("type: Task", ""));
+        assert.deepEqual(await scoped().edges(selection, 1), first);
+        await unlink(path.join(fixture.root, "notes/a.md"));
+        assert.deepEqual(await scoped().edges(selection), { status: "ready", edges: [], more: false });
+        assert.deepEqual((await searchDocuments(index, { query: "back" })).hits.map(hit => hit.id), ["other/c"]);
+        assert.deepEqual(builds, [2], "a narrow refresh must not evict unrelated rows");
+      } finally {
+        index.close();
+      }
+    });
+  });
+
 test("a document whose links cannot be derived fails a link read with Core's error, and is still searched", async () => {
   await withBundle("0.3", async (fixture) => {
     await writeCorpus(fixture);
@@ -122,6 +167,10 @@ test("a document whose links cannot be derived fails a link read with Core's err
     await put(fixture, "notes/huge", doc("type: Note", `huge [x](../tasks/a.md) ${"a".repeat(270_000)}`));
     const index = await openLocalSearchIndex(fixture);
     try {
+      const selection = edgeSelection({ from: "tasks/", to: "people/p" });
+      const narrow = await index.edgeSource({ selection }).edges(selection);
+      assert.ok(narrow.status === "ready" && narrow.edges.length === 1);
+      assert.deepEqual(await (await edgeSourceFromBackend(fixture.backend, { selection })).edges(selection), narrow);
       const memory = await edgeSourceFromBackend(fixture.backend).then(
         () => assert.fail("the in-memory read derives every document"),
         (error: Error) => error,

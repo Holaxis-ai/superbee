@@ -18,7 +18,9 @@ import { parseQualifiedLinks } from "./qualified-links.js";
 import { assertSafeConceptId, isReservedFile, pathFromConceptId } from "./paths.js";
 import { okfVersionOfRootIndex } from "./portable-frontmatter.js";
 import { MAX_RELATIONSHIP_PAGE_ROWS, relationshipPage, relationshipProjectionForEdition, resolveRelationshipSources, type IndexedRelationshipPage, type RelationshipPosition, type RelationshipProjection, type RelationshipSource } from "./relationships.js";
-import { edgeSelection, findEdges, memoryEdgeSource, type EdgeSource } from "./edges/index.js";
+import { edgeScope } from "./edges/find.js";
+import { scopedMemoryEdgeSource } from "./edges/memory-source.js";
+import { edgeSelection, findEdges, memoryEdgeSource, type EdgeSelectionV1, type EdgeSource } from "./edges/index.js";
 import { matchesFilter } from "./query-filter.js";
 import type {
   BlobKey,
@@ -203,10 +205,24 @@ function parseRelationshipBodyLinks(doc: OkfDocument, projection: RelationshipPr
   return resolveDocumentLinks(doc.id, bodyLinks, "0.3");
 }
 
-/** The bundle's derived link facts as an edge source, read now: a folder's cached facts, or every
- * document parsed. Unreadable documents are left out and reported to `options.onSkip`. */
-export async function edgeSourceFromBackend(backend: StorageBackend, options: QueryOptions = {}): Promise<EdgeSource> {
-  return memoryEdgeSource(await readRelationshipSources(backend, options));
+/** Read links from a folder's cached facts or the documents themselves. With both endpoints
+ * specified, read and report skips only for their union. Wider reads then return pending. */
+export async function edgeSourceFromBackend(
+  backend: StorageBackend,
+  options: QueryOptions & { readonly selection?: EdgeSelectionV1 } = {},
+): Promise<EdgeSource> {
+  const scope = edgeScope(options.selection);
+  if (!scope) {
+    const indexed = await backend.relationshipSources?.(options);
+    if (indexed !== undefined) return memoryEdgeSource(indexed);
+  }
+  const ids = scope && (await backend.list()).filter(scope.includes);
+  const [docs, edition] = await Promise.all([
+    scanDocuments(backend, undefined, options, ids),
+    readBundleOkfVersion(backend, { allowMalformedRoot: true }),
+  ]);
+  const sources = docs.map(({ doc }) => relationshipSource(doc, edition));
+  return scope ? scopedMemoryEdgeSource(sources, scope) : memoryEdgeSource(resolveRelationshipSources(sources, edition));
 }
 
 export async function queryEdges(
@@ -232,16 +248,6 @@ export async function readRelationshipPage(
     throw new InvalidInputError(`Relationship page limit must be between 1 and ${MAX_RELATIONSHIP_PAGE_ROWS}.`);
   }
   return relationshipPage(await edgeSourceFromBackend(backend, options), documentId, limit, after);
-}
-
-async function readRelationshipSources(backend: StorageBackend, options: QueryOptions): Promise<RelationshipSource[]> {
-  const indexed = await backend.relationshipSources?.(options);
-  if (indexed !== undefined) return indexed;
-  const [docs, edition] = await Promise.all([
-    query(backend, {}, options),
-    readBundleOkfVersion(backend, { allowMalformedRoot: true }),
-  ]);
-  return resolveRelationshipSources(docs.map(doc => relationshipSource(doc, edition)), edition);
 }
 
 function trimmedString(value: unknown): string | null {

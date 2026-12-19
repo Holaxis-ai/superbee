@@ -28,6 +28,18 @@ export function edgeSelection(filter: EdgeFilter): EdgeSelectionV1 {
   return { ...(from ? { from } : {}), ...(to ? { to } : {}), ...(filter.text === undefined ? {} : { text: filter.text }) };
 }
 
+/** Only a two-sided read bounds both authored links and their target metadata.
+ * Capture the union before any I/O. Wider requests must never see unrefreshed rows. */
+export function edgeScope(selection?: EdgeSelectionV1) {
+  if (!selection?.from || !selection.to) return undefined;
+  const ids = new Set([...selection.from.ids, ...selection.to.ids]);
+  const prefixes = [...selection.from.prefixes, ...selection.to.prefixes];
+  const underPrefix = (id: string) => prefixes.some(prefix => id.startsWith(prefix));
+  const includes = (id: string) => ids.has(id) || underPrefix(id);
+  const covers = (facet?: EdgeFacetV1) => !!facet && facet.ids.every(includes) && facet.prefixes.every(underPrefix);
+  return { includes, covers: ({ from, to }: EdgeSelectionV1) => covers(from) && covers(to) };
+}
+
 const byFromToText = (a: Pick<Link, "from" | "to" | "text">, b: Pick<Link, "from" | "to" | "text">) =>
   compareCodePoints(a.from, b.from) || compareCodePoints(a.to, b.to) || compareCodePoints(a.text, b.text);
 

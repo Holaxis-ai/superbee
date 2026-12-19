@@ -73,6 +73,12 @@ test("edges: Core's rows for the selectors, in written order, with only from, to
     { from: "tasks/a", to: "notes/n", text: "notes" },
   ]);
   assert.equal(all.edges.length, 4);
+  // A caller can bind a narrower source. A selector must not reopen the original store.
+  const input = { from: "tasks/", to: "people/bob" };
+  const op = localOperations.find(entry => entry.contract.id === "documents.edges.v1")!;
+  const restricted = { ...localPorts(store), edges: localEdgeSource(new MemoryBackend()) };
+  assert.deepEqual(data(await op.answer(input, restricted, context())).edges, []);
+  assert.equal(data(await run("documents.edges.v1", input, store)).edges.length, 2);
   assert.deepEqual(data(await run("documents.edges.v1", { to: "people/bob" }, store)).edges, [
     { from: "tasks/a", to: "people/bob", text: "Bob" },
     { from: "tasks/b", to: "people/bob", text: "owner" },

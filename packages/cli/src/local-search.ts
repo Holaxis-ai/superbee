@@ -16,7 +16,7 @@ import path from "node:path";
 import { foldPath, type Bundle, type Link, type SkippedDoc } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
 import { EdgeSourceMoved } from "@superbee/operations/local";
-import type { EdgeSource } from "@superbee/core/edges";
+import type { EdgeSelectionV1, EdgeSource } from "@superbee/core/edges";
 import { edgeSourceFromBackend, type QueryOptions } from "@superbee/core/engine";
 import {
   SearchBroadQueryError,
@@ -187,6 +187,8 @@ export function localReadStore(store: StorageBackend, home: UserStateInput = hom
 
 type Opened = { readonly index: LocalSearchIndexV1 } | { readonly unavailable: IndexUnavailable };
 
+type LocalEdgeOptions = Pick<QueryOptions, "onSkip"> & { readonly selection?: EdgeSelectionV1 };
+
 /**
  * The local search of one bundle folder. `source()` answers one search: the disk index when it can,
  * else the in-memory source with one note on stderr per `LocalSearch`. The index opens on the first
@@ -250,7 +252,7 @@ export class LocalSearch {
    * Never switch readers underneath an answer. Only the owner of the buffered
    * result can safely discard it and start over.
    */
-  edges(store: StorageBackend = backendFor(this.#bundle), options: Pick<QueryOptions, "onSkip"> = {}): EdgeSource {
+  edges(store: StorageBackend = backendFor(this.#bundle), options: LocalEdgeOptions = {}): EdgeSource {
     let chosen: Promise<EdgeSource> | undefined;
     const ready = async <T extends { readonly status: string }>(read: (source: EdgeSource) => Promise<T>): Promise<T> => {
       const result = await read(await (chosen ??= this.#edgeSource(store, options)));
@@ -264,11 +266,11 @@ export class LocalSearch {
     };
   }
 
-  async #edgeSource(store: StorageBackend, options: Pick<QueryOptions, "onSkip">): Promise<EdgeSource> {
+  async #edgeSource(store: StorageBackend, options: LocalEdgeOptions): Promise<EdgeSource> {
     const source = await this.#withIndex(store, async (index) => {
       // A failed prime falls back to memory, which reports its own skips.
       const skipped: SkippedDoc[] = [];
-      const source = index.edgeSource(options.onSkip === undefined ? {} : { onSkip: row => skipped.push(row) });
+      const source = index.edgeSource(options.onSkip === undefined ? options : { ...options, onSkip: row => skipped.push(row) });
       // Its first read refreshes the file; an index that cannot be used says so here, before any answer.
       if ((await source.heads([])).status === "pending") throw new EdgeSourceMoved();
       for (const row of skipped) options.onSkip?.(row);

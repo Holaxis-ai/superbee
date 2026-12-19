@@ -5,6 +5,7 @@
 import { compareCodePoints } from "../code-point-order.js";
 import type { RelationshipSource } from "../relationships.js";
 import type { Link } from "../types.js";
+import type { edgeScope } from "./find.js";
 import { assertEdgeReadBounds } from "./read-bounds.js";
 import type { EdgeFacetV1, EdgeHeadV1, EdgePositionV1, EdgeSelectionV1, EdgeSource, EdgeStepV1 } from "./source.js";
 import { assertWalkBounds } from "./walk.js";
@@ -23,7 +24,14 @@ function ascending(positions: Iterable<number>): number[] {
  * `resolveRelationshipSources`): every source is a node, and its links are the rows it answers.
  */
 export function memoryEdgeSource(sources: readonly RelationshipSource[]): EdgeSource {
-  const ordered = [...sources].sort((a, b) => compareCodePoints(a.id, b.id));
+  return scopedMemoryEdgeSource(sources, undefined);
+}
+
+/** Scoped reads keep the original written positions, including gaps for unresolved links,
+ * so an index cursor still works when the disk becomes unavailable between pages. */
+export function scopedMemoryEdgeSource(sources: readonly RelationshipSource[], scope: ReturnType<typeof edgeScope>): EdgeSource {
+  const conceptsOnly = scope && sources.some(source => source.concept === true);
+  const ordered = (scope ? sources.filter(source => source.concept !== false) : [...sources]).sort((a, b) => compareCodePoints(a.id, b.id));
   const rows: Link[] = [];
   const bySource = new Map<string, readonly [number, number]>();
   const heads = new Map<string, EdgeHeadV1>();
@@ -74,6 +82,7 @@ export function memoryEdgeSource(sources: readonly RelationshipSource[]): EdgeSo
   return Object.freeze({
     async edges(selection: EdgeSelectionV1, limit = Infinity, after?: EdgePositionV1) {
       assertEdgeReadBounds(limit, after);
+      if (scope && !scope.covers(selection)) return { status: "pending" as const };
       const candidates = selection.from ? seek(selection.from, "from") : selection.to ? seek(selection.to, "to") : undefined;
       // Rows are held in the interface's order, so the rows past `after` are those from `first` on.
       const first = after === undefined ? 0 : firstAfter(after);
@@ -83,6 +92,7 @@ export function memoryEdgeSource(sources: readonly RelationshipSource[]): EdgeSo
       for (const position of candidates ?? rows.keys()) {
         if (position < first) continue;
         const row = rows[position]!;
+        if (conceptsOnly && !heads.has(row.to)) continue;
         if (!matches(row.from, selection.from) || !matches(row.to, selection.to)) continue;
         if (selection.text !== undefined && row.text !== selection.text) continue;
         if (edges.length === limit) {
@@ -97,6 +107,7 @@ export function memoryEdgeSource(sources: readonly RelationshipSource[]): EdgeSo
       return { status: "ready" as const, edges, more, next: { from, ordinal: last - bySource.get(from)![0] } };
     },
     async heads(ids: readonly string[]) {
+      if (scope && !ids.every(scope.includes)) return { status: "pending" as const };
       const found = new Map<string, EdgeHeadV1>();
       for (const id of ids) {
         const head = heads.get(id);
@@ -106,6 +117,7 @@ export function memoryEdgeSource(sources: readonly RelationshipSource[]): EdgeSo
     },
     async walk(start: readonly string[], hops: number, limit: number) {
       assertWalkBounds(start, hops, limit);
+      if (scope) return { status: "pending" as const };
       const reached = new Set<string>();
       let frontier: string[] = [];
       for (const id of start)
