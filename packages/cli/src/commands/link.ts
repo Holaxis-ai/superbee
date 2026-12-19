@@ -885,44 +885,25 @@ async function linkShow(
   const bundle = await openBundle(values.dir);
   if (!impossibleExactId) id = await resolveConceptIdCliArgument(bundle, rawId);
 
-  // Both directions come from one operation, `documents.edges.v1`: outbound with `from`, backlinks
-  // with `to`, so both follow the edition's one rule for which links are edges. Backlinks are valid
-  // even for a not-yet-written target. The source document itself is read with `documents.read.v1`,
-  // for whether it exists and for its cross-bundle (okf://) links, which are not edges here.
-  let qualified: QualifiedLink[] = [];
-  let exists = !impossibleExactId;
-  if (!impossibleExactId) {
-    const source = await readSource(bundle, id);
-    if (source === undefined) {
-      // No document at this id YET. NOT an error — a concept can be CITED before it is written
-      // (backlinks stay meaningful). Report `exists:false` so an agent can distinguish "doc exists,
-      // zero outbound links" from "no doc here" — which a bare outbound_count:0 could not.
-      exists = false;
-    } else {
-      qualified = parseQualifiedLinks(source, await readBundleOkfVersion(bundle, { allowMalformedRoot: true }));
-    }
-  }
-
+  // Backlinks remain meaningful for missing documents. Re-read the local source
+  // on restart too, so a hint cannot retain qualified links from a discarded attempt.
   const skipped: SkippedDoc[] = [];
-  let outbound: Edge[] = [];
-  let inbound: Edge[] = [];
-  let textsPresent: string[] = [];
-  // A trailing slash names no document: it links nowhere and nothing cites it.
-  if (!impossibleExactId) {
-    await commandEdges(bundle, local, skipped, async (read) => {
+  const { exists, outbound, inbound, qualified, textsPresent } = impossibleExactId
+    ? { exists: false, outbound: [], inbound: [], qualified: [], textsPresent: [] }
+    : await commandEdges(bundle, local, skipped, async (read) => {
+      const source = await readSource(bundle, id);
+      const remote = source ? parseQualifiedLinks(source, await readBundleOkfVersion(bundle, { allowMalformedRoot: true })) : [];
       const exact = textFilter === undefined ? {} : { text: textFilter };
-      outbound = await read({ from: id, ...exact });
-      inbound = await read({ to: id, ...exact });
-      // Distinct link texts across BOTH directions when `--text` matched nothing — fuel for the
-      // near-miss hint below. Exact match means a typo ('contain' for 'contains') would otherwise
-      // read as an empty graph; naming what IS there mirrors `doc read --field`'s absent-field behavior.
-      if (textFilter !== undefined && outbound.length === 0 && inbound.length === 0) {
+      const outbound = await read({ from: id, ...exact });
+      const inbound = await read({ to: id, ...exact });
+      const qualified = textFilter === undefined ? remote : remote.filter((row) => row.text === textFilter);
+      let textsPresent: string[] = [];
+      if (textFilter !== undefined && !outbound.length && !inbound.length && !qualified.length) {
         const every = [...(await read({ from: id }).catch(optionalHint)), ...(await read({ to: id }).catch(optionalHint))];
-        textsPresent = [...new Set([...every, ...qualified].map((l) => l.text))].sort((a, b) => a.localeCompare(b));
+        textsPresent = [...new Set([...every, ...remote].map((row) => row.text))].sort((a, b) => a.localeCompare(b));
       }
+      return { exists: source !== undefined, outbound, inbound, qualified, textsPresent };
     });
-  }
-  if (textFilter !== undefined) qualified = qualified.filter((l) => l.text === textFilter);
   const qualifiedRows = await qualifiedOutboundRows(bundle, qualified, {
     withValues: values.with ?? [],
     withDeps: values["with-deps"] === true,

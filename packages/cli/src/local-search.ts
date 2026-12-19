@@ -13,7 +13,7 @@ import { lstat, mkdir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { foldPath, type Bundle, type Link } from "@superbee/core";
+import { foldPath, type Bundle, type Link, type SkippedDoc } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
 import { EdgeSourceMoved } from "@superbee/operations/local";
 import type { EdgeSource } from "@superbee/core/edges";
@@ -274,9 +274,12 @@ export class LocalSearch {
 
   async #edgeSource(store: StorageBackend, options: Pick<QueryOptions, "onSkip">): Promise<EdgeSource> {
     const source = await this.#withIndex(store, async (index) => {
-      const source = index.edgeSource(options.onSkip === undefined ? {} : { onSkip: options.onSkip });
+      // A failed prime falls back to memory, which reports its own skips.
+      const skipped: SkippedDoc[] = [];
+      const source = index.edgeSource(options.onSkip === undefined ? {} : { onSkip: row => skipped.push(row) });
       // Its first read refreshes the file; an index that cannot be used says so here, before any answer.
       if ((await source.heads([])).status === "pending") throw new EdgeSourceMoved();
+      for (const row of skipped) options.onSkip?.(row);
       return source;
     });
     return source ?? edgeSourceFromBackend(store, options);

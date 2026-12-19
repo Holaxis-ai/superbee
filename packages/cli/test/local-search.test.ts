@@ -140,15 +140,17 @@ test("link show and link list read through the same index, and in memory with on
   }
 });
 
-for (const when of ["before reading", "between pages", "between directions"]) {
+for (const when of ["before reading", "between pages", "between directions", "before hints"]) {
   test(`link show discards all buffered rows and skips on a refresh ${when}`, async () => {
     const { dir, home, cleanup } = await fixture();
     try {
       await writeFile(path.join(dir, "notes/beta.md"), "---\ntype: Note\n---\n[cites](alpha.md)\n");
       const { openLocalSearchIndex: open } = await import("@superbee/core/search-index");
       const alpha = path.join(dir, "notes/alpha.md");
+      const hint = when === "before hints";
+      if (hint) await writeFile(path.join(dir, "index.md"), "---\nokf_version: '0.3'\n---\n");
       const links = when === "between pages" ? 1001 : 1;
-      await writeFile(alpha, "---\ntype: Note\n---\n" + "[old](beta.md) ".repeat(links));
+      await writeFile(alpha, "---\ntype: Note\n---\n" + "[old](beta.md) ".repeat(links) + "[old remote](okf://beers/beers/little-whale.md)");
       let sources = 0;
       let pending = 0;
       // The first call primes the index. The second reads the first outbound page.
@@ -163,8 +165,8 @@ for (const when of ["before reading", "between pages", "between directions"]) {
             const after = async <T extends { status: string }>(read: Promise<T>): Promise<T> => {
               const answer = await read;
               if (answer.status === "pending") pending += 1;
-              if (++calls === (when === "before reading" ? 1 : 2)) {
-                await writeFile(alpha, "---\ntype: Note\n---\n[new](../people/bob.md)\n");
+              if (++calls === (when === "before reading" ? 1 : hint ? 3 : 2)) {
+                await writeFile(alpha, "---\ntype: Note\n---\n[new](../people/bob.md) [new remote](okf://beers/beers/little-whale.md)\n");
                 await writeFile(path.join(dir, "broken/bad.md"), "---\ntype: Note\n---\nfixed\n");
                 const other = await open(options);
                 await other.edgeSource({ onSkip: () => {} }).heads([]);
@@ -181,10 +183,18 @@ for (const when of ["before reading", "between pages", "between directions"]) {
         };
       };
       let out = "";
-      await link(["show", "notes/alpha", "--dir", dir, "--json"], { stdout: (s) => void (out += s), local: { home, openIndex: racing } });
+      let pulls = 0;
+      await link(["show", "notes/alpha", "--dir", dir, "--json", ...(hint ? ["--text", "miss"] : [])], {
+        stdout: (s) => void (out += s), local: { home, openIndex: racing }, autoPull: async () => { pulls++; },
+      });
+      assert.equal(pulls, 1);
       assert.equal(pending, 1, "the race happened");
       assert.equal(sources, 2, "the read moved to a new source once");
       assert.equal(JSON.parse(out).skipped, undefined);
+      if (hint) {
+        assert.match(JSON.parse(out).help.join(" "), /new remote/);
+        return;
+      }
       assert.deepEqual(JSON.parse(out).outbound, [{ to: "people/bob", text: "new" }]);
       assert.deepEqual(JSON.parse(out).backlinks, [{ from: "notes/beta", text: "cites" }]);
     } finally {
@@ -192,6 +202,30 @@ for (const when of ["before reading", "between pages", "between directions"]) {
     }
   });
 }
+
+test("an index that fails after reporting skips leaves only the fallback's skips", async () => {
+  const { dir, home, cleanup } = await fixture();
+  try {
+    const { openLocalSearchIndex: open } = await import("@superbee/core/search-index");
+    const openIndex: typeof open = async (options) => {
+      const index = await open(options);
+      return { ...index, edgeSource(opts) {
+        const source = index.edgeSource(opts);
+        return { ...source, async heads(ids) {
+          await source.heads(ids);
+          throw new LocalSearchIndexUnavailableError("index-unusable");
+        } };
+      } };
+    };
+    let out = "";
+    await link(["list", "--dir", dir, "--json"], {
+      stdout: (s) => void (out += s), local: { home, openIndex, stderr: () => {} },
+    });
+    assert.deepEqual(JSON.parse(out).skipped.map((row: { id: string }) => row.id), ["broken/bad"]);
+  } finally {
+    await cleanup();
+  }
+});
 
 test("the index lives under the private state root, one file per bundle folder, and nothing is written in the bundle", async () => {
   const one = await fixture();
