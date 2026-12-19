@@ -194,7 +194,7 @@ interface UiRuntime {
   actions?: TrustedActionService;
   sse: SseHub;
   watcher?: WatcherHandle;
-  starting?: Promise<void>;
+  discoveryWaiters?: Set<() => void>;
   home?: { revision: string; select: ReturnType<typeof prepareHome> };
   shutdown: AbortController;
   management?: {
@@ -476,7 +476,7 @@ function mintFailureResponse(options: UiServerOptions, registryId: string, error
   return jsonError(500, "RUNTIME", "the View could not be launched");
 }
 
-async function handleMint(req: Request, runtime: UiRuntime, options: UiServerOptions): Promise<Response> {
+async function handleMint(req: Request, res: ServerResponse, runtime: UiRuntime, options: UiServerOptions): Promise<Response> {
   let payload: { registryId?: unknown };
   try {
     payload = (await req.json()) as { registryId?: unknown };
@@ -493,7 +493,7 @@ async function handleMint(req: Request, runtime: UiRuntime, options: UiServerOpt
   const registryId = typeof payload.registryId === "string" ? payload.registryId.trim() : "";
   if (!registryId) return jsonError(400, "USAGE", "request body must include a non-empty registryId");
 
-  await waitForDiscovery(runtime);
+  await waitForDiscovery(runtime, res);
   let launch: Awaited<ReturnType<typeof mintActiveViewLaunch>>;
   try {
     launch = await mintActiveViewLaunch(options.bundle, runtime.launches, registryId);
@@ -772,16 +772,27 @@ function listingData(data: ListingData) {
   return actionJson({ ok: true, data });
 }
 
-async function waitForDiscovery(runtime: UiRuntime) {
-  await runtime.starting;
+// Forget closed sockets even if the initial walk never settles.
+async function waitForDiscovery(runtime: UiRuntime, res: ServerResponse) {
+  const waiting = runtime.discoveryWaiters;
+  if (waiting && !res.destroyed) await new Promise<void>(resolve => {
+    const release = () => {
+      waiting.delete(release);
+      res.off("close", release);
+      resolve();
+    };
+    waiting.add(release);
+    res.once("close", release);
+  });
   runtime.shutdown.signal.throwIfAborted();
+  if (res.destroyed) throw new Error("Reader disconnected");
 }
 
-async function readListing(req: Request, options: UiServerOptions, runtime: UiRuntime): Promise<Response> {
+async function readListing(req: Request, res: ServerResponse, options: UiServerOptions, runtime: UiRuntime): Promise<Response> {
   const request = await trustedPayload(req, ["home"], "listing", ["titles"], ["after"]);
   if (request instanceof Response) return request;
   if (!validListing(request)) return jsonError(400, "USAGE", "Invalid listing request");
-  await waitForDiscovery(runtime);
+  await waitForDiscovery(runtime, res);
   const inventory = runtime.watcher?.current();
   const { signal } = runtime.shutdown;
   if (!inventory || !options.selectInventory || "after" in request) {
@@ -810,7 +821,7 @@ async function readListing(req: Request, options: UiServerOptions, runtime: UiRu
   return listingData(request.home.revision === revision ? { unchanged: revision } : { home: { ...home.select(request.home), revision } });
 }
 
-async function runOperation(req: Request, options: UiServerOptions, runtime: UiRuntime): Promise<Response> {
+async function runOperation(req: Request, res: ServerResponse, options: UiServerOptions, runtime: UiRuntime): Promise<Response> {
   const payload = await trustedPayload(req, ["operationId", "input"], "operation");
   if (payload instanceof Response) return payload;
   const operationId = payload.operationId;
@@ -823,7 +834,7 @@ async function runOperation(req: Request, options: UiServerOptions, runtime: UiR
   }
   // A single document uses the store directly. Discovery and relationship
   // queries must not start a competing walk while the catalog is being built.
-  if (operationId !== "documents.read.v1") await waitForDiscovery(runtime);
+  if (operationId !== "documents.read.v1") await waitForDiscovery(runtime, res);
   return actionJson(await options.runOperation(operationId, payload.input, runtime.shutdown.signal));
 }
 
@@ -977,6 +988,12 @@ async function handleRequest(
       ? { "set-cookie": sessionCookieHeader(sessionSecret, options.sessionCookieName) }
       : {};
     runtime.sse.add(res, cookieHeaders);
+    if (res.writableEnded || res.destroyed) return;
+    // An edit during startup can be part of the baseline. Send the handoff
+    // on this stream even when it connected after the scan completed.
+    await waitForDiscovery(runtime, res);
+    const handoff = { readerReset: true, docs: { changed: [], removed: [] }, blobs: { changed: [], removed: [] } };
+    res.write(`data: ${JSON.stringify(handoff)}\n\n`);
     return;
   }
 
@@ -984,7 +1001,7 @@ async function handleRequest(
   if (url.pathname === "/__ui/document-offers" && request.method === "GET") {
     response = actionJson(runtime.documentOffers.snapshot());
   } else if (url.pathname === "/__page/mint" && request.method === "POST") {
-    response = await handleMint(request, runtime, options);
+    response = await handleMint(request, res, runtime, options);
   } else if (url.pathname === "/__ui/views/authorize" && request.method === "POST") {
     response = await authorizeView(request, options, runtime);
   } else if (url.pathname === "/__ui/views/verify" && request.method === "POST") {
@@ -1004,9 +1021,9 @@ async function handleRequest(
   } else if (url.pathname === "/__ui/document-open-command" && request.method === "GET") {
     response = documentOpenCommandResponse(options, url);
   } else if (url.pathname === "/__ui/listing" && request.method === "POST") {
-    response = await readListing(request, options, runtime);
+    response = await readListing(request, res, options, runtime);
   } else if (url.pathname === "/__ui/operations" && request.method === "POST") {
-    response = await runOperation(request, options, runtime);
+    response = await runOperation(request, res, options, runtime);
   } else if (request.method !== "GET" && request.method !== "HEAD") {
     // Every change this host accepts is a named route above, under its own rules. Nothing else
     // writes: a write here would skip the operations' write rules.
@@ -1022,26 +1039,25 @@ async function handleRequest(
 
 /** Start only once the port is ours. Closing releases all waiting requests
  * even if the underlying store cannot cancel an enumeration. */
-async function bootWatcher(options: UiServerOptions, runtime: UiRuntime): Promise<void> {
+function bootWatcher(options: UiServerOptions, runtime: UiRuntime): void {
   const { signal } = runtime.shutdown;
   const onChange = (e: ChangeEvent): void => runtime.sse.broadcast(e);
   const onError = (err: unknown): void => {
     if (!signal.aborted) process.stderr.write(`[ui watcher] ${err instanceof Error ? err.message : String(err)}\n`);
   };
-  const stopped = new Promise<void>(resolve => signal.addEventListener("abort", () => {
+  const ready = () => {
+    runtime.discoveryWaiters?.forEach(release => release());
+    delete runtime.discoveryWaiters;
+  };
+  signal.addEventListener("abort", () => {
     void runtime.watcher?.stop();
-    resolve();
-  }, { once: true }));
-  const starting = startWatcher({ mode: "dir", bundle: options.bundle, startupSignal: signal, onChange, onError })
+    ready();
+  }, { once: true });
+  void startWatcher({ mode: "dir", bundle: options.bundle, startupSignal: signal, onChange, onError })
     .then(watcher => {
       if (signal.aborted) return watcher.stop();
       runtime.watcher = watcher;
-    }, onError);
-  await Promise.race([starting, stopped]);
-  if (signal.aborted) return;
-  // A startup edit can already be in the baseline and never produce a delta.
-  // Refresh only the reader. Other queries are just starting their first read.
-  runtime.sse.broadcast({ readerReset: true, docs: { changed: [], removed: [] }, blobs: { changed: [], removed: [] } });
+    }, onError).finally(ready);
 }
 
 /** How long close() waits for accepted request handlers to settle before shutting down without them (a backstop for a pathological handler; severed sockets settle ordinary blocked reads well within this). */
@@ -1087,6 +1103,7 @@ export async function bootUiServer(options: UiServerOptions): Promise<UiServerHa
     }),
     actions: createPageActionService(options.bundle, launches, authorizations, options.actor),
     sse: new SseHub(),
+    discoveryWaiters: new Set(),
     shutdown: new AbortController(),
     ...(options.management ? { management: managementRuntime() } : {}),
   };
@@ -1099,6 +1116,7 @@ export async function bootUiServer(options: UiServerOptions): Promise<UiServerHa
     const inFlight = new Set<Promise<void>>();
     const server = createServer((req, res) => {
       const handled = handleRequest(req, res, options, runtime, sessionSecret).catch(() => {
+        if (res.destroyed || res.writableEnded) return;
         // Best-effort: the response may already be severed (shutdown's closeAllConnections) — a
         // throwing fallback here would surface as an unhandled rejection, not a served error.
         try {
@@ -1122,7 +1140,7 @@ export async function bootUiServer(options: UiServerOptions): Promise<UiServerHa
         reject(new Error("failed to bind a TCP address"));
         return;
       }
-      runtime.starting = bootWatcher(options, runtime);
+      bootWatcher(options, runtime);
       resolve({
         host: HOST,
         port: addr.port,
