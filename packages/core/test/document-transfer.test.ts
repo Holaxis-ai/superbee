@@ -19,7 +19,7 @@ import { BundleEditionChanged } from "../src/edition-boundary.js";
 import { emitLinkHref } from "../src/link-emit.js";
 import { extractMarkdownLinkSpans, extractMarkdownLinks, resolveConceptId, rewriteMarkdownLinks } from "../src/links.js";
 import { MemoryBackend } from "../src/memory-backend.js";
-import { parseQualifiedHref } from "../src/qualified-links.js";
+import { parseQualifiedHref, parseQualifiedLinks } from "../src/qualified-links.js";
 import { InvalidInputError } from "../src/errors.js";
 import { foldPath } from "../src/path-fold.js";
 import { MalformedDocumentError } from "../src/frontmatter-contract.js";
@@ -183,7 +183,7 @@ const RULES: RuleRow[] = [
   { name: "2 mailto", body: "[t](mailto:a@example.com)", kind: "unchanged", reason: "external" },
   { name: "3 anchor", body: "[t](#section)", kind: "unchanged", reason: "anchor" },
   { name: "4 image", body: "![t](../findings/f1.md)", kind: "unchanged", reason: "image" },
-  { name: "5 query", body: "[t](../findings/f1.md?x=1)", kind: "unchanged", reason: "has_query" },
+  { name: "5 query", body: "[t](../findings/f1.md?x=1)", kind: "unchanged", reason: "has_query", ...(EDITION === "0.3" ? { conflict: "link_remap" } : {}) },
   { name: "6 non-document", body: "[t](../files/chart.png)", kind: "unchanged", reason: "non_document" },
   { name: "7 escapes the root", body: "[t](../../../x.md)", kind: "unchanged", reason: "escapes_source_root" },
   { name: "7 encoded path escapes the root", body: "[t](../%2e%2e/x.md)", kind: "unchanged", reason: "escapes_source_root" },
@@ -656,6 +656,34 @@ if (EDITION === "0.3") {
     }
   });
 
+  test("the copied graph retains decoded fragments and ignores markup inside image descriptions", async () => {
+    const alt = "![alt [x](../findings/f1.md)](pic.png)";
+    const fx = await fixture({ themeBody: `[a](../findings/f1.md#part(1) "title") [b](b.md#part&#92;) [c](../findings/f2.md#part&#92;) ${alt}\n` });
+    await put(fx.target, "imp/findings/f1", { type: "Finding", title: "Unrelated" });
+    const plan = await planDocumentTransfer(fx.request());
+    await applyDocumentTransfer(fx.request(), plan.plan_token!);
+    const copy = (await fx.target.read("imp/themes/a")).doc;
+    assert.ok(copy.body.includes(alt));
+    assert.deepEqual(parseQualifiedLinks(copy, "0.3").map(link => link.href),
+      ["okf://wave/findings/f1.md#part(1)", "okf://wave/findings/f2.md#part\\"]);
+  });
+
+  test("an OKF autolink cannot retain a misleading alias", async () => {
+    const { plan } = await planWithBody("[b](b.md) <okf://other/findings/f1.md>\n");
+    assert.equal(plan.ready, false);
+    assert.match(plan.conflicts[0]!.detail, /autolink/);
+  });
+
+  test("resume refuses a changed edition before reinterpreting pending links", async () => {
+    const fx = await fixture({ themeBody: '[f](../findings/f1.md "title")', target: new CrashingBackend("imp/themes/a") });
+    const plan = await planDocumentTransfer(fx.request());
+    await assert.rejects(applyDocumentTransfer(fx.request(), plan.plan_token!), TransferInterrupted);
+    await edition(fx.source, "0.2");
+    await assert.rejects(resumeDocumentTransfer(fx.request().target, plan.record.id, fx.request().from, { actor: "process:importer" }),
+      (e: unknown) => e instanceof TransferResumeConflict && /edition/.test(e.message));
+    assert.equal((await fx.target.list()).includes("imp/themes/a"), false);
+  });
+
   test("refresh follows the same definition and refuses a remap it cannot verify", async () => {
     const { fx, refresh } = await imported();
     const change = (body: string) => put(fx.source, "themes/a", { type: "Theme", title: "A" }, body);
@@ -957,6 +985,9 @@ test("an interrupted refresh stays refreshing, blocks a new plan, and resume fin
   assert.ok((await planDocumentRefresh(refresh())).conflicts.some((c) => c.code === "record_state"));
 
   const bundle = { root: "/t", backend: fx.target };
+  await edition(fx.source, EDITION === "0.3" ? "0.2" : "0.3");
+  await assert.rejects(resumeDocumentTransfer(bundle, recordId, refresh().from, { actor: "process:importer" }), TransferResumeConflict);
+  await edition(fx.source);
   const resumed = await resumeDocumentTransfer(bundle, recordId, { alias: "wave", binding: fx.binding }, { actor: "process:importer" });
   assert.equal(resumed.changed, true);
   assert.deepEqual(resumed.written.map((w) => w.target), ["imp/themes/a", "imp/themes/b"]);

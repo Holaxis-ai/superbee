@@ -154,12 +154,12 @@ export interface Destination {
   /** Original spelling for the splice, decoded URL for resolution. */
   href: string;
   url: string;
-  usage: "link" | "image" | "shared" | "reference_definition" | "in_code";
+  usage: "link" | "image" | "autolink" | "shared" | "reference_definition" | "in_code";
 }
 
 /** One editable destination per inline link or definition, even with repeated references. */
 export function markdownDestinations(body: string): Destination[] | null {
-  if (!body.includes("[")) return [];
+  if (!body.includes("[") && !/<okf:/i.test(body)) return [];
   const destinations: Destination[] = [];
   const positions = new Map<Link | Image | Definition, [number, number]>();
   const root = parseWithinLimits(body, function(token) {
@@ -174,6 +174,10 @@ export function markdownDestinations(body: string): Destination[] | null {
   const images = new Set<string>();
   for (const { node } of markdownNodes(root)) {
     if (node.type === "imageReference") images.add(node.identifier);
+    if (node.type === "link" && !positions.has(node) && /^okf:/i.test(node.url)) {
+      const hrefStart = node.position!.start.offset! + 1, hrefEnd = node.position!.end.offset! - 1;
+      destinations.push({ hrefStart, hrefEnd, href: body.slice(hrefStart, hrefEnd), url: node.url, usage: "autolink" });
+    }
     if (node.type === "code" || node.type === "inlineCode") {
       // Keep reporting literal examples in the receipt. They are never edit candidates.
       const start = node.position!.start.offset!;
@@ -183,6 +187,8 @@ export function markdownDestinations(body: string): Destination[] | null {
     }
   }
   for (const [node, [hrefStart, hrefEnd]] of positions) {
+    // The parser can discard inline syntax, e.g. links inside an image description.
+    if (node.type === "link" && !used.has(node)) continue;
     let usage: Destination["usage"] = "link";
     if (node.type === "image") usage = "image";
     if (node.type === "definition") {
