@@ -42,11 +42,11 @@ function refusalStatus(code: string, retryable: boolean | undefined): number {
   return 422;
 }
 
-export function runOperation<T>(operationId: string, input: Record<string, unknown>): Promise<T> {
-  return postRead("/__ui/operations", JSON.stringify({ operationId, input }));
+export function runOperation<T>(operationId: string, input: Record<string, unknown>, timeoutMs?: number): Promise<T> {
+  return postRead("/__ui/operations", JSON.stringify({ operationId, input }), timeoutMs);
 }
 
-async function postRead<T>(url: string, body: string): Promise<T> {
+async function postRead<T>(url: string, body: string, timeoutMs?: number): Promise<T> {
   const answer = await withReadDeadline(async (signal) => {
     const res = await fetch(url, {
       method: "POST",
@@ -57,7 +57,7 @@ async function postRead<T>(url: string, body: string): Promise<T> {
     });
     if (!res.ok) throw await parseErrorEnvelope(res);
     return (await res.json()) as ReadAnswer<T>;
-  });
+  }, timeoutMs);
   if (answer.ok) return answer.data;
   const { code, message, retryable, details } = answer.error;
   throw new ApiError(refusalStatus(code, retryable), code, message, details);

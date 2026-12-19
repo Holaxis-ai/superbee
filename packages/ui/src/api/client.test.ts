@@ -1,5 +1,6 @@
 import { READ_TIMEOUT_MS, ReadTimeoutError } from "./read.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fetchEdges } from "./pages.js";
 import { getDoc, getLinkTitles, listHome, ListingChangedError } from "./client.js";
 
 function jsonResponse(status: number, body: unknown, headers: Record<string, string> = {}): Response {
@@ -39,6 +40,23 @@ describe("client", () => {
   });
 
   const ok = (operationId: string, data: unknown) => jsonResponse(200, { ok: true, operationId, data });
+  it("waits for a first link index beyond the ordinary read deadline, but bounds a stalled lookup", async () => {
+    vi.useFakeTimers();
+    try {
+      const edges = [{ from: "notes/a", to: "notes/b", text: "cites" }];
+      fetchMock.mockImplementationOnce(() => new Promise(resolve => {
+        setTimeout(() => resolve(ok("documents.edges.v1", { edges })), 30_000);
+      })).mockReturnValueOnce(new Promise(() => {}));
+      const ready = expect(fetchEdges({ to: ["notes/b"] })).resolves.toEqual(edges);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await ready;
+      const stalled = expect(fetchEdges({ to: ["notes/c"] })).rejects.toBeInstanceOf(ReadTimeoutError);
+      await vi.runAllTimersAsync();
+      await stalled;
+      expect(fetchMock.mock.calls[1]![1].signal.aborted).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
   const listing = (data: unknown) => jsonResponse(200, { ok: true, data });
   const sent = (call: number) => {
     const [url, init] = fetchMock.mock.calls[call] as [string, RequestInit];
