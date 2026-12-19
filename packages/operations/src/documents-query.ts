@@ -3,7 +3,7 @@
 import type { z } from "zod";
 import { compareCodeUnits } from "@superbee/core/code-unit-order";
 import { readBundleOkfVersion } from "@superbee/core/bundle-ops";
-import { assertReadableConceptId } from "@superbee/core/engine";
+import { assertReadableConceptId, headQueryStore } from "@superbee/core/engine";
 import { PROGRESS_STATUS_FIELD, type KindConvention } from "@superbee/core/kinds";
 import { loadKinds } from "@superbee/core/kinds-load";
 import { applyQuerySelectionFilters, type QuerySelectionParams } from "@superbee/core/query-selection";
@@ -115,13 +115,11 @@ async function selectHeads(
   const name = (id: string, reason: string) => {
     if (!skipped.has(id)) skipped.set(id, reason.slice(0, QUERY_SKIPPED_REASON_CHARS));
   };
-  // The Kinds the selection needs load while the store lists and reads its first documents.
-  const choosing = selectionOf(store, input);
-  choosing.catch(() => {});
+  let choosing: ReturnType<typeof selectionOf> | undefined;
   // A head the answer cannot carry is named and left out before the limit, like an unparsable
   // document: one such document never fails the query, and a page is still full when more match.
-  const select = async (heads: HeadResult[]) => {
-    const chosen = await choosing;
+  const select = async (heads: HeadResult[], queryStore: StorageBackend) => {
+    const chosen = await (choosing ??= selectionOf(queryStore, input));
     return (chosen === undefined ? heads : chosen(heads)).filter((head) => {
       const reason = uncarriedReason(head);
       if (reason !== undefined) name(head.id, reason);
@@ -144,8 +142,6 @@ async function selectHeads(
         ? { inventory } : {}),
     },
   );
-  // A selection that could not load fails the query even when no document was read.
-  await choosing;
   checkActive(context);
   if (!counting) for (const head of selected) assertStoredId(head.id);
   return {
@@ -180,7 +176,7 @@ export async function selectLocalInventory(store: StorageBackend, inventory: Hea
       const first = ids[0] ?? "";
       const prefix = first.slice(0, first.lastIndexOf("/") + 1);
       const listed = ids.length ? await store.list(ids.every(id => id.startsWith(prefix)) ? prefix : "") : [];
-      ports = { store: checkedScanStore(store, listed.filter(id => wanted.has(id))) };
+      ports = { store: checkedScanStore(headQueryStore(store), listed.filter(id => wanted.has(id))) };
     } else ports = { store, inventory };
     const data = await selectHeads(ports, { after: "", limit: "all" }, context);
     const schema = documentsQueryContract.data.shape;

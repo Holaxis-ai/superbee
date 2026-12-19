@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { promises as fs, readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
+import { FilesystemBackend } from "@superbee/core/filesystem";
+import { enableLocalCatalog } from "@superbee/core/search-index";
 import { queryHeads } from "@superbee/core/engine";
 import { MemoryBackend } from "@superbee/core/memory-backend";
 import { MalformedDocumentError, type HeadQueryOptions, type QueryFilter, type ReadResult } from "@superbee/core/storage";
@@ -482,3 +487,56 @@ test("order newest still fails at the deadline of a scan instead of returning th
   );
   assert.equal(backend.batches.length, 3);
 });
+
+for (const source of ["catalog", "unavailable index", "scan"]) {
+  test(`newest uses one edition across refills and sorting, including a switch back before sort (${source})`, async t => {
+    const root = await mkdtemp(path.join(tmpdir(), "query-edition-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const store = new FilesystemBackend(root);
+    const marker = (edition: string) => writeFile(path.join(root, "index.md"), `---\nokf_version: '${edition}'\n---\n`);
+    await mkdir(path.join(root, "notes"));
+    for (let i = 0; i < 79; i++) {
+      await writeFile(path.join(root, "notes", `${i}.md`), "---\ntype: Note\ntimestamp: 1750000000000\n---\n");
+    }
+    // A modern edition leaves numbers untimed. A legacy sort would put these numbers first.
+    await writeFile(path.join(root, "notes", "z.md"), "---\ntype: Note\ntimestamp: 1750000000000\ngenerated: {at: '2020-01-01T00:00:00Z'}\n---\n");
+    if (source !== "scan") {
+      const state = await mkdtemp(path.join(tmpdir(), "query-index-"));
+      t.after(() => rm(state, { recursive: true, force: true }));
+      enableLocalCatalog(store, async () => {
+        if (source === "unavailable index") throw new Error("no private state");
+        return path.join(state, "index.sqlite");
+      });
+    }
+    const opened = t.mock.method(fs, "open");
+    const rootOpens = () => opened.mock.calls.filter(call => call.arguments[0] === path.join(root, "index.md")).length;
+    await marker("0.3");
+    assert.deepEqual(await queryLimitedHeads(store, { prefix: "absent/" }, 10, active, "newest"), []);
+    assert.equal(rootOpens(), 0);
+    const short = await queryLimitedHeads(store, { prefix: "notes/" }, 10, active);
+    assert.equal(short.length, 10);
+    assert.equal(rootOpens(), 1);
+    const openedNotes = opened.mock.calls.map(call => String(call.arguments[0])).filter(file => path.dirname(file) === path.join(root, "notes"));
+    assert.deepEqual(openedNotes.sort(), short.map(head => path.join(root, head.id + ".md")).sort());
+
+    const run = async (initial: string, switchTo?: string, restore = false) => {
+      await marker(initial);
+      const batches: number[] = [];
+      opened.mock.resetCalls();
+      const rows = await queryLimitedHeads(store, { prefix: "notes/" }, 100, active, "newest", undefined, {
+        async select(heads) {
+          batches.push(heads.length);
+          if (switchTo && batches.length === 1) await marker(switchTo);
+          if (restore && batches.length === 2) await marker(initial);
+          return heads;
+        },
+      });
+      assert.deepEqual(batches, [32, 48]);
+      assert.equal(rows.filter(row => typeof row.frontmatter.timestamp === "number").length, initial === "0.3" ? 80 : 0);
+      assert.equal(rows[0]!.id, initial === "0.3" ? "notes/z" : "notes/0");
+      return rootOpens();
+    };
+    const roots = [await run("0.3"), await run("0.1"), await run("0.3", "0.1"), await run("0.3", "0.1", true)];
+    assert.deepEqual(roots, [1, 1, 1, 1]);
+  });
+}

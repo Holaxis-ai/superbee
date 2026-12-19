@@ -7,11 +7,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { promises as fs } from "node:fs";
 import { access, cp, mkdtemp, readFile, realpath, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { inventoryGuardFor, InventoryGuardUnsupported, deleteDoc, queryHeads, readDoc, writeBlob, writeDoc } from "@superbee/core";
+import { headQueryStore } from "@superbee/core/engine";
 import { CURRENT_HOST_DOCUMENT_INPUT_BYTES } from "@superbee/core/hosted-transport";
 import { decode } from "@toon-format/toon";
 
@@ -463,6 +465,55 @@ test("a provider read of a stale checkout pulls first, once per stale window in 
   await readDoc(bundle, "notes/beta");
   assert.equal(c.host.requests.filter((request) => request.path.endsWith("/heads")).length, pulls, "no second pull in the same stale window");
   assert.deepEqual(notes, []);
+});
+
+test("a guarded query still freshens between batches and uses one edition through a pull", async t => {
+  const c = await hostedCheckout();
+  t.after(() => rm(c.cwd, { recursive: true, force: true }));
+  t.after(() => rm(c.home, { recursive: true, force: true }));
+  const index = path.join(c.folder, "index.md");
+  const mark = (edition: string) => writeFile(index, `---\nokf_version: '${edition}'\n---\n`);
+  await mark("0.3");
+  for (let i = 0; i < 80; i++) {
+    await writeFile(path.join(c.folder, "notes", `probe-${i}.md`), "---\ntype: Note\ntimestamp: 1750000000000\n---\n");
+  }
+
+  let now = Date.now();
+  let reads = 0;
+  const pulledAt: number[] = [];
+  const bundle = await servedBundle(await openBundle(c.folder), {
+    home: c.home,
+    autoPull: {
+      env: {}, now: () => new Date(now), sync: { auth: c.auth },
+      pull: async () => {
+        pulledAt.push(reads);
+        await mark("0.1");
+        return { state: "pulled", refreshed: 1, removed: 0, kept: 0 };
+      },
+    },
+  });
+  // Cross the checkout's stale window during the first batch.
+  t.mock.method(Date, "now", () => now);
+  const open = fs.open;
+  t.mock.method(fs, "open", (...args: Parameters<typeof open>) => {
+    if (String(args[0]).startsWith(path.join(c.folder, "notes", "probe-")) && ++reads === 1) now += 10 * 60_000;
+    return open(...args);
+  });
+  const query = async () => {
+    const answer = await runLocalOperation(bundle, "documents.query.v1", { prefix: "notes/probe-", order: "newest", limit: 100 });
+    assert.ok(answer.ok);
+    const { documents } = answer.data as { documents: { frontmatter: { timestamp: unknown } }[] };
+    assert.equal(documents.length, 80);
+    return documents.filter(doc => typeof doc.frontmatter.timestamp === "number").length;
+  };
+  const numbers = await query();
+  assert.deepEqual(pulledAt, [32]);
+  assert.equal(numbers, 80);
+  assert.equal(await query(), 0);
+  assert.equal(reads, 160);
+  const reader = headQueryStore(bundle.backend!);
+  assert.throws(() => inventoryGuardFor(reader), InventoryGuardUnsupported);
+  await assert.rejects(reader.writeReserved("", "log.md", "test"), refusedAs("reserved_file", true));
 });
 
 test("a local bundle in the catalog stays writable through the provider", async () => {

@@ -2,6 +2,11 @@
 // `applyQuerySelectionFilters` decides the matches, before the limit.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { promises as fs } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { FilesystemBackend } from "@superbee/core/filesystem";
+import { localCatalogReader } from "@superbee/core/search-index";
 import { MemoryBackend } from "@superbee/core/memory-backend";
 import { queryHeads } from "@superbee/core/engine";
 import type { QueryFilter, StorageBackend } from "@superbee/core/storage";
@@ -85,6 +90,34 @@ test("fieldsAnyOf.progress_status reads the Kind's status field in every edition
     // The exact filter stays literal: only the ungoverned note carries a key by that name.
     assert.deepEqual(await run({ fields: { progress_status: "todo" } }), ["notes/x"], edition);
   }
+});
+
+test("a catalog query uses the same root for convention fields, document decoding and newest order", async t => {
+  const root = await fs.mkdtemp(path.join(tmpdir(), "query-selection-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const folder = path.join(root, "bundle");
+  await fs.mkdir(path.join(folder, "tasks"), { recursive: true });
+  await fs.mkdir(path.join(folder, "conventions"));
+  const index = path.join(folder, "index.md");
+  await fs.writeFile(index, "---\nokf_version: '0.3'\n---\n");
+  await fs.writeFile(path.join(folder, "conventions", "task.md"), `---\n${JSON.stringify(fieldKind("superbee_progress_status"))}\n---\n`);
+  for (const name of ["a", "z"]) {
+    await fs.writeFile(path.join(folder, "tasks", name + ".md"),
+      `---\ntype: Task\nsuperbee_progress_status: todo\ntimestamp: ${name === "a" ? 1750000000000 : "'2020-01-01T00:00:00Z'"}\n---\n`);
+  }
+  await fs.writeFile(path.join(folder, "tasks", "broken.md"), "---\nbad: [\n---\n");
+  const store = localCatalogReader(new FilesystemBackend(folder), async () => {
+    await fs.writeFile(index, "---\nokf_version: '0.1'\n---\n");
+    return path.join(root, "index.sqlite");
+  });
+  const opened = t.mock.method(fs, "open");
+  const input = { prefix: "tasks/", order: "newest", open: true, fieldsAnyOf: { progress_status: ["todo"] } };
+  const result = await runOperation(documentsQuery, input, { store }, context());
+  assert.deepEqual(ids(result), ["tasks/z", "tasks/a"]);
+  assert.ok(result.ok);
+  assert.deepEqual(result.data.skipped?.map(skip => skip.id), ["tasks/broken"]);
+  assert.equal(opened.mock.calls.filter(call => call.arguments[0] === index).length, 1);
+  assert.deepEqual(ids(await runOperation(documentsQuery, input, { store }, context())), []);
 });
 
 test("open leaves out documents whose Kind marks their values terminal; no Kind or no terminal set stays", async () => {

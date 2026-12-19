@@ -24,6 +24,7 @@
  * at all — parsing is an implementation detail of THIS adapter, not of the seam.
  */
 
+import { queryReaders, queryRoot, withReads } from "./head-query.js";
 import { mapFileReads, stampBatches } from "./filesystem-read-window.js";
 import path from "node:path";
 import { assertInventoryGuardBound, bindInventoryGuard, captureInventoryGuardRequest, compareInventoryPremises, guardEdition, inventoryDigest, INVENTORY_GUARD_DOMAIN, InventoryGuardUnsupported, InventoryGuardConflict, type InventoryGuard, type InventoryGuardTarget } from "./inventory-guard.js";
@@ -145,7 +146,7 @@ const publicationContexts = new WeakMap<FilesystemBackend, {
   root: string;
   port: FilesystemIdentityPort;
   readAt(edition: () => Promise<string | undefined>): Pick<StorageBackend, "read" | "readMany">;
-  readHeads(ids: ConceptId[], edition: string | undefined, onSkip?: QueryOptions["onSkip"]): Promise<HeadResult[]>;
+  readHeads(ids: ConceptId[], edition: () => Promise<string | undefined>, onSkip?: QueryOptions["onSkip"]): Promise<HeadResult[]>;
 }>();
 /** Each backend's own locked exact mutation, for {@link replaceFilesystemFile}; never handed out. */
 const fileMutations = new WeakMap<FilesystemBackend, <T>(rel: string, body: (context: MutationContext) => Promise<T>) => Promise<T>>();
@@ -329,10 +330,9 @@ export class FilesystemBackend implements StorageBackend {
       // another process briefly replaces the root and then restores its original bytes.
       readAt: (edition) => {
         const read = (id: ConceptId, pass?: ObservationPass) => this.#readWithEdition(id, edition, pass);
-        return { read, readMany: ids => this.#readBatch(ids, read) };
+        return { read, readMany: ids => this.#readManyAt(ids, edition) };
       },
-      readHeads: (ids, okfVersion, onSkip) => {
-        const edition = async () => okfVersion;
+      readHeads: (ids, edition, onSkip) => {
         const read = async (id: ConceptId, pass?: ObservationPass) => {
           const { doc, version } = await this.#readWithEdition(id, edition, pass);
           return { id, frontmatter: doc.frontmatter, version };
@@ -340,6 +340,7 @@ export class FilesystemBackend implements StorageBackend {
         return readManyExisting({ read, readMany: batch => this.#readBatch(batch, read) }, ids, onSkip, undefined, onSkip);
       },
     });
+    queryReaders.set(this, () => filesystemHeadQuery(this));
     fileMutations.set(this, (rel, body) => this.#mutateExact(rel, body));
   }
 
@@ -366,7 +367,15 @@ export class FilesystemBackend implements StorageBackend {
     return { doc: { id, frontmatter, body }, version: versionOfBytes(raw) };
   }
 
-  async readMany(ids: ConceptId[]): Promise<ReadResult[]> {
+  readMany(ids: ConceptId[]): Promise<ReadResult[]> {
+    // Share metadata only within this batch, including absent/malformed roots. Deferring the
+    // lookup preserves document-before-root error ordering and avoids I/O for an empty batch.
+    let editionPromise: Promise<string | undefined> | undefined;
+    const edition = () => editionPromise ??= this.#readEdition();
+    return this.#readManyAt(ids, edition);
+  }
+
+  async #readManyAt(ids: ConceptId[], edition: () => Promise<string | undefined>): Promise<ReadResult[]> {
     // Validate the entire batch before any document or metadata I/O.
     for (const id of ids) assertSafeConceptId(id);
     const out: ReadResult[] = [];
@@ -375,10 +384,6 @@ export class FilesystemBackend implements StorageBackend {
       for (const id of ids) out.push(await this.read(id));
       return out;
     }
-    // Share metadata only within this batch, including absent/malformed roots. Deferring the
-    // lookup preserves document-before-root error ordering and avoids I/O for an empty batch.
-    let editionPromise: Promise<string | undefined> | undefined;
-    const edition = () => editionPromise ??= this.#readEdition();
     // One observation pass per batch, so each directory is listed once rather than twice per
     // document; a path the pass's end check reports is read again on its own.
     return this.#readBatch(ids, (id, pass) => this.#readWithEdition(id, edition, pass));
@@ -687,6 +692,18 @@ export function catalogContext(store: StorageBackend) {
   if (!context || store.read !== FilesystemBackend.prototype.read || store.readMany !== FilesystemBackend.prototype.readMany ||
       store.list !== FilesystemBackend.prototype.list || store.readReserved !== FilesystemBackend.prototype.readReserved) return;
   return { root: context.root, readHeads: context.readHeads, readAt: context.readAt };
+}
+
+/** Bind scans, convention reads and an optional projection to the same lazy observation. */
+export function filesystemHeadQuery(store: StorageBackend, project?: (root: ReturnType<typeof queryRoot>) => StorageBackend["queryHeads"]) {
+  const context = catalogContext(store);
+  if (!context) return store;
+  const root = queryRoot(store);
+  return withReads(store, {
+    ...context.readAt(root.edition),
+    readReserved: (dir, name) => dir === "" && name === "index.md" ? root.index() : store.readReserved(dir, name),
+    ...(project && { queryHeads: project(root) }),
+  });
 }
 
 function publicationContext(backend: FilesystemBackend): { root: string; port: FilesystemIdentityPort } {

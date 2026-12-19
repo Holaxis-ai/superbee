@@ -27,6 +27,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import { assertSafeConceptId, okfValuesEqual, pathFromConceptId, stringifyDoc, type Bundle, type Frontmatter, type OkfDocument, type StorageBackend, type WriteOptions, type OkfAuthoringVersion } from "@superbee/core";
+import { guardFilesystemBackend } from "@superbee/core/filesystem";
 
 import { maybeHostedAutoPull, type HostedAutoPullOptions } from "../autopull.js";
 import { resolveLocalBundleTarget } from "../bundle.js";
@@ -107,7 +108,7 @@ export async function servedBundle(bundle: Bundle, options: ServedBundleOptions 
 }
 
 function guardedBundle(bundle: Bundle, backend: StorageBackend, guard: CheckoutGuard): Bundle {
-  const guarded = new Proxy(backend, {
+  const guarded = guardFilesystemBackend(backend, {
     get(target, property, receiver) {
       // A local filesystem guard cannot certify hosted projection or admission.
       if (isMethod(property) && ACCESS[property] === "unsupported") return undefined;

@@ -29,7 +29,7 @@ import {
   LocalSearchIndexUnavailableError,
   localSearchIndexFileKey,
   openLocalSearchIndex,
-  localCatalogProjection,
+  localCatalogReader,
   type LocalSearchIndexV1,
 } from "@superbee/core/search-index";
 import type { StorageBackend } from "@superbee/core/storage";
@@ -182,15 +182,7 @@ export function localReader(bundle: Bundle, home?: UserStateInput): Bundle {
 }
 
 export function localReadStore(store: StorageBackend, home: UserStateInput = homedir()): StorageBackend {
-  const heads = localCatalogProjection(store, root => privateIndexPath(root, home));
-  if (!heads) return store;
-  return new Proxy(store, {
-    get(target, key) {
-      if (key === "queryHeads") return heads;
-      const value = Reflect.get(target, key, target);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
+  return localCatalogReader(store, root => privateIndexPath(root, home));
 }
 
 type Opened = { readonly index: LocalSearchIndexV1 } | { readonly unavailable: IndexUnavailable };

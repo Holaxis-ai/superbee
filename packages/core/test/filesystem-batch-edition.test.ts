@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { FilesystemBackend } from "../src/backend.js";
-import { query, queryHeads } from "../src/engine.js";
+import { InvalidInputError } from "../src/errors.js";
+import { headQueryStore, query, queryHeads } from "../src/engine.js";
 
 class CountedBackend extends FilesystemBackend {
   rootReads = 0;
@@ -41,7 +42,10 @@ test("healthy batch/query/head scans read root metadata once with identical raw 
 });
 
 test("empty/unsafe batches and missing first documents do not read root metadata", async () => {
-  await fixture(async (_root, backend) => {
+  await fixture(async (root, backend) => {
+    const reader = headQueryStore(new FilesystemBackend(root));
+    // A missing first file must not mask an invalid later ID, even on a captured reader.
+    await assert.rejects(reader.readMany!(["missing", "../bad"]), InvalidInputError);
     assert.deepEqual(await backend.readMany([]), []);
     await assert.rejects(backend.readMany(["a", "../bad"]));
     await assert.rejects(backend.readMany(["missing"]), { code: "ENOENT" });
