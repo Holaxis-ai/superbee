@@ -11,6 +11,7 @@ import {
   computeHookUninstall,
   computeSessionStartHookInstall,
   hook,
+  hookNeedsUpdate,
   inspectHookStatus,
   readHookCompatibilityStatus,
 } from "../src/commands/hook.js";
@@ -253,7 +254,7 @@ test("hook install refuses missing persistent authority before creating target f
 
 test("OpenCode marker lookalikes are reported unmanaged and never overwritten or deleted", async () => {
   const base = await mkdtemp(path.join(tmpdir(), "aslite-hook-opencode-foreign-"));
-  const plugin = path.join(base, ".config", "opencode", "plugins", "axi-superbee.js");
+  const plugin = path.join(base, ".opencode", "plugins", "axi-superbee.js");
   const authored = "// axi-sdk-js managed opencode plugin: superbee\nexport default 'mine';\n";
   try {
     await mkdir(path.dirname(plugin), { recursive: true });
@@ -282,7 +283,7 @@ test("OpenCode marker lookalikes are reported unmanaged and never overwritten or
 
 test("OpenCode exact generated source remains managed", async () => {
   const base = await mkdtemp(path.join(tmpdir(), "aslite-hook-opencode-owned-"));
-  const plugin = path.join(base, ".config", "opencode", "plugins", "axi-superbee.js");
+  const plugin = path.join(base, ".opencode", "plugins", "axi-superbee.js");
   try {
     await mkdir(path.dirname(plugin), { recursive: true });
     await writeFile(plugin, buildOpenCodePluginSource("superbee"));
@@ -295,7 +296,7 @@ test("OpenCode exact generated source remains managed", async () => {
 
 test("OpenCode install refuses a canonical plugin that appears at publication", async () => {
   const base = await mkdtemp(path.join(tmpdir(), "superbee-hook-opencode-appear-"));
-  const canonical = path.join(base, ".config", "opencode", "plugins", "axi-superbee.js");
+  const canonical = path.join(base, ".opencode", "plugins", "axi-superbee.js");
   const foreign = "// concurrent user plugin\n";
   const originalLink = mutableFs.linkSync;
   try {
@@ -382,5 +383,52 @@ test("OpenCode install and uninstall preserve a replacement made at the ownershi
         }
       }
     }
+  }
+});
+
+test("project install writes the OpenCode plugin where OpenCode loads it and clears only our retired copy", async () => {
+  const base = await mkdtemp(path.join(tmpdir(), "aslite-hook-opencode-project-"));
+  const authority: PersistentInstallAuthority = {
+    allowed: true,
+    state: "durable_global",
+    reason: "durable npm-global executable",
+    evidence: {
+      npm_prefix: "/opt/superbee",
+      bin_path: "/opt/superbee/bin/superbee",
+      runtime_path: "/opt/superbee/bin/node",
+      executable_path: "/opt/superbee/lib/node_modules/superbee/dist/superbee.mjs",
+    },
+  };
+  const launch = buildHookLaunchSpec(authority, process.platform);
+  const loaded = path.join(base, ".opencode", "plugins", "axi-superbee.js");
+  const retired = path.join(base, ".config", "opencode", "plugins", "axi-superbee.js");
+  const exists = (file: string) => lstat(file).then(() => true, () => false);
+  const install = () => hook(["install", "--json"], { base, installAuthority: () => authority, stdout: () => {} });
+  try {
+    // An earlier release left its generated plugin in the folder OpenCode never reads.
+    await mkdir(path.dirname(retired), { recursive: true });
+    await writeFile(retired, buildOpenCodePluginSource(launch.program, launch.args));
+    assert.equal(hookNeedsUpdate([base]), true);
+
+    await install();
+    assert.equal(await readFile(loaded, "utf8"), buildOpenCodePluginSource(launch.program, launch.args));
+    assert.equal(await exists(retired), false);
+    assert.equal(hookNeedsUpdate([base]), false);
+
+    // Someone else's file at the retired path is not ours to remove, on install or uninstall.
+    const authored = "export default 'mine';\n";
+    await writeFile(retired, authored);
+    await install();
+    assert.equal(await readFile(retired, "utf8"), authored);
+    await hook(["uninstall", "--json"], { base, stdout: () => {} });
+    assert.equal(await exists(loaded), false);
+    assert.equal(await readFile(retired, "utf8"), authored);
+
+    // Our own retired copy goes with an uninstall too.
+    await writeFile(retired, buildOpenCodePluginSource(launch.program, launch.args));
+    await hook(["uninstall", "--json"], { base, stdout: () => {} });
+    assert.equal(await exists(retired), false);
+  } finally {
+    await rm(base, { recursive: true, force: true });
   }
 });

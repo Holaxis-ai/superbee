@@ -11,7 +11,7 @@ import { currentHost, currentDistribution, distributionPackageName, distribution
 // MULTI-RUNTIME (AXI §7 "default app targets"): install writes a real SessionStart hook for ALL of
 //   • Claude Code   → project .claude/ or ${CLAUDE_CONFIG_DIR:-~/.claude}
 //   • Codex         → project .codex/ or ${CODEX_HOME:-~/.codex}
-//   • OpenCode      → project .config/opencode/ or its configured/XDG user config directory
+//   • OpenCode      → project .opencode/ or its configured/XDG user config directory
 //
 // Persistent installs launch an absolute CLI entry through an absolute Node executable. For the
 // npm channel both paths are proven under the durable global npm prefix, so GUI hosts do not need
@@ -30,7 +30,9 @@ import { currentHost, currentDistribution, distributionPackageName, distribution
 // Read-only paths (status, probes) and uninstall stay lenient: a malformed file is never touched.
 //
 // SCOPE: `--scope project` (default) targets the current repo; `--scope user` targets each
-// host's configured user directory. Project-scope OpenCode stays under `<cwd>/.config/opencode/`.
+// host's configured user directory. Project-scope OpenCode uses `<cwd>/.opencode/plugins/`, the
+// folder OpenCode loads project plugins from; `<cwd>/.config/opencode/plugins/` is the retired
+// location, which OpenCode never read, and is only cleaned up.
 import {
   existsSync,
   linkSync,
@@ -117,7 +119,7 @@ SUPERBEE_NO_AUTOPULL=<any value> turns off the automatic hosted pulls (reads and
 Options:
   --turn-end-sync   install: also install the end-of-turn Stop hook; uninstall: remove only it
   --git-boards      With install --turn-end-sync: the Stop hook also syncs a shared Git board
-  --scope project   Write to the CURRENT project (default): .claude/, .codex/, .config/opencode/
+  --scope project   Write to the CURRENT project (default): .claude/, .codex/, .opencode/
   --scope user      Write to each host's configured user home (environment override or default)
   --json            Emit compact JSON instead of TOON
   -h, --help        Show this help
@@ -541,6 +543,8 @@ export interface HookTargets {
   codexHooks: string;
   codexConfig: string;
   opencodePlugin: string;
+  /** Project scope only: where earlier releases wrote the plugin. OpenCode does not load it. */
+  opencodeRetiredPlugin?: string;
 }
 
 function targetsForBase(base: string, platform: string = process.platform): HookTargets {
@@ -549,7 +553,8 @@ function targetsForBase(base: string, platform: string = process.platform): Hook
     claudeSettings: paths.join(base, ".claude", "settings.json"),
     codexHooks: paths.join(base, ".codex", "hooks.json"),
     codexConfig: paths.join(base, ".codex", "config.toml"),
-    opencodePlugin: paths.join(base, ".config", "opencode", "plugins", OPENCODE_PLUGIN_FILENAME),
+    opencodePlugin: paths.join(base, ".opencode", "plugins", OPENCODE_PLUGIN_FILENAME),
+    opencodeRetiredPlugin: paths.join(base, ".config", "opencode", "plugins", OPENCODE_PLUGIN_FILENAME),
   };
 }
 
@@ -980,6 +985,8 @@ export function hookNeedsUpdate(bases?: string[], deps: HookLocationDeps = {}): 
     }
     const opencode = readOpenCodeHookStatus(targets.opencodePlugin);
     if (opencode.installed && opencode.compatibility.state !== "current") return true;
+    // A managed plugin left in the retired project folder never loads: re-install moves it.
+    if (targets.opencodeRetiredPlugin !== undefined && readOpenCodeHookStatus(targets.opencodeRetiredPlugin).installed) return true;
   }
   return false;
 }
@@ -1308,6 +1315,10 @@ export async function hook(argv: string[], deps: Partial<HookDeps> = {}): Promis
         refusals.push(`${collapseHomeDirectory(targets.opencodePlugin)}: refusing to overwrite unmanaged OpenCode plugin`);
       } else {
         changedByHost.opencode = installOpenCodePlugin(targets.opencodePlugin, next);
+        // Remove only our own bytes from the retired project folder; anything else stays.
+        if (targets.opencodeRetiredPlugin !== undefined && removeOwnedOpenCodePlugin(targets.opencodeRetiredPlugin)) {
+          changedByHost.opencode = true;
+        }
       }
     } catch (err) {
       failTarget(targets.opencodePlugin, err);
@@ -1394,6 +1405,9 @@ export async function hook(argv: string[], deps: Partial<HookDeps> = {}): Promis
     changed = removeOwnedOpenCodePlugin(targets.opencodePlugin) || changed;
   } else if (openCodeStatus.compatibility.state === "unmanaged") {
     notes.push(`preserved unmanaged OpenCode plugin: ${collapseHomeDirectory(targets.opencodePlugin)}`);
+  }
+  if (targets.opencodeRetiredPlugin !== undefined) {
+    changed = removeOwnedOpenCodePlugin(targets.opencodeRetiredPlugin) || changed;
   }
   stdout(
     render(
