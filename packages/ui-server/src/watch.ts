@@ -125,7 +125,8 @@ export const watchDirectory: WatchDirectory = (root, onChange) =>
  */
 export const HELD_HINT_MAX_WAIT_MS = 20_000;
 
-function hasEntriesBeneath(snapshot: Snapshot, relPath: string): boolean {
+function hasEntriesBeneath(snapshot: Snapshot | undefined, relPath: string): boolean {
+  if (!snapshot) return false;
   const prefix = `${relPath}/`;
   for (const { id } of snapshot.heads) if (id.startsWith(prefix)) return true;
   for (const key of snapshot.blobs.keys()) if (key.startsWith(prefix)) return true;
@@ -141,7 +142,7 @@ function hasEntriesBeneath(snapshot: Snapshot, relPath: string): boolean {
 function hintCanChangeSnapshot(
   bundle: Bundle,
   filename: string | null | undefined,
-  lastSnapshot: () => Snapshot,
+  lastSnapshot: () => Snapshot | undefined,
 ): boolean | Promise<boolean> {
   if (filename === null || filename === undefined) return true;
   const relPath = toPosix(filename);
@@ -158,39 +159,34 @@ function hintCanChangeSnapshot(
   );
 }
 
-interface CommonWatcherOptions {
+export interface WatcherOptions {
   onChange: (e: ChangeEvent) => void;
   onError?: (err: unknown) => void;
-}
-
-export type WatcherOptions = CommonWatcherOptions & {
   mode: "dir";
   bundle: Bundle;
   debounceMs?: number;
   watch?: WatchDirectory;
-  startupSignal?: AbortSignal;
-};
+}
 
 /**
  * A native hint and a periodic reconciliation run the same read. Core decides which
  * files need opening. Never publish a partial listing or overlap refreshes.
  */
 export async function startWatcher(opts: WatcherOptions): Promise<WatcherHandle> {
+  const handle = observeBundle(opts);
+  await handle.discover();
+  return handle;
+}
+
+/** The reader only needs invalidations. Take a baseline and publish exact deltas
+ * once a consumer requests a listing or launches a View. */
+export function observeBundle(opts: WatcherOptions) {
   const bundle = { ...opts.bundle, backend: backendFor(opts.bundle) };
+  let last: Snapshot | undefined;
+  let initial: Promise<void> | undefined;
   let scanRest = 0;
-  const scan = async () => {
-    const started = performance.now();
-    try {
-      return await snapshotBundle(bundle);
-    } finally {
-      scanRest = Math.max(2000, 10 * (performance.now() - started));
-    }
-  };
-  let last = await scan();
-  opts.startupSignal?.throwIfAborted();
-  // The first pass may have built the catalog. Its cost does not predict a warm refresh.
-  if (bundle.backend.queryHeads) scanRest = 2000;
-  let available = true;
+  let failed = false;
+  const reset = (): ChangeEvent => ({ reset: true, docs: { changed: [], removed: [] }, blobs: { changed: [], removed: [] } });
   let stopped = false;
   let running = false;
   const debounceMs = opts.debounceMs ?? 150;
@@ -208,19 +204,24 @@ export async function startWatcher(opts: WatcherOptions): Promise<WatcherHandle>
     hintRest = undefined;
     const answeringHint = hintPending;
     hintPending = false;
+    const cold = !last && bundle.backend.queryHeads;
+    const started = performance.now();
     try {
-      const next = await scan();
+      const next = await snapshotBundle(bundle);
       if (stopped) return;
-      const change = diffSnapshots(last, next);
-      const { changed, removed } = change.docs;
-      const moved = change.reset || changed.length || removed.length;
-      last = { ...next, revision: moved ? next.revision : last.revision };
-      available = true;
-      if (!isEmptyChange(change)) opts.onChange(change);
+      // Views may already be open if the first attempt failed. Without
+      // a previous snapshot only a full reset covers changes since admission.
+      const change = last ? diffSnapshots(last, next) : failed ? reset() : undefined;
+      if (last && change && !change.reset && !change.docs.changed.length && !change.docs.removed.length) {
+        last = { ...next, revision: last.revision };
+      } else last = next;
+      failed = false;
+      if (change && !isEmptyChange(change)) opts.onChange(change);
     } catch (err) {
-      available = false;
+      failed = true;
       if (!stopped) opts.onError?.(err);
     } finally {
+      scanRest = cold ? 2000 : Math.max(2000, 10 * (performance.now() - started));
       running = false;
       if (!stopped) schedule(answeringHint);
     }
@@ -228,6 +229,10 @@ export async function startWatcher(opts: WatcherOptions): Promise<WatcherHandle>
 
   function hint() {
     if (stopped) return;
+    if (!initial) {
+      opts.onChange(reset());
+      return;
+    }
     hintPending = true;
     if (!running && !hintRest) void startScan();
   }
@@ -263,7 +268,6 @@ export async function startWatcher(opts: WatcherOptions): Promise<WatcherHandle>
     reconciliation = setTimeout(startScan, scanRest);
     reconciliation.unref?.();
   }
-  schedule(false);
   try {
     watcher = (opts.watch ?? watchDirectory)(opts.bundle.root, trigger);
     watcher.on("error", () => {
@@ -275,7 +279,8 @@ export async function startWatcher(opts: WatcherOptions): Promise<WatcherHandle>
   }
 
   return {
-    current: () => (available && !stopped ? last : undefined),
+    discover: () => initial ??= startScan(),
+    current: () => failed || stopped ? undefined : last,
     stop: async () => {
       stopped = true;
       if (timer) clearTimeout(timer);

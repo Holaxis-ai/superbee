@@ -67,6 +67,20 @@ test("a local selection agrees with the ordered query across page boundaries", a
   }
 });
 
+test("requested heads read only listed matches and enforce the same row checks as a snapshot", async t => {
+  const store = await storeWith([...BUNDLE, ["tasks/large", { type: "Task", text: "x".repeat(20_000) }]]);
+  const reads = t.mock.method(store, "readMany");
+  const ids = ["tasks/large", "tasks/b", "tasks/b", "tasks/absent", "tasks/index"];
+  const result = await selectLocalInventory(store, { ids }, context());
+  assert.ok(result.ok);
+  assert.deepEqual(result.data.heads.map(row => row.id), ["tasks/b"]);
+  assert.deepEqual(result.data.skipped, [{ id: "tasks/large", reason: QUERY_OVERSIZED_HEAD_REASON }]);
+  assert.deepEqual(reads.mock.calls.map(call => call.arguments[0]), [["tasks/b", "tasks/large"]]);
+  const cancelled = await selectLocalInventory(store, { ids }, context({ signal: AbortSignal.abort() }));
+  assert.equal(cancelled.ok, false);
+  assert.equal(reads.mock.callCount(), 1);
+});
+
 test("selecting a snapshot fails closed on a malformed row or a cancelled request", async () => {
   const store = await storeWith(BUNDLE);
   const heads = await queryHeads(store);

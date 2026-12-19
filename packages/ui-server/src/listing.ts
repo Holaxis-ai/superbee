@@ -19,26 +19,6 @@ export interface HeadPage {
   revision?: string;
 }
 
-// The watcher and documents.query both use code-unit id order.
-function headIndex(heads: readonly HeadResult[], id: string): number {
-  let lo = 0, hi = heads.length;
-  while (lo < hi) {
-    const mid = Math.floor((lo + hi) / 2);
-    if (heads[mid]!.id < id) lo = mid + 1;
-    else hi = mid;
-  }
-  return heads[lo]?.id === id ? lo : -1;
-}
-
-export function requestedHeads(heads: readonly HeadResult[], ids: readonly string[]): HeadResult[] {
-  const selected: HeadResult[] = [];
-  for (const id of [...new Set(ids)].sort()) {
-    const head = heads[headIndex(heads, id)];
-    if (head) selected.push(head);
-  }
-  return selected;
-}
-
 /** Project only admitted rows, even if the runner answered from the full store. */
 export function linkTitles(heads: readonly HeadResult[], ids: readonly string[]): [string, string][] {
   const wanted = new Set(ids);

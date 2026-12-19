@@ -59,7 +59,34 @@ function listing(server: UiServerHandle, body: unknown, headers?: Record<string,
   return post(server, body, headers, "listing");
 }
 
+function admit(bundle: Bundle, inventory: Parameters<NonNullable<UiServerOptions["selectInventory"]>>[0], signal: AbortSignal) {
+  return selectLocalInventory(backendFor(bundle), inventory, { requestId: "test", now: new Date(), deadline: new Date(8.64e15), signal });
+}
+
 const readRequest = (documentId: string) => ({ operationId: "documents.read.v1", input: { documentId } });
+
+test("a reader, title lookup, stream and citations do not start a Home inventory", async t => {
+  const walked: Array<string | undefined> = [];
+  const { bundle, server } = await boot(async (id, input, signal) => {
+    if (id === "documents.edges.v1") return { ok: true, data: { edges: [] } };
+    return readsOver(bundle)(id, input, signal);
+  }, async bundle => {
+    const store = backendFor(bundle);
+    const list = store.list.bind(store);
+    store.list = prefix => { walked.push(prefix); return list(prefix); };
+  }, (inventory, signal) => admit(bundle, inventory, signal));
+  t.after(() => server.close());
+  const events = await fetch(`http://${server.host}:${server.port}/events`, { headers: { cookie: `aslite_ui_session=${SECRET}` } });
+  await events.body!.cancel();
+  assert.equal((await (await post(server, readRequest("tasks/a"))).json()).ok, true);
+  const titles = await listing(server, { titles: ["tasks/b", "tasks/missing"] });
+  assert.deepEqual((await titles.json()).data.titles, [["tasks/b", "B"]]);
+  await post(server, { operationId: "bundles.model.v1", input: {} });
+  await post(server, { operationId: "documents.edges.v1", input: { to: "tasks/a" } });
+  assert.deepEqual(walked, ["tasks/", "conventions/"]);
+  await Promise.all([listing(server, { home: {} }), listing(server, { home: {} })]);
+  assert.equal(walked.filter(prefix => !prefix).length, 1);
+});
 
 test("a direct read precedes discovery, then joins live updates without starting another walk", { timeout: 5000 }, async t => {
   const held = Promise.withResolvers<void>();
@@ -73,18 +100,19 @@ test("a direct read precedes discovery, then joins live updates without starting
     const store = backendFor(bundle);
     const list = store.list.bind(store);
     store.list = async prefix => {
+      if (prefix) return list(prefix);
       scans++;
       started.resolve();
       await held.promise;
       return list(prefix);
     };
-  }, async inventory => ({ ok: true, data: { heads: [...inventory.heads], skipped: [] } }));
+  }, (inventory, signal) => admit(bundle, inventory, signal));
   t.after(() => server.close());
+  const home = listing(server, { home: {} });
   await started.promise;
   const events = await fetch(`http://${server.host}:${server.port}/events`, { headers: { cookie: `aslite_ui_session=${SECRET}` } });
   const frames = events.body!.pipeThrough(new TextDecoderStream()).getReader();
-  const home = listing(server, { home: {} });
-  const titles = listing(server, { titles: ["tasks/a"] });
+  const titles = await listing(server, { titles: ["tasks/a"] });
   const edges = post(server, { operationId: "documents.edges.v1", input: { to: "tasks/b" } });
   const pending = Promise.allSettled([home, titles, edges]);
   t.after(async () => { await pending; });
@@ -111,7 +139,8 @@ test("a direct read precedes discovery, then joins live updates without starting
   const late = await fetch(events.url, { headers: { cookie: `aslite_ui_session=${SECRET}` } });
   await checkHandoff(late.body!.pipeThrough(new TextDecoderStream()).getReader());
   assert.equal((await read("tasks/a")).data.document.body, "New body\n");
-  assert.deepEqual((await (await titles).json()).data.titles, [["tasks/a", "Edited"]]);
+  assert.deepEqual((await titles.json()).data.titles, [["tasks/a", "A"]]);
+  assert.deepEqual((await (await listing(server, { titles: ["tasks/a"] })).json()).data.titles, [["tasks/a", "Edited"]]);
   assert.equal((await (await home).json()).data.home.groups[0].total, 2);
   assert.deepEqual((await (await edges).json()).data.edges, []);
   assert.equal(calls.filter(id => id === "documents.edges.v1").length, 1);
@@ -121,10 +150,13 @@ test("a direct read precedes discovery, then joins live updates without starting
 test("a disconnected reader leaves the discovery wait without starting a background index", { timeout: 5000 }, async t => {
   const held = Promise.withResolvers<void>();
   const calls: string[] = [];
+  const started = Promise.withResolvers<void>();
   const { server } = await boot(async id => { calls.push(id); return {}; }, async bundle => {
-    backendFor(bundle).list = async () => { await held.promise; return []; };
+    backendFor(bundle).list = async () => { started.resolve(); await held.promise; return []; };
   });
   t.after(() => server.close());
+  const home = listing(server, { home: {} });
+  await started.promise;
   const controller = new AbortController();
   const edges = post(server, { operationId: "documents.edges.v1", input: { to: "tasks/a" } }, {}, "operations", controller.signal);
   await post(server, readRequest("tasks/a"));
@@ -132,8 +164,9 @@ test("a disconnected reader leaves the discovery wait without starting a backgro
   await assert.rejects(edges, { name: "AbortError" });
   await post(server, readRequest("tasks/b"));
   held.resolve();
+  await home;
   await post(server, { operationId: "bundles.model.v1", input: {} });
-  assert.deepEqual(calls, ["documents.read.v1", "documents.read.v1", "bundles.model.v1"]);
+  assert.deepEqual(calls, ["documents.read.v1", "documents.read.v1", "documents.query.v1", "bundles.model.v1"]);
 });
 
 test("a failed initial scan leaves listings on the admitted page path", async () => {
@@ -297,7 +330,10 @@ test("reader titles narrow candidates, respect admission and leave the full Home
   const operationId = "documents.query.v1";
   const seen: string[][] = [];
   let refuse = false;
-  const { server } = await boot(async () => assert.fail("expected a selection"), undefined, async ({ heads }) => {
+  const { server, bundle } = await boot(async () => assert.fail("expected a selection"), undefined, async (inventory, signal) => {
+    const result = await admit(bundle, inventory, signal);
+    assert.ok(result.ok);
+    const { heads } = result.data;
     seen.push(heads.map(h => h.id));
     if (refuse) return { ok: false, operationId, error: { code: "denied", message: "denied" } };
     // The runner can omit a candidate or supply a different title. Never answer from raw heads.
@@ -399,7 +435,7 @@ test("Home pages a single admitted listing and still checks admission on a hit",
   const refusal = { ok: false as const, operationId: "documents.query.v1", error: { code: "denied", message: "denied" } };
   let refuse = true;
   const { server } = await boot(async () => assert.fail("expected a selection"), undefined, async inventory => {
-    sizes.push(inventory.heads.length);
+    sizes.push("ids" in inventory ? inventory.ids.length : inventory.heads.length);
     if (refuse) return refusal;
     return { ok: true, data: { heads, skipped: [{ id: "tasks/bad", reason: "invalid" }] } };
   });

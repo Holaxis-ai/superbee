@@ -52,9 +52,9 @@ import {
 } from "@superbee/view-runtime";
 import { VIEW_HOST_PATH, viewHostCsp, viewHostDocument } from "@superbee/view-runtime/view-host";
 import { SseHub } from "./events.js";
-import { MAX_TRUSTED_ACTION_BODY_BYTES, QUERY_PAGE, linkTitles, requestedHeads, type HeadsListing, type HeadPage, type ListingData, type ListingRequest } from "./listing.js";
+import { MAX_TRUSTED_ACTION_BODY_BYTES, QUERY_PAGE, linkTitles, type HeadsListing, type HeadPage, type ListingData, type ListingRequest } from "./listing.js";
 import { prepareHome, type HomeRequest } from "./home.js";
-import { startWatcher, type HeadSnapshot, type ChangeEvent, type WatcherHandle } from "./watch.js";
+import { observeBundle, type HeadSnapshot } from "./watch.js";
 
 /** Always loopback: a network-exposed UI is a different feature and security boundary. */
 const HOST = "127.0.0.1";
@@ -163,10 +163,10 @@ export interface UiServerOptions extends CommonUiServerOptions {
    * Called only for {@link UI_READ_OPERATIONS}. Listing pages may supply the watcher snapshot.
    */
   runOperation: (operationId: string, input: unknown, signal: AbortSignal, inventory?: HeadSnapshot) => Promise<unknown>;
-  /** Admit a local selection for presentation, including an empty scope on a cache hit.
+  /** Admit a snapshot or requested IDs, including an empty scope on a cache hit.
    * Only opt in when visibility is stable for the session and revision. Otherwise the
    * browser walks ordinary query pages. */
-  selectInventory?: (inventory: HeadSnapshot, signal: AbortSignal) => Promise<
+  selectInventory?: (inventory: Pick<HeadSnapshot, "heads" | "skipped"> | { ids: readonly string[] }, signal: AbortSignal) => Promise<
     { ok: true; data: HeadsListing } | { ok: false; error: { code: string; message: string } }
   >;
   /** Process management exists only for CLI-owned local instances. */
@@ -193,8 +193,9 @@ interface UiRuntime {
   bridge?: BridgeService;
   actions?: TrustedActionService;
   sse: SseHub;
-  watcher?: WatcherHandle;
-  discoveryWaiters?: Set<() => void>;
+  watcher: ReturnType<typeof observeBundle>;
+  /** null before demand, a set during the first scan, undefined once settled. */
+  discoveryWaiters: Set<() => void> | null | undefined;
   home?: { revision: string; select: ReturnType<typeof prepareHome> };
   shutdown: AbortController;
   management?: {
@@ -772,8 +773,18 @@ function listingData(data: ListingData) {
   return actionJson({ ok: true, data });
 }
 
+const handoff = { readerReset: true, docs: { changed: [], removed: [] }, blobs: { changed: [], removed: [] } };
+
 // Forget closed sockets even if the initial walk never settles.
 async function waitForDiscovery(runtime: UiRuntime, res: ServerResponse) {
+  if (runtime.discoveryWaiters === null) {
+    runtime.discoveryWaiters = new Set();
+    void runtime.watcher.discover().then(() => {
+      runtime.discoveryWaiters?.forEach(release => release());
+      runtime.discoveryWaiters = undefined;
+      runtime.sse.broadcast(handoff);
+    });
+  }
   const waiting = runtime.discoveryWaiters;
   if (waiting && !res.destroyed) await new Promise<void>(resolve => {
     const release = () => {
@@ -792,10 +803,17 @@ async function readListing(req: Request, res: ServerResponse, options: UiServerO
   const request = await trustedPayload(req, ["home"], "listing", ["titles"], ["after"]);
   if (request instanceof Response) return request;
   if (!validListing(request)) return jsonError(400, "USAGE", "Invalid listing request");
-  await waitForDiscovery(runtime, res);
-  const inventory = runtime.watcher?.current();
   const { signal } = runtime.shutdown;
-  if (!inventory || !options.selectInventory || "after" in request) {
+  if ("titles" in request && options.selectInventory) {
+    const inventory = runtime.watcher.current();
+    const wanted = new Set(request.titles);
+    const scope = inventory ? { heads: inventory.heads.filter(head => wanted.has(head.id)), skipped: [] } : { ids: request.titles };
+    const answer = await options.selectInventory(scope, signal);
+    return answer.ok ? listingData({ titles: linkTitles(answer.data.heads, request.titles) }) : actionJson(answer);
+  }
+  await waitForDiscovery(runtime, res);
+  const inventory = runtime.watcher.current();
+  if (!inventory || !options.selectInventory || !("home" in request)) {
     // One page per request keeps the browser deadline independent of the walk length.
     const input = { limit: QUERY_PAGE, after: "after" in request ? request.after : "" };
     const page = await options.runOperation("documents.query.v1", input, signal, inventory) as
@@ -804,19 +822,13 @@ async function readListing(req: Request, res: ServerResponse, options: UiServerO
   }
 
   const { revision, heads, skipped, okfVersion } = inventory;
-  if ("titles" in request) {
-    const scope = { revision, heads: requestedHeads(heads, request.titles), skipped: [] };
-    const answer = await options.selectInventory(scope, signal);
-    return answer.ok ? listingData({ titles: linkTitles(answer.data.heads, request.titles) }) : actionJson(answer);
-  }
-
   // Even a confirmed revision must pass admission before we reuse it.
   let home = runtime.home?.revision === revision ? runtime.home : undefined;
-  const answer = await options.selectInventory({ revision, heads: home ? [] : heads, skipped: home ? [] : skipped }, signal);
+  const answer = await options.selectInventory({ heads: home ? [] : heads, skipped: home ? [] : skipped }, signal);
   if (!answer.ok) return actionJson(answer);
   if (!home) {
     home = { revision, select: prepareHome(answer.data.heads, answer.data.skipped, okfVersion) };
-    if (runtime.watcher?.current()?.revision === revision) runtime.home = home;
+    if (runtime.watcher.current()?.revision === revision) runtime.home = home;
   }
   return listingData(request.home.revision === revision ? { unchanged: revision } : { home: { ...home.select(request.home), revision } });
 }
@@ -832,9 +844,12 @@ async function runOperation(req: Request, res: ServerResponse, options: UiServer
       error: { code: "unknown_operation", message: "the shell runs only its named reads", retryable: false },
     });
   }
-  // A single document uses the store directly. Discovery and relationship
-  // queries must not start a competing walk while the catalog is being built.
-  if (operationId !== "documents.read.v1") await waitForDiscovery(runtime, res);
+  // A reader needs the model and links, not a listing. Join an existing
+  // catalog build before starting a second bundle-wide walk for links.
+  if (operationId === "views.list.v1" || operationId === "documents.query.v1" ||
+      (operationId === "documents.edges.v1" && runtime.discoveryWaiters)) {
+    await waitForDiscovery(runtime, res);
+  }
   return actionJson(await options.runOperation(operationId, payload.input, runtime.shutdown.signal));
 }
 
@@ -989,11 +1004,7 @@ async function handleRequest(
       : {};
     runtime.sse.add(res, cookieHeaders);
     if (res.writableEnded || res.destroyed) return;
-    // An edit during startup can be part of the baseline. Send the handoff
-    // on this stream even when it connected after the scan completed.
-    await waitForDiscovery(runtime, res);
-    const handoff = { readerReset: true, docs: { changed: [], removed: [] }, blobs: { changed: [], removed: [] } };
-    res.write(`data: ${JSON.stringify(handoff)}\n\n`);
+    if (!runtime.discoveryWaiters) res.write(`data: ${JSON.stringify(handoff)}\n\n`);
     return;
   }
 
@@ -1035,29 +1046,6 @@ async function handleRequest(
 
   if (auth.grantsCookie) response.headers.append("set-cookie", sessionCookieHeader(sessionSecret, options.sessionCookieName));
   await writeResponseToServerResponse(res, response);
-}
-
-/** Start only once the port is ours. Closing releases all waiting requests
- * even if the underlying store cannot cancel an enumeration. */
-function bootWatcher(options: UiServerOptions, runtime: UiRuntime): void {
-  const { signal } = runtime.shutdown;
-  const onChange = (e: ChangeEvent): void => runtime.sse.broadcast(e);
-  const onError = (err: unknown): void => {
-    if (!signal.aborted) process.stderr.write(`[ui watcher] ${err instanceof Error ? err.message : String(err)}\n`);
-  };
-  const ready = () => {
-    runtime.discoveryWaiters?.forEach(release => release());
-    delete runtime.discoveryWaiters;
-  };
-  signal.addEventListener("abort", () => {
-    void runtime.watcher?.stop();
-    ready();
-  }, { once: true });
-  void startWatcher({ mode: "dir", bundle: options.bundle, startupSignal: signal, onChange, onError })
-    .then(watcher => {
-      if (signal.aborted) return watcher.stop();
-      runtime.watcher = watcher;
-    }, onError).finally(ready);
 }
 
 /** How long close() waits for accepted request handlers to settle before shutting down without them (a backstop for a pathological handler; severed sockets settle ordinary blocked reads well within this). */
@@ -1103,11 +1091,20 @@ export async function bootUiServer(options: UiServerOptions): Promise<UiServerHa
     }),
     actions: createPageActionService(options.bundle, launches, authorizations, options.actor),
     sse: new SseHub(),
-    discoveryWaiters: new Set(),
+    discoveryWaiters: null,
+    watcher: observeBundle({
+      mode: "dir", bundle: options.bundle,
+      onChange: change => runtime.sse.broadcast(change),
+      onError: err => process.stderr.write(`[ui watcher] ${err instanceof Error ? err.message : String(err)}\n`),
+    }),
     shutdown: new AbortController(),
     ...(options.management ? { management: managementRuntime() } : {}),
   };
 
+  runtime.shutdown.signal.addEventListener("abort", () => {
+    runtime.discoveryWaiters?.forEach(release => release());
+    void runtime.watcher.stop();
+  }, { once: true });
   return new Promise((resolve, reject) => {
     // Every ACCEPTED request's handler promise, tracked until it settles: close() drains this
     // set before resolving, so no handler can commit a write AFTER shutdown ostensibly finished
@@ -1140,7 +1137,6 @@ export async function bootUiServer(options: UiServerOptions): Promise<UiServerHa
         reject(new Error("failed to bind a TCP address"));
         return;
       }
-      bootWatcher(options, runtime);
       resolve({
         host: HOST,
         port: addr.port,
