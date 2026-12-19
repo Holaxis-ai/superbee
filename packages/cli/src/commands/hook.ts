@@ -31,15 +31,15 @@ import { currentHost, currentDistribution, distributionPackageName, distribution
 //
 // SCOPE: `--scope project` (default) targets the current repo; `--scope user` targets each
 // host's configured user directory. Project-scope OpenCode uses `<cwd>/.opencode/plugins/`, the
-// folder OpenCode loads project plugins from; `<cwd>/.config/opencode/plugins/` is the retired
-// location, which OpenCode never read, and is only cleaned up.
+// folder OpenCode loads project plugins from. Earlier releases wrote `<cwd>/.config/opencode/plugins/`,
+// which OpenCode never read; a file left there is inert and is not touched, because in the home
+// directory that same path is the user-scope plugin.
 import {
   existsSync,
   linkSync,
   lstatSync,
   readlinkSync,
   readFileSync,
-  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -544,42 +544,15 @@ export interface HookTargets {
   codexHooks: string;
   codexConfig: string;
   opencodePlugin: string;
-  /** Project scope only: where earlier releases wrote the plugin. OpenCode does not load it. */
-  opencodeRetiredPlugin?: string;
 }
 
-/** The path with every existing ancestor resolved, so two spellings of one file compare equal. */
-function canonicalEntry(file: string): string {
-  const tail: string[] = [];
-  let current = file;
-  for (;;) {
-    try {
-      return path.join(realpathSync(current), ...tail);
-    } catch {
-      const parent = path.dirname(current);
-      if (parent === current) return file;
-      tail.unshift(path.basename(current));
-      current = parent;
-    }
-  }
-}
-
-function targetsForBase(base: string, platform: string = process.platform, deps: HookLocationDeps = {}): HookTargets {
+function targetsForBase(base: string, platform: string = process.platform): HookTargets {
   const paths = currentHost().paths;
-  const opencodePlugin = paths.join(base, ".opencode", "plugins", OPENCODE_PLUGIN_FILENAME);
-  const retired = paths.join(base, ".config", "opencode", "plugins", OPENCODE_PLUGIN_FILENAME);
-  // The retired folder is only ours to clean when it is not a folder OpenCode loads from: in the
-  // home directory it is the user-scope plugin, and a project may link .opencode to it.
-  const loaded = [
-    opencodePlugin,
-    globalHookTargets(deps.home ?? homedir(), deps.env ?? process.env, platform).opencodePlugin,
-  ].map(canonicalEntry);
   return {
     claudeSettings: paths.join(base, ".claude", "settings.json"),
     codexHooks: paths.join(base, ".codex", "hooks.json"),
     codexConfig: paths.join(base, ".codex", "config.toml"),
-    opencodePlugin,
-    ...(loaded.includes(canonicalEntry(retired)) ? {} : { opencodeRetiredPlugin: retired }),
+    opencodePlugin: paths.join(base, ".opencode", "plugins", OPENCODE_PLUGIN_FILENAME),
   };
 }
 
@@ -610,11 +583,11 @@ export interface HookLocationDeps {
 
 function targetSets(bases: string[] | undefined, deps: HookLocationDeps): HookTargets[] {
   const platform = deps.platform ?? process.platform;
-  if (bases !== undefined) return bases.map((base) => targetsForBase(base, platform, deps));
+  if (bases !== undefined) return bases.map((base) => targetsForBase(base, platform));
   const cwd = deps.cwd ?? process.cwd();
   const home = deps.home ?? homedir();
   const env = deps.env ?? process.env;
-  return [targetsForBase(cwd, platform, deps), globalHookTargets(home, env, platform)];
+  return [targetsForBase(cwd, platform), globalHookTargets(home, env, platform)];
 }
 
 /**
@@ -1010,8 +983,6 @@ export function hookNeedsUpdate(bases?: string[], deps: HookLocationDeps = {}): 
     }
     const opencode = readOpenCodeHookStatus(targets.opencodePlugin);
     if (opencode.installed && opencode.compatibility.state !== "current") return true;
-    // A managed plugin left in the retired project folder never loads: re-install moves it.
-    if (targets.opencodeRetiredPlugin !== undefined && readOpenCodeHookStatus(targets.opencodeRetiredPlugin).installed) return true;
   }
   return false;
 }
@@ -1063,10 +1034,10 @@ export function inspectHookStatus(
   deps: Partial<HookDeps> = {},
 ): HookStatusInspection {
   const targets = deps.base !== undefined
-    ? targetsForBase(deps.base, deps.platform, deps)
+    ? targetsForBase(deps.base, deps.platform)
     : scope === "user"
       ? globalHookTargets(deps.home ?? homedir(), deps.env ?? process.env, deps.platform)
-      : targetsForBase(deps.cwd ?? process.cwd(), deps.platform, deps);
+      : targetsForBase(deps.cwd ?? process.cwd(), deps.platform);
   let expectedLaunch = deps.launchSpec;
   try {
     if (!expectedLaunch && deps.commandBase !== undefined) {
@@ -1231,10 +1202,10 @@ export async function hook(argv: string[], deps: Partial<HookDeps> = {}): Promis
   }
 
   const targets = deps.base !== undefined
-    ? targetsForBase(deps.base, deps.platform, deps)
+    ? targetsForBase(deps.base, deps.platform)
     : scope === "user"
       ? globalHookTargets(deps.home ?? homedir(), deps.env ?? process.env, deps.platform)
-      : targetsForBase(deps.cwd ?? process.cwd(), deps.platform, deps);
+      : targetsForBase(deps.cwd ?? process.cwd(), deps.platform);
 
   if (sub === "install") {
     // Every host that was not installed becomes a structured refusal; the command never emits a
@@ -1344,17 +1315,6 @@ export async function hook(argv: string[], deps: Partial<HookDeps> = {}): Promis
     } catch (err) {
       failTarget(targets.opencodePlugin, err);
     }
-    // Remove only our own bytes from the retired project folder; anything else stays. The plugin
-    // above is already installed, so a failure here is reported for the retired file alone.
-    if (targets.opencodeRetiredPlugin !== undefined) {
-      try {
-        if (removeOwnedOpenCodePlugin(targets.opencodeRetiredPlugin)) changedByHost.opencode = true;
-      } catch (err) {
-        refusals.push(
-          `${collapseHomeDirectory(targets.opencodeRetiredPlugin)}: ${err instanceof Error ? err.message : String(err)} — the retired OpenCode plugin was not removed`,
-        );
-      }
-    }
     // The Git opt-in lives in private state, not in the hook command, so every CLI that can read
     // the hook still recognizes it. --turn-end-sync sets it from the flag; a plain install keeps it.
     let gitOptIn = await readTurnEndGitBoards(userHome);
@@ -1437,15 +1397,6 @@ export async function hook(argv: string[], deps: Partial<HookDeps> = {}): Promis
     changed = removeOwnedOpenCodePlugin(targets.opencodePlugin) || changed;
   } else if (openCodeStatus.compatibility.state === "unmanaged") {
     notes.push(`preserved unmanaged OpenCode plugin: ${collapseHomeDirectory(targets.opencodePlugin)}`);
-  }
-  if (targets.opencodeRetiredPlugin !== undefined) {
-    try {
-      changed = removeOwnedOpenCodePlugin(targets.opencodeRetiredPlugin) || changed;
-    } catch (err) {
-      notes.push(
-        `retired OpenCode plugin not removed: ${collapseHomeDirectory(targets.opencodeRetiredPlugin)} (${err instanceof Error ? err.message : String(err)})`,
-      );
-    }
   }
   stdout(
     render(

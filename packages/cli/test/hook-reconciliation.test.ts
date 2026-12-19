@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire, syncBuiltinESMExports } from "node:module";
-import { lstat, mkdtemp, mkdir, readFile, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, mkdir, readFile, readdir, readlink, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -11,7 +11,6 @@ import {
   computeHookUninstall,
   computeSessionStartHookInstall,
   hook,
-  hookNeedsUpdate,
   inspectHookStatus,
   readHookCompatibilityStatus,
 } from "../src/commands/hook.js";
@@ -380,56 +379,9 @@ test("OpenCode install and uninstall preserve a replacement made at the ownershi
   }
 });
 
-test("project install writes the OpenCode plugin where OpenCode loads it and clears only our retired copy", async () => {
-  const base = await mkdtemp(path.join(tmpdir(), "aslite-hook-opencode-project-"));
-  const authority: PersistentInstallAuthority = {
-    allowed: true,
-    state: "durable_global",
-    reason: "durable npm-global executable",
-    evidence: {
-      npm_prefix: "/opt/superbee",
-      bin_path: "/opt/superbee/bin/superbee",
-      runtime_path: "/opt/superbee/bin/node",
-      executable_path: "/opt/superbee/lib/node_modules/superbee/dist/superbee.mjs",
-    },
-  };
-  const launch = buildHookLaunchSpec(authority, process.platform);
-  const loaded = path.join(base, ".opencode", "plugins", "axi-superbee.js");
-  const retired = path.join(base, ".config", "opencode", "plugins", "axi-superbee.js");
-  const exists = (file: string) => lstat(file).then(() => true, () => false);
-  const install = () => hook(["install", "--json"], { base, installAuthority: () => authority, stdout: () => {} });
-  try {
-    // An earlier release left its generated plugin in the folder OpenCode never reads.
-    await mkdir(path.dirname(retired), { recursive: true });
-    await writeFile(retired, buildOpenCodePluginSource(launch.program, launch.args));
-    assert.equal(hookNeedsUpdate([base]), true);
-
-    await install();
-    assert.equal(await readFile(loaded, "utf8"), buildOpenCodePluginSource(launch.program, launch.args));
-    assert.equal(await exists(retired), false);
-    assert.equal(hookNeedsUpdate([base]), false);
-
-    // Someone else's file at the retired path is not ours to remove, on install or uninstall.
-    const authored = "export default 'mine';\n";
-    await writeFile(retired, authored);
-    await install();
-    assert.equal(await readFile(retired, "utf8"), authored);
-    await hook(["uninstall", "--json"], { base, stdout: () => {} });
-    assert.equal(await exists(loaded), false);
-    assert.equal(await readFile(retired, "utf8"), authored);
-
-    // Our own retired copy goes with an uninstall too.
-    await writeFile(retired, buildOpenCodePluginSource(launch.program, launch.args));
-    await hook(["uninstall", "--json"], { base, stdout: () => {} });
-    assert.equal(await exists(retired), false);
-  } finally {
-    await rm(base, { recursive: true, force: true });
-  }
-});
-
-test("the retired OpenCode folder is left alone when OpenCode loads from it", async () => {
+test("project install writes the OpenCode plugin where OpenCode loads it and never touches the earlier folder", async () => {
   const home = await mkdtemp(path.join(tmpdir(), "aslite-hook-opencode-home-"));
-  const project = await mkdtemp(path.join(tmpdir(), "aslite-hook-opencode-linked-"));
+  const project = await mkdtemp(path.join(tmpdir(), "aslite-hook-opencode-project-"));
   const authority: PersistentInstallAuthority = {
     allowed: true,
     state: "durable_global",
@@ -443,25 +395,28 @@ test("the retired OpenCode folder is left alone when OpenCode loads from it", as
   };
   const launch = buildHookLaunchSpec(authority, process.platform);
   const source = buildOpenCodePluginSource(launch.program, launch.args);
-  const userPlugin = path.join(home, ".config", "opencode", "plugins", "axi-superbee.js");
   const env = { HOME: home };
   const quiet = { installAuthority: () => authority, stdout: () => {} };
+  const earlier = (base: string) => path.join(base, ".config", "opencode", "plugins", "axi-superbee.js");
+  const loaded = (base: string) => path.join(base, ".opencode", "plugins", "axi-superbee.js");
   try {
-    // In the home directory the retired project path IS the user-scope plugin.
-    await hook(["install", "--scope", "user", "--json"], { cwd: home, home, env, ...quiet });
-    assert.equal(await readFile(userPlugin, "utf8"), source);
-    assert.equal(hookNeedsUpdate(undefined, { cwd: home, home, env }), false);
-    await hook(["install", "--json"], { cwd: home, home, env, ...quiet });
-    assert.equal(await readFile(userPlugin, "utf8"), source);
-    await hook(["uninstall", "--json"], { cwd: home, home, env, stdout: () => {} });
-    assert.equal(await readFile(userPlugin, "utf8"), source);
-
-    // A project that links .opencode to .config/opencode keeps the plugin install just wrote.
-    await mkdir(path.join(project, ".config", "opencode"), { recursive: true });
-    await symlink(path.join(project, ".config", "opencode"), path.join(project, ".opencode"));
+    // A plugin an earlier release wrote to the project is inert; install and uninstall leave it.
+    await mkdir(path.dirname(earlier(project)), { recursive: true });
+    await writeFile(earlier(project), source);
     await hook(["install", "--json"], { cwd: project, home, env, ...quiet });
-    assert.equal(await readFile(path.join(project, ".opencode", "plugins", "axi-superbee.js"), "utf8"), source);
-    assert.equal(hookNeedsUpdate(undefined, { cwd: project, home, env }), false);
+    assert.equal(await readFile(loaded(project), "utf8"), source);
+    assert.equal(await readFile(earlier(project), "utf8"), source);
+    await hook(["uninstall", "--json"], { cwd: project, home, env, stdout: () => {} });
+    await assert.rejects(() => lstat(loaded(project)), { code: "ENOENT" });
+    assert.equal(await readFile(earlier(project), "utf8"), source);
+
+    // In the home directory that earlier path is the user-scope plugin, which a project install
+    // and uninstall there must not remove.
+    await hook(["install", "--scope", "user", "--json"], { cwd: home, home, env, ...quiet });
+    assert.equal(await readFile(earlier(home), "utf8"), source);
+    await hook(["install", "--json"], { cwd: home, home, env, ...quiet });
+    await hook(["uninstall", "--json"], { cwd: home, home, env, stdout: () => {} });
+    assert.equal(await readFile(earlier(home), "utf8"), source);
   } finally {
     await rm(home, { recursive: true, force: true });
     await rm(project, { recursive: true, force: true });
