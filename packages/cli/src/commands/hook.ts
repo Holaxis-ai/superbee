@@ -39,6 +39,7 @@ import {
   lstatSync,
   readlinkSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -547,14 +548,38 @@ export interface HookTargets {
   opencodeRetiredPlugin?: string;
 }
 
-function targetsForBase(base: string, platform: string = process.platform): HookTargets {
+/** The path with every existing ancestor resolved, so two spellings of one file compare equal. */
+function canonicalEntry(file: string): string {
+  const tail: string[] = [];
+  let current = file;
+  for (;;) {
+    try {
+      return path.join(realpathSync(current), ...tail);
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return file;
+      tail.unshift(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+function targetsForBase(base: string, platform: string = process.platform, deps: HookLocationDeps = {}): HookTargets {
   const paths = currentHost().paths;
+  const opencodePlugin = paths.join(base, ".opencode", "plugins", OPENCODE_PLUGIN_FILENAME);
+  const retired = paths.join(base, ".config", "opencode", "plugins", OPENCODE_PLUGIN_FILENAME);
+  // The retired folder is only ours to clean when it is not a folder OpenCode loads from: in the
+  // home directory it is the user-scope plugin, and a project may link .opencode to it.
+  const loaded = [
+    opencodePlugin,
+    globalHookTargets(deps.home ?? homedir(), deps.env ?? process.env, platform).opencodePlugin,
+  ].map(canonicalEntry);
   return {
     claudeSettings: paths.join(base, ".claude", "settings.json"),
     codexHooks: paths.join(base, ".codex", "hooks.json"),
     codexConfig: paths.join(base, ".codex", "config.toml"),
-    opencodePlugin: paths.join(base, ".opencode", "plugins", OPENCODE_PLUGIN_FILENAME),
-    opencodeRetiredPlugin: paths.join(base, ".config", "opencode", "plugins", OPENCODE_PLUGIN_FILENAME),
+    opencodePlugin,
+    ...(loaded.includes(canonicalEntry(retired)) ? {} : { opencodeRetiredPlugin: retired }),
   };
 }
 
@@ -585,11 +610,11 @@ export interface HookLocationDeps {
 
 function targetSets(bases: string[] | undefined, deps: HookLocationDeps): HookTargets[] {
   const platform = deps.platform ?? process.platform;
-  if (bases !== undefined) return bases.map((base) => targetsForBase(base, platform));
+  if (bases !== undefined) return bases.map((base) => targetsForBase(base, platform, deps));
   const cwd = deps.cwd ?? process.cwd();
   const home = deps.home ?? homedir();
   const env = deps.env ?? process.env;
-  return [targetsForBase(cwd, platform), globalHookTargets(home, env, platform)];
+  return [targetsForBase(cwd, platform, deps), globalHookTargets(home, env, platform)];
 }
 
 /**
@@ -1038,10 +1063,10 @@ export function inspectHookStatus(
   deps: Partial<HookDeps> = {},
 ): HookStatusInspection {
   const targets = deps.base !== undefined
-    ? targetsForBase(deps.base, deps.platform)
+    ? targetsForBase(deps.base, deps.platform, deps)
     : scope === "user"
       ? globalHookTargets(deps.home ?? homedir(), deps.env ?? process.env, deps.platform)
-      : targetsForBase(deps.cwd ?? process.cwd(), deps.platform);
+      : targetsForBase(deps.cwd ?? process.cwd(), deps.platform, deps);
   let expectedLaunch = deps.launchSpec;
   try {
     if (!expectedLaunch && deps.commandBase !== undefined) {
@@ -1206,10 +1231,10 @@ export async function hook(argv: string[], deps: Partial<HookDeps> = {}): Promis
   }
 
   const targets = deps.base !== undefined
-    ? targetsForBase(deps.base, deps.platform)
+    ? targetsForBase(deps.base, deps.platform, deps)
     : scope === "user"
       ? globalHookTargets(deps.home ?? homedir(), deps.env ?? process.env, deps.platform)
-      : targetsForBase(deps.cwd ?? process.cwd(), deps.platform);
+      : targetsForBase(deps.cwd ?? process.cwd(), deps.platform, deps);
 
   if (sub === "install") {
     // Every host that was not installed becomes a structured refusal; the command never emits a
@@ -1315,13 +1340,20 @@ export async function hook(argv: string[], deps: Partial<HookDeps> = {}): Promis
         refusals.push(`${collapseHomeDirectory(targets.opencodePlugin)}: refusing to overwrite unmanaged OpenCode plugin`);
       } else {
         changedByHost.opencode = installOpenCodePlugin(targets.opencodePlugin, next);
-        // Remove only our own bytes from the retired project folder; anything else stays.
-        if (targets.opencodeRetiredPlugin !== undefined && removeOwnedOpenCodePlugin(targets.opencodeRetiredPlugin)) {
-          changedByHost.opencode = true;
-        }
       }
     } catch (err) {
       failTarget(targets.opencodePlugin, err);
+    }
+    // Remove only our own bytes from the retired project folder; anything else stays. The plugin
+    // above is already installed, so a failure here is reported for the retired file alone.
+    if (targets.opencodeRetiredPlugin !== undefined) {
+      try {
+        if (removeOwnedOpenCodePlugin(targets.opencodeRetiredPlugin)) changedByHost.opencode = true;
+      } catch (err) {
+        refusals.push(
+          `${collapseHomeDirectory(targets.opencodeRetiredPlugin)}: ${err instanceof Error ? err.message : String(err)} — the retired OpenCode plugin was not removed`,
+        );
+      }
     }
     // The Git opt-in lives in private state, not in the hook command, so every CLI that can read
     // the hook still recognizes it. --turn-end-sync sets it from the flag; a plain install keeps it.
@@ -1407,7 +1439,13 @@ export async function hook(argv: string[], deps: Partial<HookDeps> = {}): Promis
     notes.push(`preserved unmanaged OpenCode plugin: ${collapseHomeDirectory(targets.opencodePlugin)}`);
   }
   if (targets.opencodeRetiredPlugin !== undefined) {
-    changed = removeOwnedOpenCodePlugin(targets.opencodeRetiredPlugin) || changed;
+    try {
+      changed = removeOwnedOpenCodePlugin(targets.opencodeRetiredPlugin) || changed;
+    } catch (err) {
+      notes.push(
+        `retired OpenCode plugin not removed: ${collapseHomeDirectory(targets.opencodeRetiredPlugin)} (${err instanceof Error ? err.message : String(err)})`,
+      );
+    }
   }
   stdout(
     render(

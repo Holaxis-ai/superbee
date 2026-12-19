@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire, syncBuiltinESMExports } from "node:module";
-import { lstat, mkdtemp, mkdir, readFile, readdir, readlink, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, mkdir, readFile, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -335,13 +335,7 @@ test("OpenCode install and uninstall preserve a replacement made at the ownershi
     for (const action of ["install", "uninstall"] as const) {
       for (const replacement of ["file", "symlink"] as const) {
         const base = await mkdtemp(path.join(tmpdir(), `superbee-hook-opencode-claim-${entry}-${action}-${replacement}-`));
-        const target = path.join(
-          base,
-          ".config",
-          "opencode",
-          "plugins",
-          "axi-superbee.js",
-        );
+        const target = path.join(base, ".opencode", "plugins", "axi-superbee.js");
         const external = path.join(base, "user-plugin.js");
         const originalRename = mutableFs.renameSync;
         try {
@@ -430,5 +424,46 @@ test("project install writes the OpenCode plugin where OpenCode loads it and cle
     assert.equal(await exists(retired), false);
   } finally {
     await rm(base, { recursive: true, force: true });
+  }
+});
+
+test("the retired OpenCode folder is left alone when OpenCode loads from it", async () => {
+  const home = await mkdtemp(path.join(tmpdir(), "aslite-hook-opencode-home-"));
+  const project = await mkdtemp(path.join(tmpdir(), "aslite-hook-opencode-linked-"));
+  const authority: PersistentInstallAuthority = {
+    allowed: true,
+    state: "durable_global",
+    reason: "durable npm-global executable",
+    evidence: {
+      npm_prefix: "/opt/superbee",
+      bin_path: "/opt/superbee/bin/superbee",
+      runtime_path: "/opt/superbee/bin/node",
+      executable_path: "/opt/superbee/lib/node_modules/superbee/dist/superbee.mjs",
+    },
+  };
+  const launch = buildHookLaunchSpec(authority, process.platform);
+  const source = buildOpenCodePluginSource(launch.program, launch.args);
+  const userPlugin = path.join(home, ".config", "opencode", "plugins", "axi-superbee.js");
+  const env = { HOME: home };
+  const quiet = { installAuthority: () => authority, stdout: () => {} };
+  try {
+    // In the home directory the retired project path IS the user-scope plugin.
+    await hook(["install", "--scope", "user", "--json"], { cwd: home, home, env, ...quiet });
+    assert.equal(await readFile(userPlugin, "utf8"), source);
+    assert.equal(hookNeedsUpdate(undefined, { cwd: home, home, env }), false);
+    await hook(["install", "--json"], { cwd: home, home, env, ...quiet });
+    assert.equal(await readFile(userPlugin, "utf8"), source);
+    await hook(["uninstall", "--json"], { cwd: home, home, env, stdout: () => {} });
+    assert.equal(await readFile(userPlugin, "utf8"), source);
+
+    // A project that links .opencode to .config/opencode keeps the plugin install just wrote.
+    await mkdir(path.join(project, ".config", "opencode"), { recursive: true });
+    await symlink(path.join(project, ".config", "opencode"), path.join(project, ".opencode"));
+    await hook(["install", "--json"], { cwd: project, home, env, ...quiet });
+    assert.equal(await readFile(path.join(project, ".opencode", "plugins", "axi-superbee.js"), "utf8"), source);
+    assert.equal(hookNeedsUpdate(undefined, { cwd: project, home, env }), false);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+    await rm(project, { recursive: true, force: true });
   }
 });
