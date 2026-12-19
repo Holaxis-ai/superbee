@@ -637,6 +637,22 @@ test("a graph or search refresh supplies settled document heads for a later list
   });
 });
 
+test("a catalog prefix reuses matching heads and leaves unrelated cached rows intact", async t => {
+  settleFileStamps(t);
+  await withBundle(async fixture => {
+    const { backend, root, indexPath } = fixture;
+    for (const id of ["docs/a", "docs/ab", "docs/b", "other/c"]) await put(fixture, id, { title: id }, "");
+    enableLocalCatalog(backend, async () => indexPath);
+    const all = await queryHeads(backend);
+    const opened = t.mock.method(fs, "open");
+    assert.deepEqual(await queryHeads(backend, { prefix: "docs/a" }), all.filter(h => h.id.startsWith("docs/a")));
+    assert.deepEqual(await queryHeads(backend), all);
+    if ((await filesystemDocumentStamp(backend, "other/c"))?.settled) {
+      assert.ok(!opened.mock.calls.some(call => call.arguments[0] === path.join(root, "other", "c.md")));
+    }
+  });
+});
+
 test("standalone search keeps arbitrary frontmatter out of the index by default", async t => {
   settleFileStamps(t);
   await withBundle(async fixture => {

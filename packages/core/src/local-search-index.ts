@@ -27,16 +27,17 @@ import path from "node:path";
 
 import { catalogHeads, reusableHead, saveHeads, type HeadUpdate } from "./local-document-heads.js";
 import { MAX_OBSERVATION_BATCH, bodyBatches, type ContentStampV1 } from "./filesystem-read-window.js";
-import { isBusy, isCorruption, isSqliteError, staleDocuments, transaction, type Database } from "./local-index-storage.js";
+import { nameFilterSql, isBusy, isCorruption, isSqliteError, staleDocuments, transaction, type Database } from "./local-index-storage.js";
 export type { ContentStampV1 } from "./filesystem-read-window.js";
 import { catalogContext, FilesystemBackend, filesystemDocumentStamp, filesystemHeadQuery } from "./backend.js";
 import { isConventionRecord } from "./convention-record.js";
 import { readManyExisting, scanHeads, type SkippedDoc } from "./document-scan.js";
-import { edgeInventory, edgeScope } from "./edges/find.js";
+import { edgeScope } from "./edges/find.js";
 import { assertEdgeReadBounds } from "./edges/read-bounds.js";
-import type { EdgeFacetV1, EdgeHeadV1, EdgePositionV1, EdgeSelectionV1, EdgeSource, EdgeStepV1 } from "./edges/source.js";
+import type { EdgeHeadV1, EdgePositionV1, EdgeSelectionV1, EdgeSource, EdgeStepV1 } from "./edges/source.js";
 import { assertWalkBounds } from "./edges/walk.js";
-import { queryReaders, queryRoot, withReads } from "./head-query.js";
+import { type DocumentNames, documentReaders, queryRoot, withReads } from "./head-query.js";
+import { edgeInventory } from "./edges/inventory.js";
 import { confirmEdgeInventory, deriveRelationshipSource, readBundleOkfVersion } from "./engine.js";
 import { InvalidInputError } from "./errors.js";
 import { headsDigest } from "./heads-digest.js";
@@ -626,9 +627,12 @@ function bindCatalog(store: StorageBackend, indexPath: (root: string) => Promise
   const queryHeads = localCatalogProjection(store, indexPath);
   if (!queryHeads) return store;
   const reader = attach ? Object.assign(store, { queryHeads }) : withReads(store, { queryHeads });
-  queryReaders.set(reader, () => reader.queryHeads === queryHeads
-    ? filesystemHeadQuery(store, root => catalogProjection(store, indexPath, root))
-    : reader);
+  documentReaders.set(reader, {
+    ...documentReaders.get(store),
+    heads: () => reader.queryHeads === queryHeads
+      ? filesystemHeadQuery(store, root => catalogProjection(store, indexPath, root))
+      : reader,
+  });
   return reader;
 }
 
@@ -709,29 +713,34 @@ async function refresh(
   const reader = context?.readAt(async () => okfVersion, stop ? checkRead : undefined) ?? backend;
   const manifest = new Map<string, ManifestRow>();
   const columns = "SELECT id, version, stamp, settled, state, reason FROM main.docs";
-  let generation: string;
-  db.exec("BEGIN");
-  try {
-    const meta = readMeta(db);
-    if (!current(meta, edition)) throw new IndexMoved();
-    generation = meta!.get("generation")!;
-    const rows = db.prepare(columns).all();
+  function loadManifest(names?: DocumentNames) {
+    const params: string[] = [];
+    // Seek exact IDs and one folder per endpoint. For larger unions read the
+    // manifest once rather than growing SQL with the combined selector count.
+    const where = names && names.prefixes.length <= 2 ? " WHERE " + nameFilterSql("id", names, params) : "";
+    const rows = db.prepare(columns + where).all(...params);
+    if (generationOf(db) !== generation) throw new IndexMoved();
+    manifest.clear();
     for (const row of rows as unknown as (ManifestRow & { id: string })[]) manifest.set(row.id, row);
-  } finally {
-    db.exec("COMMIT");
   }
-
-  const all = await backend.list();
-  const { ids, includes, outgoing } = edgeInventory(scope, all);
-  if (!manifest.size) onBuild?.(ids.length);
+  // Pin before filesystem discovery. A writer that wins during the walk
+  // must invalidate this inventory before it can publish any deletions.
+  const meta = readMeta(db);
+  if (!current(meta, edition)) throw new IndexMoved();
+  let generation = meta!.get("generation")!;
+  const { ids, includes, outgoing, expand } = await edgeInventory(backend, scope);
+  // When sources cover the whole folder, a vanished target may still
+  // be present in the old index. Reconcile every prior row in that case.
+  loadManifest(includes ? scope?.names : undefined);
+  if (onBuild && !manifest.size && (!includes || !db.prepare("SELECT 1 FROM main.docs LIMIT 1").get())) onBuild(ids.length);
   await reconcile(ids, includes);
   if (!outgoing) return { ids, edition: okfVersion, generation, ...(includes && { includes }) };
 
-  // Seek raw occurrences before testing node eligibility. A dangling target may
-  // have appeared since the previous read. Both passes share the manifest,
-  // listing and generation fence, so a competing commit restarts both.
+  // Seek raw occurrences before testing node eligibility. Load even missing
+  // targets from the manifest so reconciliation can remove stale rows.
+  // Both passes share the generation fence, so a competing commit restarts both.
   const params: (string | number)[] = [];
-  const where = facetSql("source", outgoing.from, params);
+  const where = nameFilterSql("e.source", outgoing.from, params);
   const label = outgoing.text;
   if (label !== undefined) params.push(label);
   const targets = new Set<string>();
@@ -742,18 +751,17 @@ async function refresh(
   }
   const target = (id: string) => targets.has(id);
   if (!targets.size) return { ids, edition: okfVersion, generation, includes };
-  await reconcile(all.filter(target), target);
-  const covered = (id: string) => includes(id) || target(id);
+  const { other, inventory, covered, reader: listing, names } = await expand(targets);
+  loadManifest(names);
+  await reconcile(other, target);
 
   // An editor can change a source without advancing SQLite's generation. Recheck
   // the inputs that selected the targets after reading them, using the usual
   // stamp and version rules. Any change invalidates the entire discovery pass.
   const pinned = generation;
-  const coveredIds = await confirmEdgeInventory(backend, all, covered, okfVersion);
+  const coveredIds = await confirmEdgeInventory(listing, inventory, covered, okfVersion);
   if (!coveredIds) throw new IndexMoved();
-  manifest.clear();
-  const refreshed = db.prepare(columns + " WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(ids));
-  for (const row of refreshed as unknown as (ManifestRow & { id: string })[]) manifest.set(row.id, row);
+  loadManifest({ ids, prefixes: [] });
   await reconcile(ids);
   if (generation !== pinned) throw new IndexMoved();
   return { ids: coveredIds, edition: okfVersion, generation, includes: covered };
@@ -1173,34 +1181,6 @@ async function openEdgeSnapshot(
   return { generation, conceptsOnly: projection?.conceptsOnly === true, ...(listed.includes && { includes: listed.includes }) };
 }
 
-/** The least string above every string that starts with `prefix`, in code point (UTF-8 byte) order;
- * undefined when there is none. */
-function prefixEnd(prefix: string): string | undefined {
-  const points = [...prefix];
-  while (points.length > 0) {
-    const last = points.pop()!.codePointAt(0)!;
-    if (last === 0x10ffff) continue;
-    return points.join("") + String.fromCodePoint(last === 0xd7ff ? 0xe000 : last + 1);
-  }
-  return undefined;
-}
-
-/** A facet as SQL over `column`: exact ids, and each prefix as a range seek under BINARY collation
- * (exact bytes: no case folding, no wildcards). An empty facet matches nothing. */
-function facetSql(column: "source" | "target", facet: EdgeFacetV1, params: (string | number)[]): string {
-  const terms: string[] = [];
-  if (facet.ids.length > 0) {
-    terms.push(`e.${column} IN (SELECT value FROM json_each(?))`);
-    params.push(JSON.stringify(facet.ids));
-  }
-  for (const prefix of facet.prefixes) {
-    const end = prefixEnd(prefix);
-    terms.push(end === undefined ? `e.${column} >= ?` : `(e.${column} >= ? AND e.${column} < ?)`);
-    params.push(prefix, ...(end === undefined ? [] : [end]));
-  }
-  return terms.length === 0 ? "0" : `(${terms.join(" OR ")})`;
-}
-
 function readEdges(
   db: Database,
   state: EdgeSnapshot,
@@ -1215,8 +1195,8 @@ function readEdges(
     where.push("(e.source, e.ordinal) > (?, ?)");
     params.push(after.from, after.ordinal);
   }
-  if (selection.from !== undefined) where.push(facetSql("source", selection.from, params));
-  if (selection.to !== undefined) where.push(facetSql("target", selection.to, params));
+  if (selection.from !== undefined) where.push(nameFilterSql("e.source", selection.from, params));
+  if (selection.to !== undefined) where.push(nameFilterSql("e.target", selection.to, params));
   if (selection.text !== undefined) {
     where.push("e.text = ?");
     params.push(selection.text);

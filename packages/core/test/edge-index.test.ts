@@ -4,6 +4,7 @@
 // once; a source that outlives a refresh says so instead of mixing two states.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { promises as fs } from "node:fs";
 import { chmod, mkdir, mkdtemp, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -216,6 +217,49 @@ for (const edition of ["0.2", "0.3"])
       }
     });
   });
+
+test("scoped link discovery visits only the chosen folders and the parents of authored targets", async t => {
+  await withBundle("0.3", async fixture => {
+    await put(fixture, "notes/a", doc("type: Note", "[ref](../people/b.md) [ref](../later/c.md)"));
+    await put(fixture, "people/b", doc("type: Person", ""));
+    await put(fixture, "people/other/x", doc("type: Person", ""));
+    await put(fixture, "notes-old/n", doc("type: Note", ""));
+    const selection = edgeSelection({ from: "notes/" });
+    const index = await openLocalSearchIndex(fixture);
+    try {
+      const full = await index.edgeSource().edges(selection);
+      const reads = t.mock.method(fs, "readdir");
+      const check = async (expected: string[]) => {
+        const memory = await edgeSourceFromBackend(fixture.backend, { selection });
+        const result = await memory.edges(selection);
+        assert.ok(result.status === "ready");
+        assert.deepEqual(result.edges.map(e => e.to), expected);
+        assert.deepEqual(await index.edgeSource({ selection }).edges(selection), result);
+        const visited = reads.mock.calls.map(({ arguments: [dir] }) => path.relative(fixture.root, String(dir)));
+        assert.ok(!visited.includes("notes-old") && !visited.includes(path.join("people", "other")));
+      };
+      assert.ok(full.status === "ready" && full.edges.length === 1);
+      await check(["people/b"]);
+      await put(fixture, "later/c", doc("type: Note", ""));
+      await unlink(path.join(fixture.root, "people/b.md"));
+      await check(["later/c"]);
+    } finally { index.close(); }
+  });
+});
+
+test("a deleted target leaves no indexed edge when only sources remain", async () => {
+  await withBundle("0.3", async fixture => {
+    await put(fixture, "a", doc("type: Note", "[ref](b.md)"));
+    await put(fixture, "b", doc("type: Note", ""));
+    const index = await openLocalSearchIndex(fixture);
+    try {
+      await index.edgeSource().edges({});
+      await unlink(path.join(fixture.root, "b.md"));
+      const selection = edgeSelection({ from: "a" });
+      assert.deepEqual(await index.edgeSource({ selection }).edges(selection), { status: "ready", edges: [], more: false });
+    } finally { index.close(); }
+  });
+});
 
 for (const path of ["index", "memory"]) test(`a direct edit during ${path} target discovery cannot manufacture an edge`, async () => {
   await withBundle("0.3", async fixture => {
