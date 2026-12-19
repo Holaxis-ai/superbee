@@ -32,6 +32,7 @@ export type { ContentStampV1 } from "./filesystem-read-window.js";
 import { catalogContext, FilesystemBackend, filesystemDocumentStamp, filesystemHeadQuery } from "./backend.js";
 import { isConventionRecord } from "./convention-record.js";
 import { readManyExisting, scanHeads, type SkippedDoc } from "./document-scan.js";
+import { edgeScope } from "./edges/find.js";
 import { assertEdgeReadBounds } from "./edges/read-bounds.js";
 import type { EdgeFacetV1, EdgeHeadV1, EdgePositionV1, EdgeSelectionV1, EdgeSource, EdgeStepV1 } from "./edges/source.js";
 import { assertWalkBounds } from "./edges/walk.js";
@@ -150,8 +151,10 @@ export interface LocalSearchIndexV1 extends SearchSource {
    * listing order, as Core's in-memory link read does; every read after that answers from the same
    * state, or `pending` when another refresh changed the file in between (read again with a new
    * source). A document whose links cannot be derived fails the read with Core's error, as there.
+   * Give a selection with both endpoints to refresh only their union. Skips are then limited to
+   * that set. Wider reads and walks return pending and require a new, unrestricted source.
    */
-  edgeSource(options?: { readonly onSkip?: (skip: SkippedDoc) => void }): EdgeSource;
+  edgeSource(options?: { readonly selection?: EdgeSelectionV1; readonly onSkip?: (skip: SkippedDoc) => void }): EdgeSource;
   /**
    * Every link of exactly `documents` (ids at these versions, and no other document) under
    * `okfVersion`'s link rule, in the edge source's order (by source in code points, as written
@@ -244,7 +247,8 @@ export async function openLocalSearchIndexWith(
     }
   };
 
-  const refreshIndex = (links: boolean, stop?: SearchStopV1) => refresh(db, { backend, cacheDocumentHeads, onBuild }, contentStamp, links, stop);
+  const refreshIndex = (links: boolean, stop?: SearchStopV1, scope?: ReturnType<typeof edgeScope>) =>
+    refresh(db, { backend, cacheDocumentHeads, onBuild }, contentStamp, links, stop, scope);
   const source: LocalSearchIndexV1 = {
     async evidence(terms, filters, bounds, stop) {
       if (closed) throw new TypeError("the local search index is closed");
@@ -258,11 +262,12 @@ export async function openLocalSearchIndexWith(
       );
     },
     edgeSource(options = {}) {
+      const scope = edgeScope(options.selection);
       let opened: Promise<EdgeSnapshot> | undefined;
       const snapshot = () =>
         (opened ??= typed(() =>
           recovering(async () => {
-            const listed = await refreshIndex(true);
+            const listed = await refreshIndex(true, undefined, scope);
             return openEdgeSnapshot(db, backend, listed, options.onSkip);
           }),
         ));
@@ -270,14 +275,17 @@ export async function openLocalSearchIndexWith(
         async edges(selection: EdgeSelectionV1, limit?: number, after?: EdgePositionV1) {
           assertEdgeReadBounds(limit, after);
           const state = await snapshot();
+          if (scope && !scope.covers(selection)) return { status: "pending" as const };
           return typed(() => readEdges(db, state, selection, limit, after));
         },
         async heads(ids: readonly string[]) {
           const state = await snapshot();
+          if (scope && !ids.every(scope.includes)) return { status: "pending" as const };
           return typed(() => readHeads(db, state, ids));
         },
         async walk(start: readonly string[], hops: number, limit: number) {
           assertWalkBounds(start, hops, limit);
+          if (scope) return { status: "pending" as const };
           const state = await snapshot();
           return typed(() => readWalk(db, state, start, hops, limit));
         },
@@ -666,6 +674,7 @@ async function refresh(
   customStamp: LocalSearchIndexSeams["contentStamp"],
   links: boolean,
   stop?: SearchStopV1,
+  scope?: ReturnType<typeof edgeScope>,
 ): Promise<Listed> {
   const observed = readMeta(db);
   // The edition decides how every document parses, so a change re-derives every row.
@@ -704,12 +713,16 @@ async function refresh(
     if (!current(meta, edition)) throw new IndexMoved();
     generation = meta!.get("generation")!;
     const rows = db.prepare("SELECT id, version, stamp, settled, state, reason FROM main.docs").all();
-    for (const row of rows as unknown as (ManifestRow & { id: string })[]) manifest.set(row.id, row);
+    for (const row of rows as unknown as (ManifestRow & { id: string })[]) {
+      // Reconcile the same set on both sides. An unrequested document is not a deletion.
+      if (!scope || scope.includes(row.id)) manifest.set(row.id, row);
+    }
   } finally {
     db.exec("COMMIT");
   }
 
-  const ids = await backend.list();
+  const all = await backend.list();
+  const ids = scope ? all.filter(scope.includes) : all;
   if (!manifest.size) onBuild?.(ids.length);
   const stale = await staleDocuments(ids, manifest, contentStamp, () => stopIfAsked(stop));
 

@@ -1,6 +1,6 @@
 /** `documents.edges.v1`: link facts matching selectors, read through Core's edge interface a page
  * at a time. */
-import { edgeSelection, type EdgeHeadV1, type EdgeReadV1, type EdgeSource } from "@superbee/core/edges";
+import { edgeSelection, type EdgeHeadV1, type EdgeReadV1, type EdgeSelectionV1, type EdgeSource } from "@superbee/core/edges";
 import { canonicalJsonByteLength } from "./canonical-json.js";
 import {
   EDGES_MAX_OUTPUT_BYTES,
@@ -16,6 +16,8 @@ import { checkActive } from "./run.js";
  * link index behind the same interface. */
 export interface EdgesPorts {
   readonly edges: EdgeSource;
+  /** A source for just this selection and its endpoint titles, when cheaper. */
+  readonly edgesFor?: (selection: EdgeSelectionV1) => EdgeSource;
 }
 
 /** Only a local reader whose pinned index moved can request a fresh attempt.
@@ -28,14 +30,20 @@ export class EdgeSourceMoved extends OperationRefusal {
 
 /** Bind the source once for all parts of a buffered answer. A fixed source belongs
  * to an enclosing collection, which alone can discard and restart that collection. */
-export async function readEdgeAnswer<T>(ports: EdgesPorts, context: OperationContext, read: (source: EdgeSource) => Promise<T>): Promise<T> {
-  const edges = ports.edges;
+export async function readEdgeAnswer<T>(
+  ports: EdgesPorts,
+  context: OperationContext,
+  read: (source: EdgeSource) => Promise<T>,
+  selection?: EdgeSelectionV1,
+): Promise<T> {
+  const acquire = () => selection?.from && selection.to && ports.edgesFor ? ports.edgesFor(selection) : ports.edges;
+  const edges = acquire();
   try {
     return await read(edges);
   } catch (error) {
     if (!(error instanceof EdgeSourceMoved)) throw error;
     checkActive(context);
-    const fresh = ports.edges;
+    const fresh = acquire();
     if (fresh === edges) throw error;
     return read(fresh);
   }
@@ -46,9 +54,9 @@ const PAGE_BYTES = EDGES_MAX_OUTPUT_BYTES - 4 * 1024;
 
 // The source answers; a coverage gap or an unindexed bundle refuses, never a partial answer. A page
 // holds at most EDGES_MAX_ROWS rows, fewer when their text would not fit the answer.
-export const documentsEdges = defineOperation(documentsEdgesContract, (ports: EdgesPorts, input, context) =>
-  readEdgeAnswer(ports, context, async (edges) => {
-    const selection = edgeSelection(input);
+export const documentsEdges = defineOperation(documentsEdgesContract, (ports: EdgesPorts, input, context) => {
+  const selection = edgeSelection(input);
+  return readEdgeAnswer(ports, context, async (edges) => {
     // The contract admitted only a cursor that decodes.
     const after = input.after === undefined ? undefined : decodeEdgesCursor(input.after);
     const read = async (limit: number) => {
@@ -102,5 +110,5 @@ export const documentsEdges = defineOperation(documentsEdgesContract, (ports: Ed
       ...(side ? { titles: Object.fromEntries(titles) } : {}),
       ...(page.more ? { next: encodeEdgesCursor(page.next!) } : {}),
     };
-  }),
-);
+  }, selection);
+});

@@ -59,7 +59,7 @@ export function localBundlePorts(
     searchScope: versionOfBytes(bundle.root),
     searchSource: async () => local.source(store),
     // As Core's in-memory source for an operation: an unreadable document has no links.
-    edgeSource: () => local.edges(store, { onSkip: () => {} }),
+    edgeSource: (_, selection) => local.edges(store, { onSkip: () => {}, ...(selection && { selection }) }),
     linksOf: (documents, okfVersion) => local.linksOf(store, documents, okfVersion),
     relationshipScope: localRelationshipScope(bundle.root),
     recipeSources: operationsDoorRecipeSources(),

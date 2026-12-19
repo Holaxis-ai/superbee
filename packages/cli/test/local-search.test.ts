@@ -454,8 +454,9 @@ for (const operation of ["connected", "edges"] as const) {
         let sources = 0;
         let moved = 0;
         await edit("notes/beta");
+        const builds: number[] = [];
         const racing: typeof open = async (options) => {
-          const index = await open(options);
+          const index = await open({ ...options, onBuild: n => builds.push(n) });
           return { ...index, edgeSource(opts) {
             sources++;
             const source = index.edgeSource(opts);
@@ -481,7 +482,7 @@ for (const operation of ["connected", "edges"] as const) {
         };
         const ports = localBundlePorts(bundle, { search: { home, openIndex: racing } });
         try {
-          const input = operation === "connected" ? { documentId: id, hops: 1 } : { from: id, titles: "from" };
+          const input = operation === "connected" ? { documentId: id, hops: 1 } : { from: id, to: ["notes/beta", "tasks/jars"], titles: "from" };
           const result = await op.answer(input, ports, cliOperationContext());
           if (changes === 2) {
             assert.ok(!result.ok && result.error.code === "backend_unavailable" && result.error.retryable);
@@ -496,6 +497,7 @@ for (const operation of ["connected", "edges"] as const) {
             const target = changes ? "tasks/jars" : "notes/beta";
             assert.deepEqual(answer, [`points to ${target}`, target]);
           }
+          if (!changes && operation === "edges") assert.deepEqual(builds, [3]);
           assert.equal(sources, changes ? 2 : 1);
         } finally {
           ports.close();
