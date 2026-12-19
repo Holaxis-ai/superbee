@@ -83,7 +83,11 @@ export function isCallStackExhausted(error: unknown): boolean {
 }
 
 /** The parse tree, or null when the document is over the limit. */
-export function parseWithinLimits(source: string, destination?: Handle): Root | null {
+export function parseWithinLimits(source: string): Root | null {
+  return parseMarkdownTree(source);
+}
+
+function parseMarkdownTree(source: string, destination?: Handle): Root | null {
   if (source.length > MAX_MARKDOWN_CHARS || !withinParseLimits(source)) return null;
   try {
     const syntax = gfmFromMarkdown();
@@ -162,7 +166,7 @@ export function markdownDestinations(body: string): Destination[] | null {
   if (!body.includes("[") && !/<okf:/i.test(body)) return [];
   const destinations: Destination[] = [];
   const positions = new Map<Link | Image | Definition, [number, number]>();
-  const root = parseWithinLimits(body, function(token) {
+  const root = parseMarkdownTree(body, function(token) {
     const node = this.stack.at(-1);
     if (node?.type !== "link" && node?.type !== "image" && node?.type !== "definition") return;
     const inset = body[token.start.offset] === "<" ? 1 : 0;
