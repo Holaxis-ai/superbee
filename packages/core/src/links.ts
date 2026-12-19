@@ -108,10 +108,10 @@ export function extractMarkdownLinks(source: string, options: { skipCode?: boole
  * and everything outside the hrefs never changes. A span that overlaps another or does not match
  * the body is refused.
  */
-export function rewriteMarkdownLinks(
+export function rewriteMarkdownLinks<T extends Pick<MarkdownLinkSpan, "href" | "hrefStart" | "hrefEnd">>(
   body: string,
-  spans: readonly MarkdownLinkSpan[],
-  replace: (span: MarkdownLinkSpan) => string | undefined,
+  spans: readonly T[],
+  replace: (span: T) => string | undefined,
 ): string {
   const ordered = [...spans].sort((a, b) => b.hrefStart - a.hrefStart);
   const chunks: string[] = [];

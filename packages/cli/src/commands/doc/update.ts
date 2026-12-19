@@ -497,7 +497,7 @@ export async function docUpdate(argv: string[], deps: Partial<DocCliDeps>): Prom
     version: result.version,
   };
   // Post-write findings on a changed write only (see `write-findings.ts`); never fail the write.
-  const findings = result.changed ? await writeFindings(bundle, result.doc, registry, prior, boardOnly) : [];
+  const findings = result.changed ? await writeFindings(bundle, result.doc, registry, prior, edition, boardOnly) : [];
   const warnings = [...result.warnings, ...findings];
   if (warnings.length > 0) receipt.warnings = warnings;
   if (result.guidance.length > 0) receipt.guidance = result.guidance;

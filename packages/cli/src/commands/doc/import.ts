@@ -82,7 +82,8 @@ finishes every record still applying. --refresh takes one record at a time, afte
 of the import is applied.
 
 Caveats: resume writes the remaining documents even if this bundle has since dropped their Kind.
-Reference-style definitions ([x]: ../f.md) are copied unchanged and listed as reference_definition.
+OKF 0.3 imports rewrite used reference definitions once. Earlier editions leave them unchanged.
+Separate image and link definitions if they need different targets. Local path fields must keep their targets.
 
 The source alias must be declared in this bundle's docs/dependencies ('superbee deps add') and
 the copy must declare the same bundle_id ('superbee bundle id set'). This bundle must be a local

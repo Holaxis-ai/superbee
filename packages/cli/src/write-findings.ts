@@ -117,32 +117,18 @@ function cachedReader(bundle: Bundle, failures: Map<ConceptId, string>): LinkTar
 }
 
 /** The link findings `doc`'s stored body has that `prior`'s did not, and the newly linked targets that could not be read. */
-async function linkFindings(bundle: Bundle, doc: OkfDocument, prior: OkfDocument | undefined, suggestCreate: boolean): Promise<ValidationWarning[]> {
+async function linkFindings(bundle: Bundle, doc: OkfDocument, prior: OkfDocument | undefined, okfVersion: string | undefined, suggestCreate: boolean): Promise<ValidationWarning[]> {
   const failures = new Map<ConceptId, string>();
   const readTarget = cachedReader(bundle, failures);
-  let findings: LinkFinding[];
-  let unavailable: string | undefined;
-  try {
-    ({ findings } = await documentLinkReport(doc, { readTarget }));
-  } catch (err) {
-    // Anything but a target read: the findings that need no read still stand.
-    ({ findings } = inspectDocumentLinks(doc));
-    unavailable = errorText(err);
-  }
-  // A target the replaced body already linked was named when that link was written.
-  const linkedBefore = new Set(prior === undefined ? [] : inspectDocumentLinks({ ...prior, id: doc.id }).links.map((link) => link.to));
-  const unreadable = [...failures].filter(([to]) => !linkedBefore.has(to));
-  // Counted, so a second copy of an old finding is new.
+  const { findings } = await documentLinkReport(doc, { readTarget, okfVersion });
   const before = new Map<string, number>();
-  if (prior !== undefined && findings.length > 0) {
-    let old: LinkFinding[];
-    try {
-      ({ findings: old } = await documentLinkReport({ ...prior, id: doc.id }, { readTarget }));
-    } catch {
-      ({ findings: old } = inspectDocumentLinks({ ...prior, id: doc.id }));
-    }
-    for (const finding of old) before.set(findingKey(finding), (before.get(findingKey(finding)) ?? 0) + 1);
+  const linkedBefore = new Set<ConceptId>();
+  if (prior && (findings.length || failures.size)) {
+    const old = await documentLinkReport({ ...prior, id: doc.id }, { readTarget, okfVersion });
+    for (const link of old.links) linkedBefore.add(link.to);
+    for (const finding of old.findings) before.set(findingKey(finding), (before.get(findingKey(finding)) ?? 0) + 1);
   }
+  const unreadable = [...failures].filter(([to]) => !linkedBefore.has(to));
   const links = findings.flatMap((finding) => {
     const key = findingKey(finding);
     const seen = before.get(key) ?? 0;
@@ -160,9 +146,6 @@ async function linkFindings(bundle: Bundle, doc: OkfDocument, prior: OkfDocument
   }
   for (const [to, reason] of unreadable.slice(0, LINK_FINDINGS_SHOWN)) {
     out.push({ code: "LINK_LINT_UNAVAILABLE", message: `the link to '${to}' could not be checked: ${reason}`, field: "body", severity: "warning", details: { to } });
-  }
-  if (unavailable !== undefined) {
-    out.push({ code: "LINK_LINT_UNAVAILABLE", message: `the document was written, but its links to other documents could not be checked: ${unavailable}`, field: "body", severity: "warning" });
   }
   return out;
 }
@@ -182,9 +165,17 @@ export async function writeFindings(
   doc: OkfDocument,
   registry: KindRegistry,
   prior: OkfDocument | undefined,
+  okfVersion: string | undefined,
   existingBoardOnly = false,
 ): Promise<ValidationWarning[]> {
-  const out = prior === undefined || prior.body !== doc.body ? await linkFindings(bundle, doc, prior, !existingBoardOnly) : [];
+  const out: ValidationWarning[] = [];
+  if (prior === undefined || prior.body !== doc.body) {
+    try {
+      out.push(...await linkFindings(bundle, doc, prior, okfVersion, !existingBoardOnly));
+    } catch (err) {
+      out.push({ code: "LINK_LINT_UNAVAILABLE", message: `the document was written, but its links to other documents could not be checked: ${errorText(err)}`, field: "body", severity: "warning" });
+    }
+  }
   const type = prior === undefined || prior.frontmatter.type !== doc.frontmatter.type ? undeclaredTypeFinding(registry, doc) : undefined;
   if (type?.details.suggestedType !== undefined) {
     const { type: written, suggestedType } = type.details;
@@ -258,7 +249,7 @@ export function hostedRowFindings(findings: HostedWriteFindings | undefined, pre
 /** The link targets of a document's stored text; empty when the text does not parse. */
 export function linkedTargets(content: string, id: string, okfVersion: string | undefined): Set<string> {
   try {
-    return new Set(inspectDocumentLinks({ ...parseMarkdown(content, id, { okfVersion }), id: id as ConceptId }).links.map((link) => link.to));
+    return new Set(inspectDocumentLinks({ ...parseMarkdown(content, id, { okfVersion }), id: id as ConceptId }, okfVersion).links.map((link) => link.to));
   } catch {
     return new Set();
   }

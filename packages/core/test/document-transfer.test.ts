@@ -210,7 +210,9 @@ const RULES: RuleRow[] = [
   EDITION === "0.3"
     ? { name: "9 an unencoded non-ASCII path is not a document link on OKF 0.3", body: "[t](../ｆindings/f1.md)", kind: "unchanged", reason: "non_document" }
     : { name: "9 compatibility spelling of a source id is another, absent id", body: "[t](../ｆindings/f1.md)", kind: "qualified", to: "okf://wave/ｆindings/f1.md", present: false },
-  { name: "reference definition is reported, not rewritten", body: "See [x].\n\n[x]: ../findings/f1.md", kind: "unchanged", reason: "reference_definition" },
+  EDITION === "0.3"
+    ? { name: "a used reference definition follows its document", body: "See [x].\n\n[x]: ../findings/f1.md", kind: "qualified", to: "okf://wave/findings/f1.md" }
+    : { name: "reference definition is reported, not rewritten", body: "See [x].\n\n[x]: ../findings/f1.md", kind: "unchanged", reason: "reference_definition" },
 ];
 
 for (const row of RULES) {
@@ -624,6 +626,60 @@ class CrashingBackend extends NoDeleteBackend {
     }
     return super.write(id, doc, options);
   }
+}
+
+if (EDITION === "0.3") {
+  test("import and resume preserve authored destinations even when an unrelated copy occupies the old path", async () => {
+    const body = [
+      '[outer [label]](../findings/f1.md#ref "title") [b](</themes/b.md> "b")',
+      '[one][ref] and [two][ref]',
+      '',
+      '[ref]: <../findings/f2.md> "same title"',
+      '',
+      '\\[escaped](../findings/f1.md) `[code](../findings/f1.md)` ![image](../findings/f1.md)',
+    ].join("\n") + "\n";
+    for (const crash of [false, true]) {
+      const fx = await fixture({ themeBody: body, target: crash ? new CrashingBackend("imp/themes/a") : new NoDeleteBackend() });
+      await put(fx.target, "imp/findings/f1", { type: "Finding", title: "Unrelated" });
+      const plan = await planDocumentTransfer(fx.request());
+      const entry = plan.entries.find(e => e.source === "themes/a")!;
+      assert.deepEqual(entry.rewrites.filter(r => r.kind !== "unchanged").map(r => r.to_href),
+        ["okf://wave/findings/f1.md#ref", "b.md", "okf://wave/findings/f2.md"]);
+      const apply = applyDocumentTransfer(fx.request(), plan.plan_token!);
+      if (crash) {
+        await assert.rejects(apply, TransferInterrupted);
+        await resumeDocumentTransfer({ root: "/t", backend: fx.target }, plan.record.id, { alias: "wave", binding: fx.binding }, { actor: "process:importer" });
+      } else await apply;
+      assert.equal((await fx.target.read("imp/themes/a")).doc.body, body
+        .replace("../findings/f1.md#ref", "okf://wave/findings/f1.md#ref")
+        .replace("/themes/b.md", "b.md").replace("../findings/f2.md", "okf://wave/findings/f2.md"));
+    }
+  });
+
+  test("refresh follows the same definition and refuses a remap it cannot verify", async () => {
+    const { fx, refresh } = await imported();
+    const change = (body: string) => put(fx.source, "themes/a", { type: "Theme", title: "A" }, body);
+    await change('[B](b.md "keep") and [link][x]\n\n[x]: ../findings/f2.md\n');
+    const plan = await planDocumentRefresh(refresh());
+    assert.equal(plan.entries[1]!.dropped_links, 1);
+    await applyDocumentRefresh(refresh(), plan.plan_token!);
+    assert.match((await fx.target.read("imp/themes/a")).doc.body, /\[x\]: okf:\/\/wave\/findings\/f2.md/);
+    await change("[x](../findings/f1.md)" + "*".repeat(5000));
+    const blocked = await planDocumentRefresh(refresh());
+    assert.equal(blocked.plan_token, undefined);
+    assert.equal(blocked.entries[1]!.action, "conflict");
+    assert.match(blocked.entries[1]!.detail!, /parser limits/);
+  });
+
+  test("a shared image definition or a local resource cannot silently change its meaning", async () => {
+    const { plan } = await planWithBody("[one][x] ![two][x]\n\n[x]: ../findings/f1.md\n");
+    assert.equal(plan.ready, false);
+    const fx = await fixture();
+    await put(fx.source, "themes/a", { type: "Theme", title: "A", resource: "../findings/f1.md" });
+    const resource = await planDocumentTransfer(fx.request());
+    assert.equal(resource.ready, false);
+    assert.match(resource.conflicts[0]!.detail, /resource/);
+  });
 }
 
 for (const crashOn of ["imp/memo", "imp/themes/a", "imp/themes/b"]) {

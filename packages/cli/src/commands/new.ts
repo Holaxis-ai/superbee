@@ -672,7 +672,7 @@ export async function newCommand(argv: string[], deps: Partial<NewCliDeps> = {})
   );
   // Post-write findings on the body `new` wrote (see `write-findings.ts`), before any --link: each
   // --link entry reports its own target on its own row. Advisory; never fails the create.
-  const findings = await writeFindings(bundle, saved, registry, undefined);
+  const findings = await writeFindings(bundle, saved, registry, undefined, okfVersion);
   const warnings = [...conventionWarnings, ...findings];
   if (warnings.length > 0) receipt.warnings = warnings;
   if (result.guidance.length > 0) receipt.guidance = result.guidance;

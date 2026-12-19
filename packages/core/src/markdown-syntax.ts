@@ -2,11 +2,11 @@
  * The parser checks a linear pre-scan budget before building the tree. The scan uses source counts
  * rather than a clock, so the same document meets the same budget on every machine.
  */
-import { fromMarkdown } from "mdast-util-from-markdown";
+import { fromMarkdown, type Handle } from "mdast-util-from-markdown";
 import { gfm } from "micromark-extension-gfm";
 import { gfmFromMarkdown } from "mdast-util-gfm";
-import type { Definition, Link, LinkReference, Root, RootContent } from "mdast";
-import { resolveConceptId, type RawLink } from "./links.js";
+import type { Definition, Image, Link, LinkReference, Root, RootContent } from "mdast";
+import { extractMarkdownLinkSpans, resolveConceptId, type RawLink } from "./links.js";
 import { okfValuesEqual } from "./okf-authored-values.js";
 import type { ConceptId } from "./types.js";
 
@@ -83,10 +83,13 @@ export function isCallStackExhausted(error: unknown): boolean {
 }
 
 /** The parse tree, or null when the document is over the limit. */
-export function parseWithinLimits(source: string): Root | null {
+export function parseWithinLimits(source: string, destination?: Handle): Root | null {
   if (source.length > MAX_MARKDOWN_CHARS || !withinParseLimits(source)) return null;
   try {
-    return fromMarkdown(source, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+    const syntax = gfmFromMarkdown();
+    // Capture the authored range before the parser discards spelling and delimiters.
+    if (destination) syntax.push({ exit: { resourceDestination: destination, definitionDestination: destination } });
+    return fromMarkdown(source, { extensions: [gfm()], mdastExtensions: [syntax] });
   } catch (error) {
     // A constrained host degrades the same way. Any other error is a defect and stays visible.
     if (isCallStackExhausted(error)) return null;
@@ -134,20 +137,72 @@ export function markdownSource(text: string): MarkdownSource {
   };
 }
 
-/** Read authored inline and reference links, excluding images, code and unused definitions. */
-export function readCommonMarkLinks(source: string | MarkdownSource): Array<RawLink & { start: number; end: number }> | null {
-  const markdown = typeof source === "string" ? markdownSource(source) : source;
-  if (!markdown.text.includes("[")) return [];
-  const root = markdown.parse();
-  if (!root) return null;
+/** A reference has one occurrence per use but only its first definition owns the URL. */
+function authoredLinks(root: Root) {
   const definitions = new Map<string, Definition>();
   const links: Array<Link | LinkReference> = [];
   for (const { node } of markdownNodes(root)) {
     rememberDefinition(definitions, node);
     if (node.type === "link" || node.type === "linkReference") links.push(node);
   }
+  return { links, owner: (link: Link | LinkReference) => link.type === "link" ? link : definitions.get(link.identifier) };
+}
+
+export interface Destination {
+  hrefStart: number;
+  hrefEnd: number;
+  /** Original spelling for the splice, decoded URL for resolution. */
+  href: string;
+  url: string;
+  usage: "link" | "image" | "shared" | "reference_definition" | "in_code";
+}
+
+/** One editable destination per inline link or definition, even with repeated references. */
+export function markdownDestinations(body: string): Destination[] | null {
+  if (!body.includes("[")) return [];
+  const destinations: Destination[] = [];
+  const positions = new Map<Link | Image | Definition, [number, number]>();
+  const root = parseWithinLimits(body, function(token) {
+    const node = this.stack.at(-1);
+    if (node?.type !== "link" && node?.type !== "image" && node?.type !== "definition") return;
+    const inset = body[token.start.offset] === "<" ? 1 : 0;
+    positions.set(node, [token.start.offset + inset, token.end.offset - inset]);
+  });
+  if (!root) return null;
+  const { links, owner } = authoredLinks(root);
+  const used = new Set(links.map(owner));
+  const images = new Set<string>();
+  for (const { node } of markdownNodes(root)) {
+    if (node.type === "imageReference") images.add(node.identifier);
+    if (node.type === "code" || node.type === "inlineCode") {
+      // Keep reporting literal examples in the receipt. They are never edit candidates.
+      const start = node.position!.start.offset!;
+      for (const span of extractMarkdownLinkSpans(body.slice(start, node.position!.end.offset))) {
+        destinations.push({ href: span.href, url: span.href, hrefStart: start + span.hrefStart, hrefEnd: start + span.hrefEnd, usage: "in_code" });
+      }
+    }
+  }
+  for (const [node, [hrefStart, hrefEnd]] of positions) {
+    let usage: Destination["usage"] = "link";
+    if (node.type === "image") usage = "image";
+    if (node.type === "definition") {
+      if (!used.has(node)) usage = "reference_definition";
+      else if (images.has(node.identifier)) usage = "shared";
+    }
+    destinations.push({ hrefStart, hrefEnd, href: body.slice(hrefStart, hrefEnd), url: node.url, usage });
+  }
+  return destinations;
+}
+
+/** Read authored inline and reference links, excluding images, code and unused definitions. */
+export function readCommonMarkLinks(source: string | MarkdownSource): Array<RawLink & { start: number; end: number }> | null {
+  const markdown = typeof source === "string" ? markdownSource(source) : source;
+  if (!markdown.text.includes("[")) return [];
+  const root = markdown.parse();
+  if (!root) return null;
+  const { links, owner } = authoredLinks(root);
   return links.flatMap((link) => {
-    const href = link.type === "link" ? link.url : definitions.get(link.identifier)?.url;
+    const href = owner(link)?.url;
     if (href === undefined) return [];
     const start = link.position?.start.offset;
     const end = link.position?.end.offset;

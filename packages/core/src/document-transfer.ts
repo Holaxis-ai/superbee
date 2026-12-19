@@ -30,15 +30,15 @@
  * refresh never creates, deletes or picks up documents the record does not already name.
  *
  * v1 caveats: resume writes the remaining documents even if the target has since dropped a Kind
- * that governed them. Reference-style link definitions (`[x]: ../f.md`) are copied unchanged and
- * reported as `reference_definition`, so the caller sees links that may not resolve in the target.
+ * that governed them. In OKF 0.3 a referenced destination is rewritten once. Earlier editions
+ * report reference definitions and leave them unchanged.
  *
  * Storage-neutral: the source is a {@link BundleBinding} (any backend), the target is written
  * through the shared document mutation policy, and no Node module is imported.
  */
 
 import { supportsEdition, supportedEditionsText, type OkfFeatureEdition } from "./okf-authoring.js";
-import { computeDroppedLinks, outboundLinks } from "./body-replace-guards.js";
+import { droppedLinks } from "./body-replace-guards.js";
 import { backendFor, readBundleEdition, readBundleOkfVersion, readDocVersioned } from "./bundle-ops.js";
 import type { BundleBinding, CommitPin } from "./cross-bundle.js";
 import {
@@ -57,7 +57,8 @@ import { foldPath } from "./path-fold.js";
 import { loadKinds } from "./kinds-load.js";
 import { CONVENTIONS_PREFIX, type KindRegistry } from "./kinds.js";
 import { emitLinkHref } from "./link-emit.js";
-import { classifyConceptLink, extractMarkdownLinkSpans, maskMarkdownCode, rewriteMarkdownLinks, type MarkdownLinkSpan } from "./links.js";
+import { classifyConceptLink, extractMarkdownLinkSpans, maskMarkdownCode, parsePathFieldLinks, resolveConceptId, rewriteMarkdownLinks } from "./links.js";
+import { markdownDestinations, type Destination } from "./markdown-syntax.js";
 import { authoredOkfActorForms, isOkfActor } from "./okf-actor.js";
 import { isOkfRecord, okfRows } from "./okf-authored-values.js";
 import { SUPERBEE_UPDATED_BY_FIELD } from "./mutation-attribution.js";
@@ -110,6 +111,7 @@ export type TransferConflictCode =
   | "selection_empty"
   | "source_missing"
   | "source_malformed"
+  | "link_remap"
   | "target_exists"
   | "duplicate_target"
   | "unsafe_target_id"
@@ -427,16 +429,17 @@ function planLink(
   ctx: RewriteContext,
   sourceId: ConceptId,
   targetId: ConceptId,
-  span: MarkdownLinkSpan,
+  span: Destination,
   conflicts: TransferConflict[],
 ): LinkRewrite {
-  const href = span.href;
+  const href = span.url;
   const base = { offset: span.hrefStart, from_href: href };
   const keep = (reason: LinkUntouchedReason, extra: Partial<LinkRewrite> = {}): LinkRewrite =>
     ({ ...base, to_href: href, kind: "unchanged", reason, ...extra });
 
+  if (span.usage === "in_code" || span.usage === "reference_definition") return keep(span.usage);
   if (isQualifiedHref(href)) {
-    if (span.image) return keep("image");
+    if (span.usage === "image") return keep("image");
     const parsed = parseQualifiedHref(href);
     if (!parsed.ok) return keep("invalid_qualified");
     const declared = ctx.source.dependencies.dependencies.get(parsed.ref.alias);
@@ -464,7 +467,7 @@ function planLink(
   }
   if (ANY_SCHEME.test(href) || href.startsWith("//")) return keep("external");
   if (href.startsWith("#")) return keep("anchor");
-  if (span.image) return keep("image");
+  if (span.usage === "image") return keep("image");
 
   const hash = href.indexOf("#");
   const pathPart = hash < 0 ? href : href.slice(0, hash);
@@ -512,36 +515,54 @@ function referenceDefinitions(body: string): Array<{ offset: number; href: strin
   return out;
 }
 
-/** Rewrite every link of one body. Links inside code are reported as `in_code` and left alone. */
+function legacyDestinations(body: string): Destination[] {
+  const live = new Set(extractMarkdownLinkSpans(body, { skipCode: true }).map(span => span.hrefStart));
+  const spans = extractMarkdownLinkSpans(body).map((span): Destination => ({
+    ...span, url: span.href, usage: !live.has(span.hrefStart) ? "in_code" : span.image ? "image" : "link",
+  }));
+  for (const { offset, href } of referenceDefinitions(body)) {
+    spans.push({ hrefStart: offset, hrefEnd: offset + href.length, href, url: href, usage: "reference_definition" });
+  }
+  return spans;
+}
+
 function rewriteTransferBody(
   ctx: RewriteContext,
-  sourceId: ConceptId,
+  doc: OkfDocument,
   targetId: ConceptId,
-  body: string,
   conflicts: TransferConflict[],
 ): { body: string; rewrites: LinkRewrite[] } {
-  const spans = extractMarkdownLinkSpans(body, { skipCode: true });
-  const live = new Set(spans.map((span) => span.hrefStart));
-  const rewrites: LinkRewrite[] = [];
-  for (const span of extractMarkdownLinkSpans(body)) {
-    if (!live.has(span.hrefStart)) {
-      rewrites.push({ offset: span.hrefStart, from_href: span.href, to_href: span.href, kind: "unchanged", reason: "in_code" });
+  const { body, id } = doc;
+  const current = ctx.source.okfVersion === "0.3";
+  const spans = current ? markdownDestinations(body) : legacyDestinations(body);
+  const block = (detail: string) => conflicts.push({ code: "link_remap", source: id, target: targetId, detail });
+  if (!spans) {
+    block("Markdown exceeds parser limits. Split the document before importing it.");
+    return { body, rewrites: [] };
+  }
+  if (current) {
+    for (const { href, to, text } of parsePathFieldLinks(doc)) {
+      const copied = resolveConceptId(targetId, href, "0.3");
+      if (ctx.mapping.get(to) !== copied && (ctx.source.ids.has(to) || (copied && ctx.target.ids.has(copied)))) {
+        block(`'${text}' path '${href}' would change target. Import its target alongside it or make the reference explicit.`);
+      }
     }
   }
-  const byOffset = new Map<number, LinkRewrite>();
-  for (const span of spans) {
-    const rewrite = planLink(ctx, sourceId, targetId, span, conflicts);
-    byOffset.set(span.hrefStart, rewrite);
-    rewrites.push(rewrite);
-  }
-  for (const definition of referenceDefinitions(body)) {
-    rewrites.push({ offset: definition.offset, from_href: definition.href, to_href: definition.href, kind: "unchanged", reason: "reference_definition" });
-  }
-  rewrites.sort((a, b) => a.offset - b.offset);
+  const rewrites: LinkRewrite[] = [];
   const next = rewriteMarkdownLinks(body, spans, (span) => {
-    const rewrite = byOffset.get(span.hrefStart)!;
-    return rewrite.kind === "unchanged" ? undefined : rewrite.to_href;
+    const rewrite = planLink(ctx, id, targetId, span, conflicts);
+    rewrites.push(rewrite);
+    if (rewrite.kind === "unchanged" || rewrite.to_href === span.url) return;
+    if (span.usage === "shared") {
+      block(`'${span.href}' is shared by a link and an image. Give them separate definitions before importing.`);
+      return;
+    }
+    // A resolved URL can contain literal Markdown punctuation decoded from an entity.
+    return ctx.target.okfVersion === "0.3"
+      ? rewrite.to_href.replace(/[&<>()|]/g, char => `&#${char.charCodeAt(0)};`)
+      : rewrite.to_href;
   });
+  rewrites.sort((a, b) => a.offset - b.offset);
   return { body: next, rewrites };
 }
 
@@ -816,7 +837,7 @@ function buildEntry(
 ): BuiltEntry {
   const { doc, version } = read;
   const type = String(doc.frontmatter.type ?? "");
-  const { body, rewrites } = rewriteTransferBody(ctx, doc.id, targetId, doc.body, conflicts);
+  const { body, rewrites } = rewriteTransferBody(ctx, doc, targetId, conflicts);
   const counts = emptyRewriteCounts();
   for (const rewrite of rewrites) counts[rewrite.kind]++;
   const mentions = new Set<string>();
@@ -1753,10 +1774,15 @@ async function computeRefresh(request: RefreshRequest): Promise<ComputedRefresh>
       block("target_edited", `'${entry.target}' was edited in the target since '${request.recordId}' wrote it; overwrite or skip it explicitly`);
       continue;
     }
-    const built = buildEntry(ctx, record.bundleId, request.recordId, sourceRead, entry.target, selected, true, request.actor, now, conflicts);
+    const problems: TransferConflict[] = [];
+    const built = buildEntry(ctx, record.bundleId, request.recordId, sourceRead, entry.target, selected, true, request.actor, now, problems);
+    if (problems.length) {
+      for (const problem of problems) block(problem.code, problem.detail);
+      continue;
+    }
     candidates.set(entry.source, built.candidate);
     row.action = overwriting ? "overwrite" : "update";
-    row.dropped_links = computeDroppedLinks(outboundLinks(current.doc), outboundLinks({ ...current.doc, body: built.candidate.body })).length;
+    row.dropped_links = droppedLinks(request.target, current.doc, built.candidate.body, ctx.target.okfVersion).length;
   }
 
   const counts: Record<RefreshAction, number> = { update: 0, overwrite: 0, unchanged: 0, skip: 0, conflict: 0 };

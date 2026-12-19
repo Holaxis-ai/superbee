@@ -146,7 +146,7 @@ export async function docField(argv: string[], deps: Partial<DocCliDeps>): Promi
     const scope = result.scope!;
     const { affectedSourceIds, ...boundedScope } = scope;
     // Post-write findings on a changed write only (see `write-findings.ts`); never fail the write.
-    const findings = result.changed ? await writeFindings(bundle, result.doc, registry, prior) : [];
+    const findings = result.changed ? await writeFindings(bundle, result.doc, registry, prior, edition) : [];
     const warnings = [...result.warnings, ...findings];
     stdout(render({ doc: "field", id: result.doc.id, field, operation: action, changed: result.changed, version: result.version,
       scope: { ...boundedScope, ...(affectedSourceIds === undefined ? {} : { affectedSourceIds: affectedSourceIds.slice(0, 20), affectedSourceIdCount: affectedSourceIds.length }) },
