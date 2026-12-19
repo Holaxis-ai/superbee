@@ -10,6 +10,7 @@ export {
   localSearchIndexFileKey,
   openLocalSearchIndex,
   enableLocalCatalog,
+  localCatalogReader,
   localCatalogProjection,
   type LocalSearchIndexOptionsV1,
   type LocalSearchIndexUnavailableReason,

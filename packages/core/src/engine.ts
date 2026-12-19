@@ -39,6 +39,7 @@ import type {
 } from "./types.js";
 
 import { scanHeads, scanDocuments, type QueryOptions } from "./document-scan.js";
+export { headQueryStore } from "./head-query.js";
 export { readManyExisting } from "./document-scan.js";
 export type { QueryOptions, SkippedDoc } from "./document-scan.js";
 

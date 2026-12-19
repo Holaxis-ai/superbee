@@ -22,7 +22,7 @@
  * `select` narrows the heads that pass the filter, before the limit, as Core's selection options
  * do. The internal limit "all" visits every match in growing batches, for counts and local reads.
  */
-import { queryHeads, readBundleOkfVersion } from "@superbee/core/engine";
+import { headQueryStore, queryHeads, readBundleOkfVersion } from "@superbee/core/engine";
 import { compareCodeUnits } from "@superbee/core/code-unit-order";
 import { sortByMeaningfulChange } from "@superbee/core/query-order";
 import { MalformedDocumentError, type HeadResult, type QueryFilter, type StorageBackend } from "@superbee/core/storage";
@@ -43,7 +43,7 @@ export interface QueryPaging {
   /** Only rows whose id sorts after this string, in code-unit order ("" starts a walk). Id order only. */
   readonly after?: string;
   /** Keeps the heads, of those that pass the filter, that the query selects. */
-  readonly select?: (heads: HeadResult[]) => HeadResult[] | Promise<HeadResult[]>;
+  readonly select?: (heads: HeadResult[], store: StorageBackend) => HeadResult[] | Promise<HeadResult[]>;
 }
 
 const sortById = (a: HeadResult, b: HeadResult) => compareCodeUnits(a.id, b.id);
@@ -52,7 +52,7 @@ const FIRST_BATCH = 32;
 const MAX_BATCH = 512;
 
 export async function queryLimitedHeads(
-  backend: StorageBackend,
+  store: StorageBackend,
   filter: QueryFilter & { readonly section?: BundleSection },
   limit: number | "all",
   checkActive: () => void,
@@ -67,10 +67,11 @@ export async function queryLimitedHeads(
   if (limit !== "all" && (!Number.isSafeInteger(limit) || limit < 1 || limit > QUERY_MAX_DOCUMENTS)) throw new Error("Invalid query limit");
   checkActive();
   const inSection = (head: HeadResult) => filter.section === undefined || sectionOf(head) === filter.section;
-  const select = paging.select ?? ((heads: HeadResult[]) => heads);
+  const backend = headQueryStore(store);
+  const select = (heads: HeadResult[]) => paging.select?.(heads, backend) ?? heads;
   const ordered = async (heads: HeadResult[]) => {
     if (limit === "all") return after === undefined ? heads : heads.filter((head) => afterCursor(head.id));
-    if (order !== "newest") {
+    if (order !== "newest" || heads.length === 0) {
       if (after === undefined) return heads.slice(0, limit);
       return heads
         .filter((head) => afterCursor(head.id))
