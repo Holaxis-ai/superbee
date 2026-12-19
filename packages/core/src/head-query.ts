@@ -1,13 +1,22 @@
 import { okfVersionOfStoredRoot } from "./portable-frontmatter.js";
 import type { StorageBackend } from "./types.js";
 
-// Only the exact filesystem store or its own catalog reader can supply captured reads.
-// A wrapper with access checks keeps its own dispatch.
-export const queryReaders = new WeakMap<StorageBackend, () => StorageBackend>();
+/** A union of exact document names and lexical prefixes. */
+export interface DocumentNames {
+  readonly ids: readonly string[];
+  readonly prefixes: readonly string[];
+}
+
+// Register the exact reader. A wrapper with access checks keeps its own dispatch.
+interface DocumentReader {
+  heads(): StorageBackend;
+  discover?(names: DocumentNames): Promise<{ ids: string[]; complete: boolean }> | undefined;
+}
+export const documentReaders = new WeakMap<Pick<StorageBackend, "list">, DocumentReader>();
 
 /** Acquire a reader for one head query, including convention selection and ordering. */
 export function headQueryStore(store: StorageBackend): StorageBackend {
-  return queryReaders.get(store)?.() ?? store;
+  return documentReaders.get(store)?.heads() ?? store;
 }
 
 /** Keep the original bytes so strict consumers can still reject malformed declarations. */

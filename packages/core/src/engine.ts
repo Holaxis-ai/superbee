@@ -15,10 +15,11 @@ import { parseLinksFromDoc, parsePathFieldLinks, resolveDocumentLinks } from "./
 import { readCommonMarkLinks } from "./markdown-syntax.js";
 import { assertOkfMutationVersion, resolveOkfEdition } from "./okf-authoring.js";
 import { parseQualifiedLinks } from "./qualified-links.js";
+import { edgeInventory } from "./edges/inventory.js";
 import { assertSafeConceptId, isReservedFile, pathFromConceptId } from "./paths.js";
 import { okfVersionOfRootIndex } from "./portable-frontmatter.js";
 import { MAX_RELATIONSHIP_PAGE_ROWS, relationshipPage, relationshipProjectionForEdition, resolveRelationshipSources, type IndexedRelationshipPage, type RelationshipPosition, type RelationshipProjection, type RelationshipSource } from "./relationships.js";
-import { edgeInventory, edgeScope } from "./edges/find.js";
+import { edgeScope } from "./edges/find.js";
 import { scopedMemoryEdgeSource } from "./edges/memory-source.js";
 import { edgeSelection, findEdges, memoryEdgeSource, type EdgeSelectionV1, type EdgeSource } from "./edges/index.js";
 import { matchesFilter } from "./query-filter.js";
@@ -238,8 +239,7 @@ export async function confirmEdgeInventory(
 }
 
 async function readEdgeInventory(backend: StorageBackend, options: QueryOptions, scope: ReturnType<typeof edgeScope>) {
-  const inventory = await backend.list();
-  const { ids, includes, outgoing } = edgeInventory(scope, inventory);
+  const { ids, includes, outgoing, expand } = await edgeInventory(backend, scope);
   // Both passes report skips in the original listing order, just like the index.
   const skipped = new Map<string, SkippedDoc>();
   const { onSkip } = options;
@@ -256,11 +256,10 @@ async function readEdgeInventory(backend: StorageBackend, options: QueryOptions,
   for (const source of sources) for (const link of source.links) {
     if ((outgoing.text === undefined || link.text === outgoing.text) && !includes(link.to)) targets.add(link.to);
   }
-  const others = inventory.filter(id => targets.has(id));
-  for (const { doc } of await scanDocuments(backend, undefined, scan, others)) sources.push(relationshipSource(doc, edition));
-  const covered = (id: string) => includes(id) || targets.has(id);
+  const { other, covered, inventory, reader } = await expand(targets);
+  for (const { doc } of await scanDocuments(backend, undefined, scan, other)) sources.push(relationshipSource(doc, edition));
   if (targets.size) {
-    if (!await confirmEdgeInventory(backend, inventory, covered, edition)) return undefined;
+    if (!await confirmEdgeInventory(reader, inventory, covered, edition)) return undefined;
     const checked = await scanDocuments(backend, undefined, { onSkip: () => {} }, ids);
     if (docs.length !== checked.length || docs.some(({ doc, version }, i) =>
       doc.id !== checked[i]!.doc.id || version !== checked[i]!.version)) return undefined;

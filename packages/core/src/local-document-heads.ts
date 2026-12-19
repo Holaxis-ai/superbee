@@ -4,7 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { filesystemDocumentStamp, type FilesystemBackend } from "./backend.js";
 import { MAX_OBSERVATION_BATCH, type ContentStampV1 } from "./filesystem-read-window.js";
-import { isSqliteError, staleDocuments, transaction, type Database } from "./local-index-storage.js";
+import { nameFilterSql, isSqliteError, staleDocuments, transaction, type Database } from "./local-index-storage.js";
 import type { HeadResult } from "./types.js";
 
 interface StoredHead {
@@ -63,9 +63,10 @@ export async function catalogHeads(
   try {
     ensureHeads(db);
     const select = "SELECT id, version, stamp, metadata, 1 AS settled FROM main.catalog_v1 WHERE root = ?";
-    const rows = batch
-      ? db.prepare(select + " AND id IN (SELECT value FROM json_each(?))").all(root, JSON.stringify(batch))
-      : db.prepare(select).all(root);
+    const names = batch ? { ids: batch, prefixes: [] } : prefix ? { ids: [], prefixes: [prefix] } : undefined;
+    const params: string[] = [root];
+    const where = names ? " AND " + nameFilterSql("id", names, params) : "";
+    const rows = db.prepare(select + where).all(...params);
     for (const row of rows as unknown as StoredHead[]) {
       manifest.set(row.id, row);
     }

@@ -1,4 +1,5 @@
 /** Storage mechanics shared by the derived local indexes. */
+import type { DocumentNames } from "./head-query.js";
 import { stampBatches, type ContentStampV1, type StaleDocument } from "./filesystem-read-window.js";
 
 export type Database = import("node:sqlite").DatabaseSync;
@@ -70,4 +71,32 @@ export async function staleDocuments(
     }
   }
   return stale;
+}
+
+/** The least string above every string that starts with `prefix`, in code point (UTF-8 byte) order;
+ * undefined when there is none. */
+function prefixEnd(prefix: string): string | undefined {
+  const points = [...prefix];
+  while (points.length > 0) {
+    const last = points.pop()!.codePointAt(0)!;
+    if (last === 0x10ffff) continue;
+    return points.join("") + String.fromCodePoint(last === 0xd7ff ? 0xe000 : last + 1);
+  }
+  return undefined;
+}
+
+/** A facet as SQL over `column`: exact ids, and each prefix as a range seek under BINARY collation
+ * (exact bytes: no case folding, no wildcards). An empty facet matches nothing. */
+export function nameFilterSql(column: "e.source" | "e.target" | "id", facet: DocumentNames, params: (string | number)[]): string {
+  const terms: string[] = [];
+  if (facet.ids.length > 0) {
+    terms.push(`${column} IN (SELECT value FROM json_each(?))`);
+    params.push(JSON.stringify(facet.ids));
+  }
+  for (const prefix of facet.prefixes) {
+    const end = prefixEnd(prefix);
+    terms.push(end === undefined ? `${column} >= ?` : `(${column} >= ? AND ${column} < ?)`);
+    params.push(prefix, ...(end === undefined ? [] : [end]));
+  }
+  return terms.length === 0 ? "0" : `(${terms.join(" OR ")})`;
 }

@@ -1,6 +1,6 @@
 /** Explicit Node filesystem construction, independent of executable or CLI startup. */
 import { FilesystemBackend, catalogContext, filesystemHeadQuery, withFilesystemRootMutationLock } from "./backend.js";
-import { queryReaders } from "./head-query.js";
+import { documentReaders } from "./head-query.js";
 import { initBundle } from "./bundle.js";
 import { captureFilesystemHostPolicy, type FilesystemHostPolicy } from "./filesystem-host.js";
 import {
@@ -18,7 +18,7 @@ export type { FilesystemBackendOptions, FilesystemHostPolicy } from "./filesyste
 export function guardFilesystemBackend(store: StorageBackend, guard: ProxyHandler<StorageBackend>): StorageBackend {
   const guarded = new Proxy(store, guard);
   if (catalogContext(store) && !store.queryHeads) {
-    queryReaders.set(guarded, () => new Proxy(filesystemHeadQuery(store), guard));
+    documentReaders.set(guarded, { heads: () => new Proxy(filesystemHeadQuery(store), guard) });
   }
   return guarded;
 }
