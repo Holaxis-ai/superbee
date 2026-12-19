@@ -1,7 +1,8 @@
+import { compareCodeUnits } from "../code-unit-order.js";
 import type { StorageBackend } from "../types.js";
 import { readManyExisting, type SkippedDoc } from "../document-scan.js";
 import { sha256HexOfUtf8 } from "../sha256.js";
-import { canonicalJson, codeUnitCompare } from "./identity.js";
+import { canonicalJson } from "./identity.js";
 import { headsDigest } from "../heads-digest.js";
 import { memorySearchSource, memorySearchBounds, type MemorySearchSourceOptionsV1, type MemorySearchSourceV1 } from "./memory-source.js";
 import { SearchLimitError, stopIfAsked } from "./errors.js";
@@ -36,7 +37,7 @@ export async function searchSourceFromBackend(
       documents.push(document);
     }
   }
-  skipped.sort((a, b) => codeUnitCompare(a.id, b.id));
+  skipped.sort((a, b) => compareCodeUnits(a.id, b.id));
   const heads = headsDigest(documents);
   const key = skipped.length === 0 ? heads : sha256HexOfUtf8(canonicalJson({ heads, skipped }));
   const source = memorySearchSource(documents, { ...options, key });

@@ -1,4 +1,5 @@
 /** Read-only measurements over canonical documents and the already-loaded Kind registry. */
+import { compareCodeUnits } from "./code-unit-order.js";
 import { freshnessHorizonMs, projectKindForAuthoring, readKindField, type KindConvention, type KindRegistry } from "./kinds.js";
 import { extractMarkdownLinks, parseLinksFromDoc } from "./links.js";
 import { isKindEnvelopeField, kindDeclaredStorageFields } from "./kind-undeclared-fields.js";
@@ -9,7 +10,6 @@ const SENTINELS = new Set(["unknown", "n/a", "na", "none", "tbd", "null", "-", "
 const EXAMPLES = 3;
 const DOMAIN_LIMIT = 15;
 const DAY = 86400000;
-const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const ratio = (n: number, total: number) => total ? Math.round(n / total * 10000) / 10000 : null;
 const empty = (value: unknown) => value == null || (typeof value === "string" && value.trim() === "") ||
   (Array.isArray(value) ? value.length === 0 : typeof value === "object" && Object.keys(value).length === 0);
@@ -91,14 +91,14 @@ function sourceStats(docs: OkfDocument[]) {
     total += count;
     distribution[count >= 5 ? "5+" : String(count) as "0" | "1" | "2" | "3" | "4"]++;
   }
-  const ordered = [...domains].sort((a, b) => b[1] - a[1] || compare(a[0], b[0]));
+  const ordered = [...domains].sort((a, b) => b[1] - a[1] || compareCodeUnits(a[0], b[0]));
   return { zero, total, invalid_entries: invalid, non_url_resources: nonUrl, per_record: distribution, distinct_domains: domains.size, domains_shown: Math.min(domains.size, DOMAIN_LIMIT), top_domains: ordered.slice(0, DOMAIN_LIMIT).map(([domain, sources]) => ({ domain, sources })) };
 }
 
 /** All records are grouped by actual type; path prefixes never infer a Kind or hide nested records. */
 export function kindCoverage(registry: KindRegistry, documents: readonly OkfDocument[], options: { now: Date; okfVersion?: string; kind?: string }) {
   if (!Number.isFinite(options.now.getTime())) throw new TypeError("Coverage now must be a valid date");
-  const docs = [...documents].sort((a, b) => compare(a.id, b.id));
+  const docs = [...documents].sort((a, b) => compareCodeUnits(a.id, b.id));
   const index = new Map(docs.map((doc) => [doc.id, doc]));
   const edges = new Map(docs.map((doc) => [doc.id, parseLinksFromDoc(doc)]));
   const inbound = new Set([...edges.values()].flat().map((link) => link.to));
@@ -111,7 +111,7 @@ export function kindCoverage(registry: KindRegistry, documents: readonly OkfDocu
   const kinds = [...registry.kinds.values()].filter((kind) => options.kind === undefined || kind.governs === options.kind).map((kind) => {
     const records = groups.get(kind.governs) ?? [];
     const authoring = projectKindForAuthoring(options.okfVersion, kind);
-    const fields = [...new Set([...authoring.fields.required, ...authoring.fields.optional])].sort(compare);
+    const fields = [...new Set([...authoring.fields.required, ...authoring.fields.optional])].sort(compareCodeUnits);
     const stats = fields.map((field) => ({ field, required: authoring.fields.required.includes(field), ...fieldStats(records, (doc) => readKindField(options.okfVersion, kind, doc.frontmatter, field)) }));
     const declaredStorage = kindDeclaredStorageFields(options.okfVersion, kind);
     const undeclared = new Map<string, string[]>(), envelopes = new Map<string, number>();
@@ -138,9 +138,9 @@ export function kindCoverage(registry: KindRegistry, documents: readonly OkfDocu
     const used = new Set([...relations.values()].map((row) => row.relation));
     return { governs: kind.governs, records: records.length,
       coverage: { fields: stats, body_prose: { filled: records.filter((doc) => bodyProse(doc.body)).length, rate: ratio(records.filter((doc) => bodyProse(doc.body)).length, records.length) } },
-      drift: { undeclared: [...undeclared].sort(([a], [b]) => compare(a, b)).map(([key, ids]) => ({ key, records: ids.length, rate: ratio(ids.length, records.length), examples: ids.slice(0, EXAMPLES), examples_total: ids.length })), declared_unused: stats.filter((row) => row.present === 0).map((row) => row.field), envelope: [...envelopes].sort(([a], [b]) => compare(a, b)).map(([key, records]) => ({ key, records })) },
-      links: { with_links: withLinks, typed: [...relations.values()].sort((a, b) => compare(a.relation, b.relation) || compare(a.target_kind ?? "", b.target_kind ?? "")).map((row) => ({ relation: row.relation, target_kind: row.target_kind, target_matches: row.target_matches, records: row.records.size, links: row.links, rate: ratio(row.records.size, records.length) })), untyped_citations: citations, declared_never_used: Object.keys(kind.links ?? {}).filter((relation) => !used.has(relation)).sort(compare), dangling, dangling_examples: danglingExamples, no_inbound: records.filter((doc) => !inbound.has(doc.id)).length },
+      drift: { undeclared: [...undeclared].sort(([a], [b]) => compareCodeUnits(a, b)).map(([key, ids]) => ({ key, records: ids.length, rate: ratio(ids.length, records.length), examples: ids.slice(0, EXAMPLES), examples_total: ids.length })), declared_unused: stats.filter((row) => row.present === 0).map((row) => row.field), envelope: [...envelopes].sort(([a], [b]) => compareCodeUnits(a, b)).map(([key, records]) => ({ key, records })) },
+      links: { with_links: withLinks, typed: [...relations.values()].sort((a, b) => compareCodeUnits(a.relation, b.relation) || compareCodeUnits(a.target_kind ?? "", b.target_kind ?? "")).map((row) => ({ relation: row.relation, target_kind: row.target_kind, target_matches: row.target_matches, records: row.records.size, links: row.links, rate: ratio(row.records.size, records.length) })), untyped_citations: citations, declared_never_used: Object.keys(kind.links ?? {}).filter((relation) => !used.has(relation)).sort(compareCodeUnits), dangling, dangling_examples: danglingExamples, no_inbound: records.filter((doc) => !inbound.has(doc.id)).length },
       freshness: checkedOn(kind, records, options.now), sources: sourceStats(records) };
   });
-  return { now: options.now.toISOString(), documents: docs.length, undeclared_kinds: [...groups.keys()].filter((type) => !registry.kinds.has(type)).sort(compare), kinds };
+  return { now: options.now.toISOString(), documents: docs.length, undeclared_kinds: [...groups.keys()].filter((type) => !registry.kinds.has(type)).sort(compareCodeUnits), kinds };
 }

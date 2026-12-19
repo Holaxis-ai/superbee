@@ -3,6 +3,7 @@
 // exists exactly when the document does. A stamp holds only deterministic facts: two clones that apply
 // the same evolve write identical stamps. The install-state read side derives convention/Connector state from their
 // stamps alone, without the recipe source; References have separate evolution rows. Storage-neutral: no Node globals or builtins.
+import { compareCodeUnits } from "../code-unit-order.js";
 import { CONNECTOR_TYPE, CONNECTORS_PREFIX } from "../connectors.js";
 import { normalizeDocumentBodyForStorage } from "../frontmatter.js";
 import { CONVENTION_TYPE } from "../kinds.js";
@@ -103,11 +104,6 @@ function lf(text: string): string {
   return text.replaceAll("\r\n", "\n");
 }
 
-/** Code-unit order: the same on every platform and locale. */
-function byCodeUnit(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
 /**
  * JSON with object keys sorted at every depth, `Date` values as ISO strings and `undefined`
  * members omitted, so equal values hash equally whatever their key order or YAML spelling.
@@ -119,7 +115,7 @@ function canonicalJson(value: unknown): string {
   const record = value as Record<string, unknown>;
   return `{${Object.keys(record)
     .filter((key) => record[key] !== undefined)
-    .sort(byCodeUnit)
+    .sort(compareCodeUnits)
     .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
     .join(",")}}`;
 }
@@ -144,16 +140,16 @@ function digest(value: unknown): string {
  */
 export function recipeSourceDigest(recipe: LoadedRecipe): string {
   const docs = [...recipe.docs]
-    .sort((a, b) => byCodeUnit(a.id, b.id))
+    .sort((a, b) => compareCodeUnits(a.id, b.id))
     .map((doc) => [doc.id, doc.frontmatter, lf(doc.body)]);
   const pages = [...recipe.pages]
-    .sort((a, b) => byCodeUnit(a.registry.id, b.registry.id))
+    .sort((a, b) => compareCodeUnits(a.registry.id, b.registry.id))
     .map((page) => [page.registry.id, page.registry.frontmatter, lf(page.registry.body), page.entry, lf(page.html)]);
   const references = [...recipe.references]
-    .sort((a, b) => byCodeUnit(a.doc.id, b.doc.id))
+    .sort((a, b) => compareCodeUnits(a.doc.id, b.doc.id))
     .map((reference) => [reference.doc.id, reference.doc.frontmatter, lf(reference.doc.body)]);
   const connectors = [...(recipe.connectors ?? [])]
-    .sort((a, b) => byCodeUnit(a.doc.id, b.doc.id))
+    .sort((a, b) => compareCodeUnits(a.doc.id, b.doc.id))
     .map((connector) => [connector.doc.id, connector.doc.frontmatter, lf(connector.doc.body)]);
   return digest({
     id: recipe.id,
@@ -312,7 +308,7 @@ export function recipeOrphanedDefinitions(
     if (readRecipeStamp(doc)?.id !== recipe.id) continue;
     if (!declared.get(definitionType)!.has(doc.id)) orphans.push({ id: doc.id, type: definitionType });
   }
-  return orphans.sort((a, b) => byCodeUnit(a.id, b.id) || byCodeUnit(a.type, b.type));
+  return orphans.sort((a, b) => compareCodeUnits(a.id, b.id) || compareCodeUnits(a.type, b.type));
 }
 
 interface StampedDoc {
@@ -367,8 +363,8 @@ export function installedRecipes(
     if (declaredDocs(recipe).some((declared) => unstampedIds.has(declared.id))) ids.add(recipe.id);
   }
 
-  const rows = [...ids].sort(byCodeUnit).map((id): InstalledRecipeRow => {
-    const all = (stampedByRecipe.get(id) ?? []).sort((a, b) => byCodeUnit(a.doc.id, b.doc.id));
+  const rows = [...ids].sort(compareCodeUnits).map((id): InstalledRecipeRow => {
+    const all = (stampedByRecipe.get(id) ?? []).sort((a, b) => compareCodeUnits(a.doc.id, b.doc.id));
     const stamped = all.filter((entry) => !entry.connector);
     const stampedConnectors = all.filter((entry) => entry.connector);
     const recipe = knownById.get(id);
@@ -384,7 +380,7 @@ export function installedRecipes(
       records.set(key, record);
     }
     const recordRows = [...records.values()].sort((a, b) =>
-      byCodeUnit(a.version, b.version) || byCodeUnit(a.source_digest, b.source_digest));
+      compareCodeUnits(a.version, b.version) || compareCodeUnits(a.source_digest, b.source_digest));
     const declaredCounts = new Set(all.map(({ stamp }) => stamp.of));
     const of = declaredCounts.size === 1 ? [...declaredCounts][0]! : recipe ? recipe.docs.length : null;
     // A stamp without the key records no connectors; a disagreement among stamps is partial.
@@ -397,7 +393,7 @@ export function installedRecipes(
 
     const diverged = all.filter(({ doc }) => conventionStampState(doc) === "diverged").map(({ doc }) => doc.id);
     const unknownRules = all.filter(({ stamp }) => stamp.digest_rules !== DEFINITION_DIGEST_RULES).map(({ doc }) => doc.id);
-    const declaredIds = recipe ? declaredDocs(recipe).map((doc) => doc.id).sort(byCodeUnit) : [];
+    const declaredIds = recipe ? declaredDocs(recipe).map((doc) => doc.id).sort(compareCodeUnits) : [];
     const missingIds = declaredIds.filter((declared) => !stampedIds.has(declared));
     const presentWithoutStamp = missingIds.filter((declared) => present.has(declared));
 
@@ -449,5 +445,5 @@ export function installedRecipes(
     return row;
   });
 
-  return { rows, unstamped: unstamped.sort(byCodeUnit) };
+  return { rows, unstamped: unstamped.sort(compareCodeUnits) };
 }

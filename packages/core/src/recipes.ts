@@ -1,6 +1,7 @@
 // The ONE pure recipe parse+validate+materialize pipeline. Sources only acquire RecipeFile[];
 // everything downstream of that byte boundary is distribution-neutral and branches on content,
 // never on whether the files came from built-in constants, a folder, or a future source adapter.
+import { isRecord } from "./record.js";
 import { CONNECTOR_TYPE, CONNECTORS_PREFIX, parseConnectorDoc, type Connector, type ConnectorErrorCode } from "./connectors.js";
 import { parseMarkdown } from "./frontmatter.js";
 import type { MalformedDocumentCode } from "./frontmatter-contract.js";
@@ -131,10 +132,6 @@ const RESERVED_MANIFEST_KEYS = ["composes", "seeds", "requires"] as const;
 
 function nonEmptyString(v: unknown): string {
   return typeof v === "string" ? v.trim() : "";
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 interface PageDeclaration {

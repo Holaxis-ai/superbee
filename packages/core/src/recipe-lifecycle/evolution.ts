@@ -7,6 +7,7 @@
 // has no cross-document transaction, a postcondition reports concurrent non-target changes honestly.
 // A Connector the recipe carries is a declaration without instances: its content change replaces
 // the whole document, and only one this recipe wrote that nobody changed since.
+import { setOwn } from "../record.js";
 import { BundleEditionChanged } from "../edition-boundary.js";
 import { backendFor, query, readBlob, readBundleEdition, readDocVersioned } from "../bundle-ops.js";
 import { checkConnectorAgainstKinds, CONNECTOR_TYPE, CONNECTORS_PREFIX } from "../connectors.js";
@@ -210,15 +211,6 @@ interface AdditiveMergeResult {
 
 function pointerSegment(value: string): string {
   return value.replaceAll("~", "~0").replaceAll("/", "~1");
-}
-
-function setOwn(record: Record<string, unknown>, key: string, value: unknown): void {
-  Object.defineProperty(record, key, {
-    value,
-    enumerable: true,
-    configurable: true,
-    writable: true,
-  });
 }
 
 /** The ordered declaration lists the Kind parser consumes; extension arrays keep their policy. */

@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import {
   conceptIdFromPath,
   pathFromConceptId,
+  reservedPath,
   isReservedFile,
   assertSafeConceptId,
   assertSafeReservedDir,
@@ -32,6 +33,11 @@ import {
 } from "../src/content-type.js";
 import type { OkfDocument } from "../src/types.js";
 import { InvalidInputError } from "../src/errors.js";
+
+test("paths: reserved files keep bundle-relative keys at the root and in nested directories", () => {
+  assert.equal(reservedPath("", "index.md"), "index.md");
+  assert.equal(reservedPath("a/b", "log.md"), "a/b/log.md");
+});
 
 test("paths: conceptId <-> path round-trip and reserved detection", () => {
   assert.equal(conceptIdFromPath("tables/users.md"), "tables/users");

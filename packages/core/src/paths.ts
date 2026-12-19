@@ -9,11 +9,16 @@
  * Everything here is pure and dependency-free, hence directly unit-testable.
  */
 
-import type { ConceptId } from "./types.js";
+import type { ConceptId, ReservedFilename } from "./types.js";
 import { InvalidInputError } from "./errors.js";
 
 /** The two OKF reserved filenames, valid at any directory level (§3.1). */
 export const RESERVED_FILENAMES = ["index.md", "log.md"] as const;
+
+/** Bundle-relative reserved-file path for a directory (`""` = bundle root). */
+export function reservedPath(dir: string, name: ReservedFilename): string {
+  return dir === "" ? name : `${dir}/${name}`;
+}
 
 /** Keep locale ordering, but never let distinct spellings depend on insertion order. */
 export function compareStorageKeys(a: string, b: string): number {

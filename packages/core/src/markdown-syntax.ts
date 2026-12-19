@@ -8,7 +8,11 @@ import { gfmFromMarkdown } from "mdast-util-gfm";
 import type { Definition, Link, LinkReference, Root, RootContent } from "mdast";
 import { resolveConceptId, type RawLink } from "./links.js";
 import { okfValuesEqual } from "./okf-authored-values.js";
+import { isStackExhaustion } from "./stack-exhaustion.js";
 import type { ConceptId } from "./types.js";
+
+// Keep the original public spelling for existing Markdown consumers.
+export { isStackExhaustion, isStackExhaustion as isCallStackExhausted };
 
 export const MAX_MARKDOWN_CHARS = 262_144;
 
@@ -75,13 +79,6 @@ function withinParseLimits(source: string): boolean {
     + (markers / MAX_LINE_MARKERS) ** 2 + (tables / MAX_TABLES) ** 2 + (pipes / MAX_PIPES) ** 2 <= 1;
 }
 
-/** Whether an error means the call stack ran out, as each engine reports it. */
-export function isCallStackExhausted(error: unknown): boolean {
-  return error instanceof Error
-    && (error.name === "RangeError" || error.name === "InternalError")
-    && /call stack|recursion/i.test(error.message);
-}
-
 /** The parse tree, or null when the document is over the limit. */
 export function parseWithinLimits(source: string): Root | null {
   if (source.length > MAX_MARKDOWN_CHARS || !withinParseLimits(source)) return null;
@@ -89,7 +86,7 @@ export function parseWithinLimits(source: string): Root | null {
     return fromMarkdown(source, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
   } catch (error) {
     // A constrained host degrades the same way. Any other error is a defect and stays visible.
-    if (isCallStackExhausted(error)) return null;
+    if (isStackExhaustion(error)) return null;
     throw error;
   }
 }

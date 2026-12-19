@@ -15,6 +15,7 @@
  * change; {@link findingsFor} turns diagnostics into findings for `planFindings`.
  * Storage-neutral: no Node globals or builtins.
  */
+import { compareCodeUnits } from "./code-unit-order.js";
 import { validateConnectorRequest, readPolicySemantics, readPolicyInteger, renderRequestValue, type ConnectorRequest } from "./connector-request.js";
 export { AUTH_PROVIDER_REQUEST_RULES, PROVIDER_HEADER_RULES, validateConnectorRequest, readPath as readSourcePath, renderRequestValue } from "./connector-request.js";
 export type { ConnectorRequest, ConnectorReadPolicy } from "./connector-request.js";
@@ -791,7 +792,7 @@ function pinBlock(block: ConnectorBlock, value: object, nested: Partial<Record<s
   return out;
 }
 
-const byName = <T extends { name: string }>(items: readonly T[]): T[] => [...items].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+const byName = <T extends { name: string }>(items: readonly T[]): T[] => [...items].sort((a, b) => compareCodeUnits(a.name, b.name));
 const mapOf = (block: ConnectorBlock, defaults: (item: object) => object = (item) => item) => (value: unknown): Record<string, unknown> =>
   Object.fromEntries(Object.entries(value as Record<string, object>).map(([key, item]) => [key, pinBlock(block, defaults(item))]));
 

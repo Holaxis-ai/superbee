@@ -14,10 +14,6 @@ import type { ConceptId, Frontmatter, OkfDocument } from "./types.js";
 
 type Generated = Record<string, unknown>;
 
-function hasOwn(record: Record<string, unknown>, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(record, key);
-}
-
 export { isOkfActor } from "./okf-actor.js";
 
 /**
@@ -169,12 +165,12 @@ function applyMetadata(opts: MutationMetadataOptions, context: GenerationContext
     && (okfVersion === "0.2" || !isAbsentOkfValue(value));
   // Invalid imported containers are opaque. Prevalidation already refused newly invalid input;
   // preserving or removing an old container must never spread it or manufacture its replacement.
-  if ((hasOwn(opts.candidate.frontmatter, "generated") && opaqueGeneration(candidateValue))
+  if ((Object.hasOwn(opts.candidate.frontmatter, "generated") && opaqueGeneration(candidateValue))
     || (okfVersion === "0.2" && opts.existing
-      && hasOwn(opts.existing.frontmatter, "generated") && opaqueGeneration(existingValue)
-      && !hasOwn(opts.candidate.frontmatter, "generated"))) {
+      && Object.hasOwn(opts.existing.frontmatter, "generated") && opaqueGeneration(existingValue)
+      && !Object.hasOwn(opts.candidate.frontmatter, "generated"))) {
     const frontmatter = { ...opts.candidate.frontmatter };
-    if (!hasOwn(frontmatter, "verified") && opts.existing && hasOwn(opts.existing.frontmatter, "verified")) {
+    if (!Object.hasOwn(frontmatter, "verified") && opts.existing && Object.hasOwn(opts.existing.frontmatter, "verified")) {
       frontmatter.verified = opts.existing.frontmatter.verified;
     }
     return { ...opts.candidate, frontmatter };
@@ -190,12 +186,12 @@ function applyMetadata(opts: MutationMetadataOptions, context: GenerationContext
     : { ...opts.candidate.frontmatter, generated: candidateGenerated };
   if (
     opts.existing
-    && !hasOwn(frontmatter, "verified")
-    && hasOwn(opts.existing.frontmatter, "verified")
+    && !Object.hasOwn(frontmatter, "verified")
+    && Object.hasOwn(opts.existing.frontmatter, "verified")
   ) {
     frontmatter.verified = opts.existing.frontmatter.verified;
   }
-  const candidateHasBy = candidateGenerated ? hasOwn(candidateGenerated, "by") : false;
+  const candidateHasBy = candidateGenerated ? Object.hasOwn(candidateGenerated, "by") : false;
   const existingBy = existingGenerated?.by;
   const candidateBy = candidateGenerated?.by;
 
@@ -264,7 +260,7 @@ function applyMetadata(opts: MutationMetadataOptions, context: GenerationContext
     }
     clockAuthored = true;
   } else if (existingGenerated) {
-    if (hasOwn(existingGenerated, "at")) generated.at = existingGenerated.at;
+    if (Object.hasOwn(existingGenerated, "at")) generated.at = existingGenerated.at;
     else delete generated.at;
   }
 

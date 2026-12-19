@@ -1,4 +1,5 @@
 /** Finite, explicit cookbook preparation; output is ordinary recipe format. No I/O or solver. */
+import { compareCodeUnits } from "./code-unit-order.js";
 import { parseMarkdown, stringifyDoc } from "./frontmatter.js";
 import { parseRecipeFiles, type RecipeFile, type LoadedRecipe } from "./recipes.js";
 import { assertSafeConceptId, assertSafeFilePath } from "./paths.js";
@@ -280,7 +281,7 @@ export function qualifyRecipeSet(inputs: readonly RecipeQualificationInput[], ex
       output.push({ path: `${id}.md`, bytes: stringifyDoc(frontmatter, bodyAt(doc.body, doc.id, id)) });
     }
     for (const token of Object.keys(entry.bindings ?? {})) if (!used.has(token)) fail(`${entry.key}: unused binding '${token}'`);
-    output.sort((a,b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+    output.sort((a,b) => compareCodeUnits(a.path, b.path));
     const recipe = checkedRecipe(output, entry.key);
     receipt.recipes.push({ key: entry.key, source: entry.source, ...(entry.namespace ? { namespace: entry.namespace } : {}), preserve: entry.preserve === true,
       id: owner, version: recipe.version, source_digest: recipeSourceDigest(source), source_files_digest: fileDigest(input.files), output_digest: recipeSourceDigest(recipe), output_files_digest: fileDigest(output),

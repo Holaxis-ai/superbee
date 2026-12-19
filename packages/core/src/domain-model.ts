@@ -1,4 +1,5 @@
 // Copyright 2026 Holaxis. Licensed under Apache-2.0.
+import { compareCodeUnits } from "./code-unit-order.js";
 /** Consumed structural shape of Superbee's canonical KindConvention; not a convention schema. */
 export interface CanonicalKindInputV0 {
   readonly id: string;
@@ -66,7 +67,6 @@ export interface DomainModelV0 {
 
 /** Read-only projection of a caller-built canonical Superbee KindRegistry. No parsing or I/O. */
 
-const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 
 function invalid(path: string, expected: string): never {
   throw new TypeError(`Invalid canonical Kind registry: ${path} must be ${expected}`);
@@ -92,7 +92,7 @@ function strings(value: unknown, path: string): readonly string[] {
 
 function dictionary(value: any, path: string, convert: (value: any, path: string) => any): any {
   record(value, path);
-  return Object.freeze(Object.fromEntries(Object.keys(value).sort(compare)
+  return Object.freeze(Object.fromEntries(Object.keys(value).sort(compareCodeUnits)
     .map((key) => [key, convert(value[key], `${path}[${JSON.stringify(key)}]`)])));
 }
 
@@ -109,7 +109,7 @@ function jsonCopy(value: any, path: string, ancestors = new Set<object>()): any 
   try {
     if (Array.isArray(value)) return Object.freeze(Array.from(value, (item, i) => jsonCopy(item, `${path}[${i}]`, ancestors)));
     record(value, path);
-    return Object.freeze(Object.fromEntries(Object.keys(value).sort(compare)
+    return Object.freeze(Object.fromEntries(Object.keys(value).sort(compareCodeUnits)
       .filter((key) => value[key] !== undefined)
       .map((key) => [key, jsonCopy(value[key], `${path}[${JSON.stringify(key)}]`, ancestors)])));
   } finally { ancestors.delete(value); }
@@ -174,12 +174,12 @@ export function projectDomainModelV0(registry: CanonicalKindRegistryInputV0): Do
     ids.add(node.id);
     byName.set(name, node);
   }
-  const kinds = Object.freeze([...byName.values()].sort((a, b) => compare(a.id, b.id)));
+  const kinds = Object.freeze([...byName.values()].sort((a, b) => compareCodeUnits(a.id, b.id)));
   const relationships: DomainRelationshipV0[] = [];
   const diagnostics: DomainModelDiagnosticV0[] = [];
   for (const node of kinds) {
     for (const [key, kind] of [["links", "outbound"], ["expectsInbound", "inbound-expectation"]] as const) {
-      for (const [label, other] of Object.entries(node[key] ?? {}).sort(([a], [b]) => compare(a, b))) {
+      for (const [label, other] of Object.entries(node[key] ?? {}).sort(([a], [b]) => compareCodeUnits(a, b))) {
         const fromKind = kind === "outbound" ? node.governs : other;
         const toKind = kind === "outbound" ? other : node.governs;
         const id = JSON.stringify([kind, node.id, label]);

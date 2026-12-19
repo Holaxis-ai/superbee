@@ -24,6 +24,7 @@
  * `kinds-load.ts`, which reads through `bundle-ops.ts` and is browser-safe too: the split is
  * between pure parsing and the bundle read, over the same ONE registry.
  */
+import { isPlainObject, setOwn } from "./record.js";
 import { parseKindDeprecation, kindDeprecationProblems, type KindDeprecation } from "./kind-deprecation.js";
 import { CONVENTION_TYPE } from "./convention-record.js";
 export { CONVENTION_TYPE, CONVENTIONS_PREFIX, isConventionId, isConventionRecord } from "./convention-record.js";
@@ -405,8 +406,8 @@ export function projectLogicalKindFields(
   const progress = progressStatusCoordinate(okfVersion, kind);
   if (
     !progress ||
-    !hasOwn(frontmatter, progress.storageField) ||
-    hasOwn(frontmatter, progress.logicalField)
+    !Object.hasOwn(frontmatter, progress.storageField) ||
+    Object.hasOwn(frontmatter, progress.logicalField)
   ) return frontmatter;
   const projected = { ...frontmatter } as Frontmatter;
   setOwn(
@@ -528,7 +529,7 @@ export function kindValueGuidance(
   const progress = progressStatusCoordinate(okfVersion, kind);
   const valuesOf = (frontmatter: Frontmatter | undefined, field: string): string[] => {
     const fm = frontmatter as Record<string, unknown> | undefined;
-    if (!fm || !hasOwn(fm, field)) return [];
+    if (!fm || !Object.hasOwn(fm, field)) return [];
     const raw = fm[field];
     if (raw === undefined || raw === null) return [];
     return (Array.isArray(raw) ? raw : [raw]).map((value) => String(value));
@@ -538,28 +539,11 @@ export function kindValueGuidance(
     const previous = new Set(valuesOf(before, storageField));
     const field = progress && storageField === progress.storageField ? progress.logicalField : storageField;
     for (const value of new Set(valuesOf(after, storageField))) {
-      if (previous.has(value) || !hasOwn(descriptions, value)) continue;
+      if (previous.has(value) || !Object.hasOwn(descriptions, value)) continue;
       guidance.push({ field, value, description: descriptions[value]! });
     }
   }
   return guidance;
-}
-
-/** True for a plain YAML/JSON map (excludes arrays, `null`, dates, and other object instances). */
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
-/** Prototype-safe own-key check for user-authored YAML maps. */
-function hasOwn(record: object, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(record, key);
-}
-
-/** Define an arbitrary user-authored key without invoking the legacy `__proto__` setter. */
-function setOwn<T>(record: Record<string, T>, key: string, value: T): void {
-  Object.defineProperty(record, key, { value, enumerable: true, configurable: true, writable: true });
 }
 
 /** True for a scalar YAML value (string/number/boolean) — the shape an enum/field-name member should be. */
@@ -876,7 +860,7 @@ export function parseConventionDoc(
           });
           continue;
         }
-        if (!hasOwn(values, field)) {
+        if (!Object.hasOwn(values, field)) {
           warnings.push({
             code: "KIND_CONVENTION_UNDECLARED_VALUE_DESCRIPTION_FIELD",
             message: `kind convention '${doc.id}' declares '${fieldPath}' but '${field}' has no 'fields.values.${field}' enum declared; skipping it.`,
@@ -976,7 +960,7 @@ export function parseConventionDoc(
   // values (only checked when the field's enum IS declared, to avoid double-warning the same
   // mistake two different ways).
   for (const field of Object.keys(terminal)) {
-    if (!hasOwn(values, field)) {
+    if (!Object.hasOwn(values, field)) {
       warnings.push({
         code: "KIND_CONVENTION_TERMINAL_UNDECLARED_FIELD",
         message: `kind convention '${doc.id}' declares 'fields.terminal.${field}' but '${field}' has no 'fields.values.${field}' enum declared.`,
@@ -1057,7 +1041,7 @@ export function parseConventionDoc(
           });
           continue;
         }
-        if (!links || !hasOwn(links, name)) {
+        if (!links || !Object.hasOwn(links, name)) {
           warnings.push({
             code: "KIND_CONVENTION_UNDECLARED_LINK_DESCRIPTION",
             message: `kind convention '${doc.id}' declares '${semanticPath}' but '${name}' is not declared in links.`,
@@ -1367,7 +1351,7 @@ export function kindFieldTypeProblem(type: KindFieldType, value: unknown): strin
 /** Whether a Kind declares `field` (a storage name) as one of the two list types, `string-list` or `https-url-list`. */
 export function isKindListField(kind: Pick<KindConvention, "fields"> | undefined, field: string): boolean {
   const types = kind?.fields.types;
-  if (!types || !hasOwn(types, field)) return false;
+  if (!types || !Object.hasOwn(types, field)) return false;
   return types[field] === "string-list" || types[field] === "https-url-list";
 }
 
@@ -1381,7 +1365,7 @@ const INTEGER_INPUT_RE = /^[+-]?\d+$/;
  * Undeclared or untyped fields keep the historical one-value-scalar, repeated-flag-list shape.
  */
 export function kindFieldInputValue(kind: KindConvention, field: string, inputs: readonly string[]): unknown {
-  const type = kind.fields.types && hasOwn(kind.fields.types, field) ? kind.fields.types[field] : undefined;
+  const type = kind.fields.types && Object.hasOwn(kind.fields.types, field) ? kind.fields.types[field] : undefined;
   if (type === "string-list" || type === "https-url-list") return [...inputs];
   if (inputs.length !== 1) return [...inputs];
   const text = inputs[0]!;
@@ -1412,7 +1396,7 @@ export function validateAgainstKind(doc: OkfDocument, kind: KindConvention): Val
   const fm = doc.frontmatter as Record<string, unknown>;
 
   for (const field of kind.fields.required) {
-    if (!hasOwn(fm, field) || !isPresent(fm[field])) {
+    if (!Object.hasOwn(fm, field) || !isPresent(fm[field])) {
       warnings.push({
         code: "KIND_FIELD_MISSING",
         message: kindFieldWarningPrefix("KIND_FIELD_MISSING", kind, field) + `(declared by ${kind.id}).`,
@@ -1423,7 +1407,7 @@ export function validateAgainstKind(doc: OkfDocument, kind: KindConvention): Val
   }
 
   for (const [field, allowed] of Object.entries(kind.fields.values)) {
-    if (!hasOwn(fm, field)) continue;
+    if (!Object.hasOwn(fm, field)) continue;
     const raw = fm[field];
     if (raw === undefined || raw === null) continue;
     // Arity: a `fields.values`-constrained field has SCALAR semantics by construction
@@ -1461,7 +1445,7 @@ export function validateAgainstKind(doc: OkfDocument, kind: KindConvention): Val
   }
 
   for (const [field, type] of Object.entries(kind.fields.types ?? {})) {
-    if (!hasOwn(fm, field)) continue;
+    if (!Object.hasOwn(fm, field)) continue;
     const raw = fm[field];
     // An absent field is presence, owned by `fields.required`; an explicit `null` is a wrong type.
     if (raw === undefined) continue;
@@ -1479,7 +1463,7 @@ export function validateAgainstKind(doc: OkfDocument, kind: KindConvention): Val
   if (kind.sections && kind.sections.length > 0) {
     const sections = splitSections(doc.body ?? "");
     for (const heading of kind.sections) {
-      if (!hasOwn(sections, heading)) {
+      if (!Object.hasOwn(sections, heading)) {
         warnings.push({
           code: "KIND_SECTION_MISSING",
           message: `'${kind.governs}' expects a '# ${heading}' body section (declared by ${kind.id}).`,
@@ -1538,7 +1522,7 @@ export function defaultTimestampAndValidateAgainstRegistry(
 export function isTerminal(kind: KindConvention, frontmatter: Frontmatter): boolean {
   const fm = frontmatter as Record<string, unknown>;
   for (const [field, terminalValues] of Object.entries(kind.fields.terminal)) {
-    if (!hasOwn(fm, field)) continue;
+    if (!Object.hasOwn(fm, field)) continue;
     const raw = fm[field];
     if (raw === undefined || raw === null) continue;
     const actual = (Array.isArray(raw) ? raw : [raw]).map((v) => String(v));
@@ -1558,14 +1542,14 @@ export function kindConventionDoc(kind: KindConvention, prose: string, timestamp
   if (Object.keys(kind.fields.values).length > 0) fields.values = kind.fields.values;
   const valueDescriptions = Object.fromEntries(
     Object.entries(kind.fields.valueDescriptions ?? {})
-      .filter(([field]) => hasOwn(kind.fields.values, field))
+      .filter(([field]) => Object.hasOwn(kind.fields.values, field))
       .map(([field, descriptions]) => {
         const allowed = kind.fields.values[field]!;
         const validDescriptions = Object.fromEntries(
           Object.entries(descriptions)
             .filter(
               ([value, description]) =>
-                hasOwn(descriptions, value) &&
+                Object.hasOwn(descriptions, value) &&
                 allowed.includes(value) &&
                 typeof description === "string" &&
                 description.trim() !== "",
@@ -1599,7 +1583,7 @@ export function kindConventionDoc(kind: KindConvention, prose: string, timestamp
     Object.entries(kind.linkDescriptions ?? {})
       .filter(
         (entry): entry is [string, string] =>
-          Boolean(kind.links && hasOwn(kind.links, entry[0])) &&
+          Boolean(kind.links && Object.hasOwn(kind.links, entry[0])) &&
           typeof entry[1] === "string" &&
           entry[1].trim() !== "",
       )

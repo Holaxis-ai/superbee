@@ -20,6 +20,7 @@
  * rebuilt. Several processes may share it: SQLite's WAL journal and a busy timeout serialize the
  * short write transactions, and each search reads one consistent snapshot.
  */
+import { compareCodeUnits } from "./code-unit-order.js";
 import { mkdir, open as openFile, realpath, unlink } from "node:fs/promises";
 import path from "node:path";
 
@@ -48,7 +49,7 @@ import {
   type SearchStopV1,
 } from "./search/contract.js";
 import { stopIfAsked } from "./search/errors.js";
-import { canonicalJson, codeUnitCompare } from "./search/identity.js";
+import { canonicalJson } from "./search/identity.js";
 import { searchRowText, textVersion } from "./search/row-text.js";
 import type {
   SearchEvidenceBatchV1,
@@ -1061,7 +1062,7 @@ function readEvidence(
       else heads.push({ id: row.id, version: row.version! });
       if (row.state === INDEXED) indexed += 1;
     }
-    skipped.sort((a, b) => codeUnitCompare(a.id, b.id));
+    skipped.sort((a, b) => compareCodeUnits(a.id, b.id));
     const digest = headsDigest(heads);
     const key = skipped.length === 0 ? digest : sha256HexOfUtf8(canonicalJson({ heads: digest, skipped }));
     const size = Object.freeze({

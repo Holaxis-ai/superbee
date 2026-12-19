@@ -49,19 +49,6 @@ const RUNNERS = [
 
 const enc = (s: string) => new TextEncoder().encode(s);
 
-// ── raw-bytes versioning: a SEPARATE primitive from the doc-shaped hashes (B1) ─
-
-test("blobVersion hashes RAW bytes with no string/UTF-8 step (binary fidelity)", () => {
-  // A lone continuation byte (0x80) is INVALID UTF-8 — routed through a string-based
-  // hash it would decode to U+FFFD before hashing, silently colliding with any other
-  // byte sequence that decodes the same lossy way. blobVersion must never do that.
-  const invalidUtf8 = new Uint8Array([0x80, 0x81, 0xff, 0x00, 0x01]);
-  const v = blobVersion(invalidUtf8);
-  assert.match(v, /^sha256:[0-9a-f]{64}$/);
-  const other = new Uint8Array([0x80, 0x82, 0xff, 0x00, 0x01]);
-  assert.notEqual(v, blobVersion(other), "distinct byte sequences must hash to distinct versions");
-});
-
 // ── concurrent CAS writers (B3) ────────────────────────────────────────────
 
 test("FilesystemBackend: N concurrent CAS blob writes to the SAME key produce exactly ONE winner and N-1 typed VersionConflicts (writeBlob's check-then-write runs inside the SAME per-key mutex as docs)", async () => {

@@ -1,4 +1,6 @@
 /** Read-only retirement evidence. No plan returned here is an instruction or token for mutation. */
+import { setOwn } from "../record.js";
+import { compareCodeUnits } from "../code-unit-order.js";
 import { backendFor, readBundleEdition, readDocVersioned } from "../bundle-ops.js";
 import { declaredBundleId, BUNDLE_NAME_DOC_ID } from "../dependencies.js";
 import { parseMarkdown } from "../frontmatter.js";
@@ -9,18 +11,13 @@ import { parseRecipeFiles, type LoadedRecipe } from "../recipes.js";
 import { preflightRecipeSet, recipePreflightDigest, type RecipePreflightInput, type PreflightResult } from "../recipe-set-preflight.js";
 import type { Bundle, OkfDocument, ReadResult } from "../types.js";
 import { contentVersion } from "../versioning.js";
-import { materializeRecipeForEdition, prepareRecipeInstall, sameInstalledDoc, type PreparedRecipeInstall } from "./install.js";
+import { stampedRecipeDocuments, materializeRecipeForEdition, prepareRecipeInstall, sameInstalledDoc, type PreparedRecipeInstall } from "./install.js";
 import { planRecipeEvolution } from "./evolution.js";
 import { conventionStampState, definitionDigest, readRecipeStamp, recipeSourceDigest } from "./stamp.js";
 
-const compare = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
-const sorted = (ids: readonly string[]): string[] => [...ids].sort(compare);
+const sorted = (ids: readonly string[]): string[] => [...ids].sort(compareCodeUnits);
 const record = (value: unknown): Record<string, unknown> => isOkfRecord(value) ? value : {};
 const own = (value: Record<string, unknown>, key: string): unknown => Object.hasOwn(value, key) ? value[key] : undefined;
-function put(target: Record<string, unknown>, key: string, value: unknown): void {
-  Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
-}
-
 export interface RetirementIssue { code: string; id: string; message: string; field?: string }
 export interface RetirementDeclaration {
   definition: string;
@@ -75,17 +72,17 @@ export interface RecipeDeclarationRetirementPlan {
  * change. This comparison recipe is never returned as an apply plan or passed to an apply API. */
 function restoreOmission(target: OkfDocument, current: OkfDocument, coordinate: RetirementDeclaration["coordinate"], name: string, value?: string): void {
   const child = (parent: Record<string, unknown>, key: string): Record<string, unknown> => {
-    const next = { ...record(own(parent, key)) }; put(parent, key, next); return next;
+    const next = { ...record(own(parent, key)) }; setOwn(parent, key, next); return next;
   };
   const restoreMap = (parent: Record<string, unknown>, key: string, previous: unknown, field: string): void => {
     const old = record(previous);
     if (!Object.hasOwn(old, field)) return;
     const next = child(parent, key);
-    if (!Object.hasOwn(next, field)) put(next, field, structuredClone(old[field]));
+    if (!Object.hasOwn(next, field)) setOwn(next, field, structuredClone(old[field]));
   };
   const append = (parent: Record<string, unknown>, key: string, entry: unknown): void => {
     const list = own(parent, key);
-    put(parent, key, [...(Array.isArray(list) ? list : []), structuredClone(entry)]);
+    setOwn(parent, key, [...(Array.isArray(list) ? list : []), structuredClone(entry)]);
   };
   const currentFields = record(current.frontmatter.fields);
   const fields = child(target.frontmatter, "fields");
@@ -108,10 +105,6 @@ function restoreOmission(target: OkfDocument, current: OkfDocument, coordinate: 
     restoreMap(target.frontmatter, "link_descriptions", current.frontmatter.link_descriptions, name);
     append(deprecated, "links", name);
   }
-}
-
-function candidateOwned(prepared: PreparedRecipeInstall): OkfDocument[] {
-  return [...prepared.docs, ...prepared.connectors.map(c => c.doc), ...prepared.references.map(r => r.doc)];
 }
 
 /** Optional supplied evidence is evaluated by the existing preflight, then bound to THIS source
@@ -146,7 +139,7 @@ async function consumersFor(
     if (observations.length !== 1) issue(observations.length ? "refused" : "partial", "RETIREMENT_CANDIDATE_OBSERVATION", provider.key);
     for (const observed of observations) {
       if (observed.availability !== "available" || !observed.complete) { issue("partial", "RETIREMENT_CANDIDATE_OBSERVATION_UNKNOWN", observed.id); continue; }
-      const expected = candidateOwned(prepared);
+      const expected = stampedRecipeDocuments(prepared);
       if (!okfValuesEqual(sorted(observed.definitions.map(d => d.id)), sorted(expected.map(d => d.id)))) issue("refused", "RETIREMENT_CANDIDATE_DEFINITION_SET", observed.id);
       for (const def of observed.definitions) {
         const wanted = expected.find(d => d.id === def.id);
@@ -157,7 +150,7 @@ async function consumersFor(
       }
     }
     const expected = new Map([...snapshots].map(([id, read]) => [`${id}.md`, read.doc]));
-    for (const doc of [...candidateOwned(prepared), ...prepared.pages.map(p => p.registry)]) expected.set(`${doc.id}.md`, doc);
+    for (const doc of [...stampedRecipeDocuments(prepared), ...prepared.pages.map(p => p.registry)]) expected.set(`${doc.id}.md`, doc);
     const placements = (input.placementInventories ?? []).filter(p => p.scope === "local");
     if (placements.length !== 1) issue(placements.length ? "refused" : "partial", "RETIREMENT_LOCAL_PLACEMENT", "local");
     for (const placement of placements) {
@@ -168,7 +161,7 @@ async function consumersFor(
         const wanted = expected.get(file.path);
         try {
           const actual = { id: file.path.slice(0, -3), ...parseMarkdown(file.bytes, undefined, { okfVersion }) };
-          const candidate = candidateOwned(prepared).some(d => `${d.id}.md` === file.path);
+          const candidate = stampedRecipeDocuments(prepared).some(d => `${d.id}.md` === file.path);
           if (!wanted || (candidate ? !sameInstalledDoc(actual, wanted, okfVersion) : contentVersion(actual) !== contentVersion(wanted))) issue("refused", "RETIREMENT_LOCAL_PLACEMENT_CONTENT", file.path);
         } catch { issue("refused", "RETIREMENT_LOCAL_PLACEMENT_CONTENT", file.path); }
       }
@@ -181,7 +174,7 @@ async function consumersFor(
     else if (row.observedVersion !== local.observation_digest) issue("refused", "RETIREMENT_OBSERVATION_VERSION_MISMATCH", row.id);
     if (row.bundleId && row.bundleId !== local.bundle_id) issue("refused", "RETIREMENT_BUNDLE_IDENTITY", row.id);
   }
-  out.binding_issues.sort((a, b) => compare(JSON.stringify(a), JSON.stringify(b)));
+  out.binding_issues.sort((a, b) => compareCodeUnits(JSON.stringify(a), JSON.stringify(b)));
   out.status = out.result.verdict === "refused" || out.binding_issues.some(i => i.level === "refused") ? "refused"
     : out.result.verdict === "partial" || out.binding_issues.length ? "partial" : input.consumers.length ? "valid" : "unassessed";
   return out;
@@ -288,8 +281,8 @@ export async function prepareRecipeDeclarationRetirement(
     }
     if (((await backend.readReserved("", "index.md"))?.version ?? null) !== indexVersion) unknown("RETIREMENT_EDITION_CHANGED", "index.md", "root index changed while scanning");
   } catch (error) { unknown("RETIREMENT_INVENTORY_UNVERIFIABLE", "*", error); }
-  issues.sort((a, b) => compare(JSON.stringify(a), JSON.stringify(b)));
-  blockers.sort((a, b) => compare(JSON.stringify(a), JSON.stringify(b)));
+  issues.sort((a, b) => compareCodeUnits(JSON.stringify(a), JSON.stringify(b)));
+  blockers.sort((a, b) => compareCodeUnits(JSON.stringify(a), JSON.stringify(b)));
   const bundleId = declaredBundleId(snapshots.get(BUNDLE_NAME_DOC_ID)?.doc);
   const complete = issues.length === 0;
   const localBase = { complete, consistency: "observed-stable-reads-not-an-atomic-snapshot" as const, target_root: selected.root,
@@ -302,7 +295,7 @@ export async function prepareRecipeDeclarationRetirement(
     scope: "observed-local-concepts-and-supplied-structural-consumers", can_apply: false, apply_blocker: "RETIREMENT_APPLY_NOT_IMPLEMENTED",
     analysis: blockers.length || consumers.status === "refused" ? "refused" : !complete || local.verdict === "unknown" || consumers.status === "partial" ? "partial" : "complete",
     declarations, blockers, local, consumers, external_consumers: "unknown-unenumerated-offline-and-arbitrary-code",
-    proposed_definitions: (prepared ? candidateOwned(prepared) : []).map(doc => ({ id: doc.id, definition_digest: definitionDigest(doc), hypothetical_content_version: contentVersion(doc) })) };
+    proposed_definitions: (prepared ? stampedRecipeDocuments(prepared) : []).map(doc => ({ id: doc.id, definition_digest: definitionDigest(doc), hypothetical_content_version: contentVersion(doc) })) };
   return { report, source, ...(prepared ? { installation: prepared } : {}), snapshots, bundle: selected };
 }
 

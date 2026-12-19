@@ -1,4 +1,5 @@
 /** One explicitly selected actual-source retirement stage; storage remains the commit authority. */
+import { compareCodeUnits } from "../code-unit-order.js";
 import { InvalidInputError } from "../errors.js";
 import { compareStorageKeys } from "../paths.js";
 import { VersionConflict } from "../versioning.js";
@@ -10,7 +11,7 @@ import { recipePreflightDigest } from "../recipe-set-preflight.js";
 import type { LoadedRecipe } from "../recipes.js";
 import type { Bundle, OkfDocument } from "../types.js";
 import { prepareRecipeRetirementStage } from "./evolution.js";
-import { inspectRecipeInstallTarget, recipeDocumentForApply } from "./install.js";
+import { stampedRecipeDocuments, inspectRecipeInstallTarget, recipeDocumentForApply } from "./install.js";
 import { definitionDigest } from "./stamp.js";
 import { prepareRecipeDeclarationRetirement, type RecipeDeclarationRetirementPlan, type RetirementDeclaration, type RetirementIssue } from "./retirement.js";
 
@@ -69,7 +70,6 @@ interface PreparedStage {
   inventory: InventoryEntry[];
   expectedVersion?: string;
 }
-const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 async function prepareStage(bundle: Bundle, source: LoadedRecipe, options: RecipeRetirementApplyOptions): Promise<PreparedStage> {
   source = structuredClone(source);
   options = { ...options };
@@ -109,7 +109,7 @@ async function prepareStage(bundle: Bundle, source: LoadedRecipe, options: Recip
     if (report.consumers.status === "partial" || report.consumers.status === "refused" || report.consumers.binding_issues.length || report.consumers.result?.verdict !== "valid") block("RETIREMENT_CONSUMER_EVIDENCE_UNSUPPORTED", "Supplied consumer evidence must be valid and exactly bound; it cannot be downgraded to unassessed.");
     // B assessed the final source. It certifies this stage only when all other owned concepts
     // already match, and this actual evolution-owned candidate matches its assessed projection.
-    const owned = prepared.installation ? [...prepared.installation.docs, ...prepared.installation.connectors.map(row => row.doc), ...prepared.installation.references.map(row => row.doc), ...prepared.installation.pages.map(row => row.registry)] : [];
+    const owned = prepared.installation ? [...stampedRecipeDocuments(prepared.installation), ...prepared.installation.pages.map(row => row.registry)] : [];
     if (!candidate || !owned.length || owned.some(wanted => {
       const actual = wanted.id === next ? candidate : prepared.snapshots.get(wanted.id)?.doc;
       if (!actual || !prepared.installation) return true;
@@ -127,7 +127,7 @@ async function prepareStage(bundle: Bundle, source: LoadedRecipe, options: Recip
         expectedVersion: prepared.snapshots.get(next)!.version, doc: candidate });
     } catch (error) { block("RETIREMENT_GUARD_UNAVAILABLE", error instanceof Error ? error.message : String(error)); }
   }
-  blockers.sort((a, b) => compare(JSON.stringify(a), JSON.stringify(b)));
+  blockers.sort((a, b) => compareCodeUnits(JSON.stringify(a), JSON.stringify(b)));
   const plan: RecipeDeclarationRetirementApplyPlan = {
     recipe: "declaration retirement apply", id: report.id, version: report.version, source: report.source, source_digest: report.source_digest,
     scope: INVENTORY_GUARD_DOMAIN, ready_for_next_stage: blockers.length === 0,

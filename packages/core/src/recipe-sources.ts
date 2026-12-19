@@ -10,6 +10,7 @@
  * exact listed bytes and Core's `recipeSourceDigest` over the parsed definitions. It also lists cookbooks that name an ordered set of those recipes. This module parses the index and verifies
  * every recipe against its pin through a reader the host supplies. It performs no I/O of its own.
  */
+import { isRecord } from "./record.js";
 import { parseMarkdown } from "./frontmatter.js";
 import { MalformedDocumentError } from "./frontmatter-contract.js";
 import { SUPPORTED_OKF_AUTHORING_VERSIONS } from "./okf-authoring.js";
@@ -323,10 +324,6 @@ class IndexRefusal extends Error {
 
 function refuse(code: RecipeIndexErrorCode, message: string): never {
   throw new IndexRefusal(code, message);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** The one key every level accepts and no reader refuses; it is read through `readRecipeDiscovery`. */

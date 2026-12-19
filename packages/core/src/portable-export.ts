@@ -9,6 +9,7 @@
 // every path must be one a bundle can hold. A path that could escape the folder, land in a
 // dot-folder (`.git` among them), or meet another path under case folding is refused, so the files
 // placed from a verified archive are exactly the bundle's and nothing else.
+import { isRecord } from "./record.js";
 import { supportsEdition, resolveOkfEdition } from "./okf-authoring.js";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
@@ -215,10 +216,6 @@ export function classifyEntryPath(entryPath: string): EntryKind {
   } catch (error) {
     throw unsafe(error instanceof Error ? error.message : String(error));
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 const mismatch = (message: string) => new ExportArchiveError("manifest_mismatch", message);

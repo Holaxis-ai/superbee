@@ -69,7 +69,7 @@ import {
   type MetaRecord,
   type RetireAcknowledgedOptions,
 } from "./journaled-backend.js";
-import { assertSafeBlobKey, assertSafeConceptId, assertSafeReservedDir, assertSafeReservedFilename, compareStorageKeys, pathFromConceptId } from "./paths.js";
+import { assertSafeBlobKey, assertSafeConceptId, assertSafeReservedDir, assertSafeReservedFilename, compareStorageKeys, pathFromConceptId, reservedPath } from "./paths.js";
 import { assertStorableReservedWrite } from "./reserved-write.js";
 import { assertRootDeclaresEdition } from "./edition-boundary.js";
 import { okfVersionOfStoredRoot } from "./portable-frontmatter.js";
@@ -216,11 +216,6 @@ function notFound(id: ConceptId): Error & { code: string } {
   const err = new Error(`no concept document '${id}'`) as Error & { code: string };
   err.code = "ENOENT";
   return err;
-}
-
-/** Bundle-relative key for a reserved file (`""` = bundle root), the filesystem adapter's layout. */
-function reservedKey(dir: string, name: ReservedFilename): string {
-  return dir === "" ? name : `${dir}/${name}`;
 }
 
 function firstString(...vals: unknown[]): string | undefined {
@@ -517,7 +512,7 @@ export class IndexedDbBackend implements JournaledBackend {
   /** The edition premise, checked against the root in its caller's transaction before `next`. */
   #checkEdition(tx: IdbTransactionLike, edition: string | undefined, next: () => void, fail: (error: Error) => void, guard: (fn: () => void) => () => void): void {
     if (edition === undefined) { next(); return; }
-    const root = tx.objectStore(RESERVED).get(reservedKey("", "index.md"));
+    const root = tx.objectStore(RESERVED).get(reservedPath("", "index.md"));
     root.onerror = () => fail(requestError(root, "IndexedDB root read failed"));
     root.onsuccess = guard(() => {
       assertRootDeclaresEdition((root.result as ReservedRecord | undefined)?.content, edition);
@@ -635,7 +630,7 @@ export class IndexedDbBackend implements JournaledBackend {
             finish();
           };
         });
-        const rootIndex = tx.objectStore(RESERVED).get(reservedKey("", "index.md"));
+        const rootIndex = tx.objectStore(RESERVED).get(reservedPath("", "index.md"));
         rootIndex.onsuccess = () => {
           index = rootIndex.result as ReservedRecord | undefined;
           finish();
@@ -709,14 +704,14 @@ export class IndexedDbBackend implements JournaledBackend {
   async readReserved(dir: string, name: ReservedFilename): Promise<ReservedReadResult | null> {
     assertSafeReservedDir(dir);
     assertSafeReservedFilename(name);
-    const record = await this.#getOne<ReservedRecord>(RESERVED, reservedKey(dir, name));
+    const record = await this.#getOne<ReservedRecord>(RESERVED, reservedPath(dir, name));
     if (!record) return null;
     return { content: record.content, version: record.version };
   }
 
   async writeReserved(dir: string, name: ReservedFilename, content: string, options: WriteOptions = {}): Promise<Version> {
     assertStorableReservedWrite(dir, name, content);
-    const path = reservedKey(dir, name);
+    const path = reservedPath(dir, name);
     return this.#compareAndSwap<ReservedRecord>(RESERVED, path, path, options.expectedVersion, () => ({
       record: { path, content, version: versionOfBytes(content) },
     }));
@@ -1096,7 +1091,7 @@ export class IndexedDbBackend implements JournaledBackend {
           record = document.result as DocumentRecord | undefined;
           finish();
         };
-        const rootIndex = tx.objectStore(RESERVED).get(reservedKey("", "index.md"));
+        const rootIndex = tx.objectStore(RESERVED).get(reservedPath("", "index.md"));
         rootIndex.onsuccess = () => {
           index = rootIndex.result as ReservedRecord | undefined;
           finish();
@@ -1222,7 +1217,7 @@ export class IndexedDbBackend implements JournaledBackend {
         // The index, the journal and the shared rows land before the walk starts, so every row
         // is built under one edition and sees its whole journal, whatever order the host
         // answers requests in.
-        const rootIndex = tx.objectStore(RESERVED).get(reservedKey("", "index.md"));
+        const rootIndex = tx.objectStore(RESERVED).get(reservedPath("", "index.md"));
         rootIndex.onerror = () => stop(requestError(rootIndex, "IndexedDB root index read failed"));
         rootIndex.onsuccess = guard(() => {
           edition = okfVersionOfStoredRoot(rootIndex.result as ReservedRecord | undefined);

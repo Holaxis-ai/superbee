@@ -1,3 +1,4 @@
+import { isRecord } from "./record.js";
 import { assertTypedListPatch } from "./body-replace-guards.js";
 /** Explicit frontmatter intent. Collection construction is owned here, before CAS metadata. */
 import { isManagedDocumentMetadataField } from "./managed-document-metadata.js";
@@ -77,24 +78,20 @@ const v02 = new Set(["status", "stale_after", "usage_window"]);
 export function isStandardDocumentSetField(field: string, okfVersion: OkfAuthoringVersion): boolean {
   return standard.has(field) || (okfVersion !== "0.1" && v02.has(field));
 }
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-function has(object: object, key: string): boolean { return Object.prototype.hasOwnProperty.call(object, key); }
 function sourceCandidates(rows: unknown[]): Pick<FieldActionErrorDetails, "candidates" | "total"> {
   return {
     total: rows.length,
     candidates: rows.slice(0, 5).map(row => {
       const identity: SourceCandidateIdentity = {};
       for (const key of ["id", "resource", "title"] as const) {
-        if (record(row) && has(row, key) && typeof row[key] === "string") identity[key] = row[key];
+        if (isRecord(row) && Object.hasOwn(row, key) && typeof row[key] === "string") identity[key] = row[key];
       }
       return identity;
     }),
   };
 }
 export function containsCollection(value: unknown): boolean {
-  return Array.isArray(value) || (record(value) && Object.values(value).some(containsCollection));
+  return Array.isArray(value) || (isRecord(value) && Object.values(value).some(containsCollection));
 }
 export function assertNonCollectionAssignment(field: string, previous: unknown, value: unknown): void {
   if (containsCollection(previous) || containsCollection(value)) {
@@ -115,7 +112,7 @@ function assertAssignmentName(field: string): void {
 }
 /** Semantic legacy assignments retain input intent, including explicitly equal assignments. */
 export function prepareDocumentAssignments(existing: OkfDocument, assignments: Record<string, unknown>): DocumentMutationCandidate {
-  if (!record(assignments)) throw new InvalidInputError("assignments must be a mapping");
+  if (!isRecord(assignments)) throw new InvalidInputError("assignments must be a mapping");
   for (const [field, value] of Object.entries(assignments)) {
     assertAssignmentName(field);
     assertNonCollectionAssignment(field, existing.frontmatter[field], value);
@@ -123,16 +120,16 @@ export function prepareDocumentAssignments(existing: OkfDocument, assignments: R
   return { frontmatter: { ...existing.frontmatter, ...structuredClone(assignments) }, body: existing.body };
 }
 function sourceRow(value: unknown): asserts value is SourceEntry {
-  if (!record(value) || typeof value.resource !== "string" || value.resource.trim() === "") throw new InvalidInputError("A source entry requires a nonempty resource string.");
-  if (has(value, "id") && typeof value.id !== "string") throw new InvalidInputError("A supplied source ID must be a string.");
+  if (!isRecord(value) || typeof value.resource !== "string" || value.resource.trim() === "") throw new InvalidInputError("A source entry requires a nonempty resource string.");
+  if (Object.hasOwn(value, "id") && typeof value.id !== "string") throw new InvalidInputError("A supplied source ID must be a string.");
 }
 function selectorIndex(rows: unknown[], selector: SourceSelector, edit: boolean): number {
-  if (!record(selector) || Object.keys(selector).length !== 1 || !(has(selector, "id") || has(selector, "resource"))) throw new InvalidInputError("Select one source by exactly one id or resource.");
-  const key = has(selector, "id") ? "id" : "resource";
+  if (!isRecord(selector) || Object.keys(selector).length !== 1 || !(Object.hasOwn(selector, "id") || Object.hasOwn(selector, "resource"))) throw new InvalidInputError("Select one source by exactly one id or resource.");
+  const key = Object.hasOwn(selector, "id") ? "id" : "resource";
   const value = selector[key];
   // An imported empty ID is still an existing ID; it may be selected exactly but is never minted.
   if (typeof value !== "string" || (key === "resource" && value.trim() === "")) throw new InvalidInputError(`Source ${key} selector must be a string.`);
-  const matches = rows.flatMap((row, index) => record(row) && has(row, key) && row[key] === value ? [index] : []);
+  const matches = rows.flatMap((row, index) => isRecord(row) && Object.hasOwn(row, key) && row[key] === value ? [index] : []);
   if (matches.length > 1) throw new FieldActionError(`Source selector is ambiguous (${matches.length} matches); inspect sources and use a unique ID or version-guarded replace-all.`, {
     reason: "ambiguous-source", field: "sources", selector: structuredClone(selector), ...sourceCandidates(matches.map(index => rows[index])),
   });
@@ -143,7 +140,7 @@ function selectorIndex(rows: unknown[], selector: SourceSelector, edit: boolean)
     return -1;
   }
   const index = matches[0]!;
-  if (key === "resource" && has(rows[index] as object, "id")) {
+  if (key === "resource" && Object.hasOwn(rows[index] as object, "id")) {
     const id = (rows[index] as SourceEntry).id;
     if (typeof id !== "string") throw new FieldActionError("This source has a malformed ID; repair it with version-guarded replace-all.", {
       reason: "invalid-source-id", field: "sources", selector: structuredClone(selector), ...sourceCandidates([rows[index]]),
@@ -185,13 +182,13 @@ function admittedField(existing: OkfDocument, field: string, context: FieldActio
 const timestampFor = (context: FieldActionContext): string => (context.now ?? (() => new Date().toISOString()))();
 
 export function prepareDocumentFieldAction(existing: OkfDocument, action: FieldAction, context: FieldActionContext): PreparedDocumentFieldAction {
-  if (!record(action) || typeof action.field !== "string") throw new InvalidInputError("A field action requires a field name.");
+  if (!isRecord(action) || typeof action.field !== "string") throw new InvalidInputError("A field action requires a field name.");
   if (action.action === "set" || action.action === "unset") assertAssignmentName(action.field);
   const keys = action.action === "edit" ? ["action", "field", "selector", "patch"]
     : action.action === "remove" && action.field === "sources" ? ["action", "field", "selector"]
     : action.action === "unset" ? ["action", "field"]
     : ["action", "field", "value"];
-  if (Object.keys(action).some(key => !keys.includes(key)) || keys.some(key => !has(action, key))) throw new InvalidInputError("Field action has missing or incompatible input properties.");
+  if (Object.keys(action).some(key => !keys.includes(key)) || keys.some(key => !Object.hasOwn(action, key))) throw new InvalidInputError("Field action has missing or incompatible input properties.");
   if ("value" in action && action.value === undefined) throw new InvalidInputError("A field action value must be supplied; remove a field with unset.");
   let storageField = action.field;
   let candidate: DocumentMutationCandidate = { frontmatter: structuredClone(existing.frontmatter), body: existing.body };
@@ -213,7 +210,7 @@ export function prepareDocumentFieldAction(existing: OkfDocument, action: FieldA
     const admitted = admittedField(existing, action.field, context, "unset");
     storageField = admitted.storageField;
     const fields = candidate.frontmatter as Record<string, unknown>;
-    if (has(fields, storageField)) { delete fields[storageField]; scope.outcome = "removed"; }
+    if (Object.hasOwn(fields, storageField)) { delete fields[storageField]; scope.outcome = "removed"; }
     const kind = admitted.kind;
     if (kind && kind.fields.required.includes(storageField)) {
       // The Kind's own finding for the candidate, so every consumer reads the code it already maps.
@@ -284,7 +281,7 @@ export function prepareDocumentFieldAction(existing: OkfDocument, action: FieldA
         const next = { ...old, ...structuredClone(value) };
         if (!okfValuesEqual(old, next)) { rows[matches[0]!] = next; scope.outcome = "edited"; }
       } else {
-        const sameId = rows.filter(row => record(row) && row.id === value.id);
+        const sameId = rows.filter(row => isRecord(row) && row.id === value.id);
         if (sameId.length > 0) throw new FieldActionError(`Source ID '${value.id}' already names an entry under another resource; a document-local ID is never minted twice.`, {
           reason: "source-id-conflict", field: "sources", selector: { id: value.id }, recommendedSelector: { id: value.id }, ...sourceCandidates(sameId),
         });
@@ -293,8 +290,8 @@ export function prepareDocumentFieldAction(existing: OkfDocument, action: FieldA
       }
     } else if (action.action === "add") {
       sourceRow(action.value);
-      if (has(action.value, "id")) {
-        const matches = rows.filter(row => record(row) && row.id === action.value.id);
+      if (Object.hasOwn(action.value, "id")) {
+        const matches = rows.filter(row => isRecord(row) && row.id === action.value.id);
         if (matches.length > 1) throw new FieldActionError("Source ID is ambiguous; repair duplicate IDs with replace-all.", {
           reason: "ambiguous-source", field: "sources", selector: { id: action.value.id! }, ...sourceCandidates(matches),
         });
@@ -312,17 +309,17 @@ export function prepareDocumentFieldAction(existing: OkfDocument, action: FieldA
         if (typeof old.id === "string") scope.affectedSourceIds = [old.id];
         if (action.action === "remove") { rows.splice(index, 1); scope.outcome = "removed"; }
         else {
-          if (!record(action.patch)) throw new InvalidInputError("A source edit requires a property mapping.");
+          if (!isRecord(action.patch)) throw new InvalidInputError("A source edit requires a property mapping.");
           for (const [property, value] of Object.entries(action.patch)) {
             if (value === undefined) throw new InvalidInputError("Source edit properties must have values.");
             if (containsCollection(old[property]) || containsCollection(value)) throw new InvalidInputError(`Cannot assign source property '${property}': the old or new subtree contains a list. Use sources replace-all with an observed version.`);
           }
-          if (has(action.patch, "id")) {
-            if (has(old, "id")) {
+          if (Object.hasOwn(action.patch, "id")) {
+            if (Object.hasOwn(old, "id")) {
               if (action.patch.id !== old.id) throw new InvalidInputError("An existing source ID cannot change or be removed; use replace-all.");
             } else {
               if (typeof action.patch.id !== "string" || action.patch.id.trim() === "") throw new InvalidInputError("The first source ID must be a nonempty string.");
-              if (rows.some((row, i) => i !== index && record(row) && row.id === action.patch.id)) throw new InvalidInputError("The first source ID collides with an existing ID.");
+              if (rows.some((row, i) => i !== index && isRecord(row) && row.id === action.patch.id)) throw new InvalidInputError("The first source ID collides with an existing ID.");
               scope.affectedSourceIds = [action.patch.id];
             }
           }
@@ -336,7 +333,7 @@ export function prepareDocumentFieldAction(existing: OkfDocument, action: FieldA
   if (scope.outcome !== "unchanged") (candidate.frontmatter as Record<string, unknown>)[action.field] =
     bareSource && rows.length === 1 && action.action !== "replace-all" ? rows[0] : rows;
   if (action.field === "sources" && action.action === "replace-all") {
-    scope.affectedSourceIds = [...new Set([...(Array.isArray(previousRows) ? previousRows : []), ...rows].flatMap(row => record(row) && typeof row.id === "string" ? [row.id] : []))];
+    scope.affectedSourceIds = [...new Set([...(Array.isArray(previousRows) ? previousRows : []), ...rows].flatMap(row => isRecord(row) && typeof row.id === "string" ? [row.id] : []))];
   }
   if (scope.outcome !== "unchanged" && context.okfVersion === "0.1") candidate.frontmatter.timestamp = timestampFor(context);
   return { candidate, scope, storageField };

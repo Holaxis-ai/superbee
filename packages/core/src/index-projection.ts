@@ -7,6 +7,7 @@
  * stops the batch instead of silently re-deciding one file outside the global preflight.
  */
 
+import { compareCodeUnits } from "./code-unit-order.js";
 import type { SkippedDoc } from "./document-scan.js";
 import { backendFor } from "./bundle.js";
 import { InvalidInputError } from "./errors.js";
@@ -121,11 +122,6 @@ function depth(dir: string): number {
   return dir === "" ? 0 : dir.split("/").length;
 }
 
-/** Locale-independent code-unit ordering keeps projection bytes portable across hosts. */
-function compareText(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
 /**
  * Plan root + every ancestor directory from ONE complete `queryHeads`-shaped set.
  * The caller supplies the root display name; core never derives it from a local path or URL.
@@ -154,7 +150,7 @@ export function planIndexProjection(displayName: string, heads: readonly HeadRes
 
   const rootTitle = inlineText(displayName) ?? "bundle";
   const targets = [...directories.entries()]
-    .sort(([a], [b]) => compareText(a, b))
+    .sort(([a], [b]) => compareCodeUnits(a, b))
     .map(([dir, projection]): PlannedIndex => {
       const groups = new Map<string, string[]>();
       const prefix = dir === "" ? "" : `${dir}/`;
@@ -328,7 +324,7 @@ export async function applyIndexProjection(
     .filter((target): target is PreparedIndexTarget & { disposition: AppliedIndexTarget["disposition"] } =>
       writableDisposition(target.disposition),
     )
-    .sort((a, b) => depth(b.dir) - depth(a.dir) || compareText(a.dir, b.dir));
+    .sort((a, b) => depth(b.dir) - depth(a.dir) || compareCodeUnits(a.dir, b.dir));
   const completed: AppliedIndexTarget[] = [];
 
   for (let index = 0; index < writable.length; index++) {
