@@ -11,7 +11,7 @@ import { currentHost, currentDistribution, distributionPackageName, distribution
 // MULTI-RUNTIME (AXI §7 "default app targets"): install writes a real SessionStart hook for ALL of
 //   • Claude Code   → project .claude/ or ${CLAUDE_CONFIG_DIR:-~/.claude}
 //   • Codex         → project .codex/ or ${CODEX_HOME:-~/.codex}
-//   • OpenCode      → project .config/opencode/ or its configured/XDG user config directory
+//   • OpenCode      → project .opencode/ or its configured/XDG user config directory
 //
 // Persistent installs launch an absolute CLI entry through an absolute Node executable. For the
 // npm channel both paths are proven under the durable global npm prefix, so GUI hosts do not need
@@ -30,7 +30,10 @@ import { currentHost, currentDistribution, distributionPackageName, distribution
 // Read-only paths (status, probes) and uninstall stay lenient: a malformed file is never touched.
 //
 // SCOPE: `--scope project` (default) targets the current repo; `--scope user` targets each
-// host's configured user directory. Project-scope OpenCode stays under `<cwd>/.config/opencode/`.
+// host's configured user directory. Project-scope OpenCode uses `<cwd>/.opencode/plugins/`, the
+// folder OpenCode loads project plugins from. Earlier releases wrote `<cwd>/.config/opencode/plugins/`,
+// which OpenCode never read; a file left there is inert and is not touched, because in the home
+// directory that same path is the user-scope plugin.
 import {
   existsSync,
   linkSync,
@@ -117,7 +120,7 @@ SUPERBEE_NO_AUTOPULL=<any value> turns off the automatic hosted pulls (reads and
 Options:
   --turn-end-sync   install: also install the end-of-turn Stop hook; uninstall: remove only it
   --git-boards      With install --turn-end-sync: the Stop hook also syncs a shared Git board
-  --scope project   Write to the CURRENT project (default): .claude/, .codex/, .config/opencode/
+  --scope project   Write to the CURRENT project (default): .claude/, .codex/, .opencode/
   --scope user      Write to each host's configured user home (environment override or default)
   --json            Emit compact JSON instead of TOON
   -h, --help        Show this help
@@ -549,7 +552,7 @@ function targetsForBase(base: string, platform: string = process.platform): Hook
     claudeSettings: paths.join(base, ".claude", "settings.json"),
     codexHooks: paths.join(base, ".codex", "hooks.json"),
     codexConfig: paths.join(base, ".codex", "config.toml"),
-    opencodePlugin: paths.join(base, ".config", "opencode", "plugins", OPENCODE_PLUGIN_FILENAME),
+    opencodePlugin: paths.join(base, ".opencode", "plugins", OPENCODE_PLUGIN_FILENAME),
   };
 }
 

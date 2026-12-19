@@ -893,7 +893,7 @@ test("hook install wires `session-start` into all three runtimes; status/uninsta
     assert.equal(codex.hooks.SessionStart[0].hooks[0].command, entry.command);
 
     const plugin = await import("node:fs/promises").then((fs) =>
-      fs.readFile(path.join(base, ".config", "opencode", "plugins", "axi-superbee.js"), "utf8"),
+      fs.readFile(path.join(base, ".opencode", "plugins", "axi-superbee.js"), "utf8"),
     );
     assert.ok(plugin.includes("axi-sdk-js managed opencode plugin: superbee"));
     const pluginCommand = JSON.parse(/^const command = (.+);$/m.exec(plugin)?.[1] ?? "null") as string | null;
@@ -1361,7 +1361,7 @@ test("built install and uninstall preserve mismatched npm Node/package pairs acr
     path.join(base, ".codex", "hooks.json"),
   ];
   const pluginTarget = (base: string): string =>
-    path.join(base, ".config", "opencode", "plugins", "axi-superbee.js");
+    path.join(base, ".opencode", "plugins", "axi-superbee.js");
   try {
     const controlInstall = await runCliHook(["hook", "install", "--json"], { cwd: control });
     assert.equal(controlInstall.status, 0, controlInstall.stdout + controlInstall.stderr);
@@ -1447,7 +1447,7 @@ test("built lifecycle preserves noncanonical managed-path near-matches across al
     path.join(base, ".codex", "hooks.json"),
   ];
   const pluginTarget = (base: string): string =>
-    path.join(base, ".config", "opencode", "plugins", "axi-superbee.js");
+    path.join(base, ".opencode", "plugins", "axi-superbee.js");
   const foreignEntries = NONCANONICAL_MANAGED_PATH_CASES.map(({ command }) => ({
     type: "command",
     command,
@@ -1650,7 +1650,7 @@ test("hook install over invalid-JSON settings: structured RUNTIME error naming t
     // Other targets still proceeded despite the refusal.
     const codex = JSON.parse(await readFile(path.join(base, ".codex", "hooks.json"), "utf8"));
     assert.ok(codex.hooks.SessionStart[0].hooks[0].command.endsWith(" session-start"));
-    await readFile(path.join(base, ".config", "opencode", "plugins", "axi-superbee.js"), "utf8");
+    await readFile(path.join(base, ".opencode", "plugins", "axi-superbee.js"), "utf8");
   } finally {
     await rm(base, { recursive: true, force: true });
   }

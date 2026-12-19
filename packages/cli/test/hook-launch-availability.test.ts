@@ -27,7 +27,7 @@ test("hook launch availability agrees across status and setup without changing g
         await mkdir(path.dirname(path.join(root, file)), { recursive: true });
         await writeFile(path.join(root, file), settings);
       }
-      const plugin = path.join(root, ".config/opencode/plugins/axi-superbee.js");
+      const plugin = path.join(root, ".opencode/plugins/axi-superbee.js");
       await mkdir(path.dirname(plugin), { recursive: true });
       await writeFile(plugin, buildOpenCodePluginSource(program, args));
       if (scenario === "missing_node") await rm(program);
@@ -97,7 +97,7 @@ test("unmanaged hooks and plugins are never executed or treated as launchable", 
       await mkdir(path.dirname(path.join(root, file)), { recursive: true });
       await writeFile(path.join(root, file), settings);
     }
-    const plugin = path.join(root, ".config/opencode/plugins/axi-superbee.js");
+    const plugin = path.join(root, ".opencode/plugins/axi-superbee.js");
     await mkdir(path.dirname(plugin), { recursive: true });
     await writeFile(plugin, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(sentinel)}, 'changed');`);
     const inspected = inspectHookStatus("project", { base: root });

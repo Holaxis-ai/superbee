@@ -253,7 +253,7 @@ test("hook install refuses missing persistent authority before creating target f
 
 test("OpenCode marker lookalikes are reported unmanaged and never overwritten or deleted", async () => {
   const base = await mkdtemp(path.join(tmpdir(), "aslite-hook-opencode-foreign-"));
-  const plugin = path.join(base, ".config", "opencode", "plugins", "axi-superbee.js");
+  const plugin = path.join(base, ".opencode", "plugins", "axi-superbee.js");
   const authored = "// axi-sdk-js managed opencode plugin: superbee\nexport default 'mine';\n";
   try {
     await mkdir(path.dirname(plugin), { recursive: true });
@@ -282,7 +282,7 @@ test("OpenCode marker lookalikes are reported unmanaged and never overwritten or
 
 test("OpenCode exact generated source remains managed", async () => {
   const base = await mkdtemp(path.join(tmpdir(), "aslite-hook-opencode-owned-"));
-  const plugin = path.join(base, ".config", "opencode", "plugins", "axi-superbee.js");
+  const plugin = path.join(base, ".opencode", "plugins", "axi-superbee.js");
   try {
     await mkdir(path.dirname(plugin), { recursive: true });
     await writeFile(plugin, buildOpenCodePluginSource("superbee"));
@@ -295,7 +295,7 @@ test("OpenCode exact generated source remains managed", async () => {
 
 test("OpenCode install refuses a canonical plugin that appears at publication", async () => {
   const base = await mkdtemp(path.join(tmpdir(), "superbee-hook-opencode-appear-"));
-  const canonical = path.join(base, ".config", "opencode", "plugins", "axi-superbee.js");
+  const canonical = path.join(base, ".opencode", "plugins", "axi-superbee.js");
   const foreign = "// concurrent user plugin\n";
   const originalLink = mutableFs.linkSync;
   try {
@@ -334,13 +334,7 @@ test("OpenCode install and uninstall preserve a replacement made at the ownershi
     for (const action of ["install", "uninstall"] as const) {
       for (const replacement of ["file", "symlink"] as const) {
         const base = await mkdtemp(path.join(tmpdir(), `superbee-hook-opencode-claim-${entry}-${action}-${replacement}-`));
-        const target = path.join(
-          base,
-          ".config",
-          "opencode",
-          "plugins",
-          "axi-superbee.js",
-        );
+        const target = path.join(base, ".opencode", "plugins", "axi-superbee.js");
         const external = path.join(base, "user-plugin.js");
         const originalRename = mutableFs.renameSync;
         try {
@@ -382,5 +376,49 @@ test("OpenCode install and uninstall preserve a replacement made at the ownershi
         }
       }
     }
+  }
+});
+
+test("project install writes the OpenCode plugin where OpenCode loads it and never touches the earlier folder", async () => {
+  const home = await mkdtemp(path.join(tmpdir(), "aslite-hook-opencode-home-"));
+  const project = await mkdtemp(path.join(tmpdir(), "aslite-hook-opencode-project-"));
+  const authority: PersistentInstallAuthority = {
+    allowed: true,
+    state: "durable_global",
+    reason: "durable npm-global executable",
+    evidence: {
+      npm_prefix: "/opt/superbee",
+      bin_path: "/opt/superbee/bin/superbee",
+      runtime_path: "/opt/superbee/bin/node",
+      executable_path: "/opt/superbee/lib/node_modules/superbee/dist/superbee.mjs",
+    },
+  };
+  const launch = buildHookLaunchSpec(authority, process.platform);
+  const source = buildOpenCodePluginSource(launch.program, launch.args);
+  const env = { HOME: home };
+  const quiet = { installAuthority: () => authority, stdout: () => {} };
+  const earlier = (base: string) => path.join(base, ".config", "opencode", "plugins", "axi-superbee.js");
+  const loaded = (base: string) => path.join(base, ".opencode", "plugins", "axi-superbee.js");
+  try {
+    // A plugin an earlier release wrote to the project is inert; install and uninstall leave it.
+    await mkdir(path.dirname(earlier(project)), { recursive: true });
+    await writeFile(earlier(project), source);
+    await hook(["install", "--json"], { cwd: project, home, env, ...quiet });
+    assert.equal(await readFile(loaded(project), "utf8"), source);
+    assert.equal(await readFile(earlier(project), "utf8"), source);
+    await hook(["uninstall", "--json"], { cwd: project, home, env, stdout: () => {} });
+    await assert.rejects(() => lstat(loaded(project)), { code: "ENOENT" });
+    assert.equal(await readFile(earlier(project), "utf8"), source);
+
+    // In the home directory that earlier path is the user-scope plugin, which a project install
+    // and uninstall there must not remove.
+    await hook(["install", "--scope", "user", "--json"], { cwd: home, home, env, ...quiet });
+    assert.equal(await readFile(earlier(home), "utf8"), source);
+    await hook(["install", "--json"], { cwd: home, home, env, ...quiet });
+    await hook(["uninstall", "--json"], { cwd: home, home, env, stdout: () => {} });
+    assert.equal(await readFile(earlier(home), "utf8"), source);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+    await rm(project, { recursive: true, force: true });
   }
 });
