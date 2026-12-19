@@ -38,6 +38,8 @@ export interface HeadInventory {
 /** Keyset paging, a selection and a count (all optional). */
 export interface QueryPaging {
   readonly inventory?: HeadInventory;
+  /** An internal listing can reuse a single complete projection with no cursor to skip. */
+  readonly wholeProjection?: boolean;
   /** Only rows whose id sorts after this string, in code-unit order ("" starts a walk). Id order only. */
   readonly after?: string;
   /** Keeps the heads, of those that pass the filter, that the query selects. */
@@ -131,27 +133,36 @@ export async function queryLimitedHeads(
     }
     return ordered(selected);
   }
+  // A folder's projection and its scan walk the same listing, once per query.
+  let ids: string[] | undefined;
+  let offset = 0;
+  async function candidates(size: number, more: (id: string) => void) {
+    ids ??= (await backend.list(filter.prefix)).filter(afterCursor).sort(compareCodeUnits);
+    checkActive();
+    const batch = ids.slice(offset, offset + size);
+    offset += batch.length;
+    if (offset < ids.length) more(batch.at(-1)!);
+    return batch;
+  }
   if (backend.queryHeads) {
     let cursor = after;
     try {
       return await collect(async (size) => {
         let more = false;
         const start = cursor;
-        if (start === undefined || limit === "all") return { heads: await queryHeads(backend, filter, options), more };
+        if (paging.wholeProjection && !start) return { heads: await queryHeads(backend, filter, options), more };
+        const onMore = (id: string) => {
+          if (more || id <= (start ?? "")) throw new Error("Native query cursor did not advance");
+          cursor = id;
+          more = true;
+        };
         const heads = await queryHeads(backend, filter, {
           ...options,
-          page: {
-            after: start,
-            limit: size,
-            onMore(id) {
-              if (more || id <= start) throw new Error("Native query cursor did not advance");
-              cursor = id;
-              more = true;
-            },
-          },
+          ...(start === undefined || wanted === Infinity ? {} : { page: { after: start, limit: size, onMore } }),
+          candidates: () => candidates(size, onMore),
         });
         // An adapter may need the complete projection partway through a walk.
-        return { heads: heads.filter(({ id }) => id > start), more };
+        return { heads: start === undefined ? heads : heads.filter(({ id }) => id > start), more };
       });
     } catch (error) {
       // Older stores may reject a malformed projection instead of naming the skipped document.
@@ -159,16 +170,12 @@ export async function queryLimitedHeads(
       checkActive();
     }
   }
-  const listed = await backend.list(filter.prefix);
-  const ids =
-    after === undefined ? listed.slice().sort(compareCodeUnits) : listed.filter(afterCursor).sort(compareCodeUnits);
-  let offset = 0;
+  offset = 0;
   return collect(async (size) => {
-    if (!ids.length) return { heads: [], more: false };
-    const batch = ids.slice(offset, offset + size);
-    offset += batch.length;
-    const heads = await queryHeads(checkedScanStore(backend, batch), filter, options);
-    return { heads, more: offset < ids.length };
+    let more = false;
+    const batch = await candidates(size, () => { more = true; });
+    const heads = batch.length ? await queryHeads(checkedScanStore(backend, batch), filter, options) : [];
+    return { heads, more };
   });
 }
 

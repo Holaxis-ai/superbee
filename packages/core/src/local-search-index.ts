@@ -659,10 +659,18 @@ async function staleDocuments(
 /** Opt a command-owned filesystem store into metadata reuse. Each call opens the private
  * database only for this read. The file is shared with search, but no FTS build is needed. */
 export function enableLocalCatalog(store: StorageBackend, indexPath: (root: string) => Promise<string>): void {
+  const projection = localCatalogProjection(store, indexPath);
+  if (projection) store.queryHeads = projection;
+}
+
+/** A read-only projection for callers sharing a store with other readers or writers. */
+export function localCatalogProjection(store: StorageBackend, indexPath: (root: string) => Promise<string>): StorageBackend["queryHeads"] {
   if (!catalogContext(store) || store.queryHeads || !Object.isExtensible(store)) return;
-  store.queryHeads = async (filter: QueryFilter = {}, options: HeadQueryOptions = {}) => {
+  return async (filter: QueryFilter = {}, options: HeadQueryOptions = {}) => {
+    const batch = await options.candidates?.();
+    if (batch?.length === 0) return [];
     const context = catalogContext(store);
-    if (!context || !(store instanceof FilesystemBackend)) return scanHeads(store, filter.prefix, options);
+    if (!context || !(store instanceof FilesystemBackend)) return scanHeads(store, filter.prefix, options, batch);
     let db: Database;
     let index;
     try {
@@ -673,11 +681,11 @@ export function enableLocalCatalog(store: StorageBackend, indexPath: (root: stri
       const file = await indexPath(context.root);
       ({ db } = await openIndex(context.root, path.resolve(file), {}, 50));
     } catch {
-      return scanHeads(store, filter.prefix, options);
+      return scanHeads(store, filter.prefix, options, batch);
     }
     try {
       const reader = context.atEdition(okfVersionOfStoredRoot(index));
-      return await catalogHeads(db, store, reader, index?.version ?? "", filter.prefix, options);
+      return await catalogHeads(db, store, reader, index?.version ?? "", filter.prefix, options, batch);
     } finally {
       db.close();
     }
@@ -704,7 +712,7 @@ function encodeMetadata(head: HeadResult): string | undefined {
 
 async function catalogHeads(
   db: Database, store: FilesystemBackend, reader: Pick<StorageBackend, "read" | "readMany">,
-  root: string, prefix: string | undefined, options: HeadQueryOptions,
+  root: string, prefix: string | undefined, options: HeadQueryOptions, batch?: string[],
 ) {
   const manifest = new Map<string, StoredHead>();
   // A single SELECT reads one SQLite snapshot. Never join it to a later writer's rows.
@@ -712,14 +720,17 @@ async function catalogHeads(
     db.exec(`CREATE TABLE IF NOT EXISTS main.catalog_v1 (
       id TEXT PRIMARY KEY, root TEXT NOT NULL, stamp TEXT NOT NULL, version TEXT NOT NULL, metadata TEXT NOT NULL
     ) WITHOUT ROWID`);
-    const rows = db.prepare("SELECT id, version, stamp, metadata, 1 AS settled FROM main.catalog_v1 WHERE root = ?");
-    for (const row of rows.all(root) as unknown as StoredHead[]) {
+    const select = "SELECT id, version, stamp, metadata, 1 AS settled FROM main.catalog_v1 WHERE root = ?";
+    const rows = batch
+      ? db.prepare(select + " AND id IN (SELECT value FROM json_each(?))").all(root, JSON.stringify(batch))
+      : db.prepare(select).all(root);
+    for (const row of rows as unknown as StoredHead[]) {
       manifest.set(row.id, row);
     }
   } catch {
-    return scanHeads(store, prefix, options);
+    return scanHeads(store, prefix, options, batch);
   }
-  const ids = await store.list(prefix);
+  const ids = batch ?? await store.list(prefix);
   const stale = await staleDocuments(ids, manifest, id => filesystemDocumentStamp(store, id));
   const changes = new Map(stale.map(({ id, stamp }) => [id, stamp]));
   const heads: HeadResult[] = [];

@@ -1266,18 +1266,26 @@ const CONTENT_LINUX_FILESYSTEMS = new Set([
 const DARWIN_DATA_VOLUME = "/System/Volumes/Data";
 const runFile = promisify(execFile);
 
+/** df -Y puts the filesystem type second. Inode columns can vary, the mount is last. */
+export function isApfsDataVolume(output: string): boolean {
+  const lines = output.trimEnd().split("\n");
+  if (lines.length !== 2) return false;
+  const fields = lines[1]!.trim().split(/\s+/);
+  return fields.length >= 7 && fields[1] === "apfs" && fields.at(-1) === DARWIN_DATA_VOLUME;
+}
+
 async function darwinDataVolumeDevice(): Promise<bigint | undefined> {
   try {
     const before = await fs.lstat(DARWIN_DATA_VOLUME, { bigint: true });
     if (!before.isDirectory()) return;
-    const { stdout } = await runFile("/usr/sbin/diskutil", ["info", "-plist", DARWIN_DATA_VOLUME], {
+    // Ask for the mounted filesystem type directly. Darwin's numeric statfs type
+    // is not stable. An older df without -Y falls back to reading the files.
+    const { stdout } = await runFile("/bin/df", ["-P", "-Y", DARWIN_DATA_VOLUME], {
+      env: { LC_ALL: "C" },
       timeout: 2_000,
       maxBuffer: 64 * 1024,
     });
-    // Darwin's numeric statfs type is not a stable filesystem name. Only this OS-managed
-    // volume is qualified; a secondary or unreadable volume uses the body scan.
-    if (!/<key>FilesystemType<\/key>\s*<string>apfs<\/string>/.test(stdout) ||
-        !/<key>MountPoint<\/key>\s*<string>\/System\/Volumes\/Data<\/string>/.test(stdout)) return;
+    if (!isApfsDataVolume(stdout)) return;
     const after = await fs.lstat(DARWIN_DATA_VOLUME, { bigint: true });
     if (after.isDirectory() && before.dev === after.dev && before.ino === after.ino) return after.dev;
   } catch {

@@ -34,7 +34,7 @@ import { openCheckoutConnection, type CheckoutConnection } from "../hosted/check
 import { FOLDER_ANSWERED_OPERATIONS } from "../hosted/folder-answered.js";
 import { refusalCliCode, runLocalOperation } from "../local-operations.js";
 import { resolveActor } from "../actor.js";
-import { openReadBundle } from "../read-bundle.js";
+import { openFreshBundle } from "../read-bundle.js";
 
 export const OP_USAGE = `superbee op — list and run operations by id: a hosted checkout's host reads, or the packaged reads on a local or Git bundle
 
@@ -422,12 +422,15 @@ async function runLocal(
       help: `${cliInvocation()} op list --dir ${commandToken(where.root)} names the ones it runs`,
     });
   }
-  const bundle = await openReadBundle(where.root, commandLiteral("op run <operationId> --dir <standalone-board>"));
+  const bundle = await openFreshBundle(where.root, commandLiteral("op run <operationId> --dir <standalone-board>"));
   // A write is attributed as other commands attribute theirs: SUPERBEE_ACTOR, checked against the
   // bundle's edition before anything runs. No signal handler: Ctrl-C ends the process at once; a
   // write's own answer says what it saved, and a fresh preview shows the rest.
   const actor = operation.contract.writes ? resolveActor(undefined) : undefined;
-  const answer = await runLocalOperation(bundle, operationId, input, actor === undefined ? {} : { actor });
+  const answer = await runLocalOperation(bundle, operationId, input, {
+    search: { home: deps.hosted?.auth?.home ?? homedir() },
+    ...(actor === undefined ? {} : { actor }),
+  });
   deps.stdout(render(answer, mode));
   if (!answer.ok) {
     throw new CliError(refusalCliCode(answer.error.code), answer.error.message, { details: { ...answer }, handled: true });

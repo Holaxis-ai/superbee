@@ -2,7 +2,7 @@
 import type { Frontmatter } from "@superbee/core";
 import type { HeadsListing } from "@superbee/ui-server/listing";
 
-export type { Frontmatter, HeadsListing };
+export type { Frontmatter };
 export type { HeadResult as DocHead } from "@superbee/core/storage";
 export type SkippedDoc = HeadsListing["skipped"][number];
 

@@ -1,9 +1,8 @@
-import { useCatalog } from "../local-search.js";
 import { offerManagedDocument } from "../ui/managed-authority.js";
 import { currentHost, captureRuntimeCallback } from "../runtime-context.js";
 // `superbee ui [--dir <path>] [--port <n>] [--open]` — boot the local
-// web UI: the SPA, which reads the bundle through the local read
-// operations behind `POST /__ui/operations`.
+// web UI. The shell uses /__ui/operations for named reads and /__ui/listing
+// for Home and link titles.
 //
 // AXI shape: the TOON receipt (the resolved, TOKENIZED url — carries the
 // per-run session secret the first load exchanges for a cookie) prints FIRST, then the command
@@ -430,7 +429,6 @@ async function runUi({ values }: ParsedUiArgs, deps: Partial<UiCliDeps>): Promis
       : `${cliInvocation()} doc open --dir ${commandToken(source)}${actorFlag} -- ${commandToken(id)}`;
   });
   const bundle: Bundle = deps.localBundle ?? await openBundle(values.dir);
-  useCatalog(bundle);
   const options: UiServerOptions = {
     mode: "dir",
     port,

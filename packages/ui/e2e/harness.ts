@@ -498,6 +498,7 @@ function loadEmbeddedUiAssets(): Promise<EmbeddedUiAssets> {
 export async function bootUiServerInProcess(opts: { dir: string; port?: number; sessionSecret: string }): Promise<InProcessUiServer> {
   const bundle = { root: opts.dir };
   const assets = await loadEmbeddedUiAssets();
+  const context = (signal: AbortSignal) => ({ requestId: "e2e", now: new Date(), deadline: new Date(8.64e15), signal });
   let viewAuthorization = inProcessViewAuthorizations.get(opts.dir);
   if (!viewAuthorization) {
     viewAuthorization = new SessionViewAuthorizationStore();
@@ -513,13 +514,11 @@ export async function bootUiServerInProcess(opts: { dir: string; port?: number; 
     serveAsset: createEmbeddedAssetHandler(assets),
     resolveBundleDisplayName: async () => path.basename(opts.dir),
     // The shell's reads, as the CLI runs them: the local read operations over the bundle's store.
-    supportsInventorySelection: true,
+    selectInventory: (inventory, signal) => selectLocalInventory(backendFor(bundle), inventory, context(signal)),
     runOperation: async (operationId, input, signal, inventory) => {
       const operation = localOperations.find(({ contract }) => contract.id === operationId && contract.writes !== true);
       if (!operation) return { ok: false, operationId, error: { code: "unknown_operation", message: operationId, retryable: false } };
-      const context = { requestId: "e2e", now: new Date(), deadline: new Date(8.64e15), signal };
-      if (inventory?.selection) return selectLocalInventory(backendFor(bundle), inventory, context);
-      return operation.answer(input, Object.assign(localPorts(backendFor(bundle)), { inventory }), context);
+      return operation.answer(input, Object.assign(localPorts(backendFor(bundle)), { inventory }), context(signal));
     },
   });
 }

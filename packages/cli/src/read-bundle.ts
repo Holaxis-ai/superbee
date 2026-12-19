@@ -1,3 +1,4 @@
+import { localReader } from "./local-search.js";
 import { maybeAutoPull } from "./autopull.js";
 import { hasEnclosingGitMarker } from "@superbee/board-git";
 import { existingGitBoardRoute, openBundle, resolveExistingGitBoardRoute } from "./bundle.js";
@@ -5,7 +6,11 @@ import type { CommandText } from "./command-text.js";
 import { currentExistingGitBoard } from "./runtime-context.js";
 import { resolveOnboardingRoute, scopedHostedCheckoutRoute } from "./local-onboarding.js";
 
-export async function openReadBundle(
+export async function openReadBundle(...args: Parameters<typeof openFreshBundle>) {
+  return localReader(await openFreshBundle(...args));
+}
+
+export async function openFreshBundle(
   dir: string | undefined,
   usage: CommandText,
   autoPull: (dir?: string) => Promise<unknown> = maybeAutoPull,

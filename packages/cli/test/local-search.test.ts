@@ -21,7 +21,7 @@ import { link } from "../src/commands/link.js";
 import { search } from "../src/commands/search.js";
 import { CliError, EXIT } from "../src/errors.js";
 import { cliOperationContext, localBundlePorts } from "../src/local-operations.js";
-import { useCatalog, SEARCH_INDEX_DIR_NAME, searchIndexPath, type LocalSearchDeps } from "../src/local-search.js";
+import { localReader, SEARCH_INDEX_DIR_NAME, searchIndexPath, type LocalSearchDeps } from "../src/local-search.js";
 import { canonicalUserStateDir } from "../src/user-state.js";
 
 interface Run {
@@ -245,8 +245,7 @@ test("the first build of a large index says so once on stderr; later searches sa
   const { dir, home, cleanup } = await fixture();
   try {
     const { openBundle } = await import("../src/bundle.js");
-    const bundle = await openBundle(dir);
-    useCatalog(bundle, home);
+    const bundle = localReader(await openBundle(dir), home);
     const skipped: string[] = [];
     assert.equal((await queryHeads(bundle, {}, { onSkip: row => skipped.push(row.id) })).length, 6);
     assert.deepEqual(skipped, ["broken/bad"]);

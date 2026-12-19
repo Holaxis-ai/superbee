@@ -456,6 +456,9 @@ export interface InitBundleOptions {
 export interface HeadQueryOptions {
   onSkip?: (skip: { id: ConceptId; reason: string }) => void;
   page?: { after: string; limit: number; onMore: (lastVisited: ConceptId) => void };
+  /** A projection over this store's own list may take the caller's next bounded
+   * candidate batch instead of paging itself. The caller owns cursor advancement. */
+  candidates?: () => Promise<ConceptId[]>;
 }
 
 /** Filter for {@link query}. Provided facets are ANDed; reserved files are always excluded. */

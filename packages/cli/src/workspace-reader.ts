@@ -1,4 +1,5 @@
 import { queryHeads, readDocVersioned } from "@superbee/core";
+import { localReader } from "./local-search.js";
 import { openPluginWorkspace } from "./workspace-resolver.js";
 
 export interface WorkspaceDocumentHead {
@@ -22,7 +23,8 @@ export async function openWorkspaceReader(
   source: "catalog" | "directory",
   selector: string,
 ): Promise<WorkspaceReader> {
-  const { bundle, name } = await openPluginWorkspace(source, selector);
+  const { bundle: opened, name } = await openPluginWorkspace(source, selector);
+  const bundle = localReader(opened);
   return Object.freeze({
     name,
     queryHeads: () => queryHeads(bundle),

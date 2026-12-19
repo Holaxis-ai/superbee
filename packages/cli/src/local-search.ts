@@ -28,7 +28,7 @@ import {
   LocalSearchIndexUnavailableError,
   localSearchIndexFileKey,
   openLocalSearchIndex,
-  enableLocalCatalog,
+  localCatalogProjection,
   type LocalSearchIndexV1,
 } from "@superbee/core/search-index";
 import type { StorageBackend } from "@superbee/core/storage";
@@ -174,9 +174,22 @@ async function privateIndexPath(root: string, home: UserStateInput): Promise<str
   }
 }
 
-/** Call only on a command's own read bundle. Checkout guards keep their own reads. */
-export function useCatalog(bundle: Bundle, home: UserStateInput = homedir()): void {
-  if (bundle.backend) enableLocalCatalog(bundle.backend, root => privateIndexPath(root, home));
+/** Give each reader its own lazy projection. A shared writer or a second home
+ * must never inherit this reader's private state. Guards keep their own reads. */
+export function localReader(bundle: Bundle, home?: UserStateInput): Bundle {
+  return { ...bundle, backend: localReadStore(backendFor(bundle), home) };
+}
+
+export function localReadStore(store: StorageBackend, home: UserStateInput = homedir()): StorageBackend {
+  const heads = localCatalogProjection(store, root => privateIndexPath(root, home));
+  if (!heads) return store;
+  return new Proxy(store, {
+    get(target, key) {
+      if (key === "queryHeads") return heads;
+      const value = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
 }
 
 type Opened = { readonly index: LocalSearchIndexV1 } | { readonly unavailable: IndexUnavailable };

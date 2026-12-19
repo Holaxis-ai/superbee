@@ -4,8 +4,7 @@ import { DocumentOffers } from "./document-offers.js";
 // (for a mutation) the `X-Requested-With` check, before it ever reaches a route or the
 // asset layer — see each helper module's own doc comment for why each gate exists.
 //
-// One node:http adapter (`node-http.ts`) marshals every Request/Response, and the SPA's data path
-// is one route, `POST /__ui/operations`, that runs the consumer's read operations over the bundle.
+// Both operation reads and UI listings pass through the consumer's admission checks.
 //
 // Bundle Views add a second privilege tier alongside the data API: the session-authed shell
 // mints one immutable launch (`POST /__page/mint`), fetches that launch's exact HTML once through
@@ -53,7 +52,7 @@ import {
 } from "@superbee/view-runtime";
 import { VIEW_HOST_PATH, viewHostCsp, viewHostDocument } from "@superbee/view-runtime/view-host";
 import { SseHub } from "./events.js";
-import { MAX_TRUSTED_ACTION_BODY_BYTES, QUERY_PAGE, linkTitles, requestedHeads, type HeadsListing } from "./listing.js";
+import { MAX_TRUSTED_ACTION_BODY_BYTES, QUERY_PAGE, linkTitles, requestedHeads, type HeadsListing, type HeadPage, type ListingData, type ListingRequest } from "./listing.js";
 import { prepareHome, type HomeRequest } from "./home.js";
 import { startWatcher, type HeadSnapshot, type ChangeEvent, type WatcherHandle } from "./watch.js";
 
@@ -161,14 +160,15 @@ export interface UiServerOptions extends CommonUiServerOptions {
   /**
    * Consumer-owned: runs one read operation of `@superbee/operations` over `bundle` and answers its
    * envelope (`{ ok: true, operationId, data }` or the refusal), as the CLI's other doors run it.
-   * The shell reads bundle content only through this; the runtime never reads documents itself.
-   * It is called only with an id in {@link UI_READ_OPERATIONS}. A selection is an internal,
-   * unfiltered documents query over the supplied heads. The server projects it before delivery.
+   * Called only for {@link UI_READ_OPERATIONS}. Listing pages may supply the watcher snapshot.
    */
-  runOperation: (operationId: string, input: unknown, signal: AbortSignal, inventory?: HeadSnapshot & { readonly selection?: true }) => Promise<unknown>;
-  /** Opt in only if runOperation handles inventory.selection by returning validated
-   * { heads, skipped } in data. Page-only hosts keep the ordinary browser walk. */
-  supportsInventorySelection?: true;
+  runOperation: (operationId: string, input: unknown, signal: AbortSignal, inventory?: HeadSnapshot) => Promise<unknown>;
+  /** Admit a local selection for presentation, including an empty scope on a cache hit.
+   * Only opt in when visibility is stable for the session and revision. Otherwise the
+   * browser walks ordinary query pages. */
+  selectInventory?: (inventory: HeadSnapshot, signal: AbortSignal) => Promise<
+    { ok: true; data: HeadsListing } | { ok: false; error: { code: string; message: string } }
+  >;
   /** Process management exists only for CLI-owned local instances. */
   management?: UiManagementOptions;
 }
@@ -636,7 +636,7 @@ async function trustedPayload(
   req: Request,
   keys: readonly string[],
   label = "trusted action",
-  ...optionalKeys: string[]
+  ...alternatives: string[][]
 ): Promise<Record<string, unknown> | Response> {
   if (!hasRequestedWithMarker(req)) {
     const subject = label === "trusted action" ? "trusted actions" : `${label} requests`;
@@ -664,7 +664,7 @@ async function trustedPayload(
   } catch {
     return jsonError(400, "USAGE", `${label} request body must be valid JSON`);
   }
-  for (const key of optionalKeys) if (exactOwnKeys(value, [...keys, key])) return value;
+  for (const shape of alternatives) if (exactOwnKeys(value, shape)) return value;
   return exactOwnKeys(value, keys) ? value : jsonError(400, "USAGE", `${label} request must contain exactly ${keys.join(", ")}`);
 }
 
@@ -760,37 +760,50 @@ function validHome(value: unknown): value is HomeRequest & { revision?: string }
     ));
 }
 
-/** Project an admitted selection, never a raw watcher snapshot. On a cache hit even an
- * empty scope must pass the same admission as a full read. */
-async function listingAnswer(
-  runtime: UiRuntime,
-  request: (HomeRequest & { revision?: string }) | string[],
-  inventory: HeadSnapshot,
-  query: (scope: HeadSnapshot & { selection: true }) => Promise<unknown>,
-) {
-  const operationId = "documents.query.v1";
-  const { revision, okfVersion } = inventory;
-  const previous = runtime.home;
-  const titles = Array.isArray(request);
-  const hit = !titles && previous?.revision === revision;
-  const ids = titles ? request : hit ? [] : undefined;
-  const answer = await query({
-    selection: true, revision,
-    heads: ids ? requestedHeads(inventory.heads, ids) : inventory.heads,
-    skipped: ids ? [] : inventory.skipped,
-  }) as { ok: false } | { ok: true; data: HeadsListing };
-  if (!answer.ok) return answer;
-  if (titles) return { ok: true, operationId, data: { titles: linkTitles(answer.data.heads, request) } };
-  if (hit) return { ok: true, operationId, data: request.revision === revision ? null : previous.select(request) };
-
-  const home = { revision, select: prepareHome(answer.data.heads, answer.data.skipped, okfVersion) };
-  if (runtime.watcher?.current()?.revision === revision) runtime.home = home;
-  return { ok: true, operationId, data: request.revision === revision ? null : home.select(request) };
+function validListing(value: Record<string, unknown>): value is ListingRequest {
+  if ("home" in value) return validHome(value.home);
+  if ("titles" in value) return Array.isArray(value.titles) && value.titles.every(id => typeof id === "string");
+  return typeof value.after === "string";
 }
 
-/** The shell's one data path: a read operation, answered as its envelope. */
+function listingData(data: ListingData) {
+  return actionJson({ ok: true, data });
+}
+
+async function readListing(req: Request, options: UiServerOptions, runtime: UiRuntime): Promise<Response> {
+  const request = await trustedPayload(req, ["home"], "listing", ["titles"], ["after"]);
+  if (request instanceof Response) return request;
+  if (!validListing(request)) return jsonError(400, "USAGE", "Invalid listing request");
+  const inventory = runtime.watcher?.current();
+  const { signal } = runtime.shutdown;
+  if (!inventory || !options.selectInventory || "after" in request) {
+    // One page per request keeps the browser deadline independent of the walk length.
+    const input = { limit: QUERY_PAGE, after: "after" in request ? request.after : "" };
+    const page = await options.runOperation("documents.query.v1", input, signal, inventory) as
+      { ok: true; data: HeadPage } | { ok: false };
+    return page.ok ? listingData({ ...page.data, revision: inventory?.revision }) : actionJson(page);
+  }
+
+  const { revision, heads, skipped, okfVersion } = inventory;
+  if ("titles" in request) {
+    const scope = { revision, heads: requestedHeads(heads, request.titles), skipped: [] };
+    const answer = await options.selectInventory(scope, signal);
+    return answer.ok ? listingData({ titles: linkTitles(answer.data.heads, request.titles) }) : actionJson(answer);
+  }
+
+  // Even a confirmed revision must pass admission before we reuse it.
+  let home = runtime.home?.revision === revision ? runtime.home : undefined;
+  const answer = await options.selectInventory({ revision, heads: home ? [] : heads, skipped: home ? [] : skipped }, signal);
+  if (!answer.ok) return actionJson(answer);
+  if (!home) {
+    home = { revision, select: prepareHome(answer.data.heads, answer.data.skipped, okfVersion) };
+    if (runtime.watcher?.current()?.revision === revision) runtime.home = home;
+  }
+  return listingData(request.home.revision === revision ? { unchanged: revision } : { home: { ...home.select(request.home), revision } });
+}
+
 async function runOperation(req: Request, options: UiServerOptions, runtime: UiRuntime): Promise<Response> {
-  const payload = await trustedPayload(req, ["operationId", "input"], "operation", "home", "titles");
+  const payload = await trustedPayload(req, ["operationId", "input"], "operation");
   if (payload instanceof Response) return payload;
   const operationId = payload.operationId;
   if (typeof operationId !== "string" || !UI_READ_OPERATIONS.includes(operationId)) {
@@ -800,27 +813,7 @@ async function runOperation(req: Request, options: UiServerOptions, runtime: UiR
       error: { code: "unknown_operation", message: "the shell runs only its named reads", retryable: false },
     });
   }
-  // Only the shell's explicit listing request accepts the last completed watcher scan.
-  const inventory = operationId === "documents.query.v1" && req.headers.get("X-Superbee-Inventory") === "current"
-    ? runtime.watcher?.current()
-    : undefined;
-  const { home, titles } = payload;
-  if (home !== undefined && !validHome(home)) return jsonError(400, "USAGE", "Invalid Home request");
-  if (titles !== undefined && (!Array.isArray(titles) || !titles.every(id => typeof id === "string"))) {
-    return jsonError(400, "USAGE", "Expected document ids for link titles");
-  }
-  const request = home ?? titles;
-  if (request !== undefined && (operationId !== "documents.query.v1"
-      || !exactOwnKeys(payload.input, ["limit", "after"]) || payload.input.limit !== QUERY_PAGE || payload.input.after !== "")) {
-    return jsonError(400, "USAGE", "Expected an unfiltered document listing from the first page");
-  }
-  const read = (scope?: HeadSnapshot & { selection?: true }) => options.runOperation(operationId, payload.input, runtime.shutdown.signal, scope);
-  // Without a completed snapshot, let the browser walk the ordinary pages with a deadline per read.
-  const response = actionJson(request === undefined || !inventory || !options.supportsInventorySelection
-    ? await read(inventory)
-    : await listingAnswer(runtime, request, inventory, read));
-  if (inventory) response.headers.set("X-Superbee-Inventory", inventory.revision);
-  return response;
+  return actionJson(await options.runOperation(operationId, payload.input, runtime.shutdown.signal));
 }
 
 async function handleViewBridge(req: Request, runtime: UiRuntime): Promise<Response> {
@@ -999,6 +992,8 @@ async function handleRequest(
     response = await configResponse(options);
   } else if (url.pathname === "/__ui/document-open-command" && request.method === "GET") {
     response = documentOpenCommandResponse(options, url);
+  } else if (url.pathname === "/__ui/listing" && request.method === "POST") {
+    response = await readListing(request, options, runtime);
   } else if (url.pathname === "/__ui/operations" && request.method === "POST") {
     response = await runOperation(request, options, runtime);
   } else if (request.method !== "GET" && request.method !== "HEAD") {

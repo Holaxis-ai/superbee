@@ -1,4 +1,3 @@
-import { useCatalog } from "../local-search.js";
 import { renderUsage } from "../output.js";
 import { detectBoardChannel } from "../board-runtime.js";
 import { resolveProvisionedBoardPath } from "../board-runtime.js";
@@ -73,6 +72,7 @@ import { CONVENTIONS_PREFIX, isPermissionDeniedSkip, queryHeads, readBundleOkfVe
 import { trustCountsRow, type TrustCountsRow } from "../trust.js";
 import { resolveActor } from "../actor.js";
 import { describeResolvedActor } from "../actor-guidance.js";
+import { localReader } from "../local-search.js";
 import { deriveOffers, OFFERS_HELP, type OfferRow } from "../offers.js";
 import { resolveBuiltinSync } from "../recipe-source-builtin.js";
 import { hostedRecipeRefusal } from "../hosted/refusals.js";
@@ -405,7 +405,7 @@ export async function defaultSummarizeBundle(
 ): Promise<BundleSummary | UnreadableBundle | ConflictedBundle | null> {
   let bundle;
   try {
-    bundle = route?.bundle ?? await openBundle(dir);
+    bundle = localReader(route?.bundle ?? await openBundle(dir));
     if (route) await assertResolvedLocalRouteIdentity(route);
   } catch (err) {
     if (err instanceof CliError && err.code === "NOT_FOUND") return null;
@@ -417,7 +417,6 @@ export async function defaultSummarizeBundle(
   }
   try {
     const malformed: { id: string; reason: string }[] = [];
-    useCatalog(bundle);
     const docs = await queryHeads(bundle, {}, { onSkip: ({ id, reason }) => malformed.push({ id, reason }) });
     // ONE extra known-id read (absent-tolerant, never throws, fs-only for home's always-local
     // bundle) — the same display-name chain the ui server's config uses (bundle-name.ts).

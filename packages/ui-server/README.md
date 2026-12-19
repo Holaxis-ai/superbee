@@ -3,18 +3,18 @@
 Private workspace package for the loopback HTTP runtime behind `superbee ui`.
 
 It owns the reusable listener, session checks, View nonce/CSP handling, the static View host that
-mounts shell-fetched View bytes as sandboxed `blob:` frames, SSE hub, and bundle watcher. The shell
-reads bundle content through one route, `POST /__ui/operations`, which runs the consumer's injected
-read operations (`@superbee/operations`); nothing on this host writes a document outside a named,
-confirmed View action. Consumers inject their asset table, bundle-display-name policy and the
-operation runner. The package may depend only on Node built-ins, `@superbee/core` and
-`@superbee/view-runtime`; it never imports CLI source.
+mounts shell-fetched View bytes as sandboxed `blob:` frames, SSE hub, and bundle watcher.
+The runtime depends only on Node built-ins, `@superbee/core` and `@superbee/view-runtime`.
+Consumers inject their asset table, bundle-display-name policy and read operations. Only a
+named, confirmed View action can write documents.
 
-The shell can ask for a Home presentation of the unfiltered document query. The host walks
-admitted pages over one watcher snapshot, groups them once, and sends totals, row previews and
-Activity. Filtering and paging reuse that selection only after page one succeeds for the same
-revision. Reader titles use the same page walker with independent results. Without a watcher,
-each request reads the operations afresh.
+- `POST /__ui/operations` forwards a named read and returns its operation envelope unchanged.
+- `POST /__ui/listing` takes a Home request, link target IDs or a page cursor. A host with
+  `selectInventory` admits the watcher's completed snapshot for Home or just the requested
+  candidates for titles. Home caches the grouping for one revision and rechecks admission
+  even on an unchanged poll. Only opt in when visibility is stable within that revision.
+  Without this callback or a completed snapshot, the browser walks ordinary query pages,
+  checking the revision and applying a fresh deadline on each request.
 
 The publishable CLI bundles this source into its single zero-runtime-dependency artifact. The
 browser UI's restart E2E consumes the same typed `bootUiServer` boundary directly.
