@@ -256,6 +256,23 @@ test("native hints still emit before the reconciliation interval and do not dupl
   assert.equal(f.events.length, 1);
 });
 
+test("a View admitted after a failed baseline gets a reset when the first snapshot succeeds", async t => {
+  const f = await fixture(t, backend => {
+    backend.beforeScan = async () => {
+      backend.beforeScan = undefined;
+      throw new Error("inventory unavailable");
+    };
+    throw new Error("no native watcher");
+  });
+  assert.equal(f.errors.length, 1);
+  assert.equal(f.handle.current(), undefined);
+  await deleteDoc(f.bundle, REGISTRY);
+  await f.advance();
+  assert.deepEqual(f.handle.current()?.heads, []);
+  await f.advance();
+  assert.deepEqual(f.events.map(event => event.reset), [true]);
+});
+
 test("a failed local scan retries on the next reconciliation without needing a new hint", async (t) => {
   const f = await fixture(t);
   await deleteDoc(f.bundle, REGISTRY);

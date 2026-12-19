@@ -185,7 +185,8 @@ export function observeBundle(opts: WatcherOptions) {
   let last: Snapshot | undefined;
   let initial: Promise<void> | undefined;
   let scanRest = 0;
-  let available = false;
+  let failed = false;
+  const reset = (): ChangeEvent => ({ reset: true, docs: { changed: [], removed: [] }, blobs: { changed: [], removed: [] } });
   let stopped = false;
   let running = false;
   const debounceMs = opts.debounceMs ?? 150;
@@ -208,18 +209,16 @@ export function observeBundle(opts: WatcherOptions) {
     try {
       const next = await snapshotBundle(bundle);
       if (stopped) return;
-      available = true;
-      if (!last) {
-        last = next;
-        return;
-      }
-      const change = diffSnapshots(last, next);
-      const { changed, removed } = change.docs;
-      const moved = change.reset || changed.length || removed.length;
-      last = { ...next, revision: moved ? next.revision : last.revision };
-      if (!isEmptyChange(change)) opts.onChange(change);
+      // Views may already be open if the first attempt failed. Without
+      // a previous snapshot only a full reset covers changes since admission.
+      const change = last ? diffSnapshots(last, next) : failed ? reset() : undefined;
+      if (last && change && !change.reset && !change.docs.changed.length && !change.docs.removed.length) {
+        last = { ...next, revision: last.revision };
+      } else last = next;
+      failed = false;
+      if (change && !isEmptyChange(change)) opts.onChange(change);
     } catch (err) {
-      available = false;
+      failed = true;
       if (!stopped) opts.onError?.(err);
     } finally {
       scanRest = cold ? 2000 : Math.max(2000, 10 * (performance.now() - started));
@@ -231,7 +230,7 @@ export function observeBundle(opts: WatcherOptions) {
   function hint() {
     if (stopped) return;
     if (!initial) {
-      opts.onChange({ reset: true, docs: { changed: [], removed: [] }, blobs: { changed: [], removed: [] } });
+      opts.onChange(reset());
       return;
     }
     hintPending = true;
@@ -281,7 +280,7 @@ export function observeBundle(opts: WatcherOptions) {
 
   return {
     discover: () => initial ??= startScan(),
-    current: () => available && !stopped ? last : undefined,
+    current: () => failed || stopped ? undefined : last,
     stop: async () => {
       stopped = true;
       if (timer) clearTimeout(timer);
