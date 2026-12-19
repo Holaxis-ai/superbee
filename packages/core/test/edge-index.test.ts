@@ -215,7 +215,7 @@ test("a file built before the link tables is rebuilt, and search answers as befo
         assert.deepEqual(await searchDocuments(index, request), await searchDocuments(memory, request));
       const check = new DatabaseSync(fixture.indexPath);
       try {
-        assert.equal((check.prepare("SELECT value FROM meta WHERE key = 'schema'").get() as { value: string }).value, "2");
+        assert.equal((check.prepare("SELECT value FROM meta WHERE key = 'schema'").get() as { value: string }).value, "3");
       } finally {
         check.close();
       }
@@ -272,56 +272,84 @@ test("linksOf answers the links of exactly the documents a caller read, refreshi
   });
 });
 
-test("a slower refresh never writes back an older read over a newer one", async () => {
+test("indexing keeps the root interpretation captured before the first batch", async () => {
   await withBundle("0.3", async (fixture) => {
-    await writeCorpus(fixture);
-    await unlink(path.join(fixture.root, "notes", "broken.md"));
+    // Legal stored number in 0.3, outside the date range used by the legacy decoder.
+    await put(fixture, "notes/a", doc("type: Note\ntimestamp: 9999999999999999", ""));
     const { openLocalSearchIndexWith } = await import("../src/local-search-index.js");
-    const untrusted = { contentStamp: async () => undefined };
-    const fast = await openLocalSearchIndexWith(fixture, untrusted);
-    await fast.edgeSource().heads([]);
-    // The slow refresh reads the file as it is now (v1), then waits while it changes to v2 and a
-    // faster refresh records v2.
-    await put(fixture, "tasks/b", doc("type: Task", "[v1](a.md)"));
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    let readSlow!: () => void;
-    const slowRead = new Promise<void>((resolve) => (readSlow = resolve));
-    const real = fixture.backend;
-    const slowBackend = {
-      list: () => real.list(),
-      read: (id: string) => real.read(id),
-      readReserved: (...args: Parameters<FilesystemBackend["readReserved"]>) => real.readReserved(...args),
-      readMany: async (ids: string[]) => {
-        const results = await real.readMany(ids);
-        readSlow();
-        await gate;
-        return results;
+    const index = await openLocalSearchIndexWith(fixture, {
+      contentStamp: async () => {
+        await put(fixture, "index", doc("okf_version: '0.1'", ""));
+        return undefined;
       },
-    };
-    const slow = await openLocalSearchIndexWith({ ...fixture, backend: slowBackend }, untrusted);
+    });
     try {
-      const slowDone = slow.edgeSource().heads([]);
-      await slowRead;
-      await put(fixture, "tasks/b", doc("type: Task", "[v2](a.md)"));
-      await fast.edgeSource().heads([]);
-      release();
-      await slowDone;
-      const { DatabaseSync } = await import("node:sqlite");
-      const check = new DatabaseSync(fixture.indexPath);
-      try {
-        assert.equal((check.prepare("SELECT version FROM docs WHERE id = 'tasks/b'").get() as { version: string }).version, (await real.read("tasks/b")).version);
-        assert.deepEqual(check.prepare("SELECT text FROM edges WHERE source = 'tasks/b'").all().map((row) => (row as { text: string }).text), ["v2"]);
-      } finally {
-        check.close();
-      }
+      const result = await index.edgeSource().heads(["notes/a"]);
+      assert.ok(result.status === "ready" && result.heads.has("notes/a"));
     } finally {
-      release();
-      slow.close();
-      fast.close();
+      index.close();
     }
   });
 });
+
+test("a reader stays invalid after a rebuild, even when the original edition returns", async () => {
+  await withBundle("0.3", async (fixture) => {
+    const first = await openLocalSearchIndex(fixture);
+    const second = await openLocalSearchIndex(fixture);
+    try {
+      await put(fixture, "notes/a", doc("type: Note", "[first](b.md)"));
+      await put(fixture, "notes/b", doc("type: Note", ""));
+      await put(fixture, "notes/c", doc("type: Note", ""));
+      const held = first.edgeSource();
+      assert.equal((await held.edges({})).status, "ready");
+      for (const edition of ["0.2", "0.3"]) {
+        await put(fixture, "index", doc(`okf_version: '${edition}'`, ""));
+        await put(fixture, "notes/a", doc("type: Note", "[second](c.md)"));
+        assert.equal((await second.edgeSource().edges({})).status, "ready");
+        assert.deepEqual(await held.edges({}), { status: "pending" });
+      }
+    } finally {
+      first.close();
+      second.close();
+    }
+  });
+});
+
+for (const edition of ["0.3", "0.2"]) {
+  test(`a slower refresh cannot restore a removed row or invalidate the winning reader (0.3 to ${edition})`, async () => {
+    await withBundle("0.3", async (fixture) => {
+      await put(fixture, "notes/a", doc("type: Note", "[old](b.md)"));
+      await put(fixture, "notes/c", doc("type: Note", ""));
+      await put(fixture, "notes/b", doc("type: Note", "[back](a.md)"));
+      const fast = await openLocalSearchIndex({ ...fixture, backend: new FilesystemBackend(fixture.root) });
+      const slow = await openLocalSearchIndex(fixture);
+      const read = fixture.backend.readMany.bind(fixture.backend);
+      const winner = fast.edgeSource();
+      const expected = { status: "ready", edges: [{ from: "notes/a", to: "notes/c", text: "new", href: "c.md" }], more: false };
+      let paused = false;
+      fixture.backend.readMany = async (ids) => {
+        const rows = await read(ids);
+        if (!paused) {
+          paused = true;
+          await unlink(path.join(fixture.root, "notes", "b.md"));
+          await put(fixture, "notes/a", doc("type: Note", "[new](c.md)"));
+          if (edition !== "0.3") await put(fixture, "index", doc(`okf_version: '${edition}'`, ""));
+          assert.deepEqual(await winner.edges({}), expected);
+        }
+        return rows;
+      };
+      try {
+        const answer = await slow.edgeSource().edges({});
+        assert.ok(paused);
+        assert.deepEqual(await winner.edges({}), expected);
+        assert.deepEqual(answer, expected);
+      } finally {
+        slow.close();
+        fast.close();
+      }
+    });
+  });
+}
 
 test("a walk through a hub with thousands of backlinks, cycles and two paths: the index answers what memory answers", async () => {
   await withBundle("0.3", async (fixture) => {
