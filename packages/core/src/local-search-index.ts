@@ -838,7 +838,7 @@ async function refresh(
   let pending: Change[] = [];
   let pendingText = 0;
   const flush = (): void => {
-    generation = apply(db, pending, generation);
+    generation = apply(db, pending, generation, manifest);
     pending = [];
     pendingText = 0;
   };
@@ -977,9 +977,9 @@ function derivedRow(
 
 /** Publish only against the manifest we read, including rows absent at the time.
  * Each batch carries forward its own commit. A stamp alone changes no answer. */
-function apply(db: Database, changes: readonly Change[], generation: string): string {
+function apply(db: Database, changes: readonly Change[], generation: string, manifest: ReadonlyMap<string, ManifestRow>): string {
   if (changes.length === 0) return generation;
-  const find = db.prepare("SELECT rowid, state FROM main.docs WHERE id = ?");
+  const find = db.prepare("SELECT rowid, state, stamp, settled FROM main.docs WHERE id = ?");
   const stampOnly = db.prepare("UPDATE main.docs SET stamp = ?, settled = ? WHERE id = ? AND version = ? AND state != ?");
   const update = db.prepare(
     "UPDATE main.docs SET version = ?, stamp = ?, settled = ?, state = ?, reason = ?, title = ?, type = ?, tags = ?, title_phrase = ?, id_phrase = ?, node = ?, head_title = ?, head_type = ?, link_error = ? WHERE rowid = ?",
@@ -1000,11 +1000,15 @@ function apply(db: Database, changes: readonly Change[], generation: string): st
     if (generationOf(db) !== generation) throw new IndexMoved();
     let changed = false;
     for (const change of changes) {
+      // Restoring the same bytes can commit a new stamp without invalidating readers.
+      // A writer that observed different bytes in between must still start over.
+      const existing = find.get(change.id) as { rowid: number; state: number; stamp: string | null; settled: number } | undefined;
+      const seen = manifest.get(change.id);
+      if (existing?.stamp !== seen?.stamp || existing?.settled !== seen?.settled) throw new IndexMoved();
       if (change.kind === "stamp") {
         stampOnly.run(change.stamp?.value ?? null, change.stamp?.settled ? 1 : 0, change.id, change.version, MALFORMED);
         continue;
       }
-      const existing = find.get(change.id) as { rowid: number; state: number } | undefined;
       if (change.kind === "delete" && !existing) continue;
       changed = true;
       if (existing !== undefined && existing.state === INDEXED) unindex.run(existing.rowid);

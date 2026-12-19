@@ -351,6 +351,42 @@ for (const edition of ["0.3", "0.2"]) {
   });
 }
 
+test("restoring the original bytes keeps readers valid but fences off a stale writer", async () => {
+  await withBundle("0.3", async (fixture) => {
+    const { openLocalSearchIndexWith } = await import("../src/local-search-index.js");
+    let stamp = "original";
+    const seams = { contentStamp: async () => ({ value: stamp, settled: true }) };
+    const replace = async (id: string, title: string) => {
+      await put(fixture, "notes/a", doc(`type: Note\ntitle: ${title}`, ""));
+      stamp = id;
+    };
+    const slow = await openLocalSearchIndexWith(fixture, seams);
+    const fast = await openLocalSearchIndexWith({ ...fixture, backend: new FilesystemBackend(fixture.root) }, seams);
+    const read = fixture.backend.readMany.bind(fixture.backend);
+    try {
+      await replace("original", "current");
+      const held = fast.edgeSource();
+      const original = await held.heads(["notes/a"]);
+      await replace("intermediate", "temporary");
+      fixture.backend.readMany = async (ids) => {
+        const result = await read(ids);
+        if (stamp === "intermediate") {
+          await replace("restored", "current");
+          assert.deepEqual(await fast.edgeSource().heads(["notes/a"]), original);
+        }
+        return result;
+      };
+      const resumed = await slow.edgeSource().heads(["notes/a"]);
+      assert.equal(stamp, "restored");
+      assert.deepEqual(await held.heads(["notes/a"]), original);
+      assert.deepEqual(resumed, original);
+    } finally {
+      fast.close();
+      slow.close();
+    }
+  });
+});
+
 test("a walk through a hub with thousands of backlinks, cycles and two paths: the index answers what memory answers", async () => {
   await withBundle("0.3", async (fixture) => {
     // 3,000 notes link to one hub and to the next note (a cycle round them all); the hub links to
