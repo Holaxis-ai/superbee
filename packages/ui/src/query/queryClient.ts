@@ -33,9 +33,10 @@ export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       retry: false,
-      // A moving listing can settle without another event. Keep normal polling for that case.
-      refetchInterval: ({ state }) => getInterceptorStatus() === "ok" &&
-        (state.status !== "error" || state.error instanceof ListingChangedError) ? POLL_INTERVAL_MS : false,
+      // A missing document can reappear without a native change notification.
+      refetchInterval: ({ state, queryKey }) => getInterceptorStatus() === "ok" &&
+        (state.status !== "error" || state.error instanceof ListingChangedError ||
+          (queryKey[0] === "doc" && state.error instanceof ApiError && state.error.status === 404)) ? POLL_INTERVAL_MS : false,
     },
     mutations: {
       retry: false,

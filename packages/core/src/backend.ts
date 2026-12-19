@@ -190,14 +190,18 @@ async function readBytes(port: FilesystemIdentityPort, handle: PortHandle): Prom
 }
 
 /** Recursively collect bundle-relative posix paths of files `keep` accepts (skips dot-entries). */
-async function walkFiles(port: FilesystemIdentityPort, root: string, keep: (name: string, rel: string) => boolean, sub = ""): Promise<string[]> {
+async function walkFiles(port: FilesystemIdentityPort, root: string, keep: (name: string, rel: string) => boolean, prefix = "", sub = ""): Promise<string[]> {
   const entries = (await port.entries(path.join(root, sub))) ?? [];
   const out: string[] = [];
   for (const entry of entries) {
     if (isHiddenWalkEntry(entry.name)) continue;
     const rel = sub === "" ? entry.name : `${sub}/${entry.name}`;
     if (entry.kind === "directory") {
-      out.push(...(await walkFiles(port, root, keep, rel)));
+      // Compare only names the walk discovered. A prefix can end mid-segment
+      // and must never become a filesystem path. Leave odd spellings to the leaf checks.
+      const dir = rel + "/";
+      if (prefix && !dir.includes("\\") && !prefix.startsWith(dir) && !dir.startsWith(prefix)) continue;
+      out.push(...(await walkFiles(port, root, keep, prefix, rel)));
     } else if (entry.kind === "file" && keep(entry.name, rel)) {
       // `rel` is already assembled with `/`. Preserve any literal backslash in an entry name so
       // `list()` can reject it as a noncanonical on-disk identity instead of silently converting
@@ -531,7 +535,7 @@ export class FilesystemBackend implements StorageBackend {
   }
 
   async list(prefix?: string): Promise<ConceptId[]> {
-    const files = await walkFiles(this.#port, this.#root, (name) => name.endsWith(".md"));
+    const files = await walkFiles(this.#port, this.#root, (name) => name.endsWith(".md"), prefix);
     const ids: ConceptId[] = [];
     for (const rel of files) {
       const id = listedDocumentId(rel);
@@ -652,11 +656,8 @@ export class FilesystemBackend implements StorageBackend {
     // Skipping dot-entries is what excludes the adapter's own dot-prefixed temp files and `.git`
     // from a blob listing (I3), not just the write-time `assertSafeBlobKey` guard. The
     // `.md`-extension check is case-insensitive, mirroring `assertSafeBlobKey`.
-    const files = await walkFiles(this.#port, this.#root, (name) => !hasMarkdownExtension(name));
-    const keys = files.map(toPosix);
-    const filtered = prefix ? keys.filter((k) => k.startsWith(prefix)) : keys;
-    filtered.sort(compareStorageKeys);
-    return filtered;
+    const files = await walkFiles(this.#port, this.#root, (name) => !hasMarkdownExtension(name), prefix);
+    return files.map(toPosix).filter(key => !prefix || key.startsWith(prefix)).sort(compareStorageKeys);
   }
 
   classifyChangedPath(relPath: string): WalkPathClass {

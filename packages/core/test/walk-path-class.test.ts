@@ -38,6 +38,25 @@ test("classifyChangedPath agrees with what the filesystem walk lists", async (t)
   }
 });
 
+test("scoped listings descend only into directories that can match a lexical prefix", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "superbee-prefix-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const backend = new FilesystemBackend(root);
+  for (const dir of ["docs/a", "docs/ab", "docs/z", "other/deep", ".private"]) {
+    await mkdir(path.join(root, dir), { recursive: true });
+    for (const name of ["x.md.md", "index.md", "photo.jpg"]) await writeFile(path.join(root, dir, name), "");
+  }
+  const docs = await backend.list();
+  const blobs = await backend.listBlobs();
+  const reads = t.mock.method(fs, "readdir");
+  for (const prefix of ["docs/a", "docs/a/", "docs/ab/x.md", "docs/a/ph", "docs/absent", "../other", ".private/"]) {
+    assert.deepEqual(await backend.list(prefix), docs.filter(id => id.startsWith(prefix)));
+    assert.deepEqual(await backend.listBlobs(prefix), blobs.filter(key => key.startsWith(prefix)));
+  }
+  const visited = new Set(reads.mock.calls.map(({ arguments: [dir] }) => path.relative(root, String(dir))));
+  assert.deepEqual(visited, new Set(["", "docs", path.join("docs", "a"), path.join("docs", "ab")]));
+});
+
 test("classifyChangedPath normalizes a Windows separator and leaves an empty path visible", () => {
   const backend = new FilesystemBackend("/superbee-walk-class-test");
   assert.equal(backend.classifyChangedPath(".git\\index"), "hidden");

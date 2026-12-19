@@ -16,7 +16,7 @@ import {
   type Bundle,
 } from "@superbee/core";
 import { bootUiServer } from "../src/server.js";
-import { HELD_HINT_MAX_WAIT_MS, startWatcher, watchDirectory, type ChangeEvent } from "../src/watch.js";
+import { HELD_HINT_MAX_WAIT_MS, observeBundle, startWatcher, watchDirectory, type ChangeEvent } from "../src/watch.js";
 
 const REGISTRY = "views-registry/board";
 const POLL_MS = 2_000;
@@ -223,12 +223,27 @@ for (const fails of [false, true]) {
   });
 }
 
-test("local reconciliation catches deletion between the baseline and native watch attachment", async (t) => {
-  let deletion!: Promise<boolean>;
-  const f = await fixture(t, (backend) => { deletion = backend.delete(REGISTRY); });
-  await deletion;
-  await f.advance();
-  assert.deepEqual(f.events.map((e) => e.docs.removed), [[REGISTRY]]);
+test("the reader gets hints without enumeration, then one baseline supports exact changes", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const backend = new ScanBackend();
+  const bundle = { root: "memory://watch", backend };
+  const events: ChangeEvent[] = [];
+  const native = new NativeWatcher();
+  const watcher = observeBundle({ mode: "dir", bundle, onChange: e => events.push(e),
+    watch: (_, notify) => { native.notify = notify; return native; } });
+  t.after(() => watcher.stop());
+  await writeDoc(bundle, { id: REGISTRY, frontmatter: { type: "View" }, body: "" });
+  native.notify(REGISTRY + ".md");
+  t.mock.timers.tick(30_000);
+  await setImmediate();
+  assert.equal(backend.scans, 0);
+  assert.deepEqual(events.map(e => e.reset), [true]);
+  await Promise.all([watcher.discover(), watcher.discover()]);
+  assert.equal(backend.scans, 1);
+  await deleteDoc(bundle, REGISTRY);
+  t.mock.timers.tick(POLL_MS);
+  await setImmediate();
+  assert.deepEqual(events[1]?.docs.removed, [REGISTRY]);
 });
 
 test("native hints still emit before the reconciliation interval and do not duplicate its delta", async (t) => {

@@ -17,7 +17,7 @@ import {
   type DocumentQueryFilter,
 } from "./documents-query-contract.js";
 import { OperationRefusal, defineOperation, type OperationContext } from "./operation.js";
-import { queryLimitedHeads, type HeadInventory } from "./query-heads.js";
+import { checkedScanStore, queryLimitedHeads, type HeadInventory } from "./query-heads.js";
 import { checkActive, refusalFor } from "./run.js";
 
 /** The most frontmatter one head may carry, in UTF-8 bytes of canonical JSON. */
@@ -165,12 +165,24 @@ export async function selectLocalDocuments(store: StorageBackend, filter: Docume
   return result;
 }
 
-/** An admitted, unfiltered watcher snapshot stays in-process. Validate each result before
- * presentation, independently of the wire page envelope. Never return this as an HTTP answer. */
-export async function selectLocalInventory(store: StorageBackend, inventory: HeadInventory, context: OperationContext) {
+/** Admit either a complete local snapshot or a requested subset. Both use the same
+ * selection and per-row validation. Never return the in-process result as a wire page. */
+export async function selectLocalInventory(store: StorageBackend, inventory: HeadInventory | { ids: readonly string[] }, context: OperationContext) {
   const operationId = documentsQueryContract.id;
   try {
-    const data = await selectHeads({ store, inventory }, { after: "", limit: "all" }, context);
+    checkActive(context);
+    let ports: QueryPorts;
+    if ("ids" in inventory) {
+      // Only the store's own listing may supply read candidates. A requested
+      // path need not be a document, or visible at all.
+      const { ids } = inventory;
+      const wanted = new Set(ids);
+      const first = ids[0] ?? "";
+      const prefix = first.slice(0, first.lastIndexOf("/") + 1);
+      const listed = ids.length ? await store.list(ids.every(id => id.startsWith(prefix)) ? prefix : "") : [];
+      ports = { store: checkedScanStore(store, listed.filter(id => wanted.has(id))) };
+    } else ports = { store, inventory };
+    const data = await selectHeads(ports, { after: "", limit: "all" }, context);
     const schema = documentsQueryContract.data.shape;
     for (const head of data.heads) schema.documents.element.parse(head);
     // Local paths, including skipped ones, need not fit in a wire cursor.
