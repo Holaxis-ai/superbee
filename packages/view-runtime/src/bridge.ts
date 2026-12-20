@@ -25,8 +25,11 @@ import {
   readDocVersioned,
   type Bundle,
   type Frontmatter,
+  type DocumentHead,
 } from "@superbee/core";
 import type { IndexedRelationshipPage } from "@superbee/core/relationships";
+import { queryDocumentVersions } from "@superbee/core/engine";
+import { diffDocumentHeads } from "./head-changes.js";
 import { backendFor } from "@superbee/core/bundle-ops";
 import { isAnyRegistryId, parseRegistration, type BridgeCapability } from "@superbee/core/page";
 import { bundlesModel, documentsEdges, documentsQuery, documentsRead, runOperation } from "@superbee/operations";
@@ -79,7 +82,8 @@ export type { BridgeHostKind } from "./bridge-host-kind.js";
 const MAX_LISTED_ROWS = 500;
 const MAX_CHANGE_ROWS = 100;
 const MAX_CHANGE_BYTES = 256 * 1024;
-const MAX_SUBSCRIPTION_HEADS = 10_000;
+// Bound the actual retained bytes. A pending delivery needs only its target and the delta.
+const MAX_SUBSCRIPTION_BYTES = 8 * 1024 * 1024;
 
 /** Host-declared ceilings. Zero means the host does not offer the request at all. */
 export interface BridgeHostLimits {
@@ -183,10 +187,9 @@ export type BridgePollOutcome =
   | { status: "reload-required"; message: string };
 
 interface SubscriptionState {
-  baseline: Map<string, string>;
+  baseline: Buffer;
   pending?: {
     generation: string;
-    next: Map<string, string>;
     message: Record<string, unknown>;
   };
 }
@@ -373,7 +376,6 @@ export class BridgeService {
       if (subscription.pending?.generation !== acknowledgeGeneration) {
         return this.reload(launchId, "the View poll acknowledgement did not match the pending generation");
       }
-      subscription.baseline = subscription.pending.next;
       subscription.pending = undefined;
     }
     if (subscription.pending) {
@@ -384,26 +386,22 @@ export class BridgeService {
       };
     }
 
-    let next: Map<string, string>;
+    let next: { bytes: Buffer; heads: DocumentHead[] };
     try {
       next = await this.subscriptionSnapshot();
-    } catch {
-      return this.reload(launchId, "the View subscription could not be refreshed");
+    } catch (error) {
+      return this.reload(launchId, error instanceof BridgeFailure && error.code === "TOO_LARGE"
+        ? error.message : "the View subscription could not be refreshed");
     }
     const after = await this.options.launches.resolve(launchId, true);
     if (!after) return this.reload(launchId, "the View changed while its subscription was polled");
 
-    const changes: { id: string; version: string }[] = [];
-    const removed: string[] = [];
-    for (const [id, version] of next) {
-      if (subscription.baseline.get(id) !== version) changes.push({ id, version });
+    if (this.subscriptions.get(launchId) !== subscription) {
+      return this.reload(launchId, "the View subscription changed while it was polled");
     }
-    for (const id of subscription.baseline.keys()) {
-      if (!next.has(id)) removed.push(id);
-    }
-    changes.sort((a, b) => compareCodeUnits(a.id, b.id));
-    removed.sort();
-    if (changes.length === 0 && removed.length === 0) return { status: "unchanged" };
+    if (subscription.baseline.equals(next.bytes)) return { status: "unchanged" };
+    const previous: DocumentHead[] = JSON.parse(subscription.baseline.toString());
+    const { changed: changes, removed } = diffDocumentHeads(previous, next.heads);
     if (changes.length > MAX_CHANGE_ROWS || removed.length > MAX_CHANGE_ROWS) {
       return this.reload(launchId, "the View change set exceeded the polling safety limit");
     }
@@ -412,12 +410,16 @@ export class BridgeService {
       return this.reload(launchId, "the View change set exceeded the polling byte limit");
     }
     const generation = String(++this.nextPollGeneration);
-    subscription.pending = { generation, next, message };
+    this.subscriptions.set(launchId, { baseline: next.bytes, pending: { generation, message } });
     return { status: "change", generation, message };
   }
 
-  revoke(launchId: string): void {
+  unsubscribe(launchId: string): void {
     this.subscriptions.delete(launchId);
+  }
+
+  revoke(launchId: string): void {
+    this.unsubscribe(launchId);
     this.options.launches.revoke(launchId);
   }
 
@@ -426,17 +428,14 @@ export class BridgeService {
     return { status: "reload-required", message };
   }
 
-  private async subscriptionSnapshot(): Promise<Map<string, string>> {
-    // A malformed document has no version to watch; it reads as absent until it parses again.
-    const rows = await queryHeads(this.options.bundle, {}, { onSkip: () => {} });
-    if (rows.length > MAX_SUBSCRIPTION_HEADS) {
-      throw new Error("the bundle is too large for the experimental View polling snapshot");
+  private async subscriptionSnapshot() {
+    // A malformed document has no version to watch. A repair makes it appear as added.
+    const heads = await queryDocumentVersions(backendFor(this.options.bundle), { onSkip: () => {} });
+    const json = JSON.stringify(heads);
+    if (Buffer.byteLength(json) > MAX_SUBSCRIPTION_BYTES) {
+      throw new BridgeFailure("TOO_LARGE", "Live updates exceed the View memory limit. Refresh manually to see changes.");
     }
-    return new Map(
-      [...rows]
-        .sort((a, b) => compareCodeUnits(a.id, b.id))
-        .map((row) => [row.id, row.version]),
-    );
+    return { heads, bytes: Buffer.from(json) };
   }
 
   /**
@@ -591,7 +590,8 @@ export class BridgeService {
       }
       case "subscribe":
         if (this.options.enablePolling) {
-          this.subscriptions.set(launch.launchId, { baseline: await this.subscriptionSnapshot() });
+          const { bytes } = await this.subscriptionSnapshot();
+          this.subscriptions.set(launch.launchId, { baseline: bytes });
         }
         return { reply: resultMessage(request.bridge, request.id, request.kind, { ok: true }), subscribed: true };
       case "graph":

@@ -357,9 +357,13 @@ cases `change` is a signal, never full state: refetch with `query` and never tru
 reference client's `Bridge.watch` treats every `change` as a refresh trigger, so a View written
 with it behaves correctly on both kinds of host.
 
-The OSS web shell fans the server's watcher deltas into subscribed Views; the OSS MCP app polls the
-service and delivers each delta once, acknowledged by generation. A delta above 100 rows or 256 KiB,
-or a bundle above 10000 heads, ends the subscription with a reload-required signal from the host.
+The OSS web shell sends the server's watcher deltas to subscribed Views. The local MCP workspace
+polls for current IDs and versions and retries a pending delta until the host acknowledges its
+generation. Each polling subscription retains one snapshot of up to 8 MiB of UTF-8 JSON, ordered
+by ID. If the initial snapshot is too large, `subscribe` returns `TOO_LARGE`. Keep the initial read
+available and tell the reader to refresh manually. If a later snapshot exceeds that budget, or a
+delta exceeds 100 changes, 100 removals or 256 KiB, the host receives `reload-required`.
+
 A host without `subscribe-deltas` may nudge only on coarse events; the hosted web app, for example,
 nudges when its page becomes visible again, not when a document is edited. A recent-changes View
 built on `order: "newest"` should therefore re-query on every `change` and not assume an edit made
@@ -562,7 +566,7 @@ Startup messages are optional: a View may stay quiet until human input and never
 | `host` request | 64 KiB | fixed |
 | `action.propose` message | 8 KiB | fixed |
 | `change` delta | 100 rows, 256 KiB | fixed |
-| subscription snapshot | 10000 heads | fixed |
+| polling subscription snapshot | 8 MiB of IDs and versions | per subscription |
 
 ## Reference client
 

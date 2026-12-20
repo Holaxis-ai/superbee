@@ -12,7 +12,7 @@ import { promisify } from "node:util";
 
 import { promises as fs } from "node:fs";
 import { FilesystemBackend, filesystemDocumentStamp } from "../src/backend.js";
-import { queryHeads } from "../src/engine.js";
+import { queryDocumentVersions, queryHeads } from "../src/engine.js";
 import { MemoryBackend } from "../src/memory-backend.js";
 import {
   SEARCH_LIMITS,
@@ -713,6 +713,10 @@ test("a reopened catalog reads only changed or uncertain files and matches a cle
       const expected: string[] = [];
       assert.deepEqual(heads, await queryHeads(backend, {}, { onSkip: skip => expected.push(skip.id) }));
       assert.deepEqual(skipped, expected);
+      const omissions: string[] = [];
+      const versions = await queryDocumentVersions(store, { onSkip: skip => omissions.push(skip.id) });
+      assert.deepEqual(versions, heads.map(({ id, version }) => ({ id, version })));
+      assert.deepEqual(omissions, expected);
       return { heads, skipped, files };
     };
     const first = await read();
@@ -772,9 +776,14 @@ test("catalog storage never replaces guarded reads or makes an unavailable index
     });
     enableLocalCatalog(denied, async () => indexPath);
     await assert.rejects(queryHeads(denied), /guard refused/);
+    await assert.rejects(queryDocumentVersions(denied), /guard refused/);
+
     const direct = new FilesystemBackend(root);
     enableLocalCatalog(direct, async () => path.join(root, "forbidden.db"));
     assert.deepEqual(await queryHeads(direct), await queryHeads(backend));
+    assert.deepEqual(await queryDocumentVersions(direct), await queryDocumentVersions(backend));
+    Object.assign(backend, { queryHeads: async () => [] });
+    assert.deepEqual(await queryDocumentVersions(backend), [], "a replacement reader retains control");
     assert.deepEqual((await readdir(root)).sort(), ["doc.md", "index.md"]);
   });
 });

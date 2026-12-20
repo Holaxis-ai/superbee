@@ -25,7 +25,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, open as openFile, realpath, unlink } from "node:fs/promises";
 import path from "node:path";
 
-import { catalogHeads, reusableHead, saveHeads, type HeadUpdate } from "./local-document-heads.js";
+import { catalogHeads, fullHeads, reusableHead, saveHeads, versions, type HeadColumns, type HeadUpdate } from "./local-document-heads.js";
 import { MAX_OBSERVATION_BATCH, bodyBatches, type ContentStampV1 } from "./filesystem-read-window.js";
 import { nameFilterSql, isBusy, isCorruption, isSqliteError, staleDocuments, transaction, type Database } from "./local-index-storage.js";
 export type { ContentStampV1 } from "./filesystem-read-window.js";
@@ -40,7 +40,7 @@ import { type DocumentNames, documentReaders, queryRoot, withReads } from "./hea
 import { edgeInventory } from "./edges/inventory.js";
 import { confirmEdgeInventory, deriveRelationshipSource, readEdgeEdition, type EdgeScanOptions } from "./engine.js";
 import { InvalidInputError } from "./errors.js";
-import { headsDigest } from "./heads-digest.js";
+import { headsDigest, type DocumentHead } from "./heads-digest.js";
 import { sha256HexOfUtf8 } from "./sha256.js";
 import {
   SEARCH_LIMITS,
@@ -636,8 +636,9 @@ function bindCatalog(store: StorageBackend, indexPath: (root: string) => Promise
   const reader = attach ? Object.assign(store, { queryHeads }) : withReads(store, { queryHeads });
   documentReaders.set(reader, {
     ...documentReaders.get(store),
+    versions: options => reader.queryHeads === queryHeads ? catalogProjection(store, indexPath, versions)({}, options) : undefined,
     heads: () => reader.queryHeads === queryHeads
-      ? filesystemHeadQuery(store, root => catalogProjection(store, indexPath, root))
+      ? filesystemHeadQuery(store, root => catalogProjection(store, indexPath, fullHeads, root))
       : reader,
   });
   return reader;
@@ -646,10 +647,12 @@ function bindCatalog(store: StorageBackend, indexPath: (root: string) => Promise
 /** A read-only projection for callers sharing a store with other readers or writers. */
 export function localCatalogProjection(store: StorageBackend, indexPath: (root: string) => Promise<string>): StorageBackend["queryHeads"] {
   if (!catalogContext(store) || store.queryHeads || !Object.isExtensible(store)) return;
-  return catalogProjection(store, indexPath);
+  return catalogProjection(store, indexPath, fullHeads);
 }
 
-function catalogProjection(store: StorageBackend, indexPath: (root: string) => Promise<string>, captured?: ReturnType<typeof queryRoot>) {
+function catalogProjection<T extends DocumentHead>(
+  store: StorageBackend, indexPath: (root: string) => Promise<string>, columns: HeadColumns<T>, captured?: ReturnType<typeof queryRoot>,
+) {
   return async (filter: QueryFilter = {}, options: HeadQueryOptions = {}) => {
     const batch = await options.candidates?.();
     if (batch?.length === 0) return [];
@@ -669,7 +672,7 @@ function catalogProjection(store: StorageBackend, indexPath: (root: string) => P
       return readHeads(batch ?? await store.list(filter.prefix));
     }
     try {
-      return await catalogHeads(db, store, readHeads, index?.version ?? "", filter.prefix, batch);
+      return await catalogHeads(columns, db, store, readHeads, index?.version ?? "", filter.prefix, batch);
     } finally {
       db.close();
     }

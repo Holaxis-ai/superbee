@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { filesystemDocumentStamp, type FilesystemBackend } from "./backend.js";
 import { MAX_OBSERVATION_BATCH, type ContentStampV1 } from "./filesystem-read-window.js";
 import { nameFilterSql, isSqliteError, staleDocuments, transaction, type Database } from "./local-index-storage.js";
+import type { DocumentHead } from "./heads-digest.js";
 import type { HeadResult } from "./types.js";
 
 interface StoredHead {
@@ -54,7 +55,23 @@ export function saveHeads(db: Database, root: string, updates: HeadUpdate[], rem
   }
 }
 
-export async function catalogHeads(
+export interface HeadColumns<T extends DocumentHead> {
+  metadata: boolean;
+  decode(row: StoredHead): T;
+}
+
+export const fullHeads: HeadColumns<HeadResult> = {
+  metadata: true,
+  decode: ({ id, version, metadata }) => ({ id, version, frontmatter: JSON.parse(metadata) }),
+};
+
+export const versions: HeadColumns<DocumentHead> = {
+  metadata: false,
+  decode: ({ id, version }) => ({ id, version }),
+};
+
+export async function catalogHeads<T extends DocumentHead>(
+  columns: HeadColumns<T>,
   db: Database, store: FilesystemBackend, readHeads: (ids: string[]) => Promise<HeadResult[]>,
   root: string, prefix: string | undefined, batch?: string[],
 ) {
@@ -62,7 +79,7 @@ export async function catalogHeads(
   // A single SELECT reads one SQLite snapshot. Never join it to a later writer's rows.
   try {
     ensureHeads(db);
-    const select = "SELECT id, version, stamp, metadata, 1 AS settled FROM main.catalog_v1 WHERE root = ?";
+    const select = `SELECT id, version, stamp, 1 AS settled${columns.metadata ? ", metadata" : ""} FROM main.catalog_v1 WHERE root = ?`;
     const names = batch ? { ids: batch, prefixes: [] } : prefix ? { ids: [], prefixes: [prefix] } : undefined;
     const params: string[] = [root];
     const where = names ? " AND " + nameFilterSql("id", names, params) : "";
@@ -76,12 +93,12 @@ export async function catalogHeads(
   const ids = batch ?? await store.list(prefix);
   const stale = await staleDocuments(ids, manifest, id => filesystemDocumentStamp(store, id));
   const changes = new Map(stale.map(({ id, stamp }) => [id, stamp]));
-  const heads: HeadResult[] = [];
+  const heads: (T | HeadResult)[] = [];
   for (const id of ids) {
     const row = manifest.get(id);
     if (!row || changes.has(id)) continue;
     try {
-      heads.push({ id, frontmatter: JSON.parse(row.metadata), version: row.version });
+      heads.push(columns.decode(row));
     } catch {
       changes.set(id, undefined);
     }
