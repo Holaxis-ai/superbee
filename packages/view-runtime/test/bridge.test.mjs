@@ -63,6 +63,64 @@ const TEST_HOST = {
   limits: BRIDGE_SERVICE_LIMITS,
 };
 
+function pollingBridge(queryHeads) {
+  const backend = Object.assign(new MemoryBackend(), { queryHeads });
+  let live = true;
+  return new BridgeService({
+    bundle: { root: "mem://poll", backend },
+    launches: {
+      resolve: async () => live ? { launchId: "launch", capability: "bundle-read" } : null,
+      revoke() { live = false; },
+    },
+    config: async () => ({ root: null, name: "Test", mode: "test" }),
+    renderDocument: ({ body }) => ({ html: body, bounded: false }),
+    host: TEST_HOST,
+    enablePolling: true,
+  });
+}
+
+const subscribe = { bridge: "v0", type: "subscribe", id: "s" };
+
+test("a large View follows edits and removals across delivery retries", async () => {
+  const rows = Array.from({ length: 10_000 }, (_, i) => ({
+    id: `notes/${i}`, version: "v1", frontmatter: { title: "a".repeat(1024) },
+  }));
+  const bridge = pollingBridge(async () => rows);
+  assert.equal((await bridge.handle("launch", subscribe)).subscribed, true);
+  rows.push({ id: "notes/new", version: "v1", frontmatter: {} });
+  const added = await bridge.poll("launch");
+  assert.deepEqual(added.message.event, { changes: [{ id: "notes/new", version: "v1" }], removed: [] });
+  rows[0].version = "v2";
+  rows.splice(2, 1);
+  assert.deepEqual(await bridge.poll("launch"), added);
+  const next = await bridge.poll("launch", added.generation);
+  assert.deepEqual(next.message.event, { changes: [{ id: "notes/0", version: "v2" }], removed: ["notes/2"] });
+  assert.equal((await bridge.poll("launch", next.generation)).status, "unchanged");
+  rows.splice(0, 101);
+  assert.equal((await bridge.poll("launch")).status, "reload-required");
+});
+
+test("subscription memory is bounded by encoded IDs and versions and never admits a partial baseline", async () => {
+  const rows = Array.from({ length: 10_000 }, (_, i) => ({
+    id: `${"é".repeat(420)}/${i}`, version: "v1", frontmatter: {},
+  }));
+  const bridge = pollingBridge(async () => rows);
+  const refused = await bridge.handle("launch", subscribe);
+  assert.equal(refused.reply.error.code, "TOO_LARGE");
+  assert.equal((await bridge.poll("launch")).status, "reload-required");
+});
+
+test("a View closed during a poll cannot publish a late result", async () => {
+  let close = false;
+  const bridge = pollingBridge(async () => {
+    if (close) bridge.revoke("launch");
+    return [];
+  });
+  await bridge.handle("launch", subscribe);
+  close = true;
+  assert.equal((await bridge.poll("launch")).status, "reload-required");
+});
+
 test("bridge parser admits only exact bounded requests", () => {
   assert.deepEqual(
     parseBridgeRequest({

@@ -22,6 +22,8 @@ import { MAX_RELATIONSHIP_PAGE_ROWS, relationshipPage, relationshipProjectionFor
 import { edgeScope } from "./edges/find.js";
 import { scopedMemoryEdgeSource } from "./edges/memory-source.js";
 import { edgeSelection, findEdges, memoryEdgeSource, type EdgeSelectionV1, type EdgeSource } from "./edges/index.js";
+import { documentReaders } from "./head-query.js";
+import type { DocumentHead } from "./heads-digest.js";
 import { matchesFilter } from "./query-filter.js";
 import type {
   BlobKey,
@@ -158,6 +160,13 @@ export async function query(
 }
 
 export const list = query;
+
+/** Current readable IDs and versions in ID order, with the same skip policy as queryHeads. */
+export async function queryDocumentVersions(backend: StorageBackend, options: QueryOptions = {}): Promise<DocumentHead[]> {
+  const versions = documentReaders.get(backend)?.versions?.({ onSkip: options.onSkip });
+  const rows = versions ? (await versions).sort((a, b) => compareCodeUnits(a.id, b.id)) : await queryHeads(backend, {}, { onSkip: options.onSkip });
+  return rows.map(({ id, version }) => ({ id, version }));
+}
 
 export async function queryHeads(
   backend: StorageBackend,

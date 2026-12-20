@@ -15,6 +15,7 @@ import path from "node:path";
 import { okfVersionOfStoredRoot } from "@superbee/core/engine";
 import { backendFor } from "@superbee/core/bundle-ops";
 import { classifyChangedPath, listBlobs, readBlob, queryHeads, toPosix, type HeadResult, type SkippedDoc, type Bundle } from "@superbee/core";
+import { diffDocumentHeads } from "@superbee/view-runtime";
 import { PAGE_BLOB_PREFIXES } from "./pages.js";
 
 export interface HeadSnapshot {
@@ -39,18 +40,8 @@ export interface ChangeEvent {
 
 /** Diff two snapshots into a {@link ChangeEvent}. A key present in `next` with a different (or new) version is `changed`; a key only in `prev` is `removed`. Pure — the unit-tested core of the watcher. */
 export function diffSnapshots(prev: Snapshot, next: Snapshot): ChangeEvent {
-  const docsChanged: { id: string; version: string }[] = [];
-  const docsRemoved: string[] = [];
-  let reset = prev.rootVersion !== next.rootVersion || !isDeepStrictEqual(prev.skipped, next.skipped);
-  let i = 0;
-  for (const { id, version, frontmatter } of next.heads) {
-    while (i < prev.heads.length && prev.heads[i]!.id < id) docsRemoved.push(prev.heads[i++]!.id);
-    const prior = prev.heads[i]?.id === id ? prev.heads[i++] : undefined;
-    if (!prior || prior.version !== version) docsChanged.push({ id, version });
-    // An edition change during decoding can reinterpret the same bytes.
-    else if (!reset && !isDeepStrictEqual(prior.frontmatter, frontmatter)) reset = true;
-  }
-  while (i < prev.heads.length) docsRemoved.push(prev.heads[i++]!.id);
+  const { changed, removed, reset: reinterpreted } = diffDocumentHeads(prev.heads, next.heads);
+  const reset = reinterpreted || prev.rootVersion !== next.rootVersion || !isDeepStrictEqual(prev.skipped, next.skipped);
   const blobsChanged: { key: string; version: string }[] = [];
   for (const [key, version] of next.blobs) {
     if (prev.blobs.get(key) !== version) blobsChanged.push({ key, version });
@@ -61,7 +52,7 @@ export function diffSnapshots(prev: Snapshot, next: Snapshot): ChangeEvent {
   }
   return {
     ...(reset ? { reset: true as const } : {}),
-    docs: { changed: docsChanged, removed: docsRemoved },
+    docs: { changed, removed },
     blobs: { changed: blobsChanged, removed: blobsRemoved },
   };
 }

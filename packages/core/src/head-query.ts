@@ -1,4 +1,6 @@
 import { okfVersionOfStoredRoot } from "./portable-frontmatter.js";
+import type { DocumentHead } from "./heads-digest.js";
+import type { QueryOptions } from "./document-scan.js";
 import type { StorageBackend } from "./types.js";
 
 /** A union of exact document names and lexical prefixes. */
@@ -10,6 +12,7 @@ export interface DocumentNames {
 // Register the exact reader. A wrapper with access checks keeps its own dispatch.
 interface DocumentReader {
   heads(): StorageBackend;
+  versions?(options: QueryOptions): Promise<DocumentHead[]> | undefined;
   discover?(names: DocumentNames): Promise<{ ids: string[]; complete: boolean }> | undefined;
 }
 export const documentReaders = new WeakMap<Pick<StorageBackend, "list">, DocumentReader>();

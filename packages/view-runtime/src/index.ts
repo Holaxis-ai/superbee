@@ -1,4 +1,5 @@
 import { prepareViewDocumentAction } from "./action-preparation.js";
+export { diffDocumentHeads } from "./head-changes.js";
 export { prepareViewDocumentAction } from "./action-preparation.js";
 import { randomBytes } from "node:crypto";
 import {
@@ -212,6 +213,8 @@ const DEFAULT_MAX_LAUNCHES = 256;
 
 /** Bounded, in-memory identity for the exact registry and HTML bytes loaded into one frame. */
 export class PageLaunchRegistry {
+  /** Release launch-owned resources on expiration and eviction as well as explicit close. */
+  onRevoke?: (launchId: string) => void;
   private readonly byLaunch = new Map<string, PageLaunch>();
   private readonly byNonce = new Map<string, string>();
   private readonly ttlMs: number;
@@ -286,6 +289,7 @@ export class PageLaunchRegistry {
     if (!launch) return;
     this.byLaunch.delete(launchId);
     this.byNonce.delete(launch.nonce);
+    this.onRevoke?.(launchId);
   }
 
   size(): number {
@@ -769,6 +773,7 @@ export function createWorkspaceViewServices(options: {
     enablePolling: true,
     consumeOpenPage: true,
   });
+  launches.onRevoke = id => bridge.unsubscribe(id);
   return { launches, durableAuthorizations, transientAuthorizations, actions, bridge };
 }
 
