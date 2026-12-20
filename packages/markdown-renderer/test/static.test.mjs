@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { JSDOM } from "jsdom";
 import { renderToStaticMarkup } from "react-dom/server";
-import { renderMarkdown } from "../dist/index.js";
+import { renderMarkdown, renderPublication } from "../dist/index.js";
 
 import {
   renderDocumentToStaticHtml,
@@ -180,4 +180,59 @@ test("static image opt-in retains body, node and depth bounds", () => {
   const { rendered, document } = parsed(`${"> ".repeat(45)}${body}`, options);
   assert.equal(rendered.bounded, true);
   assert.equal(document.querySelector("img"), null);
+});
+
+const publication = {
+  fromId: "guide/start",
+  edition: "0.3",
+  hrefForDoc: (id, fragment) => "/read/" + id + "/" + (fragment ? "#" + fragment : ""),
+};
+
+test("a publication keeps body anchors and editable source ranges in reading order", () => {
+  const body = [
+    "\ufeff# Find`ID`here",
+    "## Café",
+    "## Cafe",
+    "## 👋",
+    "## Figure A",
+    '☀️ [A](<../fruit/pear.md#ripe> "label") [B](../fruit/pear.md#ripe)',
+    "[Back](#cafe-2)",
+    "`[Example](draft.md)`",
+  ].join("\r\n\r\n");
+  const { element, headings, links } = renderPublication(body, {
+    ...publication, reservedIds: ["cafe"], reservedPrefix: "figure-",
+  });
+  const doc = new JSDOM(renderToStaticMarkup(element)).window.document;
+  assert.deepEqual(headings, ["find-id-here", "cafe-2", "cafe-3", "section-4", "section-figure-a"]);
+  assert.deepEqual([...doc.querySelectorAll("h2,h3")].map(h => h.id), headings);
+  assert.deepEqual([...doc.links].map(a => a.href), [
+    "/read/fruit/pear/#ripe", "/read/fruit/pear/#ripe", "/read/guide/start/#cafe-2",
+  ]);
+  assert.deepEqual(links.map(l => body.slice(l.start, l.end)), [
+    "../fruit/pear.md#ripe", "../fruit/pear.md#ripe", "#cafe-2",
+  ]);
+  assert.ok(links[0].end < links[1].start);
+  assert.throws(() => renderPublication("# Figure\n\n# Figure", {
+    ...publication, reservedPrefix: "figure-",
+  }), /Reserved heading/);
+  assert.throws(() => renderPublication("# 👋", {
+    ...publication, reservedPrefix: "section-",
+  }), /Reserved heading/);
+});
+
+test("publication refuses incomplete output and keeps the View adapter inert", () => {
+  const body = "[Pear](../fruit/pear.md)";
+  const options = { ...publication, hrefForDoc: () => "//other.invalid" };
+  assert.throws(() => renderPublication(body, options), /same-origin/);
+  assert.doesNotMatch(renderMarkdownToStaticHtml(body, options).html, /<a\b/);
+  for (const limits of [{ maxNodes: 1 }, { maxBodyChars: 5 }]) {
+    assert.throws(() => renderPublication(body, { ...publication, limits }), /exceeds limits/);
+  }
+  for (const input of ["![x](x.png)", "<b>raw</b>", "[ref][a]\n\n[a]: y.md", "[x](#bad%00)",
+    "[x](a.md?query)", "[x](https://example.org)", "[[wiki]]"]) {
+    assert.throws(() => renderPublication(input, publication), /Unsupported|Invalid section/);
+  }
+  const external = renderPublication("[x](https://example.org)", { ...publication, externalLinks: "https" });
+  assert.match(renderToStaticMarkup(external.element), /href="https:\/\/example.org\/"/);
+  assert.deepEqual(external.links, []);
 });

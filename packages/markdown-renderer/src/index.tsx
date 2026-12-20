@@ -31,9 +31,9 @@
  * {@link MAX_DEPTH} depth) — a pathological doc degrades, never hangs the trusted tab.
  */
 import type { MouseEvent, ReactNode } from "react";
-import type { AlignType, Node, Parent, RootContent } from "mdast";
+import type { AlignType, Link, Node, Parent, Root, RootContent } from "mdast";
 import { resolveConceptId } from "@superbee/core/links";
-import { MAX_MARKDOWN_CHARS, parseWithinLimits } from "@superbee/core/markdown-syntax";
+import { MAX_MARKDOWN_CHARS, parseWithinLimits, parseWithLinkPositions } from "@superbee/core/markdown-syntax";
 import type { ExternalLinkPolicy } from "./external-link-policy.js";
 
 export type { ExternalLinkPolicy } from "./external-link-policy.js";
@@ -43,9 +43,9 @@ export type { ExternalLinkPolicy } from "./external-link-policy.js";
  * renderer route yet, so it is never a local concept: `okf:beers/y.md` (no `//`) would otherwise
  * resolve as the relative path `okf:beers/y.md` and carry the raw scheme into an attribute.
  */
-function renderableConceptId(fromId: string, raw: string): string | null {
+function renderableConceptId(fromId: string, raw: string, edition?: string): string | null {
   if (/^okf:/i.test(raw.trim())) return null;
-  return resolveConceptId(fromId, raw);
+  return resolveConceptId(fromId, raw, edition);
 }
 
 /** Body cap before parsing (chars ≈ bytes for the ASCII-dominant common case; honest notice on cut). */
@@ -137,7 +137,7 @@ function staticImageLookup(options: RenderOptions): ReadonlyMap<string, string> 
 }
 
 /** Flatten a node's text content — the inert fallback for unknown/rejected constructs. */
-function textOf(root: Node): string {
+function textOf(root: Node, separator = ""): string {
   // Iterative because inline nesting can run far deeper than the walk's depth bound.
   const parts: string[] = [];
   const pending: Node[] = [root];
@@ -151,7 +151,7 @@ function textOf(root: Node): string {
     if (!Array.isArray(children)) continue;
     for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]!);
   }
-  return parts.join("");
+  return parts.join(separator);
 }
 
 /** Keep flattened AST semantics opaque to downstream text decorators. */
@@ -280,8 +280,68 @@ export function admitExternalLink(raw: string, policy: ExternalLinkPolicy | unde
   return null;
 }
 
-function documentHref(id: string, options: RenderOptions): string {
-  const href = options.hrefForDoc?.(id) ?? `?view=doc&id=${encodeURIComponent(id)}`;
+export function headingSlug(text: string): string {
+  return text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^\x20-\x7e]/g, "")
+    .replace(/[^\w\s-]/g, "").trim().toLowerCase().replace(/[-\s]+/g, "-");
+}
+
+/** The shell supplies occupied names. Counters are scoped to a single body. */
+export function headingIds(reserved: Iterable<string> = [], reservedPrefix?: string) {
+  const taken = new Set(reserved);
+  const next = new Map<string, number>();
+  return (text: string, position: number) => {
+    const slug = headingSlug(text) || "section-" + position;
+    const base = reservedPrefix && slug.startsWith(reservedPrefix) ? "section-" + slug : slug;
+    let id = base;
+    let n = next.get(base) ?? 2;
+    while (taken.has(id)) id = base + "-" + n++;
+    if (reservedPrefix && id.startsWith(reservedPrefix)) throw new Error("Reserved heading ID");
+    taken.add(id);
+    next.set(base, n);
+    return id;
+  };
+}
+
+export interface PublicationOptions {
+  fromId: string;
+  edition: "0.2" | "0.3";
+  hrefForDoc: (id: string, fragment?: string) => string;
+  externalLinks?: ExternalLinkPolicy;
+  limits?: RenderOptions["limits"];
+  reservedIds?: readonly string[];
+  reservedPrefix?: string;
+}
+/** Half-open UTF-16 offsets into the original body, excluding angle brackets and title. */
+export interface PublicationLink {
+  id: string;
+  fragment?: string;
+  start: number;
+  end: number;
+}
+
+interface Publication {
+  edition: PublicationOptions["edition"];
+  hrefForDoc: PublicationOptions["hrefForDoc"];
+  anchor: ReturnType<typeof headingIds>;
+  headings: string[];
+  links: PublicationLink[];
+  positions: NonNullable<ReturnType<typeof parseWithLinkPositions>>["positions"];
+}
+
+function documentHref(id: string, state: WalkState, link?: Link): string {
+  const { publication, options } = state;
+  let href: string;
+  if (publication) {
+    const span = link && publication.positions.get(link);
+    if (!link || !span || link.url.includes("?")) throw new Error("Unsupported link");
+    const hash = link.url.indexOf("#");
+    const fragment = hash < 0 ? undefined : admitFragment(link.url.slice(hash));
+    if (fragment === null) throw new Error("Invalid section link");
+    publication.links.push({ id, fragment, start: span[0], end: span[1] });
+    href = publication.hrefForDoc(id, fragment);
+  } else {
+    href = options.hrefForDoc?.(id) ?? `?view=doc&id=${encodeURIComponent(id)}`;
+  }
   const base = "https://renderer.invalid/";
   if (typeof href !== "string" || !/^[/?#]/.test(href) || href.startsWith("//")
     || /[\\\x00-\x20\x7f]/.test(href) || new URL(href, base).origin !== new URL(base).origin) {
@@ -301,6 +361,7 @@ interface WalkState {
   count: number;
   bounded: boolean;
   options: RenderOptions;
+  publication?: Publication;
   imageAssets: ReadonlyMap<string, string>;
   maxNodes: number;
   insideLink: boolean;
@@ -338,15 +399,24 @@ function renderNode(node: RootContent | Node, state: WalkState, depth: number, i
     return renderTextFallback(node, index);
   }
 
+  const { publication } = state;
   switch (node.type) {
-    case "text":
-      return (node as { value: string }).value;
+    case "text": {
+      const text = (node as { value: string }).value;
+      if (publication && text.includes("[[")) throw new Error("Unsupported wiki link");
+      return text;
+    }
     case "paragraph":
       return <p key={index}>{renderChildren(node as Parent, state, depth)}</p>;
     case "heading": {
-      const level = Math.min(Math.max((node as { depth: number }).depth, 1), 6);
+      const id = publication?.anchor(textOf(node, " "), publication.headings.length + 1);
+      if (id !== undefined) {
+        if (admitFragment("#" + id) !== id) throw new Error("Invalid heading ID");
+        publication?.headings.push(id);
+      }
+      const level = Math.min(Math.max((node as { depth: number }).depth, 1) + (publication ? 1 : 0), 6);
       const Tag = `h${level}` as "h1";
-      return <Tag key={index}>{renderChildren(node as Parent, state, depth)}</Tag>;
+      return <Tag key={index} id={id}>{renderChildren(node as Parent, state, depth)}</Tag>;
     }
     case "emphasis":
       return <em key={index}>{renderChildren(node as Parent, state, depth)}</em>;
@@ -402,7 +472,9 @@ function renderNode(node: RootContent | Node, state: WalkState, depth: number, i
       // INPUT and never reaches an attribute. The resolver is asked first; the policy sees only
       // targets it rejects, so a concept link can never be rerouted off the bundle.
       const raw = (node as { url?: string }).url ?? "";
-      const resolved = renderableConceptId(state.options.fromId, raw);
+      const resolved = publication && raw.startsWith("#")
+        ? state.options.fromId
+        : renderableConceptId(state.options.fromId, raw, publication?.edition);
       const insideLink = state.insideLink;
       state.insideLink = true;
       const children = renderChildren(node as Parent, state, depth);
@@ -418,6 +490,7 @@ function renderNode(node: RootContent | Node, state: WalkState, depth: number, i
             </a>
           );
         }
+        if (publication) throw new Error("Unsupported link");
         const fragment = admitFragment(raw);
         return (
           <span
@@ -430,7 +503,7 @@ function renderNode(node: RootContent | Node, state: WalkState, depth: number, i
           </span>
         );
       }
-      if (state.options.profile === "inert") {
+      if (!publication && state.options.profile === "inert") {
         return (
           <span key={index} className="doc-link-inert" data-aslite-doc-id={resolved}>
             {children}
@@ -440,14 +513,15 @@ function renderNode(node: RootContent | Node, state: WalkState, depth: number, i
       return (
         <a
           key={index}
-          href={documentHref(resolved, state.options)}
-          onClick={(event) => navigateDoc(event, resolved, state.options)}
+          href={documentHref(resolved, state, node as Link)}
+          onClick={publication ? undefined : (event) => navigateDoc(event, resolved, state.options)}
         >
           {children}
         </a>
       );
     }
     case "image": {
+      if (publication) throw new Error("Unsupported Markdown: image");
       const source = state.imageAssets.get((node as { url?: string }).url ?? "");
       if (source !== undefined) {
         return <img key={index} src={source} alt={(node as { alt?: string }).alt ?? ""}
@@ -478,6 +552,7 @@ function renderNode(node: RootContent | Node, state: WalkState, depth: number, i
       );
     }
     case "html":
+      if (publication) throw new Error("Unsupported Markdown: " + node.type);
       // Belt 1: raw HTML is DATA. Rendered as literal text (React escapes it), never parsed.
       return (
         <span key={index} className="doc-raw-html">
@@ -485,6 +560,7 @@ function renderNode(node: RootContent | Node, state: WalkState, depth: number, i
         </span>
       );
     default:
+      if (publication) throw new Error("Unsupported Markdown: " + node.type);
       // Unknown/unmapped node type (footnotes, definitions, future extensions): inert text.
       return renderTextFallback(node, index);
   }
@@ -527,7 +603,7 @@ function renderEdgeList(links: Node[], state: WalkState, index: number): ReactNo
       <a
         key={i}
         className="doc-edge-row"
-        href={documentHref(to, state.options)}
+        href={documentHref(to, state)}
         onClick={(event) => navigateDoc(event, to, state.options)}
       >
         <span className="doc-edge-verb doc-markdown-fallback">{verb}</span>
@@ -543,18 +619,30 @@ function renderEdgeList(links: Node[], state: WalkState, index: number): ReactNo
   );
 }
 
+/** Use the same bounded parse for the page and its source edits. Never return a partial publication. */
+export function renderPublication(body: string, options: PublicationOptions) {
+  const { fromId, edition, hrefForDoc, externalLinks, limits, reservedIds, reservedPrefix } = options;
+  if (edition !== "0.2" && edition !== "0.3") throw new Error("Unsupported publication edition");
+  const bounds = renderBounds(limits);
+  const parsed = body.length <= bounds.maxBodyChars ? parseWithLinkPositions(body) : null;
+  if (!parsed) throw new Error("Publication exceeds limits");
+  const publication: Publication = {
+    edition, hrefForDoc, positions: parsed.positions, anchor: headingIds(reservedIds, reservedPrefix),
+    headings: [], links: [],
+  };
+  const rendered = renderTree(parsed.root, {
+    fromId, externalLinks, profile: "inert", onNavigateDoc: () => {},
+  }, bounds, publication);
+  if (rendered.bounded) throw new Error("Publication exceeds limits");
+  return { element: rendered.element, headings: publication.headings, links: publication.links };
+}
+
 /** Parse + render a doc body to React elements under the module's bounds. Pure aside from the callbacks. */
 export function renderMarkdown(body: string, options: RenderOptions): RenderedMarkdown {
-  const maxBodyChars = resolveBound(options.limits?.maxBodyChars, MAX_BODY_CHARS);
-  const maxNodes = resolveBound(options.limits?.maxNodes, MAX_NODES);
-  let bounded = false;
-  let source = body;
-  if (source.length > maxBodyChars) {
-    source = source.slice(0, maxBodyChars);
-    bounded = true;
-  }
+  const limits = renderBounds(options.limits);
+  const source = body.slice(0, limits.maxBodyChars);
   const tree = parseWithinLimits(source);
-  if (tree === null) {
+  if (!tree) {
     return {
       element: (
         <pre className="doc-code doc-markdown-fallback">
@@ -562,10 +650,26 @@ export function renderMarkdown(body: string, options: RenderOptions): RenderedMa
         </pre>
       ),
       bounded: true,
-      limits: { maxBodyChars, maxNodes },
+      limits,
     };
   }
-  const state: WalkState = { count: 0, bounded: false, insideLink: false, options, maxNodes, imageAssets: staticImageLookup(options) };
+  const result = renderTree(tree, options, limits);
+  return { ...result, bounded: result.bounded || source.length < body.length };
+}
+
+function renderBounds(limits: RenderOptions["limits"]) {
+  return {
+    maxBodyChars: resolveBound(limits?.maxBodyChars, MAX_BODY_CHARS),
+    maxNodes: resolveBound(limits?.maxNodes, MAX_NODES),
+  };
+}
+
+function renderTree(tree: Root, options: RenderOptions, limits: RenderedMarkdown["limits"],
+                    publication?: Publication): RenderedMarkdown {
+  const state: WalkState = {
+    publication, count: 0, bounded: false, insideLink: false, options,
+    maxNodes: limits.maxNodes, imageAssets: staticImageLookup(options),
+  };
   // Render a run of bare concept-link paragraphs inline as one "verb → target" edge list (authors
   // write one edge per line, so merge the consecutive run). Non-bare paragraphs and inline links
   // render normally through renderNode.
@@ -573,7 +677,7 @@ export function renderMarkdown(body: string, options: RenderOptions): RenderedMa
   const nodes: ReactNode[] = [];
   let i = 0;
   while (i < children.length) {
-    if (isBareLinkBlock(children[i]!, options.fromId)) {
+    if (!publication && isBareLinkBlock(children[i]!, options.fromId)) {
       const links: Node[] = [];
       let j = i;
       while (j < children.length && isBareLinkBlock(children[j]!, options.fromId)) {
@@ -587,8 +691,5 @@ export function renderMarkdown(body: string, options: RenderOptions): RenderedMa
       i++;
     }
   }
-  const element = <>{nodes}</>;
-  // `maxNodes` is reported from the SAME binding the walk consumed (state.maxNodes), so the
-  // reported bound cannot drift from the enforced one.
-  return { element, bounded: bounded || state.bounded, limits: { maxBodyChars, maxNodes: state.maxNodes } };
+  return { element: <>{nodes}</>, bounded: state.bounded, limits };
 }

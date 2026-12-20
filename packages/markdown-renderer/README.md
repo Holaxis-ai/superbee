@@ -3,7 +3,7 @@
 Bounded GFM rendering shared by Superbee readers. This package depends on the
 core link resolver, React and React DOM, with no CLI or server dependency.
 
-**Do I need this?** Install it only to display bundle documents in your own React app. To use Superbee itself, install the CLI instead:
+**Do I need this?** Install it to display bundle documents in a React app or generate static pages. To use Superbee itself, install the CLI instead:
 `npm install -g superbee`. Every Superbee package shares one version number.
 
 ```tsx
@@ -84,6 +84,38 @@ embedding contexts. Never populate the inventory directly from bundle-authored r
 Interactive rendering ignores this option. The bridge-shaped `renderDocumentToStaticHtml` adapter
 does not accept it; its image behavior remains inert. Existing body/node/depth bounds
 also apply when the static image option is enabled.
+
+## Static publication
+
+Use `renderPublication` when a build must fail if the page is incomplete. The site
+selects public content, supplies routes and checks that linked pages and sections
+exist. Keep private records out of the input.
+
+```ts
+import { renderPublication } from "@superbee/markdown-renderer";
+import { renderToStaticMarkup } from "react-dom/server";
+
+const page = renderPublication("[More](details.md#care)", {
+  fromId: "guide/start",
+  edition: "0.3",
+  hrefForDoc(id, fragment) {
+    const path = id.split("/").map(encodeURIComponent).join("/");
+    return "/read/" + path + "/" + (fragment ? "#" + fragment : "");
+  },
+});
+const html = renderToStaticMarkup(page.element);
+```
+
+Body headings start at H2 to leave H1 for the page title. `page.headings` lists
+their generated IDs. Use `reservedIds` and `reservedPrefix` to avoid shell anchors.
+For each local inline link, `page.links` records its resolved ID, optional decoded
+fragment and half-open UTF-16 offsets into the original Markdown destination.
+Apply edits back to front to preserve titles and surrounding syntax.
+
+The builder accepts inline document links and fragment links. External links require
+an explicit policy. Unsupported targets, local queries, images, raw HTML, references,
+wiki links and exceeded limits throw. This API builds a page fragment only. For
+embedded Views keep using the inert static adapter.
 
 ## Package preparation
 
