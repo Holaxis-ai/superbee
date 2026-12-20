@@ -135,6 +135,32 @@ test("list and local query pages share current heads without opening files beyon
   }
 });
 
+test("a warm local relationship page opens no unchanged documents and sees edits and deletions", async t => {
+  const { dir, home } = await bundle();
+  const store = new FilesystemBackend(dir);
+  const now = Date.now;
+  t.mock.method(Date, "now", () => now() + 4000);
+  if (process.platform === "linux") t.mock.method(fs, "statfs", async () => ({ type: 0xef53 }));
+  const trusted = await localInventoryFingerprint(store, []) !== undefined;
+  const run = (id: string, input: object) => runLocalOperation({ root: dir, backend: store }, id, input, { search: { home } });
+  const read = () => run("documents.relationships.v1", { documentId: "people/bob" });
+  assert.ok((await run("documents.edges.v1", { to: "people/bob" })).ok);
+  const opened = t.mock.method(fs, "open");
+  const first = await read();
+  assert.ok(first.ok);
+  assert.deepEqual(first.data, { links: [
+    { documentId: "tasks/a", title: "Hive inspection", label: "Bob", direction: "incoming" },
+    { documentId: "tasks/b", title: "Order jars", label: "owner", direction: "incoming" },
+  ] });
+  if (trusted) assert.deepEqual(opened.mock.calls.map(call => path.relative(dir, String(call.arguments[0])))
+    .filter(file => /^(tasks|people)[/\\].*\.md$/.test(file)), []);
+  await writeFile(path.join(dir, "tasks/a.md"), "---\ntype: Task\n---\nNo link.\n");
+  await fs.unlink(path.join(dir, "tasks/b.md"));
+  const after = await read();
+  assert.ok(after.ok);
+  assert.deepEqual(after.data, { links: [] });
+});
+
 test("a local count names only skipped documents after its cursor", async () => {
   const where = await bundle();
   for (const id of ["people/bob", "tasks/b"]) await writeFile(path.join(where.dir, id + ".md"), "---\ntitle: [\n---\n");
