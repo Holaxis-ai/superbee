@@ -57,6 +57,21 @@ describe("client", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("aborts an outstanding citation page when the reader leaves", async () => {
+    const reader = new AbortController();
+    let start!: () => void;
+    const started = new Promise<void>(resolve => { start = resolve; });
+    fetchMock.mockResolvedValueOnce(ok("documents.edges.v1", { edges: [], next: "more" }))
+      .mockImplementationOnce((_url, { signal }) => new Promise((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        start();
+      }));
+    const pending = fetchEdges({ to: "notes/b" }, reader.signal);
+    await started;
+    reader.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  });
+
   const listing = (data: unknown) => jsonResponse(200, { ok: true, data });
   const sent = (call: number) => {
     const [url, init] = fetchMock.mock.calls[call] as [string, RequestInit];

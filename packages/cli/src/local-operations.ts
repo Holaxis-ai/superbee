@@ -48,6 +48,7 @@ export function localBundlePorts(
     readonly actor?: string;
     readonly producer?: string;
     readonly search?: LocalSearchDeps;
+    readonly signal?: AbortSignal;
     readonly onEdgeSkip?: (row: SkippedDoc) => void;
     readonly operations?: readonly string[];
   } = {},
@@ -60,7 +61,11 @@ export function localBundlePorts(
     searchScope: versionOfBytes(bundle.root),
     searchSource: async () => local.source(store),
     // As Core's in-memory source for an operation: an unreadable document has no links.
-    edgeSource: (_, selection) => local.edges(store, { onSkip: options.onEdgeSkip ?? (() => {}), ...(selection && { selection }) }),
+    edgeSource: (_, selection) => local.edges(store, {
+      onSkip: options.onEdgeSkip ?? (() => {}),
+      ...(selection && { selection }),
+      ...(options.signal && { stop: { signal: options.signal } }),
+    }),
     linksOf: (documents, okfVersion) => local.linksOf(store, documents, okfVersion),
     relationshipScope: localRelationshipScope(bundle.root),
     recipeSources: operationsDoorRecipeSources(),
@@ -321,6 +326,7 @@ export async function runLocalOperation(
     ...(actor === undefined ? {} : { actor }),
     ...(producer === undefined ? {} : { producer }),
     ...(options.search === undefined ? {} : { search: options.search }),
+    ...(options.signal && { signal: options.signal }),
     ...(options.operations === undefined ? {} : { operations: options.operations }),
   });
   try {

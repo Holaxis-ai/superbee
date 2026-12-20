@@ -147,6 +147,29 @@ test("a direct read precedes discovery, then joins live updates without starting
   assert.ok(!calls.includes("documents.query.v1"));
 });
 
+test("disconnecting stops only the active read for that socket", { timeout: 5000 }, async t => {
+  const started = Promise.withResolvers<void>();
+  const stopped = Promise.withResolvers<void>();
+  const { server } = await boot(async (id, _input, signal) => {
+    if (id === "documents.edges.v1") {
+      signal.addEventListener("abort", () => stopped.resolve(), { once: true });
+      started.resolve();
+      await stopped.promise;
+    } else {
+      assert.equal(signal.aborted, false);
+    }
+    return {};
+  });
+  t.after(() => server.close());
+  const controller = new AbortController();
+  const edges = post(server, { operationId: "documents.edges.v1", input: { to: "tasks/a" } }, {}, "operations", controller.signal);
+  await started.promise;
+  controller.abort();
+  await assert.rejects(edges, { name: "AbortError" });
+  await stopped.promise;
+  assert.equal((await post(server, readRequest("tasks/a"))).status, 200);
+});
+
 test("a disconnected reader leaves the discovery wait without starting a background index", { timeout: 5000 }, async t => {
   const held = Promise.withResolvers<void>();
   const calls: string[] = [];

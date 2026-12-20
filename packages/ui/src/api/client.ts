@@ -42,22 +42,24 @@ function refusalStatus(code: string, retryable: boolean | undefined): number {
   return 422;
 }
 
-export function runOperation<T>(operationId: string, input: Record<string, unknown>, timeoutMs?: number): Promise<T> {
-  return postRead("/__ui/operations", JSON.stringify({ operationId, input }), timeoutMs);
+type ReadOptions = { timeoutMs?: number; signal?: AbortSignal };
+
+export function runOperation<T>(operationId: string, input: Record<string, unknown>, options?: ReadOptions): Promise<T> {
+  return postRead("/__ui/operations", JSON.stringify({ operationId, input }), options);
 }
 
-async function postRead<T>(url: string, body: string, timeoutMs?: number): Promise<T> {
+async function postRead<T>(url: string, body: string, options?: ReadOptions): Promise<T> {
   const answer = await withReadDeadline(async (signal) => {
     const res = await fetch(url, {
       method: "POST",
-      signal,
+      signal: options?.signal ? AbortSignal.any([signal, options.signal]) : signal,
       headers: { "content-type": "application/json", "X-Requested-With": "superbee-ui" },
       credentials: "same-origin",
       body,
     });
     if (!res.ok) throw await parseErrorEnvelope(res);
     return (await res.json()) as ReadAnswer<T>;
-  }, timeoutMs);
+  }, options?.timeoutMs);
   if (answer.ok) return answer.data;
   const { code, message, retryable, details } = answer.error;
   throw new ApiError(refusalStatus(code, retryable), code, message, details);

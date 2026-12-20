@@ -553,17 +553,19 @@ test("a wide index read still stops within a search interval and can resume on t
     try {
       const opened = t.mock.method(fs, "open");
       const reads = () => opened.mock.calls.filter(call => path.dirname(String(call.arguments[0])) === dir).length;
-      async function interrupt(deadline: Error) {
+      async function interrupt(deadline: Error, links = false) {
         opened.mock.resetCalls();
         let fired = false;
-        await assert.rejects(searchDocuments(index, { query: "honey" }, {}, {
+        const stop = {
           check() {
             if (!fired && reads()) {
               fired = true;
               throw deadline;
             }
           },
-        }), error => error === deadline);
+        };
+        const read = links ? index.edgeSource({ stop }).heads([]) : searchDocuments(index, { query: "honey" }, {}, stop);
+        await assert.rejects(read, error => error === deadline);
         assert.ok(reads() > 0 && reads() <= 128, `stopped after ${reads()} reads`);
       }
       // A host error can look like a vanished file. A malformed sibling can also
@@ -572,6 +574,8 @@ test("a wide index read still stops within a search interval and can resume on t
       await writeFile(file(122), "---\ntitle: [\n---\n");
       await interrupt(new Error("deadline"));
       await writeFile(file(122), "honey\n");
+
+      await interrupt(new Error("link deadline"), true);
 
       const listed = t.mock.method(fs, "readdir");
       const graph = await index.edgeSource().heads(["notes/000"]);

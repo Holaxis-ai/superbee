@@ -159,7 +159,7 @@ const LINK_INDEX_TIMEOUT_MS = 60_000;
  * throws the SAME typed {@link ApiError}, so a dead session (403) reaches the interceptor instead
  * of masquerading as "zero edges".
  */
-export async function fetchEdges(params: { from?: string | string[]; to?: string | string[]; text?: string }): Promise<Edge[]> {
+export async function fetchEdges(params: { from?: string | string[]; to?: string | string[]; text?: string }, signal?: AbortSignal): Promise<Edge[]> {
   const edges: Edge[] = [];
   let after: string | undefined;
   do {
@@ -168,7 +168,7 @@ export async function fetchEdges(params: { from?: string | string[]; to?: string
       ...(params.to === undefined ? {} : { to: params.to }),
       ...(params.text ? { text: params.text } : {}),
       ...(after === undefined ? {} : { after }),
-    }, LINK_INDEX_TIMEOUT_MS);
+    }, { timeoutMs: LINK_INDEX_TIMEOUT_MS, signal });
     edges.push(...page.edges);
     after = page.next;
   } while (after !== undefined);

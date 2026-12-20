@@ -155,8 +155,13 @@ export interface LocalSearchIndexV1 extends SearchSource {
    * Give a source selection to refresh only those sources and their targets. Explicit target
    * selectors bound the targets instead. Skips are limited to the refreshed set. Wider reads
    * and walks return pending and require a new, unrestricted source.
+   * Stopping the initial refresh rejects this source. A new source rechecks any committed batches.
    */
-  edgeSource(options?: { readonly selection?: EdgeSelectionV1; readonly onSkip?: (skip: SkippedDoc) => void }): EdgeSource;
+  edgeSource(options?: {
+    readonly selection?: EdgeSelectionV1;
+    readonly onSkip?: (skip: SkippedDoc) => void;
+    readonly stop?: SearchStopV1;
+  }): EdgeSource;
   /**
    * Every link of exactly `documents` (ids at these versions, and no other document) under
    * `okfVersion`'s link rule, in the edge source's order (by source in code points, as written
@@ -249,16 +254,17 @@ export async function openLocalSearchIndexWith(
     }
   };
 
-  const refreshIndex = (links: boolean, stop?: SearchStopV1, scope?: ReturnType<typeof edgeScope>) =>
-    refresh(db, { backend, cacheDocumentHeads, onBuild }, contentStamp, links, stop, scope);
+  const refreshIndex = async (links: boolean, stop?: SearchStopV1, scope?: ReturnType<typeof edgeScope>) => {
+    stopIfAsked(stop);
+    const listed = await refresh(db, { backend, cacheDocumentHeads, onBuild }, contentStamp, links, stop, scope);
+    stopIfAsked(stop);
+    return listed;
+  };
   const source: LocalSearchIndexV1 = {
     async evidence(terms, filters, bounds, stop) {
-      if (closed) throw new TypeError("the local search index is closed");
-      stopIfAsked(stop);
       return typed(() =>
         recovering(async () => {
           const listed = await refreshIndex(false, stop);
-          stopIfAsked(stop);
           return readEvidence(db, listed.generation, terms, filters, bounds, stop);
         }),
       );
@@ -269,7 +275,7 @@ export async function openLocalSearchIndexWith(
       const snapshot = () =>
         (opened ??= typed(() =>
           recovering(async () => {
-            const listed = await refreshIndex(true, undefined, scope);
+            const listed = await refreshIndex(true, options.stop, scope);
             return openEdgeSnapshot(db, backend, listed, options.onSkip);
           }),
         ));
