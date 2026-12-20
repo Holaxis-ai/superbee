@@ -9,6 +9,7 @@ import path from "node:path";
 
 import { versionOfBytes } from "@superbee/core";
 import { FilesystemBackend, localInventoryFingerprint } from "@superbee/core/filesystem";
+import { LocalSearchIndexUnavailableError, openLocalSearchIndex } from "@superbee/core/search-index";
 import { localOperations, localPorts } from "@superbee/operations/local";
 import { decode } from "@toon-format/toon";
 
@@ -159,6 +160,25 @@ test("a warm local relationship page opens no unchanged documents and sees edits
   const after = await read();
   assert.ok(after.ok);
   assert.deepEqual(after.data, { links: [] });
+});
+
+test("relationship validation uses the root the edge reader observes, including memory fallback", async () => {
+  for (const disk of [true, false]) {
+    const { dir, home } = await bundle();
+    const answer = await runLocalOperation({ root: dir }, "documents.relationships.v1", { documentId: "people/bob" }, {
+      search: {
+        home,
+        stderr: () => {},
+        openIndex: async options => {
+          await writeFile(path.join(dir, "index.md"), '---\nokf_version: "9.9"\n---\n');
+          if (!disk) throw new LocalSearchIndexUnavailableError("index-unusable");
+          return openLocalSearchIndex(options);
+        },
+      },
+    });
+    assert.ok(!answer.ok);
+    assert.equal(answer.error.code, "validation_failed");
+  }
 });
 
 test("a local count names only skipped documents after its cursor", async () => {

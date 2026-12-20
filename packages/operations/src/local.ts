@@ -8,7 +8,7 @@
 import { builtinRecipeSource } from "@superbee/core/builtin-recipes";
 import { BUNDLE_NAME_DOC_ID, BUNDLE_NAME_DOC_TYPE, declaredBundleId } from "@superbee/core/dependencies";
 import type { EdgeSelectionV1, EdgeSource } from "@superbee/core/edges";
-import { docVersions, edgeSourceFromBackend, query, queryHeads, type QueryOptions } from "@superbee/core/engine";
+import { docVersions, edgeSourceFromBackend, query, queryHeads, type EdgeScanOptions } from "@superbee/core/engine";
 import { stringifyDoc, type Frontmatter } from "@superbee/core/document-codec";
 import { FilesystemBackend } from "@superbee/core/filesystem";
 import { readRawFilesystemDocument } from "@superbee/core/publication-filesystem";
@@ -23,6 +23,7 @@ import { bundlesFolder, type FolderLister } from "./bundles-folder.js";
 import { bundlesGraph, type GraphPorts } from "./bundles-graph.js";
 import type { BundleCapabilities, PublicBundle } from "./bundles-inspect-contract.js";
 import { bundlesInspect, type InspectPorts } from "./bundles-inspect.js";
+import { modelEditionSchema } from "./bundles-model-contract.js";
 import { bundlesModel } from "./bundles-model.js";
 import { documentsConnected } from "./documents-connected.js";
 import { documentsCreate } from "./documents-create.js";
@@ -42,7 +43,7 @@ import { documentsVerify } from "./documents-verify.js";
 import { kindsChangeField } from "./kinds-change-field.js";
 import { kindsApplyDraft, kindsPreviewDraft } from "./kinds-draft.js";
 import { linksAdd } from "./links-add.js";
-import type { Operation, OperationAnswer, OperationContext, OperationContract } from "./operation.js";
+import { OperationRefusal, type Operation, type OperationAnswer, type OperationContext, type OperationContract } from "./operation.js";
 import { checkedScanStore } from "./query-heads.js";
 import { recipesApplyEvolution, recipesPreviewEvolution } from "./recipes-evolution.js";
 import { recipesApplyInstall, recipesPreviewInstall } from "./recipes-install.js";
@@ -74,9 +75,9 @@ function compareCodePoints(a: string, b: string): number {
 /**
  * The store's links as Core's edge source, derived when first asked and kept for the life of this
  * source: one operation's reads see one set of facts. Diagnostic reads skip unreadable documents.
- * A complete relationship page passes Core an empty scan policy to propagate those errors.
+ * Relationship pages require a known edition and propagate unreadable documents.
  */
-export function localEdgeSource(store: StorageBackend, selection?: EdgeSelectionV1, scan: QueryOptions = { onSkip: () => {} }): EdgeSource {
+export function localEdgeSource(store: StorageBackend, selection?: EdgeSelectionV1, scan: EdgeScanOptions = { onSkip: () => {} }): EdgeSource {
   let built: Promise<EdgeSource> | undefined;
   const source = () => (built ??= edgeSourceFromBackend(store, { ...scan, ...(selection && { selection }) }));
   return {
@@ -246,7 +247,7 @@ export function localToolLister(offered: readonly string[]): InspectPorts["offer
 /** Builds an edge source over a store, for one operation. Core's in-memory source
  * ({@link localEdgeSource}) is the default; a door may hand in another, such as its disk index.
  * Forward the scan options to Core. A scan without an onSkip handler must propagate unreadable documents. */
-export type EdgeSourceBuilder = (store: StorageBackend, selection?: EdgeSelectionV1, scan?: QueryOptions) => EdgeSource;
+export type EdgeSourceBuilder = (store: StorageBackend, selection?: EdgeSelectionV1, scan?: EdgeScanOptions) => EdgeSource;
 
 /** Builds a search source over a store. Core's in-memory source is the default; a door may hand in
  * another, such as a disk-backed index. */
@@ -326,7 +327,16 @@ export function localPorts(
     },
     get relationshipsBeyondGraph(): RelationshipsBeyondGraph | undefined {
       if (options.relationshipScope === undefined) return undefined;
-      return { get edges() { return buildEdges(store, undefined, {}); }, bundleId: options.relationshipScope };
+      return {
+        bundleId: options.relationshipScope,
+        get edges() {
+          return buildEdges(store, undefined, {
+            validateEdition(edition) {
+              if (!modelEditionSchema.safeParse(edition).success) throw new OperationRefusal("validation_failed");
+            },
+          });
+        },
+      };
     },
     listFolder: localFolderLister(store),
     // Every id, whatever the maximum: the graph refuses a list longer than its own.

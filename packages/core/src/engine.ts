@@ -206,14 +206,30 @@ function parseRelationshipBodyLinks(doc: OkfDocument, projection: RelationshipPr
   return resolveDocumentLinks(doc.id, bodyLinks, "0.3");
 }
 
+export interface EdgeScanOptions extends QueryOptions {
+  /** Check the edition used to resolve these links. Diagnostic reads may omit this and tolerate a malformed root. */
+  readonly validateEdition?: (edition: string) => void;
+}
+
+/** Use one observation of the root for validation and link derivation, including on a retry. */
+export async function readEdgeEdition(
+  backend: Pick<StorageBackend, "readReserved">,
+  validate?: EdgeScanOptions["validateEdition"],
+): Promise<string | undefined> {
+  const edition = await readBundleOkfVersion(backend, { allowMalformedRoot: !validate });
+  validate?.(resolveOkfEdition(edition));
+  return edition;
+}
+
 /** Read links from a folder's cached facts or the documents themselves. With a source selector,
  * read only those sources and their selected or discovered targets. Wider reads then return pending. */
 export async function edgeSourceFromBackend(
   backend: StorageBackend,
-  options: QueryOptions & { readonly selection?: EdgeSelectionV1 } = {},
+  options: EdgeScanOptions & { readonly selection?: EdgeSelectionV1 } = {},
 ): Promise<EdgeSource> {
   const scope = edgeScope(options.selection);
-  if (!scope) {
+  // Cached source arrays have no edition to validate.
+  if (!scope && !options.validateEdition) {
     const indexed = await backend.relationshipSources?.(options);
     if (indexed !== undefined) return memoryEdgeSource(indexed);
   }
@@ -238,7 +254,7 @@ export async function confirmEdgeInventory(
   return (await readBundleOkfVersion(backend, { allowMalformedRoot: true })) === edition ? before : undefined;
 }
 
-async function readEdgeInventory(backend: StorageBackend, options: QueryOptions, scope: ReturnType<typeof edgeScope>) {
+async function readEdgeInventory(backend: StorageBackend, options: EdgeScanOptions, scope: ReturnType<typeof edgeScope>) {
   const { ids, includes, outgoing, expand } = await edgeInventory(backend, scope);
   // Both passes report skips in the original listing order, just like the index.
   const skipped = new Map<string, SkippedDoc>();
@@ -246,7 +262,7 @@ async function readEdgeInventory(backend: StorageBackend, options: QueryOptions,
   const scan = outgoing && onSkip ? { onSkip: (row: SkippedDoc) => void skipped.set(row.id, row) } : options;
   const [docs, edition] = await Promise.all([
     scanDocuments(backend, undefined, scan, ids),
-    readBundleOkfVersion(backend, { allowMalformedRoot: true }),
+    readEdgeEdition(backend, options.validateEdition),
   ]);
   const sources = docs.map(({ doc }) => relationshipSource(doc, edition));
   if (!scope) return memoryEdgeSource(resolveRelationshipSources(sources, edition));

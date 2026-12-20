@@ -1,10 +1,8 @@
 /** One page of direct links. A graph offset always resumes against its original graph. */
 import type { z } from "zod";
 import type { EdgeSource } from "@superbee/core/edges";
-import { readBundleEdition } from "@superbee/core/engine";
 import { relationshipPage, type RelationshipPageReader } from "@superbee/core/relationships";
 import { readGraph, type GraphPorts } from "./bundles-graph.js";
-import { modelEditionSchema } from "./bundles-model-contract.js";
 import { RELATIONSHIPS_PAGE_SIZE, documentsRelationshipsContract } from "./documents-relationships-contract.js";
 import { OperationRefusal, defineOperation } from "./operation.js";
 import { readEdgeAnswer } from "./documents-edges.js";
@@ -93,13 +91,11 @@ export const documentsRelationships = defineOperation(
       if (!local || (input.cursor && "offset" in input.cursor))
         return project(await readGraph(ports, false, context), input);
 
-      // Link diagnostics tolerate an uninterpretable root. A relationship page needs a known edition.
-      page = await fromIndex(async (documentId, limit, after) => {
-        if (!modelEditionSchema.safeParse(await readBundleEdition(ports.store)).success)
-          throw new OperationRefusal("validation_failed");
-        checkActive(context);
-        return readEdgeAnswer(local, context, edges => relationshipPage(edges, documentId, limit, after));
-      }, local.bundleId, input);
+      page = await fromIndex(
+        (documentId, limit, after) => readEdgeAnswer(local, context, edges => relationshipPage(edges, documentId, limit, after)),
+        local.bundleId,
+        input,
+      );
     }
     checkActive(context);
     await ports.validateSnapshot?.();
