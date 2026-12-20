@@ -65,15 +65,16 @@ import {
   repoTopLevel,
   resolveBundleKey,
   retargetBoardInterior,
+  withGitProbeDeadline,
   type ChannelDetection,
   type ProvisionOutcome,
 } from "@superbee/board-git";
 import { defaultSyncStore, withOptionalBoardState } from "../cursor.js";
 import { pullBoardAndRecord } from "../autopull.js";
 import { defaultSummarizeBundle, discoverSummarizeBundle, home, HOME_WORKSPACES_LIMIT, type BoardPullOutcome, type HomeWorkspace } from "./home.js";
-import { loadCatalog } from "../catalog.js";
+import { entryAvailable, registeredWorkspaces } from "../catalog.js";
 import { bundleHomeAt, lastFetch } from "../bundle-home.js";
-import { findBundleRoot, resolveLocalBundleTarget } from "../bundle.js";
+import { findBundleRoot, resolveLocalBundleTarget, samePhysicalPath } from "../bundle.js";
 import { cliInvocation } from "../invocation.js";
 import { commandFragment, commandLiteral, commandQuoted } from "../command-text.js";
 import { parseLeafOrUsage } from "../args.js";
@@ -183,13 +184,8 @@ export async function otherCatalogBundles(
   const now = options.now ?? new Date();
   const deadline = Date.now() + (options.deadlineMs ?? SESSION_START_PROBE_DEADLINE_MS);
   const current = currentRoot === null ? null : await realpath(currentRoot).catch(() => path.resolve(currentRoot));
-  const entries = [...(await loadCatalog(userHome, options.signal)).entries].sort((a, b) => a.label.localeCompare(b.label));
-  const others: { label: string; root: string }[] = [];
-  for (const entry of entries) {
-    const root = await realpath(entry.locator.path).catch(() => null);
-    if (root !== null && root === current) continue;
-    others.push({ label: entry.label, root: root ?? entry.locator.path });
-  }
+  const others = (await registeredWorkspaces(userHome, options.signal))
+    .filter(({ locator }) => current === null || !samePhysicalPath(locator.path, current));
   const rows: HomeWorkspace[] = [];
   const signIn = new Map<string, Promise<boolean>>();
   for (const [index, other] of others.entries()) {
@@ -198,16 +194,14 @@ export async function otherCatalogBundles(
       rows.push({ label: other.label, home: "unknown", freshness: "not checked" });
       continue;
     }
-    let available = false;
-    try {
-      available = (await resolveLocalBundleTarget(other.root)).canonicalRoot === other.root;
-    } catch {
-      available = false;
-    }
-    rows.push({
-      label: other.label,
-      ...(available ? await bundleFreshness(other.root, userHome, now, signIn, options.env ?? process.env).catch(() => ({ home: "unknown", freshness: "unreadable" })) : { home: "unknown", freshness: "folder missing" }),
-    });
+    const available = await entryAvailable(other);
+    const details = available
+      ? await withGitProbeDeadline(deadline, () => bundleFreshness(other.locator.path, userHome, now, signIn, options.env ?? process.env))
+          .catch(() => ({ home: "unknown" as const, freshness: "unreadable" }))
+      : { home: "unknown" as const, freshness: "folder missing" };
+    rows.push(Date.now() >= deadline
+      ? { label: other.label, home: "unknown", freshness: "not checked" }
+      : { label: other.label, ...details });
   }
   return rows;
 }

@@ -33,7 +33,7 @@ import {
   resolveInTreeUpstream,
   runGit,
   } from "@superbee/board-git";
-import { loadCatalog } from "../catalog.js";
+import { registeredWorkspaces } from "../catalog.js";
 
 /** How long one classification is served before the local git evidence is re-read. */
 export const SHARING_TTL_MS = 30_000;
@@ -193,14 +193,11 @@ export function createWorkspacesLoader(
   const root = realOr(bundleRoot);
   return captureRuntimeCallback(async () => {
     try {
-      const catalog = await loadCatalog(home);
-      return [...catalog.entries]
-        .sort((a, b) => a.label.localeCompare(b.label))
-        .map((entry) => ({
-          label: entry.label,
-          path: entry.locator.path,
-          open: samePhysicalPath(entry.locator.path, root),
-        }));
+      return (await registeredWorkspaces(home)).map(({ label, locator }) => ({
+        label,
+        path: locator.path,
+        open: [root, bundleRoot].some((p) => currentHost().sameResolvedPath(locator.path, p)),
+      }));
     } catch {
       return []; // best-effort block — a malformed catalog never breaks the home
     }

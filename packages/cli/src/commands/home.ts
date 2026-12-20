@@ -112,7 +112,7 @@ import { hookNeedsUpdate } from "./hook.js";
 import { skillRefreshScopes } from "./skill.js";
 import type { InstallScope } from "../install-scope.js";
 import { compareByMeaningfulChange, meaningfulChangeOrderKey } from "@superbee/core/query-order";
-import { loadCatalog } from "../catalog.js";
+import { registeredWorkspaces } from "../catalog.js";
 import { staticBuildIdentity, type ArtifactChannel } from "../build-identity.js";
 import {
   isPassiveUpdateSuppressed,
@@ -465,9 +465,7 @@ export async function discoverSummarizeBundle(
 
 /** Load labels without probing locators; paths, ids, and live availability stay behind catalog commands. */
 export async function defaultLoadWorkspaces(home?: string, signal?: AbortSignal): Promise<HomeWorkspace[]> {
-  return (await loadCatalog(home, signal)).entries
-    .map(({ label }) => ({ label }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+  return (await registeredWorkspaces(home, signal)).map(({ label }) => ({ label }));
 }
 
 // ── board awareness ───────────────────────────────────────────────────────────

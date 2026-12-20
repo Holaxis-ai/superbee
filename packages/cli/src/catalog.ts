@@ -507,8 +507,15 @@ export async function findCatalogEntry(selector: string, home: string = homedir(
   return (await loadCatalog(home)).entries.find((item) => item[kind] === selector) ?? null;
 }
 
-async function entryAvailable(entry: CatalogEntry): Promise<boolean> {
+/** Sorted registrations only. Paths are canonical at registration, not authority to open a folder. */
+export async function registeredWorkspaces(home?: string, signal?: AbortSignal): Promise<CatalogEntry[]> {
+  return (await loadCatalog(home, signal)).entries.sort((a, b) => a.label.localeCompare(b.label));
+}
+
+export async function entryAvailable(entry: CatalogEntry): Promise<boolean> {
   try {
+    // A stale registration is common. Avoid walking ancestors for command-line recovery hints.
+    if (!(await stat(entry.locator.path)).isDirectory()) return false;
     const target = await resolveLocalBundleTarget(entry.locator.path);
     return samePhysicalPath(target.canonicalRoot, entry.locator.path);
   } catch {
@@ -526,12 +533,8 @@ async function entryView(entry: CatalogEntry, available: boolean, home: string):
 }
 
 export async function listCatalogEntries(home: string = homedir()): Promise<CatalogEntryView[]> {
-  const catalog = await loadCatalog(home);
-  return Promise.all(
-    [...catalog.entries]
-      .sort((a, b) => a.label.localeCompare(b.label))
-      .map(async (entry) => entryView(entry, await entryAvailable(entry), home)),
-  );
+  const entries = await registeredWorkspaces(home);
+  return Promise.all(entries.map(async (entry) => entryView(entry, await entryAvailable(entry), home)));
 }
 
 function classifySelector(selector: string): "id" | "label" {

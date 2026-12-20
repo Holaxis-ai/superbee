@@ -35,6 +35,8 @@ test("catalog workspace resolver exposes only path-free summaries and derives di
   const bundle = { root: "/private/catalog/planning" } as Bundle;
   const opened: Array<string | undefined> = [];
   const resolver = createCatalogWorkspaceResolver({
+    available: async (entry) => entry.label === "planning",
+    homeAt: async () => ({ home: "local" }),
     listEntries: async () => [
       availableEntry,
       {
@@ -104,6 +106,8 @@ test("catalog workspace resolver re-resolves selection and returns one immutable
 test("catalog workspace resolver downgrades display-name drift to unavailable without leaking paths", async () => {
   const resolver = createCatalogWorkspaceResolver({
     listEntries: async () => [availableEntry],
+    available: async () => true,
+    homeAt: async () => ({ home: "local" }),
     open: async () => {
       throw new Error(`could not read ${availableEntry.locator.path}`);
     },
@@ -119,8 +123,10 @@ test("catalog workspace resolver downgrades display-name drift to unavailable wi
 });
 
 test("catalog workspace resolver bounds display-name bundle reads to the visible page", async () => {
-  let opens = 0;
+  let opens = 0, homes = 0;
   const resolver = createCatalogWorkspaceResolver({
+    available: async () => true,
+    homeAt: async () => { homes++; return { home: "local" }; },
     listEntries: async () => Array.from(
       { length: MAX_WORKSPACE_CATALOG_PAGE + 3 },
       (_, index) => ({
@@ -141,7 +147,30 @@ test("catalog workspace resolver bounds display-name bundle reads to the visible
   const listed = await resolver.list();
   assert.equal(listed.length, MAX_WORKSPACE_CATALOG_PAGE + 3);
   assert.equal(opens, MAX_WORKSPACE_CATALOG_PAGE);
+  assert.equal(homes, MAX_WORKSPACE_CATALOG_PAGE);
+  assert.equal(listed.at(-1)?.available, true);
   assert.equal(listed[MAX_WORKSPACE_CATALOG_PAGE]?.displayName, undefined);
+});
+
+test("a stalled folder cannot hold discovery or change the returned rows later", { timeout: 3000 }, async () => {
+  const slow = { ...availableEntry, label: "slow", id: "bnd_11111111111111111111111111111111" };
+  let release!: (value: boolean) => void;
+  const blocked = new Promise<boolean>((resolve) => { release = resolve; });
+  const homes: string[] = [];
+  const resolver = createCatalogWorkspaceResolver({
+    listEntries: async () => [availableEntry, slow],
+    available: async (entry) => entry === slow ? blocked : true,
+    homeAt: async (root) => { homes.push(root); return { home: "local" }; },
+    discoveryBudgetMs: 20,
+    open: async () => ({ root: availableEntry.locator.path }) as Bundle,
+    deriveName: async () => ({ name: "Planning", source: "explicit" }),
+  });
+  const rows = await resolver.list();
+  release(true);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(rows[0]?.displayName, "Planning");
+  assert.deepEqual(rows[1], { id: slow.id, label: "slow", available: false });
+  assert.deepEqual(homes, [availableEntry.locator.path]);
 });
 
 test("catalog workspace resolver refuses canonical-root drift between resolution and open", async () => {
