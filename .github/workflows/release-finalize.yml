@@ -138,7 +138,7 @@ jobs:
             delay=5
             for attempt in $(seq 1 14); do
               if [ "$(npm view "$PKG@$V" version 2>/dev/null || true)" = "$V" ] \
-                && [ "$(npm view "$PKG" "dist-tags.$T" 2>/dev/null || true)" = "$V" ] \
+                && [ "$(npm view "$PKG@$V" "dist-tags.$T" 2>/dev/null || true)" = "$V" ] \
                 && npm pack "$PKG@$V" --ignore-scripts --json --pack-destination libs > libs/pack.json; then
                 settled=true
                 break
