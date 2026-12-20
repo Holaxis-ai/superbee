@@ -248,8 +248,9 @@ is invalid, cannot be read:
   `FRONTMATTER_MALFORMED`, and `details.frontmatter.document` names the file.
 - To find every affected document, run `superbee status` (the `malformed` count and rows) or
   `superbee list` (the `skipped` rows). `search`, `query`, `index generate`, `link list`,
-  `link show` and `kinds --coverage` also skip it, say so, and keep working; `view list` leaves it
-  out.
+  `link show` and `kinds --coverage` also report unreadable documents they encounter and keep
+  working. With `link list --from`, this covers the selected sources and targets. `view list`
+  leaves unreadable documents out.
 - To fix it, edit the lines between the `---` markers in a text editor, or remove the document with
   `superbee doc delete <id>`. `doc update` and `doc field` cannot change a document they cannot read.
 
