@@ -36,8 +36,8 @@ export function cliOperationContext(signal: AbortSignal = new AbortController().
 /** Every port the local operations take, over `bundle`'s store. Search and link reads go through
  * the same local index as `superbee search` and `superbee link` (the disk index, in memory only when
  * it is unavailable), and a search cursor is bound to the bundle's root, as `superbee search` binds
- * it. A relationship page the whole graph refuses as too large is read through the edge source, its
- * cursor naming a scope derived from the root (`localRelationshipScope`). `close()` releases the
+ * it. New relationship pages use the edge source directly,
+ * with cursors naming a scope derived from the root (`localRelationshipScope`). `close()` releases the
  * index, which otherwise stays open for the ports' lifetime, one command. Recipes resolve by name
  * only (`operationsDoorRecipeSources`: registered plugins and built-ins, never a folder path), and
  * writes are attributed to `actor`, with `producer` as their content producer when it is not the
@@ -61,9 +61,9 @@ export function localBundlePorts(
     history: localHistoryReader(store),
     searchScope: versionOfBytes(bundle.root),
     searchSource: async () => local.source(store),
-    // As Core's in-memory source for an operation: an unreadable document has no links.
-    edgeSource: (_, selection) => local.edges(store, {
-      onSkip: options.onEdgeSkip ?? (() => {}),
+    // Diagnostic link reads can skip unreadable documents. A relationship page requires a complete source.
+    edgeSource: (_, selection, scan = { onSkip: options.onEdgeSkip ?? (() => {}) }) => local.edges(store, {
+      ...scan,
       ...(selection && { selection }),
       ...(options.signal && { stop: { signal: options.signal } }),
     }),

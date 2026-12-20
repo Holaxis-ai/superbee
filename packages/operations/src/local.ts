@@ -8,7 +8,7 @@
 import { builtinRecipeSource } from "@superbee/core/builtin-recipes";
 import { BUNDLE_NAME_DOC_ID, BUNDLE_NAME_DOC_TYPE, declaredBundleId } from "@superbee/core/dependencies";
 import type { EdgeSelectionV1, EdgeSource } from "@superbee/core/edges";
-import { docVersions, edgeSourceFromBackend, query, queryHeads } from "@superbee/core/engine";
+import { docVersions, edgeSourceFromBackend, query, queryHeads, type EdgeScanOptions } from "@superbee/core/engine";
 import { stringifyDoc, type Frontmatter } from "@superbee/core/document-codec";
 import { FilesystemBackend } from "@superbee/core/filesystem";
 import { readRawFilesystemDocument } from "@superbee/core/publication-filesystem";
@@ -23,6 +23,7 @@ import { bundlesFolder, type FolderLister } from "./bundles-folder.js";
 import { bundlesGraph, type GraphPorts } from "./bundles-graph.js";
 import type { BundleCapabilities, PublicBundle } from "./bundles-inspect-contract.js";
 import { bundlesInspect, type InspectPorts } from "./bundles-inspect.js";
+import { modelEditionSchema } from "./bundles-model-contract.js";
 import { bundlesModel } from "./bundles-model.js";
 import { documentsConnected } from "./documents-connected.js";
 import { documentsCreate } from "./documents-create.js";
@@ -42,7 +43,7 @@ import { documentsVerify } from "./documents-verify.js";
 import { kindsChangeField } from "./kinds-change-field.js";
 import { kindsApplyDraft, kindsPreviewDraft } from "./kinds-draft.js";
 import { linksAdd } from "./links-add.js";
-import type { Operation, OperationAnswer, OperationContext, OperationContract } from "./operation.js";
+import { OperationRefusal, type Operation, type OperationAnswer, type OperationContext, type OperationContract } from "./operation.js";
 import { checkedScanStore } from "./query-heads.js";
 import { recipesApplyEvolution, recipesPreviewEvolution } from "./recipes-evolution.js";
 import { recipesApplyInstall, recipesPreviewInstall } from "./recipes-install.js";
@@ -73,12 +74,12 @@ function compareCodePoints(a: string, b: string): number {
 
 /**
  * The store's links as Core's edge source, derived when first asked and kept for the life of this
- * source: one operation's reads see one set of facts. A document whose frontmatter does not parse
- * has no links here, as it would have none in an index.
+ * source: one operation's reads see one set of facts. Diagnostic reads skip unreadable documents.
+ * Relationship pages require a known edition and propagate unreadable documents.
  */
-export function localEdgeSource(store: StorageBackend, selection?: EdgeSelectionV1): EdgeSource {
+export function localEdgeSource(store: StorageBackend, selection?: EdgeSelectionV1, scan: EdgeScanOptions = { onSkip: () => {} }): EdgeSource {
   let built: Promise<EdgeSource> | undefined;
-  const source = () => (built ??= edgeSourceFromBackend(store, { onSkip: () => {}, ...(selection && { selection }) }));
+  const source = () => (built ??= edgeSourceFromBackend(store, { ...scan, ...(selection && { selection }) }));
   return {
     edges: async (selection, limit, after) => (await source()).edges(selection, limit, after),
     heads: async (ids) => (await source()).heads(ids),
@@ -244,8 +245,9 @@ export function localToolLister(offered: readonly string[]): InspectPorts["offer
 }
 
 /** Builds an edge source over a store, for one operation. Core's in-memory source
- * ({@link localEdgeSource}) is the default; a door may hand in another, such as its disk index. */
-export type EdgeSourceBuilder = (store: StorageBackend, selection?: EdgeSelectionV1) => EdgeSource;
+ * ({@link localEdgeSource}) is the default; a door may hand in another, such as its disk index.
+ * Forward the scan options to Core. A scan without an onSkip handler must propagate unreadable documents. */
+export type EdgeSourceBuilder = (store: StorageBackend, selection?: EdgeSelectionV1, scan?: EdgeScanOptions) => EdgeSource;
 
 /** Builds a search source over a store. Core's in-memory source is the default; a door may hand in
  * another, such as a disk-backed index. */
@@ -285,8 +287,8 @@ export function localSearchSource(store: StorageBackend, build: SearchSourceBuil
  * door offers its own), `actor` is who the door attributes writes to, and `producer` the content
  * producer its writes record (`generated.by`; the actor when absent). `edgeSource` replaces
  * Core's in-memory edge source, one per operation, and `linksOf` gives the graph its links from the
- * same index. With `relationshipScope` (a bundle id naming this folder), a bundle too large for the
- * whole graph pages its relationships through the edge source, with cursors that name that scope.
+ * same index. With `relationshipScope` (a bundle id naming this folder), new relationship pages
+ * use the edge source, with cursors that name that scope.
  * A write that drops a link is refused, as on every door that has not asked the person. Writes run
  * `convention_schema`: nothing else checks a folder's Conventions. */
 export function localPorts(
@@ -310,7 +312,8 @@ export function localPorts(
   } = {},
 ) {
   const offered = options.operations ?? localOperations.map(({ contract }) => contract.id);
-  const edges = (selection?: EdgeSelectionV1) => (options.edgeSource ?? localEdgeSource)(store, selection);
+  const buildEdges = options.edgeSource ?? localEdgeSource;
+  const edges = (selection?: EdgeSelectionV1) => buildEdges(store, selection);
   const ports = {
     store,
     recipeSources: options.recipeSources ?? [builtinRecipeSource()],
@@ -323,7 +326,17 @@ export function localPorts(
       return edges();
     },
     get relationshipsBeyondGraph(): RelationshipsBeyondGraph | undefined {
-      return options.relationshipScope === undefined ? undefined : { get edges() { return edges(); }, bundleId: options.relationshipScope };
+      if (options.relationshipScope === undefined) return undefined;
+      return {
+        bundleId: options.relationshipScope,
+        get edges() {
+          return buildEdges(store, undefined, {
+            validateEdition(edition) {
+              if (!modelEditionSchema.safeParse(edition).success) throw new OperationRefusal("validation_failed");
+            },
+          });
+        },
+      };
     },
     listFolder: localFolderLister(store),
     // Every id, whatever the maximum: the graph refuses a list longer than its own.

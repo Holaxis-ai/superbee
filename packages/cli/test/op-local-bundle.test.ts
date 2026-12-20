@@ -9,6 +9,7 @@ import path from "node:path";
 
 import { versionOfBytes } from "@superbee/core";
 import { FilesystemBackend, localInventoryFingerprint } from "@superbee/core/filesystem";
+import { LocalSearchIndexUnavailableError, openLocalSearchIndex } from "@superbee/core/search-index";
 import { localOperations, localPorts } from "@superbee/operations/local";
 import { decode } from "@toon-format/toon";
 
@@ -132,6 +133,51 @@ test("list and local query pages share current heads without opening files beyon
       { limit: 1, ...(after ? { after } : {}) }, { search: { home: where.dir } });
     assert.ok(result.ok);
     assert.deepEqual(files(), [after ? path.join("tasks", "a.md") : path.join("people", "bob.md")]);
+  }
+});
+
+test("a warm local relationship page opens no unchanged documents and sees edits and deletions", async t => {
+  const { dir, home } = await bundle();
+  const store = new FilesystemBackend(dir);
+  const now = Date.now;
+  t.mock.method(Date, "now", () => now() + 4000);
+  if (process.platform === "linux") t.mock.method(fs, "statfs", async () => ({ type: 0xef53 }));
+  const trusted = await localInventoryFingerprint(store, []) !== undefined;
+  const run = (id: string, input: object) => runLocalOperation({ root: dir, backend: store }, id, input, { search: { home } });
+  const read = () => run("documents.relationships.v1", { documentId: "people/bob" });
+  assert.ok((await run("documents.edges.v1", { to: "people/bob" })).ok);
+  const opened = t.mock.method(fs, "open");
+  const first = await read();
+  assert.ok(first.ok);
+  assert.deepEqual(first.data, { links: [
+    { documentId: "tasks/a", title: "Hive inspection", label: "Bob", direction: "incoming" },
+    { documentId: "tasks/b", title: "Order jars", label: "owner", direction: "incoming" },
+  ] });
+  if (trusted) assert.deepEqual(opened.mock.calls.map(call => path.relative(dir, String(call.arguments[0])))
+    .filter(file => /^(tasks|people)[/\\].*\.md$/.test(file)), []);
+  await writeFile(path.join(dir, "tasks/a.md"), "---\ntype: Task\n---\nNo link.\n");
+  await fs.unlink(path.join(dir, "tasks/b.md"));
+  const after = await read();
+  assert.ok(after.ok);
+  assert.deepEqual(after.data, { links: [] });
+});
+
+test("relationship validation uses the root the edge reader observes, including memory fallback", async () => {
+  for (const disk of [true, false]) {
+    const { dir, home } = await bundle();
+    const answer = await runLocalOperation({ root: dir }, "documents.relationships.v1", { documentId: "people/bob" }, {
+      search: {
+        home,
+        stderr: () => {},
+        openIndex: async options => {
+          await writeFile(path.join(dir, "index.md"), '---\nokf_version: "9.9"\n---\n');
+          if (!disk) throw new LocalSearchIndexUnavailableError("index-unusable");
+          return openLocalSearchIndex(options);
+        },
+      },
+    });
+    assert.ok(!answer.ok);
+    assert.equal(answer.error.code, "validation_failed");
   }
 });
 

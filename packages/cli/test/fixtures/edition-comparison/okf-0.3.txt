@@ -1793,9 +1793,9 @@ exit 0
 | data:
 |   links[4]{documentId,title,label,direction}:
 |     docs/target,Link target,target,outgoing
-|     docs/target,Link target,the target,outgoing
 |     docs/target,Link target,target again,outgoing
 |     docs/target,Link target,root target,outgoing
+|     docs/target,Link target,the target,outgoing
 -- stderr: empty
 -- files: unchanged
 

@@ -1,6 +1,4 @@
-/** `documents.relationships.v1`: one page of a document's direct links, from a door's relationship
- * index when it has one, else projected from the whole graph; a local door may page a bundle too
- * large for the graph through its edge source. */
+/** One page of direct links. A graph offset always resumes against its original graph. */
 import type { z } from "zod";
 import type { EdgeSource } from "@superbee/core/edges";
 import { relationshipPage, type RelationshipPageReader } from "@superbee/core/relationships";
@@ -20,15 +18,8 @@ export interface RelationshipsBeyondGraph {
   readonly bundleId: string;
 }
 
-/**
- * The graph's ports, and optionally `readRelationshipPage`: a door's relationship index (Core's
- * `RelationshipPageReader`). With it, only the index answers, its cursor names `bundleId` (which the
- * door must give), and `validateSnapshot` runs after the page. Without it, the page is projected
- * from `bundles.graph.v1`'s read, and its cursor is bound to that graph's `readIdentity`. With
- * `relationshipsBeyondGraph` too, a bundle the graph refuses as too large is paged instead through
- * Core's `relationshipPage` over that edge source, with an index cursor naming its `bundleId`; every
- * bundle the graph answers is answered as before.
- */
+/** A dedicated page reader owns all cursors for its bundle. A scoped local edge source
+ * answers new pages and seeks. Unscoped readers and existing offsets use the graph. */
 export interface RelationshipsPorts extends GraphPorts {
   readonly readRelationshipPage?: RelationshipPageReader;
   readonly relationshipsBeyondGraph?: RelationshipsBeyondGraph;
@@ -91,29 +82,24 @@ async function fromIndex(read: RelationshipPageReader, bundleId: string, { docum
 export const documentsRelationships = defineOperation(
   documentsRelationshipsContract,
   async (ports: RelationshipsPorts, input, context) => {
+    let page: Page;
     if (ports.readRelationshipPage) {
       if (ports.bundleId === undefined) throw new Error("A relationship index needs the bundleId its cursor names");
-      const page = await fromIndex(ports.readRelationshipPage, ports.bundleId, input);
-      checkActive(context);
-      await ports.validateSnapshot?.();
-      checkActive(context);
-      return page;
+      page = await fromIndex(ports.readRelationshipPage, ports.bundleId, input);
+    } else {
+      const local = ports.relationshipsBeyondGraph;
+      if (!local || (input.cursor && "offset" in input.cursor))
+        return project(await readGraph(ports, false, context), input);
+
+      page = await fromIndex(
+        (documentId, limit, after) => readEdgeAnswer(local, context, edges => relationshipPage(edges, documentId, limit, after)),
+        local.bundleId,
+        input,
+      );
     }
-    const beyond = ports.relationshipsBeyondGraph;
-    const fromEdges = () => readEdgeAnswer(beyond!, context, async (edges) => {
-      const read: RelationshipPageReader = (documentId, limit, after) => relationshipPage(edges, documentId, limit, after);
-      const page = await fromIndex(read, beyond!.bundleId, input);
-      checkActive(context);
-      return page;
-    });
-    // A cursor from an edge-source page continues there.
-    if (beyond && input.cursor && "after" in input.cursor) return fromEdges();
-    try {
-      return project(await readGraph(ports, false, context), input);
-    } catch (error) {
-      // Only a first page the graph refuses as too large: a graph cursor stays the graph's.
-      if (!beyond || input.cursor || !(error instanceof OperationRefusal && error.code === "result_too_large")) throw error;
-      return fromEdges();
-    }
+    checkActive(context);
+    await ports.validateSnapshot?.();
+    checkActive(context);
+    return page;
   },
 );

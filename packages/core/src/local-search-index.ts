@@ -38,7 +38,7 @@ import type { EdgeHeadV1, EdgePositionV1, EdgeSelectionV1, EdgeSource, EdgeStepV
 import { assertWalkBounds } from "./edges/walk.js";
 import { type DocumentNames, documentReaders, queryRoot, withReads } from "./head-query.js";
 import { edgeInventory } from "./edges/inventory.js";
-import { confirmEdgeInventory, deriveRelationshipSource, readBundleOkfVersion } from "./engine.js";
+import { confirmEdgeInventory, deriveRelationshipSource, readEdgeEdition, type EdgeScanOptions } from "./engine.js";
 import { InvalidInputError } from "./errors.js";
 import { headsDigest } from "./heads-digest.js";
 import { sha256HexOfUtf8 } from "./sha256.js";
@@ -157,9 +157,8 @@ export interface LocalSearchIndexV1 extends SearchSource {
    * and walks return pending and require a new, unrestricted source.
    * Stopping the initial refresh rejects this source. A new source rechecks any committed batches.
    */
-  edgeSource(options?: {
+  edgeSource(options?: EdgeScanOptions & {
     readonly selection?: EdgeSelectionV1;
-    readonly onSkip?: (skip: SkippedDoc) => void;
     readonly stop?: SearchStopV1;
   }): EdgeSource;
   /**
@@ -254,9 +253,11 @@ export async function openLocalSearchIndexWith(
     }
   };
 
-  const refreshIndex = async (links: boolean, stop?: SearchStopV1, scope?: ReturnType<typeof edgeScope>) => {
+  const refreshIndex = async (
+    links: boolean, stop?: SearchStopV1, scope?: ReturnType<typeof edgeScope>, validateEdition?: EdgeScanOptions["validateEdition"],
+  ) => {
     stopIfAsked(stop);
-    const listed = await refresh(db, { backend, cacheDocumentHeads, onBuild }, contentStamp, links, stop, scope);
+    const listed = await refresh(db, { backend, cacheDocumentHeads, onBuild }, contentStamp, links, stop, scope, validateEdition);
     stopIfAsked(stop);
     return listed;
   };
@@ -275,7 +276,7 @@ export async function openLocalSearchIndexWith(
       const snapshot = () =>
         (opened ??= typed(() =>
           recovering(async () => {
-            const listed = await refreshIndex(true, options.stop, scope);
+            const listed = await refreshIndex(true, options.stop, scope, options.validateEdition);
             return openEdgeSnapshot(db, backend, listed, options.onSkip);
           }),
         ));
@@ -687,13 +688,14 @@ async function refresh(
   links: boolean,
   stop?: SearchStopV1,
   scope?: ReturnType<typeof edgeScope>,
+  validateEdition?: EdgeScanOptions["validateEdition"],
 ): Promise<Listed> {
   const observed = readMeta(db);
   // The edition decides how every document parses, so a change re-derives every row.
   const folder = backend instanceof FilesystemBackend ? backend : undefined;
   const context = folder && catalogContext(folder);
   const root = cacheDocumentHeads && folder && context && !customStamp ? queryRoot(folder) : undefined;
-  const okfVersion = root ? await root.edition() : await readBundleOkfVersion(backend, { allowMalformedRoot: true });
+  const okfVersion = await readEdgeEdition(root ? { readReserved: root.index } : backend, validateEdition);
   const contentStamp = customStamp ??
     (folder ? (id: string) => filesystemDocumentStamp(folder, id) : async () => undefined);
   const headRoot = root ? (await root.index())?.version ?? "" : undefined;

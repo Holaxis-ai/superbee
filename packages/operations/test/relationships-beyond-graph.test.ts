@@ -1,9 +1,7 @@
-// `documents.relationships.v1` on a local door with a relationship scope: a bundle the whole graph
-// refuses as too large is paged through the door's edge source (Core's `relationshipPage`), with
-// index cursors naming the scope; a bundle the graph answers is answered exactly as without it.
+// A scoped local relationship page uses the same edge reader on both sides of the graph limit.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { edgeSourceFromBackend } from "@superbee/core/engine";
@@ -49,12 +47,25 @@ async function withFolder(documents: number, body: (store: FilesystemBackend, ro
   }
 }
 
-test("under the graph's ceiling a relationship scope changes no answer or cursor", async () => {
-  await withFolder(400, async (store) => {
-    for (const n of [0, 1, 3, 44]) {
-      const id = linkedId(n);
-      assert.deepEqual(await pages(localPorts(store, { relationshipScope: SCOPE }), id), await pages(localPorts(store), id), id);
-    }
+test("scoped relationships seek on new reads but resume existing graph offsets against their original graph", async () => {
+  await withFolder(400, async (store, root) => {
+    const documentId = linkedId(0);
+    const graph = await pages(localPorts(store), documentId);
+    const cursor = graph[0]!.data!.next!;
+    assert.equal(cursor.offset, 30);
+    const scoped = localPorts(store, { relationshipScope: SCOPE });
+    const run = (cursor: unknown) => relationships.answer({ documentId, cursor }, scoped, context()) as Promise<Answer>;
+    assert.deepEqual(await run(cursor), graph[1]);
+    const indexed = await pages(scoped, documentId);
+    const next = indexed[0]!.data!.next!;
+    assert.equal(next.bundleId, SCOPE);
+    const rows = (answers: Answer[]) => answers.flatMap(answer => answer.data!.links.map(row => JSON.stringify(row))).sort();
+    assert.deepEqual(rows(indexed), rows(graph));
+
+    await writeFile(path.join(root, "notes/new.md"), "---\ntitle: Untyped\n---\n");
+    assert.equal((await pages(scoped, "notes/new"))[0]!.error?.code, "document_not_found");
+    assert.equal((await run(cursor)).error?.code, "invalid_input");
+    assert.deepEqual(await run(next), indexed[1]);
   });
 });
 
@@ -64,6 +75,11 @@ test("over the graph's ceiling a local door pages through its edge source, from 
     const index = await openLocalSearchIndex({ backend: store, root, indexPath: path.join(state, "index.sqlite") });
     try {
       const memory = await edgeSourceFromBackend(store, { onSkip: () => {} });
+      const ports = localPorts(store, { relationshipScope: SCOPE });
+      const disk = localPorts(store, {
+        relationshipScope: SCOPE,
+        edgeSource: (_, selection, scan) => index.edgeSource({ ...scan, ...(selection && { selection }) }),
+      });
       for (const n of [0, 1, 2, 10, 44, 1_099]) {
         const id = linkedId(n);
         // Core's page reader over the same edges, read whole.
@@ -72,8 +88,8 @@ test("over the graph's ceiling a local door pages through its edge source, from 
         const expected = whole.status === "ready"
           ? whole.rows.map(({ documentId, title, label, direction }) => ({ documentId, title: (title?.trim() || documentId).slice(0, 256), label: label.slice(0, 256), direction }))
           : [];
-        for (const ports of [localPorts(store, { relationshipScope: SCOPE }), localPorts(store, { relationshipScope: SCOPE, edgeSource: () => index.edgeSource({ onSkip: () => {} }) })]) {
-          const answers = await pages(ports, id);
+        for (const reader of [ports, disk]) {
+          const answers = await pages(reader, id);
           assert.ok(answers.every((answer) => answer.ok), id);
           assert.deepEqual(answers.flatMap((answer) => answer.data!.links), expected, id);
           for (const answer of answers.slice(0, -1)) {
@@ -82,7 +98,6 @@ test("over the graph's ceiling a local door pages through its edge source, from 
           }
         }
       }
-      const ports = localPorts(store, { relationshipScope: SCOPE });
       const run = (input: unknown) => relationships.answer(input, ports, context()) as Promise<Answer>;
       assert.equal((await run({ documentId: "ghost/missing-1" })).error?.code, "document_not_found");
       const first = await run({ documentId: linkedId(0) });
@@ -92,6 +107,9 @@ test("over the graph's ceiling a local door pages through its edge source, from 
       // A graph cursor is the graph's: refused as the graph refuses this bundle.
       const graphCursor = { readIdentity: `sha256:${"a".repeat(64)}`, documentId: linkedId(0), offset: 30 };
       assert.equal((await run({ documentId: linkedId(0), cursor: graphCursor })).error?.code, "result_too_large");
+      await writeFile(path.join(root, "notes/broken.md"), "---\ntitle: [\n---\n");
+      for (const reader of [ports, disk])
+        assert.equal((await pages(reader, linkedId(0)))[0]!.error?.code, "validation_failed");
     } finally {
       index.close();
     }

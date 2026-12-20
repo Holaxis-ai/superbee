@@ -101,6 +101,19 @@ Not here yet: `documents.relationships.v1` (its cursor names its bundle, and cha
 its schema), `bundles.graph.v1` (its read identity covers a door's bundle key, and it reads a
 door's graph index and cache), `bundles.inspect.v1` and `bundles.list.v1`.
 
+## Local relationship pages
+
+With a `relationshipScope`, new `documents.relationships.v1` reads use Core's edge source at every
+bundle size. As in indexed Views, these pages include graph nodes only (typed concepts in OKF 0.3).
+They sort by direction, neighbor ID in Unicode code point order and full label key. Cursors seek
+after that position in the current folder, so edits can change later pages. A missing node returns
+`document_not_found`. A malformed root, unknown edition or malformed document refuses the page
+even on a large bundle. Use `documents.edges.v1` for diagnostic reads that can skip broken documents.
+
+Pass cursors back unchanged. An existing graph offset still uses its original graph order and
+requires its original read identity. Graph-only callers keep that behavior. A dedicated
+`readRelationshipPage` provider continues to own all its pages and cursors.
+
 ## Local document heads
 
 A document head contains its ID, version and full frontmatter. Operations owns matching,
