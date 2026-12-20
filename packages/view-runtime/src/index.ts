@@ -730,6 +730,7 @@ export function createWorkspaceViewServices(options: {
   actor?: string;
   renderDocument: BridgeDocumentRenderer;
   runEdges?: BridgeServiceOptions["runEdges"];
+  readRelationshipPage?: BridgeServiceOptions["readRelationshipPage"];
 }) {
   const launches = new PageLaunchRegistry();
   const durableAuthorizations =
@@ -752,6 +753,7 @@ export function createWorkspaceViewServices(options: {
       mode: "local-mcp",
     }),
     renderDocument: options.renderDocument,
+    ...(options.readRelationshipPage ? { readRelationshipPage: options.readRelationshipPage } : {}),
     ...(options.runEdges ? { runEdges: options.runEdges } : {}),
     // The MCP frame navigates on open-page and delivers polled deltas as change events.
     host: {

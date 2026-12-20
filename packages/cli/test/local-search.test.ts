@@ -15,12 +15,12 @@ import {
   type LocalSearchIndexUnavailableReason,
   type openLocalSearchIndex,
 } from "@superbee/core/search-index";
-import { localOperations } from "@superbee/operations/local";
+import { EdgeSourceMoved, localOperations } from "@superbee/operations/local";
 
 import { link } from "../src/commands/link.js";
 import { search } from "../src/commands/search.js";
 import { CliError, EXIT } from "../src/errors.js";
-import { cliOperationContext, localBundlePorts, runLocalOperation } from "../src/local-operations.js";
+import { cliOperationContext, localBundlePorts, localRelationshipReader, runLocalOperation } from "../src/local-operations.js";
 import { localReader, SEARCH_INDEX_DIR_NAME, searchIndexPath, type LocalSearchDeps } from "../src/local-search.js";
 import { canonicalUserStateDir } from "../src/user-state.js";
 
@@ -471,13 +471,12 @@ test("a bundle over the old 64 MiB in-memory cap searches; without the index it 
     await cleanup();
   }
 });
-for (const operation of ["connected", "edges"] as const) {
+for (const operation of ["connected", "edges", "neighborhood"] as const) {
   test(`local ${operation} keeps titles and destinations together and retries at most one whole answer`, async () => {
     const { dir, home, cleanup } = await fixture();
     const { openLocalSearchIndex: open } = await import("@superbee/core/search-index");
     const { openBundle } = await import("../src/bundle.js");
     const bundle = await openBundle(dir);
-    const op = localOperations.find((entry) => entry.contract.id === `documents.${operation}.v1`)!;
     const id = "notes/alpha";
     const edit = (target: string) => writeFile(path.join(dir, "notes/alpha.md"),
       `---\ntype: Note\ntitle: points to ${target}\n---\n[next](../${target}.md)\n`);
@@ -507,11 +506,26 @@ for (const operation of ["connected", "edges"] as const) {
             };
             return {
               ...source,
-              heads: ids => operation === "connected" && ids.length ? after(source.heads(ids)) : source.heads(ids),
+              heads: ids => operation !== "edges" && ids.length ? after(source.heads(ids)) : source.heads(ids),
               edges: (...args) => operation === "edges" ? after(source.edges(...args)) : source.edges(...args),
             };
           } };
         };
+        if (operation === "neighborhood") {
+          const read = localRelationshipReader(bundle, { search: { home, openIndex: racing } });
+          const skipped: { id: string; reason: string }[] = [];
+          if (changes === 2) {
+            await assert.rejects(read(id, undefined, skipped), EdgeSourceMoved);
+          } else {
+            const page = await read(id, undefined, skipped);
+            assert.equal(page.status, "ready");
+            assert.deepEqual(page.rows.map(row => row.documentId), [changes ? "tasks/jars" : "notes/beta"]);
+            assert.deepEqual(skipped.map(row => row.id), ["broken/bad"], "only the successful attempt reports skips");
+          }
+          assert.equal(sources, changes ? 2 : 1);
+          continue;
+        }
+        const op = localOperations.find((entry) => entry.contract.id === `documents.${operation}.v1`)!;
         const ports = localBundlePorts(bundle, { search: { home, openIndex: racing } });
         try {
           const input = operation === "connected" ? { documentId: id, hops: 1 } : { from: id, to: ["notes/beta", "tasks/jars"], titles: "from" };

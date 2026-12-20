@@ -85,8 +85,8 @@ import {
   type LinkAddPorts,
   type SavedWrite,
 } from "@superbee/operations";
-import { EdgeSourceMoved, readEdgeAnswer } from "@superbee/operations/local";
-import { cliOperationContext, localBundlePorts, guardedForWrites, operationFailure, runWhole, runLenient } from "../local-operations.js";
+import { EdgeSourceMoved } from "@superbee/operations/local";
+import { cliOperationContext, readLocalEdges, guardedForWrites, operationFailure, runWhole, runLenient } from "../local-operations.js";
 import { commandQuoted, commandToken } from "../command-text.js";
 import { linkConnected } from "./link-connected.js";
 
@@ -1098,13 +1098,10 @@ async function commandEdges<T>(
   scope: EdgeFilter,
   collect: (read: (selection: EdgeFilter) => Promise<Edge[]>) => Promise<T>,
 ): Promise<T> {
-  const ports = localBundlePorts(bundle, { search: deps, onEdgeSkip: row => skipped.push(row) });
-  const context = cliOperationContext();
   try {
     // Bind all pages and any near-miss hint to the same endpoints. The hint
     // can ask for all labels, so only narrow the individual pages by text.
-    return await readEdgeAnswer(ports, context, async (edges) => {
-      skipped.length = 0;
+    return await readLocalEdges(bundle, skipped, (edges, context) => {
       return collect(async (selection) => {
         const rows: Edge[] = [];
         let after: string | undefined;
@@ -1115,11 +1112,9 @@ async function commandEdges<T>(
         } while (after !== undefined);
         return sortEdges(rows);
       });
-    }, edgeSelection(scope));
+    }, { search: deps, selection: edgeSelection(scope) });
   } catch (error) {
     throw classifyBundleError(operationFailure(error));
-  } finally {
-    ports.close();
   }
 }
 

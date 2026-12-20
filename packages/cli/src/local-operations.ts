@@ -5,6 +5,9 @@
 // Unrelated to `local-plugin-run.ts`, which runs trusted plugin code bound by `op bind --local`.
 import { versionOfBytes, type Bundle, type SkippedDoc } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
+import type { EdgeSelectionV1, EdgeSource } from "@superbee/core/edges";
+import { assertReadableConceptId } from "@superbee/core/engine";
+import { MAX_RELATIONSHIP_PAGE_ROWS, relationshipPage, type RelationshipPosition } from "@superbee/core/relationships";
 import type { StorageBackend } from "@superbee/core/storage";
 import {
   OperationRefusal,
@@ -19,7 +22,7 @@ import {
   type RefusalAnswer,
   type ViewRow,
 } from "@superbee/operations";
-import { localHistoryReader, localOperations, localPorts, selectViews, type LocalPorts } from "@superbee/operations/local";
+import { localHistoryReader, localOperations, localPorts, readEdgeAnswer, selectViews, type LocalPorts } from "@superbee/operations/local";
 import { operationTool, type OperationTool } from "@superbee/operations/tools";
 import type { z } from "zod";
 import { assertActorAcceptedByBundle } from "./actor.js";
@@ -76,6 +79,33 @@ export function localBundlePorts(
   // Defined, not spread: `search` is a getter that hands each run its own source.
   return Object.defineProperty(ports, "close", { value: () => local.close(), enumerable: false }) as LocalPorts & {
     readonly close: () => void;
+  };
+}
+
+/** Buffer one answer on one source. An index move discards its skips along with its rows. */
+export async function readLocalEdges<T>(
+  bundle: Bundle,
+  skipped: SkippedDoc[],
+  read: (edges: EdgeSource, context: OperationContext) => Promise<T>,
+  options: { search?: LocalSearchDeps; signal?: AbortSignal; selection?: EdgeSelectionV1 } = {},
+): Promise<T> {
+  const ports = localBundlePorts(bundle, { ...options, onEdgeSkip: row => skipped.push(row) });
+  const context = cliOperationContext(options.signal);
+  try {
+    return await readEdgeAnswer(ports, context, edges => {
+      skipped.length = 0;
+      return read(edges, context);
+    }, options.selection);
+  } finally {
+    ports.close();
+  }
+}
+
+/** Views seek by full label key and report skipped documents, unlike the operation's wire reply. */
+export function localRelationshipReader(bundle: Bundle, options: { search?: LocalSearchDeps; signal?: AbortSignal } = {}) {
+  return (documentId: string, after: RelationshipPosition | undefined, skipped: SkippedDoc[]) => {
+    assertReadableConceptId(documentId);
+    return readLocalEdges(bundle, skipped, edges => relationshipPage(edges, documentId, MAX_RELATIONSHIP_PAGE_ROWS, after), options);
   };
 }
 

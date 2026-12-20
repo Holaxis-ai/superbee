@@ -26,6 +26,7 @@ import {
   type Bundle,
   type Frontmatter,
 } from "@superbee/core";
+import type { IndexedRelationshipPage } from "@superbee/core/relationships";
 import { backendFor } from "@superbee/core/bundle-ops";
 import { isAnyRegistryId, parseRegistration, type BridgeCapability } from "@superbee/core/page";
 import { bundlesModel, documentsEdges, documentsQuery, documentsRead, runOperation } from "@superbee/operations";
@@ -252,6 +253,9 @@ export interface BridgeServiceOptions {
   renderDocument: BridgeDocumentRenderer;
   /** The host's indexed edge read on this bundle. Standalone hosts read from the store. */
   runEdges?: (operation: typeof documentsEdges.id, input: Record<string, unknown>) => Promise<unknown>;
+  readRelationshipPage?: (
+    documentId: string, after: RelationshipPosition | undefined, skipped: SkippedDocument[],
+  ) => Promise<IndexedRelationshipPage>;
   /** Declared to every View in `hello`; the runtime that embeds the service owns kind and capabilities. */
   host: BridgeHostDescriptor;
   /** Host extension capabilities answered through the reserved `host` request. */
@@ -507,9 +511,11 @@ export class BridgeService {
     }
     const skipped: SkippedDocument[] = [];
     const after = relationshipPosition(request) ?? undefined;
-    const page = await readRelationshipPage(this.options.bundle, request.docId, MAX_RELATIONSHIP_PAGE_ROWS, after, {
-      onSkip: (row) => skipped.push(row),
-    });
+    const page = await (this.options.readRelationshipPage
+      ? this.options.readRelationshipPage(request.docId, after, skipped)
+      : readRelationshipPage(this.options.bundle, request.docId, MAX_RELATIONSHIP_PAGE_ROWS, after, {
+          onSkip: row => skipped.push(row),
+        }));
     if (page.status === "not_found") {
       return { reply: errorMessage(request.bridge, request.id, "NOT_FOUND", "the document is not available") };
     }

@@ -5,10 +5,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, realpath, rm, writeFile, mkdir, stat } from "node:fs/promises";
+import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { initBundle, trustTier } from "@superbee/core";
+import { initBundle, trustTier, versionOfBytes } from "@superbee/core";
+import { FilesystemBackend, localInventoryFingerprint } from "@superbee/core/filesystem";
 import { localOperations } from "@superbee/operations/local";
 import { OPERATION_TOOLS } from "@superbee/operations/tools";
 
@@ -133,6 +135,53 @@ type: Note
     await link("mentions");
     assert.deepEqual((await read())?.result, { edges: expected("mentions"), count: 1 });
     workspace.close(view.id);
+  });
+});
+
+test("View neighborhoods reuse the local index across pages, with fresh access and endpoints", async (t) => {
+  const { home, dir } = await folder(t);
+  await withIsolatedUserEnv(home, async () => {
+    const workspace = await openViewWorkspace("directory", dir, { actor: "process:agent-test" });
+    const view = await workspace.open({ title: "Neighbors", html: "<p>Links</p>", access: "bundle-read" });
+    const request = { bridge: "v0", type: "relationships", id: "r", docId: "notes/offsite" };
+    const read = async (cursor?: unknown) => (await workspace.request(view.id, { ...request, ...(cursor === undefined ? {} : { cursor }) })).reply;
+    const labels = Array.from({ length: 31 }, (_, i) => "a".repeat(260) + i);
+    const file = path.join(dir, "notes", "agenda.md");
+    await writeFile(file, "---\ntype: Note\n---\n" + [...labels, ...labels].map(label => `[${label}](offsite.md)`).join("\n"));
+    await writeFile(path.join(dir, "bad.md"), "---\ntype: [\n---\n");
+    assert.equal((await read())?.type, "error");
+    await workspace.approve(view.id);
+    // Move beyond the filesystem stamp safety window before warming the index.
+    const now = Date.now;
+    t.mock.method(Date, "now", () => now() + 4000);
+    if (process.platform === "linux") t.mock.method(fs, "statfs", async () => ({ type: 0xef53 }));
+    const trusted = await localInventoryFingerprint(new FilesystemBackend(dir), []) !== undefined;
+    const first = await read();
+    assert.equal(first?.type, "relationships:result", JSON.stringify(first?.error));
+    const page = first!.result as { rows: unknown[]; cursor: unknown; skipped: { id: string }[] };
+    assert.deepEqual(page.skipped.map(row => row.id), ["bad"]);
+    const rows = labels.map(label => ({
+      direction: "incoming", documentId: "notes/agenda", label: label.slice(0, 256), labelKey: versionOfBytes(label), title: null,
+    })).sort((a, b) => a.labelKey < b.labelKey ? -1 : 1);
+    assert.deepEqual(page.rows, rows.slice(0, 30));
+    const opened = t.mock.method(fs, "open");
+    const next = await read(page.cursor);
+    opened.mock.restore();
+    assert.deepEqual(next?.result, { documentId: request.docId, rows: rows.slice(30), skipped: page.skipped });
+    const reads = opened.mock.calls.filter(call => path.basename(String(call.arguments[0])) === "agenda.md");
+    if (trusted) assert.equal(reads.length, 0, "a warm neighborhood must not reopen the unchanged linking document");
+    const index = await searchIndexPath(canonicalUserStateDir(home), dir);
+    assert.ok((await stat(index)).size > 0);
+    await rm(file);
+    assert.deepEqual((await read())?.result, { documentId: request.docId, rows: [], skipped: page.skipped });
+    // With private state unavailable the original reader must still give exactly the same reply.
+    await rm(path.dirname(index), { recursive: true });
+    await writeFile(path.dirname(index), "occupied");
+    assert.deepEqual((await read())?.result, { documentId: request.docId, rows: [], skipped: page.skipped });
+    await rm(path.join(dir, "notes", "offsite.md"));
+    assert.partialDeepStrictEqual(await read(), { type: "error", error: { code: "NOT_FOUND" } });
+    workspace.close(view.id);
+    assert.equal((await read())?.type, "error");
   });
 });
 
