@@ -123,13 +123,24 @@ test("link show and link list read through the same index, and in memory with on
       return { out, err };
     };
     const stateRoot = canonicalUserStateDir(home);
-    for (const args of [["show", "notes/alpha"], ["list"], ["list", "--to", "notes/alpha"], ["list", "--from", "notes/", "--text", "owner"]]) {
+    for (const args of [["show", "notes/alpha"], ["list"], ["list", "--to", "notes/alpha"]]) {
       const disk = await read(args, { home });
       const memory = await read(args, { home, openIndex: unavailable() });
       assert.equal(disk.out, memory.out, args.join(" "));
       assert.equal(disk.err, "", args.join(" "));
       assert.match(memory.err, /^note: the local index is unavailable \(sqlite-unavailable: .*\); reading links in memory instead\.\n$/);
       assert.deepEqual(JSON.parse(disk.out).skipped, [{ id: "broken/bad", reason: JSON.parse(disk.out).skipped[0].reason }]);
+    }
+    // A filtered read reports a broken source in its folder, even when the
+    // label misses, but does not report the unrelated broken/bad above.
+    await writeFile(path.join(dir, "notes/broken.md"), "---\ntitle: [unclosed\n---\n");
+    for (const text of ["owner", "missing"]) {
+      const args = ["list", "--from", "notes/", "--text", text];
+      const disk = JSON.parse((await read(args, { home })).out);
+      assert.deepEqual(disk, JSON.parse((await read(args, { home, openIndex: unavailable() })).out));
+      assert.deepEqual(disk.skipped.map((row: { id: string }) => row.id), ["notes/broken"]);
+      if (text === "missing") assert.match(disk.help.join(" "), /owner/);
+      else assert.deepEqual(disk.edges, [{ from: "notes/beta", to: "people/bob", text }]);
     }
     await stat(await searchIndexPath(stateRoot, dir));
     // An edit outside the CLI is seen on the next read.

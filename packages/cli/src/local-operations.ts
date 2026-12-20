@@ -3,7 +3,7 @@
 // decides who may read: a local bundle is the person's own folder, so the ports are the whole store.
 //
 // Unrelated to `local-plugin-run.ts`, which runs trusted plugin code bound by `op bind --local`.
-import { versionOfBytes, type Bundle } from "@superbee/core";
+import { versionOfBytes, type Bundle, type SkippedDoc } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
 import type { StorageBackend } from "@superbee/core/storage";
 import {
@@ -48,6 +48,7 @@ export function localBundlePorts(
     readonly actor?: string;
     readonly producer?: string;
     readonly search?: LocalSearchDeps;
+    readonly onEdgeSkip?: (row: SkippedDoc) => void;
     readonly operations?: readonly string[];
   } = {},
 ): LocalPorts & { readonly close: () => void } {
@@ -59,7 +60,7 @@ export function localBundlePorts(
     searchScope: versionOfBytes(bundle.root),
     searchSource: async () => local.source(store),
     // As Core's in-memory source for an operation: an unreadable document has no links.
-    edgeSource: (_, selection) => local.edges(store, { onSkip: () => {}, ...(selection && { selection }) }),
+    edgeSource: (_, selection) => local.edges(store, { onSkip: options.onEdgeSkip ?? (() => {}), ...(selection && { selection }) }),
     linksOf: (documents, okfVersion) => local.linksOf(store, documents, okfVersion),
     relationshipScope: localRelationshipScope(bundle.root),
     recipeSources: operationsDoorRecipeSources(),

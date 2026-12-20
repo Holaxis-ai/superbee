@@ -427,7 +427,9 @@ verbs; a reserved file keeps the hand merge. Evidence: `packages/cli/test/sync-g
 
 In a local bundle or Git board, one unreadable document does not stop whole-bundle reads: `list`,
 `query`, `search`, `index generate`, `link list`, `link show`, `status` and `kinds --coverage`
-skip and report it; `view list` leaves it out. `doc read`, `doc update` and `doc field` on that
+skip and report it. With `link list --from`, `skipped` covers unreadable documents encountered
+among the selected sources and targets. A target-only query still checks every potential source.
+`view list` leaves unreadable documents out. `doc read`, `doc update` and `doc field` on that
 document fail with the same `RUNTIME` error. Editing its frontmatter in the file or
 `doc delete <id>` clears it.
 
