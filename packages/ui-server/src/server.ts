@@ -46,6 +46,7 @@ import {
   ViewNotFoundError,
   type ActionTerminalResult,
   type BridgeDocumentRenderer,
+  type BridgeServiceOptions,
   type BridgeOutcome,
   type PageLaunch,
   type ViewAuthorizationStore,
@@ -102,6 +103,7 @@ interface CommonUiServerOptions {
   bundle: Bundle;
   /** Consumer-owned canonical document renderer; this host never imports presentation code. */
   renderDocument: BridgeDocumentRenderer;
+  relationshipReader?: (signal: AbortSignal) => NonNullable<BridgeServiceOptions["readRelationshipPage"]>;
   /**
    * Consumer-owned rendering of a runnable command that reopens one document. The runtime never
    * assembles shell text: quoting and source selection belong to the CLI that launched it.
@@ -1084,6 +1086,7 @@ export async function bootUiServer(options: UiServerOptions): Promise<UiServerHa
   const launches = new PageLaunchRegistry();
   const authorizations = options.viewAuthorization ?? new SessionViewAuthorizationStore();
   const bridgeAuthority = new PageBridgeLaunchAuthority(options.bundle, launches, authorizations);
+  const shutdown = new AbortController();
   const runtime: UiRuntime = {
     browserLaunches: new BrowserLaunchTickets(),
     documentOffers: new DocumentOffers(),
@@ -1094,6 +1097,7 @@ export async function bootUiServer(options: UiServerOptions): Promise<UiServerHa
       bundle: options.bundle,
       launches: bridgeAuthority,
       renderDocument: options.renderDocument,
+      ...(options.relationshipReader && { readRelationshipPage: options.relationshipReader(shutdown.signal) }),
       runEdges: (operation, input) => options.runOperation(operation, input, runtime.shutdown.signal),
       config: async () => {
         const config = await configData(options);
@@ -1120,7 +1124,7 @@ export async function bootUiServer(options: UiServerOptions): Promise<UiServerHa
       onChange: change => runtime.sse.broadcast(change),
       onError: err => process.stderr.write(`[ui watcher] ${err instanceof Error ? err.message : String(err)}\n`),
     }),
-    shutdown: new AbortController(),
+    shutdown,
     ...(options.management ? { management: managementRuntime() } : {}),
   };
 

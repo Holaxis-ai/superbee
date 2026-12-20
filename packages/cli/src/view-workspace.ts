@@ -20,6 +20,7 @@ import { folderIdentity } from "./folder-identity.js";
 import {
   localOperationTools as localTools,
   localToolOperationIds,
+  localRelationshipReader,
   runLocalOperation,
 } from "./local-operations.js";
 import {
@@ -235,6 +236,14 @@ function createViewWorkspace(
   actor?: string,
   producer?: string,
 ): ViewWorkspace {
+  // Each run opens and releases its own index handle, so overlapping searches never share one; a
+  // note about the index reaches stderr once for the workspace.
+  const searchNotes = new Set<string>();
+  const searchNote = (line: string) => {
+    if (searchNotes.has(line)) return;
+    searchNotes.add(line);
+    process.stderr.write(line);
+  };
   const {
     launches,
     durableAuthorizations: registeredAuthorizations,
@@ -247,19 +256,12 @@ function createViewWorkspace(
     authorizations: viewAuthorization,
     actor,
     renderDocument: renderDocumentToStaticHtml,
+    readRelationshipPage: localRelationshipReader(bundle, { search: { stderr: searchNote } }),
     runEdges: (operation, input) => runOperation(operation, input),
   });
   // A workspace that has accepted a handoff stays on that working copy for subsequent View
   // navigation and resume. Its existing, path-backed provider owns all access and confirmation.
   let handoffWorkingCopy: string | undefined;
-  // Each run opens and releases its own index handle, so overlapping searches never share one; a
-  // note about the index reaches stderr once for the workspace.
-  const searchNotes = new Set<string>();
-  const searchNote = (line: string) => {
-    if (searchNotes.has(line)) return;
-    searchNotes.add(line);
-    process.stderr.write(line);
-  };
   const runOperation = (operationId: string, input: unknown) =>
     runLocalOperation(bundle, operationId, input, {
       operations: localToolOperationIds(),

@@ -12,7 +12,7 @@ import { renderDocumentToStaticHtml } from "@superbee/markdown-renderer/static";
 import { deriveBundleDisplayName } from "../bundle-name.js";
 import { backendFor } from "@superbee/core/bundle-ops";
 import { selectLocalInventory } from "@superbee/operations/local";
-import { cliOperationContext, runLocalOperation } from "../local-operations.js";
+import { cliOperationContext, localRelationshipReader, runLocalOperation } from "../local-operations.js";
 import { localReader } from "../local-search.js";
 import { serveEmbeddedUiAsset } from "./assets.js";
 import { createSharingLoader, createWorkspacesLoader } from "./sharing.js";
@@ -25,6 +25,7 @@ type InjectedUiServerOption =
   | "resolveBundleDisplayName"
   | "loadSharingSummary"
   | "loadWorkspaces"
+  | "relationshipReader"
   | "runOperation"
   | "selectInventory"
   | "renderDocument";
@@ -42,6 +43,7 @@ export function bootUiServer(options: UiServerOptions): Promise<UiServerHandle> 
     loadWorkspaces: createWorkspacesLoader(options.bundle.root),
     selectInventory: (inventory, signal) =>
       selectLocalInventory(backendFor(options.bundle), inventory, cliOperationContext(signal)),
+    relationshipReader: signal => localRelationshipReader(options.bundle, { signal }),
     runOperation: (operationId, input, signal, inventory) =>
       runLocalOperation(options.bundle, operationId, input, { operations: UI_READ_OPERATIONS, signal, inventory }),
   });
