@@ -1,0 +1,37 @@
+# @superbee/publisher
+
+This optional Node 22 library renders an explicit set of approved public page values. The build takes no bundle, provider or credentials. Use a static host with directory indexes and the configured base path. Site adapters own selection and figure qualification. Only supply reviewed static SVGs. Digest checks detect changes to approved inputs and are not authorization.
+
+```js
+import { build, fingerprint } from '@superbee/publisher'
+const site = {title:'Field guide',edition:'0.3',pages:[{id:'orchard',title:'Orchard',body:'Picking pears'}]}
+const files = build(site, fingerprint(site)) // example only. Pin the reviewed digest independently.
+```
+
+Everything supplied is visible to readers, including unlisted pages, Markdown and machine-readable discovery files.
+
+## Declare agent access
+
+The static profile accepts the fields below alongside the existing selected pages. This is a publisher input. A restricted Superbee Site still uses its own authenticated builder. A request for Ask or a restricted audience fails here.
+
+```js
+const guide = {
+  title: "Orchard", edition: "0.3", audience: "public",
+  capabilities: ["webmcp"],
+  skills: ["skills/plan-a-visit"], origin: "https://orchard.example",
+  pages: [
+    { id: "hours", title: "Hours", body: "## Sunday\n\nOpen at noon." },
+    {
+      id: "skills/plan-a-visit", title: "Plan a visit",
+      skill: { type: "Skill", name: "plan-a-visit", description: "Plan a visit around opening hours." },
+      body: "Check [the schedule](../hours.md#sunday) before recommending a time."
+    }
+  ]
+}
+```
+
+Use reviewed Skill frontmatter for the three skill fields and the approved checklist as the page body. Omit skills and origin for ordinary pages. Each selected Skill gets a preview, a download and a digest in the discovery index under .well-known/agent-skills/. Check your static host serves that directory. A download requires explicit installation. Review authored prose, code samples and external links as well as the destination origin. A linked website can change after installation.
+
+WebMCP adds search_documents and read_document. On first use the browser imports Operations and fetches a digest-checked JSON copy of all final page text. The browser builds a Core index on the first search. Use this for small public sites. A larger or restricted site can keep its existing authorized endpoint. Never serve a raw bundle or assume an unlisted page is private. Serve JavaScript modules as JavaScript over HTTPS or loopback. Allow same-origin scripts and data reads in your host policy. Keep the ordinary HTML, Markdown and discovery files usable when the browser supplies no agent.
+
+The WebMCP build includes `_agents/NOTICE.txt`. Deploy the whole output, including this file and the hash-named assets. Only enabled sites load the registration script. The first tool invocation downloads all selected public text and the operation runtime. Use compression on scripts and JSON. Browser adapters can import resolveWebMcpHost, registerLocalTools and registerForwardedTools from `@superbee/publisher/webmcp` without loading the renderer.
