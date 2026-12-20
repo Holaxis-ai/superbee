@@ -110,7 +110,7 @@ export function DocPage({ docId }: { docId: string }) {
   }, [id, body, initial, pairs]);
   const backlinksQuery = useQuery({
     queryKey: ["doc-backlinks", docId],
-    queryFn: () => fetchEdges({ to: docId }),
+    queryFn: ({ signal }) => fetchEdges({ to: docId }, signal),
   });
 
   useEffect(() => {

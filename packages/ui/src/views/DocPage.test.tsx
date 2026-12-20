@@ -131,6 +131,16 @@ describe("DocPage", () => {
     } finally { runtimeQueryClient.clear(); vi.useRealTimers(); }
   });
 
+  it("releases a pending citation read when the reader leaves", async () => {
+    vi.mocked(getDoc).mockResolvedValue({ doc: { id: "notes/a", frontmatter: { type: "Note" }, body: "" }, version: "v1" });
+    vi.mocked(fetchEdges).mockReturnValueOnce(new Promise(() => {}));
+    await render("notes/a");
+    const signal = vi.mocked(fetchEdges).mock.calls[0]![1];
+    expect(signal?.aborted).toBe(false);
+    await act(async () => root.render(null));
+    expect(signal?.aborted).toBe(true);
+  });
+
   it("refreshes an in-flight early read while titles load and lets citations retry separately", async () => {
     const id = "tasks/a";
     const read = (text: string) => ({

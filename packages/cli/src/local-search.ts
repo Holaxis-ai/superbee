@@ -16,8 +16,8 @@ import path from "node:path";
 import { foldPath, type Bundle, type Link, type SkippedDoc } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
 import { EdgeSourceMoved } from "@superbee/operations/local";
-import type { EdgeSelectionV1, EdgeSource } from "@superbee/core/edges";
-import { edgeSourceFromBackend, type QueryOptions } from "@superbee/core/engine";
+import type { EdgeSource } from "@superbee/core/edges";
+import { edgeSourceFromBackend } from "@superbee/core/engine";
 import {
   SearchBroadQueryError,
   SearchLimitError,
@@ -187,7 +187,7 @@ export function localReadStore(store: StorageBackend, home: UserStateInput = hom
 
 type Opened = { readonly index: LocalSearchIndexV1 } | { readonly unavailable: IndexUnavailable };
 
-type LocalEdgeOptions = Pick<QueryOptions, "onSkip"> & { readonly selection?: EdgeSelectionV1 };
+type LocalEdgeOptions = NonNullable<Parameters<LocalSearchIndexV1["edgeSource"]>[0]>;
 
 /**
  * The local search of one bundle folder. `source()` answers one search: the disk index when it can,
@@ -276,7 +276,9 @@ export class LocalSearch {
       for (const row of skipped) options.onSkip?.(row);
       return source;
     });
-    return source ?? edgeSourceFromBackend(store, options);
+    if (source) return source;
+    options.stop?.signal?.throwIfAborted();
+    return edgeSourceFromBackend(store, options);
   }
 
   /**

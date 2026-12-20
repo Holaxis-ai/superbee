@@ -20,7 +20,7 @@ import { localOperations } from "@superbee/operations/local";
 import { link } from "../src/commands/link.js";
 import { search } from "../src/commands/search.js";
 import { CliError, EXIT } from "../src/errors.js";
-import { cliOperationContext, localBundlePorts } from "../src/local-operations.js";
+import { cliOperationContext, localBundlePorts, runLocalOperation } from "../src/local-operations.js";
 import { localReader, SEARCH_INDEX_DIR_NAME, searchIndexPath, type LocalSearchDeps } from "../src/local-search.js";
 import { canonicalUserStateDir } from "../src/user-state.js";
 
@@ -272,6 +272,27 @@ test("the index lives under the private state root, one file per bundle folder, 
     await one.cleanup();
     await two.cleanup();
   }
+});
+
+test("leaving a document cancels its local index build and allows a fresh read", async t => {
+  const { dir, home, cleanup } = await fixture();
+  t.after(cleanup);
+  const { openBundle } = await import("../src/bundle.js");
+  const bundle = await openBundle(dir);
+  const reader = new AbortController();
+  let builds = 0;
+  const search: LocalSearchDeps = {
+    home,
+    openIndex: async options => {
+      const { openLocalSearchIndex } = await import("@superbee/core/search-index");
+      return openLocalSearchIndex({ ...options, onBuild: () => { if (++builds === 1) reader.abort(); } });
+    },
+  };
+  const read = (signal?: AbortSignal) => runLocalOperation(bundle, "documents.edges.v1", { to: "notes/alpha" }, { signal, search });
+  const answer = await read(reader.signal);
+  assert.ok(!answer.ok && answer.error.code === "cancelled");
+  assert.ok((await read()).ok);
+  assert.equal(builds, 2, "the abandoned read should stop before indexing the bundle");
 });
 
 test("op run documents.search.v1 searches through the same disk index", async () => {

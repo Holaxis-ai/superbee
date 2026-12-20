@@ -856,7 +856,18 @@ async function runOperation(req: Request, res: ServerResponse, options: UiServer
       (operationId === "documents.edges.v1" && runtime.discoveryWaiters)) {
     await waitForDiscovery(runtime, res);
   }
-  return actionJson(await options.runOperation(operationId, payload.input, runtime.shutdown.signal));
+  // The socket owns this read only. Accepted mutations and shared discovery
+  // keep their independent lifetimes when a reader navigates away.
+  const reader = new AbortController();
+  const disconnect = () => reader.abort();
+  if (res.destroyed) throw new Error("Reader disconnected");
+  res.once("close", disconnect);
+  try {
+    const signal = AbortSignal.any([runtime.shutdown.signal, reader.signal]);
+    return actionJson(await options.runOperation(operationId, payload.input, signal));
+  } finally {
+    res.off("close", disconnect);
+  }
 }
 
 async function handleViewBridge(req: Request, res: ServerResponse, runtime: UiRuntime): Promise<Response> {
