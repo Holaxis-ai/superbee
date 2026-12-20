@@ -74,7 +74,7 @@ const stepBody = (text, name) => {
 
 test("one tag releases every package in dependency order, the same list everywhere", () => {
   const names = releasePackages.map(([, name]) => name);
-  assert.deepEqual(names, ["@superbee/core", "@superbee/operations", "@superbee/view-host", "@superbee/markdown-renderer", "@superbee/browser-local", "@superbee/cli", "superbee"]);
+  assert.deepEqual(names, ["@superbee/core", "@superbee/operations", "@superbee/view-host", "@superbee/markdown-renderer", "@superbee/publisher", "@superbee/browser-local", "@superbee/cli", "superbee"]);
   assert.match(release, /^on:\n {2}push:\n {4}tags: \["v\*"\]$/m, "only a v<version> tag starts a release");
   const published = workflowOrder(stepBody(release, "Publish every package in dependency order"), /(?:^|\s)[a-z-]+:((?:@superbee\/)?[a-z-]+)(?=\s|;)/g);
   assert.deepEqual(published, names, "publish order is the policy's release order");
@@ -100,7 +100,7 @@ test("payload code runs only in the credential-free build job; only the release 
     assert.ok(build.includes(proof), `build proves the packed bytes: ${proof}`);
   assert.match(build, /npm run build:npm-package -w superbee/, "the executable build runs through npm (npm_execpath)");
   assert.ok(build.indexOf("npm pack -w") < build.indexOf("npm run build:npm-package"), "libraries are packed before the executable build recompiles Core");
-  assert.match(build, /sha256sum superbee-\*\.tgz > SHA256SUMS\n\s+test "\$\(wc -l < SHA256SUMS\)" -eq 7/, "build records one digest per package");
+  assert.match(build, /sha256sum superbee-\*\.tgz > SHA256SUMS\n\s+test "\$\(wc -l < SHA256SUMS\)" -eq 8/, "build records one digest per package");
   for (const [name, job] of Object.entries(all)) {
     if (name === "publish") continue;
     assert.doesNotMatch(job, /id-token|attestations: write|environment:/, `${name} cannot mint an OIDC token or attest`);
@@ -112,7 +112,7 @@ test("payload code runs only in the credential-free build job; only the release 
   assert.match(stage, /SUMS: \$\{\{ needs\.build\.outputs\.sums \}\}[\s\S]*sha256sum --check --strict \.\.\/SHA256SUMS/, "publish re-hashes every tarball against the digests build recorded");
   assert.ok(stage.indexOf("sha256sum --check") < stage.indexOf("actions/attest-build-provenance"), "the bytes are re-hashed before they are attested");
   assert.ok(stage.indexOf("actions/attest-build-provenance") < stage.indexOf("npm publish"), "the bytes are attested before npm sees them");
-  assert.match(stage, /subject-path: out\/\*\.tgz/, "one attestation covers all seven tarballs");
+  assert.match(stage, /subject-path: out\/\*\.tgz/, "one attestation covers all eight tarballs");
   assert.doesNotMatch(release, /secrets\.|NODE_AUTH_TOKEN|NPM_TOKEN/, "no token: trusted publishing only");
   assert.doesNotMatch(release, /npm publish[^\n]*latest|--tag "\$DIST_TAG"/, "nothing is ever published directly to latest");
   assert.match(stage, /npm publish "\.\/out\/\$TGZ" --tag next --access public --provenance --ignore-scripts --loglevel verbose/, "prereleases publish on next with provenance");

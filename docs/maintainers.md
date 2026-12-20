@@ -263,8 +263,8 @@ pull request diff shows exactly what moved.
 
 ## Build and package
 
-All seven public packages (`@superbee/core`, `operations`, `view-host`,
-`markdown-renderer`, `browser-local`, `cli` and the `superbee` executable) share one version, and
+All eight public packages (`@superbee/core`, `operations`, `view-host`,
+`markdown-renderer`, `publisher`, `browser-local`, `cli` and the `superbee` executable) share one version, and
 every `@superbee/*` dependency or peer between them pins that version exactly. `npm run
 release:version -- <version>` writes it into every manifest and the lockfile; that one command is
 the whole version PR. The reference wire router in `packages/server` is a private test workspace.
@@ -388,13 +388,13 @@ agents push one only when a human with release authority asks.
 `release.yml` has two jobs that matter. `build` is the only job that runs repository code, with
 `contents: read` and `checks: read` only. It requires the tag to be main's tip and to equal `v`
 plus the one version, every package's npm channel tag to move forward, and the recorded
-`CI required lanes` success on that commit. It then builds once, runs the operations and view-host
-tests and the packed-artifact proofs, packs all seven tarballs and records their SHA-256 digests.
+`CI required lanes` success on that commit. It then builds once, runs the operations, view-host and publisher
+tests and the packed-artifact proofs, packs all eight tarballs and records their SHA-256 digests.
 `publish` runs in the `release` environment with no checkout. It re-checks every digest, attests
-all seven tarballs, and publishes them in dependency order (core, operations, view-host,
-markdown-renderer, browser-local, cli, superbee) through OIDC trusted publishing with provenance.
+all eight tarballs, and publishes them in dependency order (core, operations, view-host,
+markdown-renderer, publisher, browser-local, cli, superbee) through OIDC trusted publishing with provenance.
 A version npm already serves is skipped when its bytes are identical and refused when they differ.
-Prereleases publish to `next` and dispatch `release-finalize.yml`, which verifies all seven on the
+Prereleases publish to `next` and dispatch `release-finalize.yml`, which verifies all eight on the
 registry against the attestations and creates the GitHub release. Stable versions are only ever
 staged: the run summary lists the stage IDs in approval order. Approve them with `npm stage
 approve <id>` (2FA), core first, then run `gh workflow run release-finalize.yml -f version=<v>`.
@@ -405,7 +405,7 @@ refused once a channel already points at the version. If the cause needs code, f
 next prerelease. A stable version is different: nothing is served until approval, so any re-run
 stages again. If a stable run fails, approve nothing: for each package run `npm stage list <pkg>`
 (logged in) and reject every stage of that version (`npm stage reject <id>`), then re-run. The
-run's summary lists the approvals only once all seven are staged; approve only those, core first.
+run's summary lists the approvals only once all eight are staged; approve only those, core first.
 
 Accepted residual: npm cannot tell a stable publish from a prerelease, so the only thing that keeps
 a stable version off `latest` until a maintainer approves it is this workflow's code on reviewed
@@ -414,7 +414,7 @@ a stable version off `latest` until a maintainer approves it is this workflow's 
 Setup, done once after the change that introduced this workflow merges and before the first
 `v<version>` tag:
 
-1. On npmjs.com, for each of the seven packages, the trusted publisher names GitHub Actions,
+1. On npmjs.com, for each of the eight packages, the trusted publisher names GitHub Actions,
    `Holaxis-ai/superbee`, workflow `release.yml`, environment `release`, with `npm publish`
    allowed. npm entries cannot be edited: delete and recreate one to change it.
 2. `npm access set status=public @superbee/markdown-renderer` (it was published restricted; the

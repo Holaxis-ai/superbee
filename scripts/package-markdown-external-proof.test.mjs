@@ -11,7 +11,7 @@ import { build } from 'esbuild';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const exec = promisify(execFile);
 
-test('packed Markdown renderer is a CLI-free browser and static library', async () => {
+test('packed Markdown renderer and static publisher work without the CLI', async () => {
   const scratch = await mkdtemp(path.join(tmpdir(), 'superbee-markdown-consumer-'));
   const npm = (args, cwd = root) => {
     assert.ok(process.env.npm_execpath, 'run through npm run test:scripts');
@@ -21,10 +21,10 @@ test('packed Markdown renderer is a CLI-free browser and static library', async 
     const artifacts = path.join(scratch, 'artifacts');
     await mkdir(artifacts);
     const tarballs = [];
-    for (const name of ['core', 'markdown-renderer']) {
+    for (const name of ['core', 'markdown-renderer', 'operations', 'publisher']) {
       const result = await npm(['pack', '-w', `@superbee/${name}`, '--json', '--pack-destination', artifacts]);
       const [receipt] = JSON.parse(result.stdout);
-      assert.ok(receipt.files.some(f => f.path === 'dist/index.d.ts'));
+      assert.ok(receipt.files.some(f => f.path === (name === 'publisher' ? 'index.d.mts' : 'dist/index.d.ts')));
       tarballs.push(path.join(artifacts, receipt.filename));
     }
     await writeFile(path.join(scratch, 'package.json'), JSON.stringify({ private: true, type: 'module' }));
@@ -42,6 +42,9 @@ test('packed Markdown renderer is a CLI-free browser and static library', async 
     const entry = path.join(scratch, 'consumer.ts');
     await writeFile(entry, `import { renderMarkdown, type RenderOptions } from '@superbee/markdown-renderer';
 import type { StaticRenderOptions } from '@superbee/markdown-renderer/static';
+import type { Publication } from '@superbee/publisher';
+export { resolveWebMcpHost } from '@superbee/publisher/webmcp';
+export const guide: Publication = { edition: '0.3', title: 'Guide', pages: [{ id: 'start', title: 'Start', body: 'Here' }] };
 const staticOptions: StaticRenderOptions = { fromId: 'slides/a', imageAssets: ['/assets/screens/example.png'] };
 void staticOptions;
 const options: RenderOptions = { fromId: 'tasks/a', onNavigateDoc: () => {},
@@ -61,6 +64,12 @@ export const rendered = renderMarkdown('See [target](../docs/b.md).', options);
     const probe = path.join(scratch, 'static.mjs');
     await writeFile(probe, `import assert from 'node:assert/strict';
 import { renderMarkdownToStaticHtml } from '@superbee/markdown-renderer/static';
+import { build, fingerprint } from '@superbee/publisher';
+const guide = { edition: '0.3', title: 'Guide', audience: 'public', capabilities: ['webmcp'],
+  pages: [{ id: 'start', title: 'Start', body: 'Here' }] };
+const files = build(guide, fingerprint(guide));
+assert.ok(files.get('pages/start/index.html').includes('Here'));
+assert.ok(files.get('_agents/NOTICE.txt').includes('Superbee'));
 const result = renderMarkdownToStaticHtml('# Hello\\n\\n<script>alert(1)</script>', { fromId: 'docs/a' });
 assert.match(result.html, /<h1>Hello<\\/h1>/);
 assert.ok(!result.html.includes('<script>'));

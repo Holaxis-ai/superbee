@@ -8,7 +8,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const releasePackages = Object.freeze([
   ['core', '@superbee/core'], ['operations', '@superbee/operations'],
   ['view-host', '@superbee/view-host'], ['markdown-renderer', '@superbee/markdown-renderer'],
-  ['browser-local', '@superbee/browser-local'], ['cli', '@superbee/cli'], ['superbee', 'superbee'],
+  ['publisher', '@superbee/publisher'], ['browser-local', '@superbee/browser-local'], ['cli', '@superbee/cli'], ['superbee', 'superbee'],
 ]);
 export const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?$(?![\s\S])/;
 const released = new Set(releasePackages.map(([, name]) => name));
