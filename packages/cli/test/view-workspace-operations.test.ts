@@ -138,6 +138,39 @@ type: Note
   });
 });
 
+test("local Views share indexed heads with operations and still see edits on the next poll", async t => {
+  const { home, dir } = await folder(t);
+  await addCatalogEntry("planning", dir, { home });
+  await withIsolatedUserEnv(home, async () => {
+    const file = path.join(dir, "notes", "offsite.md");
+    const now = Date.now;
+    t.mock.method(Date, "now", () => now() + 4000);
+    if (process.platform === "linux") t.mock.method(fs, "statfs", async () => ({ type: 0xef53 }));
+    const trusted = await localInventoryFingerprint(new FilesystemBackend(dir), []) !== undefined;
+    const params = { type: "Note", limit: 5 };
+    const warm = await runLocalOperation(await openBundle(dir), "documents.query.v1", params);
+    assert.equal(warm.ok, true);
+    for (const [source, selector] of [["directory", dir], ["catalog", "planning"]] as const) {
+      const workspace = await openViewWorkspace(source, selector, { actor: "process:agent-test" });
+      const view = await workspace.open({ title: "Notes", html: "<p>Notes</p>", access: "bundle-read" });
+      const query = async () => (await workspace.request(view.id, { bridge: "v0", type: "query", id: "q", params })).reply;
+      await workspace.approve(view.id);
+      const opened = t.mock.method(fs, "open");
+      assert.partialDeepStrictEqual(await query(), { type: "query:result", result: { count: 1 } });
+      const subscription = await workspace.request(view.id, { bridge: "v0", type: "subscribe", id: "s" });
+      assert.equal(subscription.subscribed, true);
+      assert.equal((await workspace.poll(view.id)).status, "unchanged");
+      opened.mock.restore();
+      if (trusted) assert.equal(opened.mock.calls.filter(call => call.arguments[0] === file).length, 0,
+        `${source} query, subscription and poll should reuse the unchanged Note`);
+      await writeFile(file, `---\ntype: Note\ntitle: ${source}\n---\n`);
+      assert.equal((await workspace.poll(view.id)).status, "change");
+      assert.partialDeepStrictEqual(await query(), { result: { rows: [{ id: "notes/offsite", frontmatter: { title: source } }] } });
+      workspace.close(view.id);
+    }
+  });
+});
+
 test("View neighborhoods reuse the local index across pages, with fresh access and endpoints", async (t) => {
   const { home, dir } = await folder(t);
   await withIsolatedUserEnv(home, async () => {

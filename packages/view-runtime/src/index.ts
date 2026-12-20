@@ -722,6 +722,9 @@ export function createBundlelessViewContext(): { bundle: Bundle; name: string } 
   };
 }
 
+/** General local hosts supply these together. The admitted bundle still owns launches and writes. */
+export type ViewReaders = Required<Pick<BridgeServiceOptions, "bundle" | "runEdges" | "readRelationshipPage">>;
+
 /** Shared launch, bridge and scalar-write authority for a workspace presented by a local MCP host. */
 export function createWorkspaceViewServices(options: {
   bundle: Bundle;
@@ -729,8 +732,7 @@ export function createWorkspaceViewServices(options: {
   authorizations?: ViewAuthorizationStore;
   actor?: string;
   renderDocument: BridgeDocumentRenderer;
-  runEdges?: BridgeServiceOptions["runEdges"];
-  readRelationshipPage?: BridgeServiceOptions["readRelationshipPage"];
+  readers: ViewReaders;
 }) {
   const launches = new PageLaunchRegistry();
   const durableAuthorizations =
@@ -740,7 +742,7 @@ export function createWorkspaceViewServices(options: {
     options.bundle, launches, durableAuthorizations, options.actor, transientAuthorizations,
   );
   const bridge = new BridgeService({
-    bundle: options.bundle,
+    ...options.readers,
     launches: new PageBridgeLaunchAuthority(
       options.bundle,
       launches,
@@ -753,8 +755,6 @@ export function createWorkspaceViewServices(options: {
       mode: "local-mcp",
     }),
     renderDocument: options.renderDocument,
-    ...(options.readRelationshipPage ? { readRelationshipPage: options.readRelationshipPage } : {}),
-    ...(options.runEdges ? { runEdges: options.runEdges } : {}),
     // The MCP frame navigates on open-page and delivers polled deltas as change events.
     host: {
       kind: "oss",

@@ -46,7 +46,7 @@ import {
   ViewNotFoundError,
   type ActionTerminalResult,
   type BridgeDocumentRenderer,
-  type BridgeServiceOptions,
+  type ViewReaders,
   type BridgeOutcome,
   type PageLaunch,
   type ViewAuthorizationStore,
@@ -103,7 +103,7 @@ interface CommonUiServerOptions {
   bundle: Bundle;
   /** Consumer-owned canonical document renderer; this host never imports presentation code. */
   renderDocument: BridgeDocumentRenderer;
-  relationshipReader?: (signal: AbortSignal) => NonNullable<BridgeServiceOptions["readRelationshipPage"]>;
+  viewReaders?: (bundle: Bundle, runEdges: ViewReaders["runEdges"], options: { signal: AbortSignal }) => ViewReaders;
   /**
    * Consumer-owned rendering of a runnable command that reopens one document. The runtime never
    * assembles shell text: quoting and source selection belong to the CLI that launched it.
@@ -1087,6 +1087,8 @@ export async function bootUiServer(options: UiServerOptions): Promise<UiServerHa
   const authorizations = options.viewAuthorization ?? new SessionViewAuthorizationStore();
   const bridgeAuthority = new PageBridgeLaunchAuthority(options.bundle, launches, authorizations);
   const shutdown = new AbortController();
+  const runEdges: ViewReaders["runEdges"] = (operation, input) => options.runOperation(operation, input, shutdown.signal);
+  const readers = options.viewReaders?.(options.bundle, runEdges, { signal: shutdown.signal }) ?? { bundle: options.bundle, runEdges };
   const runtime: UiRuntime = {
     browserLaunches: new BrowserLaunchTickets(),
     documentOffers: new DocumentOffers(),
@@ -1094,11 +1096,9 @@ export async function bootUiServer(options: UiServerOptions): Promise<UiServerHa
     deliveredLaunches: new WeakSet(),
     authorizations,
     bridge: new BridgeService({
-      bundle: options.bundle,
+      ...readers,
       launches: bridgeAuthority,
       renderDocument: options.renderDocument,
-      ...(options.relationshipReader && { readRelationshipPage: options.relationshipReader(shutdown.signal) }),
-      runEdges: (operation, input) => options.runOperation(operation, input, runtime.shutdown.signal),
       config: async () => {
         const config = await configData(options);
         return { root: config.root, name: config.name, mode: config.mode };
@@ -1120,7 +1120,7 @@ export async function bootUiServer(options: UiServerOptions): Promise<UiServerHa
     sse: new SseHub(),
     discoveryWaiters: null,
     watcher: observeBundle({
-      mode: "dir", bundle: options.bundle,
+      mode: "dir", bundle: readers.bundle,
       onChange: change => runtime.sse.broadcast(change),
       onError: err => process.stderr.write(`[ui watcher] ${err instanceof Error ? err.message : String(err)}\n`),
     }),

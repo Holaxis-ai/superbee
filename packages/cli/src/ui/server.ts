@@ -12,8 +12,8 @@ import { renderDocumentToStaticHtml } from "@superbee/markdown-renderer/static";
 import { deriveBundleDisplayName } from "../bundle-name.js";
 import { backendFor } from "@superbee/core/bundle-ops";
 import { selectLocalInventory } from "@superbee/operations/local";
-import { cliOperationContext, localRelationshipReader, runLocalOperation } from "../local-operations.js";
-import { localReader } from "../local-search.js";
+import { cliOperationContext, runLocalOperation } from "../local-operations.js";
+import { localViewReaders } from "../view-readers.js";
 import { serveEmbeddedUiAsset } from "./assets.js";
 import { createSharingLoader, createWorkspacesLoader } from "./sharing.js";
 import { LocalViewAuthorizationStore } from "./view-authorizations.js";
@@ -25,16 +25,16 @@ type InjectedUiServerOption =
   | "resolveBundleDisplayName"
   | "loadSharingSummary"
   | "loadWorkspaces"
-  | "relationshipReader"
+  | "viewAuthorization"
+  | "viewReaders"
   | "runOperation"
   | "selectInventory"
   | "renderDocument";
 export type UiServerOptions = Omit<RuntimeUiServerOptions, InjectedUiServerOption>;
 
 export function bootUiServer(options: UiServerOptions): Promise<UiServerHandle> {
-  return bootUiServerRuntime({
-    ...options,
-    bundle: localReader(options.bundle),
+  const services: Required<Pick<RuntimeUiServerOptions, InjectedUiServerOption>> = {
+    viewReaders: localViewReaders,
     viewAuthorization: new LocalViewAuthorizationStore(options.bundle.root),
     renderDocument: renderDocumentToStaticHtml,
     serveAsset: serveEmbeddedUiAsset,
@@ -43,8 +43,8 @@ export function bootUiServer(options: UiServerOptions): Promise<UiServerHandle> 
     loadWorkspaces: createWorkspacesLoader(options.bundle.root),
     selectInventory: (inventory, signal) =>
       selectLocalInventory(backendFor(options.bundle), inventory, cliOperationContext(signal)),
-    relationshipReader: signal => localRelationshipReader(options.bundle, { signal }),
     runOperation: (operationId, input, signal, inventory) =>
       runLocalOperation(options.bundle, operationId, input, { operations: UI_READ_OPERATIONS, signal, inventory }),
-  });
+  };
+  return bootUiServerRuntime({ ...options, ...services });
 }

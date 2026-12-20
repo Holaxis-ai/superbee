@@ -6,8 +6,6 @@
 import { versionOfBytes, type Bundle, type SkippedDoc } from "@superbee/core";
 import { backendFor } from "@superbee/core/bundle-ops";
 import type { EdgeSelectionV1, EdgeSource } from "@superbee/core/edges";
-import { assertReadableConceptId } from "@superbee/core/engine";
-import { MAX_RELATIONSHIP_PAGE_ROWS, relationshipPage, type RelationshipPosition } from "@superbee/core/relationships";
 import type { StorageBackend } from "@superbee/core/storage";
 import {
   OperationRefusal,
@@ -99,14 +97,6 @@ export async function readLocalEdges<T>(
   } finally {
     ports.close();
   }
-}
-
-/** Views seek by full label key and report skipped documents, unlike the operation's wire reply. */
-export function localRelationshipReader(bundle: Bundle, options: { search?: LocalSearchDeps; signal?: AbortSignal } = {}) {
-  return (documentId: string, after: RelationshipPosition | undefined, skipped: SkippedDoc[]) => {
-    assertReadableConceptId(documentId);
-    return readLocalEdges(bundle, skipped, edges => relationshipPage(edges, documentId, MAX_RELATIONSHIP_PAGE_ROWS, after), options);
-  };
 }
 
 /**
