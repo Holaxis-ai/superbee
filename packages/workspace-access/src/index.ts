@@ -49,6 +49,8 @@ export type OperationsStop =
 
 /** Host-neutral workspace authority supplied by the CLI; implementations may know the catalog. */
 export interface WorkspaceResolver<Context> {
+  /** Path-free registrations. No workspace folders are inspected until selection or a detailed list. */
+  registrations(): Promise<readonly Pick<WorkspaceSummary, "id" | "label">[]>;
   list(): Promise<readonly WorkspaceSummary[]>;
   /** Reachable workspaces with no folder here, when the host knows any; bounded and best effort. */
   reachable?(): Promise<ReachableListing>;

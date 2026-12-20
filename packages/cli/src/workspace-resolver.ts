@@ -172,35 +172,26 @@ export function createCatalogWorkspaceResolver(
       }
       return cached.value;
     }),
+    registrations: captureRuntimeCallback(async () =>
+      (await listEntries(options.home)).map(({ id, label }) => ({ id, label }))),
     list: captureRuntimeCallback(async () => {
       const entries = await listEntries(options.home);
       // Availability is advisory. Selection always checks the chosen folder again. Only
       // enrich the visible page: determining a home can invoke Git several times per row.
-      const rows: WorkspaceSummary[] = entries.map(({ id, label }) => ({ id, label, available: false }));
-      const budget = options.discoveryBudgetMs ?? 1_000;
-      const deadline = Date.now() + budget;
-      let timer: NodeJS.Timeout | undefined;
-      const timeout = new Promise<void>((resolve) => { timer = setTimeout(resolve, budget); });
-      const probes = entries.map(async (entry, index) => {
-        const row = rows[index]!;
+      const deadline = Date.now() + (options.discoveryBudgetMs ?? 1_000);
+      return Promise.all(entries.map(async (entry, index): Promise<WorkspaceSummary> => {
+        const { id, label } = entry;
+        const row = { id, label, available: await available(entry) };
+        if (!row.available || index >= MAX_WORKSPACE_CATALOG_PAGE || Date.now() >= deadline) return row;
         try {
-          if (!(await available(entry)) || Date.now() >= deadline) return;
-          rows[index] = { ...row, available: true };
-          if (index >= MAX_WORKSPACE_CATALOG_PAGE) return;
           const { home } = await withGitProbeDeadline(deadline, () => homeAt(entry.locator.path, { home: options.home }));
-          if (Date.now() >= deadline) return;
+          if (Date.now() >= deadline) return row;
           const bundle = await open(entry.locator.path);
-          if (Date.now() >= deadline) return;
-          const { name } = await deriveName(bundle);
-          rows[index] = { ...row, available: true, home, displayName: name };
+          return { ...row, home, displayName: (await deriveName(bundle)).name };
         } catch {
-          rows[index] = row;
+          return { id, label, available: false };
         }
-      });
-      await Promise.race([Promise.all(probes), timeout]);
-      clearTimeout(timer);
-      // A late probe can finish, but cannot mutate an answer already handed to a caller.
-      return rows.slice();
+      }));
     }),
     open: captureRuntimeCallback(async (selector) => (await openSelected(selector)).workspace),
     listOperations: captureRuntimeCallback(async (selector: string): Promise<HostedOperationListingAnswer | OperationsStop> => {

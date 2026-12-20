@@ -196,7 +196,7 @@ export function createWorkspacesLoader(
       return (await registeredWorkspaces(home)).map(({ label, locator }) => ({
         label,
         path: locator.path,
-        open: [root, bundleRoot].some((p) => currentHost().sameResolvedPath(locator.path, p)),
+        open: currentHost().sameResolvedPath(locator.path, root) || currentHost().sameResolvedPath(locator.path, bundleRoot),
       }));
     } catch {
       return []; // best-effort block — a malformed catalog never breaks the home

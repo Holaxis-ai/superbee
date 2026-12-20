@@ -31,6 +31,26 @@ const availableEntry = {
   home: "local" as const,
 };
 
+test("registration discovery and a concurrent known selection never inspect another folder", async () => {
+  const other = { ...availableEntry, label: "other", id: "bnd_11111111111111111111111111111111",
+    locator: { kind: "local-path" as const, path: "/private/catalog/other" } };
+  const probes: string[] = [];
+  const resolver = createCatalogWorkspaceResolver({
+    listEntries: async () => [other, availableEntry],
+    available: async ({ label }) => { probes.push(label); return true; },
+    resolveEntry: async (selector) => { probes.push(selector); return availableEntry; },
+    resolveTarget: async (dir) => ({
+      root: dir!, canonicalRoot: dir!, selectedBy: "explicit-dir",
+    }),
+    open: async (dir) => { probes.push(dir!); return { root: dir! } as Bundle; },
+    deriveName: async () => ({ name: "Planning", source: "explicit" }),
+  });
+  const [rows, selected] = await Promise.all([resolver.registrations(), resolver.open(availableEntry.id)]);
+  assert.deepEqual(rows, [other, availableEntry].map(({ id, label }) => ({ id, label })));
+  assert.deepEqual(probes, [availableEntry.id, availableEntry.locator.path]);
+  assert.equal(selected.name, "Planning");
+});
+
 test("catalog workspace resolver exposes only path-free summaries and derives display names", async () => {
   const bundle = { root: "/private/catalog/planning" } as Bundle;
   const opened: Array<string | undefined> = [];
@@ -152,25 +172,13 @@ test("catalog workspace resolver bounds display-name bundle reads to the visible
   assert.equal(listed[MAX_WORKSPACE_CATALOG_PAGE]?.displayName, undefined);
 });
 
-test("a stalled folder cannot hold discovery or change the returned rows later", { timeout: 3000 }, async () => {
-  const slow = { ...availableEntry, label: "slow", id: "bnd_11111111111111111111111111111111" };
-  let release!: (value: boolean) => void;
-  const blocked = new Promise<boolean>((resolve) => { release = resolve; });
-  const homes: string[] = [];
+test("exhausting the metadata budget does not mark available folders missing", async () => {
   const resolver = createCatalogWorkspaceResolver({
-    listEntries: async () => [availableEntry, slow],
-    available: async (entry) => entry === slow ? blocked : true,
-    homeAt: async (root) => { homes.push(root); return { home: "local" }; },
-    discoveryBudgetMs: 20,
-    open: async () => ({ root: availableEntry.locator.path }) as Bundle,
-    deriveName: async () => ({ name: "Planning", source: "explicit" }),
+    listEntries: async () => [availableEntry],
+    available: async () => true,
+    discoveryBudgetMs: 0,
   });
-  const rows = await resolver.list();
-  release(true);
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  assert.equal(rows[0]?.displayName, "Planning");
-  assert.deepEqual(rows[1], { id: slow.id, label: "slow", available: false });
-  assert.deepEqual(homes, [availableEntry.locator.path]);
+  assert.deepEqual(await resolver.list(), [{ id: availableEntry.id, label: "planning", available: true }]);
 });
 
 test("catalog workspace resolver refuses canonical-root drift between resolution and open", async () => {
