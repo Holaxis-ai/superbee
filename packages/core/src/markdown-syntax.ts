@@ -161,10 +161,8 @@ export interface Destination {
   usage: "link" | "image" | "autolink" | "shared" | "reference_definition" | "in_code";
 }
 
-/** One editable destination per inline link or definition, even with repeated references. */
-export function markdownDestinations(body: string): Destination[] | null {
-  if (!body.includes("[") && !/<okf:/i.test(body)) return [];
-  const destinations: Destination[] = [];
+/** A single bounded parse, retaining exact destination spans for source-preserving edits. */
+export function parseWithLinkPositions(body: string) {
   const positions = new Map<Link | Image | Definition, [number, number]>();
   const root = parseMarkdownTree(body, function(token) {
     const node = this.stack.at(-1);
@@ -172,7 +170,16 @@ export function markdownDestinations(body: string): Destination[] | null {
     const inset = body[token.start.offset] === "<" ? 1 : 0;
     positions.set(node, [token.start.offset + inset, token.end.offset - inset]);
   });
-  if (!root) return null;
+  return root ? { root, positions } : null;
+}
+
+/** One editable destination per inline link or definition, even with repeated references. */
+export function markdownDestinations(body: string): Destination[] | null {
+  if (!body.includes("[") && !/<okf:/i.test(body)) return [];
+  const destinations: Destination[] = [];
+  const parsed = parseWithLinkPositions(body);
+  if (!parsed) return null;
+  const { root, positions } = parsed;
   const { links, owner } = authoredLinks(root);
   const used = new Set(links.map(owner));
   const images = new Set<string>();
