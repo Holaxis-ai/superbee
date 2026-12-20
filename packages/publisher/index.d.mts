@@ -1,0 +1,40 @@
+// Every page, body and figure supplied here is public.
+export type Digest = `sha256:${string}`;
+export interface Figure {
+  readonly title: string;
+  readonly description: string;
+  /** Exact digest of site-qualified static SVG. No remote URLs or file handles. */
+  readonly svg: Digest;
+}
+export interface Page {
+  readonly id: string;
+  readonly title: string;
+  readonly body: string;
+  /** Defaults to true. Unlisted pages remain public and discoverable. */
+  readonly listed?: boolean;
+  readonly group?: string;
+  readonly skill?: { readonly type: "Skill"; readonly name: string; readonly description: string };
+  readonly figures?: readonly Figure[];
+}
+export interface Publication {
+  readonly title: string;
+  readonly edition: "0.2" | "0.3";
+  readonly pages: readonly Page[];
+  readonly base?: string;
+  /** Explicit public audience required for opt-in agent outputs. */
+  readonly audience?: "public";
+  readonly capabilities?: readonly ["webmcp"] | readonly [];
+  /** Ordered IDs of selected Skill pages. Requires a reviewed HTTPS origin. */
+  readonly skills?: readonly string[];
+  readonly origin?: string;
+  readonly home?: string;
+  readonly htmlDir?: string;
+  readonly markdownDir?: string;
+}
+export declare function fingerprint(site: Publication): Digest;
+/** Entire validated output keyed by paths relative to the deployment root. Throws on failure. */
+export declare function build(
+  site: Publication,
+  reviewed: Digest,
+  figures?: ReadonlyMap<Digest, Uint8Array>,
+): ReadonlyMap<string, string>;

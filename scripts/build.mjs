@@ -13,7 +13,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 export const TSC_WORKSPACES = Object.freeze([
   "core", "workspace-access", "view-host", "browser-local", "board-git", "server", "operations", "view-runtime",
-  "ui-server", "markdown-renderer", "publication", "bundle-descriptor",
+  "ui-server", "markdown-renderer", "publication", "bundle-descriptor", "publisher",
 ]);
 
 // Lifecycle hooks replaced by this dependency graph must not silently acquire new work.

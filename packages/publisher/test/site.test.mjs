@@ -1,0 +1,232 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { capturePublicationSnapshot, PUBLICATION_SNAPSHOT_V1 } from "@superbee/publication";
+import { build, fingerprint } from "@superbee/publisher";
+import { manual } from "./examples.mjs";
+const local = (site) => build(site, fingerprint(site));
+test("one route map serves native links and machine-readable files under a subpath", () => {
+  const files = local(manual());
+  assert.match(files.get("pages/guide/start/index.html"), /href="\/manual\/pages\/fruit\/pear\/"/);
+  assert.match(files.get("text/guide/start.md"), /\(\/manual\/text\/fruit\/pear.md "Pears"\)/);
+  for (const { url, md } of JSON.parse(files.get("search.json"))) {
+    assert.ok(files.has(url.slice(8) + "index.html") && files.has(md.slice(8)));
+    assert.ok(files.get("index.html").includes(url) && files.get("llms.txt").includes(md));
+  }
+});
+test("approved digest binds content and order. Failed builds leave prior output unchanged", () => {
+  const site = manual(),
+    digest = fingerprint(site),
+    files = build(site, digest);
+  for (const edit of [
+    (s) => s.pages.reverse(),
+    (s) => (s.pages[0].body += "New"),
+    (s) => (s.title = "Other"),
+    (s) => (s.pages[1].title = "Other"),
+  ]) {
+    const next = manual();
+    edit(next);
+    assert.throws(() => build(next, digest), /changed/);
+  }
+  assert.deepEqual(files, local(manual()));
+  assert.ok(!local({ ...site, pages: site.pages.slice(1) }).has("pages/guide/start/index.html"));
+});
+test("unselected bodies, source metadata and raw snapshots never reach files", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "public-input-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, "index.md"), "---\nokf_version: '0.3'\n---\n");
+  const capture = async (privateField, privateBody) => {
+    await writeFile(
+      join(root, "welcome.md"),
+      "---\ntype: Note\ntitle: Welcome\nprivate: " + privateField + "\n---\nFirst steps.\n",
+    );
+    await writeFile(join(root, "extra.md"), "---\ntype: Note\ntitle: Unselected\n---\n" + privateBody);
+    const snapshot = await capturePublicationSnapshot({
+      schema: PUBLICATION_SNAPSHOT_V1,
+      source: { kind: "filesystem", root },
+    });
+    try {
+      const { id, body, frontmatter } = snapshot.manifest.documents.find((d) => d.id === "welcome");
+      return {
+        title: "Manual",
+        edition: snapshot.manifest.source.okfEdition,
+        pages: [{ id, body, title: frontmatter.title }],
+      };
+    } finally {
+      await snapshot.close();
+    }
+  };
+  const first = await capture("SECRET", "NOTE");
+  const digest = fingerprint(first);
+  const files = build(first, digest);
+  assert.doesNotMatch([...files].flat().join(" "), /SECRET|NOTE|Unselected|private:/);
+  for (const fields of [
+    ["CHANGE", "NOTE"],
+    ["SECRET", "OTHER"],
+  ])
+    assert.deepEqual(build(await capture(...fields), digest), files);
+});
+test("reject unsupported links, raw HTML, assets, embeds, route collisions and unsafe paths", () => {
+  const site = manual();
+  for (const body of [
+    '[x](private.md "label")',
+    "[x][a]\n\n[a]: private.md",
+    "[a](../fruit/pear.md#one) [b](../fruit/pear.md#two)",
+    "![x](image.png)",
+    "[x](/assets/x.png)",
+    "![[embed]]",
+    "<script>alert(1)</script>",
+    "[x](javascript:alert)",
+    "a".repeat(262145),
+  ])
+    assert.throws(
+      () => local({ ...site, pages: [{ ...site.pages[0], body }, site.pages[1]] }),
+      undefined,
+      body.slice(0, 60),
+    );
+  assert.doesNotThrow(() => local({ ...site, pages: [{ ...site.pages[0], body: "`[code](private.md)`" }] }));
+  for (const id of ["../a", "A", "a%2fb", "a//b", "/tmp/z", "fruit/pear"])
+    assert.throws(() => local({ ...site, pages: [{ ...site.pages[0], id }, site.pages[1]] }));
+  for (const base of ["//bad/", "/../", "../", "file:", "/bad//"])
+    assert.throws(() => local({ ...site, base }));
+});
+
+function orchard() {
+  const site = manual();
+  site.pages.push({
+    id: "skills/plan-a-visit",
+    title: "Plan a visit",
+    skill: { type: "Skill", name: "plan-a-visit", description: "Plan a visit.", private: "SITE-CANARY" },
+    body: 'Check [hours](../fruit/pear.md#a-gentle-lift "Sunday") and [guide](../guide/start.md).',
+  });
+  return {
+    ...site,
+    audience: "public",
+    origin: "https://orchard.example",
+    capabilities: ["webmcp"],
+    skills: ["skills/plan-a-visit"],
+  };
+}
+
+test("Skill discovery binds exactly the selected instructions, destinations and visible page", async () => {
+  const { createHash } = await import("node:crypto");
+  const site = orchard(),
+    files = local(site);
+  const root = ".well-known/agent-skills/";
+  const { skills } = JSON.parse(files.get(root + "index.json"));
+  assert.equal(skills.length, 1);
+  const [entry] = skills;
+  const skill = files.get(root + entry.url);
+  assert.equal(entry.digest, "sha256:" + createHash("sha256").update(skill).digest("hex"));
+  assert.ok(skill.includes('https://orchard.example/manual/pages/fruit/pear/#a-gentle-lift "Sunday"'));
+  assert.ok(skill.includes("https://orchard.example/manual/text/guide/start.md"));
+  const html = files.get("pages/skills/plan-a-visit/index.html");
+  assert.ok(html.includes("/manual/" + root + entry.url) && html.includes('type="text/markdown"'));
+  assert.ok([...files.values()].every((value) => !value.includes("SITE-CANARY")));
+  assert.ok(!local({ ...site, skills: [] }).has(root + "index.json"));
+  for (const change of [
+    (s) => (s.pages.at(-1).skill.description = "Other"),
+    (s) => (s.origin = "https://other.example"),
+    (s) => (s.skills = []),
+    (s) => (s.capabilities = []),
+  ]) {
+    const changed = orchard();
+    change(changed);
+    assert.throws(() => build(changed, fingerprint(site)), /changed/);
+  }
+});
+
+test("public capabilities require an explicit audience, valid Skills and reachable tool pages", () => {
+  for (const change of [
+    (s) => (s.audience = "restricted"),
+    (s) => delete s.audience,
+    (s) => (s.capabilities = ["ask-superbee"]),
+    (s) => (s.capabilities = ["webmcp", "webmcp"]),
+    (s) => (s.origin = "https://user:pass@host.example"),
+    (s) => (s.origin = "http://host.example"),
+    (s) => (s.origin = "https://a).org"),
+    (s) => (s.skills = ["skills/missing"]),
+    (s) => s.skills.push(s.skills[0]),
+    (s) => delete s.pages.at(-1).skill,
+    (s) => (s.pages.at(-1).skill.type = "Page"),
+    (s) => (s.pages.at(-1).body = "[Secret](../draft.md)"),
+    (s) => s.pages.push({ id: "nested/index", title: "Reserved", body: "secret" }),
+    (s) => s.pages.push({ id: "a".repeat(513), title: "Too long", body: "text" }),
+    (s) => s.pages.push({ id: "too-long", title: "Many terms", body: "x ".repeat(65537) }),
+  ]) {
+    const site = orchard();
+    change(site);
+    assert.throws(() => local(site), String(change));
+  }
+});
+
+test("every search result resolves through the same reviewed Markdown, including unlisted pages", async () => {
+  const { open } = await import("../browser/engine.mjs");
+  const site = orchard();
+  site.pages[1].listed = false;
+  const files = local(site);
+  const notice = files.get("_agents/NOTICE.txt");
+  assert.match(notice, /Apache License/);
+  assert.match(notice, /zod\s+MIT License/);
+  const rows = JSON.parse([...files].find(([key]) => key.startsWith("_agents/") && key.endsWith(".json"))[1]);
+  const run = open(rows, "publication");
+  const signal = new AbortController().signal;
+  for (const page of site.pages) {
+    const { data } = await run("documents.search.v1", { query: page.title }, signal);
+    const hit = data.hits.find((h) => h.id === page.id);
+    assert.ok(hit);
+    const result = await run("documents.read.v1", { documentId: hit.id }, signal);
+    assert.equal(result.data.version, hit.version);
+    assert.equal(result.data.document.body, files.get("text/" + hit.id + ".md"));
+    assert.equal(result.data.document.frontmatter.url, site.base + "pages/" + hit.id + "/");
+  }
+  const withheld = await run("documents.read.v1", { documentId: "draft" }, signal);
+  assert.equal(withheld.error.code, "document_not_found");
+  assert.equal((await run("documents.search.v1", { query: "SITE-CANARY" }, signal)).data.total, 0);
+});
+
+test("the browser receives one registration with the discovery metadata its API requires", async () => {
+  const { registrationHost } = await import("../browser/host.mjs");
+  const metadata = { title: "Read", description: "Get the page", inputSchema: { type: "object" } };
+  const outputSchema = { type: "object" };
+  const descriptors = [{ name: "read_document", implementationId: "documents.read.v1", outputSchema }];
+  for (const draft of [false, true]) {
+    const offered = [];
+    const host = {
+      registerTool(tool, opts) {
+        offered.push({ tool, opts });
+      },
+      waitForToolsUntil(p) {
+        this.ready = p;
+      },
+    };
+    const page = {
+      document: {
+        modelContext: draft
+          ? {
+              registerTool() {
+                assert.fail("registered twice");
+              },
+            }
+          : host,
+      },
+      navigator: {},
+    };
+    if (draft) page.toolManager = host;
+    const adapter = registrationHost(page, descriptors);
+    const options = { signal: new AbortController().signal };
+    const execute = async () => ({ ok: false, error: { code: "cancelled" } });
+    await adapter.registerTool({ ...metadata, name: "read_document", execute }, options);
+    adapter.wait(Promise.resolve());
+    assert.ok(host.ready);
+    const [{ tool, opts }] = offered;
+    assert.equal(opts.signal, options.signal);
+    const fields = draft ? tool.naturalLanguageProperties : tool;
+    assert.deepEqual(fields.inputSchema, metadata.inputSchema);
+    assert.deepEqual(fields.outputSchema, outputSchema);
+    assert.equal(fields.description, metadata.description);
+    assert.equal((await tool.execute({})).operationId, "documents.read.v1");
+  }
+});

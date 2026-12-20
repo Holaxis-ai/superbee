@@ -1,0 +1,103 @@
+import { createElement as h } from "react";
+import { renderToStaticMarkup as html } from "react-dom/server";
+
+const css = `
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:57rem;padding:0 clamp(1.25rem,5vw,3rem) 3rem;background:#faf9f4;color:#162f40;font:clamp(1.08rem,1.45vw,1.19rem)/1.65 Georgia,serif;overflow-wrap:anywhere}
+nav,footer,figcaption,.kicker{font:500 .9rem/1.45 system-ui,sans-serif}
+a{color:#135875;text-underline-offset:.19em;text-decoration-thickness:1px}
+a:hover,summary:hover{color:#a33e20}
+nav,footer{display:flex;align-items:center;justify-content:space-between;gap:1rem;position:relative}
+nav{border-bottom:1px solid #aab7b7;padding:1.15rem 0}
+nav a,footer a{color:inherit;text-decoration:none}
+nav>a{font-weight:650;letter-spacing:-.02em}
+nav>a:before{content:"";display:inline-block;width:.66rem;height:.66rem;background:#b74928;margin-right:.65rem}
+summary{cursor:pointer;padding:.5rem 0;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:after{content:" +";color:#ac4323;font-weight:700}
+details[open] summary:after{content:" −"}
+.panel{padding:1rem 1.4rem;background:#fffefa;max-height:70vh;overflow:auto;border:1px solid #c7cecc}
+details .panel{position:absolute;right:0;top:100%;width:min(100%,24rem);box-shadow:0 16px 32px #18304015}
+.panel a,.panel strong{display:block;padding:.42em 0}
+.panel strong,.kicker{font-size:.74rem;letter-spacing:.12em;text-transform:uppercase;color:#9f3b1b;font-weight:650}
+.panel strong{margin-top:.8em}
+[aria-current=page]{text-decoration:underline}
+.kicker{margin:clamp(1.8rem,5vw,3rem) 0 .65rem}
+h1,h2,h3{font-weight:500;line-height:1.08;text-wrap:balance}
+h1{font-size:clamp(2.55rem,5.9vw,4.2rem);letter-spacing:-.047em;margin:0 0 .45em}
+h2,h3{margin:1.5em 0 .6em;letter-spacing:-.025em}
+article{max-width:38em;margin:auto}
+article>p:first-child{font-size:1.19em;line-height:1.5}
+figure{margin:1.5rem 0 2rem}
+figure img{display:block;width:100%;height:auto}
+figcaption{font-size:.8rem;color:#536365;margin-top:.55rem}
+blockquote{margin:1.5em 0;padding:0 1em;border-left:3px solid #b74928}
+li{padding:.25em 0}li>p{margin:.25em 0}
+pre,.doc-table-wrap{overflow:auto}
+td,th{padding:.3rem .6rem;border-bottom:1px solid #cdd4d0;text-align:left}
+footer{border-top:1px solid #aab7b7;margin-top:2.5rem;padding-top:1.1rem}
+footer a:last-child{color:#135875;text-align:right;font-weight:600}
+@media(max-width:37rem){nav{padding:.6rem 0}footer{flex-wrap:wrap}figure{margin-bottom:1.35rem}figcaption{font-size:.76rem}}
+`;
+
+export function shell({ base, title, visible, row, content, script }) {
+  const menu = [];
+  let group;
+  for (const page of visible) {
+    if (page.group && page.group !== group) menu.push(h("strong", null, page.group));
+    group = page.group;
+    menu.push(h("a", { href: page.url, "aria-current": page === row ? "page" : undefined }, page.title));
+  }
+  const list = h("div", { className: "panel" }, ...menu);
+  const next = visible[visible.indexOf(row) + 1];
+  const top = html(
+    h(
+      "nav",
+      { "aria-label": "Pages" },
+      h("a", { href: base }, title),
+      row && h("details", null, h("summary", null, "Contents"), list),
+    ),
+  );
+  return (
+    '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' +
+    html(row?.title ?? title) +
+    "</title>" +
+    (row ? html(h("link", { rel: "alternate", type: "text/markdown", href: row.md })) : "") +
+    (script ? html(h("script", { type: "module", src: script })) : "") +
+    "<style>" +
+    css +
+    "</style><body>" +
+    top +
+    "<main>" +
+    html(
+      h("p", { className: "kicker" }, row?.group ?? (row?.skill ? "Agent skill" : row ? "" : "Contents")),
+    ) +
+    html(h("h1", null, row?.title ?? title)) +
+    (row?.skill
+      ? html(
+          h(
+            "div",
+            { className: "panel" },
+            h("strong", null, row.skill.name),
+            row.skill.description,
+            h("a", { href: row.skill.download, download: "SKILL.md" }, "Download SKILL.md"),
+          ),
+        )
+      : "") +
+    (row ? content : html(list)) +
+    "</main>" +
+    (row
+      ? html(
+          h(
+            "footer",
+            null,
+            h("a", { href: row.md }, "Markdown"),
+            next
+              ? h("a", { href: next.url, rel: "next" }, next.title + " →")
+              : h("a", { href: base }, "↑ Home"),
+          ),
+        )
+      : "") +
+    "</body></html>"
+  );
+}

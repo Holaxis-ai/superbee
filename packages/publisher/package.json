@@ -1,0 +1,58 @@
+{
+  "name": "@superbee/publisher",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.mts",
+      "default": "./index.mjs"
+    },
+    "./webmcp": {
+      "types": "./webmcp.d.mts",
+      "default": "./dist/registration.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc && node browser/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test ./test/*.test.mjs"
+  },
+  "dependencies": {
+    "@superbee/core": "0.4.12-pre.12",
+    "@superbee/markdown-renderer": "0.4.12-pre.12",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "@superbee/operations": "0.4.12-pre.12",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@superbee/publication": "*",
+    "esbuild": "0.25.12",
+    "typescript": "^5.4.0"
+  },
+  "version": "0.4.12-pre.12",
+  "files": [
+    "index.mjs",
+    "index.d.mts",
+    "reader.mjs",
+    "dist/assets.js",
+    "dist/registration.js",
+    "agents.mjs",
+    "NOTICE",
+    "LICENSE",
+    "webmcp.d.mts",
+    "dist/registration.d.ts"
+  ],
+  "description": "Build portable static sites with optional WebMCP tools and Skill downloads from reviewed public pages.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Holaxis-ai/superbee.git",
+    "directory": "packages/publisher"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=22.14.0"
+  }
+}
