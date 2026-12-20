@@ -20,7 +20,6 @@ import { folderIdentity } from "./folder-identity.js";
 import {
   localOperationTools as localTools,
   localToolOperationIds,
-  localRelationshipReader,
   runLocalOperation,
 } from "./local-operations.js";
 import {
@@ -32,6 +31,7 @@ import {
   createCatalogWorkspaceResolver,
   openPluginWorkspace,
 } from "./workspace-resolver.js";
+import { localViewReaders } from "./view-readers.js";
 import type { PreparedViewEdit, ViewActionOutcome } from "./view-actions.js";
 
 type Access = "none" | "bundle-read" | "bundle-propose";
@@ -244,6 +244,14 @@ function createViewWorkspace(
     searchNotes.add(line);
     process.stderr.write(line);
   };
+  const search = { stderr: searchNote };
+  const runOperation = (operationId: string, input: unknown) =>
+    runLocalOperation(bundle, operationId, input, {
+      operations: localToolOperationIds(),
+      ...(actor === undefined ? {} : { actor }),
+      ...(producer === undefined ? {} : { producer }),
+      search,
+    }) as Promise<OperationEnvelope>;
   const {
     launches,
     durableAuthorizations: registeredAuthorizations,
@@ -256,19 +264,11 @@ function createViewWorkspace(
     authorizations: viewAuthorization,
     actor,
     renderDocument: renderDocumentToStaticHtml,
-    readRelationshipPage: localRelationshipReader(bundle, { search: { stderr: searchNote } }),
-    runEdges: (operation, input) => runOperation(operation, input),
+    readers: localViewReaders(bundle, runOperation, { search }),
   });
   // A workspace that has accepted a handoff stays on that working copy for subsequent View
   // navigation and resume. Its existing, path-backed provider owns all access and confirmation.
   let handoffWorkingCopy: string | undefined;
-  const runOperation = (operationId: string, input: unknown) =>
-    runLocalOperation(bundle, operationId, input, {
-      operations: localToolOperationIds(),
-      ...(actor === undefined ? {} : { actor }),
-      ...(producer === undefined ? {} : { producer }),
-      search: { stderr: searchNote },
-    }) as Promise<OperationEnvelope>;
   /** A read's data, or its refusal thrown with the workspace's code for it: the caller's input, a
    * missing document, or anything else. */
   const dataOf = async (operationId: string, input: unknown) => {

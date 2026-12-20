@@ -20,8 +20,9 @@ import { EdgeSourceMoved, localOperations } from "@superbee/operations/local";
 import { link } from "../src/commands/link.js";
 import { search } from "../src/commands/search.js";
 import { CliError, EXIT } from "../src/errors.js";
-import { cliOperationContext, localBundlePorts, localRelationshipReader, runLocalOperation } from "../src/local-operations.js";
+import { cliOperationContext, localBundlePorts, runLocalOperation } from "../src/local-operations.js";
 import { localReader, SEARCH_INDEX_DIR_NAME, searchIndexPath, type LocalSearchDeps } from "../src/local-search.js";
+import { localViewReaders } from "../src/view-readers.js";
 import { canonicalUserStateDir } from "../src/user-state.js";
 
 interface Run {
@@ -512,7 +513,7 @@ for (const operation of ["connected", "edges", "neighborhood"] as const) {
           } };
         };
         if (operation === "neighborhood") {
-          const read = localRelationshipReader(bundle, { search: { home, openIndex: racing } });
+          const { readRelationshipPage: read } = localViewReaders(bundle, async () => assert.fail(), { search: { home, openIndex: racing } });
           const skipped: { id: string; reason: string }[] = [];
           if (changes === 2) {
             await assert.rejects(read(id, undefined, skipped), EdgeSourceMoved);
