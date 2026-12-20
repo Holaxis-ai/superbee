@@ -525,6 +525,8 @@ type RefusedOperation = {
   };
 };
 export interface ViewWorkspaceCatalog {
+  /** Path-free registrations. No workspace folders are inspected until selection or a detailed list. */
+  registrations(): Promise<readonly Pick<WorkspaceSummary, "id" | "label">[]>;
   list(): Promise<readonly WorkspaceSummary[]>;
   reachable(): Promise<{
     readonly workspaces: readonly ReachableWorkspace[];
@@ -564,9 +566,10 @@ export function createViewWorkspaceCatalog(
 ): ViewWorkspaceCatalog {
   assertWorkspaceProviderHost();
   const actor = resolveActor(options.actor);
-  const { list, reachable, open, listOperations, runOperation } =
+  const { registrations, list, reachable, open, listOperations, runOperation } =
     createCatalogWorkspaceResolver({ actor });
   return {
+    registrations,
     list,
     reachable,
     listOperations,

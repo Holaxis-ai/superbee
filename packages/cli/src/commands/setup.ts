@@ -13,7 +13,7 @@ import { CONVENTIONAL_BUNDLE_DIR_NAME, LEGACY_CONVENTIONAL_BUNDLE_DIR_NAME, ownC
 import { cliVersion } from "../build-identity.js";
 import { detectBoardChannel } from "../board-runtime.js";
 import type { ChannelDetection } from "@superbee/board-git";
-import { CATALOG_FILE_NAME, catalogLabelCandidates, listCatalogEntries, type CatalogEntryView } from "../catalog.js";
+import { CATALOG_FILE_NAME, catalogLabelCandidates, entryAvailable, registeredWorkspaces, type CatalogEntry } from "../catalog.js";
 import { CLI_LEAVES } from "../command-spec.js";
 import { commandToken } from "../command-text.js";
 import { CliError } from "../errors.js";
@@ -147,7 +147,7 @@ export interface SetupDeps {
   inspectHook: (scope: InstallScope) => HookStatusInspection;
   resolveBundle: (startDir: string) => Promise<LocalBundleTarget>;
   inspectBoard: (startDir: string) => Promise<ChannelDetection>;
-  listCatalog: (home: string) => Promise<CatalogEntryView[]>;
+  listCatalog: (home: string) => Promise<(CatalogEntry & { available: boolean })[]>;
   inspectState: (home: string) => Promise<UserStateInspection>;
   hardenState: (home: string) => Promise<UserStateRecoveryReceipt>;
   quarantineState: (home: string) => Promise<UserStateRecoveryReceipt>;
@@ -515,7 +515,9 @@ export async function setup(argv: string[], injected: Partial<SetupDeps> = {}): 
     inspectHook: injected.inspectHook ?? ((selectedScope) => inspectHookStatus(selectedScope, { cwd })),
     resolveBundle: injected.resolveBundle ?? ((startDir) => resolveLocalBundleTarget(undefined, startDir)),
     inspectBoard: injected.inspectBoard ?? inspectSetupBoard,
-    listCatalog: injected.listCatalog ?? listCatalogEntries,
+    listCatalog: injected.listCatalog ?? (async (home) => Promise.all(
+      (await registeredWorkspaces(home)).map(async (entry) => ({ ...entry, available: await entryAvailable(entry) })),
+    )),
     inspectState: injected.inspectState ?? inspectUserState,
     hardenState: injected.hardenState ?? hardenUserState,
     quarantineState: injected.quarantineState ?? quarantineUserState,

@@ -172,7 +172,11 @@ and tokens inside the trusted host. Close each retired frame's launch. When a su
 registered View changes, `resume` mints a replacement with its own approval state.
 
 For a host that lets people choose a workspace, call `createViewWorkspaceCatalog({ actor, producer })`.
-`list()` returns catalog IDs, labels and availability. `reachable()` includes checkout
+Use `registrations()` for a picker. It reads only registered IDs and labels, so even a folder
+on an offline drive cannot hold up discovery. A registration can be stale. Opening one always
+checks the selected folder again. Use `list()` for advisory availability checks across the catalog.
+It also attempts to resolve names and homes on the first page. These probes can block on local
+filesystem calls. `reachable()` includes checkout
 commands for workspaces without a folder here. `open(idOrLabel)` returns the same pinned
 View workspace. `listOperations(idOrLabel)` and `runOperation(idOrLabel, operationId, input)`
 run a local or Git workspace's operations on its files, and a hosted checkout's on its host with

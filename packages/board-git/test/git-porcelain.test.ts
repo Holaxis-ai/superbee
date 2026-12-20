@@ -69,6 +69,7 @@ import {
   repoTopLevel,
   provisionBoardWorktree,
   runGit,
+  withGitProbeDeadline,
   clearGitDirMarkerVerified,
   gitDirMarkerPath,
   writeGitDirMarker,
@@ -1670,6 +1671,15 @@ test("isProvisioned: false for a plain non-worktree .superbee dir (falls through
   } finally {
     await topo.cleanup();
   }
+});
+
+test("an expired discovery budget stops nested Git probes without affecting concurrent commands", async () => {
+  const expired = withGitProbeDeadline(Date.now() - 1, async () => {
+    await Promise.resolve();
+    return withGitProbeDeadline(Date.now() + 5000, () => runGit(process.cwd(), ["--version"]));
+  });
+  assert.equal(runGit(process.cwd(), ["--version"]).status, 0);
+  await assert.rejects(expired, (err) => isBoardGitError(err) && err.details?.reason === "timeout");
 });
 
 // ── time-box floor: non-positive timeoutMs never reaches spawnSync (PR#24 review, MEDIUM) ─

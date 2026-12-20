@@ -41,6 +41,7 @@
  * the rebase.
  */
 import { captureBoardHostPolicy, type BoardHostPolicy } from "./host-policy.js";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawnSync } from "node:child_process";
 import {
   closeSync,
@@ -297,6 +298,14 @@ const RELATIVE_WORKTREE_CONFIG = ["-c", "worktree.useRelativePaths=true"];
 /** Env keys whose INHERITED values override `-C` — scrubbed on every invocation (invariant). */
 const SCRUBBED_GIT_VARS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] as const;
 
+// A discovery pass can ask several nested Git helpers about each folder. A JS timer
+// cannot interrupt spawnSync, so cap every child in this pass at the same deadline.
+const probeDeadline = new AsyncLocalStorage<number>();
+
+export function withGitProbeDeadline<T>(deadline: number, probe: () => T): T {
+  return probeDeadline.run(Math.min(deadline, probeDeadline.getStore() ?? Infinity), probe);
+}
+
 /** Default per-op timeout for local plumbing/porcelain. */
 const LOCAL_TIMEOUT_MS = 30_000;
 /** Budget for ops that touch the network (fetch/push/probe) — bounded, but tolerant of a slow remote. */
@@ -396,7 +405,8 @@ export function runGitBytes(dir: string, args: string[], opts: RunOptions = {}):
   // exists to bound. A non-positive timeout therefore classifies as an IMMEDIATE fired timeout
   // (TRANSIENT) without ever spawning: one chokepoint closing the class for every caller,
   // present and future, however their guard-to-spawn gaps decay.
-  const timeoutMs = opts.timeoutMs ?? LOCAL_TIMEOUT_MS;
+  const deadline = probeDeadline.getStore();
+  const timeoutMs = Math.min(opts.timeoutMs ?? LOCAL_TIMEOUT_MS, deadline === undefined ? Infinity : deadline - Date.now());
   if (timeoutMs <= 0) {
     throw classifyGitError({ args, status: null, stdout: "", stderr: "", timedOut: true, timeoutMs });
   }

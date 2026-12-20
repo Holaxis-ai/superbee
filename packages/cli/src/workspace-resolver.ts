@@ -1,4 +1,5 @@
 import type { Bundle } from "@superbee/core";
+import { withGitProbeDeadline } from "@superbee/board-git";
 import { homedir } from "node:os";
 
 import { assertWorkspaceProviderHost } from "./workspace-host.js";
@@ -8,13 +9,15 @@ import {
   type ReachableListing as WorkspaceReachableListing,
   type OperationsStop,
   type WorkspaceResolver,
+  type WorkspaceSummary,
 } from "@superbee/workspace-access";
 import { namesOtherBundle, type HostedOperationListingAnswer, type HostedOperationRun, type JsonObject } from "@superbee/core/hosted-transport";
 
 import { openBundle, resolveLocalBundleTarget, samePhysicalPath } from "./bundle.js";
 import { deriveBundleDisplayName } from "./bundle-name.js";
 import {
-  listCatalogEntries,
+  entryAvailable,
+  registeredWorkspaces,
   resolveCatalogEntry,
   type CatalogEntryView,
 } from "./catalog.js";
@@ -42,7 +45,10 @@ export const WORKSPACE_HOSTED_CACHE_MS = 60_000;
 export interface CatalogWorkspaceResolverOptions {
   actor?: string;
   home?: string;
-  listEntries?: (home?: string) => Promise<CatalogEntryView[]>;
+  listEntries?: typeof registeredWorkspaces;
+  available?: typeof entryAvailable;
+  homeAt?: typeof bundleHomeAt;
+  discoveryBudgetMs?: number;
   resolveEntry?: (selector: string, home?: string) => Promise<CatalogEntryView>;
   open?: typeof openBundle;
   resolveTarget?: typeof resolveLocalBundleTarget;
@@ -58,7 +64,9 @@ export interface CatalogWorkspaceResolverOptions {
 export function createCatalogWorkspaceResolver(
   options: CatalogWorkspaceResolverOptions = {},
 ): Required<WorkspaceResolver<Awaited<ReturnType<typeof serveWorkspace>>>> {
-  const listEntries = options.listEntries ?? listCatalogEntries;
+  const listEntries = options.listEntries ?? registeredWorkspaces;
+  const available = options.available ?? entryAvailable;
+  const homeAt = options.homeAt ?? bundleHomeAt;
   const resolveEntry = options.resolveEntry ?? resolveCatalogEntry;
   const open = options.open ?? openBundle;
   const resolveTarget = options.resolveTarget ?? resolveLocalBundleTarget;
@@ -164,42 +172,24 @@ export function createCatalogWorkspaceResolver(
       }
       return cached.value;
     }),
+    registrations: captureRuntimeCallback(async () =>
+      (await listEntries(options.home)).map(({ id, label }) => ({ id, label }))),
     list: captureRuntimeCallback(async () => {
       const entries = await listEntries(options.home);
-      return Promise.all(entries.map(async (entry, index) => {
-        if (!entry.available) {
-          return {
-            id: entry.id,
-            label: entry.label,
-            available: false,
-          };
-        }
-        if (index >= MAX_WORKSPACE_CATALOG_PAGE) {
-          return {
-            id: entry.id,
-            label: entry.label,
-            available: true,
-            home: entry.home,
-          };
-        }
+      // Availability is advisory. Selection always checks the chosen folder again. Only
+      // enrich the visible page: determining a home can invoke Git several times per row.
+      const deadline = Date.now() + (options.discoveryBudgetMs ?? 1_000);
+      return Promise.all(entries.map(async (entry, index): Promise<WorkspaceSummary> => {
+        const { id, label } = entry;
+        const row = { id, label, available: await available(entry) };
+        if (!row.available || index >= MAX_WORKSPACE_CATALOG_PAGE || Date.now() >= deadline) return row;
         try {
+          const { home } = await withGitProbeDeadline(deadline, () => homeAt(entry.locator.path, { home: options.home }));
+          if (Date.now() >= deadline) return row;
           const bundle = await open(entry.locator.path);
-          const displayName = (await deriveName(bundle)).name;
-          return {
-            id: entry.id,
-            label: entry.label,
-            displayName,
-            available: true,
-            home: entry.home,
-          };
+          return { ...row, home, displayName: (await deriveName(bundle)).name };
         } catch {
-          // Availability is advisory in list output. Selection re-resolves and revalidates the
-          // exact catalog entry, so a bundle that drifts during listing fails closed on open.
-          return {
-            id: entry.id,
-            label: entry.label,
-            available: false,
-          };
+          return { id, label, available: false };
         }
       }));
     }),
