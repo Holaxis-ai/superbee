@@ -9,6 +9,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { extractMarkdownLinks, relativeHref, resolveConceptId } from "../src/links.js";
+import { markdownDestinations, readCommonMarkLinks } from "../src/markdown-syntax.js";
 import { assertSafeConceptId, isReservedFile, pathFromConceptId } from "../src/paths.js";
 
 const SEGMENTS = ["a", "b", "ab", "x.md"];
@@ -54,4 +55,13 @@ test("links round trip: ancestor hub targets emit a parent-relative href", () =>
   assert.equal(relativeHref("projects/a", "projects"), "../projects.md");
   assert.equal(relativeHref("a/b/c", "a"), "../../a.md");
   assert.equal(relativeHref("a/b/c", "a/b"), "../b.md");
+});
+
+test("link and destination offsets refer to the original text even with a leading BOM", () => {
+  const source = '\ufeff🎨\r\n\r\n[Label](<pear.md> "Title")\r\n\r\n<okf://a/b>';
+  const [link] = readCommonMarkLinks(source)!;
+  assert.equal(link!.text, "Label");
+  assert.equal(source.slice(link!.start, link!.end), '[Label](<pear.md> "Title")');
+  const targets = markdownDestinations(source)!.map(d => source.slice(d.hrefStart, d.hrefEnd));
+  assert.deepEqual(targets.sort(), ["okf://a/b", "pear.md"]);
 });

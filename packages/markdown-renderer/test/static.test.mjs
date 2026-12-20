@@ -190,7 +190,7 @@ const publication = {
 
 test("a publication keeps body anchors and editable source ranges in reading order", () => {
   const body = [
-    "# Find`ID`here",
+    "\ufeff# Find`ID`here",
     "## Café",
     "## Cafe",
     "## 👋",
@@ -198,7 +198,7 @@ test("a publication keeps body anchors and editable source ranges in reading ord
     '☀️ [A](<../fruit/pear.md#ripe> "label") [B](../fruit/pear.md#ripe)',
     "[Back](#cafe-2)",
     "`[Example](draft.md)`",
-  ].join("\n\n");
+  ].join("\r\n\r\n");
   const { element, headings, links } = renderPublication(body, {
     ...publication, reservedIds: ["cafe"], reservedPrefix: "figure-",
   });
@@ -212,6 +212,12 @@ test("a publication keeps body anchors and editable source ranges in reading ord
     "../fruit/pear.md#ripe", "../fruit/pear.md#ripe", "#cafe-2",
   ]);
   assert.ok(links[0].end < links[1].start);
+  assert.throws(() => renderPublication("# Figure\n\n# Figure", {
+    ...publication, reservedPrefix: "figure-",
+  }), /Reserved heading/);
+  assert.throws(() => renderPublication("# 👋", {
+    ...publication, reservedPrefix: "section-",
+  }), /Reserved heading/);
 });
 
 test("publication refuses incomplete output and keeps the View adapter inert", () => {

@@ -87,13 +87,31 @@ export function parseWithinLimits(source: string): Root | null {
   return parseMarkdownTree(source);
 }
 
+// Micromark consumes a leading BOM before counting offsets. Keep all returned offsets
+// in the original JS string, including the token ranges captured during parsing.
+function sourceOrigin(source: string): number {
+  return source.charCodeAt(0) === 0xfeff ? 1 : 0;
+}
+
 function parseMarkdownTree(source: string, destination?: Handle): Root | null {
   if (source.length > MAX_MARKDOWN_CHARS || !withinParseLimits(source)) return null;
   try {
     const syntax = gfmFromMarkdown();
     // Capture the authored range before the parser discards spelling and delimiters.
     if (destination) syntax.push({ exit: { resourceDestination: destination, definitionDestination: destination } });
-    return fromMarkdown(source, { extensions: [gfm()], mdastExtensions: [syntax] });
+    const root = fromMarkdown(source, { extensions: [gfm()], mdastExtensions: [syntax] });
+    const origin = sourceOrigin(source);
+    if (origin) {
+      for (const { node } of markdownNodes(root)) {
+        const pos = node.position;
+        if (!pos) continue;
+        node.position = {
+          start: { ...pos.start, offset: pos.start.offset! + origin },
+          end: { ...pos.end, offset: pos.end.offset! + origin },
+        };
+      }
+    }
+    return root;
   } catch (error) {
     // A constrained host degrades the same way. Any other error is a defect and stays visible.
     if (isCallStackExhausted(error)) return null;
@@ -164,11 +182,13 @@ export interface Destination {
 /** A single bounded parse, retaining exact destination spans for source-preserving edits. */
 export function parseWithLinkPositions(body: string) {
   const positions = new Map<Link | Image | Definition, [number, number]>();
+  const origin = sourceOrigin(body);
   const root = parseMarkdownTree(body, function(token) {
     const node = this.stack.at(-1);
     if (node?.type !== "link" && node?.type !== "image" && node?.type !== "definition") return;
-    const inset = body[token.start.offset] === "<" ? 1 : 0;
-    positions.set(node, [token.start.offset + inset, token.end.offset - inset]);
+    const start = origin + token.start.offset;
+    const inset = body[start] === "<" ? 1 : 0;
+    positions.set(node, [start + inset, origin + token.end.offset - inset]);
   });
   return root ? { root, positions } : null;
 }

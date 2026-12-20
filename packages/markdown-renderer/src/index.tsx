@@ -295,6 +295,7 @@ export function headingIds(reserved: Iterable<string> = [], reservedPrefix?: str
     let id = base;
     let n = next.get(base) ?? 2;
     while (taken.has(id)) id = base + "-" + n++;
+    if (reservedPrefix && id.startsWith(reservedPrefix)) throw new Error("Reserved heading ID");
     taken.add(id);
     next.set(base, n);
     return id;
