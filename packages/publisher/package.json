@@ -22,11 +22,11 @@
     "test": "node --test ./test/*.test.mjs"
   },
   "dependencies": {
-    "@superbee/core": "0.4.12-pre.14",
-    "@superbee/markdown-renderer": "0.4.12-pre.14",
+    "@superbee/core": "0.4.12-pre.15",
+    "@superbee/markdown-renderer": "0.4.12-pre.15",
     "react": "19.2.8",
     "react-dom": "19.2.8",
-    "@superbee/operations": "0.4.12-pre.14",
+    "@superbee/operations": "0.4.12-pre.15",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -34,7 +34,7 @@
     "esbuild": "0.25.12",
     "typescript": "^5.4.0"
   },
-  "version": "0.4.12-pre.14",
+  "version": "0.4.12-pre.15",
   "files": [
     "index.mjs",
     "index.d.mts",
