@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { capturePublicationSnapshot, PUBLICATION_SNAPSHOT_V1 } from "@superbee/publication";
 import { build, fingerprint } from "@superbee/publisher";
+import { previewSite, writeSite } from "@superbee/publisher/node";
 import { manual } from "./examples.mjs";
 const local = (site) => build(site, fingerprint(site));
 test("one route map serves native links and machine-readable files under a subpath", () => {
@@ -36,6 +37,23 @@ test("approved digest binds content and order. Failed builds leave prior output 
   assert.deepEqual(files, local(manual()));
   assert.ok(!local({ ...site, pages: site.pages.slice(1) }).has("pages/guide/start/index.html"));
 });
+test("a reviewed directory contains exactly the preview and cannot be reused", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "published-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const site = manual();
+  const expected = local(site);
+  const preview = await previewSite(site, join(root, "preview"));
+  const out = join(root, "dist");
+  const changed = { ...site, title: "Changed" };
+  await assert.rejects(writeSite(changed, out, preview.digest), /changed since review/);
+  const result = await writeSite(site, out, preview.digest);
+  assert.deepEqual(result, { directory: out, digest: fingerprint(site), fileCount: expected.size });
+  await assert.rejects(writeSite(changed, out, fingerprint(changed)), /Move the previous/);
+  for (const dir of [preview.directory, out]) {
+    for (const [name, body] of expected) assert.equal(await readFile(join(dir, name), "utf8"), body);
+  }
+});
+
 test("unselected bodies, source metadata and raw snapshots never reach files", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "public-input-")));
   t.after(() => rm(root, { recursive: true, force: true }));

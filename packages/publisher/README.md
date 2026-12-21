@@ -12,6 +12,26 @@ const files = build(site, fingerprint(site)) // example only. Pin the reviewed d
 
 Everything supplied is visible to readers, including unlisted pages, Markdown and machine-readable discovery files.
 
+## Write a site with Node
+
+Use a trusted working directory. Run these steps separately with your selected pages.
+
+```js
+import { previewSite, writeSite } from "@superbee/publisher/node";
+
+// Review the files locally, then record the printed digest outside the output.
+const preview = await previewSite(site, "preview");
+console.log(preview.digest);
+
+// In a later build, read the approved digest from your review record.
+await writeSite(site, "dist", reviewedDigest);
+```
+
+Both functions accept an optional final map of qualified figures, like `build`. They return
+`{ directory, fileCount, digest }` and require a new directory under an existing parent.
+Validation finishes before the first write. A filesystem failure can leave incomplete output.
+Only deploy a successful build. Site code owns approval storage, host files and deployment.
+
 ## Declare agent access
 
 The static profile accepts the fields below alongside the existing selected pages. This is a publisher input. A restricted Superbee Site still uses its own authenticated builder. A request for Ask or a restricted audience fails here.
