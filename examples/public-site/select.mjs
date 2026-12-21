@@ -8,7 +8,7 @@ function only(input, allowed) {
 
 // Exact IDs only. The renderer receives no store, filesystem paths or raw metadata.
 export async function select(store, config) {
-  only(config, ["audience", "title", "home", "pages", "capabilities", "origin", "skills"]);
+  only(config, ["audience", "title", "home", "pages", "capabilities", "pageNavigation", "origin", "skills"]);
   if (config.audience !== "public") throw Error("Expected an explicit public selection");
   if (!Array.isArray(config.pages)) throw Error("Expected an ordered list of pages");
   const edition = await readBundleEdition(store);

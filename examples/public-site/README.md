@@ -20,8 +20,9 @@ Serve only `dist/` at the root of a static host. For example, if Python 3 is ins
 python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 ```
 
-Open [the field guide](http://127.0.0.1:8000/). Follow **a gentle lift** to the heading
-in *Picking pears*. Open **Harvest checklist** from the menu and inspect the Skill download.
+Open [the field guide](http://127.0.0.1:8000/). Search for **firm** and open *Picking pears*.
+Follow **Linked from** back to *Plan your visit*. Expand **On this page** and jump to
+*In the orchard*. Open **Harvest checklist** from the menu and inspect the Skill download.
 Its links use the reserved example domain until you set your own origin.
 
 ## Choose your pages
@@ -36,7 +37,9 @@ public pages. Use `group` to label sections in the menu. Each page uses the docu
 and full Markdown body. Include the targets of internal links explicitly. An unresolved page
 or heading stops the build.
 
-- Remove `capabilities` to omit the WebMCP tools and their search data.
+- Set `pageNavigation` to `false` to hide the outline and backlinks.
+- Remove `"search"` for no search box, or `"webmcp"` for no agent tools. Remove both
+  to omit the shared search data.
 - A Skill download requires a selected page, its ID in `skills` and your HTTPS `origin`.
   Set the real origin before review. The Skill name must match the last part of the ID.
   Its description is public too.
@@ -76,6 +79,18 @@ upload manifest, check it for unexpected files before publishing. Replace the en
 previous site so files missing from the new build are removed.
 
 ## Check the live site
+
+Run this from the same checkout with the same lockfile. It checks the reviewed digest,
+rebuilds in memory and compares the pages, assets and downloads with the live site.
+It never uploads files.
+
+```sh
+npm run verify -- https://guide.example
+```
+
+For a local check, serve `dist/` as above and use `http://127.0.0.1:8000`. A redirect,
+changed file or missing route fails the check. The host handles `404.html` specially.
+Check error pages and withdrawn URLs separately.
 
 - Open a nested page directly, follow a heading link and open its Markdown version.
   Check that an unknown URL returns 404. On Cloudflare, the included `404.html`
