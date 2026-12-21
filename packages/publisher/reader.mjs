@@ -41,7 +41,7 @@ footer a:last-child{color:#135875;text-align:right;font-weight:600}
 @media(max-width:37rem){nav{padding:.6rem 0}footer{flex-wrap:wrap}figure{margin-bottom:1.35rem}figcaption{font-size:.76rem}}
 `;
 
-export function shell({ base, title, visible, row, content, script }) {
+export function shell({ base, title, visible, row, content, script, layout, context }) {
   const menu = [];
   let group;
   for (const page of visible) {
@@ -59,20 +59,7 @@ export function shell({ base, title, visible, row, content, script }) {
       row && h("details", null, h("summary", null, "Contents"), list),
     ),
   );
-  return (
-    '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' +
-    html(row?.title ?? title) +
-    "</title>" +
-    (row ? html(h("link", { rel: "alternate", type: "text/markdown", href: row.md })) : "") +
-    (script ? html(h("script", { type: "module", src: script })) : "") +
-    "<style>" +
-    css +
-    "</style><body>" +
-    top +
-    "<main>" +
-    html(
-      h("p", { className: "kicker" }, row?.group ?? (row?.skill ? "Agent skill" : row ? "" : "Contents")),
-    ) +
+  const contentHtml =
     html(h("h1", null, row?.title ?? title)) +
     (row?.skill
       ? html(
@@ -85,7 +72,33 @@ export function shell({ base, title, visible, row, content, script }) {
           ),
         )
       : "") +
-    (row ? content : html(list)) +
+    (row ? content : html(list));
+  const { mainHtml, css: style = css } = layout
+    ? layout({ ...context, contentHtml })
+    : {
+        mainHtml:
+          html(
+            h(
+              "p",
+              { className: "kicker" },
+              row?.group ?? (row?.skill ? "Agent skill" : row ? "" : "Contents"),
+            ),
+          ) + contentHtml,
+      };
+  if (typeof mainHtml !== "string" || typeof style !== "string")
+    throw Error("Expected a synchronous layout returning mainHtml and optional css");
+  return (
+    '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' +
+    html(row?.title ?? title) +
+    "</title>" +
+    (row ? html(h("link", { rel: "alternate", type: "text/markdown", href: row.md })) : "") +
+    (script ? html(h("script", { type: "module", src: script })) : "") +
+    "<style>" +
+    style +
+    "</style><body>" +
+    top +
+    "<main>" +
+    mainHtml +
     "</main>" +
     (row
       ? html(

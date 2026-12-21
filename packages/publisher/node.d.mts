@@ -1,4 +1,4 @@
-import type { Digest, Publication } from "./index.mjs";
+import type { Digest, Layout, Publication } from "./index.mjs";
 
 interface Output {
   readonly directory: string;
@@ -11,6 +11,7 @@ export declare function previewSite(
   site: Publication,
   directory: string,
   figures?: ReadonlyMap<Digest, Uint8Array>,
+  layout?: Layout,
 ): Promise<Output>;
 
 /** Verify the reviewed values before creating a fresh output directory. */
@@ -19,4 +20,5 @@ export declare function writeSite(
   directory: string,
   reviewed: Digest,
   figures?: ReadonlyMap<Digest, Uint8Array>,
+  layout?: Layout,
 ): Promise<Output>;

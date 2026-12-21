@@ -31,10 +31,27 @@ export interface Publication {
   readonly htmlDir?: string;
   readonly markdownDir?: string;
 }
+export interface PageLink {
+  readonly id: string;
+  readonly url: string;
+  /** Escaped for HTML text, including the empty string for an absent group. */
+  readonly titleHtml: string;
+  readonly groupHtml: string;
+}
+/** Trusted build code. Only the selected publication values are covered by the fingerprint. */
+export type Layout = (input: {
+  /** Null on the generated contents page when no explicit home was selected. */
+  readonly page: PageLink | null;
+  readonly navigation: readonly PageLink[];
+  readonly isHome: boolean;
+  /** Heading, optional Skill panel and rendered article with figures, or the contents list. */
+  readonly contentHtml: string;
+}) => { mainHtml: string; css?: string };
 export declare function fingerprint(site: Publication): Digest;
 /** Entire validated output keyed by paths relative to the deployment root. Throws on failure. */
 export declare function build(
   site: Publication,
   reviewed: Digest,
   figures?: ReadonlyMap<Digest, Uint8Array>,
+  layout?: Layout,
 ): ReadonlyMap<string, string>;

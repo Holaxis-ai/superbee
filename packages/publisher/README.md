@@ -2,7 +2,30 @@
 
 This optional Node 22 library renders an explicit set of approved public page values. The build takes no bundle, provider or credentials. Use a static host with directory indexes and the configured base path. Site adapters own selection and figure qualification. Only supply reviewed static SVGs. Digest checks detect changes to approved inputs and are not authorization.
 
-To start from a local bundle, copy the [public site example](https://github.com/Holaxis-ai/superbee/tree/main/examples/public-site). It includes a page selection, a review step and an npm build command.
+## Start from a bundle
+
+Use Node.js 22.14 or newer. Copy one starter directory into a trusted working directory,
+including its lockfile. Run `npm ci --ignore-scripts` and `npm run review`. Inspect every
+file in `preview/` before following the starter's build instructions.
+
+- [Field guide](https://github.com/Holaxis-ai/superbee/tree/main/examples/public-site) selects
+  ordered pages by ID. Keep `package.json`, `package-lock.json`, `select.mjs`, `build.mjs`
+  and `site.json` to use your own `bundle/`. Replace the sample review digest after review.
+- [Documentation site](https://github.com/Holaxis-ai/superbee-plugins/tree/main/examples/documentation-site)
+  uses the codebase-documentation recipe. Keep the same package files and scripts. Its
+  records replace `site.json`. Write a guide, create a Documentation System, then a
+  Documentation Section listing the guide under `documents`. Create a Documentation
+  Publication with the guide as `home`, `Documentation Trigger` in `operational_types`,
+  a `for system` link to the system and a `contains` link to the section.
+
+For a new Node project using the directory helpers below, install the version used by
+both starters. This pin includes the `@superbee/publisher/node` entry point.
+
+```sh
+npm install --save-exact @superbee/publisher@0.4.12-pre.15
+```
+
+## Build in memory
 
 ```js
 import { build, fingerprint } from '@superbee/publisher'
@@ -27,10 +50,42 @@ console.log(preview.digest);
 await writeSite(site, "dist", reviewedDigest);
 ```
 
-Both functions accept an optional final map of qualified figures, like `build`. They return
+Both functions accept an optional map of qualified figures, like `build`. They return
 `{ directory, fileCount, digest }` and require a new directory under an existing parent.
 Validation finishes before the first write. A filesystem failure can leave incomplete output.
 Only deploy a successful build. Site code owns approval storage, host files and deployment.
+
+## Customize a page layout (source checkout)
+
+The starter versions above use the default layout. To try this option, build Publisher
+from this checkout. Supply the same trusted function to preview and build. The third
+argument to `previewSite` and fourth to `writeSite` here leave the figure map empty.
+
+```js
+function layout({ page, isHome, navigation, contentHtml }) {
+  if (!isHome || !page) return { mainHtml: contentHtml };
+  const cards = navigation
+    .filter(link => link.id !== page.id)
+    .map(link => `<a href="${link.url}">${link.titleHtml}</a>`);
+  return { mainHtml: contentHtml + `<section>${cards.join("")}</section>` };
+}
+
+const preview = await previewSite(site, "preview", undefined, layout);
+// After reviewing the preview and recording the digest separately
+await writeSite(site, "dist", reviewedDigest, undefined, layout);
+```
+
+`build(site, reviewedDigest, figures, layout)` uses the same synchronous function.
+Publisher supplies the heading, Skill panel when applicable, figures and article in
+`contentHtml`. With no explicit home, the generated contents page has `page: null`
+and includes the directory in `contentHtml`. Navigation follows listed pages in order.
+Each link has an ID, a resolved URL and `titleHtml` and `groupHtml` escaped for HTML text.
+
+Return trusted HTML for the inside of `<main>` and optionally `css` to replace the
+stylesheet. Publisher supplies navigation, footer, Markdown and enabled agent outputs.
+Keep layout code and styles under review with the site. The fingerprint covers selected
+publication inputs only. Never execute layout code from a document or insert unescaped
+values into markup.
 
 ## Declare agent access
 

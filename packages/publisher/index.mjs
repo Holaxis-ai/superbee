@@ -116,7 +116,7 @@ function render({ id, body, skill }, edition, route, headings, origin) {
   return { markdown: chunks.join(""), article: html(result.element), instructions: instructions.join("") };
 }
 
-export function build(site, reviewed, assets = new Map()) {
+export function build(site, reviewed, assets = new Map(), layout) {
   const input = normalize(site);
   if (digest(input) !== reviewed) throw Error("Publication changed since review");
   const { pages, base, htmlDir, markdownDir, home, title, edition } = input;
@@ -151,6 +151,9 @@ export function build(site, reviewed, assets = new Map()) {
     }
     return p.figures.map((f) => figure(f, assets)).join("") + "<article>" + article + "</article>";
   });
+  for (const [key, [id, fragment]] of sections) {
+    if (!headings.get(id).has(fragment)) throw Error("Missing section " + key);
+  }
   if (skills.size)
     files.set(
       ".well-known/agent-skills/index.json",
@@ -160,16 +163,31 @@ export function build(site, reviewed, assets = new Map()) {
       }),
     );
   const script = input.capabilities?.includes("webmcp") && agentAssets(files, pages, catalog, base);
-  const pageShell = (row, content) => shell({ base, title, visible, row, content, script });
+  // Only expose prepared public values to the site. Keep the search catalog private to the build.
+  if (layout !== undefined && typeof layout !== "function") throw TypeError("Expected a layout function");
+  const links =
+    layout &&
+    catalog.map(({ url, title, group }, i) =>
+      Object.freeze({ id: pages[i].id, url, titleHtml: html(title), groupHtml: html(group ?? "") }),
+    );
+  const navigation = layout && Object.freeze(links.filter((_, i) => catalog[i].listed));
+  const pageShell = (i) =>
+    shell({
+      base,
+      title,
+      visible,
+      row: catalog[i],
+      content: articles[i],
+      script,
+      layout,
+      context: layout && { page: links[i] ?? null, navigation, isHome: pages[i]?.id === home },
+    });
   for (const [i, p] of pages.entries()) {
-    const page = pageShell(catalog[i], articles[i]);
+    const page = pageShell(i);
     files.set(catalog[i].url.slice(base.length) + "index.html", page);
     if (home === p.id) files.set("index.html", page);
   }
-  for (const [key, [id, fragment]] of sections) {
-    if (!headings.get(id).has(fragment)) throw Error("Missing section " + key);
-  }
-  if (!home) files.set("index.html", pageShell(null, ""));
+  if (!home) files.set("index.html", pageShell());
   files.set("search.json", JSON.stringify(catalog));
   const escape = (text) => text.replace(/[\\[\]<>]/g, (c) => "\\" + c);
   files.set(
