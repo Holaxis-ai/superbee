@@ -78,7 +78,7 @@ previous site so files missing from the new build are removed.
 ## Check the live site
 
 - Open a nested page directly, follow a heading link and open its Markdown version.
-  Check that an unknown URL returns 404. On Cloudflare Pages the included `404.html`
+  Check that an unknown URL returns 404. On Cloudflare, the included `404.html`
   prevents [fallback to the home page](https://developers.cloudflare.com/pages/configuration/serving-pages/).
 - If enabled, try WebMCP search and read in a compatible browser. For Skills, open
   `/.well-known/agent-skills/index.json`, follow the download URL and check its links.
