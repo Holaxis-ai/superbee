@@ -275,7 +275,7 @@ test("clearing an in-flight search suppresses stale results and failures leave n
   input.value = "pear";
   form.requestSubmit();
   await new Promise(setImmediate);
-  assert.match(form.textContent, /Search is unavailable/);
+  assert.match(form.textContent, /Search is unavailable.*reload the page/i);
   assert.ok(document.querySelector('main a[href="/manual/pages/fruit/pear/"]'));
 });
 

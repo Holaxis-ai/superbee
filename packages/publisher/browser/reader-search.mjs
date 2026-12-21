@@ -43,7 +43,7 @@ export function installSearch(form, site) {
         list.append(row);
       }
     } catch {
-      if (!signal.aborted) status.textContent = "Search is unavailable. Please try again.";
+      if (!signal.aborted) status.textContent = "Search is unavailable. Reload the page and try again.";
     }
   });
   form.hidden = false;
