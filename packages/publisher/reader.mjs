@@ -33,7 +33,8 @@ figure img{display:block;width:100%;height:auto}
 figcaption{font-size:.8rem;color:#536365;margin-top:.55rem}
 blockquote{margin:1.5em 0;padding:0 1em;border-left:3px solid #b74928}
 li{padding:.25em 0}li>p{margin:.25em 0}
-pre,.doc-table-wrap{overflow:auto}
+pre{white-space:pre-wrap}
+.doc-table-wrap{overflow:auto}
 td,th{padding:.3rem .6rem;border-bottom:1px solid #cdd4d0;text-align:left}
 footer{border-top:1px solid #aab7b7;margin-top:2.5rem;padding-top:1.1rem}
 footer a:last-child{color:#135875;text-align:right;font-weight:600}
