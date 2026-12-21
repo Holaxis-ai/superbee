@@ -2,13 +2,15 @@
   "name": "orchard-starter",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.14.0" },
+  "engines": {
+    "node": ">=22.14.0"
+  },
   "scripts": {
     "build": "node build.mjs",
     "review": "node build.mjs --review"
   },
   "dependencies": {
-    "@superbee/core": "0.4.12-pre.14",
-    "@superbee/publisher": "0.4.12-pre.14"
+    "@superbee/core": "0.4.12-pre.15",
+    "@superbee/publisher": "0.4.12-pre.15"
   }
 }
