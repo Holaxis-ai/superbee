@@ -58,8 +58,8 @@ After a successful build, replace the previous site with the complete `dist/` di
 including hidden directories. Keep the bundle, preview and project files off the public host.
 Use HTTPS, directory indexes and a host that serves JavaScript modules as JavaScript.
 Check a nested page, a removed URL and `/.well-known/agent-skills/index.json` if offering Skills.
-The included `404.html` prevents [Cloudflare Pages](https://developers.cloudflare.com/pages/configuration/serving-pages/)
-from serving the home page for unknown paths.
+On Cloudflare, the included `404.html` prevents unknown URLs from
+[falling back to the home page](https://developers.cloudflare.com/pages/configuration/serving-pages/).
 
 [select.mjs](select.mjs) reads the edition and chosen IDs through Core.
 [build.mjs](build.mjs) passes the public values to Publisher and writes its files.
