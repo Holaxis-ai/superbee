@@ -6,6 +6,10 @@
       "types": "./index.d.mts",
       "default": "./index.mjs"
     },
+    "./node": {
+      "types": "./node.d.mts",
+      "default": "./node.mjs"
+    },
     "./webmcp": {
       "types": "./webmcp.d.mts",
       "default": "./dist/registration.js"
@@ -34,6 +38,8 @@
   "files": [
     "index.mjs",
     "index.d.mts",
+    "node.mjs",
+    "node.d.mts",
     "reader.mjs",
     "dist/assets.js",
     "dist/registration.js",

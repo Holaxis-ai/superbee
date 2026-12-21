@@ -43,6 +43,7 @@ test('packed Markdown renderer and static publisher work without the CLI', async
     await writeFile(entry, `import { renderMarkdown, type RenderOptions } from '@superbee/markdown-renderer';
 import type { StaticRenderOptions } from '@superbee/markdown-renderer/static';
 import type { Publication } from '@superbee/publisher';
+export type { writeSite } from '@superbee/publisher/node';
 export { resolveWebMcpHost } from '@superbee/publisher/webmcp';
 export const guide: Publication = { edition: '0.3', title: 'Guide', pages: [{ id: 'start', title: 'Start', body: 'Here' }] };
 const staticOptions: StaticRenderOptions = { fromId: 'slides/a', imageAssets: ['/assets/screens/example.png'] };
@@ -67,7 +68,12 @@ import { renderMarkdownToStaticHtml } from '@superbee/markdown-renderer/static';
 import { build, fingerprint } from '@superbee/publisher';
 const guide = { edition: '0.3', title: 'Guide', audience: 'public', capabilities: ['webmcp'],
   pages: [{ id: 'start', title: 'Start', body: 'Here' }] };
+import { previewSite, writeSite } from '@superbee/publisher/node';
+import { readFile } from 'node:fs/promises';
 const files = build(guide, fingerprint(guide));
+const preview = await previewSite(guide, 'preview');
+await writeSite(guide, 'dist', preview.digest);
+assert.equal(await readFile('dist/_agents/NOTICE.txt', 'utf8'), files.get('_agents/NOTICE.txt'));
 assert.ok(files.get('pages/start/index.html').includes('Here'));
 assert.ok(files.get('_agents/NOTICE.txt').includes('Superbee'));
 const result = renderMarkdownToStaticHtml('# Hello\\n\\n<script>alert(1)</script>', { fromId: 'docs/a' });
