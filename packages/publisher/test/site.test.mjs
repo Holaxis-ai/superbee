@@ -290,3 +290,61 @@ test("public site starter publishes only the reviewed selection into a fresh dir
   assert.match(smaller, /Picking pears/);
   assert.doesNotMatch(smaller, /Harvest checklist|skills\/harvest|plan an orchard visit/i);
 });
+
+test("a layout can present a grouped home without taking over routing or agent files", async (t) => {
+  const site = manual();
+  site.home = "guide/start";
+  site.audience = "public";
+  site.capabilities = ["webmcp"];
+  site.pages[0].group = "First <steps>";
+  site.pages[1].title = "Pears & apples";
+  site.pages.unshift({ id: "extra", title: "Appendix", body: "Review", listed: false });
+  const stock = local(site);
+  const root = await mkdtemp(join(tmpdir(), "layout-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const layout = ({ page, isHome, navigation, contentHtml }) => {
+    assert.deepEqual(
+      navigation.map((link) => link.id),
+      ["guide/start", "fruit/pear"],
+    );
+    const next = navigation[1];
+    const card = isHome ? `<a href="${next.url}">${next.titleHtml}</a>` : "";
+    return { css: "main{color:navy}", mainHtml: page.groupHtml + contentHtml + card };
+  };
+  const preview = await previewSite(site, join(root, "preview"), undefined, layout);
+  const built = await writeSite(site, join(root, "dist"), preview.digest, undefined, layout);
+  const files = build(site, preview.digest, undefined, layout);
+  assert.deepEqual([...files.keys()], [...stock.keys()]);
+  for (const [path, text] of files) {
+    if (!path.endsWith(".html")) assert.equal(text, stock.get(path));
+    for (const { directory } of [preview, built])
+      assert.equal(await readFile(join(directory, path), "utf8"), text);
+  }
+  const home = files.get("index.html");
+  assert.equal(home, files.get("pages/guide/start/index.html"));
+  assert.ok(home.includes("<main>First &lt;steps&gt;<h1>First harvest</h1>"));
+  assert.ok(home.includes('<a href="/manual/pages/fruit/pear/">Pears &amp; apples</a></main>'));
+  assert.match(home, /<article>.*href="\/manual\/pages\/fruit\/pear\//s);
+  assert.ok(home.includes("<style>main{color:navy}</style>") && home.includes('<script type="module"'));
+});
+
+test("only validated links reach layouts, including the automatic contents page", () => {
+  const site = manual();
+  const seen = [];
+  function layout({ page, isHome, contentHtml }) {
+    seen.push([page?.id, isHome]);
+    return { mainHtml: contentHtml };
+  }
+  site.pages[0].body = "[Pears](../fruit/pear.md#wrong)";
+  const render = () => build(site, fingerprint(site), undefined, layout);
+  assert.throws(render, /Missing section/);
+  assert.deepEqual(seen, []);
+  site.pages[0].body = "[Pears](../fruit/pear.md#a-gentle-lift)";
+  assert.match(render().get("index.html"), /First harvest/);
+  assert.deepEqual(seen, [
+    ["guide/start", false],
+    ["fruit/pear", false],
+    [undefined, true],
+  ]);
+  assert.throws(() => build(site, fingerprint(site), undefined, () => ({})), /mainHtml/);
+});

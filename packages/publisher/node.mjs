@@ -2,12 +2,12 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { build, fingerprint } from "./index.mjs";
 
-export async function previewSite(site, directory, figures) {
-  return writeSite(site, directory, fingerprint(site), figures);
+export async function previewSite(site, directory, figures, layout) {
+  return writeSite(site, directory, fingerprint(site), figures, layout);
 }
 
-export async function writeSite(site, directory, reviewed, figures) {
-  const files = build(site, reviewed, figures);
+export async function writeSite(site, directory, reviewed, figures, layout) {
+  const files = build(site, reviewed, figures, layout);
   const root = resolve(directory);
   // Claim the destination once. Reusing a tree could keep withdrawn pages public.
   try {
