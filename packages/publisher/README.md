@@ -2,6 +2,8 @@
 
 This optional Node 22 library renders an explicit set of approved public page values. The build takes no bundle, provider or credentials. Use a static host with directory indexes and the configured base path. Site adapters own selection and figure qualification. Only supply reviewed static SVGs. Digest checks detect changes to approved inputs and are not authorization.
 
+To start from a local bundle, copy the [public site example](https://github.com/Holaxis-ai/superbee/tree/main/examples/public-site). It includes a page selection, a review step and an npm build command.
+
 ```js
 import { build, fingerprint } from '@superbee/publisher'
 const site = {title:'Field guide',edition:'0.3',pages:[{id:'orchard',title:'Orchard',body:'Picking pears'}]}
