@@ -29,8 +29,6 @@ export interface LlmsTxtV1 {
   readonly asOf?: string;
   /** One-line paragraphs emitted after the summary and before the sections. */
   readonly details?: readonly string[];
-  /** A flat directory before the optional section headings. */
-  readonly items?: readonly LlmsTxtItemV1[];
   readonly sections: readonly LlmsTxtSectionV1[];
 }
 
@@ -83,9 +81,13 @@ function text(value: unknown, field: string): string {
     .trim();
 }
 
-/** Escape literal brackets, backslashes and angle brackets in page labels. */
+/** Section links allow inline Markdown. Flat directory titles are literal text. */
 function label(value: unknown, field: string): string {
-  return text(value, field).replace(/[\\[\]<>]/gu, (c) => "\\" + c);
+  return text(value, field).replace(/[\\[\]]/gu, (c) => "\\" + c);
+}
+
+function literal(value: unknown, field: string): string {
+  return label(value, field).replace(/[<>]/gu, (c) => "\\" + c);
 }
 
 function required(value: string, field: string): string {
@@ -172,16 +174,22 @@ function list<T>(value: unknown, field: string): readonly T[] {
   return value as readonly T[];
 }
 
-function linkRows(items: unknown, field: string): string[] {
+function linkRows(items: unknown, field: string, format = label): string[] {
   return list<LlmsTxtItemV1>(items, field).map((item, itemIndex) => {
     const itemField = `${field}[${itemIndex}]`;
     if (item === null || typeof item !== "object") fail(`${itemField} must be an object`);
-    const itemTitle = required(label(item.title, `${itemField}.title`), `${itemField}.title`);
+    const itemTitle = required(format(item.title, `${itemField}.title`), `${itemField}.title`);
     const destination = linkDestination(item.url, `${itemField}.url`);
     const description =
       item.description === undefined ? "" : text(item.description, `${itemField}.description`);
     return `- [${itemTitle}](${destination})${description ? `: ${description}` : ""}`;
   });
+}
+
+/** Plain page titles in selection order, without section headings. */
+export function renderPageDirectory(title: string, items: readonly LlmsTxtItemV1[]): string {
+  const rows = linkRows(items, "items", literal);
+  return [`# ${required(literal(title, "title"), "title")}`, "", ...rows, ""].join("\n");
 }
 
 /**
@@ -200,7 +208,7 @@ export function renderLlmsTxtV1(input: LlmsTxtV1, options: LlmsTxtRenderOptionsV
   if (input === null || typeof input !== "object") fail("llms.txt input must be an object");
   if (options === null || typeof options !== "object") fail("llms.txt options must be an object");
   if (options.full !== undefined && typeof options.full !== "boolean") fail("full must be a boolean");
-  const lines = [`# ${required(label(input.title, "title"), "title")}`];
+  const lines = [`# ${required(text(input.title, "title"), "title")}`];
   if (input.summary !== undefined) {
     const summary = text(input.summary, "summary");
     if (summary) lines.push("", `> ${summary}`);
@@ -213,8 +221,6 @@ export function renderLlmsTxtV1(input: LlmsTxtV1, options: LlmsTxtRenderOptionsV
   list<string>(input.details, "details").forEach((detail, index) => {
     lines.push("", paragraph(required(text(detail, `details[${index}]`), `details[${index}]`)));
   });
-  const directory = linkRows(input.items, "items");
-  if (directory.length) lines.push("", ...directory);
   if (!Array.isArray(input.sections)) fail("sections must be an array");
   list<LlmsTxtSectionV1>(input.sections, "sections").forEach((section, index) => {
     const field = `sections[${index}]`;

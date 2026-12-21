@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderAgentDiscoveryLinksV1, renderLlmsTxtV1 } from "@superbee/publisher/discovery";
+import {
+  renderAgentDiscoveryLinksV1,
+  renderLlmsTxtV1,
+  renderPageDirectory,
+} from "@superbee/publisher/discovery";
 const decoder = new TextDecoder();
 const llms = (input, options) => decoder.decode(renderLlmsTxtV1(input, options));
 
@@ -374,8 +378,9 @@ test("a site advertises only the reviewed directory under its configured base", 
     assert.ok(files.get(file).includes('<link rel="describedby" href="/books/llms.txt">'));
   }
   assert.ok(files.get("pages/start/index.html").includes('type="text/markdown" href="/books/text/start.md"'));
-  assert.throws(
-    () => llms({ title: "Guide", items: [{ title: "Other", url: "//other.example" }], sections: [] }),
-    TypeError,
+  assert.throws(() => renderPageDirectory("Guide", [{ title: "Other", url: "//other.example" }]), TypeError);
+  assert.equal(
+    llms({ title: "A [guide]", sections: [{ title: "Chapter", items: [{ title: "A <3", url: "/a" }] }] }),
+    "# A [guide]\n\n## Chapter\n\n- [A <3](/a)\n",
   );
 });
