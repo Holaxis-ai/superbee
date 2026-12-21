@@ -35,6 +35,8 @@ export interface LlmsTxtV1 {
 export interface LlmsTxtRenderOptionsV1 {
   /** Render llms-full.txt: include `fullOnly` sections. Default: llms.txt without them. */
   readonly full?: boolean;
+  /** Also admit explicit ./ links for a directory deployed at an unknown base path. */
+  readonly relativePaths?: boolean;
 }
 
 export interface AgentDiscoveryLinksV1 {
@@ -99,7 +101,7 @@ function required(value: string, field: string): string {
  * Admit an `https://` URL or a same-origin path. A path must start with exactly one `/`, so
  * `//host` and `/\host` (which browsers treat as another origin) are refused.
  */
-function url(value: unknown, field: string): string {
+function url(value: unknown, field: string, relativePaths = false): string {
   if (typeof value !== "string" || !value) fail(`${field} must be a non-empty string`);
   if (URL_CONTROL.test(value)) fail(`${field} contains a control character`);
   // WHATWG URL reads `\` as `/`, while Markdown reads it as an escape, so the two would disagree on
@@ -109,6 +111,7 @@ function url(value: unknown, field: string): string {
   // a browser decodes `&#47` in an attribute, so entity-shaped sequences are refused. A bare `&`, as
   // in a query string, is kept as written.
   if (ENTITY.test(value)) fail(`${field} must not contain an entity reference`);
+  if (relativePaths && value.startsWith("./")) return value;
   if (value.startsWith("/")) {
     if (value[1] === "/" || value[1] === "\\") fail(`${field} must be an https URL or a same-origin path`);
     return value;
@@ -127,8 +130,8 @@ function url(value: unknown, field: string): string {
 }
 
 /** Characters that would end or break a Markdown link destination are percent-encoded. */
-function linkDestination(value: unknown, field: string): string {
-  return url(value, field).replace(
+function linkDestination(value: unknown, field: string, relativePaths: boolean): string {
+  return url(value, field, relativePaths).replace(
     /[ ()<>]/gu,
     (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
   );
@@ -165,7 +168,7 @@ function markdownBlock(value: unknown, field: string): string {
   for (const { pattern, shape } of STRUCTURAL_MARKDOWN) {
     if (pattern.test(markdown)) fail(`${field} must not contain ${shape}`);
   }
-  return markdown.replace(/^(?:[ \t]*\n)+/u, "").replace(/\s+$/u, "");
+  return markdown.replace(/^(?:[ \t]*\n)+/u, "").trimEnd();
 }
 
 function list<T>(value: unknown, field: string): readonly T[] {
@@ -174,12 +177,12 @@ function list<T>(value: unknown, field: string): readonly T[] {
   return value as readonly T[];
 }
 
-function linkRows(items: unknown, field: string, format = label): string[] {
+function linkRows(items: unknown, field: string, format = label, relativePaths = false): string[] {
   return list<LlmsTxtItemV1>(items, field).map((item, itemIndex) => {
     const itemField = `${field}[${itemIndex}]`;
     if (item === null || typeof item !== "object") fail(`${itemField} must be an object`);
     const itemTitle = required(format(item.title, `${itemField}.title`), `${itemField}.title`);
-    const destination = linkDestination(item.url, `${itemField}.url`);
+    const destination = linkDestination(item.url, `${itemField}.url`, relativePaths);
     const description =
       item.description === undefined ? "" : text(item.description, `${itemField}.description`);
     return `- [${itemTitle}](${destination})${description ? `: ${description}` : ""}`;
@@ -208,6 +211,7 @@ export function renderLlmsTxtV1(input: LlmsTxtV1, options: LlmsTxtRenderOptionsV
   if (input === null || typeof input !== "object") fail("llms.txt input must be an object");
   if (options === null || typeof options !== "object") fail("llms.txt options must be an object");
   if (options.full !== undefined && typeof options.full !== "boolean") fail("full must be a boolean");
+  if (options.relativePaths !== undefined && typeof options.relativePaths !== "boolean") fail("relativePaths must be a boolean");
   const lines = [`# ${required(text(input.title, "title"), "title")}`];
   if (input.summary !== undefined) {
     const summary = text(input.summary, "summary");
@@ -230,7 +234,7 @@ export function renderLlmsTxtV1(input: LlmsTxtV1, options: LlmsTxtRenderOptionsV
       fail(`${field}.fullOnly must be a boolean`);
     const markdown =
       section.markdown === undefined ? "" : markdownBlock(section.markdown, `${field}.markdown`);
-    const rows = linkRows(section.items, `${field}.items`);
+    const rows = linkRows(section.items, `${field}.items`, label, options.relativePaths === true);
     if (section.fullOnly && !options.full) return;
     if (!markdown && !rows.length) return;
     lines.push("", `## ${title}`);

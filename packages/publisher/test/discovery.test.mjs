@@ -384,3 +384,16 @@ test("a site advertises only the reviewed directory under its configured base", 
     "# A [guide]\n\n## Chapter\n\n- [A <3](/a)\n",
   );
 });
+
+test("portable directories opt into explicit links relative to llms.txt", () => {
+  const render = (url, relativePaths = true) =>
+    llms({ title: "Kit", sections: [{ title: "Pages", items: [{ title: "Open", url }] }] }, { relativePaths });
+  assert.ok(render("./assets/a b").includes("](./assets/a%20b)"));
+  assert.ok(render("./").includes("](./)"));
+  assert.throws(() => render("./asset", false), TypeError);
+  for (const url of ["//example.org", "http://example.org", "javascript:alert(1)", "./a&#47;b", "./a\nb", "./a\\b"]) {
+    assert.throws(() => render(url), TypeError);
+  }
+  const markdown = "\n  \n  keep indentation" + "\t".repeat(65536) + "end\t\n";
+  assert.ok(llms({ title: "Kit", sections: [{ title: "Pages", markdown }] }).endsWith("  keep indentation" + "\t".repeat(65536) + "end\n"));
+});

@@ -138,5 +138,7 @@ const head = renderAgentDiscoveryLinksV1({ markdownHref: "/text/pears.md", llmsT
 ```
 
 Write the returned UTF-8 bytes to `llms.txt` and optionally `llms-full.txt`.
-Choose HTTPS URLs or paths relative to the site root. Review any supplied section
+Choose HTTPS URLs or paths relative to the site root. For a directory whose public
+base is unknown, pass `{ relativePaths: true }` to `renderLlmsTxtV1` and use
+explicit `./` links such as `./assets/pears.md`. Review any supplied section
 Markdown separately, including its inline links. The helper does not resolve them.
