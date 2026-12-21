@@ -140,7 +140,7 @@ function staticImageLookup(options: RenderOptions): ReadonlyMap<string, string> 
 }
 
 /** Flatten a node's text content — the inert fallback for unknown/rejected constructs. */
-function textOf(root: Node, separator = ""): string {
+function textParts(root: Node): string[] {
   // Iterative because inline nesting can run far deeper than the walk's depth bound.
   const parts: string[] = [];
   const pending: Node[] = [root];
@@ -154,7 +154,11 @@ function textOf(root: Node, separator = ""): string {
     if (!Array.isArray(children)) continue;
     for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]!);
   }
-  return parts.join(separator);
+  return parts;
+}
+
+function textOf(root: Node): string {
+  return textParts(root).join("");
 }
 
 /** Keep flattened AST semantics opaque to downstream text decorators. */
@@ -304,7 +308,7 @@ interface Publication {
   edition: PublicationOptions["edition"];
   hrefForDoc: PublicationOptions["hrefForDoc"];
   anchor: ReturnType<typeof headingIds>;
-  headings: string[];
+  outline: { id: string; level: number; text: string }[];
   links: PublicationLink[];
   positions: NonNullable<ReturnType<typeof parseWithLinkPositions>>["positions"];
 }
@@ -395,12 +399,14 @@ function renderNode(node: RootContent | Node, state: WalkState, depth: number, i
     case "paragraph":
       return <p key={index}>{renderChildren(node as Parent, state, depth)}</p>;
     case "heading": {
-      const id = publication?.anchor(textOf(node, " "), publication.headings.length + 1);
-      if (id !== undefined) {
-        if (admitFragment("#" + id) !== id) throw new Error("Invalid heading ID");
-        publication?.headings.push(id);
-      }
       const level = Math.min(Math.max((node as { depth: number }).depth, 1) + (publication ? 1 : 0), 6);
+      let id: string | undefined;
+      if (publication) {
+        const parts = textParts(node);
+        id = publication.anchor(parts.join(" "), publication.outline.length + 1);
+        if (admitFragment("#" + id) !== id) throw new Error("Invalid heading ID");
+        publication.outline.push({ id, level, text: parts.join("").trim() });
+      }
       const Tag = `h${level}` as "h1";
       return <Tag key={index} id={id}>{renderChildren(node as Parent, state, depth)}</Tag>;
     }
@@ -617,13 +623,14 @@ export function renderPublication(body: string, options: PublicationOptions) {
   if (!parsed) throw new Error("Publication exceeds limits");
   const publication: Publication = {
     edition, hrefForDoc, positions: parsed.positions, anchor: headingIds(reservedIds, reservedPrefix),
-    headings: [], links: [],
+    outline: [], links: [],
   };
   const rendered = renderTree(parsed.root, {
     fromId, externalLinks, profile: "inert", onNavigateDoc: () => {},
   }, bounds, publication);
   if (rendered.bounded) throw new Error("Publication exceeds limits");
-  return { element: rendered.element, headings: publication.headings, links: publication.links };
+  const { outline, links } = publication;
+  return { element: rendered.element, headings: outline.map(heading => heading.id), outline, links };
 }
 
 /** Parse + render a doc body to React elements under the module's bounds. Pure aside from the callbacks. */

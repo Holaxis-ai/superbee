@@ -419,3 +419,64 @@ test("only validated links reach layouts, including the automatic contents page"
   ]);
   assert.throws(() => build(site, fingerprint(site), undefined, () => ({})), /mainHtml/);
 });
+
+test("section links use rendered heading IDs and incoming links follow the listed sources", () => {
+  const site = manual();
+  site.home = "fruit/pear";
+  site.htmlDir = "visit";
+  site.pages[0].title = "A <winter> guide";
+  site.pages[0].body = "[First](../fruit/pear.md#cafe) [Again](../fruit/pear.md#cafe-2) [Once more](../fruit/pear.md#cafe)";
+  site.pages[1].body = "# Café\n\n## Cafe\n\n# 👋\n\n[Top](#cafe)\n\n### A & B `<label>`";
+  site.pages.push(
+    { id: "other", title: "Other", body: "[Pick](fruit/pear.md)", listed: false },
+    { id: "code", title: "Examples", body: "`[Pick](fruit/pear.md)`" },
+    { id: "last", title: "Last", body: "[Pick](fruit/pear.md)" },
+  );
+  const before = local(site);
+  assert.deepEqual(local({ ...site, pageNavigation: false }), before);
+  assert.throws(() => local({ ...site, pageNavigation: "false" }), /Invalid page navigation/);
+  const enabled = { ...site, pageNavigation: true };
+  assert.throws(() => build(enabled, fingerprint(site)), /changed since review/);
+  const files = local(enabled);
+  assert.equal(files.get("index.html"), files.get("visit/fruit/pear/index.html"));
+  const { document } = new JSDOM(files.get("index.html")).window;
+  const links = (selector) => [...document.querySelectorAll(selector)].map((a) => [a.getAttribute("href"), a.textContent]);
+  assert.deepEqual(links("main details a"), [...document.querySelectorAll("article [id]")].map(h => ["#" + h.id, h.textContent]));
+  assert.deepEqual(links("aside a"), [
+    ["/manual/visit/guide/start/", "A <winter> guide"],
+    ["/manual/visit/last/", "Last"],
+  ]);
+  assert.equal(document.querySelector("label,winter,script"), null);
+  assert.deepEqual(links("nav [aria-current]"), [["/manual/visit/fruit/pear/", "Picking pears"]]);
+  assert.equal(document.querySelector("footer [rel=next]").getAttribute("href"), "/manual/visit/code/");
+  for (const [path, text] of before) if (!path.endsWith(".html")) assert.equal(files.get(path), text);
+  assert.match(files.get("visit/guide/start/index.html"), /href="\/manual\/visit\/fruit\/pear\/#cafe-2"/);
+});
+
+test("layouts receive immutable section labels and distinct referenced fragments after validation", () => {
+  const site = { ...manual(), pageNavigation: true, audience: "public", capabilities: ["search"] };
+  site.pages[0].body = "[A](../fruit/pear.md#care) [B](../fruit/pear.md#care) [C](../fruit/pear.md#care-2)";
+  site.pages[1].body = "## Care\n\n## Care\n\n###### `<label>`";
+  const seen = [];
+  const layout = ({ page, outline, backlinks, contentHtml }) => {
+    seen.push(page?.id);
+    if (page?.id === "fruit/pear") {
+      assert.deepEqual(outline.map(h => [h.url, h.level, h.titleHtml]), [
+        ["#care", 3, "Care"], ["#care-2", 3, "Care"], ["#label", 6, "&lt;label&gt;"],
+      ]);
+      assert.deepEqual(backlinks.map(b => [b.id, b.fragments]), [["guide/start", ["care", "care-2"]]]);
+      assert.throws(() => backlinks[0].fragments.push("changed"), TypeError);
+      return { mainHtml: '<a href="' + outline[2].url + '">' + outline[2].titleHtml + "</a>" + contentHtml };
+    }
+    assert.deepEqual([outline, backlinks], [[], []]);
+    return { mainHtml: contentHtml };
+  };
+  const render = () => build(site, fingerprint(site), undefined, layout);
+  const files = render();
+  assert.match(files.get("pages/fruit/pear/index.html"), /<a href="#label">&lt;label&gt;<\/a>/);
+  assert.deepEqual(seen, ["guide/start", "fruit/pear", undefined]);
+  seen.length = 0;
+  site.pages[1].body = "## Care";
+  assert.throws(render, /Missing section/);
+  assert.deepEqual(seen, []);
+});

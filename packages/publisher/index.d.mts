@@ -27,6 +27,8 @@ export interface Publication {
   /** Ordered IDs of selected Skill pages. Requires a reviewed HTTPS origin. */
   readonly skills?: readonly string[];
   readonly origin?: string;
+  /** Prepare section and incoming links for each page. Defaults to false. */
+  readonly pageNavigation?: boolean;
   readonly home?: string;
   readonly htmlDir?: string;
   readonly markdownDir?: string;
@@ -38,11 +40,24 @@ export interface PageLink {
   readonly titleHtml: string;
   readonly groupHtml: string;
 }
+export interface SectionLink {
+  readonly id: string;
+  readonly level: number;
+  readonly url: string;
+  readonly titleHtml: string;
+}
+export interface Backlink extends PageLink {
+  /** Distinct section IDs this source references on the current page. */
+  readonly fragments: readonly string[];
+}
 /** Trusted build code. Only the selected publication values are covered by the fingerprint. */
 export type Layout = (input: {
   /** Null on the generated contents page when no explicit home was selected. */
   readonly page: PageLink | null;
   readonly navigation: readonly PageLink[];
+  /** Both arrays are empty without pageNavigation or on the generated contents page. */
+  readonly outline: readonly SectionLink[];
+  readonly backlinks: readonly Backlink[];
   readonly isHome: boolean;
   /** Heading, optional Skill panel and rendered article with figures, or the contents list. */
   readonly contentHtml: string;

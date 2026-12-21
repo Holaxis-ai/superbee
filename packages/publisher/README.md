@@ -87,6 +87,28 @@ Keep layout code and styles under review with the site. The fingerprint covers s
 publication inputs only. Never execute layout code from a document or insert unescaped
 values into markup.
 
+## Navigate a page (source checkout)
+
+Set `pageNavigation: true` on the publication before review. The default reader
+adds an **On this page** outline above the article and a **Linked from** list below it.
+Empty lists stay hidden. Both work without JavaScript or search.
+
+The outline links to the actual rendered headings, including repeated headings.
+Incoming links list each referring page once, in publication order. They come from
+resolved Markdown links in listed pages. A page never lists itself as a source.
+Unlisted pages remain public and can still have their own outline and incoming links.
+
+Custom layouts place these links themselves. With page navigation enabled, the
+layout receives two read-only arrays in addition to `contentHtml`.
+
+- `outline` entries carry the heading `id`, published `level`, local `url` and escaped
+  `titleHtml`. Headings with no label keep their anchor and are omitted here.
+- `backlinks` entries have the same fields as page links plus `fragments`, the
+  distinct section IDs the source references on this page. Use the source `url`
+  to return to the referring page.
+
+Both arrays are empty on the generated contents page or when the option is off.
+
 ## Let readers search (source checkout)
 
 With Publisher built from this checkout, set `audience: "public"` and
