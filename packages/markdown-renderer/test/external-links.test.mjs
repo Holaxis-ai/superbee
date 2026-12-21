@@ -346,3 +346,17 @@ test("a link with no words stays inert, and an image link keeps its anchor", () 
   const { html } = renderMarkdownToStaticHtml("[![alt](i.png)](https://example.com/c)", { fromId: "x", externalLinks: "https" });
   assert.match(html, /<a [^>]*href="https:\/\/example\.com\/c"/);
 });
+
+test("inert document links retain each admitted section without granting navigation", () => {
+  const { document } = inert([
+    "Compare [first](./beta.md#one) and [second](./beta.md#two%2Dparts).",
+    "",
+    "[edge](./beta.md#three)",
+    "",
+    "An invalid [section](./beta.md#bad%20name) and a [plain link](./beta.md).",
+  ].join("\n"), "https");
+  const links = [...document.querySelectorAll('[data-aslite-doc-id="tasks/beta"]')];
+  assert.deepEqual(links.map(link => link.getAttribute("data-aslite-doc-fragment")), ["one", "two-parts", "three", null, null]);
+  assert.equal(links[2].className, "doc-edge-row");
+  assert.equal(document.querySelector("a"), null);
+});
