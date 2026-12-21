@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { engine, start, notices } from "./dist/assets.js";
+import { engine, start, reader, both, notices } from "./dist/assets.js";
 import { assertReadableConceptId } from "@superbee/core/engine";
 import { documentSourceBytes, SEARCH_LIMITS, tokenize } from "@superbee/core/search";
 import { documentsRead, seal } from "@superbee/operations";
@@ -10,8 +10,9 @@ export function declaration({ audience, capabilities = [], skills = [], origin }
   if (audience !== undefined && audience !== "public") throw Error("Static sites require public pages");
   if (
     !Array.isArray(capabilities) ||
-    capabilities.length > 1 ||
-    (capabilities.length && capabilities[0] !== "webmcp")
+    capabilities.length > 2 ||
+    new Set(capabilities).size !== capabilities.length ||
+    Array.from(capabilities).some((name) => name !== "search" && name !== "webmcp")
   )
     throw Error("Unsupported capability");
   if (
@@ -21,7 +22,7 @@ export function declaration({ audience, capabilities = [], skills = [], origin }
   )
     throw Error("Invalid Skill list");
   if (!capabilities.length && !skills.length) return {};
-  if (audience !== "public") throw Error("Declare public audience for agent access");
+  if (audience !== "public") throw Error("Declare public audience for search or agent access");
   if (
     skills.length &&
     (typeof origin !== "string" ||
@@ -38,18 +39,25 @@ export function skillFile(name, description, instructions) {
   return { body, entry: { name, description, type: "skill-md", url, digest: sha(body) } };
 }
 
-// Only the final public Markdown and page labels enter this static search corpus.
-export function agentAssets(files, pages, catalog, base) {
-  if (pages.length > SEARCH_LIMITS.maxIndexDocuments) throw Error("Too many search pages");
-  let bytes = 0;
-  const rows = pages.map(({ id, title }, i) => {
-    const { url, md } = catalog[i];
-    const document = { id, frontmatter: { title, url }, body: files.get(md.slice(base.length)) };
-    const version = sha(JSON.stringify(document));
+// Project only the actual published Markdown and labels. Never read back a mutable output map.
+export function pageReader(documents) {
+  return (id) => {
+    const doc = documents.get(id);
+    if (!doc) throw Error("Excluded or missing page " + id);
     assertReadableConceptId(id);
     documentsRead.input.parse({ documentId: id });
-    if (!seal(documentsRead, { document, version }).ok) throw Error("Unreadable page " + id);
-    const row = { ...document, version };
+    const version = sha(JSON.stringify(doc));
+    if (!seal(documentsRead, { document: doc, version }).ok) throw Error("Unreadable page " + id);
+    return { doc, version };
+  };
+}
+
+export function browserAssets(files, { pages, base, capabilities }, readPage) {
+  if (pages.length > SEARCH_LIMITS.maxIndexDocuments) throw Error("Too many search pages");
+  let bytes = 0;
+  const rows = pages.map(({ id }) => {
+    const { doc, version } = readPage(id);
+    const row = { ...doc, version };
     bytes += documentSourceBytes(row);
     if (
       bytes > SEARCH_LIMITS.maxIndexSourceBytes ||
@@ -71,5 +79,6 @@ export function agentAssets(files, pages, catalog, base) {
     data: put(corpus, ".json"),
     integrity: "sha256-" + createHash("sha256").update(corpus).digest("base64"),
   };
-  return put("const SITE_CONFIG=" + JSON.stringify(config) + ";\n" + start, ".js");
+  const script = capabilities.length === 2 ? both : capabilities.includes("search") ? reader : start;
+  return put("const SITE_CONFIG=" + JSON.stringify(config) + ";\n" + script, ".js");
 }

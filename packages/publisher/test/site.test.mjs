@@ -7,8 +7,11 @@ import { cp, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { capturePublicationSnapshot, PUBLICATION_SNAPSHOT_V1 } from "@superbee/publication";
-import { build, fingerprint } from "@superbee/publisher";
+import { build, fingerprint, prepareSite } from "@superbee/publisher";
 import { previewSite, writeSite } from "@superbee/publisher/node";
+import { JSDOM } from "jsdom";
+import { installSearch } from "../browser/reader-search.mjs";
+import { open } from "../browser/engine.mjs";
 import { manual } from "./examples.mjs";
 const local = (site) => build(site, fingerprint(site));
 test("one route map serves native links and machine-readable files under a subpath", () => {
@@ -165,6 +168,8 @@ test("public capabilities require an explicit audience, valid Skills and reachab
     (s) => delete s.audience,
     (s) => (s.capabilities = ["ask-superbee"]),
     (s) => (s.capabilities = ["webmcp", "webmcp"]),
+    (s) => (s.capabilities = ["search", "search"]),
+    (s) => (s.capabilities = ["search", "ask"]),
     (s) => (s.origin = "https://user:pass@host.example"),
     (s) => (s.origin = "http://host.example"),
     (s) => (s.origin = "https://a).org"),
@@ -184,28 +189,100 @@ test("public capabilities require an explicit audience, valid Skills and reachab
 });
 
 test("every search result resolves through the same reviewed Markdown, including unlisted pages", async () => {
-  const { open } = await import("../browser/engine.mjs");
   const site = orchard();
   site.pages[1].listed = false;
-  const files = local(site);
+  const { files, readPage } = prepareSite(site, fingerprint(site));
   const notice = files.get("_agents/NOTICE.txt");
   assert.match(notice, /Apache License/);
   assert.match(notice, /zod\s+MIT License/);
   const rows = JSON.parse([...files].find(([key]) => key.startsWith("_agents/") && key.endsWith(".json"))[1]);
-  const run = open(rows, "publication");
+  const { run } = open(rows, "publication");
   const signal = new AbortController().signal;
   for (const page of site.pages) {
     const { data } = await run("documents.search.v1", { query: page.title }, signal);
     const hit = data.hits.find((h) => h.id === page.id);
     assert.ok(hit);
     const result = await run("documents.read.v1", { documentId: hit.id }, signal);
+    const { doc, version } = readPage(hit.id);
+    assert.deepEqual(doc, result.data.document);
+    assert.equal(version, hit.version);
     assert.equal(result.data.version, hit.version);
     assert.equal(result.data.document.body, files.get("text/" + hit.id + ".md"));
     assert.equal(result.data.document.frontmatter.url, site.base + "pages/" + hit.id + "/");
   }
+  assert.throws(() => readPage("draft"), /Excluded/);
   const withheld = await run("documents.read.v1", { documentId: "draft" }, signal);
   assert.equal(withheld.error.code, "document_not_found");
   assert.equal((await run("documents.search.v1", { query: "SITE-CANARY" }, signal)).data.total, 0);
+});
+
+test("reader search uses the same ranked public pages with or without WebMCP", async () => {
+  const site = orchard();
+  site.pages[1].listed = false;
+  site.pages[1].title = "Pear <strong>notes</strong>";
+  site.htmlDir = "visit";
+  const reviewed = fingerprint(site);
+  const stock = local(site);
+  assert.doesNotMatch(stock.get("index.html"), /role="search"/);
+  for (const capabilities of [["search"], ["webmcp", "search"]]) {
+    site.capabilities = capabilities;
+    assert.throws(() => build(site, reviewed), /changed since review/);
+    const files = local(site);
+    const data = [...files.keys()].filter((key) => key.startsWith("_agents/") && key.endsWith(".json"));
+    assert.equal(data.length, 1);
+    assert.equal(files.get(data[0]), stock.get(data[0]));
+    const rows = JSON.parse(files.get(data[0]));
+    const engine = open(rows, "publication");
+    const { document } = new JSDOM(files.get("index.html")).window;
+    const form = document.querySelector('form[role="search"]');
+    assert.ok(form.hidden);
+    let loaded = false;
+    installSearch(form, () => {
+      loaded = true;
+      return engine;
+    });
+    assert.ok(!form.hidden && !loaded);
+    const submit = async (query) => {
+      form.querySelector("input").value = query;
+      form.requestSubmit();
+      await new Promise(setImmediate);
+    };
+    await submit("pear");
+    const { data: answer } = await engine.run("documents.search.v1", { query: "pear" }, new AbortController().signal);
+    assert.deepEqual(
+      [...form.querySelectorAll("a")].map((a) => [a.getAttribute("href"), a.textContent]),
+      answer.hits.map(({ id, title }) => [`/manual/visit/${id}/`, title]),
+    );
+    assert.ok(form.textContent.includes(site.pages[1].title) && !form.querySelector("strong"));
+    await submit("notes");
+    assert.equal(form.querySelector("li").textContent, site.pages[1].title);
+    await submit("SITE-CANARY");
+    assert.ok(!form.querySelector("a"));
+    assert.match(form.textContent, /No matching pages/);
+    await submit("pear goji");
+    assert.match(form.textContent, /Partial matches/);
+  }
+});
+
+test("clearing an in-flight search suppresses stale results and failures leave navigation usable", async () => {
+  const site = { ...manual(), audience: "public", capabilities: ["search"] };
+  const { document } = new JSDOM(local(site).get("index.html")).window;
+  const form = document.querySelector("form");
+  const pending = Promise.withResolvers();
+  installSearch(form, () => pending.promise);
+  const input = form.querySelector("input");
+  input.value = "pear";
+  form.requestSubmit();
+  input.value = "";
+  input.dispatchEvent(new document.defaultView.InputEvent("input", { bubbles: true }));
+  pending.reject(Error("Asset unavailable"));
+  await new Promise(setImmediate);
+  assert.equal(form.querySelector('[role="status"]').textContent, "");
+  input.value = "pear";
+  form.requestSubmit();
+  await new Promise(setImmediate);
+  assert.match(form.textContent, /Search is unavailable.*reload the page/i);
+  assert.ok(document.querySelector('main a[href="/manual/pages/fruit/pear/"]'));
 });
 
 test("the browser receives one registration with the discovery metadata its API requires", async () => {
@@ -347,4 +424,80 @@ test("only validated links reach layouts, including the automatic contents page"
     [undefined, true],
   ]);
   assert.throws(() => build(site, fingerprint(site), undefined, () => ({})), /mainHtml/);
+});
+
+test("section links use rendered heading IDs and incoming links follow the listed sources", () => {
+  const site = manual();
+  site.home = "fruit/pear";
+  site.htmlDir = "visit";
+  site.pages[0].title = "A <winter> guide";
+  site.pages[0].body = "[First](../fruit/pear.md#cafe) [Again](../fruit/pear.md#cafe-2) [Once more](../fruit/pear.md#cafe)";
+  site.pages[1].body = "# Café\n\n## Cafe\n\n# 👋\n\n[Top](#cafe)\n\n### A & B `<label>`";
+  site.pages.push(
+    { id: "other", title: "Other", body: "[Pick](fruit/pear.md)", listed: false },
+    { id: "code", title: "Examples", body: "`[Pick](fruit/pear.md)`" },
+    { id: "last", title: "Last", body: "[Pick](fruit/pear.md)" },
+  );
+  const before = local(site);
+  assert.deepEqual(local({ ...site, pageNavigation: false }), before);
+  assert.throws(() => local({ ...site, pageNavigation: "false" }), /Invalid page navigation/);
+  const enabled = { ...site, pageNavigation: true };
+  assert.throws(() => build(enabled, fingerprint(site)), /changed since review/);
+  const files = local(enabled);
+  assert.equal(files.get("index.html"), files.get("visit/fruit/pear/index.html"));
+  const { document } = new JSDOM(files.get("index.html")).window;
+  const links = (selector) => [...document.querySelectorAll(selector)].map((a) => [a.getAttribute("href"), a.textContent]);
+  assert.deepEqual(links("main details a"), [...document.querySelectorAll("article [id]")].map(h => ["#" + h.id, h.textContent]));
+  assert.deepEqual(links("aside a"), [
+    ["/manual/visit/guide/start/", "A <winter> guide"],
+    ["/manual/visit/last/", "Last"],
+  ]);
+  assert.equal(document.querySelector("label,winter,script"), null);
+  assert.deepEqual(links("nav [aria-current]"), [["/manual/visit/fruit/pear/", "Picking pears"]]);
+  assert.equal(document.querySelector("footer [rel=next]").getAttribute("href"), "/manual/visit/code/");
+  for (const [path, text] of before) if (!path.endsWith(".html")) assert.equal(files.get(path), text);
+  assert.match(files.get("visit/guide/start/index.html"), /href="\/manual\/visit\/fruit\/pear\/#cafe-2"/);
+});
+
+test("layouts receive immutable section labels and distinct referenced fragments after validation", () => {
+  const site = { ...manual(), pageNavigation: true, audience: "public", capabilities: ["search"] };
+  site.pages[0].body = "[A](../fruit/pear.md#care) [B](../fruit/pear.md#care) [C](../fruit/pear.md#care-2)";
+  site.pages[1].body = "## Care\n\n## Care\n\n###### `<label>`";
+  const seen = [];
+  const layout = ({ page, outline, backlinks, contentHtml }) => {
+    seen.push(page?.id);
+    if (page?.id === "fruit/pear") {
+      assert.deepEqual(outline.map(h => [h.url, h.level, h.titleHtml]), [
+        ["#care", 3, "Care"], ["#care-2", 3, "Care"], ["#label", 6, "&lt;label&gt;"],
+      ]);
+      assert.deepEqual(backlinks.map(b => [b.id, b.fragments]), [["guide/start", ["care", "care-2"]]]);
+      assert.throws(() => backlinks[0].fragments.push("changed"), TypeError);
+      return { mainHtml: '<a href="' + outline[2].url + '">' + outline[2].titleHtml + "</a>" + contentHtml };
+    }
+    assert.deepEqual([outline, backlinks], [[], []]);
+    return { mainHtml: contentHtml };
+  };
+  const render = () => build(site, fingerprint(site), undefined, layout);
+  const files = render();
+  assert.match(files.get("pages/fruit/pear/index.html"), /<a href="#label">&lt;label&gt;<\/a>/);
+  assert.deepEqual(seen, ["guide/start", "fruit/pear", undefined]);
+  seen.length = 0;
+  site.pages[1].body = "## Care";
+  assert.throws(render, /Missing section/);
+  assert.deepEqual(seen, []);
+});
+
+test("prepared reads keep only reviewed public values even when a layout author changes the output", () => {
+  const site = manual();
+  site.pages[0].internal = "private";
+  const { files, readPage } = prepareSite(site, fingerprint(site));
+  const markdown = files.get("text/guide/start.md");
+  site.pages[0].title = "private";
+  files.set("text/guide/start.md", "private");
+  const { doc } = readPage("guide/start");
+  assert.deepEqual(doc, {
+    id: "guide/start", body: markdown,
+    frontmatter: { title: "First harvest", url: "/manual/pages/guide/start/" },
+  });
+  assert.throws(() => { doc.frontmatter.url = "/private"; }, TypeError);
 });

@@ -42,24 +42,71 @@ footer a:last-child{color:#135875;text-align:right;font-weight:600}
 @media(max-width:37rem){nav{padding:.6rem 0}footer{flex-wrap:wrap}figure{margin-bottom:1.35rem}figcaption{font-size:.76rem}}
 `;
 
-export function shell({ base, title, visible, row, content, script, layout, context }) {
-  const menu = [];
+const searchCss = `
+[data-reader-search]{font:1rem/1.45 system-ui,sans-serif;margin-top:1.25rem}
+[data-reader-search] :is(input,button){font:inherit;border:1px solid #9daeb5;border-radius:.35rem;padding:.4rem .65rem}
+[data-reader-search] label{display:flex;align-items:center;gap:.5rem;flex:1;max-width:24rem}
+[data-reader-search] input{min-width:0;flex:1}
+[data-reader-search] fieldset{display:flex;gap:.5rem;margin:0;padding:0;border:0;min-width:0}
+[data-reader-search] button{color:white;background:#135875;cursor:pointer}
+[data-reader-search] :is(li,div:not(:empty)){margin-top:.7rem}
+[data-reader-search] ol:empty{display:none}
+`;
+
+const searchForm = `<form data-reader-search role="search" hidden>
+<fieldset><label>Search pages <input type="search" required></label><button>Search</button></fieldset>
+<div role="status"></div><ol></ol></form>`;
+
+const pageNavigationCss = `
+.page-links{font:1rem/1.5 system-ui,sans-serif;margin:1.5rem 0 2rem;padding-left:1rem;border-left:2px solid #b74928}
+.page-links summary,.page-links strong{font-weight:600}
+.page-links ul{margin:.35rem 0 0;list-style:none;padding:0}
+.page-links li{padding:.15rem 0}
+.page-links li[data-subsection]{padding-left:1.1rem}
+article :target{scroll-margin-top:1rem;text-decoration:underline #b74928 2px;text-underline-offset:.2em}
+`;
+
+// The same directory appears on every page. Render each entry once and replace
+// just the current link, preserving the menu's grouping and aria-current.
+export function contentsMenu(visible) {
+  const positions = new Map();
+  let directory = '<div class="panel">';
   let group;
-  for (const page of visible) {
-    if (page.group && page.group !== group) menu.push(h("strong", null, page.group));
+  for (const [i, page] of visible.entries()) {
+    if (page.group && page.group !== group) directory += html(h("strong", null, page.group));
     group = page.group;
-    menu.push(h("a", { href: page.url, "aria-current": page === row ? "page" : undefined }, page.title));
+    const start = directory.length;
+    directory += html(h("a", { href: page.url }, page.title));
+    positions.set(page, { start, end: directory.length, next: visible[i + 1] });
   }
-  const list = h("div", { className: "panel" }, ...menu);
-  const next = visible[visible.indexOf(row) + 1];
-  const top = html(
-    h(
-      "nav",
-      { "aria-label": "Pages" },
-      h("a", { href: base }, title),
-      row && h("details", null, h("summary", null, "Contents"), list),
-    ),
+  directory += "</div>";
+  return (page) => {
+    const position = positions.get(page);
+    if (!position) return { list: directory, next: visible[0] };
+    const { start, end, next } = position;
+    const current = html(h("a", { href: page.url, "aria-current": "page" }, page.title));
+    return { list: directory.slice(0, start) + current + directory.slice(end), next };
+  };
+}
+
+function linkList(links) {
+  const level = links.reduce((min, link) => Math.min(min, link.level ?? 6), 6);
+  const items = links.map(({ level: depth, url, titleHtml }) =>
+    `<li${depth > level ? " data-subsection" : ""}><a href="${url}">${titleHtml}</a></li>`,
   );
+  return "<ul>" + items.join("") + "</ul>";
+}
+
+export function shell({ base, title, menu, row, content, script, search, layout, context, outline, backlinks }) {
+  const { list, next } = menu(row);
+  const top = '<nav aria-label="Pages">' + html(h("a", { href: base }, title)) +
+    (row ? "<details><summary>Contents</summary>" + list + "</details>" : "") + "</nav>";
+  const sections = !layout && outline.length
+    ? '<details class="page-links"><summary>On this page</summary>' + linkList(outline) + "</details>"
+    : "";
+  const incoming = !layout && backlinks.length
+    ? '<aside class="page-links" aria-label="Linked from"><strong>Linked from</strong>' + linkList(backlinks) + "</aside>"
+    : "";
   const contentHtml =
     html(h("h1", null, row?.title ?? title)) +
     (row?.skill
@@ -73,9 +120,9 @@ export function shell({ base, title, visible, row, content, script, layout, cont
           ),
         )
       : "") +
-    (row ? content : html(list));
+    sections + (row ? content : list) + incoming;
   const { mainHtml, css: style = css } = layout
-    ? layout({ ...context, contentHtml })
+    ? layout({ ...context, outline, backlinks, contentHtml })
     : {
         mainHtml:
           html(
@@ -96,8 +143,11 @@ export function shell({ base, title, visible, row, content, script, layout, cont
     (script ? html(h("script", { type: "module", src: script })) : "") +
     "<style>" +
     style +
+    (search && style === css ? searchCss : "") +
+    (sections || incoming ? pageNavigationCss : "") +
     "</style><body>" +
     top +
+    (search ? searchForm : "") +
     "<main>" +
     mainHtml +
     "</main>" +

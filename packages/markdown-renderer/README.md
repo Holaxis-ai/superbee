@@ -115,7 +115,10 @@ const html = renderToStaticMarkup(page.element);
 ```
 
 Body headings start at H2 to leave H1 for the page title. `page.headings` lists
-their generated IDs. Use `reservedIds` and `reservedPrefix` to avoid shell anchors.
+their generated IDs. For navigation, `page.outline` gives the same IDs in reading
+order with each rendered heading level and plain text as `{ id, level, text }`.
+Escape the text before inserting it into HTML. Use `reservedIds` and
+`reservedPrefix` to avoid shell anchors.
 For each local inline link, `page.links` records its resolved ID, optional decoded
 fragment and half-open UTF-16 offsets into the original Markdown destination.
 Apply edits back to front to preserve titles and surrounding syntax.

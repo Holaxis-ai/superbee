@@ -17,6 +17,10 @@
     "./discovery": {
       "types": "./dist/discovery.d.ts",
       "default": "./dist/discovery.js"
+    },
+    "./verify": {
+      "types": "./dist/verify.d.ts",
+      "default": "./dist/verify.js"
     }
   },
   "scripts": {
@@ -36,6 +40,7 @@
   "devDependencies": {
     "@superbee/publication": "*",
     "esbuild": "0.25.12",
+    "jsdom": "^25.0.1",
     "typescript": "^5.4.0"
   },
   "version": "0.4.12-pre.15",
@@ -53,7 +58,9 @@
     "webmcp.d.mts",
     "dist/registration.d.ts",
     "dist/discovery.d.ts",
-    "dist/discovery.js"
+    "dist/discovery.js",
+    "dist/verify.d.ts",
+    "dist/verify.js"
   ],
   "description": "Build portable static sites with optional WebMCP tools and Skill downloads from reviewed public pages.",
   "license": "Apache-2.0",

@@ -35,6 +35,34 @@ const files = build(site, fingerprint(site)) // example only. Pin the reviewed d
 
 Everything supplied is visible to readers, including unlisted pages, Markdown and machine-readable discovery files.
 
+## Check the served bytes (source checkout)
+
+Build Publisher from this checkout to use `@superbee/publisher/verify`. Keep the exact
+`files` from the in-memory build you reviewed and uploaded. A regenerated map can differ
+even with the same input fingerprint, for example after a layout change.
+
+```js
+import { verifySite } from "@superbee/publisher/verify";
+
+const receipt = await verifySite("https://guide.example", files, { base: site.base });
+if (!receipt.ok) {
+  console.error(receipt.results.filter((row) => row.outcome !== "match"));
+  process.exitCode = 1;
+}
+```
+
+Choose a trusted origin yourself. Supply the same base path as the build (default `/`).
+Node sends one anonymous GET per file, using a directory URL for each `index.html`.
+HTTPS is required except on loopback. Redirects fail the comparison. Each response has
+a 15-second timeout (set `timeoutMs` to change it) and a decoded byte limit equal to
+the expected byte count. Use strings for UTF-8 text and Uint8Array for raw files. Results include status, size and SHA-256 where available.
+A limit failure distinguishes advertised length from observed overflow.
+
+A pass covers only the supplied routes and their bytes. Check content types, browser
+behavior, access policy and removal of withdrawn routes separately. Adapters with their
+own route inventories can use `createOriginProbe(origin)` and call `get(route, maxBytes)`
+or `head(route)`. Keep raw responses and headers private.
+
 ## Write a site with Node
 
 Use a trusted working directory. Run these steps separately with your selected pages.
@@ -86,6 +114,43 @@ stylesheet. Publisher supplies navigation, footer, Markdown and enabled agent ou
 Keep layout code and styles under review with the site. The fingerprint covers selected
 publication inputs only. Never execute layout code from a document or insert unescaped
 values into markup.
+
+## Navigate a page (source checkout)
+
+Set `pageNavigation: true` on the publication before review. The default reader
+adds an **On this page** outline above the article and a **Linked from** list below it.
+Empty lists stay hidden. Both work without JavaScript or search.
+
+The outline links to the actual rendered headings, including repeated headings.
+Incoming links list each referring page once, in publication order. They come from
+resolved Markdown links in listed pages. A page never lists itself as a source.
+Unlisted pages remain public and can still have their own outline and incoming links.
+
+Custom layouts place these links themselves. With page navigation enabled, the
+layout receives two read-only arrays in addition to `contentHtml`.
+
+- `outline` entries carry the heading `id`, published `level`, local `url` and escaped
+  `titleHtml`. Headings with no label keep their anchor and are omitted here.
+- `backlinks` entries have the same fields as page links plus `fragments`, the
+  distinct section IDs the source references on this page. Use the source `url`
+  to return to the referring page.
+
+Both arrays are empty on the generated contents page or when the option is off.
+
+## Let readers search (source checkout)
+
+With Publisher built from this checkout, set `audience: "public"` and
+`capabilities: ["search"]` before reviewing the site. Use `["search", "webmcp"]` to
+also offer the browser tools below. Either option includes unlisted pages.
+Omit `"search"` to leave the reader unchanged.
+
+Readers can submit a few words to see up to ten hits with plain-text Markdown
+excerpts. The form labels partial matches. Questions stay in the browser. The
+first search or tool call downloads the Operations module and a digest-checked
+copy of all published page text. Both use one Core index on the current page.
+Use this on small sites, serve the whole output (including `_agents/`) over HTTPS
+or loopback, and allow same-origin scripts and data. HTML links still work
+with scripts disabled. No WebMCP support is required to use the form.
 
 ## Declare agent access
 
@@ -142,3 +207,21 @@ Choose HTTPS URLs or paths relative to the site root. For a directory whose publ
 base is unknown, pass `{ relativePaths: true }` to `renderLlmsTxtV1` and use
 explicit `./` links such as `./assets/pears.md`. Review any supplied section
 Markdown separately, including its inline links. The helper does not resolve them.
+
+### Give a static integration a reviewed page (source build)
+
+Use `prepareSite` in place of `build` when a trusted build script also needs a
+read-only document, for example to feed a registered View. Both functions accept
+the same arguments and render once.
+
+```js
+import { prepareSite } from "@superbee/publisher";
+
+const { files, readPage } = prepareSite(site, reviewed);
+const { doc, version } = readPage("guide/start");
+```
+
+The page contains just its ID, public title and URL, and final Markdown.
+Its version matches the search and WebMCP read. Unlisted pages are public.
+The lookup rejects IDs outside the selection. Pass only intended rows into
+a View. Its entry approval, sandbox and serving policy are separate requirements.

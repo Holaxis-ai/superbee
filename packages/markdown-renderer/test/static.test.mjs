@@ -199,12 +199,14 @@ test("a publication keeps body anchors and editable source ranges in reading ord
     "[Back](#cafe-2)",
     "`[Example](draft.md)`",
   ].join("\r\n\r\n");
-  const { element, headings, links } = renderPublication(body, {
+  const { element, headings, outline, links } = renderPublication(body, {
     ...publication, reservedIds: ["cafe"], reservedPrefix: "figure-",
   });
   const doc = new JSDOM(renderToStaticMarkup(element)).window.document;
   assert.deepEqual(headings, ["find-id-here", "cafe-2", "cafe-3", "section-4", "section-figure-a"]);
-  assert.deepEqual([...doc.querySelectorAll("h2,h3")].map(h => h.id), headings);
+  assert.deepEqual(outline, [...doc.querySelectorAll("h2,h3")].map(h => ({
+    id: h.id, level: Number(h.localName[1]), text: h.textContent,
+  })));
   assert.deepEqual([...doc.links].map(a => a.href), [
     "/read/fruit/pear/#ripe", "/read/fruit/pear/#ripe", "/read/guide/start/#cafe-2",
   ]);

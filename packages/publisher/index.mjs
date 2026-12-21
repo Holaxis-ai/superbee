@@ -1,10 +1,10 @@
 import { renderPageDirectory } from "./dist/discovery.js";
 import { parseBundleSkill } from "@superbee/core";
-import { agentAssets, declaration, sha, skillFile } from "./agents.mjs";
+import { browserAssets, declaration, pageReader, sha, skillFile } from "./agents.mjs";
 import { createElement as h } from "react";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { renderPublication } from "@superbee/markdown-renderer";
-import { shell } from "./reader.mjs";
+import { contentsMenu, shell } from "./reader.mjs";
 const safe = /^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*$/;
 const required = (value) => {
   if (typeof value !== "string" || !value.trim() || /[\0\r\n]/.test(value)) throw Error("Invalid title");
@@ -15,6 +15,9 @@ const required = (value) => {
 function normalize(site) {
   const { title, pages, base = "/", edition, home, htmlDir = "pages", markdownDir = "text" } = site;
   const profile = declaration(site);
+  const { pageNavigation = false } = site;
+  if (typeof pageNavigation !== "boolean") throw Error("Invalid page navigation");
+  if (pageNavigation) profile.pageNavigation = true;
   if (
     base !== "/" &&
     !(typeof base === "string" && base.startsWith("/") && base.endsWith("/") && safe.test(base.slice(1, -1)))
@@ -114,10 +117,37 @@ function render({ id, body, skill }, edition, route, headings, origin) {
   }
   chunks.push(body.slice(offset));
   if (skill) instructions.push(body.slice(offset));
-  return { markdown: chunks.join(""), article: html(result.element), instructions: instructions.join("") };
+  return {
+    markdown: chunks.join(""),
+    article: html(result.element),
+    instructions: instructions.join(""),
+    outline: result.outline,
+    links: result.links,
+  };
 }
 
-export function build(site, reviewed, assets = new Map(), layout) {
+// Publication links already carry the renderer's resolved destination and fragment.
+// One row per referring page, in publication order, even when it cites several sections.
+function indexNavigation(index, page, source, outline, links) {
+  index.get(page.id).outline = Object.freeze(
+    outline.filter((heading) => heading.text).map(({ id, level, text }) =>
+      Object.freeze({ id, level, url: "#" + id, titleHtml: html(text) }),
+    ),
+  );
+  if (!page.listed) return;
+  for (const { id, fragment } of links) {
+    if (id === page.id) continue;
+    const incoming = index.get(id).incoming;
+    if (!incoming.has(source)) incoming.set(source, new Set());
+    if (fragment) incoming.get(source).add(fragment);
+  }
+}
+
+export function build(site, reviewed, assets, layout) {
+  return prepareSite(site, reviewed, assets, layout).files;
+}
+
+export function prepareSite(site, reviewed, assets = new Map(), layout) {
   const input = normalize(site);
   if (digest(input) !== reviewed) throw Error("Publication changed since review");
   const { pages, base, htmlDir, markdownDir, home, title, edition } = input;
@@ -130,6 +160,7 @@ export function build(site, reviewed, assets = new Map(), layout) {
     return base + path + (fragment ? "#" + fragment : "");
   }
   const files = new Map();
+  const documents = new Map();
   const catalog = pages.map(({ id, title, group, listed }) => ({
     title,
     group,
@@ -137,11 +168,15 @@ export function build(site, reviewed, assets = new Map(), layout) {
     url: route(id, "html"),
     md: route(id, "md"),
   }));
-  const visible = catalog.filter((p) => p.listed);
+  const menu = contentsMenu(catalog.filter((p) => p.listed));
+  const index = input.pageNavigation && new Map(pages.map((p) => [p.id, { incoming: new Map() }]));
   const skills = new Map();
   const articles = pages.map((p, i) => {
-    const { article, markdown, instructions } = render(p, edition, route, headings.get(p.id), input.origin);
+    const { article, markdown, instructions, outline, links } = render(p, edition, route, headings.get(p.id), input.origin);
+    if (index) indexNavigation(index, p, i, outline, links);
     files.set(catalog[i].md.slice(base.length), markdown);
+    const frontmatter = Object.freeze({ title: p.title, url: catalog[i].url });
+    documents.set(p.id, Object.freeze({ id: p.id, frontmatter, body: markdown }));
     if (p.skill) {
       const { name, description } = p.skill;
       const { body, entry } = skillFile(name, description, instructions);
@@ -163,26 +198,38 @@ export function build(site, reviewed, assets = new Map(), layout) {
         skills: input.skills.map((id) => skills.get(id)),
       }),
     );
-  const script = input.capabilities?.includes("webmcp") && agentAssets(files, pages, catalog, base);
+  const readPage = pageReader(documents);
+  const script = input.capabilities?.length && browserAssets(files, input, readPage);
   // Only expose prepared public values to the site. Keep the search catalog private to the build.
   if (layout !== undefined && typeof layout !== "function") throw TypeError("Expected a layout function");
   const links =
-    layout &&
+    (layout || index) &&
     catalog.map(({ url, title, group }, i) =>
       Object.freeze({ id: pages[i].id, url, titleHtml: html(title), groupHtml: html(group ?? "") }),
     );
   const navigation = layout && Object.freeze(links.filter((_, i) => catalog[i].listed));
-  const pageShell = (i) =>
-    shell({
+  const pageShell = (i) => {
+    const section = index && index.get(pages[i]?.id);
+    const outline = section?.outline ?? Object.freeze([]);
+    const backlinks = Object.freeze(
+      Array.from(section?.incoming ?? [], ([source, fragments]) =>
+        Object.freeze({ ...links[source], fragments: Object.freeze([...fragments]) }),
+      ),
+    );
+    return shell({
       base,
       title,
-      visible,
+      menu,
+      outline,
+      backlinks,
       row: catalog[i],
       content: articles[i],
       script,
+      search: input.capabilities?.includes("search"),
       layout,
       context: layout && { page: links[i] ?? null, navigation, isHome: pages[i]?.id === home },
     });
+  };
   for (const [i, p] of pages.entries()) {
     const page = pageShell(i);
     files.set(catalog[i].url.slice(base.length) + "index.html", page);
@@ -191,5 +238,5 @@ export function build(site, reviewed, assets = new Map(), layout) {
   if (!home) files.set("index.html", pageShell());
   files.set("search.json", JSON.stringify(catalog));
   files.set("llms.txt", renderPageDirectory(title, catalog.map((p) => ({ title: p.title, url: p.md }))));
-  return files;
+  return { files, readPage };
 }

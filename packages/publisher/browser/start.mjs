@@ -1,29 +1,33 @@
 import { registrationHost } from "./host.mjs";
 import { registerLocalTools } from "./registration.ts";
+import { installSearch } from "./reader-search.mjs";
 
-// The static publisher supplies paths and the digest of the reviewed data.
-export function activate({ identity, engine, data, integrity }) {
-  const descriptors = TOOLS;
+// A reader and the page's tools share one lazy runtime and one verified corpus.
+const { identity, engine, data, integrity } = SITE_CONFIG;
+async function load() {
+  const [runtime, response] = await Promise.all([
+    import(engine),
+    fetch(data, { integrity, redirect: "error", credentials: "omit", mode: "same-origin" }),
+  ]);
+  if (!response.ok) throw Error("Unavailable publication");
+  return runtime.open(await response.json(), identity);
+}
+let ready;
+function site() {
+  return (ready ??= load().catch((error) => {
+    ready = undefined;
+    throw error;
+  }));
+}
+
+function activate(descriptors) {
   const host = registrationHost(window, descriptors);
   if (!host?.registerTool) return;
-  async function load() {
-    const [runtime, response] = await Promise.all([
-      import(engine),
-      fetch(data, { integrity, redirect: "error", credentials: "omit", mode: "same-origin" }),
-    ]);
-    if (!response.ok) throw Error("Unavailable publication");
-    return runtime.open(await response.json(), identity);
-  }
-  let ready;
   const tools = descriptors.map((tool) => ({
     ...tool,
     async execute(input, { signal }) {
-      ready ??= load().catch((error) => {
-        ready = undefined;
-        throw error;
-      });
       try {
-        const run = await ready;
+        const { run } = await site();
         return await run(tool.implementationId, input, signal);
       } catch {
         return {
@@ -40,4 +44,5 @@ export function activate({ identity, engine, data, integrity }) {
   });
 }
 
-activate(SITE_CONFIG);
+if (SEARCH) installSearch(document.querySelector("[data-reader-search]"), site);
+if (TOOLS) activate(TOOLS);
