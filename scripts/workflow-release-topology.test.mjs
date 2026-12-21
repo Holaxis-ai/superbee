@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { releasePackages } from "./package-version-policy.mjs";
 
 // The release workflows are deliberately small; these invariants are the reasons they are safe.
@@ -74,7 +74,7 @@ const stepBody = (text, name) => {
 
 test("one tag releases every package in dependency order, the same list everywhere", () => {
   const names = releasePackages.map(([, name]) => name);
-  assert.deepEqual(names, ["@superbee/core", "@superbee/operations", "@superbee/view-host", "@superbee/markdown-renderer", "@superbee/browser-local", "@superbee/cli", "superbee"]);
+  assert.deepEqual(names, ["@superbee/core", "@superbee/operations", "@superbee/view-host", "@superbee/markdown-renderer", "@superbee/publisher", "@superbee/browser-local", "@superbee/cli", "superbee"]);
   assert.match(release, /^on:\n {2}push:\n {4}tags: \["v\*"\]$/m, "only a v<version> tag starts a release");
   const published = workflowOrder(stepBody(release, "Publish every package in dependency order"), /(?:^|\s)[a-z-]+:((?:@superbee\/)?[a-z-]+)(?=\s|;)/g);
   assert.deepEqual(published, names, "publish order is the policy's release order");
@@ -100,7 +100,7 @@ test("payload code runs only in the credential-free build job; only the release 
     assert.ok(build.includes(proof), `build proves the packed bytes: ${proof}`);
   assert.match(build, /npm run build:npm-package -w superbee/, "the executable build runs through npm (npm_execpath)");
   assert.ok(build.indexOf("npm pack -w") < build.indexOf("npm run build:npm-package"), "libraries are packed before the executable build recompiles Core");
-  assert.match(build, /sha256sum superbee-\*\.tgz > SHA256SUMS\n\s+test "\$\(wc -l < SHA256SUMS\)" -eq 7/, "build records one digest per package");
+  assert.match(build, /sha256sum superbee-\*\.tgz > SHA256SUMS\n\s+test "\$\(wc -l < SHA256SUMS\)" -eq 8/, "build records one digest per package");
   for (const [name, job] of Object.entries(all)) {
     if (name === "publish") continue;
     assert.doesNotMatch(job, /id-token|attestations: write|environment:/, `${name} cannot mint an OIDC token or attest`);
@@ -112,7 +112,7 @@ test("payload code runs only in the credential-free build job; only the release 
   assert.match(stage, /SUMS: \$\{\{ needs\.build\.outputs\.sums \}\}[\s\S]*sha256sum --check --strict \.\.\/SHA256SUMS/, "publish re-hashes every tarball against the digests build recorded");
   assert.ok(stage.indexOf("sha256sum --check") < stage.indexOf("actions/attest-build-provenance"), "the bytes are re-hashed before they are attested");
   assert.ok(stage.indexOf("actions/attest-build-provenance") < stage.indexOf("npm publish"), "the bytes are attested before npm sees them");
-  assert.match(stage, /subject-path: out\/\*\.tgz/, "one attestation covers all seven tarballs");
+  assert.match(stage, /subject-path: out\/\*\.tgz/, "one attestation covers all eight tarballs");
   assert.doesNotMatch(release, /secrets\.|NODE_AUTH_TOKEN|NPM_TOKEN/, "no token: trusted publishing only");
   assert.doesNotMatch(release, /npm publish[^\n]*latest|--tag "\$DIST_TAG"/, "nothing is ever published directly to latest");
   assert.match(stage, /npm publish "\.\/out\/\$TGZ" --tag next --access public --provenance --ignore-scripts --loglevel verbose/, "prereleases publish on next with provenance");
@@ -127,24 +127,34 @@ test("payload code runs only in the credential-free build job; only the release 
   assert.match(finalize, /^on:\n {2}workflow_dispatch:/m, "the finalizer stays manually dispatchable");
 });
 
-// Execute the committed version step against stubbed gh and npm from the repository root.
+// Execute the committed version step against stubbed gh, npm and the registry from the repository root.
 test("the committed version step requires main's tip, the one version and a forward move on every channel", () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "release-meta-"));
   writeFileSync(path.join(dir, "step.sh"), stepBody(release, "Resolve the one version and refuse any channel that would not move forward"));
   const version = JSON.parse(readFileSync(path.join(root, "packages", "superbee", "package.json"), "utf8")).version;
   const below = (version.includes("-") ? "0.0.1-pre.1" : "0.0.1");
+  const registry = path.join(dir, "registry.mjs");
+  writeFileSync(registry, `
+    import assert from "node:assert/strict";
+    globalThis.fetch = async (url, options) => {
+      const name = decodeURIComponent(new URL(url).pathname.split("/")[3]);
+      assert.equal(url, "https://registry.npmjs.org/-/package/" + encodeURIComponent(name) + "/dist-tags");
+      assert.equal(options.redirect, "error");
+      if (name === process.env.UNREADABLE) return new Response("", { status: 404 });
+      const tags = JSON.parse(process.env.FIXTURE_TAGS);
+      const below = process.env.BELOW;
+      return Response.json(Object.hasOwn(tags, name) ? tags[name] : { next: below, latest: below });
+    };
+  `);
   const run = ({ main = "a".repeat(40), tag = `v${version}`, tags = {}, unreadable = "", policy = 0 } = {}) => {
     const output = path.join(dir, `output-${Math.random()}`);
     writeFileSync(output, "");
     const stub = [
       'gh() { printf "%s" "$MAIN"; }',
-      'npm() { case "$1" in',
-      '  run) return "$POLICY" ;;',
-      '  view) [ "$2" = "$UNREADABLE" ] && return 1; node -e "const t=JSON.parse(process.env.FIXTURE_TAGS); process.stdout.write(JSON.stringify(t[process.argv[1]] ?? { next: process.argv[2], latest: process.argv[2] }))" "$2" "$BELOW" ;;',
-      'esac; }',
+      'npm() { [ "$1" = run ] || return 1; return "$POLICY"; }',
       `source ${JSON.stringify(path.join(dir, "step.sh"))}`,
     ].join("\n");
-    const result = spawnSync("bash", ["-c", stub], { cwd: root, encoding: "utf8", env: { ...process.env, MAIN: main, GITHUB_SHA: "a".repeat(40), GITHUB_REF_NAME: tag, GITHUB_REPOSITORY: "example/repo", GITHUB_OUTPUT: output, FIXTURE_TAGS: JSON.stringify(tags), UNREADABLE: unreadable, POLICY: String(policy), BELOW: below } });
+    const result = spawnSync("bash", ["-c", stub], { cwd: root, encoding: "utf8", env: { ...process.env, NODE_OPTIONS: "--import=" + pathToFileURL(registry).href, MAIN: main, GITHUB_SHA: "a".repeat(40), GITHUB_REF_NAME: tag, GITHUB_REPOSITORY: "example/repo", GITHUB_OUTPUT: output, FIXTURE_TAGS: JSON.stringify(tags), UNREADABLE: unreadable, POLICY: String(policy), BELOW: below } });
     return { status: result.status, output: readFileSync(output, "utf8"), stderr: result.stderr };
   };
   const channel = version.includes("-") ? "next" : "latest";
@@ -157,6 +167,10 @@ test("the committed version step requires main's tip, the one version and a forw
   assert.notEqual(run({ unreadable: "@superbee/view-host" }).status, 0, "an unreadable registry refuses");
   assert.notEqual(run({ tags: { "@superbee/markdown-renderer": { [channel]: version } } }).status, 0, "a channel already at the version refuses");
   assert.notEqual(run({ tags: { "@superbee/cli": { [channel]: "99.0.0" } } }).status, 0, "a channel above the version refuses");
+  assert.equal(run({ tags: { "@superbee/publisher": { latest: "0.0.0-stage" } } }).status, 0, "a staged name can advance");
+  assert.notEqual(run({ tags: { "@superbee/publisher": { [channel]: version } } }).status, 0, "a package with one tag still cannot move backwards");
+  for (const invalid of [null, [], { error: "unavailable" }, { [channel]: "broken" }])
+    assert.notEqual(run({ tags: { "@superbee/publisher": invalid } }).status, 0, "an invalid tag map refuses");
   assert.equal(run({ tags: { "@superbee/browser-local": {} } }).status, 0, "a channel that does not exist yet is allowed");
 });
 

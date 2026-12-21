@@ -14,14 +14,15 @@
   "scripts": {
     "build": "tsc && node browser/build.mjs",
     "typecheck": "tsc --noEmit",
+    "prepublishOnly": "node -e \"console.error('@superbee/publisher is released by .github/workflows/release.yml (one v<version> tag for every package); do not run npm publish here'); process.exit(1)\"",
     "test": "node --test ./test/*.test.mjs"
   },
   "dependencies": {
-    "@superbee/core": "0.4.12-pre.12",
-    "@superbee/markdown-renderer": "0.4.12-pre.12",
+    "@superbee/core": "0.4.12-pre.13",
+    "@superbee/markdown-renderer": "0.4.12-pre.13",
     "react": "19.2.8",
     "react-dom": "19.2.8",
-    "@superbee/operations": "0.4.12-pre.12",
+    "@superbee/operations": "0.4.12-pre.13",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -29,7 +30,7 @@
     "esbuild": "0.25.12",
     "typescript": "^5.4.0"
   },
-  "version": "0.4.12-pre.12",
+  "version": "0.4.12-pre.13",
   "files": [
     "index.mjs",
     "index.d.mts",
