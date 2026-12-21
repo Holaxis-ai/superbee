@@ -123,3 +123,15 @@ test("another route's bytes cannot satisfy the requested route, and timeouts nev
   assert.equal(report.ok, false);
   assert.equal(report.results[0].outcome, "unreachable");
 });
+
+test("the approved byte plan includes immutable copies of View entries and bundled scripts", async (t) => {
+  const reviewed = Buffer.from([0xff, 0, 0xfe]);
+  const origin = await serve(t, ({ url }, res) => res.end(url === "/" ? "site" : reviewed));
+  const script = Buffer.from(reviewed);
+  const files = new Map([["index.html", "site"], ["_view/app.js", script]]);
+  const pending = verifySite(origin, files);
+  script.fill(0);
+  assert.equal((await pending).ok, true);
+  const changed = await verifySite(origin, files);
+  assert.equal(changed.results[1].outcome, "bytes");
+});

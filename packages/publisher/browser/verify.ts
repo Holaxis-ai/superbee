@@ -154,7 +154,7 @@ interface RouteCheck {
 /** Check every file in the approved build, without following redirects or retaining response bodies. */
 export async function verifySite(
   origin: string,
-  files: ReadonlyMap<string, string>,
+  files: ReadonlyMap<string, string | Uint8Array>,
   { base = "/", timeoutMs }: { base?: string; timeoutMs?: number } = {},
 ) {
   const probe = createOriginProbe(origin, { timeoutMs });
@@ -162,11 +162,11 @@ export async function verifySite(
     throw new TypeError("Invalid site base");
   }
   // Snapshot and validate the entire plan before the first asynchronous operation.
-  const plan = new Map<string, string>();
-  for (const [path, text] of files) {
+  const plan = new Map<string, string | Uint8Array<ArrayBuffer>>();
+  for (const [path, content] of files) {
     if (
       typeof path !== "string" ||
-      typeof text !== "string" ||
+      (typeof content !== "string" && !(content instanceof Uint8Array)) ||
       !/^[a-zA-Z0-9_./-]+$/.test(path) ||
       path.split("/").some((part) => !part || part === "." || part === "..")
     ) {
@@ -175,12 +175,12 @@ export async function verifySite(
     const route = base + path.replace(/(^|\/)index\.html$/, "$1");
     probe.resolve(route);
     if (plan.has(route)) throw new TypeError("Duplicate output route");
-    plan.set(route, text);
+    plan.set(route, typeof content === "string" ? content : new Uint8Array(content));
   }
   if (!plan.has(base)) throw new TypeError("Missing site index");
   const results: RouteCheck[] = [];
   for (const [route, text] of plan) {
-    const bytes = new TextEncoder().encode(text);
+    const bytes = typeof text === "string" ? new TextEncoder().encode(text) : text;
     const expected = { size: bytes.byteLength, digest: await digest(bytes) };
     try {
       const response = await probe.get(route, expected.size);

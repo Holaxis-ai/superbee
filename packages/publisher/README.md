@@ -55,7 +55,7 @@ Choose a trusted origin yourself. Supply the same base path as the build (defaul
 Node sends one anonymous GET per file, using a directory URL for each `index.html`.
 HTTPS is required except on loopback. Redirects fail the comparison. Each response has
 a 15-second timeout (set `timeoutMs` to change it) and a decoded byte limit equal to
-the expected UTF-8 size. Results include status, size and SHA-256 where available.
+the expected byte count. Use strings for UTF-8 text and Uint8Array for raw files. Results include status, size and SHA-256 where available.
 A limit failure distinguishes advertised length from observed overflow.
 
 A pass covers only the supplied routes and their bytes. Check content types, browser
