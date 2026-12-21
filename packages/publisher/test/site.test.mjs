@@ -254,6 +254,8 @@ test("reader search uses the same ranked public pages with or without WebMCP", a
       answer.hits.map(({ id, title }) => [`/manual/visit/${id}/`, title]),
     );
     assert.ok(form.textContent.includes(site.pages[1].title) && !form.querySelector("strong"));
+    await submit("notes");
+    assert.equal(form.querySelector("li").textContent, site.pages[1].title);
     await submit("SITE-CANARY");
     assert.ok(!form.querySelector("a"));
     assert.match(form.textContent, /No matching pages/);

@@ -39,7 +39,8 @@ export function installSearch(form, site) {
         link.href = url;
         link.textContent = title;
         const row = form.ownerDocument.createElement("li");
-        row.append(link, " — ", hit.excerpt);
+        row.append(link);
+        if (hit.excerpt) row.append(" — ", hit.excerpt);
         list.append(row);
       }
     } catch {
