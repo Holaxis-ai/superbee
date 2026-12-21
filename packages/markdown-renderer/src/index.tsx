@@ -17,7 +17,8 @@
  * THE INVARIANT (pinned red by markdown.test.tsx + static.test.mjs + external-links.test.mjs): a
  * raw markdown href/src NEVER reaches a DOM attribute. An interactive resolved link gets a route
  * built from `resolveConceptId`; the inert profile gets only that normalized id in
- * `data-aslite-doc-id`. A same-page fragment of the strict anchor shape is named only by
+ * `data-aslite-doc-id` and optionally `data-aslite-doc-fragment` for a section on that document.
+ * A same-page fragment of the strict anchor shape is named only by
  * `data-aslite-fragment` ({@link admitFragment}) on an otherwise inert span. An admitted external
  * link's href is the CANONICAL SERIALIZATION of a URL the host's {@link ExternalLinkPolicy} admitted
  * ({@link admitExternalLink}), never the raw string. Everything else the resolver rejects (external
@@ -30,6 +31,8 @@
  * document over the limit renders as source text) and the walk bounded ({@link MAX_NODES} nodes,
  * {@link MAX_DEPTH} depth) — a pathological doc degrades, never hangs the trusted tab.
  */
+import { headingIds } from "./headings.js";
+export { headingIds, headingSlug } from "./headings.js";
 import type { MouseEvent, ReactNode } from "react";
 import type { AlignType, Link, Node, Parent, Root, RootContent } from "mdast";
 import { resolveConceptId } from "@superbee/core/links";
@@ -280,28 +283,6 @@ export function admitExternalLink(raw: string, policy: ExternalLinkPolicy | unde
   return null;
 }
 
-export function headingSlug(text: string): string {
-  return text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^\x20-\x7e]/g, "")
-    .replace(/[^\w\s-]/g, "").trim().toLowerCase().replace(/[-\s]+/g, "-");
-}
-
-/** The shell supplies occupied names. Counters are scoped to a single body. */
-export function headingIds(reserved: Iterable<string> = [], reservedPrefix?: string) {
-  const taken = new Set(reserved);
-  const next = new Map<string, number>();
-  return (text: string, position: number) => {
-    const slug = headingSlug(text) || "section-" + position;
-    const base = reservedPrefix && slug.startsWith(reservedPrefix) ? "section-" + slug : slug;
-    let id = base;
-    let n = next.get(base) ?? 2;
-    while (taken.has(id)) id = base + "-" + n++;
-    if (reservedPrefix && id.startsWith(reservedPrefix)) throw new Error("Reserved heading ID");
-    taken.add(id);
-    next.set(base, n);
-    return id;
-  };
-}
-
 export interface PublicationOptions {
   fromId: string;
   edition: "0.2" | "0.3";
@@ -328,14 +309,19 @@ interface Publication {
   positions: NonNullable<ReturnType<typeof parseWithLinkPositions>>["positions"];
 }
 
+// Preserve a section per occurrence. A document can point to several sections of the same peer.
+function documentFragment(raw: string): string | null | undefined {
+  const hash = raw.indexOf("#");
+  return hash < 0 ? undefined : admitFragment(raw.slice(hash));
+}
+
 function documentHref(id: string, state: WalkState, link?: Link): string {
   const { publication, options } = state;
   let href: string;
   if (publication) {
     const span = link && publication.positions.get(link);
     if (!link || !span || link.url.includes("?")) throw new Error("Unsupported link");
-    const hash = link.url.indexOf("#");
-    const fragment = hash < 0 ? undefined : admitFragment(link.url.slice(hash));
+    const fragment = documentFragment(link.url);
     if (fragment === null) throw new Error("Invalid section link");
     publication.links.push({ id, fragment, start: span[0], end: span[1] });
     href = publication.hrefForDoc(id, fragment);
@@ -505,7 +491,8 @@ function renderNode(node: RootContent | Node, state: WalkState, depth: number, i
       }
       if (!publication && state.options.profile === "inert") {
         return (
-          <span key={index} className="doc-link-inert" data-aslite-doc-id={resolved}>
+          <span key={index} className="doc-link-inert" data-aslite-doc-id={resolved}
+            data-aslite-doc-fragment={documentFragment(raw) ?? undefined}>
             {children}
           </span>
         );
@@ -585,13 +572,15 @@ function renderEdgeList(links: Node[], state: WalkState, index: number): ReactNo
       break;
     }
     state.count++;
-    const to = renderableConceptId(fromId, (links[i] as { url?: string }).url ?? "");
+    const raw = (links[i] as Link).url;
+    const to = renderableConceptId(fromId, raw);
     if (to === null) continue; // isBareLinkBlock guarantees resolvability; defensive
     const verb = textOf(links[i]!).trim();
     const target = titleFor?.(to) ?? to;
     if (state.options.profile === "inert") {
       rows.push(
-        <span key={i} className="doc-edge-row" data-aslite-doc-id={to}>
+        <span key={i} className="doc-edge-row" data-aslite-doc-id={to}
+          data-aslite-doc-fragment={documentFragment(raw) ?? undefined}>
           <span className="doc-edge-verb doc-markdown-fallback">{verb}</span>
           <span className="doc-edge-arrow" aria-hidden="true">→</span>
           <span className="doc-edge-target">{target}</span>

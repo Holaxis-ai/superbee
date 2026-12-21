@@ -21,6 +21,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./headings": {
+      "types": "./dist/headings.d.ts",
+      "default": "./dist/headings.js"
+    },
     "./static": {
       "types": "./dist/static.d.ts",
       "default": "./dist/static.js"

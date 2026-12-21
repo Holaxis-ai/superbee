@@ -58,7 +58,15 @@ builder. Do not render arbitrary bundle-authored executable code in the host she
 For static inert HTML use `renderMarkdownToStaticHtml` or
 `renderDocumentToStaticHtml` from `@superbee/markdown-renderer/static`.
 The static adapter has no interactive routing. It shares the same parser and
-closed element construction as the interactive entrypoint.
+closed element construction as the interactive entrypoint. A document link carries
+`data-aslite-doc-id` and, for an admitted section, `data-aslite-doc-fragment`.
+Resolve the section against the destination document's headings before adding an href.
+The separate `data-aslite-fragment` marker refers to the current document.
+
+Adapters that only need heading IDs can import `headingSlug` and `headingIds` from
+`@superbee/markdown-renderer/headings` without loading React. Create one allocator
+per document with `headingIds(reservedIds, reservedPrefix)` and call it with each
+heading's plain text and one-based position in reading order.
 
 A trusted static presentation may opt in to local images with an exact asset inventory:
 
