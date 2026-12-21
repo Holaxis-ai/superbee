@@ -87,6 +87,21 @@ Keep layout code and styles under review with the site. The fingerprint covers s
 publication inputs only. Never execute layout code from a document or insert unescaped
 values into markup.
 
+## Let readers search (source checkout)
+
+With Publisher built from this checkout, set `audience: "public"` and
+`capabilities: ["search"]` before reviewing the site. Use `["search", "webmcp"]` to
+also offer the browser tools below. Either option includes unlisted pages.
+Omit `"search"` to leave the reader unchanged.
+
+Readers can submit a few words to see up to ten hits with plain-text Markdown
+excerpts. The form labels partial matches. Questions stay in the browser. The
+first search or tool call downloads the Operations module and a digest-checked
+copy of all published page text. Both use one Core index on the current page.
+Use this on small sites, serve the whole output (including `_agents/`) over HTTPS
+or loopback, and allow same-origin scripts and data. HTML links still work
+with scripts disabled. No WebMCP support is required to use the form.
+
 ## Declare agent access
 
 The static profile accepts the fields below alongside the existing selected pages. This is a publisher input. A restricted Superbee Site still uses its own authenticated builder. A request for Ask or a restricted audience fails here.

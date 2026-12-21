@@ -36,6 +36,7 @@
   "devDependencies": {
     "@superbee/publication": "*",
     "esbuild": "0.25.12",
+    "jsdom": "^25.0.1",
     "typescript": "^5.4.0"
   },
   "version": "0.4.12-pre.15",

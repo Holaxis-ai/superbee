@@ -17,9 +17,10 @@ export function open(documents, key) {
     },
   };
   const operations = new Map([documentsRead, documentsSearch].map((op) => [op.id, op]));
-  return (id, input, signal) =>
+  const run = (id, input, signal) =>
     runOperation(operations.get(id), input, ports, {
       signal,
       deadline: new Date(Date.now() + 10_000),
     });
+  return { run, page: (id) => rows.get(id).doc.frontmatter };
 }

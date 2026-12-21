@@ -42,7 +42,22 @@ footer a:last-child{color:#135875;text-align:right;font-weight:600}
 @media(max-width:37rem){nav{padding:.6rem 0}footer{flex-wrap:wrap}figure{margin-bottom:1.35rem}figcaption{font-size:.76rem}}
 `;
 
-export function shell({ base, title, visible, row, content, script, layout, context }) {
+const searchCss = `
+[data-reader-search]{font:1rem/1.45 system-ui,sans-serif;margin-top:1.25rem}
+[data-reader-search] :is(input,button){font:inherit;border:1px solid #9daeb5;border-radius:.35rem;padding:.4rem .65rem}
+[data-reader-search] label{display:flex;align-items:center;gap:.5rem;flex:1;max-width:24rem}
+[data-reader-search] input{min-width:0;flex:1}
+[data-reader-search] fieldset{display:flex;gap:.5rem;margin:0;padding:0;border:0;min-width:0}
+[data-reader-search] button{color:white;background:#135875;cursor:pointer}
+[data-reader-search] :is(li,div:not(:empty)){margin-top:.7rem}
+[data-reader-search] ol:empty{display:none}
+`;
+
+const searchForm = `<form data-reader-search role="search" hidden>
+<fieldset><label>Search pages <input type="search" required></label><button>Search</button></fieldset>
+<div role="status"></div><ol></ol></form>`;
+
+export function shell({ base, title, visible, row, content, script, search, layout, context }) {
   const menu = [];
   let group;
   for (const page of visible) {
@@ -96,8 +111,10 @@ export function shell({ base, title, visible, row, content, script, layout, cont
     (script ? html(h("script", { type: "module", src: script })) : "") +
     "<style>" +
     style +
+    (search && style === css ? searchCss : "") +
     "</style><body>" +
     top +
+    (search ? searchForm : "") +
     "<main>" +
     mainHtml +
     "</main>" +

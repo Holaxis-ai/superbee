@@ -1,6 +1,6 @@
 import { renderPageDirectory } from "./dist/discovery.js";
 import { parseBundleSkill } from "@superbee/core";
-import { agentAssets, declaration, sha, skillFile } from "./agents.mjs";
+import { browserAssets, declaration, sha, skillFile } from "./agents.mjs";
 import { createElement as h } from "react";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { renderPublication } from "@superbee/markdown-renderer";
@@ -163,7 +163,7 @@ export function build(site, reviewed, assets = new Map(), layout) {
         skills: input.skills.map((id) => skills.get(id)),
       }),
     );
-  const script = input.capabilities?.includes("webmcp") && agentAssets(files, pages, catalog, base);
+  const script = input.capabilities?.length && browserAssets(files, input, catalog);
   // Only expose prepared public values to the site. Keep the search catalog private to the build.
   if (layout !== undefined && typeof layout !== "function") throw TypeError("Expected a layout function");
   const links =
@@ -180,6 +180,7 @@ export function build(site, reviewed, assets = new Map(), layout) {
       row: catalog[i],
       content: articles[i],
       script,
+      search: input.capabilities?.includes("search"),
       layout,
       context: layout && { page: links[i] ?? null, navigation, isHome: pages[i]?.id === home },
     });

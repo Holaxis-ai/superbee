@@ -32,17 +32,23 @@ const options = {
   outdir: "dist",
 };
 await build({ ...options, entryPoints: { registration: "browser/webmcp.mjs", discovery: "browser/discovery.ts" } });
-const assets = await build({
-  ...options,
-  write: false,
-  banner: { js: "/*! See NOTICE.txt in this directory for licenses. */" },
-  entryPoints: ["browser/engine.mjs", "browser/start.mjs"],
-  define: { TOOLS: JSON.stringify(tools) },
-});
-const source = assets.outputFiles.map((file) => {
-  const name = file.path.endsWith("engine.js") ? "engine" : "start";
-  return "export const " + name + "=" + JSON.stringify(file.text) + ";\n";
-});
+// Ship one startup module per site, including only the requested features.
+async function asset(name, entry, define) {
+  const { outputFiles } = await build({
+    ...options,
+    write: false,
+    banner: { js: "/*! See NOTICE.txt in this directory for licenses. */" },
+    entryPoints: ["browser/" + entry + ".mjs"],
+    define,
+  });
+  return "export const " + name + "=" + JSON.stringify(outputFiles[0].text) + ";\n";
+}
+const source = await Promise.all([
+  asset("engine", "engine"),
+  asset("start", "start", { TOOLS: JSON.stringify(tools), SEARCH: "false" }),
+  asset("reader", "start", { TOOLS: "null", SEARCH: "true" }),
+  asset("both", "start", { TOOLS: JSON.stringify(tools), SEARCH: "true" }),
+]);
 // Keep notices with the deployed code even when only static files are copied.
 const read = (file) => readFileSync(new URL("../" + file, import.meta.url), "utf8");
 const notices = new Map([[read("LICENSE"), ["Superbee"]]]);

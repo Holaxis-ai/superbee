@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { engine, start, notices } from "./dist/assets.js";
+import { engine, start, reader, both, notices } from "./dist/assets.js";
 import { assertReadableConceptId } from "@superbee/core/engine";
 import { documentSourceBytes, SEARCH_LIMITS, tokenize } from "@superbee/core/search";
 import { documentsRead, seal } from "@superbee/operations";
@@ -10,8 +10,9 @@ export function declaration({ audience, capabilities = [], skills = [], origin }
   if (audience !== undefined && audience !== "public") throw Error("Static sites require public pages");
   if (
     !Array.isArray(capabilities) ||
-    capabilities.length > 1 ||
-    (capabilities.length && capabilities[0] !== "webmcp")
+    capabilities.length > 2 ||
+    new Set(capabilities).size !== capabilities.length ||
+    Array.from(capabilities).some((name) => name !== "search" && name !== "webmcp")
   )
     throw Error("Unsupported capability");
   if (
@@ -21,7 +22,7 @@ export function declaration({ audience, capabilities = [], skills = [], origin }
   )
     throw Error("Invalid Skill list");
   if (!capabilities.length && !skills.length) return {};
-  if (audience !== "public") throw Error("Declare public audience for agent access");
+  if (audience !== "public") throw Error("Declare public audience for search or agent access");
   if (
     skills.length &&
     (typeof origin !== "string" ||
@@ -39,7 +40,7 @@ export function skillFile(name, description, instructions) {
 }
 
 // Only the final public Markdown and page labels enter this static search corpus.
-export function agentAssets(files, pages, catalog, base) {
+export function browserAssets(files, { pages, base, capabilities }, catalog) {
   if (pages.length > SEARCH_LIMITS.maxIndexDocuments) throw Error("Too many search pages");
   let bytes = 0;
   const rows = pages.map(({ id, title }, i) => {
@@ -71,5 +72,6 @@ export function agentAssets(files, pages, catalog, base) {
     data: put(corpus, ".json"),
     integrity: "sha256-" + createHash("sha256").update(corpus).digest("base64"),
   };
-  return put("const SITE_CONFIG=" + JSON.stringify(config) + ";\n" + start, ".js");
+  const script = capabilities.length === 2 ? both : capabilities.includes("search") ? reader : start;
+  return put("const SITE_CONFIG=" + JSON.stringify(config) + ";\n" + script, ".js");
 }

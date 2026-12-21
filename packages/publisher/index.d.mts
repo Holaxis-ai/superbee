@@ -21,9 +21,9 @@ export interface Publication {
   readonly edition: "0.2" | "0.3";
   readonly pages: readonly Page[];
   readonly base?: string;
-  /** Explicit public audience required for opt-in agent outputs. */
+  /** Explicit public audience required for search and agent outputs. */
   readonly audience?: "public";
-  readonly capabilities?: readonly ["webmcp"] | readonly [];
+  readonly capabilities?: readonly ("webmcp" | "search")[];
   /** Ordered IDs of selected Skill pages. Requires a reviewed HTTPS origin. */
   readonly skills?: readonly string[];
   readonly origin?: string;
