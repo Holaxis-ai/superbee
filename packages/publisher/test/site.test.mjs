@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+import { cp, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { capturePublicationSnapshot, PUBLICATION_SNAPSHOT_V1 } from "@superbee/publication";
@@ -229,4 +232,43 @@ test("the browser receives one registration with the discovery metadata its API 
     assert.equal(fields.description, metadata.description);
     assert.equal((await tool.execute({})).operationId, "documents.read.v1");
   }
+});
+
+test("public site starter publishes only the reviewed selection into a fresh directory", async (t) => {
+  const fixture = fileURLToPath(new URL("../../../examples/public-site/", import.meta.url));
+  const cwd = await mkdtemp(join(tmpdir(), "public-site-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  for (const name of ["bundle", "site.json", "reviewed.sha256"]) {
+    await cp(join(fixture, name), join(cwd, name), { recursive: true });
+  }
+  const run = (...args) => promisify(execFile)(process.execPath, [join(fixture, "build.mjs"), ...args], { cwd });
+  const output = async () => {
+    const dir = join(cwd, "dist");
+    const files = await readdir(dir, { recursive: true, withFileTypes: true });
+    return Promise.all(files.filter(f => f.isFile()).map(f => readFile(join(f.parentPath, f.name), "utf8")));
+  };
+
+  await run();
+  const published = (await output()).join("\n");
+  assert.doesNotMatch(published, /INTERNAL-DRAFT-42|STAFF-ONLY-42|Unannounced orchard plans/);
+  assert.match(published, /href="\/pages\/guide\/pears\/#a-gentle-lift"/);
+  assert.match(published, /https:\/\/orchard\.example\/text\/guide\/visit.md/);
+  assert.match(published, /"id":"guide\/visit"/);
+
+  const configPath = join(cwd, "site.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.pages = config.pages.filter(page => page.id !== "skills/harvest");
+  delete config.skills;
+  delete config.origin;
+  await writeFile(configPath, JSON.stringify(config));
+  await assert.rejects(run(), /Publication changed since review/);
+  const { stdout } = await run("--review");
+  const [digest] = stdout.match(/sha256:[a-f0-9]{64}/);
+  await writeFile(join(cwd, "reviewed.sha256"), digest);
+  await assert.rejects(run(), /Move the previous dist folder/);
+  await rename(join(cwd, "dist"), join(cwd, "previous"));
+  await run();
+  const smaller = (await output()).join("\n");
+  assert.match(smaller, /Picking pears/);
+  assert.doesNotMatch(smaller, /Harvest checklist|skills\/harvest|plan an orchard visit/i);
 });

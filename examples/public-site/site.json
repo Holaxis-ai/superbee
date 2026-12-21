@@ -1,0 +1,13 @@
+{
+  "title": "Orchard field guide",
+  "audience": "public",
+  "home": "guide/visit",
+  "pages": [
+    { "id": "guide/visit", "group": "Visit" },
+    { "id": "guide/pears", "group": "Visit" },
+    { "id": "skills/harvest", "group": "Tools" }
+  ],
+  "capabilities": ["webmcp"],
+  "skills": ["skills/harvest"],
+  "origin": "https://orchard.example"
+}

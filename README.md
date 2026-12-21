@@ -203,6 +203,7 @@ Most people install only `superbee`. The other packages are libraries for buildi
 | [`@superbee/view-host`](packages/view-host/README.md) | The host side of the View protocol | Apps that run Views |
 | [`@superbee/browser-local`](packages/browser-local/README.md) | A browser working copy of a bundle | Browser apps that edit bundles offline |
 | [`@superbee/markdown-renderer`](packages/markdown-renderer/README.md) | Bounded markdown rendering for bundle documents | Apps that display bundle documents |
+| [`@superbee/publisher`](packages/publisher/README.md) | Builds static websites from selected public pages | Developers publishing a [field guide or other public site](examples/public-site/README.md) |
 
 Published packages share one version number. Private workspaces under `packages/` support the
 CLI and its tests.
