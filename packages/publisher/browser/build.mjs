@@ -31,7 +31,7 @@ const options = {
   legalComments: "inline",
   outdir: "dist",
 };
-await build({ ...options, entryPoints: { registration: "browser/webmcp.mjs" } });
+await build({ ...options, entryPoints: { registration: "browser/webmcp.mjs", discovery: "browser/discovery.ts" } });
 const assets = await build({
   ...options,
   write: false,
