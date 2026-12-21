@@ -11,6 +11,7 @@
     "rootDir": "browser"
   },
   "include": [
-    "browser/registration.ts"
+    "browser/registration.ts",
+    "browser/discovery.ts"
   ]
 }

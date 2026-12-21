@@ -112,3 +112,31 @@ Use reviewed Skill frontmatter for the three skill fields and the approved check
 WebMCP adds search_documents and read_document. On first use the browser imports Operations and fetches a digest-checked JSON copy of all final page text. The browser builds a Core index on the first search. Use this for small public sites. A larger or restricted site can keep its existing authorized endpoint. Never serve a raw bundle or assume an unlisted page is private. Serve JavaScript modules as JavaScript over HTTPS or loopback. Allow same-origin scripts and data reads in your host policy. Keep the ordinary HTML, Markdown and discovery files usable when the browser supplies no agent.
 
 The WebMCP build includes `_agents/NOTICE.txt`. Deploy the whole output, including this file and the hash-named assets. Only enabled sites load the registration script. The first tool invocation downloads all selected public text and the operation runtime. Use compression on scripts and JSON. Browser adapters can import resolveWebMcpHost, registerLocalTools and registerForwardedTools from `@superbee/publisher/webmcp` without loading the renderer.
+
+## Help agents find pages
+
+Every HTML page points to the site's `llms.txt`. Each selected document also links to its
+Markdown alternate. These links work without JavaScript. Unlisted pages are public too.
+
+For a custom build, import the browser-safe writers directly from the source build
+containing this entry point. Supply only reviewed public resources.
+
+```js
+import { renderLlmsTxtV1, renderAgentDiscoveryLinksV1 } from "@superbee/publisher/discovery";
+
+const directory = {
+  title: "Field guide",
+  summary: "Plan an orchard visit.",
+  sections: [
+    { title: "Guides", items: [{ title: "Picking pears", url: "/text/pears.md" }] },
+    { title: "Notes", fullOnly: true, markdown: "Harvest starts in late summer." },
+  ],
+};
+const indexBytes = renderLlmsTxtV1(directory);
+const fullBytes = renderLlmsTxtV1(directory, { full: true });
+const head = renderAgentDiscoveryLinksV1({ markdownHref: "/text/pears.md", llmsTxtHref: "/llms.txt" });
+```
+
+Write the returned UTF-8 bytes to `llms.txt` and optionally `llms-full.txt`.
+Choose HTTPS URLs or paths relative to the site root. Review any supplied section
+Markdown separately, including its inline links. The helper does not resolve them.

@@ -1,3 +1,4 @@
+import { renderLlmsTxtV1 } from "./dist/discovery.js";
 import { parseBundleSkill } from "@superbee/core";
 import { agentAssets, declaration, sha, skillFile } from "./agents.mjs";
 import { createElement as h } from "react";
@@ -189,13 +190,11 @@ export function build(site, reviewed, assets = new Map(), layout) {
   }
   if (!home) files.set("index.html", pageShell());
   files.set("search.json", JSON.stringify(catalog));
-  const escape = (text) => text.replace(/[\\[\]<>]/g, (c) => "\\" + c);
-  files.set(
-    "llms.txt",
-    "# " +
-      escape(title) +
-      "\n\n" +
-      catalog.map((p) => "- [" + escape(p.title) + "](" + p.md + ")\n").join(""),
-  );
+  const directory = renderLlmsTxtV1({
+    title,
+    items: catalog.map((p) => ({ title: p.title, url: p.md })),
+    sections: [],
+  });
+  files.set("llms.txt", new TextDecoder().decode(directory));
   return files;
 }

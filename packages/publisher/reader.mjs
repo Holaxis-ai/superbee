@@ -1,3 +1,4 @@
+import { renderAgentDiscoveryLinksV1 } from "./dist/discovery.js";
 import { createElement as h } from "react";
 import { renderToStaticMarkup as html } from "react-dom/server";
 
@@ -91,7 +92,7 @@ export function shell({ base, title, visible, row, content, script, layout, cont
     '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' +
     html(row?.title ?? title) +
     "</title>" +
-    (row ? html(h("link", { rel: "alternate", type: "text/markdown", href: row.md })) : "") +
+    renderAgentDiscoveryLinksV1({ markdownHref: row?.md, llmsTxtHref: base + "llms.txt" }) +
     (script ? html(h("script", { type: "module", src: script })) : "") +
     "<style>" +
     style +
