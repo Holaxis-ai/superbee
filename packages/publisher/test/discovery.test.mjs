@@ -229,13 +229,13 @@ test("a link destination cannot decode into a different URL than the one validat
     "/&sol;evil.example/x",
     "/a&amp;b",
     "https://example.org/?a=1&#38;b=2",
-    "https://good.example&#X40;evil.example/",
+    "https://good.example&#X40;other.example/",
     // A browser decodes numeric references in an attribute without the `;`.
     "https://good.example&#64evil.example/",
     "/&#47evil.example/x",
     "/&#47/evil.example/x",
     "/&#x2F/evil.example",
-    "/&#X2F/evil.example",
+    "/&#X2F/other.example",
     "/&#92evil.example",
     "/&#0047evil",
   ]) {
