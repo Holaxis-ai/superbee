@@ -27,8 +27,9 @@ Its links use the reserved example domain until you set your own origin.
 ## Choose your pages
 
 Work from a fixed copy of your own OKF 0.2 or 0.3 bundle in place of `bundle/`.
-Keep the source private. The build reads individual documents and does not lock the bundle
-against concurrent edits.
+Keep the source private. [select.mjs](select.mjs) reads individual documents through Core
+without locking the bundle. [build.mjs](build.mjs) passes the public values to Publisher
+and writes local files. It never uploads the bundle or changes access to a restricted Site.
 
 Edit [site.json](site.json). Set the site title, the home document ID and the ordered list of
 public pages. Use `group` to label sections in the menu. Each page uses the document's title
@@ -37,7 +38,8 @@ or heading stops the build.
 
 - Remove `capabilities` to omit the WebMCP tools and their search data.
 - A Skill download requires a selected page, its ID in `skills` and your HTTPS `origin`.
-  Its name must match the last part of the ID. Its description is public too.
+  Set the real origin before review. The Skill name must match the last part of the ID.
+  Its description is public too.
   To leave the Skill out completely, remove its page, the `skills` list and `origin`.
 
 ## Review a change
@@ -54,14 +56,33 @@ or heading stops the build.
 
 ## Put the site online
 
-After a successful build, replace the previous site with the complete `dist/` directory,
-including hidden directories. Keep the bundle, preview and project files off the public host.
-Use HTTPS, directory indexes and a host that serves JavaScript modules as JavaScript.
-Check a nested page, a removed URL and `/.well-known/agent-skills/index.json` if offering Skills.
-On Cloudflare, the included `404.html` prevents unknown URLs from
-[falling back to the home page](https://developers.cloudflare.com/pages/configuration/serving-pages/).
+Use a static host with HTTPS, directory indexes and support for JavaScript modules.
 
-[select.mjs](select.mjs) reads the edition and chosen IDs through Core.
-[build.mjs](build.mjs) passes the public values to Publisher and writes its files.
-This example creates a public directory. It does not upload the bundle or change access
-to a restricted Site.
+**Give each upload a fresh copy.** Deployment tools can write private project files into
+the directory they receive. Keep `dist/` untouched. After the review and build above,
+copy the whole directory, including `.well-known/`, and compare it with the reviewed
+preview. On macOS or Linux, run this once per upload from the example folder.
+
+```sh
+upload=$(mktemp -d) &&
+  cp -R dist "$upload/site" &&
+  diff -qr preview "$upload/site" &&
+  printf 'Upload only %s\n' "$upload/site"
+```
+
+Stop if the files differ or the command fails. Give the uploader only the printed
+directory. Keep the bundle, preview and project files private. If the host shows an
+upload manifest, check it for unexpected files before publishing. Replace the entire
+previous site so files missing from the new build are removed.
+
+## Check the live site
+
+- Open a nested page directly, follow a heading link and open its Markdown version.
+  Check that an unknown URL returns 404. On Cloudflare Pages the included `404.html`
+  prevents [fallback to the home page](https://developers.cloudflare.com/pages/configuration/serving-pages/).
+- If enabled, try WebMCP search and read in a compatible browser. For Skills, open
+  `/.well-known/agent-skills/index.json`, follow the download URL and check its links.
+- When withdrawing a page, test its old HTML and Markdown URLs on the same domain.
+  Check search results, `llms.txt` and old `_agents/` data URLs too.
+  If content still loads, check the host's cache and older deployments. Recheck
+  from another network before relying on removal. Public copies can outlive the site.
