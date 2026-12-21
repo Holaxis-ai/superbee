@@ -31,7 +31,7 @@ const options = {
   legalComments: "inline",
   outdir: "dist",
 };
-await build({ ...options, entryPoints: { registration: "browser/webmcp.mjs", discovery: "browser/discovery.ts" } });
+await build({ ...options, entryPoints: { registration: "browser/webmcp.mjs", discovery: "browser/discovery.ts", verify: "browser/verify.ts" } });
 // Ship one startup module per site, including only the requested features.
 async function asset(name, entry, define) {
   const { outputFiles } = await build({

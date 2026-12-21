@@ -35,6 +35,34 @@ const files = build(site, fingerprint(site)) // example only. Pin the reviewed d
 
 Everything supplied is visible to readers, including unlisted pages, Markdown and machine-readable discovery files.
 
+## Check the served bytes (source checkout)
+
+Build Publisher from this checkout to use `@superbee/publisher/verify`. Keep the exact
+`files` from the in-memory build you reviewed and uploaded. A regenerated map can differ
+even with the same input fingerprint, for example after a layout change.
+
+```js
+import { verifySite } from "@superbee/publisher/verify";
+
+const receipt = await verifySite("https://guide.example", files, { base: site.base });
+if (!receipt.ok) {
+  console.error(receipt.results.filter((row) => row.outcome !== "match"));
+  process.exitCode = 1;
+}
+```
+
+Choose a trusted origin yourself. Supply the same base path as the build (default `/`).
+Node sends one anonymous GET per file, using a directory URL for each `index.html`.
+HTTPS is required except on loopback. Redirects fail the comparison. Each response has
+a 15-second timeout (set `timeoutMs` to change it) and a decoded byte limit equal to
+the expected UTF-8 size. Results include status, size and SHA-256 where available.
+A limit failure distinguishes advertised length from observed overflow.
+
+A pass covers only the supplied routes and their bytes. Check content types, browser
+behavior, access policy and removal of withdrawn routes separately. Adapters with their
+own route inventories can use `createOriginProbe(origin)` and call `get(route, maxBytes)`
+or `head(route)`. Keep raw responses and headers private.
+
 ## Write a site with Node
 
 Use a trusted working directory. Run these steps separately with your selected pages.

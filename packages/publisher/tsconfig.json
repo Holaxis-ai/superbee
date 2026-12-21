@@ -12,6 +12,7 @@
   },
   "include": [
     "browser/registration.ts",
-    "browser/discovery.ts"
+    "browser/discovery.ts",
+    "browser/verify.ts"
   ]
 }
