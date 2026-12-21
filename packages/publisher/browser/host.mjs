@@ -10,7 +10,11 @@ export function resolveWebMcpHost(page = globalThis) {
         return manager.registerTool({ name, execute, naturalLanguageProperties }, options);
       },
       waitForToolsUntil(ready) {
-        manager.waitForToolsUntil?.(ready);
+        try {
+          manager.waitForToolsUntil?.(ready);
+        } catch {
+          // A late readiness hint must not interrupt registration or pagehide cleanup.
+        }
       },
     };
   }

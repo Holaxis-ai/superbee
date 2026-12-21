@@ -319,6 +319,10 @@ test("the browser receives one registration with the discovery metadata its API 
     await adapter.registerTool({ ...metadata, name: "read_document", execute }, options);
     adapter.wait(Promise.resolve());
     assert.ok(host.ready);
+    if (draft) {
+      host.waitForToolsUntil = () => { throw new Error("Readiness window closed"); };
+      adapter.wait(Promise.resolve());
+    }
     const [{ tool, opts }] = offered;
     assert.equal(opts.signal, options.signal);
     const fields = draft ? tool.naturalLanguageProperties : tool;
