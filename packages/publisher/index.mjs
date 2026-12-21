@@ -1,6 +1,6 @@
 import { renderPageDirectory } from "./dist/discovery.js";
 import { parseBundleSkill } from "@superbee/core";
-import { browserAssets, declaration, sha, skillFile } from "./agents.mjs";
+import { browserAssets, declaration, pageReader, sha, skillFile } from "./agents.mjs";
 import { createElement as h } from "react";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { renderPublication } from "@superbee/markdown-renderer";
@@ -143,7 +143,11 @@ function indexNavigation(index, page, source, outline, links) {
   }
 }
 
-export function build(site, reviewed, assets = new Map(), layout) {
+export function build(site, reviewed, assets, layout) {
+  return prepareSite(site, reviewed, assets, layout).files;
+}
+
+export function prepareSite(site, reviewed, assets = new Map(), layout) {
   const input = normalize(site);
   if (digest(input) !== reviewed) throw Error("Publication changed since review");
   const { pages, base, htmlDir, markdownDir, home, title, edition } = input;
@@ -156,6 +160,7 @@ export function build(site, reviewed, assets = new Map(), layout) {
     return base + path + (fragment ? "#" + fragment : "");
   }
   const files = new Map();
+  const documents = new Map();
   const catalog = pages.map(({ id, title, group, listed }) => ({
     title,
     group,
@@ -170,6 +175,8 @@ export function build(site, reviewed, assets = new Map(), layout) {
     const { article, markdown, instructions, outline, links } = render(p, edition, route, headings.get(p.id), input.origin);
     if (index) indexNavigation(index, p, i, outline, links);
     files.set(catalog[i].md.slice(base.length), markdown);
+    const frontmatter = Object.freeze({ title: p.title, url: catalog[i].url });
+    documents.set(p.id, Object.freeze({ id: p.id, frontmatter, body: markdown }));
     if (p.skill) {
       const { name, description } = p.skill;
       const { body, entry } = skillFile(name, description, instructions);
@@ -191,7 +198,8 @@ export function build(site, reviewed, assets = new Map(), layout) {
         skills: input.skills.map((id) => skills.get(id)),
       }),
     );
-  const script = input.capabilities?.length && browserAssets(files, input, catalog);
+  const readPage = pageReader(documents);
+  const script = input.capabilities?.length && browserAssets(files, input, readPage);
   // Only expose prepared public values to the site. Keep the search catalog private to the build.
   if (layout !== undefined && typeof layout !== "function") throw TypeError("Expected a layout function");
   const links =
@@ -230,5 +238,5 @@ export function build(site, reviewed, assets = new Map(), layout) {
   if (!home) files.set("index.html", pageShell());
   files.set("search.json", JSON.stringify(catalog));
   files.set("llms.txt", renderPageDirectory(title, catalog.map((p) => ({ title: p.title, url: p.md }))));
-  return files;
+  return { files, readPage };
 }

@@ -179,3 +179,19 @@ Choose HTTPS URLs or paths relative to the site root. For a directory whose publ
 base is unknown, pass `{ relativePaths: true }` to `renderLlmsTxtV1` and use
 explicit `./` links such as `./assets/pears.md`. Review any supplied section
 Markdown separately, including its inline links. The helper does not resolve them.
+
+### Give a static integration a reviewed page
+
+Use `prepareSite` in place of `build` when a trusted build script also needs a
+read-only document, for example to feed a registered View. Both functions accept
+the same arguments and render once.
+
+```js
+const { files, readPage } = prepareSite(site, reviewed);
+const { doc, version } = readPage("guide/start");
+```
+
+The page contains just its ID, public title and URL, and final Markdown.
+Its version matches the search and WebMCP read. Unlisted pages are public.
+The lookup rejects IDs outside the selection. Pass only intended rows into
+a View. Its entry approval, sandbox and serving policy are separate requirements.

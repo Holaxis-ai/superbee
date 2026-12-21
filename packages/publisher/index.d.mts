@@ -70,3 +70,17 @@ export declare function build(
   figures?: ReadonlyMap<Digest, Uint8Array>,
   layout?: Layout,
 ): ReadonlyMap<string, string>;
+
+/** Same render as build, with a read-only projection for trusted static integrations. */
+export declare function prepareSite(...args: Parameters<typeof build>): {
+  readonly files: ReturnType<typeof build>;
+  /** Throws on a page outside the reviewed selection or an invalid operation result. */
+  readPage(id: string): {
+    doc: {
+      readonly id: string;
+      readonly frontmatter: { readonly title: string; readonly url: string };
+      readonly body: string;
+    };
+    version: Digest;
+  };
+};

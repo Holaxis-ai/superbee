@@ -7,7 +7,7 @@ import { cp, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { capturePublicationSnapshot, PUBLICATION_SNAPSHOT_V1 } from "@superbee/publication";
-import { build, fingerprint } from "@superbee/publisher";
+import { build, fingerprint, prepareSite } from "@superbee/publisher";
 import { previewSite, writeSite } from "@superbee/publisher/node";
 import { JSDOM } from "jsdom";
 import { installSearch } from "../browser/reader-search.mjs";
@@ -191,7 +191,7 @@ test("public capabilities require an explicit audience, valid Skills and reachab
 test("every search result resolves through the same reviewed Markdown, including unlisted pages", async () => {
   const site = orchard();
   site.pages[1].listed = false;
-  const files = local(site);
+  const { files, readPage } = prepareSite(site, fingerprint(site));
   const notice = files.get("_agents/NOTICE.txt");
   assert.match(notice, /Apache License/);
   assert.match(notice, /zod\s+MIT License/);
@@ -203,10 +203,14 @@ test("every search result resolves through the same reviewed Markdown, including
     const hit = data.hits.find((h) => h.id === page.id);
     assert.ok(hit);
     const result = await run("documents.read.v1", { documentId: hit.id }, signal);
+    const { doc, version } = readPage(hit.id);
+    assert.deepEqual(doc, result.data.document);
+    assert.equal(version, hit.version);
     assert.equal(result.data.version, hit.version);
     assert.equal(result.data.document.body, files.get("text/" + hit.id + ".md"));
     assert.equal(result.data.document.frontmatter.url, site.base + "pages/" + hit.id + "/");
   }
+  assert.throws(() => readPage("draft"), /Excluded/);
   const withheld = await run("documents.read.v1", { documentId: "draft" }, signal);
   assert.equal(withheld.error.code, "document_not_found");
   assert.equal((await run("documents.search.v1", { query: "SITE-CANARY" }, signal)).data.total, 0);
@@ -479,4 +483,19 @@ test("layouts receive immutable section labels and distinct referenced fragments
   site.pages[1].body = "## Care";
   assert.throws(render, /Missing section/);
   assert.deepEqual(seen, []);
+});
+
+test("prepared reads keep only reviewed public values even when a layout author changes the output", () => {
+  const site = manual();
+  site.pages[0].internal = "private";
+  const { files, readPage } = prepareSite(site, fingerprint(site));
+  const markdown = files.get("text/guide/start.md");
+  site.pages[0].title = "private";
+  files.set("text/guide/start.md", "private");
+  const { doc } = readPage("guide/start");
+  assert.deepEqual(doc, {
+    id: "guide/start", body: markdown,
+    frontmatter: { title: "First harvest", url: "/manual/pages/guide/start/" },
+  });
+  assert.throws(() => { doc.frontmatter.url = "/private"; }, TypeError);
 });

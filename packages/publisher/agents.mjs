@@ -39,18 +39,25 @@ export function skillFile(name, description, instructions) {
   return { body, entry: { name, description, type: "skill-md", url, digest: sha(body) } };
 }
 
-// Only the final public Markdown and page labels enter this static search corpus.
-export function browserAssets(files, { pages, base, capabilities }, catalog) {
-  if (pages.length > SEARCH_LIMITS.maxIndexDocuments) throw Error("Too many search pages");
-  let bytes = 0;
-  const rows = pages.map(({ id, title }, i) => {
-    const { url, md } = catalog[i];
-    const document = { id, frontmatter: { title, url }, body: files.get(md.slice(base.length)) };
-    const version = sha(JSON.stringify(document));
+// Project only the actual published Markdown and labels. Never read back a mutable output map.
+export function pageReader(documents) {
+  return (id) => {
+    const doc = documents.get(id);
+    if (!doc) throw Error("Excluded or missing page " + id);
     assertReadableConceptId(id);
     documentsRead.input.parse({ documentId: id });
-    if (!seal(documentsRead, { document, version }).ok) throw Error("Unreadable page " + id);
-    const row = { ...document, version };
+    const version = sha(JSON.stringify(doc));
+    if (!seal(documentsRead, { document: doc, version }).ok) throw Error("Unreadable page " + id);
+    return { doc, version };
+  };
+}
+
+export function browserAssets(files, { pages, base, capabilities }, readPage) {
+  if (pages.length > SEARCH_LIMITS.maxIndexDocuments) throw Error("Too many search pages");
+  let bytes = 0;
+  const rows = pages.map(({ id }) => {
+    const { doc, version } = readPage(id);
+    const row = { ...doc, version };
     bytes += documentSourceBytes(row);
     if (
       bytes > SEARCH_LIMITS.maxIndexSourceBytes ||
