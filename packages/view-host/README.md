@@ -44,6 +44,16 @@ carries the host's fixed `bundleId`.
 Set `edgePages: true` only when the connected operation supports cursors and endpoint titles.
 Older servers can expose the same operation ID without supporting titles.
 
+For an immutable publication, set `mode: "snapshot"`. A View then sees `mode: "snapshot"`,
+`host.kind: "oss"` and a read grant. This mode rejects `documents.update.v1` and
+`proposeAction` at creation and sends no refresh events. Omitting the option keeps the
+hosted behavior.
+
+The page must admit the exact registered entry and its digest before opening it. Give the
+bridge only to a View admitted for bundle reads. Bind `execute` to the reviewed public
+projection. Every record in that projection is readable, including records absent from
+navigation. The mode itself never filters records or validates the entry.
+
 ## `query`: up to 500 rows, a page at a time
 
 A View may ask for up to 500 rows (`limits.query` is 500; `limit` 0 or absent means 500, and 501
