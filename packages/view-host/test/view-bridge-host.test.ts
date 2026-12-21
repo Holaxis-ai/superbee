@@ -56,7 +56,7 @@ const envelope = (operationId: string, data: unknown) => ({ ok: true, operationI
 
 function fixture(
   operations: AppOperation[] = ["documents.read.v1", "documents.query.v1", "bundles.graph.v1"],
-  extra: { renderDocument?: false; edgePages?: boolean } = {},
+  extra: { renderDocument?: false; edgePages?: boolean; mode?: ViewBridgeHostOptions["mode"] } = {},
 ) {
   const replies: any[] = [];
   const calls: { operation: AppOperation; input: any; signal: AbortSignal }[] = [];
@@ -171,6 +171,22 @@ test("readiness fires once on the first bridge request of any type", async () =>
     await f.request({ id: "2", type: "hello" });
     assert.equal(f.state.ready, 1, JSON.stringify(first));
   }
+});
+
+test("a snapshot identifies its read-only host, reads the projection and sends no changes", async () => {
+  const f = fixture(["documents.read.v1"], { mode: "snapshot" });
+  const { result } = await f.request({ id: "hello", type: "hello" });
+  assert.equal(result.mode, "snapshot");
+  assert.equal(result.host.kind, "oss");
+  assert.equal(result.grant, "read");
+  const read = await f.request({ id: "read", type: "read-versioned", bridge: "v1", docId: alpha.id });
+  assert.equal(read.result.version, version);
+  assert.equal((await f.request({ id: "q", type: "query", params: {} })).error.code, "FORBIDDEN");
+  const ack = await f.request({ id: "sub", type: "subscribe" });
+  assert.equal(ack.result.ok, true);
+  f.host.refresh();
+  assert.equal(f.replies.at(-1), ack);
+  assert.throws(() => fixture(["documents.read.v1", "documents.update.v1"], { mode: "snapshot" }), /cannot propose/);
 });
 
 test("hello answers locally with no address, the page title, sorted registry capabilities and zeroed limits", async () => {

@@ -111,6 +111,9 @@ export interface ViewBridgeHostOptions {
   /** The operations the caller runs on the person's behalf for this View; a request mapped to any
    * other is not declared in `hello` and is refused with FORBIDDEN. */
   readonly operations: readonly ViewBridgeOperation[];
+  /** A snapshot page serves one immutable public projection, with no proposals or refreshes.
+   * The page owns admission and limits the data visible to execute. Defaults to hosted. */
+  readonly mode?: "hosted" | "snapshot";
   /** Opt in only when the bound documents.edges.v1 accepts after and titles. */
   readonly edgePages?: boolean;
   /** Whether the View may still be answered (the page's binding, grant or lifetime). Checked before
@@ -233,6 +236,10 @@ export function createViewBridgeHost(
   if (typeof bundle?.id !== "string" || !bundle.id || typeof bundle.name !== "string")
     throw new Error("Invalid View bridge bundle");
   const operations = new Set<ViewBridgeOperation>(options.operations);
+  const mode = options.mode === undefined ? "hosted" : options.mode;
+  if (mode !== "hosted" && mode !== "snapshot") throw new Error("Invalid View bridge mode");
+  if (mode === "snapshot" && (operations.has("documents.update.v1") || options.proposeAction))
+    throw new Error("A snapshot View cannot propose updates");
   const bundleId = bundle.id;
   const admitted = () => options.admitted?.() !== false;
   const invalidate = () => options.invalidate?.();
@@ -362,7 +369,7 @@ export function createViewBridgeHost(
   return {
     /** An empty `change` after `subscribe`: the refresh signal a host without deltas may send. */
     refresh() {
-      if (stopped || !subscribed) return;
+      if (stopped || !subscribed || mode === "snapshot") return;
       if (!admitted()) {
         invalidate();
         return;
@@ -497,14 +504,14 @@ export function createViewBridgeHost(
         reply(request.bridge, request.id, "hello", {
           // No address: the View is named by its bundle and registry id, never a path.
           bundle: { root: null, name: bundle.name },
-          mode: "hosted",
+          mode,
           protocol: BRIDGE_PROTOCOL,
           grant: actionAvailable() ? "propose" : "read",
           ...(actionAvailable()
             ? { actionProtocol: "v1", actions: ["document.set-field", "document.set-body", "document.update"] }
             : {}),
           host: {
-            kind: "hosted",
+            kind: mode === "snapshot" ? "oss" : "hosted",
             capabilities: [...capabilities()],
             limits: bridgeLimits(operations),
             // Additive descriptor fields: a View that ignores them draws as it does elsewhere.
