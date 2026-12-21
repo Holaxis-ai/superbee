@@ -7,7 +7,8 @@
     { "id": "guide/pears", "group": "Visit" },
     { "id": "skills/harvest", "group": "Tools" }
   ],
-  "capabilities": ["webmcp"],
+  "capabilities": ["search", "webmcp"],
+  "pageNavigation": true,
   "skills": ["skills/harvest"],
   "origin": "https://orchard.example"
 }

@@ -18,11 +18,10 @@ file in `preview/` before following the starter's build instructions.
   Publication with the guide as `home`, `Documentation Trigger` in `operational_types`,
   a `for system` link to the system and a `contains` link to the section.
 
-For a new Node project using the directory helpers below, install the version used by
-both starters. This pin includes the `@superbee/publisher/node` entry point.
+For a new Node project using the directory helpers below, install the release below. This pin includes the `@superbee/publisher/node` entry point.
 
 ```sh
-npm install --save-exact @superbee/publisher@0.4.12-pre.15
+npm install --save-exact @superbee/publisher@0.4.12-pre.16
 ```
 
 ## Build in memory
@@ -35,9 +34,9 @@ const files = build(site, fingerprint(site)) // example only. Pin the reviewed d
 
 Everything supplied is visible to readers, including unlisted pages, Markdown and machine-readable discovery files.
 
-## Check the served bytes (source checkout)
+## Check the served bytes
 
-Build Publisher from this checkout to use `@superbee/publisher/verify`. Keep the exact
+Keep the exact
 `files` from the in-memory build you reviewed and uploaded. A regenerated map can differ
 even with the same input fingerprint, for example after a layout change.
 
@@ -83,10 +82,9 @@ Both functions accept an optional map of qualified figures, like `build`. They r
 Validation finishes before the first write. A filesystem failure can leave incomplete output.
 Only deploy a successful build. Site code owns approval storage, host files and deployment.
 
-## Customize a page layout (source checkout)
+## Customize a page layout
 
-The starter versions above use the default layout. To try this option, build Publisher
-from this checkout. Supply the same trusted function to preview and build. The third
+The field guide uses the default layout. Supply the same trusted function to preview and build. The third
 argument to `previewSite` and fourth to `writeSite` here leave the figure map empty.
 
 ```js
@@ -115,7 +113,7 @@ Keep layout code and styles under review with the site. The fingerprint covers s
 publication inputs only. Never execute layout code from a document or insert unescaped
 values into markup.
 
-## Navigate a page (source checkout)
+## Navigate a page
 
 Set `pageNavigation: true` on the publication before review. The default reader
 adds an **On this page** outline above the article and a **Linked from** list below it.
@@ -137,9 +135,9 @@ layout receives two read-only arrays in addition to `contentHtml`.
 
 Both arrays are empty on the generated contents page or when the option is off.
 
-## Let readers search (source checkout)
+## Let readers search
 
-With Publisher built from this checkout, set `audience: "public"` and
+Set `audience: "public"` and
 `capabilities: ["search"]` before reviewing the site. Use `["search", "webmcp"]` to
 also offer the browser tools below. Either option includes unlisted pages.
 Omit `"search"` to leave the reader unchanged.
