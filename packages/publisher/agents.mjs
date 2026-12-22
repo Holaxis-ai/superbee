@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
-import { engine, start, reader, both, notices } from "./dist/assets.js";
+import { searchIndex } from "./search-index.mjs";
+import { indexed, engine, start, reader, both, notices } from "./dist/assets.js";
 import { assertReadableConceptId } from "@superbee/core/engine";
 import { documentSourceBytes, SEARCH_LIMITS, tokenize } from "@superbee/core/search";
 import { documentsRead, seal } from "@superbee/operations";
 
 export const sha = (bytes) => "sha256:" + createHash("sha256").update(bytes).digest("hex");
 
-export function declaration({ audience, capabilities = [], skills = [], origin }) {
+export function declaration({ audience, capabilities = [], skills = [], origin, searchSource }) {
   if (audience !== undefined && audience !== "public") throw Error("Static sites require public pages");
   if (
     !Array.isArray(capabilities) ||
@@ -21,6 +22,8 @@ export function declaration({ audience, capabilities = [], skills = [], origin }
     skills.some((id) => typeof id !== "string")
   )
     throw Error("Invalid Skill list");
+  if (searchSource !== undefined && (searchSource !== "indexed" || !capabilities.length))
+    throw Error("Indexed search requires public search or WebMCP");
   if (!capabilities.length && !skills.length) return {};
   if (audience !== "public") throw Error("Declare public audience for search or agent access");
   if (
@@ -30,7 +33,13 @@ export function declaration({ audience, capabilities = [], skills = [], origin }
       new URL(origin).origin !== origin)
   )
     throw Error("Skills require a canonical HTTPS origin");
-  return { audience, capabilities: [...capabilities], skills: [...skills], ...(skills.length && { origin }) };
+  return {
+    audience,
+    capabilities: [...capabilities],
+    skills: [...skills],
+    ...(skills.length && { origin }),
+    ...(searchSource && { searchSource }),
+  };
 }
 
 export function skillFile(name, description, instructions) {
@@ -52,7 +61,7 @@ export function pageReader(documents) {
   };
 }
 
-export function browserAssets(files, { pages, base, capabilities }, readPage) {
+export function browserAssets(files, { pages, base, capabilities, searchSource }, readPage, catalog) {
   if (pages.length > SEARCH_LIMITS.maxIndexDocuments) throw Error("Too many search pages");
   let bytes = 0;
   const rows = pages.map(({ id }) => {
@@ -61,7 +70,7 @@ export function browserAssets(files, { pages, base, capabilities }, readPage) {
     bytes += documentSourceBytes(row);
     if (
       bytes > SEARCH_LIMITS.maxIndexSourceBytes ||
-      tokenize(row.body).length > SEARCH_LIMITS.maxTermsPerDocument
+      (!searchSource && tokenize(row.body).length > SEARCH_LIMITS.maxTermsPerDocument)
     )
       throw Error("Search limit exceeded at " + id);
     return row;
@@ -73,11 +82,12 @@ export function browserAssets(files, { pages, base, capabilities }, readPage) {
   };
   files.set("_agents/NOTICE.txt", notices);
   const corpus = JSON.stringify(rows);
+  const data = searchSource ? JSON.stringify(searchIndex(rows, catalog, sha, put)) : corpus;
   const config = {
     identity: sha(corpus),
-    engine: put(engine, ".js"),
-    data: put(corpus, ".json"),
-    integrity: "sha256-" + createHash("sha256").update(corpus).digest("base64"),
+    engine: put(searchSource ? indexed : engine, ".js"),
+    data: put(data, ".json"),
+    integrity: "sha256-" + createHash("sha256").update(data).digest("base64"),
   };
   const script = capabilities.length === 2 ? both : capabilities.includes("search") ? reader : start;
   return put("const SITE_CONFIG=" + JSON.stringify(config) + ";\n" + script, ".js");

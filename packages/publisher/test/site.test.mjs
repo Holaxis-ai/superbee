@@ -577,3 +577,100 @@ test("prepared reads keep only reviewed public values even when a layout author 
   });
   assert.throws(() => { doc.frontmatter.url = "/private"; }, TypeError);
 });
+async function publishedSearch(site, t) {
+  const files = local(site);
+  const script = [...files.values()].find((value) => value.startsWith("const SITE_CONFIG="));
+  const config = JSON.parse(script.slice(script.indexOf("=") + 1, script.indexOf(";\n")));
+  const file = (url) => files.get(url.slice(site.base.length));
+  const bundle = await import("data:text/javascript;base64," + Buffer.from(file(config.engine)).toString("base64"));
+  const start = () => bundle.open(JSON.parse(file(config.data)), config.identity);
+  const requests = [];
+  const network = t.mock.method(globalThis, "fetch", async (url, options) => {
+    requests.push({ url, ...options });
+    return files.has(url.slice(site.base.length)) ? new Response(file(url)) : new Response(null, { status: 404 });
+  });
+  return { files, start, requests, network };
+}
+
+test("prebuilt public search agrees with memory through paging, filters, fallback and direct reads", async (t) => {
+  const site = { ...manual(), contents: "home", audience: "public", capabilities: ["search", "webmcp"],
+    markdownDir: "sources", htmlDir: "visit" };
+  site.pages.push({ id: "guide/pear.en", title: "Pear pear", listed: false,
+    body: "Café ﬁne " + "pear ".repeat(35) + "constructor" });
+  const indexed = { ...site, searchSource: "indexed" };
+  assert.throws(() => build(indexed, fingerprint(site)), /changed since review/);
+  assert.throws(() => fingerprint({ ...indexed, capabilities: [] }));
+  assert.throws(() => fingerprint({ ...indexed, searchSource: "plugin" }));
+  const { readPage } = prepareSite(site, fingerprint(site));
+  const rows = site.pages.map(({ id }) => {
+    const { doc, version } = readPage(id);
+    return { ...doc, version };
+  });
+  const { sha } = await import("../agents.mjs");
+  const reference = open(rows, sha(JSON.stringify(rows)));
+  const { start, requests } = await publishedSearch(indexed, t);
+  const engine = start();
+  async function compare(id, input) {
+    const expected = await reference.run(id, input);
+    const pages = new Map();
+    const actual = await engine.run(id, input, undefined, id === "documents.search.v1" ? pages : undefined);
+    assert.deepEqual(actual, expected);
+    for (const hit of actual.data?.hits ?? []) assert.deepEqual(pages.get(hit.id), readPage(hit.id).doc);
+    return actual.data;
+  }
+  await compare("documents.read.v1", { documentId: "guide/pear.en" });
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].url, "/manual/sources/guide/pear.en.md");
+  requests.length = 0;
+  await compare("documents.read.v1", { documentId: "absent" });
+  assert.ok(!requests.some(({ url }) => url.endsWith(".md")));
+  const search = (input) => compare("documents.search.v1", input);
+  const first = await search({ query: "pear", limit: 1 });
+  assert.ok(first.nextCursor);
+  assert.equal(requests.filter(({ url }) => url.endsWith(".md")).length, 1);
+  await search({ query: "pear", limit: 1, cursor: first.nextCursor });
+  for (const query of ["pear", "pear nowhere", "café", "fine", "constructor", "pear lift", "unknown"])
+    await search({ query });
+  for (const filter of [{ prefix: "fruit/" }, { type: "Guide" }, { tag: "fruit" }, { facets: ["type", "tags"] }])
+    await search({ query: "pear", ...filter });
+  for (const request of requests) {
+    assert.equal(request.mode, "same-origin");
+    assert.equal(request.credentials, "omit");
+    assert.equal(request.redirect, "error");
+    if (request.url.endsWith(".md")) assert.equal(request.cache, "no-cache");
+  }
+});
+
+test("an old tab refuses mixed releases, retries after repair and cancels independently", async (t) => {
+  const site = { ...manual(), audience: "public", capabilities: ["webmcp"], searchSource: "indexed" };
+  const { files, start, requests, network } = await publishedSearch(site, t);
+  const engine = start();
+  const read = (signal) => engine.run("documents.read.v1", { documentId: "fruit/pear" }, signal);
+  const query = () => engine.run("documents.search.v1", { query: "stem" });
+  const path = "text/fruit/pear.md";
+  const original = files.get(path);
+  files.set(path, original.replace("stem", "leaf"));
+  await assert.rejects(query(), /Unavailable publication/);
+  files.set(path, original + "!");
+  await assert.rejects(read(), /Unavailable publication/);
+  files.set(path, original);
+  assert.equal((await query()).data.total, 1);
+  const shard = requests[0].url.slice(site.base.length);
+  const saved = files.get(shard);
+  files.set(shard, " ".repeat(Buffer.byteLength(saved)));
+  const fresh = start();
+  await assert.rejects(fresh.run("documents.search.v1", { query: "stem" }), /Unavailable publication/);
+  files.set(shard, saved);
+  assert.equal((await fresh.run("documents.search.v1", { query: "stem" })).data.total, 1);
+  const cancel = new AbortController();
+  const waiting = Promise.withResolvers();
+  network.mock.mockImplementationOnce((url, { signal }) => new Promise((resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    waiting.resolve();
+  }));
+  const pending = read(cancel.signal);
+  await waiting.promise;
+  cancel.abort();
+  assert.equal((await pending).ok, false);
+  assert.equal((await read()).data.document.body, original);
+});

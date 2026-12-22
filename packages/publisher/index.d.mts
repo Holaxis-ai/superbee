@@ -23,6 +23,8 @@ export interface Publication {
   readonly base?: string;
   /** Explicit public audience required for search and agent outputs. */
   readonly audience?: "public";
+  /** Prepare static search buckets and reuse the emitted Markdown instead of loading every body. */
+  readonly searchSource?: "indexed";
   readonly capabilities?: readonly ("webmcp" | "search")[];
   /** Ordered IDs of selected Skill pages. Requires a reviewed HTTPS origin. */
   readonly skills?: readonly string[];

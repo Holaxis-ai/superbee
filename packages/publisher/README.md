@@ -160,13 +160,40 @@ Readers can submit a few words to see up to ten hits with plain-text excerpts.
 Excerpts show headings and link labels as text. A link destination stays
 visible if it contains a match missing from the label. To preserve code
 examples, the reader keeps the original Markdown from the first possible
-code marker onward. The form marks partial matches. Questions stay in the
-browser. The first search or tool call downloads the Operations module and
+code marker onward. The form marks partial matches. The browser runs each query locally.
+By default, the first search or tool call downloads the Operations module and
 a digest-checked copy of all published page text. Both use one Core index
 on the current page.
 Use this on small sites, serve the whole output (including `_agents/`) over HTTPS
 or loopback, and allow same-origin scripts and data. HTML links still work
 with scripts disabled. No WebMCP support is required to use the form.
+
+### Prebuild search for a large public site
+
+Set `searchSource: "indexed"` on the site before review. This option works
+with search, WebMCP or both. Use `contents: "home"` to avoid repeating the
+full directory on every page. For example, given approved page values:
+
+```js
+const site = {
+  title: "Archive", edition: "0.3", audience: "public", pages,
+  contents: "home", capabilities: ["search", "webmcp"], searchSource: "indexed"
+};
+```
+
+Publisher prepares the index at build time. A direct read fetches a directory
+bucket and the page. A search fetches metadata, term buckets and the Markdown
+of the selected hits. Core still ranks and excerpts the results. The host can
+observe the requested buckets and pages, even though the browser sends no
+query string. Keep the default for small sites or when a single download
+and fast repeated searches matter more than first-use time and memory.
+
+Deploy the whole tree together. Serve Markdown unchanged at its original
+path, allow revalidation and send ETags if possible. Reserve immutable caching
+for content-addressed assets. A missing or changed file can interrupt an old
+tab. Reload to pick up the new release. If the browser's text normalization
+differs from the build, search refuses to mix the two. Direct reads still work.
+Check request latency, published file count and storage on your own host.
 
 ## Declare agent access
 
@@ -190,7 +217,7 @@ const guide = {
 
 Use reviewed Skill frontmatter for the three skill fields and the approved checklist as the page body. Omit skills and origin for ordinary pages. Each selected Skill gets a preview, a download and a digest in the discovery index under .well-known/agent-skills/. Check your static host serves that directory. A download requires explicit installation. Review authored prose, code samples and external links as well as the destination origin. A linked website can change after installation.
 
-WebMCP adds search_documents and read_document. On first use the browser imports Operations and fetches a digest-checked JSON copy of all final page text. The browser builds a Core index on the first search. Use this for small public sites. A larger or restricted site can keep its existing authorized endpoint. Never serve a raw bundle or assume an unlisted page is private. Serve JavaScript modules as JavaScript over HTTPS or loopback. Allow same-origin scripts and data reads in your host policy. Keep the ordinary HTML, Markdown and discovery files usable when the browser supplies no agent.
+WebMCP adds search_documents and read_document. They share the reader’s choice of search source. Never serve a raw bundle or assume an unlisted page is private. Serve JavaScript modules as JavaScript over HTTPS or loopback. Allow same-origin scripts and data reads in your host policy. Keep the ordinary HTML, Markdown and discovery files usable when the browser supplies no agent.
 
 The WebMCP build includes `_agents/NOTICE.txt`. Deploy the whole output, including this file and the hash-named assets. Only enabled sites load the registration script. The first tool invocation downloads all selected public text and the operation runtime. Use compression on scripts and JSON. Browser adapters can import resolveWebMcpHost, registerLocalTools and registerForwardedTools from `@superbee/publisher/webmcp` without loading the renderer.
 
