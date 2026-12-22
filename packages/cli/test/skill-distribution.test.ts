@@ -195,6 +195,39 @@ test("the eager npm Skill stays lean and routes exact syntax to the live CLI", (
   assert.doesNotMatch(renderedNpm, /## Remote bundle access/);
 });
 
+test("the Skill directs Hosted requests to MCP even with a signed-in browser and a signed-out CLI", () => {
+  // These are the instructions the client receives, including before any server tools appear.
+  const beforeCliLogin = renderedNpm.split("`superbee whoami`")[0]!;
+  assert.match(beforeCliLogin, /direct Hosted work.*prefer hosted MCP/i);
+  assert.match(beforeCliLogin, /Browser, MCP and CLI sign-in.*independent/);
+  assert.match(beforeCliLogin, /selected local checkout.*CLI.*`superbee sync`/);
+  assert.match(beforeCliLogin, /CLI-first.*ask before changing/i);
+  assert.match(beforeCliLogin, /\$REFS\/hosted-agent\.md/);
+  assert.match(beforeCliLogin, /Settings → MCP servers.*Streamable HTTP.*Authenticate.*\/mcp/);
+  assert.match(renderedNpm, /First CLI checkout session/);
+});
+
+test("the shipped Hosted example checks only the selected workspace and requests no document text", () => {
+  const guide = readFileSync(path.join(REPO_ROOT, "packages/superbee/references/hosted-agent.md"), "utf8");
+  const example = guide.match(/```json\n([\s\S]*?)\n```/);
+  assert.ok(example);
+  // A single connection reaches both north/notes and south/notes. Never use the unscoped ID.
+  const calls = JSON.parse(example[1]!);
+  assert.deepEqual(calls, [
+    { tool: "who_am_i", arguments: {} },
+    { tool: "inspect_bundle", arguments: { bundleId: "south/notes", operations: ["documents.query.v1"] } },
+    { tool: "query_documents", arguments: { bundleId: "south/notes", section: "documents", count: true } },
+  ]);
+  const prose = guide.replace(/\s+/g, " ");
+  assert.match(prose, /only when .*restricted connection.*tenantIds.*exactly .*workspace ID/i);
+  assert.match(prose, /never derive .*substitute staging.*replace a restricted connection/i);
+  assert.match(prose, /missing tools alone cannot distinguish/i);
+  assert.match(prose, /never retry .*bare ID/i);
+  assert.match(prose, /after authorization.*same destination and operation/i);
+  assert.match(prose, /cancel.*stop automatic prompts/i);
+  assert.match(prose, /transient.*retry once/i);
+});
+
 test("the eager npm Skill teaches the cognitive modeling spectrum without task anchoring", () => {
   assert.match(renderedNpm, /recurring domain concepts/);
   assert.match(renderedNpm, /A document preserves one important thing/);
