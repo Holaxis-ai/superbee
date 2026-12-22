@@ -10,7 +10,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { currentHost } from "../../runtime-context.js";
-import { countUncommitted, currentBranch, isBoardGitError, currentHead, resolveOriginRef, runGit } from "@superbee/board-git";
+import { checkoutFacts, countUncommitted, isBoardGitError, runGit } from "@superbee/board-git";
 
 /** The Git configuration key that declares the gate command (any scope; `""` declares none). */
 export const SYNC_GATE_CONFIG = "superbee.syncGate";
@@ -52,9 +52,16 @@ export interface SyncGateRun {
   reason?: string;
 }
 
+/** What a board's gate judges: the branch the caller syncs and `head`, the exact commit it will push. */
+export interface JudgedBoard {
+  branch: string;
+  head: string;
+  /** The remote tip `head` was rebased onto; empty if none. */
+  upstreamSha: string;
+}
+
 /**
- * Run the gate once against the board's current HEAD on `branch` (the board branch the caller
- * resolved and will push). The gate's working directory is the board root, and it is told which
+ * Run the gate once against the board checkout, which holds `head`. The gate's working directory is the board root, and it is told which
  * commits it judges through the environment:
  *
  *   SUPERBEE_SYNC_GATE=1, SUPERBEE_BOARD_PATH, SUPERBEE_BOARD_BRANCH,
@@ -68,9 +75,7 @@ export interface SyncGateRun {
  * commits, edits the board, or moves HEAD off the branch fails: what was judged must be exactly
  * what is pushed, and where.
  */
-export async function runSyncGate(boardPath: string, branch: string, gate: SyncGate, attempt: number): Promise<SyncGateRun> {
-  const head = currentHead(boardPath);
-  const upstreamSha = resolveOriginRef(boardPath) ?? "";
+export async function runSyncGate(boardPath: string, { branch, head, upstreamSha }: JudgedBoard, gate: SyncGate, attempt: number): Promise<SyncGateRun> {
   const base: Record<string, unknown> = {
     command: gate.command,
     attempt,
@@ -89,11 +94,8 @@ export async function runSyncGate(boardPath: string, branch: string, gate: SyncG
   });
   if (!ran.passed) return ran;
 
-  if (
-    runGit(boardPath, ["rev-parse", "HEAD"]).stdout.trim() !== head ||
-    currentBranch(boardPath) !== branch ||
-    countUncommitted(boardPath) > 0
-  ) {
+  const after = checkoutFacts(boardPath);
+  if (after?.head !== head || after.branch !== branch || countUncommitted(boardPath) > 0) {
     return failed("changed the board (a gate must only inspect it)", { modified_board: true });
   }
   return ran;

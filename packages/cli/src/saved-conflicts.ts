@@ -8,7 +8,7 @@
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { assertSafeConceptId, conceptIdFromPath, isReservedFile, parseMarkdown } from "@superbee/core";
-import { boardRefOf, isConceptDocPath, readDocBytesAtRef, runGitBytes, type SavedCopy } from "@superbee/board-git";
+import { BOARD_REMOTE, boardBranchOf, isConceptDocPath, readDocBytesAtRef, runGitBytes, type SavedCopy } from "@superbee/board-git";
 import { commandFragment, commandToken, type CommandPrefix, type CommandText } from "./command-text.js";
 import { ENGINE_STAMPED_FIELDS, loadClaimPolicy, recordedOwner, type ClaimPolicy } from "./commands/sync/claim-conflict.js";
 import { defaultSyncStore, readBoardConflictCopies } from "./cursor.js";
@@ -147,7 +147,7 @@ function upstreamBytes(boardPath: string, ref: string, relPaths: Iterable<string
   return found;
 }
 
-async function classify(boardPath: string, key: string): Promise<{ unsettled: UnsettledConflict[]; carried: SavedCopy[]; lostClaims: { copy: SavedCopy; claim: SettledClaim }[] }> {
+async function classify(boardPath: string, key: string, branch?: string): Promise<{ unsettled: UnsettledConflict[]; carried: SavedCopy[]; lostClaims: { copy: SavedCopy; claim: SettledClaim }[] }> {
   const byPath = new Map<string, UnsettledConflict>();
   const carried: SavedCopy[] = [];
   const lostClaims: { copy: SavedCopy; claim: SettledClaim }[] = [];
@@ -170,7 +170,7 @@ async function classify(boardPath: string, key: string): Promise<{ unsettled: Un
         continue;
       }
       if (current !== null && isConceptDocPath(copy.relPath)) {
-        policy ??= await loadClaimPolicy(boardPath);
+        policy ??= await loadClaimPolicy(boardPath, branch);
         const lost = lostClaim(copy.relPath, bytes, current, policy);
         if (lost !== null) {
           lostClaims.push({
@@ -180,7 +180,7 @@ async function classify(boardPath: string, key: string): Promise<{ unsettled: Un
           continue;
         }
       }
-      upstreamRef ??= `refs/remotes/${boardRefOf(boardPath)}`;
+      upstreamRef ??= `refs/remotes/${BOARD_REMOTE}/${branch ?? boardBranchOf(boardPath)}`;
       upstreamRead ??= upstreamBytes(boardPath, upstreamRef, copies.map((row) => row.relPath));
       const upstream = upstreamRead.has(copy.relPath) ? upstreamRead.get(copy.relPath)! : readDocBytesAtRef(boardPath, upstreamRef, copy.relPath);
       discardWith = current === null ? (upstream === null ? "take" : "remove") : upstream === null || !current.equals(upstream) ? "revise" : "take";
@@ -196,8 +196,8 @@ async function classify(boardPath: string, key: string): Promise<{ unsettled: Un
 }
 
 /** The saved conflicts still to settle on this board: local state and the working tree only. */
-export async function unsettledConflicts(boardPath: string, key: string): Promise<UnsettledConflict[]> {
-  return (await classify(boardPath, key)).unsettled;
+export async function unsettledConflicts(boardPath: string, key: string, branch?: string): Promise<UnsettledConflict[]> {
+  return (await classify(boardPath, key, branch)).unsettled;
 }
 
 /**
@@ -205,8 +205,8 @@ export async function unsettledConflicts(boardPath: string, key: string): Promis
  * read as unsettled again, and return the lost claims among them for the run to report once. Only a
  * full sync calls this, before it moves anything.
  */
-export async function removeCarriedCopies(boardPath: string, key: string): Promise<SettledClaim[]> {
-  const { carried, lostClaims } = await classify(boardPath, key);
+export async function removeCarriedCopies(boardPath: string, key: string, branch?: string): Promise<SettledClaim[]> {
+  const { carried, lostClaims } = await classify(boardPath, key, branch);
   const settled = new Map<string, SettledClaim>();
   for (const { copy, claim } of lostClaims) {
     carried.push(copy);

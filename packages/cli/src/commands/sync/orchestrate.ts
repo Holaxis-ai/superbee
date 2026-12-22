@@ -28,7 +28,7 @@ import {
   changesSince,
   checkoutDocsBetween,
   countUncommitted,
-  currentHead,
+  boardTip,
   abortStaleRebase,
   boardGitCommonDir,
   fetchBoard,
@@ -47,7 +47,7 @@ import {
   push,
   repoTopLevel,
   resolveBundleKey,
-  boardRefOf,
+  requireBoardBranch,
   resolveOriginRef,
   retargetBoardInterior,
   runGit,
@@ -79,6 +79,7 @@ import {
   withProvisionAnnouncement,
   withUpstreamHelp,
   writeAwarenessCache,
+  type SyncedBoard,
 } from "./converge.js";
 import { removeCarriedCopies, unsettledConflicts, unsettledRow, type SettledClaim } from "../../saved-conflicts.js";
 import { showIncoming } from "./show-incoming.js";
@@ -392,8 +393,12 @@ type SyncDispatch =
   | { kind: "show-incoming"; id: string; values: { out?: string; "body-out"?: string; dir?: string; json?: boolean }; route?: ResolvedLocalRoute }
   | { kind: "run"; options: Pick<SyncRun, "dir" | "dirFlag" | "mode" | "limit" | "pullOnly" | "owner" | "route">; establish: boolean; yes: boolean };
 
-/** The provision phase's result: the board checkout this run operates on. */
-interface SyncBoard { boardPath: string; key: string; outcome: ProvisionOutcome }
+/**
+ * The provision phase's result: the board checkout this run operates on, and the one branch it syncs.
+ * Every later step names that branch, so a checkout moved mid-run stops the run instead of
+ * redirecting it.
+ */
+interface SyncBoard extends SyncedBoard { outcome: ProvisionOutcome }
 
 /**
  * Refuse a board that carries the moved-to-hosted marker (`publish --to hosted` wrote it). With
@@ -402,13 +407,13 @@ interface SyncBoard { boardPath: string; key: string; outcome: ProvisionOutcome 
  * was reverted), so this run's pull brings that in. Offline, the marker here stands. A marker whose
  * commit origin never received is refused with the push that finishes the move.
  */
-function refuseMovedBoard(boardPath: string, fetch = false): void {
+function refuseMovedBoard({ boardPath, branch }: SyncBoard, fetch = false): void {
   const marker = readMovedMarker(boardPath);
   if (marker === null) return;
   const fetched = fetch ? fetchOrigin(boardPath) : true;
-  const where = markerOnOrigin(boardPath);
+  const where = markerOnOrigin(boardPath, branch);
   if (fetch && fetched && where === "moved_back") return;
-  throw movedBoardRefusal(boardPath, marker, { commits: unpushedCount(boardPath) ?? 0, uncommitted: countUncommitted(boardPath) }, where === "unpushed" ? { markerUnpushed: boardPath } : {});
+  throw movedBoardRefusal(boardPath, marker, { commits: unpushedCount(boardPath, branch) ?? 0, uncommitted: countUncommitted(boardPath) }, where === "unpushed" ? { markerUnpushed: boardPath } : {});
 }
 
 /**
@@ -416,10 +421,10 @@ function refuseMovedBoard(boardPath: string, fetch = false): void {
  * holds the commit that added it but not the marker, `unpushed` when origin lacks that commit, and
  * `on_origin` or `unknown` otherwise (no origin, or a marker no commit here added).
  */
-function markerOnOrigin(boardPath: string): "on_origin" | "moved_back" | "unpushed" | "unknown" {
-  const origin = resolveOriginRef(boardPath);
+function markerOnOrigin(boardPath: string, branch: string): "on_origin" | "moved_back" | "unpushed" | "unknown" {
+  const origin = resolveOriginRef(boardPath, branch);
   if (origin === null) return "unknown";
-  const added = runGit(boardPath, ["log", "-1", "--format=%H", "--diff-filter=A", "HEAD", "--", MOVED_MARKER_FILE]);
+  const added = runGit(boardPath, ["log", "-1", "--format=%H", "--diff-filter=A", `refs/heads/${branch}`, "--", MOVED_MARKER_FILE]);
   const commit = added.status === 0 ? added.stdout.trim() : "";
   if (commit === "") return "unknown";
   if (runGit(boardPath, ["merge-base", "--is-ancestor", commit, origin]).status !== 0) return "unpushed";
@@ -497,7 +502,12 @@ export async function sync(argv: string[], deps: Partial<SyncCliDeps> = {}): Pro
         stderr(`superbee: warning: Git board state was unavailable. ${message}.${help}\n`);
       });
     } catch (err) {
-      throw isBoardGitError(err) ? cliErrorFromBoardGit(err) : err;
+      const error = isBoardGitError(err) ? cliErrorFromBoardGit(err) : err;
+      if (!(error instanceof CliError) || error.details?.state !== "board-branch-moved") throw error;
+      throw new CliError(error.code, error.message, {
+        details: error.details,
+        help: `check out '${error.details.branch}' in ${error.details.path}, then ${cliInvocation()} sync`,
+      });
     }
   };
   if (!requestsShowIncomingStdoutByteChannel(argv)) {
@@ -737,7 +747,10 @@ async function provisionPhase(run: SyncRun): Promise<SyncBoard | null> {
   if (run.owner) {
     // The binding proof already established the exact private board worktree. Provisioning is a
     // public-cwd discovery/healing mechanism and is categorically unavailable to a bound run.
-    return { boardPath: run.owner.bundleRoot, key: run.owner.stateKey, outcome: { kind: "already", boardPath: run.owner.bundleRoot } };
+    return {
+      boardPath: run.owner.bundleRoot, key: run.owner.stateKey, branch: run.owner.boardBranch,
+      outcome: { kind: "already", boardPath: run.owner.bundleRoot },
+    };
   }
   const emptyState = (rec: Record<string, unknown>): null => {
     run.stdout(render(withSyncEnvelope(rec, syncEnvelope("local")), run.mode));
@@ -776,7 +789,7 @@ async function provisionPhase(run: SyncRun): Promise<SyncBoard | null> {
     await healEntry(run);
   }
 
-  return { boardPath, key: resolveBundleKey(boardPath), outcome };
+  return { boardPath, key: resolveBundleKey(boardPath), outcome, branch: (outcome.kind === "already" && outcome.branch) || BOARD_BRANCH };
 }
 
 /**
@@ -788,7 +801,7 @@ async function provisionPhase(run: SyncRun): Promise<SyncBoard | null> {
 async function baselinePhase(board: SyncBoard, entryOriginRef: string | null): Promise<SyncBaseline> {
   await defaultSyncStore.refreshMarker(board.key);
   const storedCursor = await defaultSyncStore.readCursor(board.key);
-  const startHead = currentHead(board.boardPath);
+  const startHead = boardTip(board.boardPath, board.branch);
   const preFetchOriginRef = board.outcome.kind === "already" && board.outcome.originBaseline
     ? board.outcome.originBaseline
     : entryOriginRef;
@@ -807,7 +820,7 @@ async function commitLocal(run: SyncRun, board: SyncBoard): Promise<CommitResult
   refuseOutgoingWorktreePrivateState(board.boardPath, "sync", `${run.inv} sync`);
   let deletedBy: string | undefined;
   try { deletedBy = resolveActor(undefined); } catch { /* a blank actor variable never blocks a sync */ }
-  const commitResult = stageAndCommit(board.boardPath, deletedBy === undefined ? {} : { deletedBy });
+  const commitResult = stageAndCommit(board.boardPath, { branch: board.branch, ...(deletedBy === undefined ? {} : { deletedBy }) });
   if (commitResult.committed && commitResult.docs.length > 0) {
     // The actors THIS clone just committed are recorded per-clone, so the
     // home render can filter self-authored rows out of the human "since" count.
@@ -828,10 +841,11 @@ async function commitLocal(run: SyncRun, board: SyncBoard): Promise<CommitResult
 async function pullPhase(
   run: SyncRun, board: SyncBoard, commitResult: CommitResult,
 ): Promise<DocChange[] | null | undefined> {
-  const { boardPath, outcome } = board;
+  const { boardPath, outcome, branch } = board;
   if (run.pullOnly) {
-    const result = await withSyncRootLock(boardPath, () => ffPullWithHeads(boardPath));
+    const result = await withSyncRootLock(boardPath, () => ffPullWithHeads(boardPath, branch));
     if (result.swallowed) {
+      requireBoardBranch(boardPath, branch);
       throw withProvisionAnnouncement(ffSwallowToError(result.swallowed, run.inv, boardPath), outcome);
     }
     return checkoutDocsBetween(boardPath, result.heads);
@@ -846,10 +860,10 @@ async function pullPhase(
  * is pushed after it.
  */
 async function convergingRebase(run: SyncRun, board: SyncBoard, commitResult: CommitResult): Promise<void> {
-  const { boardPath, key, outcome } = board;
+  const { boardPath, key, outcome, branch } = board;
   // Every failure composes in one order: withProvisionAnnouncement, then throwPostCommitFailure.
   const fail = (err: CliError): Promise<never> =>
-    throwPostCommitFailure(withProvisionAnnouncement(err, outcome), commitResult.committed, key, boardPath);
+    throwPostCommitFailure(withProvisionAnnouncement(err, outcome), commitResult.committed, board);
   let rebaseOutcome: FetchRebaseResolvingOutcome;
   try {
     // The fetch moves no worktree file, so only the rebase holds the root lock writes take.
@@ -866,13 +880,13 @@ async function convergingRebase(run: SyncRun, board: SyncBoard, commitResult: Co
         commitResult.sha = late.sha;
       }
       const dir = defaultSyncStore.exportsDir(key);
-      return rebaseResolving(boardPath, dir, (save) => saveBoardConflictCopy(dir, boardPath, save));
+      return rebaseResolving(boardPath, dir, (save) => saveBoardConflictCopy(dir, boardPath, save), branch);
     });
   } catch (rawErr) {
     throw await fail(withUpstreamHelp(toCliError(rawErr, "rebase"), run.inv));
   }
   if (rebaseOutcome.status === "resolved") {
-    throw await fail(await buildConvergeError(boardPath, rebaseOutcome.conflicts, run.inv, run.limit));
+    throw await fail(await buildConvergeError(board, rebaseOutcome.conflicts, run.inv, run.limit));
   }
   if (rebaseOutcome.status === "no_upstream") {
     // First publication is ALWAYS explicit. A local branch name or an index.md file is evidence
@@ -894,9 +908,11 @@ async function convergingRebase(run: SyncRun, board: SyncBoard, commitResult: Co
 async function deltaPhase(
   board: SyncBoard, baseline: SyncBaseline, trackOrigin = true,
 ): Promise<SyncDelta> {
-  const { boardPath, key } = board;
+  const { boardPath, key, branch } = board;
+  // A pull can remove a named board's declaration, which refuses it here.
+  if (branch !== BOARD_BRANCH) boardBranchOf(boardPath);
   const originDelta = trackOrigin
-    ? originDocsBetween(boardPath, baseline.preFetchOriginRef, resolveOriginRef(boardPath))
+    ? originDocsBetween(boardPath, baseline.preFetchOriginRef, resolveOriginRef(boardPath, branch))
     : [];
 
   const { storedCursor } = baseline;
@@ -904,8 +920,8 @@ async function deltaPhase(
     storedCursor && storedCursor.tier === "git" && typeof storedCursor.token === "string"
       ? storedCursor.token
       : undefined;
-  const postPullHead = currentHead(boardPath);
-  const delta = changesSince(boardPath, cursorToken ?? baseline.startHead);
+  const postPullHead = boardTip(boardPath, branch);
+  const delta = changesSince(boardPath, cursorToken ?? baseline.startHead, postPullHead);
   if (delta.ok) {
     await defaultSyncStore.writeCursor(key, { tier: "git", token: postPullHead });
     return { originDelta, changes: delta.changes };
@@ -913,7 +929,7 @@ async function deltaPhase(
   await defaultSyncStore.recordReanchor(
     key,
     { tier: "git", token: postPullHead },
-    { unpushedCount: unpushedCount(boardPath) ?? 0, uncommittedCount: countUncommitted(boardPath) },
+    { unpushedCount: unpushedCount(boardPath, branch) ?? 0, uncommittedCount: countUncommitted(boardPath) },
   );
   return { originDelta, changes: [], reanchorNote: REANCHOR_NOTE };
 }
@@ -939,49 +955,50 @@ async function pushPhase(
   run: SyncRun, board: SyncBoard, commitResult: CommitResult, delta: SyncDelta, baseline: SyncBaseline,
 ): Promise<{ commits: number; documents: number; delta: SyncDelta; gate?: Record<string, unknown> }> {
   if (run.pullOnly) return { commits: 0, documents: 0, delta };
-  const gate = declaredSyncGate(board.boardPath);
-  // Resolved once: the gate judges for this branch, every attempt pushes to it, and a retry
-  // refuses if anything moved the checkout off it.
-  const branch = boardBranchOf(board.boardPath);
+  const { boardPath, branch } = board;
+  const gate = declaredSyncGate(boardPath);
   let gateDetails: Record<string, unknown> | undefined;
   for (let attempt = 1; ; attempt += 1) {
-    // One head per attempt: the gate judges it, the counts describe it, and exactly it is pushed.
-    const head = currentHead(board.boardPath);
-    const counted = unpushedCount(board.boardPath);
+    // One head per attempt, the board branch's own: the gate judges it, the counts describe it, and
+    // exactly it is pushed.
+    const head = boardTip(boardPath, branch);
+    const origin = resolveOriginRef(boardPath, branch);
+    const counted = unpushedCount(boardPath, branch);
     const ahead = counted ?? 0;
     // The documents the push sends: every one the unpushed commits change, this run's or earlier.
-    const outgoing = ahead > 0 ? new Set(originDocsBetween(board.boardPath, resolveOriginRef(board.boardPath), head).map((change) => change.docId)).size : 0;
+    const outgoing = ahead > 0 ? new Set(originDocsBetween(boardPath, origin, head).map((change) => change.docId)).size : 0;
     // F8's backstop on exactly what this push sends, including commits made by hand: refused
     // before the gate runs or anything leaves the machine.
     if (counted === null || ahead > 0) {
-      refuseOutgoingCommitsPrivateState(board.boardPath, head, {
+      refuseOutgoingCommitsPrivateState(boardPath, head, {
         operation: "sync",
         rerun: `${run.inv} sync`,
-        base: resolveOriginRef(board.boardPath) === null ? null : boardRefOf(board.boardPath),
+        base: origin === null ? null : `${BOARD_REMOTE}/${branch}`,
       });
+    }
+    try {
+      requireBoardBranch(boardPath, branch);
+    } catch (err) {
+      const moved = withProvisionAnnouncement(toCliError(err, "push"), board.outcome);
+      await writeAwarenessCache(board, delta.changes, delta.reanchorNote);
+      throw new CliError(moved.code, commitResult.committed ? pushFailureMessage(moved) : moved.message, { details: moved.details });
     }
     // An unknown count is gated too: the gate is skipped only when nothing is known to be sent.
     if (gate && (counted === null || ahead > 0)) {
-      const judged = await runSyncGate(board.boardPath, branch, gate, attempt);
+      const judged = await runSyncGate(boardPath, { branch, head, upstreamSha: origin ?? "" }, gate, attempt);
       if (!judged.passed) await failGate(run, board, commitResult, delta, judged.reason ?? "failed", judged.details);
       gateDetails = judged.details;
     }
     try {
-      push(board.boardPath, head, branch, networkBudget(run, PUSH_TIMEOUT_MS));
+      push(boardPath, head, branch, networkBudget(run, PUSH_TIMEOUT_MS));
       return { commits: ahead, documents: outgoing, delta, ...(gateDetails ? { gate: gateDetails } : {}) };
     } catch (err) {
       const classified = withSharingDetails(toCliError(err, "push"), { operation: "update-board" });
       const raced = classified.code === "TRANSIENT" && classified.details?.reason === "non-fast-forward";
       if (raced && attempt < SYNC_PUSH_ATTEMPTS) {
         await new Promise((resolve) => setTimeout(resolve, raceBackoffMs(attempt)));
-        if (boardBranchOf(board.boardPath) !== branch) {
-          throw new CliError("CONFLICT", `the board checkout left '${branch}' during sync; nothing more was pushed`, {
-            details: { state: "board-branch-moved", branch },
-            help: `check out '${branch}' in ${board.boardPath}, then ${run.inv} sync`,
-          });
-        }
         await convergingRebase(run, board, commitResult);
-        refuseMovedBoard(board.boardPath);
+        refuseMovedBoard(board);
         delta = await deltaPhase(board, baseline);
         // The re-pull merged new upstream work into this clone's commits; hold a document that
         // merge made malformed exactly as the first pull would have.
@@ -1003,7 +1020,7 @@ async function pushPhase(
         details,
       );
       run.stdout(render(withSyncEnvelope(partial, syncEnvelope("git", { received: delta.originDelta.length })), run.mode));
-      await writeAwarenessCache(board.key, board.boardPath, delta.changes, delta.reanchorNote);
+      await writeAwarenessCache(board, delta.changes, delta.reanchorNote);
       throw asHandled(new CliError(exhausted.code, warning, { details }));
     }
   }
@@ -1014,9 +1031,9 @@ async function pushPhase(
  * or by a rebase merging two edits of one frontmatter) is held: nothing is pushed.
  */
 function holdMalformedCommitted(run: SyncRun, board: SyncBoard, delta: SyncDelta): void {
-  const originRef = resolveOriginRef(board.boardPath);
+  const originRef = resolveOriginRef(board.boardPath, board.branch);
   if (originRef === null) return;
-  const held = malformedCommittedDocuments(board.boardPath, originRef, "HEAD");
+  const held = malformedCommittedDocuments(board.boardPath, originRef, `refs/heads/${board.branch}`);
   if (held.length > 0) reportHeld(run, board, delta, held, "committed locally");
 }
 
@@ -1037,7 +1054,7 @@ async function failGate(
   partial.help = help;
   const envelope = syncEnvelope("git", { received: delta.originDelta.length, next: [`${run.inv} sync`] });
   run.stdout(render(withSyncEnvelope(partial, envelope), run.mode));
-  await writeAwarenessCache(board.key, board.boardPath, delta.changes, delta.reanchorNote);
+  await writeAwarenessCache(board, delta.changes, delta.reanchorNote);
   throw new CliError("GATE_FAILED", `the sync gate ${reason}; nothing was pushed`, {
     help,
     details: { gate: details },
@@ -1056,7 +1073,7 @@ async function receiptPhase(
   pushed: { commits: number; documents: number; gate?: Record<string, unknown> }, establishAlreadyNote: string | undefined,
   checkoutDelta?: DocChange[] | null,
 ): Promise<void> {
-  await writeAwarenessCache(board.key, board.boardPath, delta.changes, delta.reanchorNote);
+  await writeAwarenessCache(board, delta.changes, delta.reanchorNote);
   const hookHint = await hookInstallHintOnce(board.key, run.inv, run.deps.hookInstalled);
   const receiptDocs = checkoutDelta === undefined ? delta.originDelta : checkoutDelta;
   const receipt = buildSyncReceipt({
@@ -1066,7 +1083,7 @@ async function receiptPhase(
   });
   if (pushed.gate) receipt.gate = `passed: ${String(pushed.gate.command)} (attempt ${String(pushed.gate.attempt)})`;
   if (run.settledClaims?.length) receipt.lost_claims_settled = cap(run.settledClaims.map((claim) => ({ ...claim })), run.limit);
-  const unsettled = await unsettledConflicts(board.boardPath, board.key);
+  const unsettled = await unsettledConflicts(board.boardPath, board.key, board.branch);
   const counts = { sent: pushed.documents, received: receiptDocs?.length ?? 0 };
   // A copy from an earlier run is listed and does not fail this one: the exit reports what this run
   // did, and a saved copy can wait as long as the person likes. Exit 5 is for a new conflict.
@@ -1087,9 +1104,10 @@ async function receiptPhase(
  * fix, and the run exits 5 so the turn-end hook hands it back to the writer.
  */
 async function heldRun(run: SyncRun, board: SyncBoard, baseline: SyncBaseline, held: readonly HeldDocument[]): Promise<void> {
-  const pulled = await withSyncRootLock(board.boardPath, () => ffPull(board.boardPath));
+  const pulled = await withSyncRootLock(board.boardPath, () => ffPull(board.boardPath, board.branch));
+  if (pulled.swallowed) requireBoardBranch(board.boardPath, board.branch);
   const delta = await deltaPhase(board, baseline);
-  await writeAwarenessCache(board.key, board.boardPath, delta.changes, delta.reanchorNote);
+  await writeAwarenessCache(board, delta.changes, delta.reanchorNote);
   reportHeld(run, board, delta, held, "in the worktree", pulled.swallowed);
 }
 
@@ -1231,8 +1249,8 @@ async function syncLocked(run: SyncRun, dispatch: Extract<SyncDispatch, { kind: 
   // never pushes, so it still pulls: that is how a board moved back (its marker reverted) returns.
   // Origin as it stood before the entry check's fetch, so the receipt's incoming counts what that
   // fetch brought (a moved-back board's revert, say).
-  const entryOriginRef = run.pullOnly ? null : resolveOriginRef(board.boardPath);
-  if (!run.pullOnly) refuseMovedBoard(board.boardPath, true);
+  const entryOriginRef = run.pullOnly ? null : resolveOriginRef(board.boardPath, board.branch);
+  if (!run.pullOnly) refuseMovedBoard(board, true);
 
   const baseline = await baselinePhase(board, entryOriginRef);
   if (!run.pullOnly) {
@@ -1245,7 +1263,7 @@ async function syncLocked(run: SyncRun, dispatch: Extract<SyncDispatch, { kind: 
     refuseOutgoingWorktreePrivateState(board.boardPath, "sync", `${run.inv} sync`);
   }
   // Before anything moves: a pull could change the document these copies were judged against.
-  if (!run.pullOnly) run.settledClaims = await removeCarriedCopies(board.boardPath, board.key);
+  if (!run.pullOnly) run.settledClaims = await removeCarriedCopies(board.boardPath, board.key, board.branch);
   const commitResult = await commitPhase(run, board);
   if (commitResult.held) {
     await heldRun(run, board, baseline, commitResult.held);
@@ -1264,7 +1282,7 @@ async function syncLocked(run: SyncRun, dispatch: Extract<SyncDispatch, { kind: 
     });
   }
   // The marker can arrive with this pull: then nothing is pushed, and this run's commit stays local.
-  if (!run.pullOnly) refuseMovedBoard(board.boardPath);
+  if (!run.pullOnly) refuseMovedBoard(board);
   const delta = await deltaPhase(board, baseline, !run.pullOnly);
   if (!run.pullOnly) holdMalformedCommitted(run, board, delta);
   const pushed = await pushPhase(run, board, commitResult, delta, baseline);

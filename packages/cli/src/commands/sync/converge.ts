@@ -129,13 +129,16 @@ export function toCliError(err: unknown, op: string): CliError {
   );
 }
 
+/** The board a sync serves: its checkout, its state key, and the one branch the run syncs. */
+export interface SyncedBoard { boardPath: string; key: string; branch: string }
+
 /** Write the awareness cache with honest, freshly-probed backstop counts. */
-export async function writeAwarenessCache(key: string, boardPath: string, changes: DocChange[], note?: string): Promise<void> {
-  await defaultSyncStore.writeCache(key, {
+export async function writeAwarenessCache(board: SyncedBoard, changes: DocChange[], note?: string): Promise<void> {
+  await defaultSyncStore.writeCache(board.key, {
     updatedAt: new Date().toISOString(),
     delta: toDeltaRows(changes),
-    unpushedCount: unpushedCount(boardPath) ?? 0,
-    uncommittedCount: countUncommitted(boardPath),
+    unpushedCount: unpushedCount(board.boardPath, board.branch) ?? 0,
+    uncommittedCount: countUncommitted(board.boardPath),
     ...(note ? { note } : {}),
   });
 }
@@ -149,10 +152,10 @@ export async function writeAwarenessCache(key: string, boardPath: string, change
  * against a divergence committed before this run started), the error passes through UNCHANGED and
  * NO cache write happens — the converge terminal's pinned string must not gain a prefix then.
  */
-export async function throwPostCommitFailure(err: CliError, committedThisRun: boolean, key: string, boardPath: string): Promise<never> {
+export async function throwPostCommitFailure(err: CliError, committedThisRun: boolean, board: SyncedBoard): Promise<never> {
   if (!committedThisRun) throw err;
   const wrapped = new CliError(err.code, pushFailureMessage(err), { details: err.details, help: err.help });
-  await writeAwarenessCache(key, boardPath, []);
+  await writeAwarenessCache(board, []);
   throw wrapped;
 }
 
@@ -457,13 +460,13 @@ export const SAVED_COPIES_NOTE = "each saved copy stays listed until its file is
  * cheap list-of-nothing and gets byte-for-byte the pre-claim report.
  */
 export async function buildConvergeError(
-  boardPath: string,
+  { boardPath, branch }: Omit<SyncedBoard, "key">,
   resolved: ResolvedConflict[],
   inv: CommandPrefix,
   limit: number,
 ): Promise<CliError> {
   const conflicts = annotateLanded(boardPath, resolved);
-  const policy = await loadClaimPolicy(boardPath);
+  const policy = await loadClaimPolicy(boardPath, branch);
   const analyses = conflicts.map((c) => analyzeConflict(boardPath, c, policy));
   const rows = toConflictRows(conflicts, analyses);
   const help = pickHelp(inv, conflicts, analyses);
