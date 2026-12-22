@@ -77,14 +77,12 @@ export interface CommittedBundleAtHead {
  * to inspect committed history.
  */
 export function committedBundleAtHead(top: string): CommittedBundleAtHead | null {
-  const found: CommittedBundleAtHead[] = [];
-  for (const bundleDir of BUNDLE_DIRS) {
-    const r = runGit(top, ["rev-parse", "--verify", "--quiet", `HEAD:${bundleDir}`]);
-    if (r.status !== 0) continue;
-    const tree = r.stdout.trim();
-    const type = runGit(top, ["cat-file", "-t", tree]);
-    if (type.status === 0 && type.stdout.trim() === "tree") found.push({ bundleDir, tree });
-  }
+  const listed = runGit(top, ["ls-tree", "-z", "--full-tree", "HEAD", "--", ...BUNDLE_DIRS]);
+  const found = listed.stdout.split("\0").flatMap((row) => {
+    const [, tree, name] = /^\d+ tree ([0-9a-f]+)\t(.*)$/.exec(row) ?? [];
+    const bundleDir = BUNDLE_DIRS.find((known) => known === name);
+    return tree && bundleDir ? [{ bundleDir, tree }] : [];
+  });
   if (found.length > 1) {
     throw new BoardGitError(
       "CONFLICT",

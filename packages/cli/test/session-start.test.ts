@@ -490,6 +490,13 @@ test("backstop both counts e2e: unpushed commits AND uncommitted changes render 
     const out = await runSessionStart(homeB, ["--dir", topo.b.root]);
     assert.match(out, /unpushed: 2 local board commits not yet pushed — run sync when online/);
     assert.match(out, /uncommitted: 1 uncommitted board change — run sync to share it/);
+
+    // The pull above cached both counts; a later home that ran no pull must count again.
+    await writeBoardDoc(topo.b, "tasks/after-the-pull", {
+      frontmatter: { type: "Task", title: "After the pull", actor: "brian" },
+      body: "x\n",
+    });
+    assert.match(await runHome(homeB, ["--dir", topo.b.root]), /uncommitted: 2 uncommitted board changes/);
   } finally {
     await topo.cleanup();
     await rm(homeB, { recursive: true, force: true });

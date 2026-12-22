@@ -23,6 +23,7 @@ import path from "node:path";
 import {
   BOARD_REMOTE,
   isDeclaredBoardBranch,
+  checkoutFacts,
   committedBundleAtHead,
   countUncommitted,
   hasWorktreeSignature,
@@ -53,6 +54,8 @@ export interface GitBoardFacts {
   readonly shared: boolean;
   /** The Git working tree that holds the bundle, and the bundle's path inside it ("" for the worktree). */
   readonly top: string;
+  /** The working tree's own Git directory and its repository's shared one, once when they are the same. */
+  readonly gitDirs: readonly string[];
   readonly prefix: BundleDirName | "";
 }
 
@@ -100,23 +103,25 @@ export async function gitBoardAt(canonicalRoot: string, strict = false): Promise
     }
     if (!found) return null;
   }
-  const topText = gitText(canonicalRoot, ["rev-parse", "--show-toplevel"], strict);
-  if (topText === null) return null;
-  const top = await canonical(topText);
+  const checkout = checkoutFacts(canonicalRoot);
+  if (strict && !checkout?.head) throw new Error("Git evidence could not be resolved");
+  if (!checkout) return null;
+  const top = await canonical(checkout.top);
   if (top === null) { if (strict) throw new Error("Git root unavailable"); return null; }
+  const gitDirs = [...new Set([checkout.gitDir, checkout.commonDir])];
 
-  if (strict) gitText(top, ["rev-parse", "--verify", "HEAD"], true);
   if (top === canonicalRoot) {
     // The bundle is a working tree's root: a board only when a board branch (`board`, or a declared
     // named `board-<name>`) is checked out there.
-    const branch = gitText(top, ["symbolic-ref", "-q", "--short", "HEAD"], strict);
+    const branch = checkout.branch ?? gitText(top, ["symbolic-ref", "-q", "--short", "HEAD"], strict);
     if (branch === null || !isDeclaredBoardBranch(top, branch)) return null;
     // Sync compares the board with `origin/<branch>` whether or not the branch tracks it.
     const boardRef = `${BOARD_REMOTE}/${branch}`;
-    const upstream =
-      gitText(top, ["for-each-ref", "--format=%(upstream:short)", `refs/heads/${branch}`], strict) ??
-      (gitText(top, ["rev-parse", "--verify", "--quiet", `refs/remotes/${boardRef}`], strict) === null ? null : boardRef);
-    return { channel: "branch", branch, upstream, shared: upstream !== null, top, prefix: "" };
+    const [local, remote] = [`refs/heads/${branch}`, `refs/remotes/${boardRef}`];
+    const refs = (gitText(top, ["for-each-ref", "--format=%(refname) %(upstream:short)", local, remote], strict) ?? "")
+      .split("\n").map((row) => row.split(" "));
+    const upstream = refs.find(([name]) => name === local)?.[1] || (refs.some(([name]) => name === remote) ? boardRef : null);
+    return { channel: "branch", branch, upstream, shared: upstream !== null, top, gitDirs, prefix: "" };
   }
 
   let committed;
@@ -136,7 +141,7 @@ export async function gitBoardAt(canonicalRoot: string, strict = false): Promise
   const resolved = resolveInTreeUpstream(top);
   const upstream = resolved.state === "ok" ? resolved.config.ref : null;
   const branch = resolved.state === "ok" ? resolved.config.branch : gitText(top, ["symbolic-ref", "-q", "--short", "HEAD"], strict);
-  return { channel: "in-tree", branch, upstream, shared: upstream !== null, top, prefix: committed.bundleDir };
+  return { channel: "in-tree", branch, upstream, shared: upstream !== null, top, gitDirs, prefix: committed.bundleDir };
 }
 
 /**
@@ -193,22 +198,12 @@ export function homeDetail(facts: BundleHomeFacts): Record<string, unknown> {
   return unboundCopyOf(facts);
 }
 
-function count(dir: string, args: string[]): number | null {
-  const text = gitText(dir, args);
-  if (text === null) return null;
-  const n = Number.parseInt(text, 10);
-  return Number.isFinite(n) ? n : null;
-}
-
 /** The newest FETCH_HEAD this working tree or its repository has: a fetch from either one counts. */
-export async function lastFetch(top: string): Promise<string | null> {
-  const own = gitText(top, ["rev-parse", "--path-format=absolute", "--git-path", "FETCH_HEAD"]);
-  const common = gitText(top, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+export async function lastFetch(board: GitBoardFacts): Promise<string | null> {
   let newest: Date | null = null;
-  for (const file of [own, common === null ? null : path.join(common, "FETCH_HEAD")]) {
-    if (file === null) continue;
+  for (const gitDir of board.gitDirs) {
     try {
-      const { mtime } = await stat(file);
+      const { mtime } = await stat(path.join(gitDir, "FETCH_HEAD"));
       if (newest === null || mtime > newest) newest = mtime;
     } catch {
       // Never fetched from there.
@@ -234,8 +229,8 @@ export async function gitBoardSyncBlock(board: GitBoardFacts): Promise<Record<st
   const prefix = board.prefix;
   if (board.upstream !== null) {
     if (board.channel === "branch") {
-      ahead = count(board.top, ["rev-list", "--count", `${board.upstream}..HEAD`]);
-      behind = count(board.top, ["rev-list", "--count", `HEAD..${board.upstream}`]);
+      const sides = gitText(board.top, ["rev-list", "--left-right", "--count", `${board.upstream}...HEAD`])?.split("\t").map(Number);
+      if (sides?.length === 2 && sides.every(Number.isFinite)) [behind, ahead] = sides as [number, number];
     } else if (prefix !== "" && inTreeUpstreamSha(board.top, board.upstream) !== null) {
       ahead = inTreeUnpushedCount(board.top, board.upstream, prefix);
       behind = inTreeBehindCount(board.top, board.upstream, prefix);
@@ -267,6 +262,6 @@ export async function gitBoardSyncBlock(board: GitBoardFacts): Promise<Record<st
     block.conflict_ids = unsettled.slice(0, 5).map((conflict) => conflict.id ?? conflict.relPath);
     block.saved_copies = unsettled.reduce((total, conflict) => total + conflict.copies.length, 0);
   }
-  block.last_fetch = await lastFetch(board.top);
+  block.last_fetch = await lastFetch(board);
   return block;
 }

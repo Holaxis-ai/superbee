@@ -19,7 +19,8 @@ import { isPermissionDeniedSkip } from "@superbee/core";
 import { resolveBundleBindings, type BindingProblem } from "../bundle-bindings.js";
 import { trustCountsRowFromCounts } from "../trust.js";
 import { openBundle } from "../bundle.js";
-import { hostedCheckoutAt, maybeAutoPull } from "../autopull.js";
+import { hostedCheckoutAt } from "../autopull.js";
+import { openAfterAutoPull } from "../read-bundle.js";
 import { CliError } from "../errors.js";
 import { parseLeafOrUsage } from "../args.js";
 import { CLI_LEAVES } from "../command-spec.js";
@@ -447,14 +448,14 @@ export async function status(argv: string[], deps: Partial<StatusCliDeps> = {}):
   const home = deps.home ?? homedir();
   const hosted = await hostedCheckoutAt(values.dir, home).catch(() => null);
   // Opportunistic board freshness (autopull.ts): silent, fail-soft, detection-gated — see list.ts.
-  if (!hosted) await (deps.autoPull ?? maybeAutoPull)(values.dir);
+  const pulled = hosted ? undefined : await openAfterAutoPull(values.dir, deps.autoPull);
   // One clock judges both the hosted checkout's staleness and the report's freshness.
   const now = (deps.now ?? (() => new Date()))();
   // Loaded only in a hosted checkout, so an ordinary status never loads the sync engine.
   const hostedReport = hosted
     ? await (await import("../hosted/status.js")).hostedStatus(hosted, home, now)
     : null;
-  const bundle = await openBundle(values.dir);
+  const bundle = pulled ?? await openBundle(values.dir);
 
   // Core calls the binder once, after its own read and its one parse of docs/dependencies, so a
   // malformed declaration stays a finding and every CliError the binder throws keeps its exit code.

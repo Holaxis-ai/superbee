@@ -79,8 +79,7 @@ import {
   BUNDLE_DIRS,
   countUncommitted,
   currentHead,
-  ffPull,
-  repoTopLevel,
+  pullFastForward,
   resolveProvisionedBoardPath,
   unpushedCount,
   type NetworkBudgetOptions,
@@ -193,8 +192,12 @@ export async function pullBoardAndRecord(
   now: () => Date = () => new Date(),
 ): Promise<BoardPullRecordResult> {
   const storedCursor = await store.readCursor(key);
-  const startHead = currentHead(boardPath);
-  const ff = ffPull(boardPath, budget);
+  const cursorToken =
+    storedCursor && storedCursor.tier === "git" && typeof storedCursor.token === "string"
+      ? storedCursor.token
+      : undefined;
+  const baseline = cursorToken ?? currentHead(boardPath);
+  const ff = pullFastForward(boardPath, budget, false);
   if (ff.swallowed) {
     // No cursor advance, no cache write (the pull did not succeed).
     return { swallowed: ff.swallowed, refreshed: false };
@@ -202,12 +205,8 @@ export async function pullBoardAndRecord(
 
   // Successful pull: mirror sync's step 5 — cursor-based delta (self-inclusive; the render
   // filters self-authored rows), cursor advanced to the post-pull HEAD, cache refreshed.
-  const cursorToken =
-    storedCursor && storedCursor.tier === "git" && typeof storedCursor.token === "string"
-      ? storedCursor.token
-      : undefined;
-  const postPullHead = currentHead(boardPath);
-  const delta = changesSince(boardPath, cursorToken ?? startHead);
+  const postPullHead = ff.after!;
+  const delta = baseline === postPullHead ? { ok: true as const, changes: [] } : changesSince(boardPath, baseline);
   if (delta.ok) {
     await store.writeCursor(key, { tier: "git", token: postPullHead });
     await store.writeCache(key, {
@@ -261,6 +260,8 @@ export interface AutoPullDeps {
    * conventional-folder discovery walk). Only consulted for the bundle-scope check.
    */
   resolveBundleRoot: (start: string) => Promise<string | null>;
+  /** The state key of the bundle root `resolveBundleRoot` names, when the host has already derived it. */
+  stateKey?: string;
 }
 
 /** Injectable seams for tests; production callers pass nothing. */
@@ -319,7 +320,7 @@ export async function maybeAutoPull(
     // The state key's remote component is the ONE spawn a fresh cache pays (`remote get-url`,
     // inside resolveBundleKey) — deliberately BEFORE any other git op, so the state file can
     // prove freshness without further process cost.
-    const key = resolveBundleKey(boardPath);
+    const key = deps.stateKey ?? resolveBundleKey(boardPath);
     const state = await deps.store.readSyncState(key);
     const nowMs = now().getTime();
     const ageOk = (iso: string | undefined | null): boolean =>
@@ -332,8 +333,7 @@ export async function maybeAutoPull(
     // IS the active board of ITS OWN enclosing repo (a submodule, unrelated linked worktree, or
     // unproven standalone checkout fails here), and (b) it is genuinely provisioned (the exact
     // active board path is proven by the shared topology resolver).
-    const gitTop = repoTopLevel(candidate.top);
-    const activeBoardPath = gitTop ? resolveProvisionedBoardPath(gitTop, hostPolicy) : null;
+    const activeBoardPath = resolveProvisionedBoardPath(candidate.top, hostPolicy);
     if (!activeBoardPath || realOrSame(activeBoardPath) !== realOrSame(boardPath)) {
       return "no-board";
     }

@@ -32,6 +32,7 @@ import {
 import { resolveActor } from "../actor.js";
 import { parseLeafOrUsage } from "../args.js";
 import { maybeAutoPull } from "../autopull.js";
+import type { ReadAutoPull } from "../read-bundle.js";
 import { CLI_LEAVES } from "../command-spec.js";
 import { commandToken } from "../command-text.js";
 import {
@@ -472,7 +473,7 @@ async function depsRemove(argv: string[], stdout: (s: string) => void): Promise<
   stdout(render(receipt, mode));
 }
 
-async function depsList(argv: string[], stdout: (s: string) => void, autoPull: (dir?: string) => Promise<unknown>): Promise<void> {
+async function depsList(argv: string[], stdout: (s: string) => void, autoPull: ReadAutoPull): Promise<void> {
   const { values } = parseLeafOrUsage(
     () =>
       parseArgs({
@@ -499,7 +500,7 @@ async function depsList(argv: string[], stdout: (s: string) => void, autoPull: (
     limit = Number(values.limit.trim());
   }
   const target = await openDeclarationTarget(values.dir);
-  await autoPull(values.dir);
+  await autoPull(values.dir, { resolveRoute: async () => target.route });
 
   const doc = (await readDeclaration(target.bundle, DEPENDENCIES_DOC_ID))?.doc ?? null;
   const self = await selfBundleId(target.bundle);

@@ -92,6 +92,32 @@ test("named boards: a standalone clone of a declared board-<name> branch is its 
   }
 });
 
+test("named boards: a tag or remote sharing the branch's name does not redirect a pull to origin/board", async () => {
+  const topo = await makeTwoCloneTopology({ provision: false });
+  try {
+    publishNamedBoard(topo, NAME);
+    const root = cloneNamed(topo, NAME, "fairport");
+    // The default board contains the named one and is ahead of it, so merging it would fast-forward.
+    const other = path.join(topo.dir, "default");
+    git(topo.dir, ["clone", "--no-local", "--branch", BOARD_BRANCH, topo.origin, other]);
+    git(other, ["merge", "--no-edit", `origin/${NAME}`]);
+    git(other, ["push", "origin", BOARD_BRANCH]);
+    const before = git(root, ["rev-parse", "HEAD"]).trim();
+    for (const share of [["tag", NAME], ["update-ref", `refs/remotes/${NAME}/HEAD`, "HEAD"]]) {
+      git(root, share);
+      assert.equal(boardBranchOf(root), NAME);
+      assert.equal(resolveProvisionedBoardPath(root), root);
+      assert.deepEqual(ffPull(root), { updated: false });
+      assert.equal(git(root, ["rev-parse", "HEAD"]).trim(), before, "the checkout stays on its own board");
+    }
+    git(root, ["checkout", "-q", "--detach"]);
+    git(root, ["update-ref", "refs/tags/HEAD", "HEAD"]);
+    assert.equal(ffPull(root).swallowed, "detached-head");
+  } finally {
+    await topo.cleanup();
+  }
+});
+
 test("named boards: commit, rebase and push move only origin/board-<name>", async () => {
   const topo = await makeTwoCloneTopology({ provision: false });
   try {

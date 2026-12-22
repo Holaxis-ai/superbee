@@ -165,7 +165,7 @@ async function bundleFreshness(root: string, userHome: string, now: Date, signIn
   }
   if (facts.home === "git") {
     if (!facts.board.shared) return { home: "git", freshness: "not shared yet" };
-    const age = ageMs(await lastFetch(facts.board.top).catch(() => null), now);
+    const age = ageMs(await lastFetch(facts.board).catch(() => null), now);
     return { home: "git", freshness: age === null ? "never fetched" : `fetched ${describeAge(age)} ago` };
   }
   return { home: "local", freshness: "local only" };
