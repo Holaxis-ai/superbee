@@ -36,7 +36,7 @@ export function open(index, key) {
       }
     }
     async function bytes(url, size, cache) {
-      signal.throwIfAborted();
+      if (signal.aborted) throw Error("Request stopped");
       const res = await fetch(url, { signal, cache, redirect: "error", credentials: "omit", mode: "same-origin" });
       if (!res.ok) throw Error("Missing publication asset");
       const result = await readBoundedResponseBytes(res, size);

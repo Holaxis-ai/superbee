@@ -593,6 +593,8 @@ async function publishedSearch(site, t) {
 }
 
 test("prebuilt public search agrees with memory through paging, filters, fallback and direct reads", async (t) => {
+  // A browser with AbortController but without the static signal combinator.
+  t.mock.method(AbortSignal, "any", () => { throw Error("unsupported"); });
   const site = { ...manual(), contents: "home", audience: "public", capabilities: ["search", "webmcp"],
     markdownDir: "sources", htmlDir: "visit" };
   site.pages.push({ id: "guide/pear.en", title: "Pear pear", listed: false,

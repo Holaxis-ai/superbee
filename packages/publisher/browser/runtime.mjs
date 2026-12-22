@@ -7,9 +7,12 @@ export function runtime(source) {
   async function run(id, input, signal = new AbortController().signal, pages) {
     const deadline = new Date(Date.now() + 10_000);
     const stop = new AbortController();
-    const timer = setTimeout(() => stop.abort(), 10_000);
+    const abort = () => stop.abort();
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+    const timer = setTimeout(abort, 10_000);
     try {
-      const ports = source(AbortSignal.any([signal, stop.signal]));
+      const ports = source(stop.signal);
       const answer = await runOperation(operations.get(id), input, ports, { signal, deadline });
       if (answer.ok && pages) {
         for (const hit of answer.data.hits) pages.set(hit.id, ports.page(hit.id));
@@ -17,6 +20,7 @@ export function runtime(source) {
       if (answer.error?.code === "internal_error" && ports.unavailable?.()) throw Error("Unavailable publication");
       return answer;
     } finally {
+      signal.removeEventListener("abort", abort);
       clearTimeout(timer);
       stop.abort();
     }
