@@ -23,7 +23,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile, readFile, rename, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile, readFile, rename, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -59,6 +59,7 @@ import {
   BUNDLE_DIR as CANONICAL_BUNDLE_DIR,
   LEGACY_BUNDLE_DIR,
   bundleDirNameForProject,
+  checkoutFacts,
   committedBundleAtHead,
   folderPresentInCodeIndex,
   isProvisioned,
@@ -329,6 +330,49 @@ test("ffPull swallow matrix: unreachable remote is swallowed (best-effort auth/n
     assert.equal(r.swallowed, "auth");
   } finally {
     await topo.cleanup();
+  }
+});
+
+test("checkoutFacts answers what separate Git questions answer, in every checkout shape", async () => {
+  const topo = await makeTwoCloneTopology();
+  const extra = await realpath(await mkdtemp(path.join(tmpdir(), "superbee-checkout-facts-")));
+  const ask = (dir: string, ...args: string[]) => {
+    const answer = gitTry(dir, ["rev-parse", ...args]);
+    return answer.status === 0 ? answer.stdout.trim() : null;
+  };
+  try {
+    const unborn = path.join(extra, "unborn");
+    git(extra, ["init", "-b", "board", unborn]);
+    const detached = path.join(extra, "detached");
+    git(extra, ["clone", topo.origin, detached]);
+    git(detached, ["checkout", "--detach"]);
+    const inside = path.join(topo.a.root, "src");
+    const shapes = [topo.a.root, topo.a.board, inside, unborn, detached];
+    if (process.platform !== "win32") {
+      // One line per answer cannot hold for a path that contains a line break.
+      const broken = path.join(extra, "two\nlines");
+      git(extra, ["clone", topo.origin, broken]);
+      const brokenUnborn = path.join(extra, "two\nlines unborn");
+      git(extra, ["init", brokenUnborn]);
+      shapes.push(broken, brokenUnborn);
+    }
+    for (const dir of shapes) {
+      assert.deepEqual(checkoutFacts(dir), {
+        top: path.normalize(ask(dir, "--show-toplevel")!),
+        gitDir: path.resolve(dir, ask(dir, "--git-dir")!),
+        commonDir: path.resolve(dir, ask(dir, "--git-common-dir")!),
+        head: ask(dir, "HEAD"),
+        branch: ask(dir, "--abbrev-ref", "HEAD"),
+      }, JSON.stringify(dir));
+    }
+    assert.equal(checkoutFacts(unborn)?.branch, null);
+    assert.equal(checkoutFacts(detached)?.branch, "HEAD");
+    assert.equal(checkoutFacts(topo.origin), null, "a bare repository has no checkout");
+    assert.equal(checkoutFacts(path.join(extra, "absent")), null);
+    assert.equal(checkoutFacts(extra), null, "a plain folder is not a checkout");
+  } finally {
+    await topo.cleanup();
+    await rm(extra, { recursive: true, force: true });
   }
 });
 

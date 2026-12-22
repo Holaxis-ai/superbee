@@ -167,8 +167,8 @@ function namedBoardRecoveryHelp(dir: string, branch: string): string {
 
 /** The branch a wedged rebase in `dir` started from (git's own `head-name`), or null. */
 function rebaseStartBranch(dir: string): string | null {
-  for (const state of ["rebase-merge", "rebase-apply"]) {
-    const headNamePath = path.join(worktreeGitPath(dir, state), "head-name");
+  for (const stateDir of rebaseStateDirs(worktreeGitDir(dir))) {
+    const headNamePath = path.join(stateDir, "head-name");
     if (!existsSync(headNamePath)) continue;
     try {
       const name = readFileSync(headNamePath, "utf8").trim();
@@ -573,10 +573,67 @@ export function repoTopLevel(dir: string): string | null {
   return result.kind === "repo" ? result.top : null;
 }
 
-/** Resolve a worktree-internal git path (e.g. `rebase-merge`, `index.lock`) to an absolute path. */
-function worktreeGitPath(boardPath: string, relative: string): string {
-  const raw = mustGit(boardPath, ["rev-parse", "--git-path", relative]).trim();
-  return path.resolve(boardPath, raw);
+/** What Git says about the checkout containing one directory, all at the same moment. */
+export interface CheckoutFacts {
+  /** Spelled as {@link probeRepoTopLevel} spells it. */
+  readonly top: string;
+  /** This worktree's own Git directory, where its rebase state and FETCH_HEAD live; not realpathed. */
+  readonly gitDir: string;
+  /** The Git directory every worktree of the repository shares; not realpathed. */
+  readonly commonDir: string;
+  /** Null before the first commit. */
+  readonly head: string | null;
+  /** The short branch name, `"HEAD"` when detached; null before the first commit. */
+  readonly branch: string | null;
+}
+
+/**
+ * One answer per `git rev-parse` question, all from one process; null where Git has no answer. Ask
+ * for a path first: outside a repository that gets no output, and so no answer to any question.
+ */
+function revParse(dir: string, questions: readonly (readonly string[])[]): Array<string | null> {
+  const all = runGit(dir, ["rev-parse", ...questions.flat()]);
+  const lines = all.stdout.split("\n").slice(0, -1);
+  if (lines.length === 0) return questions.map(() => null);
+  // Without a commit Git stops at the first question about HEAD, after echoing that word.
+  const stop = all.status === 0 ? questions.length : questions.findIndex((question) => question.includes("HEAD"));
+  if (lines.length === stop + (all.status === 0 ? 0 : 1)) {
+    return questions.map((_, index) => (index < stop && lines[index]!.trim()) || null);
+  }
+  // A newline inside a path breaks the one-line-per-answer framing, so ask one at a time.
+  return questions.map((question) => {
+    const one = runGit(dir, ["rev-parse", ...question]);
+    return (one.status === 0 && one.stdout.trim()) || null;
+  });
+}
+
+/**
+ * Ask everything in {@link CheckoutFacts} at once, or null outside a work tree. The facts are a
+ * snapshot: ask again after anything that can move HEAD or the checkout.
+ */
+export function checkoutFacts(dir: string): CheckoutFacts | null {
+  if (!existsSync(dir)) return null;
+  const [top, gitDir, commonDir, head, branch] = revParse(dir, [
+    ["--show-toplevel"], ["--git-dir"], ["--git-common-dir"], ["HEAD"], ["--abbrev-ref", "HEAD"],
+  ]);
+  if (!top || !gitDir || !commonDir) return null;
+  return {
+    top: normalizeGitLexicalPath(top, path),
+    gitDir: path.resolve(dir, gitDir),
+    commonDir: path.resolve(dir, commonDir),
+    head: head ?? null,
+    branch: branch ?? null,
+  };
+}
+
+/** Where Git's two rebase backends keep their state for one worktree, whether or not it exists. */
+function rebaseStateDirs(gitDir: string): string[] {
+  return ["rebase-merge", "rebase-apply"].map((state) => path.join(gitDir, state));
+}
+
+/** {@link CheckoutFacts.gitDir} for a caller that must have it: a failure throws classified. */
+function worktreeGitDir(boardPath: string): string {
+  return path.resolve(boardPath, mustGit(boardPath, ["rev-parse", "--git-dir"]).trim());
 }
 
 /** realpath when the path exists; the path unchanged otherwise (for stable comparisons). */
@@ -597,11 +654,8 @@ function samePhysicalPath(a: string, b: string, hostPolicy: BoardHostPolicy): bo
 
 /** The repo/worktree's git common-dir, realpathed for ownership comparisons. */
 function gitCommonDir(dir: string): string | null {
-  const r = runGit(dir, ["rev-parse", "--git-common-dir"]);
-  if (r.status !== 0) return null;
-  const raw = r.stdout.trim();
-  if (raw.length === 0) return null;
-  return realOrSame(path.isAbsolute(raw) ? raw : path.resolve(dir, raw));
+  const checkout = checkoutFacts(dir);
+  return checkout && realOrSame(checkout.commonDir);
 }
 
 /** True when both paths are worktrees of the same git repository/common-dir. */
@@ -635,8 +689,15 @@ export function worktreeRootResolves(boardPath: string, hostPolicy?: BoardHostPo
  * worktree parked at this project's conventional path. Exported for channel detection's rule 1.
  */
 export function worktreeRootResolvesForOwner(boardPath: string, ownerTop: string, hostPolicy?: BoardHostPolicy): boolean {
-  const policy = captureBoardHostPolicy(hostPolicy);
-  return worktreeRootResolves(boardPath, policy) && sameGitCommonDir(boardPath, ownerTop, policy);
+  return ownedCheckout(boardPath, checkoutFacts(ownerTop), captureBoardHostPolicy(hostPolicy)) !== null;
+}
+
+/** The facts of the worktree rooted at `boardPath` when it shares `owner`'s repository, else null. */
+function ownedCheckout(boardPath: string, owner: CheckoutFacts | null, hostPolicy: BoardHostPolicy): CheckoutFacts | null {
+  const board = owner && checkoutFacts(boardPath);
+  return board && samePhysicalPath(board.top, boardPath, hostPolicy) && samePhysicalPath(board.commonDir, owner.commonDir, hostPolicy)
+    ? board
+    : null;
 }
 
 /**
@@ -649,9 +710,9 @@ export function worktreeRootResolvesForOwner(boardPath: string, ownerTop: string
  * to accept a wedged-mid-rebase worktree (detached HEAD, never literally "on branch board") WITHOUT
  * also accepting an unrelated worktree that merely happens to be mid-rebase on some OTHER branch.
  */
-export function rebaseWasFromBoardBranch(boardPath: string): boolean {
-  for (const state of ["rebase-merge", "rebase-apply"]) {
-    const headNamePath = path.join(worktreeGitPath(boardPath, state), "head-name");
+export function rebaseWasFromBoardBranch(boardPath: string, gitDir: string = worktreeGitDir(boardPath)): boolean {
+  for (const stateDir of rebaseStateDirs(gitDir)) {
+    const headNamePath = path.join(stateDir, "head-name");
     if (!existsSync(headNamePath)) continue;
     try {
       if (readFileSync(headNamePath, "utf8").trim() === `refs/heads/${BOARD_BRANCH}`) return true;
@@ -676,10 +737,10 @@ export function rebaseWasFromBoardBranch(boardPath: string): boolean {
  * other detached state (or any other named branch) is NOT accepted, and falls through to refusal.
  */
 function repairedWorktreeIsBoard(boardPath: string, ownerTop: string, hostPolicy: BoardHostPolicy): boolean {
-  if (!worktreeRootResolvesForOwner(boardPath, ownerTop, hostPolicy)) return false;
-  const branch = runGit(boardPath, ["rev-parse", "--abbrev-ref", "HEAD"]);
-  if (branch.status === 0 && branch.stdout.trim() === BOARD_BRANCH) return true;
-  return detectStaleRebase(boardPath) && rebaseWasFromBoardBranch(boardPath);
+  const board = ownedCheckout(boardPath, checkoutFacts(ownerTop), hostPolicy);
+  if (!board) return false;
+  if (board.branch === BOARD_BRANCH) return true;
+  return detectStaleRebase(boardPath, board.gitDir) && rebaseWasFromBoardBranch(boardPath, board.gitDir);
 }
 
 /**
@@ -687,17 +748,14 @@ function repairedWorktreeIsBoard(boardPath: string, ownerTop: string, hostPolicy
  * `dir`: the selected conventional directory exists, is ITSELF a worktree root (not a plain directory
  * falling through to the parent repo), and has the `board` branch checked out.
  */
-function conventionalProvisionedBoardPath(dir: string, hostPolicy: BoardHostPolicy): string | null {
-  const top = repoTopLevel(dir);
-  if (!top) return null;
-  const boardPath = path.join(top, bundleDirNameForProject(top));
-  if (!existsSync(boardPath) || !worktreeRootResolvesForOwner(boardPath, top, hostPolicy)) return null;
-  const branch = runGit(boardPath, ["rev-parse", "--abbrev-ref", "HEAD"]);
-  return branch.status === 0 && branch.stdout.trim() === BOARD_BRANCH ? boardPath : null;
+function conventionalProvisionedBoardPath(project: CheckoutFacts | null, hostPolicy: BoardHostPolicy): string | null {
+  if (!project) return null;
+  const boardPath = path.join(project.top, bundleDirNameForProject(project.top));
+  return ownedCheckout(boardPath, project, hostPolicy)?.branch === BOARD_BRANCH ? boardPath : null;
 }
 
 export function isProvisioned(dir: string, hostPolicy?: BoardHostPolicy): boolean {
-  return conventionalProvisionedBoardPath(dir, captureBoardHostPolicy(hostPolicy)) !== null;
+  return conventionalProvisionedBoardPath(checkoutFacts(dir), captureBoardHostPolicy(hostPolicy)) !== null;
 }
 
 /**
@@ -750,9 +808,12 @@ export function resolveStandaloneBoardCheckout(
   dir: string,
   opts: { requireRemoteRef?: boolean } = {},
 ): string | null {
-  const top = repoTopLevel(dir);
-  if (!top) return null;
-  const branch = currentBranch(top);
+  return standaloneBoardRoot(checkoutFacts(dir), opts);
+}
+
+function standaloneBoardRoot(checkout: CheckoutFacts | null, opts: { requireRemoteRef?: boolean } = {}): string | null {
+  if (!checkout?.branch) return null;
+  const { top, branch } = checkout;
   if (!isDeclaredBoardBranch(top, branch)) return null;
   if (!hasTrackedBundleRootAtRef(top, `refs/heads/${branch}`) || !boardBranchTracksOrigin(top, branch)) return null;
   const remote = runGit(top, ["rev-parse", "--verify", "--quiet", `refs/remotes/${BOARD_REMOTE}/${branch}`]);
@@ -772,12 +833,8 @@ export function isRecoverableStandaloneBoardCheckout(dir: string): boolean {
 
 /** The active board path for read-side consumers: standalone root first, then conventional worktree. */
 export function resolveProvisionedBoardPath(dir: string, hostPolicy?: BoardHostPolicy): string | null {
-  const policy = captureBoardHostPolicy(hostPolicy);
-  const top = repoTopLevel(dir);
-  if (!top) return null;
-  const standalone = resolveStandaloneBoardCheckout(top);
-  if (standalone) return standalone;
-  return conventionalProvisionedBoardPath(top, policy);
+  const checkout = checkoutFacts(dir);
+  return standaloneBoardRoot(checkout) ?? conventionalProvisionedBoardPath(checkout, captureBoardHostPolicy(hostPolicy));
 }
 
 function standaloneRootWrongBranch(top: string, branch: string): BoardGitError {
@@ -1198,15 +1255,9 @@ export function boardWorktreeBlockError(boardPath: string, block: BoardWorktreeB
  * boards are unsupported inside linked worktrees; null for every other checkout.
  */
 export function linkedWorktree(top: string, hostPolicy?: BoardHostPolicy): { main?: string } | null {
-  const dirs = runGit(top, ["rev-parse", "--git-dir", "--git-common-dir"]);
-  if (dirs.status !== 0) return null;
-  const [gitDir, common] = dirs.stdout.split("\n").map((line) => line.trim());
-  if (!gitDir || !common) return null;
-  const policy = captureBoardHostPolicy(hostPolicy);
-  const absGitDir = path.resolve(top, gitDir);
-  const absCommon = path.resolve(top, common);
-  if (absGitDir === absCommon || policy.sameResolvedPath(realOrSame(absGitDir), realOrSame(absCommon))) return null;
-  return path.basename(absCommon) === ".git" ? { main: path.dirname(absCommon) } : {};
+  const checkout = checkoutFacts(top);
+  if (!checkout || samePhysicalPath(checkout.gitDir, checkout.commonDir, captureBoardHostPolicy(hostPolicy))) return null;
+  return path.basename(checkout.commonDir) === ".git" ? { main: path.dirname(checkout.commonDir) } : {};
 }
 
 /** The one refusal for boards in a linked worktree; `invocation` names the CLI in the help. */
@@ -1613,17 +1664,14 @@ export function provisionBoardWorktree(dir: string, budget: NetworkBudgetOptions
 // ── stale-rebase self-heal primitives consumed at sync entry ───────────────────
 
 /** True when the board worktree is wedged mid-rebase (a crash/kill left `rebase-merge` behind). */
-export function detectStaleRebase(boardPath: string): boolean {
-  return (
-    existsSync(worktreeGitPath(boardPath, "rebase-merge")) ||
-    existsSync(worktreeGitPath(boardPath, "rebase-apply"))
-  );
+export function detectStaleRebase(boardPath: string, gitDir: string = worktreeGitDir(boardPath)): boolean {
+  return rebaseStateDirs(gitDir).some((stateDir) => existsSync(stateDir));
 }
 
 /** Abort the wedged rebase, restoring the pre-rebase worktree. */
 export function abortStaleRebase(boardPath: string): void {
   mustGit(boardPath, ["rebase", "--abort"], { rebase: true });
-  rmSync(worktreeGitPath(boardPath, SYNC_REBASE_MARKER), { force: true });
+  rmSync(path.join(worktreeGitDir(boardPath), SYNC_REBASE_MARKER), { force: true });
 }
 
 /** Written beside the rebase state while sync's own rebase runs; see {@link rebaseResolving}. */
@@ -1635,7 +1683,7 @@ const SYNC_REBASE_MARKER = "superbee-sync-rebase";
  * is what proves the sync that started it is gone.
  */
 export function syncStartedRebase(boardPath: string): boolean {
-  return existsSync(worktreeGitPath(boardPath, SYNC_REBASE_MARKER));
+  return existsSync(path.join(worktreeGitDir(boardPath), SYNC_REBASE_MARKER));
 }
 
 /**
@@ -1644,7 +1692,7 @@ export function syncStartedRebase(boardPath: string): boolean {
  * A marker beside a rebase in progress is kept: that rebase is what it marks.
  */
 export function clearStaleSyncRebaseMarker(boardPath: string): void {
-  if (!detectStaleRebase(boardPath)) rmSync(worktreeGitPath(boardPath, SYNC_REBASE_MARKER), { force: true });
+  if (!detectStaleRebase(boardPath)) rmSync(path.join(worktreeGitDir(boardPath), SYNC_REBASE_MARKER), { force: true });
 }
 
 /** The repository's git common-dir, realpathed: one per clone, shared by all its worktrees. */
@@ -2439,7 +2487,7 @@ export function rebaseResolving(
     const save = () => saveCopyWithBody(exportDir, relPath, bytes, isDoc, onCreate);
     return protectCopy ? protectCopy(save) : save();
   };
-  const marker = worktreeGitPath(boardPath, SYNC_REBASE_MARKER);
+  const marker = path.join(worktreeGitDir(boardPath), SYNC_REBASE_MARKER);
   writeFileSync(marker, `${process.pid}\n`);
   try {
     return rebaseResolvingMarked(boardPath, saveCopy, protectCopy);
@@ -2897,26 +2945,28 @@ function swallowReason(err: BoardGitError): string {
  * primitive: it must never throw and never block a render on repo state.
  */
 export function ffPull(boardPath: string, budget: NetworkBudgetOptions = {}): FfPullResult {
-  return pullFastForward(boardPath, budget, false);
+  const { after: _after, ...result } = pullFastForward(boardPath, budget, false);
+  return result;
 }
 
 /** The explicit pull receipt needs the checkout commits observed by the merge operation. */
 export function ffPullWithHeads(
   boardPath: string, budget: NetworkBudgetOptions = {},
 ): FfPullResult & { heads?: FfPullHeads } {
-  return pullFastForward(boardPath, budget, true);
+  const { after: _after, ...result } = pullFastForward(boardPath, budget, true);
+  return result;
 }
 
-function pullFastForward(
+/** {@link ffPull} plus `after`, the HEAD read once the merge finished; set whenever the merge ran. */
+export function pullFastForward(
   boardPath: string, budget: NetworkBudgetOptions, captureHeads: boolean,
-): FfPullResult & { heads?: FfPullHeads } {
+): FfPullResult & { heads?: FfPullHeads; after?: string } {
   try {
-    if (!repoTopLevel(boardPath)) return { updated: false, swallowed: "not-a-repo" };
+    const checkout = checkoutFacts(boardPath);
+    if (!checkout) return { updated: false, swallowed: "not-a-repo" };
     // Detached HEAD: an ff merge would move the detached HEAD, not the board branch — skip.
-    if (runGit(boardPath, ["symbolic-ref", "-q", "HEAD"]).status !== 0) {
-      return { updated: false, swallowed: "detached-head" };
-    }
-    const preFetchHead = captureHeads ? undefined : mustGit(boardPath, ["rev-parse", "HEAD"]).trim();
+    if (checkout.branch === "HEAD") return { updated: false, swallowed: "detached-head" };
+    const preFetchHead = captureHeads ? undefined : checkout.head ?? currentHead(boardPath);
 
     let fetchReason: string | undefined;
     const fetched = runGit(boardPath, ["fetch", "--prune", BOARD_REMOTE], {
@@ -2948,7 +2998,7 @@ function pullFastForward(
     }
 
     const after = mustGit(boardPath, ["rev-parse", "HEAD"]).trim();
-    const result: FfPullResult & { heads?: FfPullHeads } = { updated: after !== before };
+    const result: ReturnType<typeof pullFastForward> = { updated: after !== before, after };
     if (target !== undefined) result.heads = { before, target, after };
     if (fetchReason !== undefined) result.swallowed = fetchReason;
     return result;
@@ -2967,12 +3017,14 @@ function pullFastForward(
  * against" (the awareness backstop needs both).
  */
 export function unpushedCount(boardPath: string): number | null {
-  const boardRef = boardRefOf(boardPath);
-  if (runGit(boardPath, ["rev-parse", "--verify", "--quiet", `refs/remotes/${boardRef}`]).status !== 0) {
-    return null;
+  const ref = `refs/remotes/${boardRefOf(boardPath)}`;
+  const args = ["rev-list", "--count", `${ref}..HEAD`];
+  const counted = runGit(boardPath, args);
+  if (counted.status !== 0) {
+    if (runGit(boardPath, ["rev-parse", "--verify", "--quiet", ref]).status !== 0) return null;
+    throw classifyGitError(failureOf(args, counted));
   }
-  const out = mustGit(boardPath, ["rev-list", "--count", `${boardRef}..HEAD`]).trim();
-  const n = Number.parseInt(out, 10);
+  const n = Number.parseInt(counted.stdout.trim(), 10);
   return Number.isFinite(n) ? n : 0;
 }
 

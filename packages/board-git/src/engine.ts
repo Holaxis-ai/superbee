@@ -6,18 +6,20 @@
 // inverted dependency the board-git extraction plan names. A0 un-inverted it; A1 moved the
 // result here. Command UX (arg parsing, envelopes, help text, exit mapping) stays in the CLI;
 // nothing here renders, resolves invocations, or touches exit codes.
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
 import {
   BOARD_REMOTE,
   BUNDLE_DIRS,
   bundleDirNameForProject,
+  checkoutFacts,
   clearStaleSyncRebaseMarker,
   detectStaleRebase,
   isRecoverableStandaloneBoardCheckout,
   repoTopLevel,
   runGit,
+  type CheckoutFacts,
   type DocChange,
   type ProvisionOutcome,
 } from "./porcelain.js";
@@ -33,17 +35,18 @@ function realOrSame(p: string): string {
 }
 
 /**
- * True when `p` is inside a LINKED git worktree: its per-worktree git dir differs from the shared
- * common dir. A standalone repo — including an unrelated nested repo at the bundle path — resolves
- * both to the same directory.
+ * True for a LINKED git worktree: its per-worktree git dir differs from the shared common dir. A
+ * standalone repo, including an unrelated nested one at the bundle path, has one directory for both.
  */
-function isLinkedWorktree(p: string): boolean {
-  const r = runGit(p, ["rev-parse", "--absolute-git-dir", "--git-common-dir"]);
-  if (r.status !== 0) return false;
-  const [gitDirRaw, commonDirRaw] = r.stdout.trim().split("\n");
-  if (!gitDirRaw || !commonDirRaw) return false;
-  const commonDir = path.isAbsolute(commonDirRaw) ? commonDirRaw : path.resolve(p, commonDirRaw);
-  return realOrSame(gitDirRaw) !== realOrSame(commonDir);
+function isLinkedWorktree(checkout: CheckoutFacts): boolean {
+  return realOrSame(checkout.gitDir) !== realOrSame(checkout.commonDir);
+}
+
+/** The conventional board path of the project at `top` when it is its OWN linked-worktree root, or null. */
+function linkedBoardCheckout(top: string): string | null {
+  const boardPath = path.join(top, bundleDirNameForProject(top));
+  const board = checkoutFacts(boardPath);
+  return board && realOrSame(board.top) === realOrSame(boardPath) && isLinkedWorktree(board) ? boardPath : null;
 }
 
 /** True for git's linked-worktree/submodule marker shape: a `.git` FILE, not a directory. */
@@ -84,9 +87,9 @@ function retargetStaleBoardInteriorByPath(dir: string): string | null {
  */
 export function retargetBoardInterior(dir: string): string {
   try {
-    const top = repoTopLevel(dir);
-    if (top && BUNDLE_DIRS.includes(path.basename(top) as (typeof BUNDLE_DIRS)[number]) && isLinkedWorktree(top)) {
-      return path.dirname(top);
+    const checkout = checkoutFacts(dir);
+    if (checkout && BUNDLE_DIRS.includes(path.basename(checkout.top) as (typeof BUNDLE_DIRS)[number]) && isLinkedWorktree(checkout)) {
+      return path.dirname(checkout.top);
     }
   } catch {
     /* fall through — the normal flow classifies whatever this is */
@@ -104,12 +107,8 @@ export function clearStaleSyncRebaseMarkers(dir: string): void {
     const top = repoTopLevel(dir);
     if (!top) return;
     clearStaleSyncRebaseMarker(top);
-    const candidateBoardPath = path.join(top, bundleDirNameForProject(top));
-    if (!existsSync(candidateBoardPath)) return;
-    const boardTop = repoTopLevel(candidateBoardPath);
-    if (boardTop && realOrSame(boardTop) === realOrSame(candidateBoardPath) && isLinkedWorktree(candidateBoardPath)) {
-      clearStaleSyncRebaseMarker(candidateBoardPath);
-    }
+    const boardPath = linkedBoardCheckout(top);
+    if (boardPath) clearStaleSyncRebaseMarker(boardPath);
   } catch {
     /* best-effort: a marker left here only makes a later hand-started rebase read as sync's own */
   }
@@ -135,12 +134,8 @@ export function wedgedBoardRebase(dir: string): string | null {
     const top = repoTopLevel(dir);
     if (!top) return null;
     if (isRecoverableStandaloneBoardCheckout(top)) return top;
-    const candidateBoardPath = path.join(top, bundleDirNameForProject(top));
-    if (!existsSync(candidateBoardPath)) return null;
-    const boardTop = repoTopLevel(candidateBoardPath);
-    if (!boardTop || realOrSame(boardTop) !== realOrSame(candidateBoardPath)) return null;
-    if (!isLinkedWorktree(candidateBoardPath)) return null;
-    return detectStaleRebase(candidateBoardPath) ? candidateBoardPath : null;
+    const boardPath = linkedBoardCheckout(top);
+    return boardPath && detectStaleRebase(boardPath) ? boardPath : null;
   } catch {
     return null;
   }
