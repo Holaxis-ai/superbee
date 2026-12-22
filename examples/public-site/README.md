@@ -45,6 +45,14 @@ or heading stops the build.
   Its description is public too.
   To leave the Skill out completely, remove its page, the `skills` list and `origin`.
 
+## Customize the layout
+
+For a custom design, replace `const layout = undefined;` in `build.mjs` with
+`import { layout } from "./layout.mjs";`. Export one trusted function from that local
+file and keep it with your site. Preview, build and verification all use it. See the
+[Publisher layout example](https://github.com/Holaxis-ai/superbee/tree/main/packages/publisher#customize-a-page-layout).
+Review rendered pages after changing this code. The input digest only covers publication data.
+
 ## Review a change
 
 1. Move any previous `preview/` aside. Run `npm run review` and serve `preview/` locally.

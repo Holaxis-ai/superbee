@@ -15,7 +15,9 @@ const required = (value) => {
 function normalize(site) {
   const { title, pages, base = "/", edition, home, htmlDir = "pages", markdownDir = "text" } = site;
   const profile = declaration(site);
-  const { pageNavigation = false } = site;
+  const { pageNavigation = false, contents = "menu" } = site;
+  if (contents !== "menu" && contents !== "home") throw Error("Invalid contents placement");
+  if (contents === "home") profile.contents = contents;
   if (typeof pageNavigation !== "boolean") throw Error("Invalid page navigation");
   if (pageNavigation) profile.pageNavigation = true;
   if (
@@ -216,10 +218,13 @@ export function prepareSite(site, reviewed, assets = new Map(), layout) {
         Object.freeze({ ...links[source], fragments: Object.freeze([...fragments]) }),
       ),
     );
+    const isHome = pages[i]?.id === home;
     return shell({
       base,
       title,
       menu,
+      homeContents: input.contents === "home",
+      isHome,
       outline,
       backlinks,
       row: catalog[i],
@@ -227,7 +232,7 @@ export function prepareSite(site, reviewed, assets = new Map(), layout) {
       script,
       search: input.capabilities?.includes("search"),
       layout,
-      context: layout && { page: links[i] ?? null, navigation, isHome: pages[i]?.id === home },
+      context: layout && { page: links[i] ?? null, navigation, isHome },
     });
   };
   for (const [i, p] of pages.entries()) {

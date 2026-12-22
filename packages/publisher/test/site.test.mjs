@@ -23,6 +23,43 @@ test("one route map serves native links and machine-readable files under a subpa
     assert.ok(files.get("index.html").includes(url) && files.get("llms.txt").includes(md));
   }
 });
+test("one home directory serves nested pages without changing their other routes", () => {
+  const site = { ...manual(), pageNavigation: true, audience: "public", capabilities: ["search", "webmcp"] };
+  site.pages[0].title = "A <winter> guide";
+  site.pages[1].group = "Fruit & trees";
+  site.pages.push({ id: "appendix", title: "Appendix", listed: false, body: "Other notes" });
+  assert.throws(() => fingerprint({ ...site, contents: true }), /Invalid contents/);
+  assert.deepEqual(local({ ...site, contents: "menu" }), local(site));
+  for (const home of [undefined, "guide/start"]) {
+    const original = { ...site, home };
+    const shared = { ...original, contents: "home" };
+    const layout = home ? ({ contentHtml }) => ({ mainHtml: contentHtml }) : undefined;
+    const reviewed = fingerprint(original);
+    assert.throws(() => build(shared, reviewed), /changed since review/);
+    const files = build(shared, fingerprint(shared), undefined, layout);
+    const before = build(original, reviewed, undefined, layout);
+    assert.deepEqual([...files.keys()], [...before.keys()]);
+    const root = files.get("index.html");
+    if (home) assert.equal(root, files.get("pages/guide/start/index.html"));
+    const document = new JSDOM(root).window.document;
+    const directory = document.getElementById("contents/");
+    assert.deepEqual([...directory.querySelectorAll("a")].map(a => a.textContent), ["A <winter> guide", "Picking pears"]);
+    assert.equal(directory.querySelector("strong").textContent, "Fruit & trees");
+    assert.equal(directory.querySelector("[aria-current]")?.textContent, home && site.pages[0].title);
+    for (const [path, body] of files) {
+      if (!path.endsWith(".html")) assert.equal(body, before.get(path));
+      else if (body !== root) {
+        const doc = new JSDOM(body).window.document;
+        const contents = doc.querySelector('nav a[href="/manual/#contents/"]');
+        assert.equal(contents.textContent, "Contents");
+        assert.equal(doc.querySelectorAll("nav a").length, 2);
+        const old = new JSDOM(before.get(path)).window.document;
+        assert.equal(doc.querySelector("footer").innerHTML, old.querySelector("footer").innerHTML);
+        assert.equal(doc.querySelector("main").innerHTML, old.querySelector("main").innerHTML);
+      }
+    }
+  }
+});
 test("approved digest binds content and order. Failed builds leave prior output unchanged", () => {
   const site = manual(),
     digest = fingerprint(site),
