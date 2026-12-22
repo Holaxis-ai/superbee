@@ -11,7 +11,7 @@
     "verify": "node build.mjs --verify"
   },
   "dependencies": {
-    "@superbee/core": "0.4.12-pre.16",
-    "@superbee/publisher": "0.4.12-pre.16"
+    "@superbee/core": "0.4.12-pre.17",
+    "@superbee/publisher": "0.4.12-pre.17"
   }
 }

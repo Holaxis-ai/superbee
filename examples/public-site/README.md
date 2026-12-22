@@ -45,6 +45,26 @@ or heading stops the build.
   Its description is public too.
   To leave the Skill out completely, remove its page, the `skills` list and `origin`.
 
+## Publish a larger collection
+
+The small guide keeps its menu on every page and downloads the search data together.
+For a larger collection, add these two fields to `site.json` and review the site again.
+
+```json
+{
+  "contents": "home",
+  "searchSource": "indexed"
+}
+```
+
+**Contents** now links to one directory below the home article. It works without
+JavaScript. Use `"contents": "menu"` to restore the full menu on each page.
+
+With search or WebMCP enabled, Publisher builds an index so the browser can fetch
+just the relevant parts and matching pages. Deploy the entire output together and
+serve Markdown unchanged. If a browser has an older copy open during an update,
+reload the page to pick up the new index. Omit `searchSource` for the small guide.
+
 ## Customize the layout
 
 For a custom design, replace `const layout = undefined;` in `build.mjs` with
@@ -90,7 +110,9 @@ previous site so files missing from the new build are removed.
 
 Run this from the same checkout with the same lockfile. It checks the reviewed digest,
 rebuilds in memory and compares the pages, assets and downloads with the live site.
-It never uploads files.
+It sends up to eight requests at a time and never uploads files. For a host that
+requires serial requests, pass `{ concurrency: 1 }` as the third argument to
+`verifySite` in [build.mjs](build.mjs).
 
 ```sh
 npm run verify -- https://guide.example
