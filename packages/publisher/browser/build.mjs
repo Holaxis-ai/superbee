@@ -45,6 +45,7 @@ async function asset(name, entry, define) {
 }
 const source = await Promise.all([
   asset("engine", "engine"),
+  asset("indexed", "indexed"),
   asset("start", "start", { TOOLS: JSON.stringify(tools), SEARCH: "false" }),
   asset("reader", "start", { TOOLS: "null", SEARCH: "true" }),
   asset("both", "start", { TOOLS: JSON.stringify(tools), SEARCH: "true" }),

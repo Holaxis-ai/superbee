@@ -201,7 +201,7 @@ export function prepareSite(site, reviewed, assets = new Map(), layout) {
       }),
     );
   const readPage = pageReader(documents);
-  const script = input.capabilities?.length && browserAssets(files, input, readPage);
+  const script = input.capabilities?.length && browserAssets(files, input, readPage, catalog);
   // Only expose prepared public values to the site. Keep the search catalog private to the build.
   if (layout !== undefined && typeof layout !== "function") throw TypeError("Expected a layout function");
   const links =

@@ -53,6 +53,7 @@
     "dist/assets.js",
     "dist/registration.js",
     "agents.mjs",
+    "search-index.mjs",
     "NOTICE",
     "LICENSE",
     "webmcp.d.mts",

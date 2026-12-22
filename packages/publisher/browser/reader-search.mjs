@@ -47,9 +47,10 @@ export function installSearch(form, site) {
     const { signal } = pending;
     status.textContent = "Searching…";
     try {
-      const { run, page, tokenize } = await site();
+      const { run, tokenize } = await site();
       if (signal.aborted) return;
-      const answer = await run("documents.search.v1", { query }, signal);
+      const pages = new Map();
+      const answer = await run("documents.search.v1", { query }, signal, pages);
       if (signal.aborted) return;
       if (!answer.ok) {
         if (answer.error.code === "invalid_input" || answer.error.code === "result_too_large") {
@@ -63,7 +64,7 @@ export function installSearch(form, site) {
         : total === 1 ? "1 result." : `${total} results.`;
       status.textContent = total ? (match.fallbackUsed ? "Partial matches. " : "") + count : "No matching pages.";
       for (const hit of hits) {
-        const { frontmatter: { title, url }, body } = page(hit.id);
+        const { frontmatter: { title, url }, body } = pages.get(hit.id);
         const link = form.ownerDocument.createElement("a");
         link.href = url;
         link.textContent = title;

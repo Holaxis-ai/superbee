@@ -1,5 +1,5 @@
-import { memorySearchSource, tokenize } from "@superbee/core/search";
-import { documentsRead, documentsSearch, runOperation } from "@superbee/operations";
+import { memorySearchSource } from "@superbee/core/search";
+import { runtime } from "./runtime.mjs";
 
 export function open(documents, key) {
   const rows = new Map(documents.map(({ version, ...doc }) => [doc.id, { doc, version }]));
@@ -12,15 +12,10 @@ export function open(documents, key) {
   let search;
   const ports = {
     store,
+    page: (id) => rows.get(id).doc,
     get search() {
       return (search ??= memorySearchSource(documents, { key }));
     },
   };
-  const operations = new Map([documentsRead, documentsSearch].map((op) => [op.id, op]));
-  const run = (id, input, signal) =>
-    runOperation(operations.get(id), input, ports, {
-      signal,
-      deadline: new Date(Date.now() + 10_000),
-    });
-  return { run, tokenize, page: (id) => rows.get(id).doc };
+  return runtime(() => ports);
 }
