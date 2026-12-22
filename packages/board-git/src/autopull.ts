@@ -206,13 +206,13 @@ export async function pullBoardAndRecord(
   // Successful pull: mirror sync's step 5 — cursor-based delta (self-inclusive; the render
   // filters self-authored rows), cursor advanced to the post-pull HEAD, cache refreshed.
   const postPullHead = ff.after!;
-  const delta = baseline === postPullHead ? { ok: true as const, changes: [] } : changesSince(boardPath, baseline);
+  const delta = baseline === postPullHead ? { ok: true as const, changes: [] } : changesSince(boardPath, baseline, postPullHead);
   if (delta.ok) {
     await store.writeCursor(key, { tier: "git", token: postPullHead });
     await store.writeCache(key, {
       updatedAt: now().toISOString(),
       delta: toDeltaRows(delta.changes),
-      unpushedCount: unpushedCount(boardPath) ?? 0,
+      unpushedCount: unpushedCount(boardPath, ff.branch) ?? 0,
       uncommittedCount: countUncommitted(boardPath),
     });
   } else {
@@ -221,7 +221,7 @@ export async function pullBoardAndRecord(
     await store.recordReanchor(
       key,
       { tier: "git", token: postPullHead },
-      { unpushedCount: unpushedCount(boardPath) ?? 0, uncommittedCount: countUncommitted(boardPath) },
+      { unpushedCount: unpushedCount(boardPath, ff.branch) ?? 0, uncommittedCount: countUncommitted(boardPath) },
       now,
     );
   }

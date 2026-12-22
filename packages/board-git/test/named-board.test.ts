@@ -84,6 +84,7 @@ test("named boards: a standalone clone of a declared board-<name> branch is its 
     assert.deepEqual(provisionBoardWorktree(root, { allowLocalBranch: false, ensureIgnore: true }), {
       kind: "already",
       boardPath: root,
+      branch: NAME,
     });
     assert.equal(existsSync(path.join(root, BUNDLE_DIR)), false, "never creates a nested bundle worktree");
     assert.equal(resolveOriginRef(root), git(topo.origin, ["rev-parse", NAME]).trim());

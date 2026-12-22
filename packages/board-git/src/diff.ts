@@ -96,16 +96,16 @@ export type ChangesSinceOutcome =
   | { ok: false; reason: "dangling" };
 
 /**
- * The enriched delta feed since a cursor token — {@link diffDocsBetween} over `<token>..HEAD`,
+ * The enriched delta feed since a cursor token: {@link diffDocsBetween} over `<token>..<to>`,
  * guarded by `git cat-file -e <token>^{commit}` so a rewritten-away cursor reports `dangling`
  * instead of a fatal `Invalid revision range` — the honest re-anchor path is the CURSOR module's
  * job.
  */
-export function changesSince(boardPath: string, token: string): ChangesSinceOutcome {
+export function changesSince(boardPath: string, token: string, to: string = "HEAD"): ChangesSinceOutcome {
   if (runGit(boardPath, ["cat-file", "-e", `${token}^{commit}`]).status !== 0) {
     return { ok: false, reason: "dangling" };
   }
-  return { ok: true, changes: diffDocsBetween(boardPath, token, "HEAD") };
+  return { ok: true, changes: diffDocsBetween(boardPath, token, to) };
 }
 
 // ── the receipt's origin-side delta (moved from the CLI's sync command, board-git A1) ─────────

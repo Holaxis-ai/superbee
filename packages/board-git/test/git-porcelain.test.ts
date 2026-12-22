@@ -52,6 +52,9 @@ import {
   plantStagedUserCode,
   plantNonEmptyBundleDir,
   originBoardHead,
+  PRIVATE_BRANCH,
+  plantPrivateBranch,
+  withBranchSwitch,
   type BoardRepo,
 } from "./git-harness.js";
 
@@ -83,6 +86,8 @@ import {
   push,
   ffPull,
   ffPullWithHeads,
+  pullBoardAndRecord,
+  type SyncStore,
   checkoutDocsBetween,
   changesSince,
   diffDocsBetween,
@@ -292,6 +297,36 @@ test("ffPull swallow matrix: detached HEAD in the board worktree", async () => {
     assert.deepEqual(ffPull(topo.a.board), { updated: false, swallowed: "detached-head" });
   } finally {
     await topo.cleanup();
+  }
+});
+
+test("ffPull: a checkout off its board branch is never fast-forwarded, however late it was switched", { skip: process.platform === "win32" }, async () => {
+  const moments = [undefined, { when: "after", call: " fetch --prune origin " }, { when: "before", call: " merge --ff-only " }] as const;
+  for (const at of moments) {
+    const topo = await makeTwoCloneTopology();
+    try {
+      await modifyBoardDoc(topo.a, "tasks/seed-one", { body: "# pushed\n" });
+      commitBoard(topo.a, "board: A edits");
+      pushBoard(topo.a);
+      const board = topo.b.board;
+      const other = plantPrivateBranch(board, {});
+      const history = () => git(board, ["log", "-g", "--format=%H %gs", PRIVATE_BRANCH]);
+      const before = history();
+      const written: string[] = [];
+      const store = new Proxy({}, {
+        get: (_target, name) => async () => { if (name !== "readCursor") written.push(String(name)); return null; },
+      }) as SyncStore;
+      const pull = () => pullBoardAndRecord(store, board, "key");
+      if (at === undefined) git(board, ["checkout", "-q", PRIVATE_BRANCH]);
+      const result = at === undefined ? await pull() : await withBranchSwitch(board, at, pull);
+      assert.deepEqual(result, { swallowed: "branch-moved", refreshed: false });
+      assert.deepEqual(written, [], "no cursor or cache claims a pull");
+      assert.equal(git(board, ["rev-parse", PRIVATE_BRANCH]).trim(), other, "the other branch holds what it held");
+      if (at?.when !== "before") assert.equal(history(), before, "and never moved");
+      assert.equal(git(board, ["status", "--porcelain", "--untracked-files=no"]), "", "its files did not change either");
+    } finally {
+      await topo.cleanup();
+    }
   }
 });
 
@@ -542,7 +577,7 @@ test("provision: standalone root checkout of tracked origin/board is the board w
     git(topo.dir, ["clone", "--no-local", "--branch", BOARD_BRANCH, topo.origin, root]);
 
     const outcome = provisionBoardWorktree(root, { allowLocalBranch: false, ensureIgnore: true });
-    assert.deepEqual(outcome, { kind: "already", boardPath: root });
+    assert.deepEqual(outcome, { kind: "already", boardPath: root, branch: BOARD_BRANCH });
     assert.equal(existsSync(path.join(root, BUNDLE_DIR)), false, "never creates a nested bundle worktree");
   } finally {
     await topo.cleanup();

@@ -19,7 +19,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile, unlink, realpath, readFile } from "node:fs/promises";
-import { mkdtempSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -616,4 +616,55 @@ export function publishNamedBoard(topo: TwoCloneTopology, name: string, marker?:
   git(seed, ["add", "-A"]);
   git(seed, ["commit", "--allow-empty", "-m", `board: declare ${name}`]);
   git(seed, ["push", "origin", name]);
+}
+
+/** The branch {@link plantPrivateBranch} makes: someone's own work in the board's clone. */
+export const PRIVATE_BRANCH = "private";
+
+/**
+ * Plant a branch in the board's clone that no sync may move or publish: the board's commits plus one
+ * that adds or replaces `files`. Returns its commit; the board stays checked out.
+ */
+export function plantPrivateBranch(board: string, files: Record<string, string>): string {
+  const on = git(board, ["symbolic-ref", "--short", "HEAD"]).trim();
+  git(board, ["checkout", "-q", "--no-track", "-b", PRIVATE_BRANCH]);
+  for (const [name, text] of Object.entries(files)) writeFileSync(path.join(board, name), text);
+  if (Object.keys(files).length > 0) {
+    git(board, ["add", "--", ...Object.keys(files)]);
+    git(board, ["commit", "-q", "-m", "private work"]);
+  }
+  const tip = git(board, ["rev-parse", "HEAD"]).trim();
+  git(board, ["checkout", "-q", on]);
+  return tip;
+}
+
+/**
+ * Run `body` while another process checks out {@link PRIVATE_BRANCH} in `board` right before, or right
+ * after, the first git call whose arguments contain `call` (or the `nth`). That process also leaves an untracked
+ * `private-draft.md`, and runs `git <then>` when given. Fails when the switch never happened, so a test cannot pass without it.
+ */
+export async function withBranchSwitch<T>(
+  board: string, at: { when: "before" | "after"; call: string; nth?: number; then?: string }, body: () => Promise<T> | T,
+): Promise<T> {
+  const shim = mkdtempSync(path.join(tmpdir(), "board-git-switch-"));
+  const saved = process.env.PATH ?? "";
+  const done = path.join(shim, "done");
+  const act = `case " $* " in *'${at.call}'*) echo >> '${shim}/seen'; [ "$(wc -l < '${shim}/seen')" -ne ${at.nth ?? 1} ] || {
+  git -C '${board}' checkout -q ${PRIVATE_BRANCH} >&2; echo $? > '${done}'
+  echo draft > '${board}/private-draft.md'; ${at.then === undefined ? ":" : `git -C '${board}' ${at.then} >&2`}
+};; esac`;
+  writeFileSync(
+    path.join(shim, "git"),
+    `#!/bin/sh\nPATH='${saved}'\n${at.when === "before" ? `${act}\nexec git "$@"` : `git "$@"\nstatus=$?\n${act}\nexit $status`}\n`,
+    { mode: 0o755 },
+  );
+  process.env.PATH = `${shim}${path.delimiter}${saved}`;
+  try {
+    const result = await body();
+    if (!existsSync(done) || readFileSync(done, "utf8").trim() !== "0") throw new Error(`the checkout never switched ${at.when} '${at.call}'`);
+    return result;
+  } finally {
+    process.env.PATH = saved;
+    rmSync(shim, { recursive: true, force: true });
+  }
 }
