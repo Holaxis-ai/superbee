@@ -39,7 +39,6 @@ import {
 import {
   createBoardRootCommit,
   createRemovalCommit,
-  fetchRebase,
   fetchBoard as fetchRemoteBoard,
   rebaseResolving,
   identityFlags,
@@ -180,30 +179,6 @@ test("createBoardRootCommit + createRemovalCommit: both plumbing commits succeed
 });
 
 // ── the CONVERGING rebase also creates commits — the design constraint's open question, answered ──
-
-test("fetchRebase: a clean different-doc REPLAY creates a new commit whose COMMITTER is the synthetic identity when resolution fails (converge/rebase answer: YES, guarded)", async () => {
-  const topo = await makeTwoCloneTopology();
-  try {
-    // A pushes first; B's local commit is now NOT a descendant of the moved origin/board — a
-    // genuine fork requiring a real REPLAY (not a fast-forward, which would need no identity at all).
-    await divergeDifferentDoc(topo);
-    const preReplayHead = git(topo.b.board, ["rev-parse", "HEAD"]).trim();
-
-    const outcome = await withNoGitIdentity(() => fetchRebase(topo.b.board));
-    assert.equal(outcome.status, "clean");
-
-    const postReplayHead = git(topo.b.board, ["rev-parse", "HEAD"]).trim();
-    assert.notEqual(postReplayHead, preReplayHead, "genuinely replayed, not fast-forwarded");
-    const { author, committer } = identityOf(topo.b.board);
-    // git rebase PRESERVES the original commit's AUTHOR and sets only the COMMITTER to whoever ran
-    // the replay — the harness planted this commit as "bob" (divergeDifferentDoc); no doc-level
-    // actor context flows into a rebase replay, so the committer is the literal fallback.
-    assert.equal(author, "bob <bob@example.invalid>", "author preserved from the original local commit");
-    assert.equal(committer, "superbee <superbee@superbee.invalid>", "committer is the synthetic fallback");
-  } finally {
-    await topo.cleanup();
-  }
-});
 
 test("rebaseResolving: a resolved conflict whose replayed commit SURVIVES non-empty (the --continue path, not just --skip) also gets the synthetic committer identity when resolution fails", async () => {
   const topo = await makeTwoCloneTopology();

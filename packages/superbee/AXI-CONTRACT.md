@@ -136,11 +136,25 @@ overlap. A sync that finds another one running waits up to 15 seconds, or about 
 deadline (the turn-end hook), then exits 0 with a skipped receipt: `status: skipped`,
 `reason: sync_busy`, `holder_pid`, `waited_ms`, and help saying the documents stay in the folder
 for the next sync. Document writes are ordered around the steps that move worktree files (stage and
-commit, rebase, abort, fast-forward), never inside them. A rebase a killed sync left is aborted by
-the next sync; a rebase a person started is refused with CONFLICT `reason: rebase_in_progress` and
-never touched. A lock whose holder is gone but cannot be reclaimed is CONFLICT
-`reason: lock_orphaned`, naming the lock to delete. Evidence:
-`packages/cli/test/sync-folder-lock.test.ts`.
+commit, replay and move, fast-forward), never inside them.
+
+Sync does not overwrite a file saved since its last commit, whichever program saved it: the edit is
+committed and sent, stays in place, or becomes a saved copy the receipt names. If saves keep
+arriving, sync stops after 5 attempts with RUNTIME `reason: folder_kept_changing` (exit 1). A file
+Git ignores, where a teammate added a file of the same name, is CONFLICT
+`reason: ignored_file_in_the_way` naming the `path` (exit 5) on a full sync and on `--pull-only`; a
+background pull leaves the board as it is and its command succeeds. A move that fails for any other
+reason stops the sync and commits nothing (`reason: move_failed`, exit 1). A person's Git hooks do not
+run for the replay or the move.
+
+Sync never rebases in the board folder. A Git rebase it finds there, a person's or one an older
+version was killed in, is refused with CONFLICT `reason: rebase_in_progress` and left as it is; the
+help gives the commands that end it and says which edits they discard. An unfinished merge,
+cherry-pick or revert there is CONFLICT `reason: unfinished_git_operation`, with the same kind of help.
+
+A lock whose holder is gone but cannot be reclaimed is CONFLICT `reason: lock_orphaned`, naming the
+lock to delete. Evidence: `packages/cli/test/sync-folder-lock.test.ts` and
+`packages/cli/test/sync-live-edits.test.ts`.
 
 ## Kind field types are additive
 

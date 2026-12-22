@@ -79,10 +79,8 @@ import {
   gitDirMarkerPath,
   writeGitDirMarker,
   detectStaleRebase,
-  abortStaleRebase,
   stageAndCommit,
   malformedOutgoingDocuments,
-  fetchRebase,
   push,
   ffPull,
   ffPullWithHeads,
@@ -499,51 +497,7 @@ test("ffPull: the receipt excludes a local document committed by post-merge", as
 
 // ── conflict: detect + collect + CLEAN abort (adjudication A — zero data movement) ─
 
-test("fetchRebase: same-doc divergence → conflict DETECTED, ids collected, clean abort, worktree pristine, NO export file", async () => {
-  const topo = await makeTwoCloneTopology();
-  try {
-    const d = await divergeSameDoc(topo);
-    const r = fetchRebase(topo.b.board);
-    assert.deepEqual(r, { status: "conflict", conflictedDocIds: ["tasks/seed-one"] });
-    assert.ok(!isMidRebase(topo.b), "no mid-rebase state left behind");
-    assert.equal(porcelain(topo.b.board).length, 0, "worktree pristine (no export/untracked files)");
-    assert.equal(boardHead(topo.b), d.bHead, "local board HEAD restored — zero data movement");
-    assert.match(await readBoardFile(topo.b, d.docPath), /changed by B/, "B's version untouched");
-  } finally {
-    await topo.cleanup();
-  }
-});
-
-test("fetchRebase: different-doc divergence replays cleanly (no conflict)", async () => {
-  const topo = await makeTwoCloneTopology();
-  try {
-    await divergeDifferentDoc(topo);
-    assert.deepEqual(fetchRebase(topo.b.board), { status: "clean" });
-    assert.ok(!isMidRebase(topo.b));
-    // Both sides' edits are present after the replay.
-    assert.match(await readBoardFile(topo.b, "tasks/seed-one.md"), /changed by A/);
-    assert.match(await readBoardFile(topo.b, "tasks/seed-two.md"), /changed by B/);
-  } finally {
-    await topo.cleanup();
-  }
-});
-
 // ── stale-rebase detect + abort (consumed at sync entry, adjudication C) ──────
-
-test("detectStaleRebase/abortStaleRebase: a wedged mid-rebase worktree is detected and aborted clean", async () => {
-  const topo = await makeTwoCloneTopology();
-  try {
-    const d = await wedgeMidRebase(topo);
-    assert.equal(detectStaleRebase(topo.b.board), true);
-    abortStaleRebase(topo.b.board);
-    assert.equal(detectStaleRebase(topo.b.board), false);
-    assert.ok(!isMidRebase(topo.b));
-    assert.equal(porcelain(topo.b.board).length, 0, "pristine after abort");
-    assert.equal(boardHead(topo.b), d.bHead, "restored to the pre-rebase local tip");
-  } finally {
-    await topo.cleanup();
-  }
-});
 
 // ── GIT_BUSY: structured retry envelope against the held-index.lock fixture ───
 

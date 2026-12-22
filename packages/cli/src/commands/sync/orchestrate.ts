@@ -3,7 +3,7 @@ import { resolveActor } from "../../actor.js";
 import { detectBoardChannel } from "../../board-runtime.js";
 import { provisionBoardWorktree } from "../../board-runtime.js";
 // `superbee sync` — the entry flow, composed of explicit phases:
-// heal → detect → provision → commit → pull → push → receipt (`--pull-only` skips commit + push).
+// detect → provision → commit → pull → push → receipt (`--pull-only` skips commit + push).
 //
 // COMMAND LAYER ONLY: this module composes `@superbee/board-git`'s exported vocabulary
 // plus the CLI's store wiring (`cursor.ts`), never re-implementing git plumbing or the
@@ -29,17 +29,14 @@ import {
   checkoutDocsBetween,
   countUncommitted,
   boardTip,
-  abortStaleRebase,
   boardGitCommonDir,
+  discardReplay,
   fetchBoard,
   rebaseResolving,
   ffPull,
   ffPullWithHeads,
   hasLocalOnlyBundle,
-  syncStartedRebase,
   wedgedBoardRebase,
-  clearStaleSyncRebaseMarker,
-  clearStaleSyncRebaseMarkers,
   inTreeFetchAndRecord,
   fetchOrigin,
   isBoardGitError,
@@ -47,6 +44,8 @@ import {
   push,
   repoTopLevel,
   resolveBundleKey,
+  ignoredFileError,
+  rebaseInProgress,
   requireBoardBranch,
   resolveOriginRef,
   retargetBoardInterior,
@@ -84,7 +83,7 @@ import {
 import { removeCarriedCopies, unsettledConflicts, unsettledRow, type SettledClaim } from "../../saved-conflicts.js";
 import { showIncoming } from "./show-incoming.js";
 import { SYNC_GATE_CONFIG, declaredSyncGate, runSyncGate } from "./gate.js";
-import { ffSwallowToError, rebaseInProgressRefusal, syncOutcomeError, syncOutcomeLine, withSharingDetails } from "../../sync-outcomes.js";
+import { ffSwallowToError, syncOutcomeError, syncOutcomeLine, withSharingDetails } from "../../sync-outcomes.js";
 import { DEADLINE_SYNC_FOLDER_LOCK_WAIT_MS, SYNC_FOLDER_LOCK_WAIT_MS, withSyncFolderLock, withSyncRootLock } from "./folder-lock.js";
 import { CliError, asHandled, cliErrorFromBoardGit, toExit } from "../../errors.js";
 import { parseLeafOrUsage } from "../../args.js";
@@ -106,7 +105,6 @@ import {
   type ResolvedLocalRoute,
 } from "../../bundle.js";
 import type { BoundBoardOwner } from "../../bound-board-owner.js";
-import { recoverBoundBoardOwner } from "../../bound-board-recovery.js";
 import { commandToken, type CommandPrefix } from "../../command-text.js";
 import { syncEnvelope, withSyncEnvelope } from "../../sync-outcomes.js";
 import { MOVED_MARKER_FILE, movedBoardRefusal, readMovedMarker } from "../../hosted/moved-marker.js";
@@ -780,13 +778,10 @@ async function provisionPhase(run: SyncRun): Promise<SyncBoard | null> {
   }
   const boardPath = outcome.boardPath;
 
-  // THE HEAL-ORDERING EDGE: the entry heal ran BEFORE this worktree was known to be sound — its
-  // worktree-root guard correctly SKIPPED a worktree with stale pointers. The repair just
-  // performed fixes those pointers, so a rebase left wedged INSIDE this worktree would otherwise
-  // go unhealed for the rest of this run. Re-run the SAME entry heal now that the worktree is
-  // structurally sound (best-effort, matching the entry heal's own posture — see its doc comment).
+  // The entry check skipped a worktree whose pointers were stale; they resolve now.
   if (outcome.kind === "repaired") {
-    await healEntry(run);
+    const wedged = wedgedBoardRebase(run.dir);
+    if (wedged !== null) throw withProvisionAnnouncement(toCliError(rebaseInProgress(wedged), "rebase"), outcome);
   }
 
   return { boardPath, key: resolveBundleKey(boardPath), outcome, branch: (outcome.kind === "already" && outcome.branch) || BOARD_BRANCH };
@@ -830,10 +825,10 @@ async function commitLocal(run: SyncRun, board: SyncBoard): Promise<CommitResult
 }
 
 /**
- * The pull phase. Full sync rebases with the CONVERGING conflict mechanic (keep upstream, export
- * local, COMPLETE the rebase — never left mid-state); `--pull-only` ff-only-merges (NEVER
+ * The pull phase. Full sync replays local commits with the CONVERGING conflict mechanic (keep
+ * upstream, export local, then move the board folder once); `--pull-only` ff-only-merges (NEVER
  * rebases, see the module header). A conflicted run is a CONFLICT(5) terminal even though the
- * rebase COMPLETED: the push is deliberately SKIPPED — the documented reconcile chain's next
+ * board MOVED: the push is deliberately SKIPPED — the documented reconcile chain's next
  * `sync` commits the merged version and pushes everything in one pass. Any post-commit failure
  * composes the "work is saved" framing and the honest cache write via
  * {@link throwPostCommitFailure}.
@@ -846,7 +841,10 @@ async function pullPhase(
     const result = await withSyncRootLock(boardPath, () => ffPullWithHeads(boardPath, branch));
     if (result.swallowed) {
       requireBoardBranch(boardPath, branch);
-      throw withProvisionAnnouncement(ffSwallowToError(result.swallowed, run.inv, boardPath), outcome);
+      const refusal = result.blockedBy === undefined
+        ? ffSwallowToError(result.swallowed, run.inv, boardPath)
+        : toCliError(ignoredFileError(result.blockedBy), "merge");
+      throw withProvisionAnnouncement(refusal, outcome);
     }
     return checkoutDocsBetween(boardPath, result.heads);
   }
@@ -855,7 +853,7 @@ async function pullPhase(
 }
 
 /**
- * Fetch and rebase onto the remote board with the converging conflict mechanic — the full sync's
+ * Fetch and replay onto the remote board with the converging conflict mechanic — the full sync's
  * pull, and the re-pull after a lost push race. A conflict is the CONFLICT(5) terminal; nothing
  * is pushed after it.
  */
@@ -864,23 +862,35 @@ async function convergingRebase(run: SyncRun, board: SyncBoard, commitResult: Co
   // Every failure composes in one order: withProvisionAnnouncement, then throwPostCommitFailure.
   const fail = (err: CliError): Promise<never> =>
     throwPostCommitFailure(withProvisionAnnouncement(err, outcome), commitResult.committed, board);
-  let rebaseOutcome: FetchRebaseResolvingOutcome;
+  let rebaseOutcome: Exclude<FetchRebaseResolvingOutcome, { status: "edited" }>;
   try {
-    // The fetch moves no worktree file, so only the rebase holds the root lock writes take.
+    // The fetch moves no worktree file, so only the steps after it hold the root lock writes take.
     fetchBoard(boardPath, networkBudget(run, NETWORK_TIMEOUT_MS));
     rebaseOutcome = await withSyncRootLock(boardPath, async () => {
-      // A write may have landed while the root lock was free for the fetch; git refuses to
-      // rebase over it, so it joins this run's commit first.
-      const late = await commitLocal(run, board);
-      if (late.committed) {
-        commitResult.committed = true;
-        // One receipt row per document: a later commit's change to it replaces the earlier one.
-        const lateIds = new Set(late.docs.map((doc) => doc.docId));
-        commitResult.docs = [...commitResult.docs.filter((doc) => !lateIds.has(doc.docId)), ...late.docs];
-        commitResult.sha = late.sha;
-      }
       const dir = defaultSyncStore.exportsDir(key);
-      return rebaseResolving(boardPath, dir, (save) => saveBoardConflictCopy(dir, boardPath, save), branch);
+      for (let attempt = 1; ; attempt += 1) {
+        // An editor can save at any moment, and a write can land while the root lock is free for the
+        // fetch. The board never moves over a newer save, so each joins this run's commit first.
+        const late = await commitLocal(run, board);
+        if (late.committed) {
+          commitResult.committed = true;
+          // One receipt row per document: a later commit's change to it replaces the earlier one.
+          const lateIds = new Set(late.docs.map((doc) => doc.docId));
+          commitResult.docs = [...commitResult.docs.filter((doc) => !lateIds.has(doc.docId)), ...late.docs];
+          commitResult.sha = late.sha;
+        }
+        const moved = rebaseResolving(boardPath, dir, (save) => saveBoardConflictCopy(dir, boardPath, save), branch);
+        if (moved.status !== "edited") return moved;
+        if (late.held) throw heldWhilePulling(late.held);
+        // Nothing was left to commit, so what stops the move is not an edit.
+        if (attempt > 1 && !late.committed && moved.refusal) throw moved.refusal;
+        if (attempt === SYNC_MOVE_ATTEMPTS) {
+          throw new CliError("RUNTIME", `files in the board folder kept changing while sync ran, so it stopped before updating them (${attempt} attempts); nothing was overwritten`, {
+            details: { reason: "folder_kept_changing", attempts: attempt, retryable: true },
+            help: `${run.inv} sync`,
+          });
+        }
+      }
     });
   } catch (rawErr) {
     throw await fail(withUpstreamHelp(toCliError(rawErr, "rebase"), run.inv));
@@ -932,6 +942,18 @@ async function deltaPhase(
     { unpushedCount: unpushedCount(boardPath, branch) ?? 0, uncommittedCount: countUncommitted(boardPath) },
   );
   return { originDelta, changes: [], reanchorNote: REANCHOR_NOTE };
+}
+
+/** Commit-and-move rounds per pull: the first, plus one for each time a newer save stopped the move. */
+const SYNC_MOVE_ATTEMPTS = 5;
+
+/** A document saved while sync ran cannot be committed, and a teammate changed it too. */
+function heldWhilePulling(held: readonly HeldDocument[]): CliError {
+  const files = held.map((doc) => doc.relPath).join(", ");
+  return new CliError("CONFLICT", `${files} changed while sync ran and its YAML frontmatter does not parse, so sync left it in place and did not pull`, {
+    details: { held: held.map((doc) => doc.id) },
+    help: `fix the lines between the --- markers of ${files}, then re-run sync`,
+  });
 }
 
 /** Push attempts per sync: the first, plus re-fetch/rebase/re-gate retries after lost races. */
@@ -1124,6 +1146,7 @@ function reportHeld(
     ? "held: nothing was committed or pushed"
     : "held: local commits carry these documents, so nothing was pushed";
   if (notPulled) receipt.pull = `not pulled (${notPulled}); the next sync after the fix pulls`;
+  if (run.settledClaims?.length) receipt.lost_claims_settled = cap(run.settledClaims.map((claim) => ({ ...claim })), run.limit);
   receipt.held_documents = held.map((doc) => ({ id: doc.id, path: doc.relPath, reason: doc.reason, detail: doc.detail }));
   const fix = `fix the lines between the --- markers of ${held.map((doc) => doc.relPath).join(", ")} ` +
     `(quote any value that contains ': '), check with ${run.inv} status, then run ${run.inv} sync`;
@@ -1162,7 +1185,7 @@ async function syncCommand(argv: string[], deps: Partial<SyncCliDeps> = {}): Pro
     return;
   }
 
-  // One sync at a time per clone: everything from the entry heal to the receipt runs under the
+  // One sync at a time per clone: everything from the entry checks to the receipt runs under the
   // board folder's sync lock (see ./folder-lock.ts). Outside a repository there is nothing to lock.
   const commonDir = run.route?.kind === "bound-board" ? run.route.owner.commonGitDir : boardGitCommonDir(run.dir);
   if (commonDir === null) {
@@ -1170,7 +1193,11 @@ async function syncCommand(argv: string[], deps: Partial<SyncCliDeps> = {}): Pro
     return;
   }
   const waitMs = deps.networkDeadline !== undefined ? DEADLINE_SYNC_FOLDER_LOCK_WAIT_MS : SYNC_FOLDER_LOCK_WAIT_MS;
-  const locked = await withSyncFolderLock(commonDir, waitMs, () => syncLocked(run, dispatch));
+  const locked = await withSyncFolderLock(commonDir, waitMs, () => {
+    // Before anything lists worktrees: a sync killed while it made its private checkout can leave a broken one.
+    discardReplay(commonDir);
+    return syncLocked(run, dispatch);
+  });
   if (locked.kind === "busy") {
     stdout(render(withSyncEnvelope({
       sync: "Skipped: another superbee sync is running in this folder. Nothing changed.",
@@ -1183,26 +1210,9 @@ async function syncCommand(argv: string[], deps: Partial<SyncCliDeps> = {}): Pro
   }
 }
 
-/**
- * Abort a rebase a killed sync left in the board checkout; refuse one a person started. Runs only
- * under the folder lock, which proves no live sync owns the rebase.
- */
-async function healEntry(run: SyncRun): Promise<void> {
-  clearStaleSyncRebaseMarkers(run.dir);
-  const wedged = wedgedBoardRebase(run.dir);
-  if (wedged === null) return;
-  if (!syncStartedRebase(wedged)) throw rebaseInProgressRefusal(wedged, run.inv);
-  await withSyncRootLock(wedged, () => abortStaleRebase(wedged));
-}
-
 async function syncLocked(run: SyncRun, dispatch: Extract<SyncDispatch, { kind: "run" }>): Promise<void> {
   const { deps, stdout, inv } = run;
-  if (run.route?.kind === "bound-board" && run.route.readiness === "recovery-pending") {
-    const recoveredOwner = await recoverBoundBoardOwner(run.route.target, run.route.owner, (boardPath, abort) => withSyncRootLock(boardPath, abort), run.inv);
-    run.owner = recoveredOwner;
-    run.route = { ...run.route, readiness: "ready", owner: recoveredOwner };
-  }
-  if (run.route?.kind === "bound-board") clearStaleSyncRebaseMarker(run.route.owner.bundleRoot);
+  if (run.route?.kind === "bound-board" && run.route.readiness === "recovery-pending") throw rebaseInProgress(run.route.owner.bundleRoot);
 
   // Refuse the private-state identity before provisioning, fetching, committing, or publishing.
   // Later phase-local checks retain the invariant across any path re-resolution.
@@ -1222,10 +1232,10 @@ async function syncLocked(run: SyncRun, dispatch: Extract<SyncDispatch, { kind: 
     establishAlreadyNote = ESTABLISH_ALREADY;
   }
 
-  // The entry self-heal: a rebase a killed sync left is aborted BEFORE provisioning is even
-  // checked, let alone the commit phase (see {@link wedgedBoardRebase} for why this must run
-  // BEFORE provisioning); a rebase a person started is refused.
-  if (!run.owner) await healEntry(run);
+  if (!run.owner) {
+    const wedged = wedgedBoardRebase(run.dir);
+    if (wedged !== null) throw rebaseInProgress(wedged);
+  }
 
   // CHANNEL DETECTION — the act-time probe at sync's own resolution point, computed fresh on
   // every run (never cached across a network boundary). Routing is deliberately narrow: ONLY a
@@ -1264,16 +1274,18 @@ async function syncLocked(run: SyncRun, dispatch: Extract<SyncDispatch, { kind: 
   }
   // Before anything moves: a pull could change the document these copies were judged against.
   if (!run.pullOnly) run.settledClaims = await removeCarriedCopies(board.boardPath, board.key, board.branch);
-  const commitResult = await commitPhase(run, board);
-  if (commitResult.held) {
-    await heldRun(run, board, baseline, commitResult.held);
-    return;
-  }
+  let commitResult: CommitResult;
   let checkoutDelta: DocChange[] | null | undefined;
   try {
+    commitResult = await commitPhase(run, board);
+    if (commitResult.held) {
+      await heldRun(run, board, baseline, commitResult.held);
+      return;
+    }
     checkoutDelta = await pullPhase(run, board, commitResult);
-  } catch (error) {
-    // A new conflict in this run ends it here, so its envelope carries the one report of these.
+  } catch (err) {
+    // A run that stops here never reaches its receipt, so its envelope carries the one report of these.
+    const error = isBoardGitError(err) ? cliErrorFromBoardGit(err) : err;
     if (!(error instanceof CliError) || !run.settledClaims?.length) throw error;
     throw new CliError(error.code, error.message, {
       details: { ...error.details, lost_claims_settled: cap(run.settledClaims.map((claim) => ({ ...claim })), run.limit) },

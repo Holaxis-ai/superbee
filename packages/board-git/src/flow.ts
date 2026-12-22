@@ -17,9 +17,9 @@ import {
   repoTopLevel,
   runGit,
   withIgnoreEntries,
-  type ResolvedConflict,
   type BundleDirName,
 } from "./porcelain.js";
+import type { ResolvedConflict } from "./replay.js";
 import { BoardGitError } from "./errors.js";
 
 // ── ref probes ────────────────────────────────────────────────────────────────

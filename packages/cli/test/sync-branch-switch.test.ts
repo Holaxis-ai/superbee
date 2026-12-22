@@ -15,16 +15,12 @@ import {
   BOARD_BRANCH,
   PRIVATE_BRANCH,
   commitBoard,
-  isMidRebase,
   git,
   gitTry,
   makeTwoCloneTopology,
   plantPrivateBranch,
   publishNamedBoard,
-  readBoardFile,
-  wedgeMidRebase,
   withBranchSwitch,
-  worktreeGitPath,
   writeBoardDoc,
   type BoardRepo,
   type TwoCloneTopology,
@@ -99,14 +95,10 @@ function assertStopped(scene: Scene, err: CliError | undefined, committed: boole
   assert.match(err?.help ?? "", new RegExp(`^check out '${scene.branch}' in ${scene.mine.board}, then .*superbee sync$`));
 }
 
-/**
- * Every document is somewhere safe, and the other branch holds exactly its commit; after a `rebase`
- * that Git ran on it, its work on top of the teammate's.
- */
+/** Every document is somewhere safe, and the other branch holds exactly its commit. */
 function assertKept(scene: Scene, privateTip: string, step?: string): void {
   const { board } = scene.mine;
-  if (step === "rebase") assert.ok(has(board, PRIVATE_BRANCH, "private-note.md"), "the other branch keeps its work");
-  else assert.equal(git(board, ["rev-parse", `refs/heads/${PRIVATE_BRANCH}`]).trim(), privateTip, "the other branch did not move");
+  assert.equal(git(board, ["rev-parse", `refs/heads/${PRIVATE_BRANCH}`]).trim(), privateTip, "the other branch did not move");
   // Once the board holds the commit, its staged copy is what lets a checkout go back to the board.
   if (step !== "record") assert.equal(git(board, ["diff", "--cached", "--name-only"]), "", "nothing is left staged");
   assert.ok(existsSync(path.join(board, "private-draft.md")), "the untracked draft is still there");
@@ -166,6 +158,32 @@ for (const shape of ["worktree", "standalone", "named"] as const) {
   });
 }
 
+for (const shape of ["worktree", "standalone", "named"] as const) {
+  for (const at of [{ when: "before", call: " rebase --continue " }, { when: "after", call: " checkout " }, { when: "before", call: " update-ref -m superbee " }] as const) {
+    test(`sync: a switch ${at.when}${at.call}of a conflict leaves a ${shape} board and the other branch alone`, posix, async () => {
+      await withScene(shape, async (scene) => {
+        const { board } = scene.mine;
+        writeFileSync(path.join(scene.theirs.board, "tasks", "seed-one.md"), doc("theirs", "their version"));
+        commitBoard(scene.theirs, "their edit");
+        git(scene.theirs.board, ["push", "-q", "origin", scene.branch]);
+        writeFileSync(path.join(board, "tasks", "seed-one.md"), doc("mine", "my version"));
+        commitBoard(scene.mine, "my edit");
+        // Shares the resolved file with the shared board, so Git would carry a resolution over to it.
+        const privateTip = plantPrivateBranch(board, { "private-note.md": "secret\n", "tasks/seed-one.md": doc("theirs", "their version") });
+        const boardTip = git(board, ["rev-parse", `refs/heads/${scene.branch}`]).trim();
+        const before = originRefs(scene);
+        const { err } = await withBranchSwitch(board, at, () => runSync(scene));
+        assertStopped(scene, err, false);
+        assert.equal(originRefs(scene), before, "nothing was pushed");
+        assert.equal(git(board, ["rev-parse", `refs/heads/${scene.branch}`]).trim(), boardTip, "the board holds what it held");
+        assert.equal(git(board, ["symbolic-ref", "--short", "HEAD"]).trim(), PRIVATE_BRANCH, "the checkout stays where the person put it");
+        assert.equal(git(board, ["status", "--porcelain"]), "?? private-draft.md\n", "its files are its own");
+        assertKept(scene, privateTip);
+      });
+    });
+  }
+}
+
 test("sync: a switch seen before the commit or the rebase means neither touches the other branch", posix, async () => {
   for (const { call, committed } of [{ call: " diff --cached --name-status ", committed: false }, { call: " rev-list --left-right ", committed: true }]) {
     await withScene("worktree", async (scene) => {
@@ -177,26 +195,6 @@ test("sync: a switch seen before the commit or the rebase means neither touches 
       assertKept(scene, privateTip);
       assert.equal(history(), before);
     });
-  }
-});
-
-test("sync: a rebase a killed sync left is dropped without touching a branch checked out since", posix, async () => {
-  const topo = await makeTwoCloneTopology();
-  const home = await mkdtemp(path.join(tmpdir(), "superbee-switch-home-"));
-  try {
-    const { board } = topo.b;
-    const boardTip = (await wedgeMidRebase(topo)).bHead;
-    git(board, ["checkout", "-q", "-f", "--no-track", "-b", PRIVATE_BRANCH]);
-    writeFileSync(path.join(board, "tasks", "seed-two.md"), doc("two", "not committed yet"));
-    const { err } = await runSync({ topo, home, mine: topo.b, theirs: topo.a, branch: BOARD_BRANCH });
-    assert.match(err?.message ?? "", /not checked out to the 'board' branch/);
-    assert.equal(isMidRebase(topo.b), false);
-    assert.equal(git(board, ["symbolic-ref", "--short", "HEAD"]).trim(), PRIVATE_BRANCH);
-    assert.match(await readBoardFile(topo.b, "tasks/seed-two.md"), /not committed yet/);
-    assert.equal(git(board, ["rev-parse", BOARD_BRANCH]).trim(), boardTip);
-  } finally {
-    await rm(home, { recursive: true, force: true });
-    await topo.cleanup();
   }
 });
 
@@ -247,71 +245,6 @@ test("sync: a switch before the retry of a lost push race stops it", posix, asyn
     assertStopped(scene, err, true);
     assert.equal(originFiles(scene).includes("private-"), false);
     assertKept(scene, privateTip);
-  });
-});
-
-test("sync: a switch while Git replays the board's commits never puts the other branch on the board", posix, async () => {
-  await withScene("worktree", async (scene) => {
-    const { board } = scene.mine;
-    const privateTip = plantPrivateBranch(board, { "private-note.md": "secret\n" });
-    // Git gives the board whatever HEAD holds when a rebase ends; the hook runs after the last replay.
-    const last = "notes/mine.md";
-    const hook = path.join(scene.mine.root, ".git", "hooks", "post-commit");
-    writeFileSync(hook, `#!/bin/sh
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_REFLOG_ACTION
-[ -d '${worktreeGitPath(scene.mine, "rebase-merge")}' ] && git cat-file -e HEAD:${last} 2>/dev/null || exit 0
-git checkout -q ${PRIVATE_BRANCH}; echo draft > private-draft.md
-`);
-    await chmod(hook, 0o755);
-    const before = originRefs(scene);
-    const ambient = process.env.GIT_REFLOG_ACTION;
-    process.env.GIT_REFLOG_ACTION = "someone's script";
-    try {
-      const { err } = await runSync(scene);
-      assertStopped(scene, err, true);
-    } finally {
-      if (ambient === undefined) delete process.env.GIT_REFLOG_ACTION;
-      else process.env.GIT_REFLOG_ACTION = ambient;
-    }
-    assert.ok(existsSync(path.join(board, "private-draft.md")), "the hook switched the branch");
-    assert.equal(originRefs(scene), before, "nothing was pushed");
-    assertKept(scene, privateTip);
-    await rm(hook);
-    await assertRecovers(scene);
-  });
-});
-
-test("sync: a switch right before a rebase that conflicts restores the other branch", posix, async () => {
-  await withScene("worktree", async (scene) => {
-    const privateTip = plantPrivateBranch(scene.mine.board, { "private-note.md": "secret\n", "notes/theirs.md": doc("private", "my own version") });
-    const before = originRefs(scene);
-    const { err } = await withBranchSwitch(scene.mine.board, { when: "before", call: " rebase -X " }, () => runSync(scene));
-    assertStopped(scene, err, true);
-    assert.equal(originRefs(scene), before, "nothing was pushed");
-    assertKept(scene, privateTip);
-    await assertRecovers(scene);
-  });
-});
-
-test("sync: a switch while sync resolves a conflict leaves the board and the other branch alone", posix, async () => {
-  await withScene("worktree", async (scene) => {
-    const { board } = scene.mine;
-    writeFileSync(path.join(scene.theirs.board, "tasks", "seed-one.md"), doc("theirs", "their version"));
-    commitBoard(scene.theirs, "their edit");
-    git(scene.theirs.board, ["push", "-q", "origin", scene.branch]);
-    writeFileSync(path.join(board, "tasks", "seed-one.md"), doc("mine", "my version"));
-    commitBoard(scene.mine, "my edit");
-    const boardTip = git(board, ["rev-parse", BOARD_BRANCH]).trim();
-    // Git lets a checkout carry the resolved file only where the branch has the version being replaced.
-    git(board, ["fetch", "-q", "origin"]);
-    git(board, ["branch", "-q", "--no-track", PRIVATE_BRANCH, `origin/${BOARD_BRANCH}`]);
-    const before = originRefs(scene);
-    const { err } = await withBranchSwitch(board, { when: "after", call: " add -- tasks/seed-one.md " }, () => runSync(scene));
-    assertStopped(scene, err, false);
-    assert.equal(originRefs(scene), before, "nothing was pushed");
-    assert.equal(git(board, ["rev-parse", BOARD_BRANCH]).trim(), boardTip, "the board holds what it held");
-    assert.equal(git(board, ["symbolic-ref", "--short", "HEAD"]).trim(), PRIVATE_BRANCH, "the checkout stays where the person put it");
-    assert.ok(existsSync(path.join(board, "private-draft.md")));
   });
 });
 

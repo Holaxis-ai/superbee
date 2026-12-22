@@ -533,11 +533,8 @@ export function isMidRebase(repo: BoardRepo): boolean {
 }
 
 /**
- * Plant a SAME-DOC divergence and then ACTUALLY start `rebase origin/board` in clone B, leaving its
- * board worktree WEDGED mid-rebase (`rebase-merge` present) — the crash/kill-mid-run state sync
- * entry must self-heal (adjudication C). The rebase carries the marker sync writes while its own
- * rebase runs, so it models a sync killed mid-rebase, not a rebase a person started by hand.
- * Returns the underlying divergence.
+ * Leave clone B's board stopped on a conflict in a rebase, as a person's own rebase does, and as an
+ * older superbee did when it was killed while it rebased in the board folder. Returns the divergence.
  */
 export async function wedgeMidRebase(topo: TwoCloneTopology, docId = "tasks/seed-one"): Promise<Divergence> {
   const d = await divergeSameDoc(topo, docId);
@@ -548,14 +545,7 @@ export async function wedgeMidRebase(topo: TwoCloneTopology, docId = "tasks/seed
   if (!isMidRebase(topo.b)) {
     throw new Error(`wedgeMidRebase: rebase exited ${r.status} but left no rebase-merge state`);
   }
-  markSyncStartedRebase(topo.b.board);
   return d;
-}
-
-/** Leave the marker sync's own rebase carries, so a rebase started here reads as a killed sync's. */
-export function markSyncStartedRebase(checkout: string): void {
-  const rel = git(checkout, ["rev-parse", "--git-path", "superbee-sync-rebase"]).trim();
-  writeFileSync(path.resolve(checkout, rel), "0\n");
 }
 
 // ── concurrent-sync / held index.lock fixture (adjudication B) ────────────────
@@ -701,4 +691,37 @@ export async function withBranchSwitch<T>(board: string, at: BranchSwitch, body:
   const { result, switched } = await withOtherProcess(board, at, body);
   if (!switched) throw new Error(`the checkout never switched ${at.when} '${at.call}'`);
   return result;
+}
+
+/**
+ * Run `body` while the shell script `act` runs once, right before the git call numbered `at` (from 1),
+ * or before every call whose arguments contain `at`. `$CALLER` in it is the process that called git. Resolves to the body's result, every git call the
+ * body made, and how often `act` ran.
+ */
+export async function withActionAtGitCall<T>(
+  act: string, at: number | string, body: () => Promise<T> | T,
+): Promise<{ result: T; calls: string[]; acted: number }> {
+  const shim = mkdtempSync(path.join(tmpdir(), "board-git-act-"));
+  const saved = process.env.PATH ?? "";
+  const [log, count, script, acted] = ["calls", "count", "act.sh", "acted"].map((name) => path.join(shim, name)) as [string, string, string, string];
+  writeFileSync(log, "");
+  writeFileSync(count, "0\n");
+  writeFileSync(acted, "");
+  writeFileSync(script, `${act}\n`);
+  const due = typeof at === "number" ? `[ "$n" -eq ${at} ]` : `case " $* " in *'${at}'*) ;; *) false;; esac`;
+  // One line per call: a commit's message travels on stdin, and no argument holds a newline.
+  writeFileSync(
+    path.join(shim, "git"),
+    `#!/bin/sh\nPATH='${saved}'\nread -r n < '${count}'; n=$((n + 1)); echo "$n" > '${count}'\necho "$*" >> '${log}'\nif ${due}; then echo x >> '${acted}'; CALLER=$PPID sh '${script}' >&2; fi\nexec git "$@"\n`,
+    { mode: 0o755 },
+  );
+  process.env.PATH = `${shim}${path.delimiter}${saved}`;
+  try {
+    const result = await body();
+    const lines = (file: string) => readFileSync(file, "utf8").split("\n").filter(Boolean);
+    return { result, calls: lines(log), acted: lines(acted).length };
+  } finally {
+    process.env.PATH = saved;
+    rmSync(shim, { recursive: true, force: true });
+  }
 }

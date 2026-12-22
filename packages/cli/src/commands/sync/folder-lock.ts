@@ -1,12 +1,13 @@
 // The two locks a Git sync takes, always in this order:
 //
 // 1. The FOLDER lock, one per clone (keyed on the repository's git common-dir), held for the whole
-//    sync: heal, provision, commit, fetch, rebase, push. Two syncs over one board folder never
-//    overlap, so neither aborts, drives or stages into the other's rebase.
+//    sync: provision, commit, fetch, replay, push. Two syncs over one board folder never
+//    overlap, so neither stages into or moves the board under the other.
 // 2. The bundle ROOT lock, the one every document write to the board already holds, held only
-//    around steps that move files in the worktree (stage and commit, rebase, abort, fast-forward).
-//    A document write therefore lands before or after such a step, never inside it. Fetch and
-//    push stay outside it, so a slow network never blocks a write.
+//    around steps that move files in the worktree (stage and commit, replay and move, fast-forward).
+//    A document write therefore lands before or after such a step, never inside it. An editor does
+//    not take this lock; `rebaseResolving` is what keeps its saves. Fetch and push stay outside it,
+//    so a slow network never blocks a write.
 //
 // Nothing holding the root lock may ask for the folder lock: a write waits on the root lock only,
 // and that order is what keeps the pair free of deadlock.

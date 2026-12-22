@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -21,6 +21,7 @@ import { CliError } from "../src/errors.js";
 import { bundleKey, syncExportsDir } from "../src/cursor.js";
 import {
   git,
+  withActionAtGitCall,
   makeTwoCloneTopology,
   modifyBoardDoc,
   readBoardFile,
@@ -844,6 +845,29 @@ test("a new conflict in the run that settles a lost claim still carries the repo
     assert.deepEqual((second.err?.details?.lost_claims_settled as { rows: unknown[] }).rows, [{ id: ID, owner: "agent-a", your_owner: "agent-b" }]);
   } finally {
     await f.cleanup();
+  }
+});
+
+test("a run whose commit stops after settling a lost claim still carries the report", async () => {
+  for (const [what, stop] of [
+    ["an unfinished merge", (board: string) => writeFileSync(path.resolve(board, git(board, ["rev-parse", "--git-path", "MERGE_HEAD"]).trim()), git(board, ["rev-parse", "HEAD"]))],
+    ["the checkout on another branch", undefined],
+  ] as const) {
+    if (stop === undefined && process.platform === "win32") continue;
+    const f = await fixture();
+    try {
+      await claimBoard(f);
+      await f.collide(ID, { frontmatter: { assignee: "agent-a" } as never }, { frontmatter: { assignee: "agent-b" } as never });
+      stop?.(f.topo.b.board);
+      const run = () => runSync(f.homeB, ["--dir", f.topo.b.root]);
+      const stopped = stop ? await run()
+        : (await withActionAtGitCall(`git -C '${f.topo.b.board}' checkout -q -B elsewhere`, " add -A", run)).result;
+      assert.equal(stopped.err?.exitCode, 5, `${what}: ${stopped.err?.message}`);
+      assert.ok(stopped.err?.details?.reason === "unfinished_git_operation" || stopped.err?.details?.state === "board-branch-moved", what);
+      assert.deepEqual((stopped.err?.details?.lost_claims_settled as { rows: unknown[] }).rows, [{ id: ID, owner: "agent-a", your_owner: "agent-b" }], what);
+    } finally {
+      await f.cleanup();
+    }
   }
 });
 

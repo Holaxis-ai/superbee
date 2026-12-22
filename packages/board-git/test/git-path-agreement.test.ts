@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { conceptIdFromPath } from "@superbee/core";
 import {
-  countUncommitted, fetchRebase, fetchBoard as fetchRemoteBoard,
+  countUncommitted, fetchBoard as fetchRemoteBoard,
   rebaseResolving, isConceptDocPath,
   malformedOutgoingDocuments, privateStateInOutgoingWorktree, stageAndCommit, statusRows,
 } from "../src/index.js";
@@ -54,7 +54,7 @@ test("path agreement: status, outgoing checks and commit retain native filenames
   } finally { await topo.cleanup(); }
 });
 
-test("path agreement: detect-only and converging conflicts report the same identities", async () => {
+test("path agreement: a conflict reports each document's own identity", async () => {
   const topo = await makeTwoCloneTopology();
   const exports = await mkdtemp(path.join(tmpdir(), "board-path-exports-"));
   try {
@@ -65,12 +65,7 @@ test("path agreement: detect-only and converging conflicts report the same ident
     await writePaths(topo.a, content("upstream"));
     commitBoard(topo.a, "upstream paths"); pushBoard(topo.a);
     await writePaths(topo.b, content("local"));
-    const before = commitBoard(topo.b, "local paths");
-    const detected = fetchRebase(topo.b.board);
-    assert.equal(detected.status, "conflict");
-    if (detected.status !== "conflict") assert.fail("expected conflicts");
-    assert.deepEqual(detected.conflictedDocIds.sort(), PATHS.map(entry).sort());
-    assert.equal(git(topo.b.board, ["rev-parse", "HEAD"]).trim(), before, "detect-only abort restores HEAD");
+    commitBoard(topo.b, "local paths");
     const resolved = fetchThenRebaseResolving(topo.b.board, exports);
     assert.equal(resolved.status, "resolved");
     if (resolved.status !== "resolved") assert.fail("expected resolution");

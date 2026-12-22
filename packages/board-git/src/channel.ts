@@ -1,14 +1,13 @@
 // `channel.ts` — the BoardChannel seam (board-git PR B): a READ-ONLY
 // classifier naming WHERE this project's board lives. Detection COMPOSES WITH — never replaces —
-// the provisioning state machine: callers run it AFTER `retargetBoardInterior` and the heal/repair
-// steps (`healStaleRebaseBeforeProvisioning`, `provisionBoardWorktree`'s worktree repair), and it
+// the provisioning state machine: callers run it AFTER `retargetBoardInterior`, and it
 // never mutates anything — no fetch, no ref deletion, no repair. It may DESCRIBE a state the
 // provisioning machine refuses; it must never re-route that machine's guidance.
 //
 // Rule 1 keys on the WEAK structural signature (worktree machinery owned by this repo — the
 // porcelain signature helpers), NEVER `isProvisioned`: a rebase detaches HEAD, so a genuinely
-// provisioned but wedged-mid-rebase board is never "on the board branch" until healed — keying on
-// the branch would misclassify it as not-branch and bypass the heal pipeline.
+// provisioned but wedged-mid-rebase board is never "on the board branch" until it ends — keying on
+// the branch would misclassify it as not-branch.
 //
 // Remote-unknown fails closed:
 // "definitively absent" requires a probe that SUCCEEDED; a dead probe with no previously fetched
@@ -200,7 +199,7 @@ export function dualBoardError(boardPath: string): BoardGitError {
  * Classify WHERE this project's board lives (the detection matrix — every row pinned by `test/channel.test.ts`):
  *
  *  1. board worktree signature owned by this repo (incl. wedged mid-rebase and stale-pointer
- *     states — heal/repair's business, not detection's) → `branch`, no remote probe at all;
+ *     states — sync's refusal and provisioning's repair own those, not detection) → `branch`, no remote probe at all;
  *  2. tracked folder + remote board seeded from it (or unverifiable) → the pre-share-window
  *     refusal, verbatim (`preShareWindowError` — ONE factory shared with provisioning); a tracked
  *     REMNANT (removal landed AND pulled, straggler paths still tracked) routes to the factory's
@@ -217,8 +216,7 @@ export function dualBoardError(boardPath: string): BoardGitError {
  *
  * "Tracked" means the selected canonical or legacy conventional folder is a tree at HEAD — a bundle
  * committed anywhere else is not this seam's business (v1 scoping). READ-ONLY throughout; callers
- * compose it after `retargetBoardInterior` + the entry heal, exactly where sync's own resolution
- * runs today.
+ * compose it after `retargetBoardInterior`, exactly where sync's own resolution runs.
  */
 export function detectBoardChannel(dir: string, options: DetectBoardChannelOptions = {}): ChannelDetection {
   const hostPolicy = captureBoardHostPolicy(options.hostPolicy);

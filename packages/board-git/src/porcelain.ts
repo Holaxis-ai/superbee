@@ -2,9 +2,9 @@
  * `porcelain.ts` — the board's git porcelain layer.
  *
  * ONE spawn wrapper ({@link runGit}) enforces the global porcelain invariants on every
- * invocation; the exported ops (provision, stage-and-commit, fetch-rebase, push, ff-pull,
- * unpushed-count, stale-rebase detect/abort) are the ONLY vocabulary the CLI's sync command
- * and SessionStart pull speak (the ref-to-ref doc diff family rides them from `diff.ts`).
+ * invocation; the exported ops (provision, stage-and-commit, fetch, push, ff-pull,
+ * unpushed-count, rebase detection), with the replay in `replay.ts` and the ref-to-ref doc diff
+ * family in `diff.ts`, are the ONLY vocabulary the CLI's sync command and SessionStart pull speak.
  * `@superbee/core` never learns git exists — this package CONSUMES core (its
  * one frontmatter parser, its one path/reserved-file vocabulary) and is consumed by the CLI.
  *
@@ -28,17 +28,11 @@
  *     into the typed `BoardGitError` taxonomy; the CLI command boundary maps it to exit codes.
  *
  * IDENTITY FALLBACK: every commit-CREATING call (`stageAndCommit`, `snapshotBundleCommit`,
- * `flow.ts`'s `createBoardRootCommit`/`createRemovalCommit`, and every non-`--abort` rebase
- * invocation in `fetchRebase`/`rebaseResolving` — a replay needs committer identity too)
+ * `flow.ts`'s `createBoardRootCommit`/`createRemovalCommit`, and the replay in `replay.ts`, which
+ * needs committer identity too)
  * prepends {@link identityFlags}'s per-invocation `-c user.*` args. `[]` on a machine with a
  * resolvable identity — byte-identical to before this existed; the synthetic identity only when
  * git itself could not construct one anywhere (fresh container / identity-less CI runner).
- *
- * CONFLICT BOUNDARY: {@link fetchRebase} DETECTS a same-doc conflict — collects the conflicted ids
- * via `diff --name-only --diff-filter=U` — and `git rebase --abort`s cleanly (ZERO data movement;
- * kept for any consumer that must never move data). The converging mechanic is
- * {@link rebaseResolving}: keep the upstream version, export the local version, and complete
- * the rebase.
  */
 import { captureBoardHostPolicy, type BoardHostPolicy } from "./host-policy.js";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -74,7 +68,6 @@ import {
 } from "@superbee/core";
 import { BoardGitError, classifyGitError, isBoardGitError, type GitFailure } from "./errors.js";
 import { normalizeGitLexicalPath } from "./git-path.js";
-import { saveCopyWithBody } from "./saved-copies.js";
 import {
   PRIVATE_STATE_MAX_RECORD_BYTES,
   privateStateFinding,
@@ -295,7 +288,7 @@ const RELATIVE_WORKTREE_CONFIG = ["-c", "worktree.useRelativePaths=true"];
 // ── the ONE spawn wrapper ─────────────────────────────────────────────────────
 
 /** Env keys whose INHERITED values override `-C` — scrubbed on every invocation (invariant). */
-const SCRUBBED_GIT_VARS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_REFLOG_ACTION"] as const;
+const SCRUBBED_GIT_VARS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] as const;
 
 // A discovery pass can ask several nested Git helpers about each folder. A JS timer
 // cannot interrupt spawnSync, so cap every child in this pass at the same deadline.
@@ -452,7 +445,7 @@ export function runGitBytes(dir: string, args: string[], opts: RunOptions = {}):
 }
 
 /** A {@link GitFailure} from a tolerated-but-failed invocation, for classification. */
-function failureOf(args: string[], r: GitRunResult): GitFailure {
+export function failureOf(args: string[], r: GitRunResult): GitFailure {
   return { args, status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
@@ -626,26 +619,54 @@ export function checkoutFacts(dir: string): CheckoutFacts | null {
 }
 
 /** What stops a sync whose checkout someone moved to another branch. */
-function boardBranchMoved(boardPath: string, branch: string): BoardGitError {
+export function boardBranchMoved(boardPath: string, branch: string): BoardGitError {
   return new BoardGitError("CONFLICT", `the board checkout left '${branch}' during sync; nothing more was pushed`, {
     details: { state: "board-branch-moved", branch, path: boardPath },
   });
 }
 
 /**
- * The checkout's facts while it is on `branch`; anything else throws `board-branch-moved`. Git acts on
- * whatever is checked out, so each step that stages, rebases or merges asks right before it runs. A
- * branch that receives a step anyway is left as it is: its owner may already have built on it.
+ * What stops a sync that finds a Git rebase in the board folder, a person's or one an older superbee
+ * was killed in. Sync never finishes or cancels one: `--abort` discards what was edited since.
+ */
+export function rebaseInProgress(boardPath: string): BoardGitError {
+  const git = `git -C ${shellToken(boardPath)} rebase`;
+  // A rebase runs on a detached HEAD. On a branch, someone left it by a checkout, and an abort would
+  // take that branch's edits away; dropping the rebase changes no file.
+  const help = currentBranch(boardPath) === "HEAD"
+    ? `first copy any file you edited in the folder since the rebase began to somewhere else, because the next command discards those edits; ` +
+      `then run \`${git} --abort\`, which puts your commits back, and re-run sync. If you started the rebase and want it, ` +
+      `finish it with \`${git} --continue\` instead`
+    : `run \`${git} --quit\`, which drops the unfinished rebase and changes no file, then re-run sync`;
+  return new BoardGitError("CONFLICT", `a git rebase is in progress in ${boardPath}; sync stopped and left it as it is`, {
+    details: { reason: "rebase_in_progress", folder: boardPath, retryable: false },
+    help,
+  });
+}
+
+/**
+ * The checkout's facts while it is on `branch`; a rebase in progress throws {@link rebaseInProgress},
+ * anything else `board-branch-moved`. Git acts on whatever is checked out, so each step that stages,
+ * moves or merges asks right before it runs. A branch that receives a merge anyway is left as it is:
+ * its owner may already have built on it.
  */
 export function requireBoardBranch(boardPath: string, branch: string): CheckoutFacts & { head: string } {
   const now = checkoutFacts(boardPath);
   if (now?.branch === branch && now.head !== null) return { ...now, head: now.head };
+  if (now?.branch === "HEAD" && detectStaleRebase(boardPath, now.gitDir)) throw rebaseInProgress(boardPath);
   throw boardBranchMoved(boardPath, branch);
 }
 
 /** The commit `branch` holds, whatever is checked out; a failure throws classified. */
 export function boardTip(boardPath: string, branch: string): string {
   return mustGit(boardPath, ["rev-parse", "--verify", `refs/heads/${branch}`]).trim();
+}
+
+/** Give `branch` the commit `to` if it still holds `from`, by its full name, whatever is checked out. */
+export function moveBoardRef(
+  boardPath: string, branch: string, from: string, to: string, reason: string, flags: string[] = [],
+): GitRunResult {
+  return runGit(boardPath, [...flags, "update-ref", "-m", reason, `refs/heads/${branch}`, to, from]);
 }
 
 /** Where Git's two rebase backends keep their state for one worktree, whether or not it exists. */
@@ -668,7 +689,7 @@ function realOrSame(p: string): string {
 }
 
 /** Compare physically resolved coordinates using the selected host spelling policy. */
-function samePhysicalPath(a: string, b: string, hostPolicy: BoardHostPolicy): boolean {
+export function samePhysicalPath(a: string, b: string, hostPolicy: BoardHostPolicy): boolean {
   const left = path.resolve(realOrSame(a));
   const right = path.resolve(realOrSame(b));
   return hostPolicy.sameResolvedPath(left, right);
@@ -691,12 +712,12 @@ function sameGitCommonDir(a: string, b: string, hostPolicy: BoardHostPolicy): bo
  * True when `boardPath`'s OWN git plumbing resolves back to itself — the structural signature of
  * a healthy linked worktree, independent of what's currently checked out there. Deliberately
  * WEAKER than {@link isProvisioned}: a worktree wedged mid-rebase has a DETACHED HEAD (rebase
- * checks out commits directly), so it is never "on the `board` branch" until healed — but its
+ * checks out commits directly), so it is not "on the `board` branch" until that ends — but its
  * pointer files can still be perfectly healthy (or freshly repaired). This is the repair
  * self-heal's OWN success signal (worktree-portability): `git worktree repair`'s job is only to
  * fix the POINTERS, not to un-wedge a rebase, so checking for `isProvisioned`'s stronger
  * "on-branch" condition would misreport a genuinely successful repair as a failure whenever the
- * worktree was ALSO wedged (the heal-ordering edge — the caller re-runs the entry heal for that).
+ * worktree was ALSO wedged (the caller then refuses the rebase).
  * Exported for channel detection's rule 1 (`channel.ts`), which keys on this same weak signature.
  */
 export function worktreeRootResolves(boardPath: string, hostPolicy?: BoardHostPolicy): boolean {
@@ -1583,10 +1604,9 @@ export function provisionBoardWorktree(dir: string, budget: NetworkBudgetOptions
         }
         // repairedWorktreeIsBoard, NOT a bare worktreeRootResolves/isProvisioned: repair's job is
         // fixing POINTERS, not un-wedging a rebase (a worktree ALSO wedged mid-rebase stays on a
-        // DETACHED HEAD until healed — the heal-ordering edge, the caller re-runs the entry heal
-        // once it sees `repaired`) — but a bare pointer-resolves check is NOT sufficient proof this
-        // is genuinely the board checkout at all (`git worktree repair` is a
-        // safe no-op on an ALREADY-healthy worktree regardless of which branch it's on, so a
+        // DETACHED HEAD, which the caller refuses once it sees `repaired`) — but a bare
+        // pointer-resolves check is NOT sufficient proof this is genuinely the board checkout at all
+        // (`git worktree repair` is a safe no-op on an ALREADY-healthy worktree regardless of which branch it's on, so a
         // sidecar worktree someone genuinely uses for something else, or one merely left on a
         // plain detached HEAD, would otherwise be silently misreported as "repaired").
         if (repairedWorktreeIsBoard(boardPath, top, policy)) {
@@ -1684,42 +1704,9 @@ export function provisionBoardWorktree(dir: string, budget: NetworkBudgetOptions
   });
 }
 
-// ── stale-rebase self-heal primitives consumed at sync entry ───────────────────
-
-/** True when the board worktree is wedged mid-rebase (a crash/kill left `rebase-merge` behind). */
+/** True when a Git rebase is in progress in the board worktree. */
 export function detectStaleRebase(boardPath: string, gitDir: string = worktreeGitDir(boardPath)): boolean {
   return rebaseStateDirs(gitDir).some((stateDir) => existsSync(stateDir));
-}
-
-/**
- * Abort the wedged rebase, restoring the pre-rebase worktree. A rebase runs on a detached HEAD, so a
- * branch checked out since is someone's own, and an abort would take it and its edits away: there only
- * the rebase is dropped, and the branch it started from keeps the commits it had.
- */
-export function abortStaleRebase(boardPath: string): void {
-  mustGit(boardPath, ["rebase", currentBranch(boardPath) === "HEAD" ? "--abort" : "--quit"], { rebase: true });
-  rmSync(path.join(worktreeGitDir(boardPath), SYNC_REBASE_MARKER), { force: true });
-}
-
-/** Written beside the rebase state while sync's own rebase runs; see {@link rebaseResolving}. */
-const SYNC_REBASE_MARKER = "superbee-sync-rebase";
-
-/**
- * True when the rebase in progress in `boardPath` was started by sync, which leaves a marker for
- * its whole run. Only a sync holding the board folder's sync lock may act on the answer: the lock
- * is what proves the sync that started it is gone.
- */
-export function syncStartedRebase(boardPath: string): boolean {
-  return existsSync(path.join(worktreeGitDir(boardPath), SYNC_REBASE_MARKER));
-}
-
-/**
- * Remove the marker a sync killed after its rebase ended (before it could remove the marker)
- * left in `boardPath`. Without this, a rebase a person starts later would read as sync's own.
- * A marker beside a rebase in progress is kept: that rebase is what it marks.
- */
-export function clearStaleSyncRebaseMarker(boardPath: string): void {
-  if (!detectStaleRebase(boardPath)) rmSync(path.join(worktreeGitDir(boardPath), SYNC_REBASE_MARKER), { force: true });
 }
 
 /** The repository's git common-dir, realpathed: one per clone, shared by all its worktrees. */
@@ -2009,14 +1996,23 @@ export function stageAndCommit(boardPath: string, options: { deletedBy?: string;
   const { branch = boardBranchOf(boardPath) } = options;
   const { gitDir, head } = requireBoardBranch(boardPath, branch);
   const refuseUnfinished = () => {
-    const state = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"].find((name) => existsSync(path.join(gitDir, name)));
-    if (state) throw new BoardGitError("CONFLICT", `the board checkout has an unfinished git operation (${state}); sync committed nothing`,
-      { details: { reason: "unfinished_git_operation", path: boardPath }, help: `finish or abort it in ${boardPath}, then re-run sync` });
+    const command = Object.entries({ MERGE_HEAD: "merge", CHERRY_PICK_HEAD: "cherry-pick", REVERT_HEAD: "revert" })
+      .find(([state]) => existsSync(path.join(gitDir, state)))?.[1];
+    if (command === undefined) return;
+    const git = `git -C ${shellToken(boardPath)}`;
+    throw new BoardGitError("CONFLICT", `a git ${command} is unfinished in ${boardPath}; sync committed nothing and left it as it is`, {
+      details: { reason: "unfinished_git_operation", operation: command, path: boardPath },
+      help: `to finish it, resolve any conflicts, run \`${git} add -A\` and \`${git} commit --no-edit\`, then re-run sync. ` +
+        `To drop it instead, first copy any file you edited in the folder since it began to somewhere else, because an abort discards those edits, ` +
+        `then run \`${git} ${command} --abort\` and re-run sync`,
+    });
   };
   refuseUnfinished();
-  // Git replaces the file that records HEAD on every checkout, so its time shows even a switch away and back.
-  const lastSwitch = () => ["HEAD", "reftable/tables.list"].map((name) =>
-    lstatSync(path.join(gitDir, name), { bigint: true, throwIfNoEntry: false })?.mtimeNs).join();
+  // Git replaces the file that records HEAD on every checkout, so its identity shows even a switch away and back.
+  const lastSwitch = () => ["HEAD", "reftable/tables.list"].map((name) => {
+    const file = lstatSync(path.join(gitDir, name), { bigint: true, throwIfNoEntry: false });
+    return `${file?.ino} ${file?.mtimeNs}`;
+  }).join();
   const started = lastSwitch();
   mustGit(boardPath, ["add", "-A"]);
   // A temp file a crashed write left beside its target is never part of the board.
@@ -2051,17 +2047,24 @@ export function stageAndCommit(boardPath: string, options: { deletedBy?: string;
       ? docs.map((d) => `${d.verb} ${d.kind} ${d.docId}`)
       : rows.map((r) => `${r.letter} ${r.relPath}`);
   const message = mustGit(boardPath, ["stripspace"], { input: `${subject}\n\n${bodyLines.join("\n")}\n` });
-  const tree = mustGit(boardPath, ["write-tree"]).trim();
+  const written = runGit(boardPath, ["write-tree"]);
+  if (written.status !== 0) {
+    // Unmerged files: someone's rebase or merge began after the check, and the index is theirs.
+    requireBoardBranch(boardPath, branch);
+    throw classifyGitError(failureOf(["write-tree"], written));
+  }
+  const tree = written.stdout.trim();
   if (currentBranch(boardPath) !== branch || lastSwitch() !== started) {
     // Unstage what was staged here and nothing else: the index is someone's own by now.
     const paths = rows.map((row) => row.relPath).join("\0");
     runGit(boardPath, ["--literal-pathspecs", "reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: paths });
+    requireBoardBranch(boardPath, branch);
     throw boardBranchMoved(boardPath, branch);
   }
   refuseUnfinished();
   const sign = runGit(boardPath, ["config", "--type=bool", "--get", "commit.gpgSign"]).stdout.trim() === "true" ? ["-S"] : [];
   const sha = mustGit(boardPath, [...identityFlags(boardPath, primaryActor(docs)), "commit-tree", ...sign, "-p", head, tree], { input: message }).trim();
-  const updated = runGit(boardPath, ["update-ref", "-m", `commit: ${subject}`, `refs/heads/${branch}`, sha, head]);
+  const updated = moveBoardRef(boardPath, branch, head, sha, `commit: ${subject}`);
   if (updated.status === 0) return { committed: true, sha, subject, docs };
   // Someone committed to the board meanwhile: build this commit again, on top of theirs.
   if (boardTip(boardPath, branch) !== head) return stageAndCommit(boardPath, options);
@@ -2376,317 +2379,11 @@ export function snapshotBundleCommit(top: string, bundlePath: string): BundleSna
   }
 }
 
-// ── fetch + rebase (conflict = detect only) ───────────────────────────────────
-
-/**
- * A document's identity is its path, so a replay never follows a rename: a followed rename puts a
- * teammate's edit and its conflict on a path upstream does not have. Git keeps this option in the
- * rebase state, so `--continue` and `--skip` inherit it, and it overrides a host `merge.renames`.
- */
-const REBASE_BY_PATH = ["-X", "no-renames"];
-
-export type FetchRebaseOutcome =
-  | { status: "clean" }
-  /**
-   * A same-doc divergence was DETECTED: the conflicted ids were collected and the rebase was
-   * ABORTED — the worktree is pristine, nothing moved. Conflicted concept docs report their doc
-   * id; a conflicted reserved/non-doc path reports its repo-relative path verbatim.
-   */
-  | { status: "conflict"; conflictedDocIds: string[] };
-
-/**
- * `git fetch --prune origin` then `git rebase origin/board` (explicit ref; editors forced non-interactive).
- * On conflict: collect `diff --name-only --diff-filter=U`, `rebase --abort`, and REPORT — zero
- * data movement. Any other rebase failure (it should not
- * happen on the sync path — full sync commits first, so the rebase starts clean) is classified
- * and thrown.
- */
-export function fetchRebase(boardPath: string): FetchRebaseOutcome {
-  mustGit(boardPath, ["fetch", "--prune", BOARD_REMOTE], { timeoutMs: NETWORK_TIMEOUT_MS });
-  // Computed ONCE and reused for every rebase invocation below (never `--abort`, which commits
-  // nothing): a replayed commit needs COMMITTER identity too, the same failure class as a plain
-  // commit — see porcelain.ts's module header site map.
-  const idFlags = identityFlags(boardPath);
-  const boardRef = boardRefOf(boardPath);
-  const r = runGit(boardPath, [...idFlags, "rebase", ...REBASE_BY_PATH, boardRef], {
-    rebase: true,
-    timeoutMs: NETWORK_TIMEOUT_MS,
-  });
-  if (r.status === 0) return { status: "clean" };
-  if (detectStaleRebase(boardPath)) {
-    const conflicted = conflictedPaths(boardPath)
-      .map((p) => (isConceptDocPath(p) ? conceptIdFromPath(p) : p));
-    mustGit(boardPath, ["rebase", "--abort"], { rebase: true });
-    return { status: "conflict", conflictedDocIds: conflicted };
-  }
-  throw classifyGitError(failureOf(["rebase", boardRef], r));
-}
-
-// ── fetch + rebase, converging ────────────────────────────────────────────────
-
-/** One conflicted file the converging rebase resolved (keep-upstream + export-local). */
-export interface ResolvedConflict {
-  /** The repo-relative path of the conflicted file. */
-  relPath: string;
-  /** The doc id for a concept doc; the repo-relative path VERBATIM for a reserved/non-doc file. */
-  entry: string;
-  /**
-   * True when `entry` is a concept-doc id — the authoritative doc-vs-raw discriminator derived
-   * from the path shape at resolution time. Consumers must branch on this,
-   * never re-derive from the entry string (a dotted doc id like `notes/v1.2` is
-   * indistinguishable from a raw path by string shape alone).
-   */
-  isDoc: boolean;
-  /**
-   * Absolute path of the exported local version — the full-fidelity artifact containing the
-   * blob's exact bytes — or null when the local side had no content to save (the local
-   * commit DELETED the file — no stage-3 blob exists).
-   */
-  exportPath: string | null;
-  /**
-   * Absolute path of the exported local version's body only: the artifact
-   * the reconcile chain's `doc update <id> --body-file <file>` can consume LITERALLY —
-   * `--body-file` treats its input as a body, so feeding it the full export would nest the YAML
-   * frontmatter into the body. Written only for a concept doc whose local blob parses as OKF
-   * markdown; null otherwise (raw/reserved files, local deletions, unparseable blobs).
-   */
-  bodyExportPath: string | null;
-}
-
-export type FetchRebaseResolvingOutcome =
-  | { status: "clean" }
-  /**
-   * Same-doc conflicts were RESOLVED by the converging mechanic (upstream kept, local exported)
-   * and the rebase COMPLETED — the worktree is never left mid-state; non-conflicted local commits
-   * landed on top of `origin/board`. One entry per conflicted file (deduped across rebase stops:
-   * one saved copy per file per run, the local FINAL content).
-   */
-  | { status: "resolved"; conflicts: ResolvedConflict[] }
-  /**
-   * The fetch SUCCEEDED (a live, current view of the remote), but `origin/board` still doesn't
-   * resolve — there is nothing to rebase onto because nobody has published this local branch.
-   * The command layer refuses ordinary sync and routes the user to explicit `sync --establish`.
-   * Distinct from a dead/misconfigured remote, which throws from the fetch above.
-   */
-  | { status: "no_upstream" };
-
-/**
- * Backstop against a converging loop that stops making progress (should be impossible: every
- * iteration either completes a replayed commit or `--skip`s one, and the todo list is finite).
- */
-const MAX_REBASE_STOPS = 1000;
+// ── fetch ─────────────────────────────────────────────────────────────────────
 
 /** The network half of the converging pull: `git fetch --prune origin`. It moves no worktree file. */
 export function fetchBoard(boardPath: string, fetchTimeoutMs: number = NETWORK_TIMEOUT_MS): void {
   mustGit(boardPath, ["fetch", "--prune", BOARD_REMOTE], { timeoutMs: fetchTimeoutMs });
-}
-
-/**
- * `git rebase origin/board` after {@link fetchBoard}, RESOLVING same-doc conflicts with the
- * converging mechanic ({@link fetchRebase} keeps its detect-only shape for consumers that must
- * never move data).
- *
- * WARNING — rebase INVERTS ours/theirs. Replaying local commits ONTO origin/board makes
- * HEAD/stage-2 ("ours") the UPSTREAM version and stage-3 ("theirs") YOUR local version. That
- * inversion is why every step below uses EXPLICIT refs (`origin/board`, `:3:`) and NEVER
- * `--ours`/`--theirs`.
- *
- * The test-pinned sequence for each conflicted `<path>`:
- *   1. Save yours FIRST: `git show <local tip>:<path>` when the pre-rebase tip has the path,
- *      else (after the loop) the last stop's `git show :3:<path>` (`:3:` = theirs-in-rebase =
- *      the LOCAL version) → this is "yours saved".
- *   2. `git checkout origin/board -- <path>` — keep the UPSTREAM (teammate's) version.
- *   3. `git add -- <path>`.
- * Then advance non-interactively: `GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true git rebase --continue`
- * (the `rebase: true` env invariant), LOOPING the whole block until the rebase state
- * (`rev-parse --git-path rebase-merge` / `rebase-apply`) is GONE — multiple local commits each
- * stop the rebase. Two states the verbatim sequence meets in practice are handled explicitly:
- *   - a replayed commit whose EVERY change was a conflicted path now kept at upstream becomes
- *     EMPTY; `rebase --continue` refuses it, so a stop with NO unmerged files advances with
- *     `git rebase --skip` (the commit's content lives on in the export file);
- *   - a side that has no blob for the path (local deleted it → no stage 3: nothing to export;
- *     upstream deleted it → keep-upstream means `git rm -- <path>`).
- * On ANY unexpected failure mid-loop the rebase is ABORTED before rethrowing — the worktree is
- * never left mid-state on any path.
- *
- * Export files land at `<exportDir>/<relPath>` with the blob's exact bytes and a
- * `<relPath minus .md>.body.md` body-only companion for parseable concept docs; a repeat conflict
- * on a path with a saved copy lands beside it without replacing it (`saved-copies.ts`).
- * A conflict saves the pre-rebase local tip's bytes when it has the path. Otherwise it saves the
- * bytes at the replay stop before advancing, then retains the last stop's outcome. The caller passes a per-clone directory outside the
- * worktree and can guard access with its private filesystem policy.
- *
- * It refuses a rebase already in progress rather than driving one it did not start, and marks the
- * rebase as sync's own while it runs, so a later sync can tell a killed sync's rebase (healed)
- * from one a person started (refused).
- */
-export function rebaseResolving(
-  boardPath: string,
-  exportDir: string,
-  protectCopy?: <T>(save: () => T) => T,
-  branch: string = boardBranchOf(boardPath),
-): FetchRebaseResolvingOutcome {
-  const gitDir = worktreeGitDir(boardPath);
-  if (detectStaleRebase(boardPath, gitDir)) {
-    throw new BoardGitError("CONFLICT", "a git rebase is already in progress in the board checkout; sync did not start another", {
-      details: { reason: "rebase_in_progress" },
-    });
-  }
-  const saveCopy = (relPath: string, bytes: Buffer, isDoc: boolean, onCreate?: (file: string) => void) => {
-    const save = () => saveCopyWithBody(exportDir, relPath, bytes, isDoc, onCreate);
-    return protectCopy ? protectCopy(save) : save();
-  };
-  const marker = path.join(gitDir, SYNC_REBASE_MARKER);
-  writeFileSync(marker, `${process.pid}\n`);
-  try {
-    return rebaseResolvingMarked(boardPath, branch, saveCopy, protectCopy);
-  } finally {
-    // A rebase still in progress here is one a later sync heals; it keeps the marker that says so.
-    if (!detectStaleRebase(boardPath, gitDir)) rmSync(marker, { force: true });
-  }
-}
-
-/**
- * Stop unless the rebase that just ran rebased `branch` alone. Git ends one by giving the branch
- * whatever HEAD holds, so another branch checked out while it ran, which HEAD's reflog shows, leaves
- * that branch's commits on the board. The board then gets `localTip` back; HEAD and every file stay
- * as they are, off the board.
- */
-function requireRebasedBoard(boardPath: string, branch: string, localTip: string): void {
-  const { head } = requireBoardBranch(boardPath, branch);
-  if (head === localTip) return;
-  const moves = runGit(boardPath, ["log", "-g", "--format=%H %gs", "HEAD"]).stdout.split("\n");
-  // Newest first, down to the board as it was: older entries belong to someone's own work.
-  const since = moves.slice(0, moves.findIndex((move) => move.startsWith(localTip)));
-  const finish = since.findIndex((move) => move.includes(" rebase (finish)"));
-  if (finish < 0 || !since.slice(finish).some((move) => move.includes(" checkout: moving "))) return;
-  mustGit(boardPath, ["update-ref", "--no-deref", "HEAD", head]);
-  mustGit(boardPath, ["update-ref", `refs/heads/${branch}`, localTip, head]);
-  throw boardBranchMoved(boardPath, branch);
-}
-
-function rebaseResolvingMarked(
-  boardPath: string,
-  branch: string,
-  saveCopy: (relPath: string, bytes: Buffer, isDoc: boolean, onCreate?: (file: string) => void) => {
-    exportPath: string; bodyExportPath: string | null;
-  },
-  protectCopy?: <T>(save: () => T) => T,
-): FetchRebaseResolvingOutcome {
-  // The fetch above is a LIVE view of origin, but there is no `origin/board` to rebase onto —
-  // checked structurally (not by parsing rebase's failure prose) so this never collides with the
-  // conflict-detection loop below. One commit from here on: another fetch can move the ref.
-  const upstream = runGit(boardPath, ["rev-parse", "--verify", "--quiet", `refs/remotes/${BOARD_REMOTE}/${branch}`]);
-  if (upstream.status !== 0) return { status: "no_upstream" };
-  const boardRef = upstream.stdout.trim();
-  if (protectCopy) {
-    const [ahead = 0, behind = 0] = mustGit(boardPath, ["rev-list", "--left-right", "--count", `refs/heads/${branch}...${boardRef}`])
-      .trim().split(/\s+/).map(Number);
-    if (ahead > 0 && behind > 0) protectCopy(() => {});
-  }
-  // Computed ONCE and reused for every rebase invocation in this function (never `--abort`, which
-  // commits nothing): a replayed commit needs COMMITTER identity too, the same failure class as a
-  // plain commit — see porcelain.ts's module header site map.
-  const idFlags = identityFlags(boardPath);
-  const { head: localTip } = requireBoardBranch(boardPath, branch);
-  const r = runGit(boardPath, [...idFlags, "rebase", ...REBASE_BY_PATH, boardRef], { rebase: true, timeoutMs: NETWORK_TIMEOUT_MS });
-  if (r.status === 0) {
-    requireRebasedBoard(boardPath, branch, localTip);
-    return { status: "clean" };
-  }
-  if (!detectStaleRebase(boardPath)) {
-    requireBoardBranch(boardPath, branch);
-    throw classifyGitError(failureOf(["rebase", boardRef], r));
-  }
-
-  // `-z` NUL framing: the conflict list is the one parse whose corruption
-  // means a STUCK LOOP (a mis-parsed path fails `show :3:`/`checkout`/`rm` on every iteration),
-  // so it must be robust even against names the tab/newline-split parsers can't express — NUL
-  // output is raw and unquoted BY DEFINITION, independent of any quotepath setting.
-  const byPath = new Map<string, ResolvedConflict>();
-  const historicalCopies = new Set<string>();
-  // Git replays onto whatever HEAD holds, so another branch checked out at a stop must not be continued on.
-  const advance = (step: "--skip" | "--continue"): GitRunResult => {
-    if (currentBranch(boardPath) !== "HEAD") throw boardBranchMoved(boardPath, branch);
-    return runGit(boardPath, [...idFlags, "rebase", step], { rebase: true });
-  };
-  try {
-    if (rebaseStartBranch(boardPath) !== branch) throw boardBranchMoved(boardPath, branch);
-    let stops = 0;
-    while (detectStaleRebase(boardPath)) {
-      if (++stops > MAX_REBASE_STOPS) {
-        throw new BoardGitError(
-          "RUNTIME",
-          `sync's converging rebase did not terminate after ${MAX_REBASE_STOPS} stops — aborting to leave the board unchanged`,
-        );
-      }
-      const conflicted = conflictedPaths(boardPath);
-      if (conflicted.length === 0) {
-        // No unmerged files at this stop: the replayed commit became EMPTY (every change it
-        // carried was a conflicted path kept at upstream) — drop it. `--skip` may itself stop on
-        // the NEXT commit's conflict (tolerated nonzero); the loop handles that stop normally.
-        advance("--skip");
-        continue;
-      }
-      for (const relPath of conflicted) {
-        // Export before changing the index or continuing. Prefer the pre-rebase tip's
-        // final bytes. If the tip deleted the path, preserve bytes from the current stop
-        // before the replay can drop them.
-        const isDoc = isConceptDocPath(relPath);
-        const final = runGitBytes(boardPath, ["show", `${localTip}:${relPath}`]);
-        const local = final.status === 0 ? final : runGitBytes(boardPath, ["show", `:3:${relPath}`]);
-        const { exportPath, bodyExportPath } = local.status === 0
-          ? saveCopy(relPath, local.stdout, isDoc, final.status === 0 ? undefined : (file) => historicalCopies.add(file))
-          : { exportPath: null, bodyExportPath: null };
-        // 2+3. Keep the UPSTREAM (teammate's) version — explicit ref, never --ours/--theirs. An
-        // upstream-side DELETION keeps upstream's state by removing the path instead.
-        if (runGit(boardPath, ["cat-file", "-e", `${boardRef}:${relPath}`]).status === 0) {
-          mustGit(boardPath, ["checkout", boardRef, "--", relPath]);
-          mustGit(boardPath, ["add", "--", relPath]);
-        } else {
-          mustGit(boardPath, ["rm", "-f", "--", relPath]);
-        }
-        byPath.set(relPath, {
-          relPath,
-          entry: isDoc ? conceptIdFromPath(relPath) : relPath,
-          isDoc,
-          exportPath,
-          bodyExportPath,
-        });
-      }
-      // Advance non-interactively. A nonzero exit that leaves the rebase state behind is a NEW
-      // stop (the next commit's conflict, or an empty commit) — the loop resolves it; a nonzero
-      // exit with NO rebase state left is a genuine failure.
-      const cont = advance("--continue");
-      if (cont.status !== 0 && !detectStaleRebase(boardPath)) {
-        throw classifyGitError(failureOf(["rebase", "--continue"], cont));
-      }
-    }
-  } catch (err) {
-    // NEVER leave the worktree mid-state: restore the pre-rebase board, then rethrow.
-    try {
-      abortStaleRebase(boardPath);
-    } catch {
-      /* best-effort — the original error is the one that matters */
-    }
-    throw err;
-  }
-  requireRebasedBoard(boardPath, branch, localTip);
-  // Earlier replay stops were saved before discarding them. Keep the final stop as the
-  // user-facing copy and never remove a copy that was already there before this rebase.
-  const conflicts = [...byPath.values()];
-  for (const { exportPath, bodyExportPath } of conflicts) {
-    if (exportPath) historicalCopies.delete(exportPath);
-    if (bodyExportPath) historicalCopies.delete(bodyExportPath);
-  }
-  for (const file of historicalCopies) {
-    try {
-      rmSync(file, { force: true });
-    } catch {
-      // A retained historical copy is safer than failing after a completed rebase.
-    }
-  }
-  return { status: "resolved", conflicts };
 }
 
 // ── private state: the publication backstop (specification F8) ───────────────
@@ -2985,17 +2682,64 @@ export interface FfPullResult {
   /**
    * Present when a nonzero exit was SWALLOWED (the fail-soft matrix): `not-a-repo`,
    * `detached-head`, `no-upstream`, `diverged`, `dirty`, `auth`, `network`, `busy`, `git-missing`,
-   * `conflict`, `branch-moved` (the checkout is not on its board branch), or `runtime`. A successful
-   * merge after a failed fetch still reports the fetch's reason (best-effort freshness: the merge
-   * ran against the last-known `origin/board`).
+   * `conflict`, `branch-moved` (the checkout is not on its board branch), `ignored-file`, or
+   * `runtime`. A successful merge after a failed fetch still reports the fetch's reason
+   * (best-effort freshness: the merge ran against the last-known `origin/board`).
    */
   swallowed?: string;
+  /** With `ignored-file`: the file Git ignores that the fast-forward would have overwritten. */
+  blockedBy?: string;
 }
 
 export interface FfPullHeads {
   before: string;
   target: string;
   after: string;
+}
+
+/** A path that differs between two commits, and what the second one holds there (`blob` null: nothing). */
+export interface ChangedPath {
+  relPath: string;
+  added: boolean;
+  mode: string;
+  blob: string | null;
+}
+
+/** Every path that differs between two commits. */
+export function pathsBetween(boardPath: string, from: string, to: string): ChangedPath[] {
+  const fields = nulFields(mustGit(boardPath, ["diff-tree", "-r", "-z", "--no-renames", from, to]));
+  return fields.flatMap((field, index) => {
+    if (index % 2 === 1) return [];
+    const [, mode = "", , blob = "", letter] = field.split(" ");
+    return [{ relPath: fields[index + 1]!, added: letter === "A", mode, blob: letter === "D" ? null : blob }];
+  });
+}
+
+/** A file in the folder that Git ignores, so no commit holds it, where a move would write a new one. */
+export function ignoredFileInTheWay(boardPath: string, moving: readonly ChangedPath[]): string | null {
+  const present = moving.filter(({ relPath, added }) => {
+    if (!added) return false;
+    try {
+      return !lstatSync(path.join(boardPath, relPath)).isDirectory();
+    } catch {
+      return false;
+    }
+  });
+  if (present.length === 0) return null;
+  const literal = present.map(({ relPath }) => `:(literal)${relPath}`);
+  return nulFields(mustGit(boardPath, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...literal]))[0] ?? null;
+}
+
+/** What stops every pull that {@link ignoredFileInTheWay} finds a file for. */
+export function ignoredFileError(relPath: string): BoardGitError {
+  return new BoardGitError(
+    "CONFLICT",
+    `a teammate added ${relPath}, and the board folder already has a file there that Git ignores; sync did not overwrite it, so nothing was pulled`,
+    {
+      details: { reason: "ignored_file_in_the_way", path: relPath },
+      help: `move or rename your ${relPath}, then re-run sync`,
+    },
+  );
 }
 
 /** Map a classified BoardGitError code to the ff-pull swallow-reason vocabulary. */
@@ -3067,7 +2811,7 @@ export function pullFastForward(
       : undefined;
     const target = resolved?.status === 0 ? resolved.stdout.trim() : undefined;
     const { head: before } = requireBoardBranch(boardPath, branch);
-    const merged = runGit(boardPath, ["merge", "--ff-only", target ?? ref]);
+    const merged = runGit(boardPath, ["merge", "--ff-only", "--no-overwrite-ignore", target ?? ref]);
     if (merged.status !== 0) {
       const text = `${merged.stderr}\n${merged.stdout}`;
       if (/Not possible to fast-forward/i.test(text) || /have diverged/i.test(text)) {
@@ -3076,7 +2820,9 @@ export function pullFastForward(
       if (/local changes .* would be overwritten|Please commit your changes or stash/i.test(text)) {
         return { updated: false, swallowed: "dirty" };
       }
-      return { updated: false, swallowed: swallowReason(classifyGitError(failureOf(["merge"], merged))) };
+      const swallowed = swallowReason(classifyGitError(failureOf(["merge"], merged)));
+      const blockedBy = swallowed === "runtime" ? ignoredFileInTheWay(boardPath, pathsBetween(boardPath, before, target ?? ref)) : null;
+      return blockedBy === null ? { updated: false, swallowed } : { updated: false, swallowed: "ignored-file", blockedBy };
     }
 
     const after = boardTip(boardPath, branch);
@@ -3152,7 +2898,7 @@ function holdsOnlyWriteTemps(dir: string, folder: string): boolean {
 }
 
 /** NUL-framed fields preserve path whitespace and avoid Git's human-output C quoting. */
-function nulFields(out: string): string[] {
+export function nulFields(out: string): string[] {
   const fields = out.split("\0");
   if (fields.at(-1) === "") fields.pop();
   return fields;
@@ -3191,11 +2937,6 @@ function readStatusRows(
 }
 
 /** Both rebase policies consume the same exact unmerged path identities. */
-function conflictedPaths(dir: string): string[] {
-  return nulFields(mustGit(dir, ["diff", "--name-only", "--no-renames", "-z", "--diff-filter=U"]));
-}
-
-/** NUL-framed status rows; nonzero Git exits remain tolerated as `[]`. Spawn failures still throw. */
 export function statusRows(dir: string, prefix?: string): StatusRow[] {
   return readStatusRows(dir, { prefix, tolerateFailure: true, renamePolicy: "configured" });
 }

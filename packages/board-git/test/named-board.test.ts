@@ -17,7 +17,6 @@ import {
   rebaseResolving,
   ffPull,
   wedgedBoardRebase,
-  abortStaleRebase,
   isBoardBranchName,
   isBoardGitError,
   isDeclaredBoardBranch,
@@ -221,7 +220,7 @@ test("named boards: a symlinked marker cannot declare a board", async () => {
   }
 });
 
-test("named boards: a crashed rebase on a named board is recognized and healed in place", async () => {
+test("named boards: a crashed rebase on a named board is recognized and left alone", async () => {
   const topo = await makeTwoCloneTopology({ provision: false });
   try {
     publishNamedBoard(topo, NAME);
@@ -235,16 +234,15 @@ test("named boards: a crashed rebase on a named board is recognized and healed i
     push(upstream);
     await modifyBoardDoc(local, "tasks/seed-one", { frontmatter: { actor: "bob" }, body: "# Local\n" });
     stageAndCommit(wedged);
-    const localHead = git(wedged, ["rev-parse", "HEAD"]).trim();
     git(wedged, ["fetch", "origin"]);
     assert.notEqual(gitTry(wedged, ["rebase", `origin/${NAME}`]).status, 0, "fixture is genuinely mid-rebase");
+    const stopped = git(wedged, ["rev-parse", "HEAD"]).trim();
 
     assert.equal(boardBranchOf(wedged), NAME, "a detached mid-rebase checkout keeps its board branch");
     assert.equal(isRecoverableStandaloneBoardCheckout(wedged), true);
     assert.equal(wedgedBoardRebase(wedged), wedged);
-    abortStaleRebase(wedged);
-    assert.equal(git(wedged, ["rev-parse", "--abbrev-ref", "HEAD"]).trim(), NAME);
-    assert.equal(git(wedged, ["rev-parse", "HEAD"]).trim(), localHead);
+    assert.throws(() => stageAndCommit(wedged), (err) => isBoardGitError(err) && err.details?.reason === "rebase_in_progress");
+    assert.equal(git(wedged, ["rev-parse", "HEAD"]).trim(), stopped, "nothing was committed into the rebase");
   } finally {
     await topo.cleanup();
   }

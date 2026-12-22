@@ -2,6 +2,7 @@
 // The step writes to the board's branch or to nothing: what the other process did is never taken back.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -102,9 +103,7 @@ for (const { name, prepare, step } of STEPS) {
         if (theirs === undefined) return;
         commits += 1;
         const where = `at git call ${nth}`;
-        // Git ends a rebase on the board, whatever was checked out: a commit made then stays checked out.
-        const holders = name === "conflict" ? [PRIVATE_BRANCH, "HEAD"] : [PRIVATE_BRANCH];
-        assert.ok(holders.some((ref) => gitTry(board, ["merge-base", "--is-ancestor", theirs, ref]).status === 0), `their commit is kept ${where}`);
+        assert.equal(gitTry(board, ["merge-base", "--is-ancestor", theirs, PRIVATE_BRANCH]).status, 0, `their commit is kept ${where}`);
         assert.ok(existsSync(path.join(board, "their-work.md")), `their file is on disk ${where}`);
         if (name !== "pull") assert.ok(has(board, PRIVATE_BRANCH, "private-note.md"), `their earlier work is kept ${where}`);
         const onBoard = git(board, ["log", "--name-only", "--format=", `refs/heads/${BOARD_BRANCH}`]);
@@ -180,20 +179,32 @@ test("commit: the commit is byte for byte what git commit makes, signature and e
 });
 
 test("commit: a merge or cherry-pick in progress stops it before anything is staged", posix, async () => {
-  for (const [command, state] of [["merge", "MERGE_HEAD"], ["cherry-pick", "CHERRY_PICK_HEAD"]] as const) {
+  for (const command of ["merge", "cherry-pick", "revert"] as const) {
     await withTopology(async (topo, { board }) => {
       await divergeSameDoc(topo);
       const tip = git(board, ["rev-parse", "HEAD"]).trim();
+      // Reverting the teammate's commit conflicts here as taking it does: this board changed the same lines.
       assert.notEqual(gitTry(board, [command, `origin/${BOARD_BRANCH}`]).status, 0);
       const status = git(board, ["status", "--porcelain"]);
       const err = attempt(() => stageAndCommit(board));
       assert.ok(isBoardGitError(err), "it stops");
       assert.equal(err.code, "CONFLICT");
       assert.equal(err.details?.reason, "unfinished_git_operation");
-      assert.match(err.message, new RegExp(state));
+      assert.equal(err.message, `a git ${command} is unfinished in ${board}; sync committed nothing and left it as it is`);
       assert.equal(git(board, ["rev-parse", "HEAD"]).trim(), tip);
       assert.equal(git(board, ["status", "--porcelain"]), status, "the unfinished work is as it was");
-      git(board, [command, "--abort"]);
+      assert.match(err.help ?? "", /first copy any file you edited in the folder since it began to somewhere else, because an abort discards those edits/);
+      // Each way out the help shows works as written.
+      const [add, commit, abort] = [...err.help!.matchAll(/`(git [^`]+)`/g)].map((match) => match[1]!);
+      const run = (command_: string) => execFileSync("sh", ["-c", command_], { stdio: "pipe", env: { ...process.env, GIT_EDITOR: "false" } });
+      run(abort!);
+      assert.equal(stageAndCommit(board).committed, false, "nothing is unfinished after the abort");
+      assert.notEqual(gitTry(board, [command, `origin/${BOARD_BRANCH}`]).status, 0);
+      writeFileSync(path.join(board, "tasks", "seed-one.md"), doc("resolved"));
+      run(add!);
+      run(commit!);
+      assert.equal(stageAndCommit(board).committed, false, "nothing is unfinished after the commit");
+      assert.match(git(board, ["show", "HEAD:tasks/seed-one.md"]), /resolved/);
     });
   }
 });
@@ -206,7 +217,7 @@ test("commit: a merge that starts while it runs keeps both its parents", posix, 
     const at = { when: "before", call: " add -A ", stay: true, then: `merge -q --no-commit --no-ff origin/${BOARD_BRANCH}` } as const;
     const err = await withBranchSwitch(board, at, () => attempt(() => stageAndCommit(board, { branch: BOARD_BRANCH })));
     assert.ok(isBoardGitError(err));
-    assert.match(err.message, /MERGE_HEAD/);
+    assert.match(err.message, /^a git merge is unfinished in /);
     assert.equal(git(board, ["rev-parse", BOARD_BRANCH]).trim(), tip);
     git(board, ["commit", "-q", "-m", "finished by hand"]);
     assert.equal(git(board, ["log", "-1", "--format=%P"]).trim().split(" ").length, 2);

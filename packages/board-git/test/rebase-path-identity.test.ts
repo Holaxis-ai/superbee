@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fetchRebase, fetchBoard as fetchRemoteBoard, rebaseResolving } from "../src/index.js";
+import { fetchBoard as fetchRemoteBoard, rebaseResolving } from "../src/index.js";
 import {
   commitBoard,
   deleteBoardDoc,
@@ -73,20 +73,6 @@ test("rebaseResolving: renames stay add+delete across --continue and --skip, eve
   } finally {
     await topo.cleanup();
     await rm(exportDir, { recursive: true, force: true });
-  }
-});
-
-test("fetchRebase: a rename crossing a teammate's edit reports the old path, the one that diverged", async () => {
-  const topo = await makeTwoCloneTopology();
-  try {
-    await teammateEditsAll(topo);
-    await renameAndCommit(topo.b, "notes/first", "notes/first-moved");
-    const before = git(topo.b.board, ["rev-parse", "HEAD"]).trim();
-    fetchBoard(topo.b);
-    assert.deepEqual(fetchRebase(topo.b.board), { status: "conflict", conflictedDocIds: ["notes/first"] });
-    assert.equal(git(topo.b.board, ["rev-parse", "HEAD"]).trim(), before, "detect-only abort restores HEAD");
-  } finally {
-    await topo.cleanup();
   }
 });
 
