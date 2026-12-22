@@ -33,14 +33,18 @@ of prompts, reports and logs.
    Never retry a refused account request with a bare ID. Only the verified single-workspace
    Classic connection takes the bare ID. Confirm that inspection matches the requested
    name and ID before proceeding.
-4. Filter inspection to relevant operations using the tool schema. If `query_documents`
-   is allowed and available for the access check, request only the count. Zero is success.
-   A count establishes query access. For a content check, read only an explicitly selected,
-   authorized document. For requested create or update checks, inspect `documents.create.v1`
-   or `documents.update.v1` and report only advertised permissions. Never test by writing.
-5. Report the destination, check time, what succeeded, what remains unverified and one next
-   action if needed. Recheck after account, connection or permission changes. Discard stale
-   results on failure, timeout, cancellation or revocation.
+4. Filter inspection to the requested operations using the tool schema. For an access
+   check, if permitted, call `query_documents` with the same bundle ID and
+   `section: "documents", count: true`. Never omit the section. An unfiltered count also
+   includes other records such as conventions and views. Zero is success. Report only the
+   count from the query, never skipped document IDs or reasons. A count verifies
+   query access only. Content reads remain unverified. For a separate content check, read
+   only an explicitly selected, authorized document. For requested create or update
+   checks, inspect `documents.create.v1` or `documents.update.v1` and report only
+   advertised permissions. Never test by writing.
+5. Report the check time and scope, including the destination, what succeeded, what
+   remains unverified and one next action if needed. Recheck after account, connection or
+   permission changes. Discard stale results on failure, timeout, cancellation or revocation.
 
 For example, an account has both `north/notes` and `south/notes`. The user asks for a
 count in `south/notes`. Proceed one call at a time, only after each check succeeds.

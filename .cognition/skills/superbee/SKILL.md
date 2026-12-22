@@ -12,7 +12,7 @@ Use the skill base directory reported by the host to set `REFS="<skill-base-dir>
 
 ## Choose the route first
 
-- For direct Hosted work, prefer hosted MCP even when the CLI is signed out. Browser, MCP and CLI sign-in are independent. Read `$REFS/hosted-agent.md` before connecting. Use only the matching deployment and connection. Check the workspace with `who_am_i`. For a bundle, verify the destination with `inspect_bundle` and a count-only `query_documents` if available. Keep access checks read-only.
+- For direct Hosted work, prefer hosted MCP even when the CLI is signed out. Browser, MCP and CLI sign-in are independent. Read `$REFS/hosted-agent.md` before connecting. Use only the matching deployment and connection. Check the workspace with `who_am_i`. For a read-only bundle check, use `inspect_bundle` for relevant operations only. If permitted, call `query_documents` on the same bundle with `section: "documents", count: true`. Omitting the section counts other records too. Never omit it or report skipped document IDs or reasons. A count verifies query access only. Content reads remain unverified. Report the check time and scope.
 - For a selected local checkout, keep using the CLI and `superbee sync`. Never edit one bundle through both routes. Respect explicit constraints and project policy, including CLI-first instructions. Explain conflicts and ask before changing workflows or delivery locations.
 - Codex desktop can require sign-in before tools load. Check Settings → MCP servers. If the server is missing, use Add server with Streamable HTTP and the trusted address, save and restart. For missing or expired authorization, choose Authenticate if offered, then retry the same check. Check `/mcp` and startup diagnostics if unclear.
 

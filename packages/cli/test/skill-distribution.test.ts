@@ -207,6 +207,18 @@ test("the Skill directs Hosted requests to MCP even with a signed-in browser and
   assert.match(renderedNpm, /First CLI checkout session/);
 });
 
+test("Hosted guidance scopes counts to documents and keeps content reads unverified", () => {
+  const guide = readFileSync(path.join(REPO_ROOT, "packages/superbee/references/hosted-agent.md"), "utf8");
+  // The agent can miss the section even with a correct example. Check both sets of instructions.
+  for (const instructions of [renderedNpm, guide.split("```json")[0]!]) {
+    const prose = instructions.replace(/\s+/g, " ");
+    assert.match(prose, /`query_documents`.*`section: "documents", count: true`/);
+    assert.match(prose, /never.*skipped document IDs or reasons/i);
+    assert.match(prose, /query access only.*content reads remain unverified/i);
+    assert.match(prose, /report .*time and scope/i);
+  }
+});
+
 test("the shipped Hosted example checks only the selected workspace and requests no document text", () => {
   const guide = readFileSync(path.join(REPO_ROOT, "packages/superbee/references/hosted-agent.md"), "utf8");
   const example = guide.match(/```json\n([\s\S]*?)\n```/);
