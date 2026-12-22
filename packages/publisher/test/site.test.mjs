@@ -631,7 +631,8 @@ test("prebuilt public search agrees with memory through paging, filters, fallbac
   assert.ok(first.nextCursor);
   assert.equal(requests.filter(({ url }) => url.endsWith(".md")).length, 1);
   await search({ query: "pear", limit: 1, cursor: first.nextCursor });
-  for (const query of ["pear", "pear nowhere", "café", "fine", "constructor", "pear lift", "unknown"])
+  assert.equal((await search({ query: "CAFÉ fine" })).hits[0].id, "guide/pear.en");
+  for (const query of ["pear", "pear nowhere", "constructor", "pear lift", "unknown"])
     await search({ query });
   for (const filter of [{ prefix: "fruit/" }, { type: "Guide" }, { tag: "fruit" }, { facets: ["type", "tags"] }])
     await search({ query: "pear", ...filter });
