@@ -714,6 +714,29 @@ export function buildBoardBlock(
 }
 
 /**
+ * A provisioned board's state and backstop counts. A pull that refreshed the cache in this same
+ * command counted both after its merge, so null here renders those; any other pull is counted live.
+ */
+async function provisionedStatus(boardPath: string, key: string, pull: BoardPullOutcome | undefined): Promise<BoardStatus> {
+  const state = await defaultSyncStore.readSyncState(key);
+  const counted = Boolean(pull?.refreshed && state.cache);
+  let uncommitted: number | null = null;
+  try {
+    if (!counted) uncommitted = countUncommitted(boardPath);
+  } catch {
+    // The cached count, if any, stands in.
+  }
+  return {
+    state: "provisioned",
+    cache: state.cache,
+    selfActors: state.selfActors ?? [],
+    unpushed: counted ? null : unpushedCount(boardPath),
+    uncommitted,
+    unsettled: await unsettledConflicts(boardPath, key).catch(() => []),
+  };
+}
+
+/**
  * The default board-status probe: LOCAL git plumbing only (never a fetch — the OFFLINE GUARANTEE
  * holds; see the module header). Unprovisioned first-contact detection is PROBE-GATED on the
  * board ref's existence (`origin/board` — present in any full clone's local refs — or a local
@@ -724,25 +747,10 @@ export function buildBoardBlock(
  * (no git binary, not a repo, unreadable state file) degrades to `null` — no board
  * block, never a failed session.
  */
-export async function defaultLoadBoardStatus(dir?: string, route?: ResolvedLocalRoute): Promise<BoardStatus | null> {
+export async function defaultLoadBoardStatus(dir?: string, route?: ResolvedLocalRoute, pull?: BoardPullOutcome): Promise<BoardStatus | null> {
   try {
     if (route?.kind === "bound-board") {
-      if (route.readiness !== "ready") return null;
-      const state = await defaultSyncStore.readSyncState(route.owner.stateKey);
-      let uncommitted: number | null;
-      try {
-        uncommitted = countUncommitted(route.owner.bundleRoot);
-      } catch {
-        uncommitted = null;
-      }
-      return {
-        state: "provisioned",
-        cache: state.cache,
-        selfActors: state.selfActors ?? [],
-        unpushed: unpushedCount(route.owner.bundleRoot),
-        uncommitted,
-        unsettled: await unsettledConflicts(route.owner.bundleRoot, route.owner.stateKey).catch(() => []),
-      };
+      return route.readiness === "ready" ? await provisionedStatus(route.owner.bundleRoot, route.owner.stateKey, pull) : null;
     }
     if (route?.kind === "bound-local") return null;
     // Retarget when sitting INSIDE the board worktree (exactly where an agent lands after
@@ -800,23 +808,7 @@ export async function defaultLoadBoardStatus(dir?: string, route?: ResolvedLocal
       }
       return runGit(top, ["remote", "get-url", BOARD_REMOTE]).status === 0 ? { state: "unverified" } : null;
     }
-    const boardPath = provisionedBoardPath;
-    const key = resolveBundleKey(boardPath);
-    const state = await defaultSyncStore.readSyncState(key);
-    let uncommitted: number | null;
-    try {
-      uncommitted = countUncommitted(boardPath);
-    } catch {
-      uncommitted = null;
-    }
-    return {
-      state: "provisioned",
-      cache: state.cache,
-      selfActors: state.selfActors ?? [],
-      unpushed: unpushedCount(boardPath),
-      uncommitted,
-      unsettled: await unsettledConflicts(boardPath, key).catch(() => []),
-    };
+    return await provisionedStatus(provisionedBoardPath, resolveBundleKey(provisionedBoardPath), pull);
   } catch (err) {
     if (
       isBoardGitError(err) &&
@@ -1220,7 +1212,7 @@ export async function home(argv: string[], deps: Partial<HomeDeps> = {}): Promis
     try {
       const status = deps.loadBoardStatus
         ? await deps.loadBoardStatus(dir)
-        : await defaultLoadBoardStatus(dir, localRoute);
+        : await defaultLoadBoardStatus(dir, localRoute, deps.boardPull);
       board = buildBoardBlock(status, deps.boardPull, invocation(), dir);
     } catch {
       board = undefined;
