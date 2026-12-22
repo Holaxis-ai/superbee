@@ -1,3 +1,30 @@
+import { tokenize } from "@superbee/core/search";
+
+function readerExcerpt({ excerpt, matchedTerms }, body) {
+  // Core has folded line breaks into spaces. Check the published lines before
+  // removing a heading marker so an inline "#" (e.g. "stall # 4") survives.
+  if (excerpt.includes("# ")) {
+    const lines = body.replace(/\s+/gu, (space) => /[\r\n]/.test(space) ? "\n" : " ");
+    const start = lines.replaceAll("\n", " ").indexOf(excerpt);
+    if (start >= 0) {
+      excerpt = excerpt.replace(/#{1,6} /g, (marker, offset) => {
+        const at = start + offset;
+        return at === 0 || lines[at - 1] === "\n" ? "" : marker;
+      });
+    }
+  }
+
+  // Shorten only complete inline links. A destination or title can itself
+  // contain a search term, in which case keep it visible.
+  const link = /(?<![\\`])\[([^\[\]]+)\]\(([^()\s]+(?:\([^()]*\)[^()\s]*)*(?: "[^"]*"| '[^']*')?)\)/gu;
+  return excerpt.replace(link, (_, label, target) => {
+    const terms = tokenize(target);
+    const visible = tokenize(label);
+    const keep = matchedTerms.some(({ term }) => terms.includes(term) && !visible.includes(term));
+    return keep ? label + " (" + target + ")" : label;
+  });
+}
+
 export function installSearch(form, site) {
   const input = form.querySelector("input");
   const status = form.querySelector('[role="status"]');
@@ -34,13 +61,13 @@ export function installSearch(form, site) {
         : total === 1 ? "1 result." : `${total} results.`;
       status.textContent = total ? (match.fallbackUsed ? "Partial matches. " : "") + count : "No matching pages.";
       for (const hit of hits) {
-        const { title, url } = page(hit.id);
+        const { frontmatter: { title, url }, body } = page(hit.id);
         const link = form.ownerDocument.createElement("a");
         link.href = url;
         link.textContent = title;
         const row = form.ownerDocument.createElement("li");
         row.append(link);
-        if (hit.excerpt) row.append(" — ", hit.excerpt);
+        if (hit.excerpt) row.append(" — ", readerExcerpt(hit, body));
         list.append(row);
       }
     } catch {

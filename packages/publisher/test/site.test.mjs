@@ -264,6 +264,37 @@ test("reader search uses the same ranked public pages with or without WebMCP", a
   }
 });
 
+test("reader excerpts keep literal text and matches in published link destinations", async () => {
+  const site = { ...manual(), audience: "public", capabilities: ["search"] };
+  site.pages[0].body = [
+    "Pick when firm.",
+    "## Buying fruit",
+    'See [price list](../fruit/pear.md "Market"). Pay $3.50 + $2 at stall # 4. C# and x_y [sic].',
+    "Use `<b>` for bold.",
+  ].join("\n\n");
+  const files = local(site);
+  const rows = JSON.parse([...files].find(([key]) => key.startsWith("_agents/") && key.endsWith(".json"))[1]);
+  const { document } = new JSDOM(files.get("index.html")).window;
+  const form = document.querySelector("form");
+  const engine = open(rows, "publication");
+  installSearch(form, () => engine);
+  const result = async (query) => {
+    form.querySelector("input").value = query;
+    form.requestSubmit();
+    await new Promise(setImmediate);
+    return form.querySelector("li").textContent;
+  };
+  for (const query of ["firm", "price"]) {
+    assert.equal(
+      await result(query),
+      "First harvest — Pick when firm. Buying fruit See price list. Pay $3.50 + $2 at stall # 4. C# and x_y [sic]. Use `<b>` for bold.",
+    );
+    assert.equal(form.querySelectorAll("a").length, 1);
+    assert.ok(!form.querySelector("b"));
+  }
+  assert.match(await result("firm pear"), /pear\.md/);
+});
+
 test("clearing an in-flight search suppresses stale results and failures leave navigation usable", async () => {
   const site = { ...manual(), audience: "public", capabilities: ["search"] };
   const { document } = new JSDOM(local(site).get("index.html")).window;

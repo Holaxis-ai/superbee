@@ -22,5 +22,5 @@ export function open(documents, key) {
       signal,
       deadline: new Date(Date.now() + 10_000),
     });
-  return { run, page: (id) => rows.get(id).doc.frontmatter };
+  return { run, page: (id) => rows.get(id).doc };
 }
