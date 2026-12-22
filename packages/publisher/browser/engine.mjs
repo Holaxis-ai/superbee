@@ -1,4 +1,4 @@
-import { memorySearchSource } from "@superbee/core/search";
+import { memorySearchSource, tokenize } from "@superbee/core/search";
 import { documentsRead, documentsSearch, runOperation } from "@superbee/operations";
 
 export function open(documents, key) {
@@ -22,5 +22,5 @@ export function open(documents, key) {
       signal,
       deadline: new Date(Date.now() + 10_000),
     });
-  return { run, page: (id) => rows.get(id).doc.frontmatter };
+  return { run, tokenize, page: (id) => rows.get(id).doc };
 }

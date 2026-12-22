@@ -156,10 +156,14 @@ Set `audience: "public"` and
 also offer the browser tools below. Either option includes unlisted pages.
 Omit `"search"` to leave the reader unchanged.
 
-Readers can submit a few words to see up to ten hits with plain-text Markdown
-excerpts. The form labels partial matches. Questions stay in the browser. The
-first search or tool call downloads the Operations module and a digest-checked
-copy of all published page text. Both use one Core index on the current page.
+Readers can submit a few words to see up to ten hits with plain-text excerpts.
+Excerpts show headings and link labels as text. A link destination stays
+visible if it contains a match missing from the label. To preserve code
+examples, the reader keeps the original Markdown from the first possible
+code marker onward. The form marks partial matches. Questions stay in the
+browser. The first search or tool call downloads the Operations module and
+a digest-checked copy of all published page text. Both use one Core index
+on the current page.
 Use this on small sites, serve the whole output (including `_agents/`) over HTTPS
 or loopback, and allow same-origin scripts and data. HTML links still work
 with scripts disabled. No WebMCP support is required to use the form.
