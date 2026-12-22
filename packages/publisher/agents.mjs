@@ -61,6 +61,16 @@ export function pageReader(documents) {
   };
 }
 
+// Match the in-memory site's JSON array byte for byte without retaining it alongside the index.
+function corpusIdentity(rows) {
+  const hash = createHash("sha256").update("[");
+  for (const [i, row] of rows.entries()) {
+    if (i) hash.update(",");
+    hash.update(JSON.stringify(row));
+  }
+  return "sha256:" + hash.update("]").digest("hex");
+}
+
 export function browserAssets(files, { pages, base, capabilities, searchSource }, readPage, catalog) {
   if (pages.length > SEARCH_LIMITS.maxIndexDocuments) throw Error("Too many search pages");
   let bytes = 0;
@@ -81,10 +91,9 @@ export function browserAssets(files, { pages, base, capabilities, searchSource }
     return base + path;
   };
   files.set("_agents/NOTICE.txt", notices);
-  const corpus = JSON.stringify(rows);
-  const data = searchSource ? JSON.stringify(searchIndex(rows, catalog, sha, put)) : corpus;
+  const data = JSON.stringify(searchSource ? searchIndex(rows, catalog, sha, put) : rows);
   const config = {
-    identity: sha(corpus),
+    identity: searchSource ? corpusIdentity(rows) : sha(data),
     engine: put(searchSource ? indexed : engine, ".js"),
     data: put(data, ".json"),
     integrity: "sha256-" + createHash("sha256").update(data).digest("base64"),
