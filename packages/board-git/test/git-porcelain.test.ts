@@ -357,7 +357,11 @@ test("checkoutFacts answers what separate Git questions answer, in every checkou
     git(extra, ["clone", "-b", "board", topo.origin, sharedName]);
     git(sharedName, ["tag", "board"]);
     git(sharedName, ["update-ref", "refs/remotes/board/HEAD", "HEAD"]);
-    const shapes = [topo.a.root, topo.a.board, inside, unborn, detached, unbornHeadFile, sharedName];
+    // Git refuses to create a tag named HEAD, but a push can, and then every clone receives it.
+    const headTag = path.join(extra, "head-tag");
+    git(extra, ["clone", "-b", "board", topo.origin, headTag]);
+    git(headTag, ["update-ref", "refs/tags/HEAD", "HEAD"]);
+    const shapes = [topo.a.root, topo.a.board, inside, unborn, detached, unbornHeadFile, sharedName, headTag];
     if (process.platform !== "win32") {
       // Git answers relative to the folder a link points to, not to where the link sits.
       const linked = path.join(extra, "linked");
@@ -382,6 +386,7 @@ test("checkoutFacts answers what separate Git questions answer, in every checkou
       }, JSON.stringify(dir));
     }
     assert.equal(checkoutFacts(sharedName)?.branch, "board");
+    assert.equal(checkoutFacts(headTag)?.branch, "board");
     for (const dir of shapes) assert.equal(currentBranch(dir), checkoutFacts(dir)?.branch ?? "HEAD", dir);
     assert.equal(checkoutFacts(unborn)?.branch, null);
     assert.equal(checkoutFacts(detached)?.branch, "HEAD");

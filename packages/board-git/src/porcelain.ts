@@ -614,12 +614,15 @@ export function checkoutFacts(dir: string): CheckoutFacts | null {
   const from = realOrSame(dir);
   // Without a commit, a file named HEAD makes Git answer with that name instead of refusing.
   const committed = head !== undefined && /^[0-9a-f]{40,}$/.test(head);
+  // A tag named HEAD leaves rev-parse with no answer, which symbolic-ref still has. Git's own short
+  // name is never used: it becomes heads/<branch> when a tag or a remote shares the branch's name.
+  const full = ref || runGit(dir, ["symbolic-ref", "-q", "HEAD"]).stdout.trim();
   return {
     top: normalizeGitLexicalPath(top, path),
     gitDir: path.resolve(from, gitDir),
     commonDir: path.resolve(from, commonDir),
     head: committed ? head : null,
-    branch: committed ? branchOfRef(ref) : null,
+    branch: !committed ? null : full.startsWith("refs/heads/") ? full.slice("refs/heads/".length) : "HEAD",
   };
 }
 
@@ -3036,17 +3039,9 @@ export function currentHead(boardPath: string): string {
   return r.stdout.trim();
 }
 
-/**
- * The branch HEAD's full ref names, or the literal `"HEAD"` when it names none. Never Git's own short
- * form, which becomes `heads/<branch>` when a tag or a remote shares the branch's name.
- */
-function branchOfRef(ref: string | undefined): string {
-  return ref?.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : "HEAD";
-}
-
 /** The checked-out branch, or `"HEAD"` when detached or before the first commit (never throws). */
 export function currentBranch(top: string): string {
-  return branchOfRef(runGit(top, ["rev-parse", "--symbolic-full-name", "HEAD"]).stdout.trim());
+  return checkoutFacts(top)?.branch ?? "HEAD";
 }
 
 /** One `git status --porcelain` row: its two-letter status code and repo-relative path. */
