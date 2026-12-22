@@ -91,6 +91,9 @@ test("origin and every output path must be safe before a request can start", asy
   await assert.rejects(verifySite(root, new Map()), /Missing site index/);
   await assert.rejects(verifySite(root, new Map([["index.html", ""]]), { base: "/../" }), TypeError);
   await assert.rejects(probe.get("/", -1), TypeError);
+  for (const concurrency of [0, 1.1, 9, Infinity, "4"]) {
+    await assert.rejects(verifySite(root, new Map([["index.html", ""]]), { concurrency }), TypeError);
+  }
   assert.equal(count, 0);
 });
 
@@ -134,4 +137,27 @@ test("the approved byte plan includes immutable copies of View entries and bundl
   assert.equal((await pending).ok, true);
   const changed = await verifySite(origin, files);
   assert.equal(changed.results[1].outcome, "bytes");
+});
+
+test("verification overlaps requests within its limit and reports each route in plan order", async (t) => {
+  const files = new Map([["index.html", "home"], ["second", "two"], ["third", "three"], ["fourth", "four"]]);
+  let active = 0;
+  let peak = 0;
+  const pair = [];
+  const origin = await serve(t, ({ url }, res) => {
+    peak = Math.max(++active, peak);
+    pair.push(() => {
+      active--;
+      res.end(url === "/" ? "home" : url === "/second" ? "bad" : files.get(url.slice(1)));
+    });
+    if (pair.length === 2) {
+      const [first, second] = pair.splice(0);
+      setTimeout(() => { second(); first(); }, 25);
+    }
+  });
+  const report = await verifySite(origin, files, { concurrency: 2, timeoutMs: 2000 });
+  assert.equal(peak, 2);
+  assert.deepEqual(report.results.map(({ route, outcome }) => [route, outcome]), [
+    ["/", "match"], ["/second", "bytes"], ["/third", "match"], ["/fourth", "match"],
+  ]);
 });

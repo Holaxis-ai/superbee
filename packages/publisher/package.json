@@ -60,6 +60,7 @@
     "dist/registration.d.ts",
     "dist/discovery.d.ts",
     "dist/discovery.js",
+    "dist/parallel.js",
     "dist/verify.d.ts",
     "dist/verify.js"
   ],

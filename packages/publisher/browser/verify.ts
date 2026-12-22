@@ -1,3 +1,5 @@
+import { parallel } from "./parallel.js";
+
 // Shared by static output verification and adapters with their own route and response policies.
 type LimitEvidence = { kind: "advertised"; bytes: string } | { kind: "observed" };
 
@@ -155,8 +157,11 @@ interface RouteCheck {
 export async function verifySite(
   origin: string,
   files: ReadonlyMap<string, string | Uint8Array>,
-  { base = "/", timeoutMs }: { base?: string; timeoutMs?: number } = {},
+  { base = "/", timeoutMs, concurrency = 8 }: { base?: string; timeoutMs?: number; concurrency?: number } = {},
 ) {
+  if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 8) {
+    throw new TypeError("Verification concurrency must be an integer from 1 to 8");
+  }
   const probe = createOriginProbe(origin, { timeoutMs });
   if (typeof base !== "string" || !/^\/(?:[a-z0-9][a-z0-9_-]*\/)*$/.test(base)) {
     throw new TypeError("Invalid site base");
@@ -178,8 +183,7 @@ export async function verifySite(
     plan.set(route, typeof content === "string" ? content : new Uint8Array(content));
   }
   if (!plan.has(base)) throw new TypeError("Missing site index");
-  const results: RouteCheck[] = [];
-  for (const [route, text] of plan) {
+  const results = await parallel([...plan], concurrency, async ([route, text]): Promise<RouteCheck> => {
     const bytes = typeof text === "string" ? new TextEncoder().encode(text) : text;
     const expected = { size: bytes.byteLength, digest: await digest(bytes) };
     try {
@@ -188,16 +192,15 @@ export async function verifySite(
       const observed = { size: response.bytes.byteLength, digest: response.digest };
       const match = observed.size === expected.size && observed.digest === expected.digest;
       const outcome = status !== 200 ? "status" : match ? "match" : "bytes";
-      results.push({ route, expected, status, observed, outcome });
+      return { route, expected, status, observed, outcome };
     } catch (error) {
       if (error instanceof ResponseLimitError) {
         const { status } = error.response;
         const outcome = status === 200 ? "limit" : "status";
-        results.push({ route, expected, status, observed: null, outcome, limit: error.evidence });
-      } else {
-        results.push({ route, expected, status: null, observed: null, outcome: "unreachable" });
+        return { route, expected, status, observed: null, outcome, limit: error.evidence };
       }
+      return { route, expected, status: null, observed: null, outcome: "unreachable" };
     }
-  }
+  });
   return { origin: probe.origin, base, ok: results.every((r) => r.outcome === "match"), results };
 }
