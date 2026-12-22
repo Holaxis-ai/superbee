@@ -116,6 +116,7 @@ test("sync gate: a failing gate holds the push with the work committed; a passin
     assert.equal(git(topo.a.board, ["status", "--porcelain"]), "");
 
     git(topo.a.root, ["config", "superbee.syncGate", `${await recordingGate(state, 0)}`]);
+    git(topo.a.root, ["tag", BOARD_BRANCH]);
     const released = await runSync(path.join(state, "home"), ["--dir", topo.a.root]);
     assert.equal(released.err, undefined, released.err?.message);
     assert.match(released.out, /pushed: 1/);

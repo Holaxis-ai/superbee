@@ -10,7 +10,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { currentHost } from "../../runtime-context.js";
-import { countUncommitted, isBoardGitError, currentHead, resolveOriginRef, runGit } from "@superbee/board-git";
+import { countUncommitted, currentBranch, isBoardGitError, currentHead, resolveOriginRef, runGit } from "@superbee/board-git";
 
 /** The Git configuration key that declares the gate command (any scope; `""` declares none). */
 export const SYNC_GATE_CONFIG = "superbee.syncGate";
@@ -89,10 +89,9 @@ export async function runSyncGate(boardPath: string, branch: string, gate: SyncG
   });
   if (!ran.passed) return ran;
 
-  const attached = runGit(boardPath, ["symbolic-ref", "-q", "--short", "HEAD"]);
   if (
     runGit(boardPath, ["rev-parse", "HEAD"]).stdout.trim() !== head ||
-    attached.status !== 0 || attached.stdout.trim() !== branch ||
+    currentBranch(boardPath) !== branch ||
     countUncommitted(boardPath) > 0
   ) {
     return failed("changed the board (a gate must only inspect it)", { modified_board: true });

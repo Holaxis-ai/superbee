@@ -61,6 +61,7 @@ import {
   bundleDirNameForProject,
   checkoutFacts,
   committedBundleAtHead,
+  currentBranch,
   folderPresentInCodeIndex,
   isProvisioned,
   boardWindowGuidance,
@@ -381,6 +382,7 @@ test("checkoutFacts answers what separate Git questions answer, in every checkou
       }, JSON.stringify(dir));
     }
     assert.equal(checkoutFacts(sharedName)?.branch, "board");
+    for (const dir of shapes) assert.equal(currentBranch(dir), checkoutFacts(dir)?.branch ?? "HEAD", dir);
     assert.equal(checkoutFacts(unborn)?.branch, null);
     assert.equal(checkoutFacts(detached)?.branch, "HEAD");
     assert.equal(checkoutFacts(topo.origin), null, "a bare repository has no checkout");

@@ -191,8 +191,8 @@ function rebaseStartBranch(dir: string): string | null {
  * board: falling back would aim the rest of a sync at `origin/board`.
  */
 export function boardBranchOf(boardPath: string): string {
-  const attached = runGit(boardPath, ["symbolic-ref", "-q", "--short", "HEAD"]);
-  const name = attached.status === 0 ? attached.stdout.trim() : rebaseStartBranch(boardPath);
+  const attached = currentBranch(boardPath);
+  const name = attached === "HEAD" ? rebaseStartBranch(boardPath) : attached;
   if (name === null || name === BOARD_BRANCH || !isBoardBranchName(name)) return BOARD_BRANCH;
   if (isDeclaredBoardBranch(boardPath, name)) return name;
   // A code checkout that merely sits on a board-shaped branch is not a board root: it keeps the
@@ -577,9 +577,9 @@ export function repoTopLevel(dir: string): string | null {
 export interface CheckoutFacts {
   /** Spelled as {@link probeRepoTopLevel} spells it. */
   readonly top: string;
-  /** This worktree's own Git directory, where its rebase state and FETCH_HEAD live; not realpathed. */
+  /** This worktree's own Git directory, where its rebase state and FETCH_HEAD live. */
   readonly gitDir: string;
-  /** The Git directory every worktree of the repository shares; not realpathed. */
+  /** The Git directory every worktree of the repository shares. */
   readonly commonDir: string;
   /** Null before the first commit. */
   readonly head: string | null;
@@ -619,7 +619,7 @@ export function checkoutFacts(dir: string): CheckoutFacts | null {
     gitDir: path.resolve(from, gitDir),
     commonDir: path.resolve(from, commonDir),
     head: committed ? head : null,
-    branch: (committed && ref?.replace(/^refs\/heads\//, "")) || null,
+    branch: committed ? branchOfRef(ref) : null,
   };
 }
 
@@ -3036,10 +3036,17 @@ export function currentHead(boardPath: string): string {
   return r.stdout.trim();
 }
 
-/** The repo's current branch short name, or the literal `"HEAD"` for a detached checkout (never throws). */
+/**
+ * The branch HEAD's full ref names, or the literal `"HEAD"` when it names none. Never Git's own short
+ * form, which becomes `heads/<branch>` when a tag or a remote shares the branch's name.
+ */
+function branchOfRef(ref: string | undefined): string {
+  return ref?.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : "HEAD";
+}
+
+/** The checked-out branch, or `"HEAD"` when detached or before the first commit (never throws). */
 export function currentBranch(top: string): string {
-  const r = runGit(top, ["rev-parse", "--abbrev-ref", "HEAD"]);
-  return r.status === 0 ? r.stdout.trim() : "HEAD";
+  return branchOfRef(runGit(top, ["rev-parse", "--symbolic-full-name", "HEAD"]).stdout.trim());
 }
 
 /** One `git status --porcelain` row: its two-letter status code and repo-relative path. */
