@@ -82,6 +82,20 @@ Both functions accept an optional map of qualified figures, like `build`. They r
 Validation finishes before the first write. A filesystem failure can leave incomplete output.
 Only deploy a successful build. Site code owns approval storage, host files and deployment.
 
+## Choose where Contents appears
+
+By default each page has a Contents menu with every listed page. For larger sites set
+`contents: "home"` before review. The reader puts one directory on the home page and
+links to it from the top of each article. This saves space at the cost of a trip to
+the home page. The links work without JavaScript and preserve the configured base path.
+
+An explicit home keeps its article followed by the directory at both its normal URL and
+the site root. With no explicit home the generated directory serves as the home page.
+Custom layouts should retain the home page's `contentHtml`, which includes the destination
+for Contents. To restore the per-page menu use `contents: "menu"` or omit the field.
+Changing placement requires a fresh review. Both modes publish the same selected pages,
+including unlisted pages.
+
 ## Customize a page layout
 
 The field guide uses the default layout. Supply the same trusted function to preview and build. The third

@@ -29,6 +29,8 @@ export interface Publication {
   readonly origin?: string;
   /** Prepare section and incoming links for each page. Defaults to false. */
   readonly pageNavigation?: boolean;
+  /** Put the listed directory on the home page or in each page's menu (default). */
+  readonly contents?: "menu" | "home";
   readonly home?: string;
   readonly htmlDir?: string;
   readonly markdownDir?: string;

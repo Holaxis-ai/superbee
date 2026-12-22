@@ -66,8 +66,7 @@ const pageNavigationCss = `
 article :target{scroll-margin-top:1rem;text-decoration:underline #b74928 2px;text-underline-offset:.2em}
 `;
 
-// The same directory appears on every page. Render each entry once and replace
-// just the current link, preserving the menu's grouping and aria-current.
+// Share rendered entries. Pages linking to the home directory only need the next pointer.
 export function contentsMenu(visible) {
   const positions = new Map();
   let directory = '<div class="panel">';
@@ -80,8 +79,9 @@ export function contentsMenu(visible) {
     positions.set(page, { start, end: directory.length, next: visible[i + 1] });
   }
   directory += "</div>";
-  return (page) => {
+  return (page, includeList) => {
     const position = positions.get(page);
+    if (!includeList) return { next: position ? position.next : visible[0] };
     if (!position) return { list: directory, next: visible[0] };
     const { start, end, next } = position;
     const current = html(h("a", { href: page.url, "aria-current": "page" }, page.title));
@@ -97,10 +97,21 @@ function linkList(links) {
   return "<ul>" + items.join("") + "</ul>";
 }
 
-export function shell({ base, title, menu, row, content, script, search, layout, context, outline, backlinks }) {
-  const { list, next } = menu(row);
+export function shell({
+  base, title, menu, homeContents, isHome, row, content, script, search, layout, context, outline, backlinks,
+}) {
+  const { list, next } = menu(row, !homeContents || isHome);
+  // A slash cannot occur in a generated Markdown heading ID.
+  const contents = homeContents
+    ? html(h("span", null, h("a", { href: base + "#contents/" }, "Contents")))
+    : "<details><summary>Contents</summary>" + list + "</details>";
   const top = '<nav aria-label="Pages">' + html(h("a", { href: base }, title)) +
-    (row ? "<details><summary>Contents</summary>" + list + "</details>" : "") + "</nav>";
+    (row ? contents : "") + "</nav>";
+  let directory = row ? "" : list;
+  if (homeContents && isHome) {
+    directory = '<section id="contents/" aria-label="Contents" tabindex="-1">' +
+      (row ? "<h2>Contents</h2>" : "") + list + "</section>";
+  }
   const sections = !layout && outline.length
     ? '<details class="page-links"><summary>On this page</summary>' + linkList(outline) + "</details>"
     : "";
@@ -120,7 +131,7 @@ export function shell({ base, title, menu, row, content, script, search, layout,
           ),
         )
       : "") +
-    sections + (row ? content : list) + incoming;
+    sections + (row ? content : "") + incoming + directory;
   const { mainHtml, css: style = css } = layout
     ? layout({ ...context, outline, backlinks, contentHtml })
     : {
