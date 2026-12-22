@@ -52,6 +52,9 @@ if (!receipt.ok) {
 
 Choose a trusted origin yourself. Supply the same base path as the build (default `/`).
 Node sends one anonymous GET per file, using a directory URL for each `index.html`.
+Verification runs up to eight requests at once and reports every file in build order.
+Set `concurrency` to an integer from 1 to 8 in the options. Use 1 for a host
+that requires serial requests or when verifying large files with little memory.
 HTTPS is required except on loopback. Redirects fail the comparison. Each response has
 a 15-second timeout (set `timeoutMs` to change it) and a decoded byte limit equal to
 the expected byte count. Use strings for UTF-8 text and Uint8Array for raw files. Results include status, size and SHA-256 where available.

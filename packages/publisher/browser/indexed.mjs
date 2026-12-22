@@ -1,3 +1,4 @@
+import { parallel } from "./parallel.ts";
 import { textVersion } from "@superbee/core/search";
 import { readBoundedResponseBytes } from "./verify.ts";
 import { runtime } from "./runtime.mjs";
@@ -6,16 +7,6 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const sha = async (bytes) => new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
 const hex = (hash) => Array.from(hash, (n) => n.toString(16).padStart(2, "0")).join("");
-
-async function parallel(items, read) {
-  const entries = items.entries();
-  const values = [];
-  async function worker() {
-    for (const [i, item] of entries) values[i] = await read(item);
-  }
-  await Promise.all(Array.from({ length: Math.min(items.length, 6) }, worker));
-  return values;
-}
 
 export function open(index, key) {
   // Only retain completed, verified immutable buckets across requests. Hit
@@ -86,7 +77,7 @@ export function open(index, key) {
           if (index.text !== textVersion()) throw Error("Incompatible search text");
           return Promise.all([
             load(index.metadata),
-            parallel(terms, (term) => lookup(index.terms, term)),
+            parallel(terms, 6, (term) => lookup(index.terms, term)),
           ]);
         });
         stop?.check?.();
@@ -120,7 +111,7 @@ export function open(index, key) {
         return batch;
       },
       async text(hits) {
-        const entries = await parallel(hits, async ({ id }) => {
+        const entries = await parallel(hits, 6, async ({ id }) => {
           const { doc } = await verified(() => document(labels.get(id)));
           pages.set(id, doc);
           return [id, { body: doc.body, description: "" }];
