@@ -205,7 +205,7 @@ export async function pullBoardAndRecord(
 
   // Successful pull: mirror sync's step 5 — cursor-based delta (self-inclusive; the render
   // filters self-authored rows), cursor advanced to the post-pull HEAD, cache refreshed.
-  const postPullHead = ff.after ?? currentHead(boardPath);
+  const postPullHead = ff.after!;
   const delta = baseline === postPullHead ? { ok: true as const, changes: [] } : changesSince(boardPath, baseline);
   if (delta.ok) {
     await store.writeCursor(key, { tier: "git", token: postPullHead });

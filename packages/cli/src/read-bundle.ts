@@ -10,8 +10,11 @@ import { resolveOnboardingRoute, scopedHostedCheckoutRoute } from "./local-onboa
 /** The automatic pull a read runs first; a bare read hands it the resolver whose route it will open. */
 export type ReadAutoPull = (dir?: string, opts?: { resolveRoute: () => Promise<ResolvedLocalRoute> }) => Promise<unknown>;
 
-/** The automatic-pull outcomes that touched nothing. After any other one the board may have changed. */
-const NO_PULL_RAN: ReadonlySet<unknown> = new Set(["disabled", "no-board", "different-bundle", "fresh", "throttled"]);
+/**
+ * The automatic-pull outcomes that confirm the resolved route. Any other one either ran a pull or
+ * found that the folder is not the board the route was proved to be, so the read proves it again.
+ */
+const ROUTE_STILL_PROVED: ReadonlySet<unknown> = new Set(["disabled", "fresh", "throttled"]);
 
 /**
  * Pull if a pull is due, then open the bundle this read serves. The route is resolved again after a
@@ -20,7 +23,7 @@ const NO_PULL_RAN: ReadonlySet<unknown> = new Set(["disabled", "no-board", "diff
 export async function openAfterAutoPull(dir: string | undefined, autoPull: ReadAutoPull = maybeAutoPull): Promise<Bundle> {
   let route: ResolvedLocalRoute | undefined;
   const outcome = await autoPull(dir, { resolveRoute: async () => (route = await resolveLocalBundleRoute(undefined)) });
-  return openBundle(dir, NO_PULL_RAN.has(outcome) ? route : undefined);
+  return openBundle(dir, ROUTE_STILL_PROVED.has(outcome) ? route : undefined);
 }
 
 export async function openReadBundle(...args: Parameters<typeof openFreshBundle>) {

@@ -198,13 +198,6 @@ export function homeDetail(facts: BundleHomeFacts): Record<string, unknown> {
   return unboundCopyOf(facts);
 }
 
-function count(dir: string, args: string[]): number | null {
-  const text = gitText(dir, args);
-  if (text === null) return null;
-  const n = Number.parseInt(text, 10);
-  return Number.isFinite(n) ? n : null;
-}
-
 /** The newest FETCH_HEAD this working tree or its repository has: a fetch from either one counts. */
 export async function lastFetch(board: GitBoardFacts): Promise<string | null> {
   let newest: Date | null = null;

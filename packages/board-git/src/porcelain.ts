@@ -17,7 +17,7 @@
  *   - A per-op timeout (network ops get a longer budget); a fired timeout classifies TRANSIENT.
  *   - EXPLICIT refs everywhere — `origin/board`, NEVER `@{u}` (a shared board branch can arrive
  *     with no tracking config at all — empirically observed in the field).
- *   - Worktree internals via `git rev-parse --git-path` (`.git` is a FILE in a linked worktree).
+ *   - Worktree internals via `git rev-parse --git-dir` (`.git` is a FILE in a linked worktree).
  *   - Rename detection OFF (`--no-renames`): a doc's identity IS its path; add+delete is the true
  *     story. Explicit (not merely `-M` omitted) so a host `diff.renames=true` config cannot leak in.
  *   - Git text conversion OFF (`-c core.autocrlf=false -c core.eol=lf`): portable bundle bytes
@@ -588,41 +588,38 @@ export interface CheckoutFacts {
 }
 
 /**
- * One answer per `git rev-parse` question, all from one process; null where Git has no answer. Ask
- * for a path first: outside a repository that gets no output, and so no answer to any question.
- */
-function revParse(dir: string, questions: readonly (readonly string[])[]): Array<string | null> {
-  const all = runGit(dir, ["rev-parse", ...questions.flat()]);
-  const lines = all.stdout.split("\n").slice(0, -1);
-  if (lines.length === 0) return questions.map(() => null);
-  // Without a commit Git stops at the first question about HEAD, after echoing that word.
-  const stop = all.status === 0 ? questions.length : questions.findIndex((question) => question.includes("HEAD"));
-  if (lines.length === stop + (all.status === 0 ? 0 : 1)) {
-    return questions.map((_, index) => (index < stop && lines[index]!.trim()) || null);
-  }
-  // A newline inside a path breaks the one-line-per-answer framing, so ask one at a time.
-  return questions.map((question) => {
-    const one = runGit(dir, ["rev-parse", ...question]);
-    return (one.status === 0 && one.stdout.trim()) || null;
-  });
-}
-
-/**
- * Ask everything in {@link CheckoutFacts} at once, or null outside a work tree. The facts are a
- * snapshot: ask again after anything that can move HEAD or the checkout.
+ * Ask everything in {@link CheckoutFacts} in one process, or null outside a work tree. The facts are
+ * a snapshot: ask again after anything that can move HEAD or the checkout.
  */
 export function checkoutFacts(dir: string): CheckoutFacts | null {
   if (!existsSync(dir)) return null;
-  const [top, gitDir, commonDir, head, branch] = revParse(dir, [
-    ["--show-toplevel"], ["--git-dir"], ["--git-common-dir"], ["HEAD"], ["--abbrev-ref", "HEAD"],
-  ]);
+  // The path comes first: outside a work tree it gets no answer, and then nothing else does.
+  const questions = [
+    ["--show-toplevel"], ["--git-dir"], ["--git-common-dir"], ["HEAD"], ["--symbolic-full-name", "HEAD"],
+  ];
+  const all = runGit(dir, ["rev-parse", ...questions.flat()]);
+  let answers = all.stdout.split("\n").slice(0, -1);
+  if (answers.length === 0) return null;
+  // One line each, except that before the first commit Git echoes the first HEAD and stops. Any
+  // other count is a path with a newline in it, so ask one at a time.
+  if (answers.length !== (all.status === 0 ? questions.length : questions.length - 1)) {
+    answers = questions.map((question) => {
+      const one = runGit(dir, ["rev-parse", ...question]);
+      return one.status === 0 ? one.stdout : "";
+    });
+  }
+  const [top, gitDir, commonDir, head, ref] = answers.map((answer) => answer.trim());
   if (!top || !gitDir || !commonDir) return null;
+  // Git answers relative to the physical directory, which a symlinked `dir` does not name.
+  const from = realOrSame(dir);
+  // Without a commit, a file named HEAD makes Git answer with that name instead of refusing.
+  const committed = head !== undefined && /^[0-9a-f]{40,}$/.test(head);
   return {
     top: normalizeGitLexicalPath(top, path),
-    gitDir: path.resolve(dir, gitDir),
-    commonDir: path.resolve(dir, commonDir),
-    head: head ?? null,
-    branch: branch ?? null,
+    gitDir: path.resolve(from, gitDir),
+    commonDir: path.resolve(from, commonDir),
+    head: committed ? head : null,
+    branch: (committed && ref?.replace(/^refs\/heads\//, "")) || null,
   };
 }
 

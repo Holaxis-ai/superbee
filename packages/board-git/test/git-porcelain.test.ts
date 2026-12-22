@@ -347,8 +347,21 @@ test("checkoutFacts answers what separate Git questions answer, in every checkou
     git(extra, ["clone", topo.origin, detached]);
     git(detached, ["checkout", "--detach"]);
     const inside = path.join(topo.a.root, "src");
-    const shapes = [topo.a.root, topo.a.board, inside, unborn, detached];
+    // Without a commit, Git would answer with this file's name.
+    const unbornHeadFile = path.join(extra, "unborn-head-file");
+    git(extra, ["init", "-b", "board", unbornHeadFile]);
+    writeFileSync(path.join(unbornHeadFile, "HEAD"), "x");
+    // A tag and a remote may share the branch's name, which lengthens Git's own short form.
+    const sharedName = path.join(extra, "shared-name");
+    git(extra, ["clone", "-b", "board", topo.origin, sharedName]);
+    git(sharedName, ["tag", "board"]);
+    git(sharedName, ["update-ref", "refs/remotes/board/HEAD", "HEAD"]);
+    const shapes = [topo.a.root, topo.a.board, inside, unborn, detached, unbornHeadFile, sharedName];
     if (process.platform !== "win32") {
+      // Git answers relative to the folder a link points to, not to where the link sits.
+      const linked = path.join(extra, "linked");
+      await symlink(inside, linked);
+      shapes.push(linked);
       // One line per answer cannot hold for a path that contains a line break.
       const broken = path.join(extra, "two\nlines");
       git(extra, ["clone", topo.origin, broken]);
@@ -357,14 +370,17 @@ test("checkoutFacts answers what separate Git questions answer, in every checkou
       shapes.push(broken, brokenUnborn);
     }
     for (const dir of shapes) {
+      const physical = await realpath(dir);
+      const head = ask(dir, "--verify", "HEAD^{commit}");
       assert.deepEqual(checkoutFacts(dir), {
         top: path.normalize(ask(dir, "--show-toplevel")!),
-        gitDir: path.resolve(dir, ask(dir, "--git-dir")!),
-        commonDir: path.resolve(dir, ask(dir, "--git-common-dir")!),
-        head: ask(dir, "HEAD"),
-        branch: ask(dir, "--abbrev-ref", "HEAD"),
+        gitDir: path.resolve(physical, ask(dir, "--git-dir")!),
+        commonDir: path.resolve(physical, ask(dir, "--git-common-dir")!),
+        head,
+        branch: head && (gitTry(dir, ["branch", "--show-current"]).stdout.trim() || "HEAD"),
       }, JSON.stringify(dir));
     }
+    assert.equal(checkoutFacts(sharedName)?.branch, "board");
     assert.equal(checkoutFacts(unborn)?.branch, null);
     assert.equal(checkoutFacts(detached)?.branch, "HEAD");
     assert.equal(checkoutFacts(topo.origin), null, "a bare repository has no checkout");

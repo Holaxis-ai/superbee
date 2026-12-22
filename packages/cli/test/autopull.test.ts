@@ -614,6 +614,31 @@ test("detection cost: a read of a bound board resolves and proves it once, then 
   }
 });
 
+test("a read proves the board again when the pull step finds it is no longer the board", async () => {
+  const topo = await makeTwoCloneTopology();
+  const homeDir = await tempHome();
+  try {
+    await writeFile(path.join(topo.b.root, ".superbee.json"), JSON.stringify({ bundle: ".superbee" }));
+    await withHome(homeDir, () => withCwd(topo.b.root, () => withAutoPullOn(async () => {
+      let outcome: unknown;
+      const autoPull: typeof maybeAutoPull = async (dir, opts) =>
+        (outcome = await maybeAutoPull(dir, {
+          ...opts,
+          resolveRoute: async () => {
+            const route = await opts!.resolveRoute!();
+            git(topo.b.board, ["checkout", "-b", "elsewhere"]);
+            return route;
+          },
+        }));
+      await assert.rejects(list(["--json"], { autoPull, stdout: () => {} }), /not on the 'board' branch/);
+      assert.equal(outcome, "no-board");
+    })));
+  } finally {
+    await topo.cleanup();
+    await rm(homeDir, { recursive: true, force: true });
+  }
+});
+
 test("a pull that changes which bundle is bound is followed by the read that triggered it", async () => {
   const topo = await makeTwoCloneTopology();
   const homeDir = await tempHome();
