@@ -638,33 +638,67 @@ export function plantPrivateBranch(board: string, files: Record<string, string>)
   return tip;
 }
 
+/** When another process acts in a board's clone: around the first (or `nth`) git call containing `call`. */
+export interface BranchSwitch {
+  when: "before" | "after";
+  call: string;
+  nth?: number;
+  /** True to act on the branch that is checked out instead of switching. */
+  stay?: boolean;
+  /** One more `git` command it runs then. */
+  then?: string;
+  /** What it does right after that call, if Git let it switch: commit its own `their-work.md`, or check the board out again. */
+  afterwards?: "commit" | "return";
+}
+
 /**
- * Run `body` while another process checks out {@link PRIVATE_BRANCH} in `board` right before, or right
- * after, the first git call whose arguments contain `call` (or the `nth`). That process also leaves an untracked
- * `private-draft.md`, and runs `git <then>` when given. Fails when the switch never happened, so a test cannot pass without it.
+ * Run `body` while another process checks out {@link PRIVATE_BRANCH} in `board`, leaving an untracked
+ * `private-draft.md`. Reports whether that git call came, whether Git let it switch, and the commit it
+ * made, if any.
  */
-export async function withBranchSwitch<T>(
-  board: string, at: { when: "before" | "after"; call: string; nth?: number; then?: string }, body: () => Promise<T> | T,
-): Promise<T> {
+export async function withOtherProcess<T>(
+  board: string, at: BranchSwitch, body: () => Promise<T> | T,
+): Promise<{ result: T; reached: boolean; switched: boolean; theirs?: string }> {
   const shim = mkdtempSync(path.join(tmpdir(), "board-git-switch-"));
   const saved = process.env.PATH ?? "";
-  const done = path.join(shim, "done");
-  const act = `case " $* " in *'${at.call}'*) echo >> '${shim}/seen'; [ "$(wc -l < '${shim}/seen')" -ne ${at.nth ?? 1} ] || {
-  git -C '${board}' checkout -q ${PRIVATE_BRANCH} >&2; echo $? > '${done}'
-  echo draft > '${board}/private-draft.md'; ${at.then === undefined ? ":" : `git -C '${board}' ${at.then} >&2`}
-};; esac`;
-  writeFileSync(
-    path.join(shim, "git"),
-    `#!/bin/sh\nPATH='${saved}'\n${at.when === "before" ? `${act}\nexec git "$@"` : `git "$@"\nstatus=$?\n${act}\nexit $status`}\n`,
-    { mode: 0o755 },
-  );
+  const on = git(board, ["symbolic-ref", "--short", "HEAD"]).trim();
+  const read = (name: string): string | undefined =>
+    existsSync(path.join(shim, name)) ? readFileSync(path.join(shim, name), "utf8").trim() || undefined : undefined;
+  const go = `${at.stay ? ":" : `g checkout -q ${PRIVATE_BRANCH}`}; echo $? > '${shim}/switched'; echo draft > '${board}/private-draft.md'; ${at.then === undefined ? "" : `g ${at.then}`}`;
+  const afterwards = {
+    commit: `echo work > '${board}/their-work.md'; g add their-work.md; g commit -q -m theirs && git -C '${board}' rev-parse HEAD > '${shim}/theirs'`,
+    return: `g checkout -q ${on}`,
+    none: ":",
+  }[at.afterwards ?? "none"];
+  writeFileSync(path.join(shim, "git"), `#!/bin/sh
+PATH='${saved}'
+g() { GIT_AUTHOR_NAME=other GIT_AUTHOR_EMAIL=o@example.invalid GIT_COMMITTER_NAME=other GIT_COMMITTER_EMAIL=o@example.invalid git -C '${board}' "$@" >&2; }
+now=
+case " $* " in *'${at.call}'*) echo >> '${shim}/seen'; [ "$(wc -l < '${shim}/seen')" -ne ${at.nth ?? 1} ] || now=1;; esac
+${at.when === "before" ? `[ -z "$now" ] || { ${go}
+}` : ""}
+git "$@"
+status=$?
+${at.when === "after" ? `[ -z "$now" ] || { ${go}
+}` : ""}
+[ -z "$now" ] || [ "$(cat '${shim}/switched')" != 0 ] || { ${afterwards}
+}
+exit $status
+`, { mode: 0o755 });
   process.env.PATH = `${shim}${path.delimiter}${saved}`;
   try {
     const result = await body();
-    if (!existsSync(done) || readFileSync(done, "utf8").trim() !== "0") throw new Error(`the checkout never switched ${at.when} '${at.call}'`);
-    return result;
+    const theirs = read("theirs");
+    return { result, reached: read("switched") !== undefined, switched: read("switched") === "0", ...(theirs === undefined ? {} : { theirs }) };
   } finally {
     process.env.PATH = saved;
     rmSync(shim, { recursive: true, force: true });
   }
+}
+
+/** {@link withOtherProcess}, failing when the switch never happened, so a test cannot pass without it. */
+export async function withBranchSwitch<T>(board: string, at: BranchSwitch, body: () => Promise<T> | T): Promise<T> {
+  const { result, switched } = await withOtherProcess(board, at, body);
+  if (!switched) throw new Error(`the checkout never switched ${at.when} '${at.call}'`);
+  return result;
 }

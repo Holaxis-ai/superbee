@@ -300,7 +300,7 @@ test("ffPull swallow matrix: detached HEAD in the board worktree", async () => {
   }
 });
 
-test("ffPull: a checkout off its board branch is never fast-forwarded, however late it was switched", { skip: process.platform === "win32" }, async () => {
+test("ffPull: a checkout off its board branch is reported, however late it was switched", { skip: process.platform === "win32" }, async () => {
   const moments = [undefined, { when: "after", call: " fetch --prune origin " }, { when: "before", call: " merge --ff-only " }] as const;
   for (const at of moments) {
     const topo = await makeTwoCloneTopology();
@@ -321,9 +321,10 @@ test("ffPull: a checkout off its board branch is never fast-forwarded, however l
       const result = at === undefined ? await pull() : await withBranchSwitch(board, at, pull);
       assert.deepEqual(result, { swallowed: "branch-moved", refreshed: false });
       assert.deepEqual(written, [], "no cursor or cache claims a pull");
-      assert.equal(git(board, ["rev-parse", PRIVATE_BRANCH]).trim(), other, "the other branch holds what it held");
-      if (at?.when !== "before") assert.equal(history(), before, "and never moved");
-      assert.equal(git(board, ["status", "--porcelain", "--untracked-files=no"]), "", "its files did not change either");
+      assert.equal(git(board, ["rev-parse", BOARD_BRANCH]).trim(), other, "the board did not move");
+      // A switch after the last check hands Git the other branch, which it can only move forward.
+      if (at?.when === "before") git(board, ["merge-base", "--is-ancestor", other, PRIVATE_BRANCH]);
+      else assert.equal(history(), before, "the other branch never moved");
     } finally {
       await topo.cleanup();
     }

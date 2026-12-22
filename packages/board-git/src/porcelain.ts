@@ -634,17 +634,12 @@ function boardBranchMoved(boardPath: string, branch: string): BoardGitError {
 
 /**
  * The checkout's facts while it is on `branch`; anything else throws `board-branch-moved`. Git acts on
- * whatever is checked out, so each step that commits, rebases or merges asks right before it runs. A
- * switch in between gives the step to the other branch: `undo` then names the `git reset` that puts
- * that branch back, or returns null when the step did not touch it.
+ * whatever is checked out, so each step that stages, rebases or merges asks right before it runs. A
+ * branch that receives a step anyway is left as it is: its owner may already have built on it.
  */
-export function requireBoardBranch(
-  boardPath: string, branch: string, undo?: (other: CheckoutFacts) => string[] | null,
-): CheckoutFacts & { head: string } {
+export function requireBoardBranch(boardPath: string, branch: string): CheckoutFacts & { head: string } {
   const now = checkoutFacts(boardPath);
   if (now?.branch === branch && now.head !== null) return { ...now, head: now.head };
-  const reset = now && undo?.(now);
-  if (reset) runGit(boardPath, ["reset", "-q", ...reset]);
   throw boardBranchMoved(boardPath, branch);
 }
 
@@ -2005,17 +2000,24 @@ function commitSubject(docs: DocChange[]): string {
  * Stage EVERYTHING in the board worktree (`add -A` — the worktree carries only the bundle, so
  * path-scoping is by construction) and commit it with the grammar subject plus a per-doc
  * verb-kind-id list in the BODY (the `git log board` activity feed — human mirror, NEVER parsed
- * back). Skips (idempotent no-op) when nothing is staged. The message travels via `-F -` on stdin
- * — no shell interpolation, no argv-length ceiling. `--no-verify` keeps user hook policy (and any
- * interactive hook) off the machine-managed board branch — hooks configured for the main worktree
- * are shared config in a linked worktree and could otherwise reject or hang the sync commit.
- *
- * It commits to `branch` only. When the checkout leaves that branch first, the files stay as they are,
- * unstaged and uncommitted, on whichever branch is checked out.
+ * back). Skips (idempotent no-op) when nothing is staged. It writes to `branch` by name, since
+ * `git commit` writes to whatever is checked out; if the checkout leaves `branch` before the tree is
+ * recorded, even for a moment, nothing is committed and the files stay as they are. No commit hook
+ * runs, `prepare-commit-msg` and `post-commit` included: a linked worktree shares the main one's.
  */
 export function stageAndCommit(boardPath: string, options: { deletedBy?: string; branch?: string } = {}): CommitResult {
   const { branch = boardBranchOf(boardPath) } = options;
-  requireBoardBranch(boardPath, branch);
+  const { gitDir, head } = requireBoardBranch(boardPath, branch);
+  const refuseUnfinished = () => {
+    const state = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"].find((name) => existsSync(path.join(gitDir, name)));
+    if (state) throw new BoardGitError("CONFLICT", `the board checkout has an unfinished git operation (${state}); sync committed nothing`,
+      { details: { reason: "unfinished_git_operation", path: boardPath }, help: `finish or abort it in ${boardPath}, then re-run sync` });
+  };
+  refuseUnfinished();
+  // Git replaces the file that records HEAD on every checkout, so its time shows even a switch away and back.
+  const lastSwitch = () => ["HEAD", "reftable/tables.list"].map((name) =>
+    lstatSync(path.join(gitDir, name), { bigint: true, throwIfNoEntry: false })?.mtimeNs).join();
+  const started = lastSwitch();
   mustGit(boardPath, ["add", "-A"]);
   // A temp file a crashed write left beside its target is never part of the board.
   const temps = nulFields(mustGit(boardPath, ["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=A", "-z"])).filter(isWriteTemp);
@@ -2048,14 +2050,22 @@ export function stageAndCommit(boardPath: string, options: { deletedBy?: string;
     docs.length > 0
       ? docs.map((d) => `${d.verb} ${d.kind} ${d.docId}`)
       : rows.map((r) => `${r.letter} ${r.relPath}`);
-  const message = `${subject}\n\n${bodyLines.join("\n")}\n`;
-  const commit = [...identityFlags(boardPath, primaryActor(docs)), "commit", "--no-verify", "-F", "-"];
-  const { head } = requireBoardBranch(boardPath, branch, () => []);
-  const r = runGit(boardPath, commit, { input: message });
-  const sha = boardTip(boardPath, branch);
-  if (r.status === 0 && sha !== head) return { committed: true, sha, subject, docs };
-  requireBoardBranch(boardPath, branch, () => (r.status === 0 ? ["HEAD~1"] : []));
-  throw r.status === 0 ? boardBranchMoved(boardPath, branch) : classifyGitError(failureOf(commit, r));
+  const message = mustGit(boardPath, ["stripspace"], { input: `${subject}\n\n${bodyLines.join("\n")}\n` });
+  const tree = mustGit(boardPath, ["write-tree"]).trim();
+  if (currentBranch(boardPath) !== branch || lastSwitch() !== started) {
+    // Unstage what was staged here and nothing else: the index is someone's own by now.
+    const paths = rows.map((row) => row.relPath).join("\0");
+    runGit(boardPath, ["--literal-pathspecs", "reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: paths });
+    throw boardBranchMoved(boardPath, branch);
+  }
+  refuseUnfinished();
+  const sign = runGit(boardPath, ["config", "--type=bool", "--get", "commit.gpgSign"]).stdout.trim() === "true" ? ["-S"] : [];
+  const sha = mustGit(boardPath, [...identityFlags(boardPath, primaryActor(docs)), "commit-tree", ...sign, "-p", head, tree], { input: message }).trim();
+  const updated = runGit(boardPath, ["update-ref", "-m", `commit: ${subject}`, `refs/heads/${branch}`, sha, head]);
+  if (updated.status === 0) return { committed: true, sha, subject, docs };
+  // Someone committed to the board meanwhile: build this commit again, on top of theirs.
+  if (boardTip(boardPath, branch) !== head) return stageAndCommit(boardPath, options);
+  throw classifyGitError(failureOf(["update-ref"], updated));
 }
 
 /** An outgoing document sync will not publish, and why. */
@@ -2542,13 +2552,14 @@ export function rebaseResolving(
  * that branch's commits on the board. The board then gets `localTip` back; HEAD and every file stay
  * as they are, off the board.
  */
-function requireRebasedBoard(boardPath: string, branch: string, localTip: string, ran?: GitRunResult): void {
-  const { head } = requireBoardBranch(boardPath, branch, (other) =>
-    ran?.stderr.includes(` updated refs/heads/${other.branch}.`) ? ["--keep", "ORIG_HEAD"] : null);
-  const moves = runGit(boardPath, ["log", "-g", "--format=%gs", "HEAD"]).stdout.split("\n");
-  if (!moves[0]?.startsWith("rebase (finish)")) return;
-  const during = moves.slice(0, moves.findIndex((move) => move.startsWith("rebase (start)")));
-  if (!during.some((move) => move.startsWith("checkout: moving "))) return;
+function requireRebasedBoard(boardPath: string, branch: string, localTip: string): void {
+  const { head } = requireBoardBranch(boardPath, branch);
+  if (head === localTip) return;
+  const moves = runGit(boardPath, ["log", "-g", "--format=%H %gs", "HEAD"]).stdout.split("\n");
+  // Newest first, down to the board as it was: older entries belong to someone's own work.
+  const since = moves.slice(0, moves.findIndex((move) => move.startsWith(localTip)));
+  const finish = since.findIndex((move) => move.includes(" rebase (finish)"));
+  if (finish < 0 || !since.slice(finish).some((move) => move.includes(" checkout: moving "))) return;
   mustGit(boardPath, ["update-ref", "--no-deref", "HEAD", head]);
   mustGit(boardPath, ["update-ref", `refs/heads/${branch}`, localTip, head]);
   throw boardBranchMoved(boardPath, branch);
@@ -2580,7 +2591,7 @@ function rebaseResolvingMarked(
   const { head: localTip } = requireBoardBranch(boardPath, branch);
   const r = runGit(boardPath, [...idFlags, "rebase", ...REBASE_BY_PATH, boardRef], { rebase: true, timeoutMs: NETWORK_TIMEOUT_MS });
   if (r.status === 0) {
-    requireRebasedBoard(boardPath, branch, localTip, r);
+    requireRebasedBoard(boardPath, branch, localTip);
     return { status: "clean" };
   }
   if (!detectStaleRebase(boardPath)) {
@@ -3069,9 +3080,7 @@ export function pullFastForward(
     }
 
     const after = boardTip(boardPath, branch);
-    if (after === before && merged.stdout.startsWith("Updating ")) {
-      requireBoardBranch(boardPath, branch, () => ["--keep", "ORIG_HEAD"]);
-    }
+    if (after === before && merged.stdout.startsWith("Updating ")) requireBoardBranch(boardPath, branch);
     const result: ReturnType<typeof pullFastForward> = { updated: after !== before, after, branch };
     if (target !== undefined) result.heads = { before, target, after };
     if (fetchReason !== undefined) result.swallowed = fetchReason;

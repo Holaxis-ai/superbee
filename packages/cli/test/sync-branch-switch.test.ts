@@ -1,6 +1,6 @@
 // Another process switches the board checkout to someone's own branch while `superbee sync` runs. Sync
-// serves one branch: it stops with `board-branch-moved`, sends nothing of the other branch, and leaves
-// both branches and every file as they were.
+// serves one branch: it stops with `board-branch-moved`, sends nothing of the other branch, and takes
+// nothing back from it.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
@@ -99,11 +99,16 @@ function assertStopped(scene: Scene, err: CliError | undefined, committed: boole
   assert.match(err?.help ?? "", new RegExp(`^check out '${scene.branch}' in ${scene.mine.board}, then .*superbee sync$`));
 }
 
-/** Nobody's work moved: the other branch holds exactly its commit, and every document is somewhere safe. */
-function assertKept(scene: Scene, privateTip: string): void {
+/**
+ * Every document is somewhere safe, and the other branch holds exactly its commit; after a `rebase`
+ * that Git ran on it, its work on top of the teammate's.
+ */
+function assertKept(scene: Scene, privateTip: string, step?: string): void {
   const { board } = scene.mine;
-  assert.equal(git(board, ["rev-parse", `refs/heads/${PRIVATE_BRANCH}`]).trim(), privateTip, "the other branch did not move");
-  assert.equal(git(board, ["diff", "--cached", "--name-only"]), "", "nothing is left staged");
+  if (step === "rebase") assert.ok(has(board, PRIVATE_BRANCH, "private-note.md"), "the other branch keeps its work");
+  else assert.equal(git(board, ["rev-parse", `refs/heads/${PRIVATE_BRANCH}`]).trim(), privateTip, "the other branch did not move");
+  // Once the board holds the commit, its staged copy is what lets a checkout go back to the board.
+  if (step !== "record") assert.equal(git(board, ["diff", "--cached", "--name-only"]), "", "nothing is left staged");
   assert.ok(existsSync(path.join(board, "private-draft.md")), "the untracked draft is still there");
   assert.ok(has(board, `refs/heads/${scene.branch}`, "notes/earlier.md"), "the board keeps its earlier commit");
   assert.ok(has(board, `refs/heads/${scene.branch}`, "notes/mine.md") || existsSync(path.join(board, "notes/mine.md")), "the new document is kept");
@@ -122,7 +127,8 @@ async function assertRecovers(scene: Scene): Promise<void> {
 
 const STOPS = [
   { step: "add", at: { when: "before", call: " add -A " }, committed: false },
-  { step: "commit", at: { when: "before", call: " commit --no-verify " }, committed: false },
+  { step: "commit", at: { when: "before", call: " write-tree " }, committed: false },
+  { step: "record", at: { when: "before", call: " update-ref " }, committed: true },
   { step: "fetch", at: { when: "after", call: " fetch --prune origin " }, committed: true },
   { step: "rebase", at: { when: "before", call: " rebase -X " }, committed: true },
   { step: "gate", at: { when: "before", call: " superbee.syncGate " }, committed: true },
@@ -138,7 +144,7 @@ for (const shape of ["worktree", "standalone", "named"] as const) {
         const { err } = await withBranchSwitch(scene.mine.board, at, () => runSync(scene));
         assertStopped(scene, err, committed);
         assert.equal(originRefs(scene), before, "nothing was pushed");
-        assertKept(scene, privateTip);
+        assertKept(scene, privateTip, step);
         await assertRecovers(scene);
       });
     });
@@ -309,7 +315,7 @@ test("sync: a switch while sync resolves a conflict leaves the board and the oth
   });
 });
 
-test("sync --pull-only: a branch switch during the pull leaves the other branch where it was", posix, async () => {
+test("sync --pull-only: a branch switch during the pull is reported, and a pull never runs past a switch it can see", posix, async () => {
   for (const at of [{ when: "after", call: " fetch --prune origin " }, { when: "before", call: " merge --ff-only " }] as const) {
     await withScene("standalone", async (scene) => {
       const { board } = scene.mine;
@@ -318,8 +324,28 @@ test("sync --pull-only: a branch switch during the pull leaves the other branch 
       const privateTip = plantPrivateBranch(board, {});
       const { err } = await withBranchSwitch(board, at, () => runSync(scene, "--pull-only"));
       assertStopped(scene, err, false);
-      assert.equal(git(board, ["rev-parse", PRIVATE_BRANCH]).trim(), privateTip);
-      assert.equal(existsSync(path.join(board, "notes/theirs.md")), false, "its files did not change either");
+      assert.equal(git(board, ["rev-parse", scene.branch]).trim(), privateTip, "the board did not move");
+      // Past the last check Git has the other branch, and moves it forward onto the teammate's commit.
+      if (at.when === "after") assert.equal(git(board, ["rev-parse", PRIVATE_BRANCH]).trim(), privateTip);
     });
   }
+});
+
+test("sync: a branch checked out during a rebase someone finished by hand is not a switch", posix, async () => {
+  await withScene("worktree", async (scene) => {
+    const { board } = scene.mine;
+    commitBoard(scene.mine, "mine");
+    git(board, ["fetch", "-q", "origin"]);
+    git(board, ["-c", "sequence.editor=sed -i.bak '1s/^pick/edit/'", "rebase", "-i", "origin/board"]);
+    git(board, ["checkout", "-q", "-b", PRIVATE_BRANCH]);
+    git(board, ["checkout", "-q", "--detach"]);
+    git(board, ["rebase", "--continue"]);
+    const tip = git(board, ["rev-parse", BOARD_BRANCH]).trim();
+    for (let run = 0; run < 2; run += 1) {
+      const { err } = await runSync(scene);
+      assert.equal(err, undefined, err?.message);
+      assert.equal(git(board, ["symbolic-ref", "--short", "HEAD"]).trim(), BOARD_BRANCH);
+      assert.equal(git(scene.topo.origin, ["rev-parse", BOARD_BRANCH]).trim(), tip);
+    }
+  });
 });
