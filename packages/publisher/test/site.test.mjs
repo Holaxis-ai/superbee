@@ -428,6 +428,8 @@ test("public site starter publishes only the reviewed selection into a fresh dir
 
   const configPath = join(cwd, "site.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.contents = "home";
+  config.searchSource = "indexed";
   config.pages = config.pages.filter(page => page.id !== "skills/harvest");
   delete config.skills;
   delete config.origin;
@@ -441,7 +443,12 @@ test("public site starter publishes only the reviewed selection into a fresh dir
   await run();
   const smaller = (await output()).join("\n");
   assert.match(smaller, /Picking pears/);
+  assert.match(await readFile(join(cwd, "dist/pages/guide/pears/index.html"), "utf8"), /href="\/#contents\/"/);
   assert.doesNotMatch(smaller, /Harvest checklist|skills\/harvest|plan an orchard visit/i);
+
+  delete config.searchSource;
+  await writeFile(configPath, JSON.stringify(config));
+  await assert.rejects(run(), /Publication changed since review/);
 });
 
 test("a layout can present a grouped home without taking over routing or agent files", async (t) => {
