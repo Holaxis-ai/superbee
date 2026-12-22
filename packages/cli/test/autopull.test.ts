@@ -603,6 +603,9 @@ test("detection cost: a read of a bound board resolves and proves it once, then 
           const shown = `${row.name} ran ${spawns.length}:\n${spawns.join("\n")}`;
           assert.equal(spawns.filter((line) => line.includes("worktree list")).length, 1, `one ownership proof; ${shown}`);
           assert.ok(spawns.length <= row.most, `at most ${row.most} git processes; ${shown}`);
+          if (row.name !== "status") {
+            assert.match(spawns.at(-1)!, /--symbolic-full-name HEAD$/, `the branch is checked last before the open; ${shown}`);
+          }
         }
       } finally {
         await shim.restore();
