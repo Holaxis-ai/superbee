@@ -596,7 +596,7 @@ async function publishedSearch(site, t) {
     requests.push({ url, ...options });
     return files.has(url.slice(site.base.length)) ? new Response(file(url)) : new Response(null, { status: 404 });
   });
-  return { files, start, requests, network };
+  return { files, start, requests, network, identity: config.identity };
 }
 
 test("prebuilt public search agrees with memory through paging, filters, fallback and direct reads", async (t) => {
@@ -604,7 +604,7 @@ test("prebuilt public search agrees with memory through paging, filters, fallbac
   t.mock.method(AbortSignal, "any", () => { throw Error("unsupported"); });
   const site = { ...manual(), contents: "home", audience: "public", capabilities: ["search", "webmcp"],
     markdownDir: "sources", htmlDir: "visit" };
-  site.pages.push({ id: "guide/pear.en", title: "Pear pear", listed: false,
+  site.pages.push({ id: "guide/pear.en", title: 'Pear "pear" 🍐', listed: false,
     body: "Café ﬁne " + "pear ".repeat(35) + "constructor" });
   const indexed = { ...site, searchSource: "indexed" };
   assert.throws(() => build(indexed, fingerprint(site)), /changed since review/);
@@ -616,8 +616,9 @@ test("prebuilt public search agrees with memory through paging, filters, fallbac
     return { ...doc, version };
   });
   const { sha } = await import("../agents.mjs");
-  const reference = open(rows, sha(JSON.stringify(rows)));
-  const { start, requests } = await publishedSearch(indexed, t);
+  const { start, requests, identity } = await publishedSearch(indexed, t);
+  assert.equal(identity, sha(JSON.stringify(rows)));
+  const reference = open(rows, identity);
   const engine = start();
   async function compare(id, input) {
     const expected = await reference.run(id, input);
