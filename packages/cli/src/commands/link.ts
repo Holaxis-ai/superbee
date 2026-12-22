@@ -63,7 +63,7 @@ import {
   type ValidationWarning,
 } from "@superbee/core";
 import { openBundle } from "../bundle.js";
-import { maybeAutoPull } from "../autopull.js";
+import { openAfterAutoPull } from "../read-bundle.js";
 import { CliError, classifyBundleError } from "../errors.js";
 import { parseLeafOrUsage } from "../args.js";
 import { CLI_LEAVES } from "../command-spec.js";
@@ -883,8 +883,7 @@ async function linkShow(
   let id = impossibleExactId ? rawId : conceptIdFromCliArgument(rawId);
 
   // Opportunistic board freshness (autopull.ts): silent, fail-soft, detection-gated — see list.ts.
-  await (autoPull ?? maybeAutoPull)(values.dir);
-  const bundle = await openBundle(values.dir);
+  const bundle = await openAfterAutoPull(values.dir, autoPull);
   if (!impossibleExactId) id = await resolveConceptIdCliArgument(bundle, rawId);
 
   // Backlinks remain meaningful for missing documents. Re-read the local source

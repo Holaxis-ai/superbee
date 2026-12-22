@@ -15,9 +15,9 @@ import {
   BOARD_BRANCH,
   BOARD_REMOTE,
   BUNDLE_DIRS,
+  checkoutFacts,
   detectStaleRebase,
   rebaseWasFromBoardBranch,
-  repoTopLevel,
   resolveBundleKey,
   runGit,
 } from "@superbee/board-git";
@@ -89,14 +89,14 @@ export async function validateBoundBoardOwner(target: LocalBundleTarget): Promis
 
   // A conventional name alone is ordinary bundle selection, not board authority.  It becomes a
   // candidate only when both exact roots are already worktrees sharing one common Git directory.
-  const bundleTop = repoTopLevel(bundleRoot);
-  const ownerTop = repoTopLevel(ownerRoot);
-  if (!bundleTop || !ownerTop || !samePhysicalPath(bundleTop, bundleRoot) || !samePhysicalPath(ownerTop, ownerRoot)) return undefined;
+  const ownerCheckout = checkoutFacts(ownerRoot);
+  const board = checkoutFacts(bundleRoot);
+  if (!board || !ownerCheckout || !samePhysicalPath(board.top, bundleRoot) || !samePhysicalPath(ownerCheckout.top, ownerRoot)) return undefined;
+  // Read beside the branch it qualifies: a rebase detaches HEAD for as long as its state exists.
+  const readiness: BoundBoardReadiness = detectStaleRebase(bundleRoot, board.gitDir) ? "recovery-pending" : "ready";
 
-  const candidateGit = runGit(bundleRoot, ["rev-parse", "--git-common-dir"]);
-  const ownerGit = runGit(ownerRoot, ["rev-parse", "--git-common-dir"]);
-  const commonGitDir = candidateGit.status === 0 ? canonicalGitPath(bundleRoot, candidateGit.stdout.trim()) : null;
-  const ownerCommonGitDir = ownerGit.status === 0 ? canonicalGitPath(ownerRoot, ownerGit.stdout.trim()) : null;
+  const commonGitDir = canonicalGitPath(bundleRoot, board.commonDir);
+  const ownerCommonGitDir = canonicalGitPath(ownerRoot, ownerCheckout.commonDir);
   if (!commonGitDir || !ownerCommonGitDir || !samePhysicalPath(commonGitDir, ownerCommonGitDir)) return undefined;
 
   const registered = runGit(ownerRoot, ["worktree", "list", "--porcelain"]);
@@ -111,15 +111,13 @@ export async function validateBoundBoardOwner(target: LocalBundleTarget): Promis
 
   // A board-origin rebase is structural evidence of this exact worktree, but validation itself
   // is read-only.  Explicit sync owns any later recovery transition.
-  const readiness: BoundBoardReadiness = detectStaleRebase(bundleRoot) ? "recovery-pending" : "ready";
   if (readiness === "recovery-pending") {
-    if (!rebaseWasFromBoardBranch(bundleRoot)) {
+    if (!rebaseWasFromBoardBranch(bundleRoot, board.gitDir)) {
       throw failure(target, "rebase-origin", "the selected worktree has a rebase not started from the board branch");
     }
   }
 
-  const branch = runGit(bundleRoot, ["rev-parse", "--abbrev-ref", "HEAD"]);
-  if (readiness === "ready" && (branch.status !== 0 || branch.stdout.trim() !== BOARD_BRANCH)) {
+  if (readiness === "ready" && board.branch !== BOARD_BRANCH) {
     throw failure(target, "branch", `the selected worktree is not on the '${BOARD_BRANCH}' branch`);
   }
 

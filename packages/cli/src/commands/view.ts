@@ -2,8 +2,7 @@ import { renderUsage } from "../output.js";
 import { parseArgs } from "node:util";
 import { parseSelectorOrUsage } from "../args.js";
 import { CLI_LEAVES } from "../command-spec.js";
-import { maybeAutoPull } from "../autopull.js";
-import { openBundle } from "../bundle.js";
+import { openAfterAutoPull } from "../read-bundle.js";
 import { localViews } from "../local-operations.js";
 import { CliError } from "../errors.js";
 import { cliInvocation } from "../invocation.js";
@@ -114,8 +113,7 @@ export async function view(argv: string[], deps: Partial<ViewCliDeps> = {}): Pro
     limit = Number(raw);
   }
 
-  await (deps.autoPull ?? maybeAutoPull)(values.dir);
-  const bundle = await openBundle(values.dir);
+  const bundle = await openAfterAutoPull(values.dir, deps.autoPull);
   const all = await localViews(bundle);
   const rows = limit === 0 ? all : all.slice(0, limit);
   const truncated = rows.length < all.length;

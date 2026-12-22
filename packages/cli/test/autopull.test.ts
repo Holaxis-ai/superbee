@@ -17,9 +17,10 @@
 //   5. DETECTION-COST pins (fix round HIGH 1) via a PATH git-shim that counts real spawns: the
 //      non-triggering hot path is the tax every read pays, so its spawn budget is test-pinned —
 //      0 spawns on non-board paths, exactly 1 (the key's `remote get-url`) on a provisioned board
-//      with a fresh cache. Plus the session-start boardPull FENCE (fix round LOW 4): a
-//      session-start whose pull step resolved to NO outcome still hands home a defined boardPull,
-//      so home's own trigger can never run a network pull outside session-start's budget race.
+//      with a fresh cache, and one route resolution for a whole read of a bound board. Plus the
+//      session-start boardPull FENCE (fix round LOW 4): a session-start whose pull step resolved to
+//      NO outcome still hands home a defined boardPull, so home's own trigger can never run a
+//      network pull outside session-start's budget race.
 //      (The spawned-subprocess default-wiring pin lives in doc-cli-integration.test.ts — the one
 //      file that builds the real CLI.)
 //
@@ -28,7 +29,7 @@
 // provisioned, stale board). Tests here that want the real trigger inject `env: {}` explicitly.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { chmodSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -564,6 +565,83 @@ test("detection cost: 0 spawns on non-board paths; exactly ONE (remote get-url) 
     await topoProvisioned.cleanup();
     await topoBare.cleanup();
     await rm(plain, { recursive: true, force: true });
+    await rm(homeDir, { recursive: true, force: true });
+  }
+});
+
+/** Run with the automatic pull on, as an ordinary command has it; the suite-wide knob turns it off. */
+async function withAutoPullOn<T>(run: () => Promise<T>): Promise<T> {
+  const knob = process.env[SUPERBEE_NO_AUTOPULL_ENV];
+  delete process.env[SUPERBEE_NO_AUTOPULL_ENV];
+  try {
+    return await run();
+  } finally {
+    if (knob !== undefined) process.env[SUPERBEE_NO_AUTOPULL_ENV] = knob;
+  }
+}
+
+test("detection cost: a read of a bound board resolves and proves it once, then opens what it proved", async () => {
+  const topo = await makeTwoCloneTopology();
+  const homeDir = await tempHome();
+  const quiet = { stdout: () => {} };
+  try {
+    await writeFile(path.join(topo.b.root, ".superbee.json"), JSON.stringify({ bundle: ".superbee" }));
+    await withHome(homeDir, () => withCwd(topo.b.root, () => withAutoPullOn(async () => {
+      assert.equal(await maybeAutoPull(undefined), "pulled", "the reads below find a fresh cache");
+      const shim = await installGitSpawnShim();
+      try {
+        const rows: Array<{ name: string; most: number; run: () => Promise<unknown> }> = [
+          { name: "list", most: 5, run: () => list(["--json"], quiet) },
+          { name: "doc read", most: 5, run: () => doc(["read", "notes/welcome", "--json"], quiet) },
+          { name: "link show", most: 5, run: () => link(["show", "notes/welcome", "--json"], quiet) },
+          { name: "status", most: 11, run: () => status(["--json"], quiet) },
+        ];
+        for (const row of rows) {
+          await shim.reset();
+          await row.run();
+          const spawns = await shim.spawns();
+          const shown = `${row.name} ran ${spawns.length}:\n${spawns.join("\n")}`;
+          assert.equal(spawns.filter((line) => line.includes("worktree list")).length, 1, `one ownership proof; ${shown}`);
+          assert.ok(spawns.length <= row.most, `at most ${row.most} git processes; ${shown}`);
+        }
+      } finally {
+        await shim.restore();
+      }
+    })));
+  } finally {
+    await topo.cleanup();
+    await rm(homeDir, { recursive: true, force: true });
+  }
+});
+
+test("a pull that changes which bundle is bound is followed by the read that triggered it", async () => {
+  const topo = await makeTwoCloneTopology();
+  const homeDir = await tempHome();
+  const listed = async (deps: Parameters<typeof list>[1] = {}) => {
+    const cap = captureStdout();
+    await list(["--json"], { ...deps, stdout: cap.stdout });
+    return cap.text();
+  };
+  try {
+    // B stands inside its board, which the project's binding selects from one level up.
+    await writeFile(path.join(topo.b.root, ".superbee.json"), JSON.stringify({ bundle: ".superbee" }));
+    // A teammate commits a nearer binding to the board itself, naming another bundle inside it.
+    await mkdir(path.join(topo.a.board, "handbook"));
+    await initBundle(path.join(topo.a.board, "handbook"), { okfVersion: "0.2" });
+    await writeDoc({ root: path.join(topo.a.board, "handbook") }, { id: "notes/only-in-handbook", frontmatter: { type: "Note", title: "Handbook" }, body: "x" });
+    await writeFile(path.join(topo.a.board, ".superbee.json"), JSON.stringify({ bundle: "handbook" }));
+    commitBoard(topo.a, "board: bind the handbook");
+    pushBoard(topo.a);
+
+    await withHome(homeDir, () => withCwd(topo.b.board, async () => {
+      assert.match(await listed({ autoPull: async () => "no-board" }), /tasks\/seed-one/, "without a pull, the outer binding still selects the board");
+      const afterPull = await withAutoPullOn(() => listed());
+      assert.equal(boardHead(topo.b), boardHead(topo.a), "this read pulled the new binding");
+      assert.match(afterPull, /notes\/only-in-handbook/);
+      assert.doesNotMatch(afterPull, /tasks\/seed-one/, "the board selected before the pull is not served");
+    }));
+  } finally {
+    await topo.cleanup();
     await rm(homeDir, { recursive: true, force: true });
   }
 });

@@ -148,7 +148,12 @@ async function attemptHostedPull(binding: CheckoutBinding, opts: HostedAutoPullO
 /** See the package's `maybeAutoPull` — this binds the CLI's store + bundle discovery. */
 export async function maybeAutoPull(
   dir?: string,
-  opts: AutoPullOptions & { route?: ResolvedLocalRoute; hosted?: HostedAutoPullOptions } = {},
+  opts: AutoPullOptions & {
+    route?: ResolvedLocalRoute;
+    /** How a bare read resolves its route, so the caller can open the same one. */
+    resolveRoute?: () => Promise<ResolvedLocalRoute>;
+    hosted?: HostedAutoPullOptions;
+  } = {},
 ) {
   // A retired setting still unresolved (only the hook path gets this far) fails closed: no network.
   if (retiredEnvNames(opts.env ?? process.env).length) return "disabled";
@@ -161,39 +166,28 @@ export async function maybeAutoPull(
       return "error";
     }
   }
-  const route = opts.route;
-  if (route?.kind === "bound-board") {
-    if (route.readiness !== "ready") return "no-board";
-    return maybeAutoPullWith(
-      { hostPolicy: currentBoardHost(), store: defaultSyncStore, resolveBundleRoot: async () => route.owner.bundleRoot },
-      route.owner.bundleRoot,
-      opts,
-    );
-  }
-  if (route?.kind === "bound-local") {
-    return "no-board";
-  }
+  let route = opts.route;
   // A bare binding is resolved once before board-git's candidate walk can inspect a cwd-derived
   // checkout.  A plain binding remains an ordinary selected bundle; only a proven owner receives
   // private-board routing. Resolution failure preserves autopull's fail-soft contract.
-  if (dir === undefined) {
+  if (!route && dir === undefined) {
     try {
-      const resolved = await resolveLocalBundleRoute(undefined);
-      if (resolved.kind === "bound-board") {
-        if (resolved.readiness !== "ready") return "no-board";
-        return maybeAutoPullWith(
-          { hostPolicy: currentBoardHost(), store: defaultSyncStore, resolveBundleRoot: async () => resolved.owner.bundleRoot },
-          resolved.owner.bundleRoot,
-          opts,
-        );
-      }
-      if (resolved.kind === "bound-local") {
-        return "no-board";
-      }
+      route = await (opts.resolveRoute ?? (() => resolveLocalBundleRoute(undefined)))();
     } catch {
       // Preserve autopull's fail-soft contract; the command boundary renders any binding error.
       return "error";
     }
+  }
+  if (route?.kind === "bound-local") return "no-board";
+  if (route?.kind === "bound-board") {
+    if (route.readiness !== "ready") return "no-board";
+    const { bundleRoot, stateKey } = route.owner;
+    return maybeAutoPullWith(
+      { hostPolicy: currentBoardHost(), store: defaultSyncStore, resolveBundleRoot: async () => bundleRoot, stateKey },
+      bundleRoot,
+      // The proven key belongs to this root only, so the pull must target it and nothing else.
+      { ...opts, requireBoardBundle: true },
+    );
   }
   return maybeAutoPullWith({ hostPolicy: currentBoardHost(), store: defaultSyncStore, resolveBundleRoot: findBundleRoot }, dir, opts);
 }

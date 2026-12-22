@@ -1,10 +1,27 @@
 import { localReader } from "./local-search.js";
 import { maybeAutoPull } from "./autopull.js";
+import type { Bundle } from "@superbee/core";
 import { hasEnclosingGitMarker } from "@superbee/board-git";
-import { existingGitBoardRoute, openBundle, resolveExistingGitBoardRoute } from "./bundle.js";
+import { existingGitBoardRoute, openBundle, resolveExistingGitBoardRoute, resolveLocalBundleRoute, type ResolvedLocalRoute } from "./bundle.js";
 import type { CommandText } from "./command-text.js";
 import { currentExistingGitBoard } from "./runtime-context.js";
 import { resolveOnboardingRoute, scopedHostedCheckoutRoute } from "./local-onboarding.js";
+
+/** The automatic pull a read runs first; a bare read hands it the resolver whose route it will open. */
+export type ReadAutoPull = (dir?: string, opts?: { resolveRoute: () => Promise<ResolvedLocalRoute> }) => Promise<unknown>;
+
+/** The automatic-pull outcomes that touched nothing. After any other one the board may have changed. */
+const NO_PULL_RAN: ReadonlySet<unknown> = new Set(["disabled", "no-board", "different-bundle", "fresh", "throttled"]);
+
+/**
+ * Pull if a pull is due, then open the bundle this read serves. The route is resolved again after a
+ * pull ran: pulled commits can add, change or remove the binding or index that selected it.
+ */
+export async function openAfterAutoPull(dir: string | undefined, autoPull: ReadAutoPull = maybeAutoPull): Promise<Bundle> {
+  let route: ResolvedLocalRoute | undefined;
+  const outcome = await autoPull(dir, { resolveRoute: async () => (route = await resolveLocalBundleRoute(undefined)) });
+  return openBundle(dir, NO_PULL_RAN.has(outcome) ? route : undefined);
+}
 
 export async function openReadBundle(...args: Parameters<typeof openFreshBundle>) {
   return localReader(await openFreshBundle(...args));
@@ -13,7 +30,7 @@ export async function openReadBundle(...args: Parameters<typeof openFreshBundle>
 export async function openFreshBundle(
   dir: string | undefined,
   usage: CommandText,
-  autoPull: (dir?: string) => Promise<unknown> = maybeAutoPull,
+  autoPull?: ReadAutoPull,
   allowLocal = false,
 ) {
   const scope = currentExistingGitBoard();
@@ -27,7 +44,5 @@ export async function openFreshBundle(
   }
   if (scope) return (await resolveExistingGitBoardRoute(dir, usage)).bundle;
 
-  // Read freshness is opportunistic and detection-gated. Open after pulling so this read sees it.
-  await autoPull(dir);
-  return openBundle(dir);
+  return openAfterAutoPull(dir, autoPull);
 }

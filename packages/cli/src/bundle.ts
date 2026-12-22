@@ -1784,10 +1784,11 @@ export function boardAttributionForRoute(route: ResolvedLocalRoute | ScopedBundl
  * ancestor. Without either,
  * a committed `.superbee.json` directory-type binding applies next (item 43 follow-on — see the
  * module header); only then does discovery walk up from the cwd. Throws a NOT_FOUND CliError (exit
- * 6) when no LOCAL bundle is found — the fixing command points at `superbee init`.
+ * 6) when no LOCAL bundle is found — the fixing command points at `superbee init`. `resolved` is
+ * the route this same call already resolved, with nothing since that could have changed it.
  */
-export async function openBundle(dirFlag: string | undefined): Promise<Bundle> {
-  const route = await resolveLocalBundleRoute(dirFlag);
+export async function openBundle(dirFlag: string | undefined, resolved?: ResolvedLocalRoute): Promise<Bundle> {
+  const route = resolved ?? await resolveLocalBundleRoute(dirFlag);
   await assertResolvedLocalRouteIdentity(route);
   return route.bundle;
 }
