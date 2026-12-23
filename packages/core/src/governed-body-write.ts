@@ -135,6 +135,11 @@ export function validatePreparedBodyDelivery(value: unknown): PreparedBodyDelive
   return prepared;
 }
 
+function capturedOrValidated(value: unknown): PreparedBodyDelivery {
+  const candidate = value as PreparedBodyDelivery;
+  return capturedPreparedDeliveries.has(candidate) ? candidate : validatePreparedBodyDelivery(value);
+}
+
 export type BodyDeliveryInput = Omit<PreparedBodyDelivery, "schema" | "expectedVersion" | "predecessor">;
 export type BodyDeliveryPremise = { expectedVersion: Version } | { prepared: PreparedBodyDelivery; receipt: CommittedBodyReceipt };
 /** Successors derive their premise only from a fully bound predecessor receipt. */
@@ -145,7 +150,7 @@ export function prepareBodyDelivery(input: BodyDeliveryInput, premise: BodyDeliv
     return validatePreparedBodyDelivery({ ...fields, schema: 1, expectedVersion: initial.expectedVersion });
   }
   const prior = record(premise, ["prepared", "receipt"]);
-  const prepared = validatePreparedBodyDelivery(prior.prepared);
+  const prepared = capturedOrValidated(prior.prepared);
   const receipt = validateBodyReceipt(prepared, prior.receipt);
   if (fields.scope !== prepared.scope || fields.target !== prepared.target || fields.okfVersion !== prepared.okfVersion || fields.requestId === prepared.requestId) fail("successor identity mismatch");
   return validatePreparedBodyDelivery({ ...fields, schema: 1, expectedVersion: receipt.version,
@@ -153,12 +158,12 @@ export function prepareBodyDelivery(input: BodyDeliveryInput, premise: BodyDeliv
 }
 
 export function assertSameBodyDelivery(recorded: unknown, candidate: unknown): void {
-  if (JSON.stringify(validatePreparedBodyDelivery(recorded)) !== JSON.stringify(validatePreparedBodyDelivery(candidate))) fail("request identity reused with different input");
+  if (JSON.stringify(capturedOrValidated(recorded)) !== JSON.stringify(capturedOrValidated(candidate))) fail("request identity reused with different input");
 }
 
 /** Content/version association is asserted by the trusted authority, not inferred from a later head. */
 export function validateBodyReceipt(prepared: PreparedBodyDelivery, value: unknown): CommittedBodyReceipt {
-  const p = capturedPreparedDeliveries.has(prepared) ? prepared : validatePreparedBodyDelivery(prepared);
+  const p = capturedOrValidated(prepared);
   const raw = record(value, ["scope", "requestId", "target", "expectedVersion", "body", "version", "content"]);
   if (raw.scope !== p.scope || raw.requestId !== p.requestId || raw.target !== p.target ||
       raw.expectedVersion !== p.expectedVersion || raw.body !== p.operation.body) fail("receipt binding mismatch");
@@ -245,7 +250,7 @@ function captureIntent(value: unknown): IntentRecord {
 }
 /** Pure proposal only. Replacement requires an atomic full-journal, document AND shared-base CAS. */
 export function reconcileBodyReceipt(prepared: PreparedBodyDelivery, receipt: CommittedBodyReceipt, snapshot: BodyLocalSnapshot): BodyReconciliationProposal {
-  const p = validatePreparedBodyDelivery(prepared), r = validateBodyReceipt(p, receipt);
+  const p = capturedOrValidated(prepared), r = validateBodyReceipt(p, receipt);
   record(snapshot, ["version", "intents", "shared"]);
   if (snapshot.version !== null) version(snapshot.version);
   if (!Array.isArray(snapshot.intents)) fail("invalid journal snapshot");

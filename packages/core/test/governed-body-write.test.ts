@@ -122,7 +122,7 @@ const rows: Array<{ name: string; run: () => unknown | Promise<unknown> }> = [
       assert.equal(result.outcome.kind, "unknown"); assert.ok(result.diagnostic);
     }
   } },
-  { name: "receipt validation preserves capture and binding checks for decoded prepared deliveries", run() {
+  { name: "decoded and caller-frozen deliveries still require full validation", run() {
     const p = prepared(), r = receipt(p);
     const next = prepareBodyDelivery(input("next", "edit-2"), { prepared: p, receipt: r });
     assert.ok(Object.isFrozen(next));
@@ -132,6 +132,12 @@ const rows: Array<{ name: string; run: () => unknown | Promise<unknown> }> = [
     const decoded = JSON.parse(JSON.stringify(p)) as PreparedBodyDelivery;
     const lookalike = Object.freeze({ ...decoded, local: token });
     assert.throws(() => validateBodyReceipt(lookalike, null), /local content hash mismatch/);
+    assert.throws(() => assertSameBodyDelivery(lookalike, lookalike), /local content hash mismatch/);
+    assert.throws(() => prepareBodyDelivery(input("next", "edit-2"), { prepared: lookalike, receipt: r }), /local content hash mismatch/);
+    assert.throws(() => reconcileBodyReceipt(lookalike, r, { version: p.local, intents: [journal(p)], shared: null }), /local content hash mismatch/);
+    const restored = JSON.parse(JSON.stringify(next));
+    restored.predecessor.acknowledgedVersion = token;
+    assert.throws(() => assertSameBodyDelivery(next, restored), /invalid predecessor/);
     for (const prior of [p, decoded]) {
       assert.deepEqual(validateBodyReceipt(prior, r), r);
       assert.throws(() => validateBodyReceipt(prior, { ...r, requestId: "other" }), /receipt binding mismatch/);
