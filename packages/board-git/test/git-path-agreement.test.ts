@@ -6,12 +6,12 @@ import path from "node:path";
 import { conceptIdFromPath } from "@superbee/core";
 import {
   countUncommitted, fetchBoard as fetchRemoteBoard,
-  rebaseResolving, isConceptDocPath,
+  mergeResolving, isConceptDocPath,
   malformedOutgoingDocuments, privateStateInOutgoingWorktree, stageAndCommit, statusRows,
 } from "../src/index.js";
 import { commitBoard, git, makeTwoCloneTopology, pushBoard, type BoardRepo } from "./git-harness.js";
 
-const fetchThenRebaseResolving = (board: string, exportDir: string) => { fetchRemoteBoard(board); return rebaseResolving(board, exportDir); };
+const fetchThenMergeResolving = (board: string, exportDir: string) => { fetchRemoteBoard(board); return mergeResolving(board, exportDir); };
 
 process.env.GIT_CONFIG_SYSTEM = "/dev/null";
 process.env.GIT_CONFIG_GLOBAL = "/dev/null";
@@ -66,7 +66,7 @@ test("path agreement: a conflict reports each document's own identity", async ()
     commitBoard(topo.a, "upstream paths"); pushBoard(topo.a);
     await writePaths(topo.b, content("local"));
     commitBoard(topo.b, "local paths");
-    const resolved = fetchThenRebaseResolving(topo.b.board, exports);
+    const resolved = fetchThenMergeResolving(topo.b.board, exports);
     assert.equal(resolved.status, "resolved");
     if (resolved.status !== "resolved") assert.fail("expected resolution");
     assert.deepEqual(resolved.conflicts.map((row) => row.entry).sort(), PATHS.map(entry).sort());

@@ -1350,12 +1350,12 @@ test("sync: CONVERGING conflict (pre-committed divergence) — exit 5, upstream 
     );
     assert.ok(!result.err!.message.includes("nothing was overwritten"), "the amended pack DROPS this phrase");
 
-    // The teammate's version was KEPT: the rebase COMPLETED (B's now-empty commit was dropped)
+    // The teammate's version was KEPT: B's commit had nothing left to add
     // and the landed content is exactly origin/board's.
-    assert.equal(isMidRebase(topo.b), false, "the rebase completed — never left mid-state");
+    assert.equal(isMidRebase(topo.b), false, "never left mid-state");
     assert.equal(boardHead(topo.b), div.aHead, "B's board converged onto origin/board's tip");
     assert.match(git(topo.b.board, ["show", `HEAD:${div.docPath}`]), /changed by A/);
-    assert.equal(gitTry(topo.b.board, ["status", "--porcelain"]).stdout, "", "worktree pristine after the completed rebase");
+    assert.equal(gitTry(topo.b.board, ["status", "--porcelain"]).stdout, "", "worktree pristine after the merge");
 
     // YOURS was saved: the export file is BYTE-IDENTICAL to B's local version.
     const exported = await readFile(exportPath, "utf8");
@@ -1401,7 +1401,7 @@ test("sync: commit-then-conflict — the run's OWN commit lands, then the envelo
 
     // B edits the SAME doc but does NOT commit. Unlike the pre-committed-divergence test above
     // (where divergeSameDoc pre-commits both sides and stageAndCommit no-ops), sync's own commit
-    // step must land B's work THIS run (committedThisRun = true) BEFORE the rebase hits the
+    // step must land B's work THIS run (committedThisRun = true) BEFORE the merge hits the
     // conflict — the most common real entry into a conflict: a founder's `doc update` leaves
     // uncommitted changes and sync sweeps them up.
     await modifyBoardDoc(topo.b, "tasks/seed-one", { body: "# Seed one\n\nB's conflicting version.\n" });
@@ -1413,7 +1413,7 @@ test("sync: commit-then-conflict — the run's OWN commit lands, then the envelo
     assert.equal(result.err!.code, "CONFLICT");
     assert.equal(result.err!.exitCode, 5);
     // The composite, pinned EXACTLY: safety framing first — made TRUE by the commit (B's version
-    // was committed, then exported when the converging rebase kept upstream) — then the converge
+    // was committed, then exported when the converging merge kept upstream) — then the converge
     // terminal string passes through UNCHANGED as the suffix.
     const exportPath = path.join(
       syncExportsDir(bundleKey({ remoteUrl: topo.origin, subpath: "", checkoutRoot: topo.b.board }), homeB!),
@@ -1427,14 +1427,14 @@ test("sync: commit-then-conflict — the run's OWN commit lands, then the envelo
     assert.ok(JSON.stringify(result.err!.details ?? {}).includes("tasks/seed-one"), "conflict rows carry the doc id");
 
     // "your work is saved" is TRUE twice over: B's version is in the export file byte-for-byte,
-    // and the board itself CONVERGED onto the teammate's version (the rebase completed).
+    // and the board itself CONVERGED onto the teammate's version (the merge completed).
     assert.equal(await readFile(exportPath, "utf8"), localBytes, "export byte-identical to B's version");
     assert.match(git(topo.b.board, ["show", "HEAD:tasks/seed-one.md"]), /A's version/);
 
-    // Every converge invariant holds on the composite path too: rebase completed, pristine
+    // Every converge invariant holds on the composite path too: pristine
     // worktree, origin untouched (the conflicted run never pushes).
     assert.equal(isMidRebase(topo.b), false);
-    assert.equal(gitTry(topo.b.board, ["status", "--porcelain"]).stdout, "", "worktree pristine after the completed rebase");
+    assert.equal(gitTry(topo.b.board, ["status", "--porcelain"]).stdout, "", "worktree pristine after the merge");
     assert.equal(originBoardHead(topo), originAfterA, "origin/board untouched by B's conflicted sync");
   } finally {
     await cleanup();
@@ -1614,7 +1614,8 @@ test("sync: the central happy path — a genuine local commit AND a real remote 
     const result = await runSync(homes[0]!, ["--dir", topo.b.root]);
     assert.equal(result.err, undefined, result.err?.message);
     assert.match(result.out, /committed: 1/, "only notes/b-own is NEW this run");
-    assert.match(result.out, /pushed: 2/, "notes/b-own PLUS the pre-existing unpushed tasks/seed-two commit");
+    assert.match(result.out, /pushed: 1/, "both local commits land as one");
+    assert.match(result.out, /sent: 2/, "notes/b-own PLUS the pre-existing unpushed tasks/seed-two");
     assert.match(result.out, /pulled: 1/, "only tasks/seed-one arrived from origin");
     assert.match(result.out, /actor: brian/, "the local commit's own actor");
     assert.match(result.out, /tasks\/seed-one/, "the real incoming doc");
@@ -1728,7 +1729,7 @@ test("sync: FINDING 3 — a commit that lands, then a fetch failure, still gets 
   const { homes, cleanup } = await tempHomes(1);
   try {
     // B is already provisioned (the topology's default) — break its origin AFTER provisioning, so
-    // THIS run's commit step (purely local) still succeeds, and only the fetch/rebase step fails.
+    // THIS run's commit step (purely local) still succeeds, and only the fetch/merge step fails.
     // provisionBoardWorktree short-circuits to "already" for an already-provisioned worktree
     // WITHOUT re-fetching, so the broken URL is never touched until the pull's own throwing fetch.
     const badOrigin = "/nonexistent-origin-path-xyz";

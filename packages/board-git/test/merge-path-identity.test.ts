@@ -1,11 +1,10 @@
-// The board's rebases treat a document's path as its identity, in every state a rebase can reach:
-// the first replay, a replay after `--continue`, and a replay after `--skip`.
+// The board's merge treats a document's path as its identity: a rename is a removal and a new document.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fetchBoard as fetchRemoteBoard, rebaseResolving } from "../src/index.js";
+import { fetchBoard as fetchRemoteBoard, mergeResolving } from "../src/index.js";
 import {
   commitBoard,
   deleteBoardDoc,
@@ -21,7 +20,7 @@ import {
   type TwoCloneTopology,
 } from "./git-harness.js";
 
-const fetchThenRebaseResolving = (board: string, exportDir: string) => { fetchRemoteBoard(board); return rebaseResolving(board, exportDir); };
+const fetchThenMergeResolving = (board: string, exportDir: string) => { fetchRemoteBoard(board); return mergeResolving(board, exportDir); };
 
 const BODY = "line0\nline1\nline2\nline3\nline4\nline5\n";
 const FIXTURES = ["notes/first", "notes/empties", "notes/last"];
@@ -44,19 +43,18 @@ async function renameAndCommit(repo: BoardRepo, from: string, to: string): Promi
   commitBoard(repo, `rename ${from} to ${to}`);
 }
 
-test("rebaseResolving: renames stay add+delete across --continue and --skip, even with a host merge.renames", async () => {
+test("mergeResolving: renames stay add+delete, even with a host merge.renames", async () => {
   const topo = await makeTwoCloneTopology();
-  const exportDir = await mkdtemp(path.join(tmpdir(), "rebase-path-identity-"));
+  const exportDir = await mkdtemp(path.join(tmpdir(), "merge-path-identity-"));
   try {
     await teammateEditsAll(topo);
     git(topo.b.board, ["config", "merge.renames", "true"]);
     await renameAndCommit(topo.b, "notes/first", "notes/first-moved");
-    // Deleting and nothing else: keeping the teammate's version empties this commit, so `--skip`.
     await deleteBoardDoc(topo.b, "notes/empties");
     commitBoard(topo.b, "delete empties");
     await renameAndCommit(topo.b, "notes/last", "notes/last-moved");
 
-    const outcome = fetchThenRebaseResolving(topo.b.board, exportDir);
+    const outcome = fetchThenMergeResolving(topo.b.board, exportDir);
     assert.equal(outcome.status, "resolved");
     if (outcome.status !== "resolved") assert.fail("expected resolution");
     assert.deepEqual(outcome.conflicts.map((c) => c.relPath).sort(), FIXTURES.map((id) => `${id}.md`).sort());
@@ -76,9 +74,9 @@ test("rebaseResolving: renames stay add+delete across --continue and --skip, eve
   }
 });
 
-test("rebaseResolving: a teammate's rename keeps the local edit in a saved copy at the old path", async () => {
+test("mergeResolving: a teammate's rename keeps the local edit in a saved copy at the old path", async () => {
   const topo = await makeTwoCloneTopology();
-  const exportDir = await mkdtemp(path.join(tmpdir(), "rebase-path-identity-"));
+  const exportDir = await mkdtemp(path.join(tmpdir(), "merge-path-identity-"));
   try {
     await writeBoardDoc(topo.a, "notes/first", note("first"));
     commitBoard(topo.a, "fixture");
@@ -89,7 +87,7 @@ test("rebaseResolving: a teammate's rename keeps the local edit in a saved copy 
     await modifyBoardDoc(topo.b, "notes/first", { body: `${BODY}LOCAL WORDS\n` });
     commitBoard(topo.b, "local edit");
 
-    const outcome = fetchThenRebaseResolving(topo.b.board, exportDir);
+    const outcome = fetchThenMergeResolving(topo.b.board, exportDir);
     assert.equal(outcome.status, "resolved");
     if (outcome.status !== "resolved") assert.fail("expected resolution");
     assert.deepEqual(outcome.conflicts.map((c) => c.relPath), ["notes/first.md"]);

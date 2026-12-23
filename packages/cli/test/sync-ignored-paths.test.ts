@@ -80,7 +80,7 @@ test("sync: an ignored file is kept when a teammate turns its place into a folde
       git(topo.a.board, ["add", "-Af"]);
       commitBoard(topo.a, "clash");
       pushBoard(topo.a);
-      // With nothing of mine to send, on a pull, and with a commit to replay.
+      // With nothing of mine to send, on a pull, and with a commit to merge.
       for (const [flags, local] of [[[], false], [["--pull-only"], false], [[], true]] as const) {
         if (local) writeFileSync(path.join(board, TWO), doc("LOCAL"));
         const { err } = await runSync(scene, ...flags);

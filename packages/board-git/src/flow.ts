@@ -19,7 +19,7 @@ import {
   withIgnoreEntries,
   type BundleDirName,
 } from "./porcelain.js";
-import type { ResolvedConflict } from "./replay.js";
+import type { ResolvedConflict } from "./merge.js";
 import { BoardGitError } from "./errors.js";
 
 // ── ref probes ────────────────────────────────────────────────────────────────

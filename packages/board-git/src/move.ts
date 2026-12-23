@@ -46,9 +46,9 @@ const MOVE_WORK = "superbee-move.d";
 const SUBMODULE = "160000";
 
 /** A folder nobody creates: a person's Git hooks never run for a step sync takes on its own. */
-export const noHooks = (gitDir: string): string[] => ["-c", `core.hooksPath=${path.join(gitDir, "superbee-no-hooks")}`];
+const noHooks = (gitDir: string): string[] => ["-c", `core.hooksPath=${path.join(gitDir, "superbee-no-hooks")}`];
 
-/** The board did not move; see `edited` in `FetchRebaseResolvingOutcome`. */
+/** The board did not move; see `edited` in `MergeResolvingOutcome`. */
 export interface EditedOutcome {
   status: "edited";
   refusal?: BoardGitError;

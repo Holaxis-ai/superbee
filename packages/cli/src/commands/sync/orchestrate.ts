@@ -29,9 +29,8 @@ import {
   countUncommitted,
   boardTip,
   boardGitCommonDir,
-  discardReplay,
   fetchBoard,
-  rebaseResolving,
+  mergeResolving,
   fastForward,
   fetchForPull,
   hasLocalOnlyBundle,
@@ -55,7 +54,7 @@ import {
   type CommitResult,
   type HeldDocument,
   type DocChange,
-  type FetchRebaseResolvingOutcome,
+  type MergeResolvingOutcome,
   type FfPullResult,
   type ProvisionOutcome,
   type SyncCursor,
@@ -129,7 +128,7 @@ teammates: ordinary sync commits pending local doc changes, pulls theirs, and pu
 touching code files. The one-time \`--establish\` transition also appends the board path to the
 root working-tree \`.gitignore\` and reports that edit. \`--pull-only\` skips commit + push and
 only fast-forwards from origin
-(never rebases) — the mode a read-only session uses to pick up incoming changes without
+(never merges) — the mode a read-only session uses to pick up incoming changes without
 publishing local ones.
 
 \`init\` creates a LOCAL bundle; sharing it is a separate, explicit act. \`sync --establish\` turns
@@ -200,15 +199,15 @@ If the push fails after a local commit already landed (offline, revoked/expired 
 locked repository), the receipt still reports what committed/pulled successfully — your work is
 saved locally either way, and re-running sync retries the push. A push that loses a race to
 another writer (non-fast-forward, including the remote's "incorrect old value" refusal) is not a
-permission problem: sync re-fetches, rebases with the same converging mechanic, re-runs the gate,
+permission problem: sync re-fetches, merges with the same converging mechanic, re-runs the gate,
 and pushes again, up to 5 attempts in all, then exits 1 with \`details.reason: non-fast-forward\`.
 
-A clone can declare a SYNC GATE: a command sync runs on the converged tree after rebasing onto
+A clone can declare a SYNC GATE: a command sync runs on the converged tree after merging with
 the remote board and before every push that sends commits (\`git config superbee.syncGate
 '<command>'\`, any Git config scope; an empty value declares none; \`superbee.syncGateTimeoutSeconds\`
 overrides the 600s timeout). It runs through the shell from the board root with
 SUPERBEE_BOARD_BRANCH, SUPERBEE_BOARD_UPSTREAM_REF, SUPERBEE_BOARD_UPSTREAM_SHA (the remote tip
-rebased onto), SUPERBEE_BOARD_HEAD_SHA (what would be pushed) and SUPERBEE_SYNC_ATTEMPT set. A
+merged with), SUPERBEE_BOARD_HEAD_SHA (what would be pushed) and SUPERBEE_SYNC_ATTEMPT set. A
 non-zero exit, a timeout, or any edit to the board holds the push: the work stays committed
 locally and sync exits 5 with code GATE_FAILED and the gate's last output lines. Exactly the
 judged commit is pushed. The command comes from Git configuration, never from board files, so
@@ -233,7 +232,7 @@ HEAD), in-tree awareness honestly reports that there is no comparison basis rath
 Board-READING commands (\`list\`, \`doc read\`, \`status\`, \`home\`, \`link show\`) also keep a
 provisioned board fresh opportunistically: when the board's awareness state is older than ~5
 minutes, the read first runs the same fast-forward-only pull \`--pull-only\` uses (time-boxed to
-~2s; never a rebase, never provisioning, silent on any failure) and then serves fresh state — so
+~2s; never a merge, never provisioning, silent on any failure) and then serves fresh state — so
 the board checkout's HEAD can advance after a plain \`list\`. Reads never auto-push; sharing YOUR
 changes is always this verb. Set SUPERBEE_NO_AUTOPULL to any non-empty value to disable the
 auto-pull (note: "0" disables it too — the variable's PRESENCE is the switch) for CI or scripted
@@ -264,7 +263,7 @@ out-of-band act) leaves the prepared cleanup PR pointing at a board that no long
 merge that PR; re-run \`sync --establish\` to publish the board again first.
 
 Options:
-  --pull-only          Only fast-forward from origin (never rebase); skip commit + push
+  --pull-only          Only fast-forward from origin (never merge); skip commit + push
   --establish          Explicitly publish this project's bundle as its shared board (a folder
                        already committed on the branch is handled too — preview first)
   --yes                Execute the committed-folder establishment (without it, that case prints
@@ -724,9 +723,9 @@ async function fastForwardBoard({ boardPath, branch }: SyncBoard): Promise<FfPul
 }
 
 /**
- * The pull phase. Full sync replays local commits with the CONVERGING conflict mechanic (keep
+ * The pull phase. Full sync merges local commits with the CONVERGING conflict mechanic (keep
  * upstream, export local, then move the board folder once); `--pull-only` fast-forwards by the same
- * move (NEVER rebases, see the module header). A conflicted run is a CONFLICT(5) terminal even though the
+ * move (NEVER merges, see the module header). A conflicted run is a CONFLICT(5) terminal even though the
  * board MOVED: the push is deliberately SKIPPED — the person's next
  * `sync` commits the merged version and pushes everything in one pass. Any post-commit failure
  * composes the "work is saved" framing and the honest cache write via
@@ -745,25 +744,25 @@ async function pullPhase(
     }
     return originDocsBetween(boardPath, result.heads!.before, result.heads!.after);
   }
-  await convergingRebase(run, board, commitResult);
+  await convergingMerge(run, board, commitResult);
   return undefined;
 }
 
 /**
- * Fetch and replay onto the remote board with the converging conflict mechanic — the full sync's
+ * Fetch and merge the remote board with the converging conflict mechanic — the full sync's
  * pull, and the re-pull after a lost push race. A conflict is the CONFLICT(5) terminal; nothing
  * is pushed after it.
  */
-async function convergingRebase(run: SyncRun, board: SyncBoard, commitResult: CommitResult): Promise<void> {
+async function convergingMerge(run: SyncRun, board: SyncBoard, commitResult: CommitResult): Promise<void> {
   const { boardPath, key, outcome, branch } = board;
   // Every failure composes in one order: withProvisionAnnouncement, then throwPostCommitFailure.
   const fail = (err: CliError): Promise<never> =>
     throwPostCommitFailure(withProvisionAnnouncement(err, outcome), commitResult.committed, board);
-  let rebaseOutcome: Exclude<FetchRebaseResolvingOutcome, { status: "edited" }>;
+  let mergeOutcome: Exclude<MergeResolvingOutcome, { status: "edited" }>;
   try {
     // The fetch moves no worktree file, so only the steps after it hold the root lock writes take.
     fetchBoard(boardPath, networkBudget(run, NETWORK_TIMEOUT_MS));
-    rebaseOutcome = await withSyncRootLock(boardPath, async () => {
+    mergeOutcome = await withSyncRootLock(boardPath, async () => {
       const dir = defaultSyncStore.exportsDir(key);
       for (let attempt = 1; ; attempt += 1) {
         // An editor can save at any moment, and a write can land while the root lock is free for the
@@ -776,7 +775,7 @@ async function convergingRebase(run: SyncRun, board: SyncBoard, commitResult: Co
           commitResult.docs = [...commitResult.docs.filter((doc) => !lateIds.has(doc.docId)), ...late.docs];
           commitResult.sha = late.sha;
         }
-        const moved = rebaseResolving(boardPath, dir, (save) => saveBoardConflictCopy(dir, boardPath, save), branch);
+        const moved = mergeResolving(boardPath, dir, (save) => saveBoardConflictCopy(dir, boardPath, save), branch);
         if (moved.status !== "edited") return moved;
         if (late.held) throw heldWhilePulling(late.held);
         // Nothing was left to commit, so what stops the move is not an edit.
@@ -790,12 +789,12 @@ async function convergingRebase(run: SyncRun, board: SyncBoard, commitResult: Co
       }
     });
   } catch (rawErr) {
-    throw await fail(withUpstreamHelp(toCliError(rawErr, "rebase"), run.inv));
+    throw await fail(withUpstreamHelp(toCliError(rawErr, "merge"), run.inv));
   }
-  if (rebaseOutcome.status === "resolved") {
-    throw await fail(await buildConvergeError(board, rebaseOutcome.conflicts, run.inv, run.limit, run.dirFlag));
+  if (mergeOutcome.status === "resolved") {
+    throw await fail(await buildConvergeError(board, mergeOutcome.conflicts, run.inv, run.limit, run.dirFlag));
   }
-  if (rebaseOutcome.status === "no_upstream") {
+  if (mergeOutcome.status === "no_upstream") {
     // First publication is ALWAYS explicit. A local branch name or an index.md file is evidence
     // of neither user consent nor transaction provenance; inferring either here can publish an
     // unrelated private branch. `--establish` owns snapshot, publish, and recovery.
@@ -805,7 +804,7 @@ async function convergingRebase(run: SyncRun, board: SyncBoard, commitResult: Co
 
 /**
  * The receipt follows the checkout for pull-only and the origin ref for full sync, whose
- * rebase also moves local commits. The cache follows the awareness cursor and includes
+ * merge also moves local commits. The cache follows the awareness cursor and includes
  * self-authored rows, which the human-facing render can filter.
  * Prefer the STORED cursor; an absent or foreign-tier cursor falls back to the board's OWN
  * pre-sync HEAD, so a teammate's very first sync still reports everything that just arrived. A
@@ -853,7 +852,7 @@ function heldWhilePulling(held: readonly HeldDocument[]): CliError {
   });
 }
 
-/** Push attempts per sync: the first, plus re-fetch/rebase/re-gate retries after lost races. */
+/** Push attempts per sync: the first, plus re-fetch/merge/re-gate retries after lost races. */
 export const SYNC_PUSH_ATTEMPTS = 5;
 
 /** A short randomized pause before a retry, so two writers that lost to each other desynchronize. */
@@ -865,7 +864,7 @@ function raceBackoffMs(attempt: number): number {
  * The push phase (skipped for `--pull-only`). Before each push that sends commits, the clone's
  * declared sync gate (Git config `superbee.syncGate`) judges the converged tree; a failing gate
  * holds the push with the work committed locally (GATE_FAILED, exit 5). A push that loses a race
- * to another writer (non-fast-forward) re-fetches, rebases with the converging mechanic, re-runs
+ * to another writer (non-fast-forward) re-fetches, merges with the converging mechanic, re-runs
  * the gate, and pushes again, up to {@link SYNC_PUSH_ATTEMPTS} attempts. A push failure AFTER a
  * successful commit+pull gets a PARTIAL envelope LEADING with the safety message, then throws
  * `asHandled` so the bin wrapper sets the exit code without a second (conflicting) error envelope.
@@ -916,7 +915,7 @@ async function pushPhase(
       const raced = classified.code === "TRANSIENT" && classified.details?.reason === "non-fast-forward";
       if (raced && attempt < SYNC_PUSH_ATTEMPTS) {
         await new Promise((resolve) => setTimeout(resolve, raceBackoffMs(attempt)));
-        await convergingRebase(run, board, commitResult);
+        await convergingMerge(run, board, commitResult);
         refuseMovedBoard(board);
         delta = await deltaPhase(board, baseline);
         // The re-pull merged new upstream work into this clone's commits; hold a document that
@@ -929,7 +928,7 @@ async function pushPhase(
         ? new CliError(
           classified.code,
           `another writer pushed to the board each time sync tried (${attempt} attempts, each re-fetched ` +
-            `and rebased${gate ? " and re-gated" : ""}) — re-run sync to try again`,
+            `and merged${gate ? " and re-gated" : ""}) — re-run sync to try again`,
           { details },
         )
         : classified;
@@ -947,7 +946,7 @@ async function pushPhase(
 
 /**
  * A malformed document in an unpushed commit (made by hand, by an older client whose push failed,
- * or by a rebase merging two edits of one frontmatter) is held: nothing is pushed.
+ * or by a merge of two edits of one frontmatter) is held: nothing is pushed.
  */
 function holdMalformedCommitted(run: SyncRun, board: SyncBoard, delta: SyncDelta): void {
   const originRef = resolveOriginRef(board.boardPath, board.branch);
@@ -962,7 +961,7 @@ async function failGate(
   reason: string, details: Record<string, unknown>,
 ): Promise<never> {
   const warning =
-    `Committed to the board locally. Your work is saved. The sync gate ${reason} on the rebased ` +
+    `Committed to the board locally. Your work is saved. The sync gate ${reason} on the merged ` +
     "board, so nothing was pushed; fix what it reports, then re-run sync";
   const help = `run the gate yourself from ${board.boardPath} (git config --get ${SYNC_GATE_CONFIG}), fix what it reports, then ${run.inv} sync`;
   const partial = buildPushFailurePartial(
@@ -1085,11 +1084,7 @@ async function syncCommand(argv: string[], deps: Partial<SyncCliDeps> = {}): Pro
     return;
   }
   const waitMs = deps.networkDeadline !== undefined ? DEADLINE_SYNC_FOLDER_LOCK_WAIT_MS : SYNC_FOLDER_LOCK_WAIT_MS;
-  const locked = await withSyncFolderLock(commonDir, waitMs, () => {
-    // Before anything lists worktrees: a sync killed while it made its private checkout can leave a broken one.
-    discardReplay(commonDir);
-    return syncLocked(run, dispatch);
-  });
+  const locked = await withSyncFolderLock(commonDir, waitMs, () => syncLocked(run, dispatch));
   if (locked.kind === "busy") {
     stdout(render(withSyncEnvelope({
       sync: "Skipped: another superbee sync is running in this folder. Nothing changed.",

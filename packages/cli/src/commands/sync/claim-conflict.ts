@@ -11,13 +11,11 @@ import {
   BOARD_REMOTE,
   boardBranchOf,
   resolveOriginRef,
-  runGit,
 } from "@superbee/board-git";
 import {
   SUPERBEE_UPDATED_BY_FIELD,
   claimCoordinates,
   loadKinds,
-  parseMarkdown,
   readBundleOkfVersion,
   type KindClaimCoordinates,
 } from "@superbee/core";
@@ -51,18 +49,10 @@ export interface ClaimPolicy {
    * Resolved claim coordinates for a doc whose kept `type` is `type`, or undefined when the
    * bundle declares none for it — the whole ownership report is then skipped for that doc.
    *
-   * This probe drives SUPPRESSION, which is independent of {@link ClaimPolicy.upstreamFrontmatter}
-   * and {@link ClaimPolicy.provenance}: withdrawing the steal instruction needs only a declared
-   * claim field, never a nameable arbiter.
+   * This probe drives SUPPRESSION, which is independent of {@link ClaimPolicy.provenance}: withdrawing
+   * the steal instruction needs only a declared claim field, never a nameable arbiter.
    */
   forType(type: unknown): KindClaimCoordinates | undefined;
-  /**
-   * The doc's frontmatter as recorded on `origin/board` — the ARBITER ITSELF — or undefined when
-   * that ref carries no readable copy of it. Reading the owner here rather than from the local
-   * HEAD keeps the `origin/board@<sha>` provenance true by construction, including on a
-   * multi-stop rebase where a later local commit replayed on top of the kept version.
-   */
-  upstreamFrontmatter(relPath: string): Record<string, unknown> | undefined;
   /** `origin/board@<sha>`, or undefined when the ref does not resolve (nothing to attribute to). */
   readonly provenance: string | undefined;
 }
@@ -70,7 +60,6 @@ export interface ClaimPolicy {
 /** The inert policy: every probe answers "no claim declared", so converge reports as it always did. */
 const INACTIVE_POLICY: ClaimPolicy = {
   forType: () => undefined,
-  upstreamFrontmatter: () => undefined,
   provenance: undefined,
 };
 
@@ -102,15 +91,6 @@ export async function loadClaimPolicy(boardPath: string, onBranch?: string): Pro
           resolved.set(name, kind ? claimCoordinates(okfVersion, kind) : undefined);
         }
         return resolved.get(name);
-      },
-      upstreamFrontmatter(relPath: string): Record<string, unknown> | undefined {
-        const shown = runGit(boardPath, ["show", `${originSha}:${relPath}`]);
-        if (shown.status !== 0) return undefined;
-        try {
-          return parseMarkdown(shown.stdout, relPath).frontmatter as Record<string, unknown>;
-        } catch {
-          return undefined;
-        }
       },
     };
   } catch {

@@ -1,4 +1,4 @@
-// The converging-rebase mechanic's CLI half + receipt assembly: conflict labeling, the pinned
+// The converging-merge mechanic's CLI half + receipt assembly: conflict labeling, the pinned
 // converge strings, row projection, the push/post-commit failure framing, and
 // the sync receipt + awareness-cache builders.
 import { readFileSync } from "node:fs";
@@ -144,7 +144,7 @@ export async function writeAwarenessCache(board: SyncedBoard, changes: DocChange
 }
 
 /**
- * A full sync that COMMITS locally and THEN fails (fetch/rebase, or the converging conflict
+ * A full sync that COMMITS locally and THEN fails (fetch/merge, or the converging conflict
  * terminal) must not rethrow bare: that would lose the "your work is saved" reassurance push-fail
  * gets and skip the cache write (the unpushed backstop would miss a stranded commit). Composes
  * {@link pushFailureMessage}'s SAME message selection onto ANY post-commit failure.
@@ -241,7 +241,7 @@ function keptDocMeta(frontmatter: Record<string, unknown>): { kind?: string; tit
 
 /**
  * Analyze one conflicted entry against the content that LANDED on the board (HEAD after the
- * completed rebase). Two jobs, one pair of reads:
+ * completed merge). Two jobs, one pair of reads:
  *
  * 1. No silent local-data loss: a merge usually writes the BODY, so a LOCAL frontmatter
  *    change (a status flip, a retitle) would otherwise vanish without a trace. Surface the
@@ -259,9 +259,8 @@ function keptDocMeta(frontmatter: Record<string, unknown>): { kind?: string; tit
  * Suppression is UNCONDITIONAL on attributability and on which ownership transition this side
  * attempted — the steal instruction is withdrawn whether or not an owner can be named, and whether
  * this side claimed, released, or reassigned. Attribution is a strictly narrower, separate gate
- * that reads the ARBITER ITSELF (`origin/board`), so the emitted provenance is true by
- * construction. Absent/malformed content degrades to no fields, the codebase's omit-when-empty
- * convention.
+ * that reads the kept version, which is `origin/board`'s. Absent/malformed content degrades to no
+ * fields, the codebase's omit-when-empty convention.
  */
 function analyzeConflict(boardPath: string, c: LandedConflict, policy: ClaimPolicy): ConflictAnalysis {
   if (!c.isDoc) return EMPTY_ANALYSIS;
@@ -308,13 +307,10 @@ function analyzeConflict(boardPath: string, c: LandedConflict, policy: ClaimPoli
     // both; the honest move is to withdraw the fields and assert nothing. The bare ownership FACT
     // for those sides belongs to the diagnostics follow-up that owns structured sibling keys.
     //
-    // The owner itself is read from `origin/board`, never the local HEAD: on a multi-stop rebase
-    // HEAD can carry a later local commit replayed over the kept version, and the arbiter's own
-    // copy is the only text that makes `origin/board@<sha>` a true statement.
-    const upstream = policy.upstreamFrontmatter(c.relPath);
+    // The kept version is `origin/board`'s own, which is what makes `origin/board@<sha>` true of its owner.
     const statement =
-      recordedOwner(localFm, ownerField) !== undefined && upstream !== undefined && policy.provenance !== undefined
-        ? claimLostStatement(recordedOwner(upstream, ownerField), policy.provenance)
+      recordedOwner(localFm, ownerField) !== undefined && policy.provenance !== undefined
+        ? claimLostStatement(recordedOwner(keptFm, ownerField), policy.provenance)
         : undefined;
 
     return {
@@ -364,7 +360,7 @@ function toConflictRows(
 export const SAVED_COPIES_NOTE = "each saved copy stays listed until its file is removed or sync --resolve settles it: revise before your merge is pushed, take after, which then leaves the document unchanged. A copy that differs only by a lost claim is settled by the next sync, which reports it";
 
 /**
- * The CONFLICT(5) terminal's envelope for a CONVERGED rebase. ONE landed probe and ONE analysis
+ * The CONFLICT(5) terminal's envelope for a CONVERGED merge. ONE landed probe and ONE analysis
  * per conflict feed the message lines and the rows. The bundle's own kind
  * conventions are read ONCE per run for the claim vocabulary — a bundle that declares none pays a
  * cheap list-of-nothing and gets byte-for-byte the pre-claim report.

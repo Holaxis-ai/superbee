@@ -48,7 +48,6 @@ const commandsIn = (help: string | undefined): string[] => [...(help ?? "").matc
 function assertTidy({ topo, board }: Scene): void {
   assert.equal(isMidRebase(topo.b), false);
   assert.equal(git(board, ["worktree", "list"]).trim().split("\n").length, 2, "only the code checkout and the board");
-  assert.equal(existsSync(path.join(topo.b.root, ".git", "superbee-replay")), false);
 }
 
 /** Put one built scene back as it was, so a test can run a sync per Git call without rebuilding it. */
@@ -69,9 +68,8 @@ async function repeatable(scene: Scene): Promise<() => Promise<void>> {
   };
 }
 
-/** A call that changes the board folder, its branch or origin. Those in the private checkout change none of them. */
-const changes = (call = ""): boolean =>
-  / (add -A|commit --no-verify|fetch --prune|worktree add|rebase|checkout|merge|read-tree|update-ref|push) /.test(`${call} `) && !/^-C \S*superbee-replay /.test(call);
+/** A call that changes the board folder, its branch or origin, or that merges, which changes none of them. */
+const changes = (call = ""): boolean => / (add -A|fetch --prune|merge-tree|commit-tree|read-tree|update-ref|push) /.test(`${call} `);
 
 /** Run `trial` with `act` right before, and right after, every Git call that changes something. */
 async function atEachCall(scene: Scene, act: string, trial: (run: { err?: CliError; acted: number; where: string }) => void): Promise<void> {
@@ -146,7 +144,7 @@ test("sync: a branch changed without a checkout, and with no reflog, is noticed 
     const boardTip = git(board, ["rev-parse", BOARD_BRANCH]);
     const published = git(topo.origin, ["for-each-ref"]);
     const act = `git -C '${board}' symbolic-ref HEAD refs/heads/${PRIVATE_BRANCH}; git -C '${board}' reset -q --hard`;
-    for (const at of [" rebase -X ", " rebase --continue ", " read-tree -m ", "superbee-move.d/arriving", " update-ref -m superbee "]) {
+    for (const at of [" merge-tree ", " --index-info", " commit-tree ", " read-tree -m ", "superbee-move.d/arriving", " update-ref -m superbee "]) {
       await reset();
       const run = await withActionAtGitCall(act, at, () => runSync(scene));
       assert.ok(run.acted > 0, at);
@@ -181,8 +179,7 @@ test("sync: someone who switches branch and commits during the move keeps that c
     const reset = await repeatable(scene);
     const published = git(topo.origin, ["for-each-ref"]);
     const boardTip = git(board, ["rev-parse", BOARD_BRANCH]);
-    const replaying = path.join(topo.b.root, ".git", "superbee-replay");
-    const work = `[ -e '${replaying}' ] || [ -e '${board}/own.txt' ] || {
+    const work = `[ -e '${board}/own.txt' ] || {
       cd '${board}' && git checkout -q ${PRIVATE_BRANCH} && echo mine > own.txt && echo changed >> private-note.md && git add own.txt private-note.md && git commit -qm own &&
       git rev-parse HEAD > '${scene.home}/own' && echo unsaved >> private-note.md; }`;
     // Right before Git writes the files, and right after.
@@ -253,19 +250,23 @@ test("sync: a merge with the teammate's commit finished by hand stands, and is s
   });
 });
 
-test("sync: a commit made by hand between the move and the branch update is kept", posix, async () => {
+test("sync: a commit made by hand at any step of the merge or the move is kept", posix, async () => {
   await withConflict(async (scene) => {
     const { board } = scene;
+    const reset = await repeatable(scene);
     const act = `cd '${board}' && printf 'by hand\\n' > notes/hand.txt && git add notes/hand.txt && git commit -qm hand`;
-    const run = await withActionAtGitCall(`[ -e '${board}/notes/hand.txt' ] || { ${act}; }`, " update-ref -m ", () => runSync(scene));
-    assert.ok(run.acted > 0);
-    assert.equal(run.result.err?.exitCode, 5, run.result.err?.message);
-    assert.ok(boardHas(board, "notes/hand.txt", "by hand"));
-    const copies = savedCopies(scene.home);
-    assert.equal(copies.length, 1);
-    assert.ok(copies[0]![1].includes("MINE") && run.result.err!.message.includes(copies[0]![0]), "my version is the one saved and named");
-    assert.ok(boardHas(board, ONE, "THEIRS") && boardHas(board, "notes/kept.md", "KEPT"));
-    assertTidy(scene);
+    for (const at of [" merge-tree ", " --index-info", " commit-tree ", " cat-file blob ", "superbee-move.d/arriving", " update-ref -m "]) {
+      await reset();
+      const run = await withActionAtGitCall(`[ -e '${board}/notes/hand.txt' ] || { ${act}; }`, at, () => runSync(scene));
+      assert.ok(run.acted > 0, at);
+      assert.equal(run.result.err?.exitCode, 5, `${at}: ${run.result.err?.message}`);
+      assert.ok(boardHas(board, "notes/hand.txt", "by hand"), at);
+      const copies = savedCopies(scene.home);
+      assert.equal(copies.length, 1, at);
+      assert.ok(copies[0]![1].includes("MINE") && run.result.err!.message.includes(copies[0]![0]), `my version is the one saved and named: ${at}`);
+      assert.ok(boardHas(board, ONE, "THEIRS") && boardHas(board, "notes/kept.md", "KEPT"), at);
+      assertTidy(scene);
+    }
   });
 });
 
@@ -274,8 +275,8 @@ test("sync: a sync killed part way leaves a board folder the next one finishes, 
   await withConflict(async (scene) => {
     const { board, home } = scene;
     const reset = await repeatable(scene);
-    // While the private checkout exists, and between moving the files and moving the branch.
-    for (const at of [" rebase -X ", " update-ref -m "]) {
+    // At each step of the merge, and between moving the files and moving the branch.
+    for (const at of [" merge-tree ", " --index-info", " commit-tree ", " cat-file blob ", " update-ref -m "]) {
       await reset();
       const killed = await withActionAtGitCall("kill -9 $CALLER $PPID", at, () =>
         spawnSync("node", [cli, "sync", "--dir", board], { env: isolatedUserEnv(home, { PATH: process.env.PATH }) }));
@@ -613,12 +614,12 @@ test("sync: a document saved mid-sync with broken frontmatter is left in place, 
   });
 });
 
-test("sync: a person's hooks do not run for the replay or the move", posix, async () => {
+test("sync: a person's hooks do not run for the merge or the move", posix, async () => {
   await withConflict(async (scene) => {
     const { root } = scene.topo.b;
     const log = path.join(scene.home, "hooks");
     writeFileSync(log, "");
-    for (const hook of ["pre-rebase", "post-checkout", "post-rewrite", "pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "post-merge"]) {
+    for (const hook of ["pre-merge-commit", "post-checkout", "pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "post-merge"]) {
       writeFileSync(path.join(root, ".git", "hooks", hook), `#!/bin/sh\necho ${hook} >> '${log}'\nexit 1\n`, { mode: 0o755 });
     }
     assert.equal((await runSync(scene)).err?.exitCode, 5);

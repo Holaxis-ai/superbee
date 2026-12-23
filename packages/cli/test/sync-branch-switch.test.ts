@@ -124,7 +124,7 @@ const STOPS = [
   { step: "commit", at: { when: "before", call: " write-tree " }, committed: false },
   { step: "record", at: { when: "before", call: " update-ref " }, committed: true },
   { step: "fetch", at: { when: "after", call: " fetch --prune origin " }, committed: true },
-  { step: "rebase", at: { when: "before", call: " rebase -X " }, committed: true },
+  { step: "merge", at: { when: "before", call: " merge-tree " }, committed: true },
   { step: "gate", at: { when: "before", call: " superbee.syncGate " }, committed: true },
 ] as const;
 
@@ -161,7 +161,7 @@ for (const shape of ["worktree", "standalone", "named"] as const) {
 }
 
 for (const shape of ["worktree", "standalone", "named"] as const) {
-  for (const at of [{ when: "before", call: " rebase --continue " }, { when: "after", call: " checkout " }, { when: "before", call: " update-ref -m superbee " }] as const) {
+  for (const at of [{ when: "before", call: " update-index -z --index-info " }, { when: "after", call: " commit-tree " }, { when: "before", call: " update-ref -m superbee " }] as const) {
     test(`sync: a switch ${at.when}${at.call}of a conflict leaves a ${shape} board and the other branch alone`, posix, async () => {
       await withScene(shape, async (scene) => {
         const { board } = scene.mine;
@@ -186,7 +186,7 @@ for (const shape of ["worktree", "standalone", "named"] as const) {
   }
 }
 
-test("sync: a switch seen before the commit or the rebase means neither touches the other branch", posix, async () => {
+test("sync: a switch seen before the commit or the merge means neither touches the other branch", posix, async () => {
   for (const { call, committed } of [{ call: " diff --cached --raw ", committed: false }, { call: " rev-list --left-right ", committed: true }]) {
     await withScene("worktree", async (scene) => {
       const privateTip = plantPrivateBranch(scene.mine.board, { "private-note.md": "secret\n" });
