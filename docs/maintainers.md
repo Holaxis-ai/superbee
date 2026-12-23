@@ -141,6 +141,10 @@ A green PR cannot qualify a release.
 | smoke-node-22 | workflow only | `smoke-node-22` | 22.14.0 | runs |
 | windows-installed | workflow only | `windows-installed` | 22.17.0 | runs |
 
+The runtime and aliasing-host test steps reuse Node’s compiled modules across processes
+within one job. Each runner starts with an empty directory under `RUNNER_TEMP` and discards
+it after the job. No compiled code is restored or uploaded.
+
 On each Node version the `runtime` job runs four CLI shards and one common part. Each shard
 builds, then assigns the caller's discovered test files by descending estimated duration to the least-loaded shard, with
 stable filename/index tie breaks. `packages/cli/scripts/test-durations.json` records timing

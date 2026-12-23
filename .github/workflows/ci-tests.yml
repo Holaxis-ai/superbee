@@ -68,6 +68,7 @@ jobs:
       - name: Run one CLI shard
         if: matrix.part != 'common'
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/runtime-compile
           SUPERBEE_TEST_EXPECT_PRIVILEGED_LINUX: "1"
           SUPERBEE_TEST_SHARD: ${{ matrix.part }}
         run: |
@@ -75,6 +76,8 @@ jobs:
           npm run ci:runtime-cli
       - name: Run every other workspace and the remaining typechecks
         if: matrix.part == 'common'
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/runtime-compile
         run: npm run ci:runtime-common
 
   aliasing-host:
@@ -100,6 +103,8 @@ jobs:
       - name: Confirm the runner filesystem aliases case
         run: mkdir -p "$RUNNER_TEMP/host-probe" && touch "$RUNNER_TEMP/host-probe/probe-name" && test -e "$RUNNER_TEMP/host-probe/PROBE-NAME"
       - name: Run the host-class-dependent proofs on a case-aliasing filesystem
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/runtime-compile
         run: npm run ci:aliasing-host
 
   distribution:
