@@ -6,6 +6,7 @@
 //
 // The npm release notice is a separate, documented opt-out (SUPERBEE_NO_UPDATE_CHECK) and is off.
 import test, { before } from "node:test";
+import { copyNamedIn } from "./support/shown-copy.js";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
@@ -265,7 +266,7 @@ test("a Git board conflict makes zero network calls across --inspect and --resol
     assert.equal(inspected.code, 0, inspected.stdout + inspected.stderr);
     assert.equal((JSON.parse(inspected.stdout) as { reason: string }).reason, "changed_remotely");
     await runExpecting(box, ["doc", "update", "notes/shared", "--body", "Teammate's, then Founder's."], founder);
-    await runExpecting(box, ["sync", "--resolve", "revise", "--doc", "notes/shared"], founder);
+    await runExpecting(box, ["sync", "--resolve", "revise", "--doc", "notes/shared", "--copy", copyNamedIn(inspected.stdout)], founder);
     await runExpecting(box, ["sync"], founder);
     assert.deepEqual(await networkLog(box), []);
   } finally {

@@ -13,6 +13,7 @@ import { withIsolatedUserEnv } from "./support/user-env.js";
 import { sync } from "../src/commands/sync.js";
 import { shownCopy } from "./support/shown-copy.js";
 import { withSyncFolderLock } from "../src/commands/sync/folder-lock.js";
+import { cliFilesystemRuntime } from "../src/filesystem-runtime.js";
 import { boardGitCommonDir } from "@superbee/board-git";
 import { doc } from "../src/commands/doc.js";
 import { status } from "../src/commands/status.js";
@@ -213,22 +214,30 @@ test("the discard command of a row works when an older copy is already in the do
   }
 });
 
-test("a resolve waits for a running sync", async () => {
+test("a resolve waits for a running sync, and for a document write", async () => {
   const f = await fixture();
   try {
-    await f.collide(ID, { body: "# Seed one\n\nA.\n" }, { body: "# Seed one\n\nB.\n" });
-    const take = await printed(f, "take");
-    let settled = false;
-    await withIsolatedUserEnv(f.homeB, async () => {
-      let done: Promise<void> | undefined;
-      await withSyncFolderLock(boardGitCommonDir(f.topo.b.board)!, 1000, async () => {
-        done = sync(take, { stdout: () => {} }).then(() => { settled = true; });
+    const { board } = f.topo.b;
+    const holds: Record<string, (body: () => Promise<void>) => Promise<unknown>> = {
+      sync: (body) => withSyncFolderLock(boardGitCommonDir(board)!, 1000, body),
+      write: (body) => cliFilesystemRuntime().withRootMutationLock(board, body),
+    };
+    for (const [what, hold] of Object.entries(holds)) {
+      await f.collide(ID, { body: `# Seed one\n\nA ${what}.\n` }, { body: `# Seed one\n\nB ${what}.\n` });
+      const take = await printed(f, "take");
+      await withIsolatedUserEnv(f.homeB, async () => {
+        let release = (): void => {};
+        const held = new Promise<void>((resolve) => { release = resolve; });
+        let holder: Promise<unknown> | undefined;
+        await new Promise<void>((entered) => { holder = hold(async () => { entered(); await held; }); });
+        let settled = false;
+        const done = sync(take, { stdout: () => {} }).then(() => { settled = true; });
         await new Promise((resolve) => setTimeout(resolve, 500));
-        assert.equal(settled, false);
+        assert.equal(settled, false, what);
+        release();
+        await Promise.all([holder, done]);
       });
-      await done;
-    });
-    assert.equal(settled, true);
+    }
   } finally {
     await f.cleanup();
   }

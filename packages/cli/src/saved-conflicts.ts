@@ -99,7 +99,7 @@ export interface UnsettledConflict {
   relPath: string;
   /** The document id, or null for a file that is not a document (see {@link conflictVerbTarget}). */
   id: string | null;
-  /** Oldest first; the verbs settle them in this order, so the newest has the last word. */
+  /** Oldest first. */
   copies: SavedCopy[];
   /** The first copy's {@link copyName}; empty when it could not be read. */
   name: string;
@@ -271,7 +271,7 @@ export function resolveCommand(inv: CommandPrefix, choice: "take" | "revise", ta
 
 /** The row `sync` reports for one unsettled file. */
 export function unsettledRow(conflict: UnsettledConflict, inv: CommandPrefix, dir: string | undefined): Record<string, unknown> {
-  // The copy the verbs settle next, which is the one every command and path here is about.
+  // The path and both commands are about one copy, the oldest still unsettled.
   const oldest = conflict.copies[0]!;
   const target = conflictVerbTarget(conflict);
   return {

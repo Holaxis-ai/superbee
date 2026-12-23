@@ -27,7 +27,7 @@ import { assertPathOutsidePrivateState } from "../../private-state-bundle-bounda
 import { copyIsCarried, copyName, decodesLosslessly, dirSuffix, firstStep, inspectCommand, resolveCommand } from "../../saved-conflicts.js";
 import type { SyncCliDeps } from "../../sync-cli.js";
 import { CLAIM_LOST_KEY, claimLostStatement, ENGINE_STAMPED_FIELDS, loadClaimPolicy, recordedOwner } from "./claim-conflict.js";
-import { SYNC_FOLDER_LOCK_WAIT_MS, withSyncFolderLock } from "./folder-lock.js";
+import { SYNC_FOLDER_LOCK_WAIT_MS, withSyncFolderLock, withSyncRootLock } from "./folder-lock.js";
 import { parseSyncArgs } from "./orchestrate.js";
 import { syncVerbNotApplicable } from "../../sync-outcomes.js";
 
@@ -496,8 +496,10 @@ export async function gitConflictVerb(argv: string[], deps: GitConflictDeps = {}
   const mode = resolveMode({ json: args.json });
   const board = await locateBoard(args, cwd);
   if (args.inspect) return stdout(render(await runInspect(args, board, cwd), mode));
-  // Looked up again under the lock a sync holds: until then the copy could be settled, or its path taken by a new one.
-  const locked = await withSyncFolderLock(boardGitCommonDir(board.root)!, SYNC_FOLDER_LOCK_WAIT_MS, async () => runResolve(args, await locateBoard(args, cwd)));
+  // Under the locks a sync and a document write hold, in the order they take them, and looked up again there:
+  // until then the copy could be settled, its path taken by a new one, or the document written.
+  const locked = await withSyncFolderLock(boardGitCommonDir(board.root)!, SYNC_FOLDER_LOCK_WAIT_MS, () =>
+    withSyncRootLock(board.root, async () => runResolve(args, await locateBoard(args, cwd))));
   if (locked.kind === "busy") {
     throw new CliError("GIT_BUSY", "a sync is running in this folder, so nothing changed; run the command again once it finishes", { details: { retryable: true, holder_pid: locked.holderPid } });
   }

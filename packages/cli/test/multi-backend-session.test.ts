@@ -14,6 +14,7 @@
 // so an unrelated regression is not absorbed; a fixing PR deletes its rows. The table only shrinks:
 // when it is empty, the scenario is enforced end to end.
 import test, { after, before } from "node:test";
+import { copyNamedIn } from "./support/shown-copy.js";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
@@ -421,20 +422,19 @@ const STEPS: readonly Step[] = [
       const kept = home === "git" ? /Teammate's alpha\./.test(file) : /Alpha, edited in hosted/.test(file);
       if (!kept) return { failure: { invariant: "per-home starting state", detail: file }, output: output.join(""), network };
       // Only a hosted checkout has keep; on a Git board the title is applied by hand, then recorded.
-      const settle = home === "git"
+      const settle = (inspected: string) => home === "git"
         ? [
             ["doc", "update", "notes/alpha", "--title", "Alpha, edited in git", "--dir", r.dirs[home]],
-            ["sync", "--resolve", "revise", "--doc", "notes/alpha", "--dir", r.dirs[home]],
+            ["sync", "--resolve", "revise", "--doc", "notes/alpha", "--copy", copyNamedIn(inspected), "--dir", r.dirs[home]],
           ]
         : [["sync", "--resolve", "keep", "--doc", "notes/alpha", "--dir", r.dirs[home]]];
-      for (const args of [
-        ["sync", "--inspect", "--doc", "notes/alpha", "--dir", r.dirs[home], "--json"],
-        ...settle,
-      ]) {
+      const steps = [["sync", "--inspect", "--doc", "notes/alpha", "--dir", r.dirs[home], "--json"]];
+      for (const args of steps) {
         const run = await cli(args);
         output.push(run.stdout, run.stderr);
         network.push(...run.network);
         if (run.code !== 0) return { failure: refusalOf(run.stdout + run.stderr) ?? { invariant: args[1]!, detail: run.stdout + run.stderr }, output: output.join(""), network };
+        if (steps.length === 1) steps.push(...settle(run.stdout));
       }
       return { failure: null, output: output.join(""), network };
     },
