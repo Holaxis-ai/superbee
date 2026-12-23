@@ -57,7 +57,7 @@ export function assertCommandParity(actual: CommandResult, expected: CommandResu
   assert.deepEqual(actual, expected, `${label}: batch and executable differ`);
 }
 
-/** Only serial parse/arity probes belong here; long-lived and side-effect probes use executables. */
+/** Serial parser probes and pre-write refusals can share a runtime. Keep long-lived commands and process effects in executables. */
 export async function captureCommand(run: () => Promise<unknown>): Promise<CommandResult> {
   const stdout = process.stdout.write;
   const stderr = process.stderr.write;
