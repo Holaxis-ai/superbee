@@ -145,7 +145,9 @@ arrive: a save to one of those same files in that time can be lost. Saves to any
 If saves keep arriving, sync stops after 5 attempts with RUNTIME `reason: folder_kept_changing`
 (exit 1). A file Git ignores that a teammate's file or folder would replace is CONFLICT
 `reason: ignored_file_in_the_way` naming the `path` (exit 5) on a full sync and on `--pull-only`; a
-background pull leaves the board as it is and its command succeeds. An update that fails for any other
+background pull leaves the board as it is and its command succeeds. One case is not caught: on a disk
+that ignores letter case, an ignored file whose name differs only in the case of an accented letter is
+replaced. An update that fails for any other
 reason stops the sync and commits nothing (`reason: move_failed`, exit 1). It first puts back any file
 Git left missing or cut off, so running sync again is safe; one it could not put back is listed in
 `damaged_files`, and the help has the command that does. A person's Git hooks do not run for the replay
