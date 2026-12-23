@@ -1059,13 +1059,7 @@ async function computeTransfer(request: TransferRequest): Promise<Computed> {
     if (sectionOf({ id: targetId, frontmatter: source.docs.get(sourceId)!.doc.frontmatter }) === "documents") continue;
     conflicts.push({ code: "unsafe_target_id", source: sourceId, target: targetId, detail: `'${targetId}' is not a usable document id: at that id its type makes it Superbee's own record` });
   }
-  for (const conflict of conflicts) {
-    if (conflict.code !== "target_exists" || conflict.target === undefined) continue;
-    const promotedBy = await promotingRecord(request.target, conflict.target, request.from.alias);
-    if (promotedBy === undefined) continue;
-    conflict.record = promotedBy;
-    conflict.detail += `; it is a copy promoted by '${promotedBy}', which a refresh of that record updates`;
-  }
+  await annotatePromotedCopies(request.target, request.from.alias, conflicts);
 
   // Links are decided against the whole selection, whichever record journals each end.
   const ctx: RewriteContext = { alias: request.from.alias, source, target, mapping };
@@ -1468,17 +1462,28 @@ function hasProvenance(doc: OkfDocument, recordId: ConceptId): boolean {
   return provenanceEntries(doc).some((s) => s.id === recordId);
 }
 
-/** The Promotion record an existing copy at `id` names as its import from `alias`, if any. */
-async function promotingRecord(target: Bundle, id: ConceptId, alias: string): Promise<ConceptId | undefined> {
-  const read = await readOptional(target, id).catch(() => null);
-  if (!read) return undefined;
-  for (const entry of provenanceEntries(read.doc)) {
-    if (typeof entry.id !== "string" || !entry.id.startsWith(PROMOTIONS_PREFIX)) continue;
-    if (typeof entry.resource !== "string" || !entry.resource.startsWith(`okf://${alias}/`)) continue;
-    const record = await readOptional(target, entry.id).catch(() => null);
-    if (record && String(record.doc.frontmatter.type).trim() === PROMOTION_TYPE) return entry.id;
+/** Many copies name one record. Share only its type check for this plan's conflict hints. */
+async function annotatePromotedCopies(target: Bundle, alias: string, conflicts: TransferConflict[]): Promise<void> {
+  const promotions = new Map<ConceptId, boolean>();
+  for (const conflict of conflicts) {
+    if (conflict.code !== "target_exists" || conflict.target === undefined) continue;
+    const read = await readOptional(target, conflict.target).catch(() => null);
+    if (!read) continue;
+    for (const entry of provenanceEntries(read.doc)) {
+      const id = entry.id;
+      if (typeof id !== "string" || !id.startsWith(PROMOTIONS_PREFIX)) continue;
+      if (typeof entry.resource !== "string" || !entry.resource.startsWith(`okf://${alias}/`)) continue;
+      if (!promotions.has(id)) {
+        const record = await readOptional(target, id).catch(() => undefined);
+        if (record === undefined) continue; // A failed read is not evidence of absence.
+        promotions.set(id, record !== null && String(record.doc.frontmatter.type).trim() === PROMOTION_TYPE);
+      }
+      if (!promotions.get(id)) continue;
+      conflict.record = id;
+      conflict.detail += `; it is a copy promoted by '${id}', which a refresh of that record updates`;
+      break;
+    }
   }
-  return undefined;
 }
 
 /**

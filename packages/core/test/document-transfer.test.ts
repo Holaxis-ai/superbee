@@ -616,12 +616,12 @@ test("a concurrent create during apply fails that create, keeps theirs and leave
 
 /** A target that crashes (a plain I/O error) on the k-th document create, once. */
 class CrashingBackend extends NoDeleteBackend {
-  readonly crashOn: ConceptId;
-  constructor(crashOn: ConceptId) { super(); this.crashOn = crashOn; }
-  crashed = false;
+  private crashOn: ConceptId | undefined;
+  private remaining = 1;
+  constructor(id?: ConceptId) { super(); this.crashOn = id; }
+  arm(id: ConceptId, nth = 1): void { this.crashOn = id; this.remaining = nth; }
   override async write(id: ConceptId, doc: OkfDocument, options?: WriteOptions): Promise<Version> {
-    if (id === this.crashOn && !this.crashed) {
-      this.crashed = true;
+    if (id === this.crashOn && --this.remaining === 0) {
       throw Object.assign(new Error("EIO: simulated crash"), { code: "EIO" });
     }
     return super.write(id, doc, options);
@@ -970,12 +970,12 @@ test("a copy edited between plan and apply refuses with nothing written", async 
 });
 
 test("an interrupted refresh stays refreshing, blocks a new plan, and resume finishes it idempotently", async () => {
-  const target = new CrashingBackend("never");
+  const target = new CrashingBackend();
   const { fx, recordId, refresh } = await imported({ target });
   await put(fx.source, "themes/a", { type: "Theme", title: "A v2" }, "Changed a.\n");
   await put(fx.source, "themes/b", { type: "Theme", title: "B v2" }, "Changed b.\n");
   const plan = await planDocumentRefresh(refresh());
-  (target as unknown as { crashOn: string }).crashOn = "imp/themes/b";
+  target.arm("imp/themes/b");
   await assert.rejects(applyDocumentRefresh(refresh(), plan.plan_token!), (error: unknown) =>
     error instanceof TransferInterrupted && error.state === "refreshing" && /promotion_state refreshing/.test(error.message)
       && error.written.length === 1 && error.pending[0]!.target === "imp/themes/b");
@@ -1002,11 +1002,11 @@ test("an interrupted refresh stays refreshing, blocks a new plan, and resume fin
 });
 
 test("resume of a refresh leaves a copy another writer changed, closes the record and reports it", async () => {
-  const target = new CrashingBackend("never");
+  const target = new CrashingBackend();
   const { fx, recordId, refresh } = await imported({ target });
   await put(fx.source, "themes/a", { type: "Theme", title: "A v2" }, "Changed a.\n");
   const plan = await planDocumentRefresh(refresh());
-  (target as unknown as { crashOn: string }).crashOn = "imp/themes/a";
+  target.arm("imp/themes/a");
   await assert.rejects(applyDocumentRefresh(refresh(), plan.plan_token!), TransferInterrupted);
   const read = await fx.target.read("imp/themes/a");
   await fx.target.write("imp/themes/a", { ...read.doc, body: "Someone else.\n" });
@@ -1020,11 +1020,11 @@ test("resume of a refresh leaves a copy another writer changed, closes the recor
 });
 
 test("resume of a refresh leaves a row whose source moved on, unwritten", async () => {
-  const target = new CrashingBackend("never");
+  const target = new CrashingBackend();
   const { fx, recordId, refresh } = await imported({ target });
   await put(fx.source, "themes/a", { type: "Theme", title: "A v2" }, "Changed a.\n");
   const plan = await planDocumentRefresh(refresh());
-  (target as unknown as { crashOn: string }).crashOn = "imp/themes/a";
+  target.arm("imp/themes/a");
   await assert.rejects(applyDocumentRefresh(refresh(), plan.plan_token!), TransferInterrupted);
   const before = (await fx.target.read("imp/themes/a")).version;
   await put(fx.source, "themes/a", { type: "Theme", title: "A v3" }, "Changed again.\n");
@@ -1037,19 +1037,32 @@ test("resume of a refresh leaves a row whose source moved on, unwritten", async 
 
 test("a re-import that collides with promoted copies names the record a refresh updates", async () => {
   const { fx, recordId } = await imported();
+  const read = fx.target.read.bind(fx.target);
+  let recordReads = 0;
+  fx.target.read = async id => {
+    if (id === recordId) recordReads++;
+    return read(id);
+  };
   const plan = await planDocumentTransfer(fx.request({ recordId: "promotions/second" }));
   const collisions = plan.conflicts.filter((c) => c.code === "target_exists");
   assert.equal(collisions.length, 3);
   assert.ok(collisions.every((c) => c.record === recordId && c.detail.includes(recordId)));
+  assert.equal(recordReads, 1, "the three copies share one promotion lookup");
+
+  await MemoryBackend.prototype.delete.call(fx.target, recordId);
+  const next = await planDocumentTransfer(fx.request({ recordId: "promotions/second" }));
+  const untracked = next.conflicts.filter(c => c.code === "target_exists");
+  assert.equal(untracked.length, 3);
+  assert.ok(untracked.every(c => c.record === undefined), "a new plan sees the missing record");
 });
 
 test("a copy edited after a crashed refresh wrote it is left by resume, not adopted as the new baseline", async () => {
-  const target = new CrashingBackend("never");
+  const target = new CrashingBackend();
   const { fx, recordId, refresh } = await imported({ target });
   await put(fx.source, "themes/a", { type: "Theme", title: "A v2" }, "Changed a.\n");
   await put(fx.source, "themes/b", { type: "Theme", title: "B v2" }, "Changed b.\n");
   const plan = await planDocumentRefresh(refresh());
-  (target as unknown as { crashOn: string }).crashOn = "imp/themes/b";
+  target.arm("imp/themes/b");
   await assert.rejects(applyDocumentRefresh(refresh(), plan.plan_token!), TransferInterrupted);
   const written = await fx.target.read("imp/themes/a");
   await fx.target.write("imp/themes/a", { ...written.doc, body: "Edited after the refresh wrote it.\n" });
@@ -1062,12 +1075,12 @@ test("a copy edited after a crashed refresh wrote it is left by resume, not adop
 });
 
 test("an overwrite row edited again before resume is left, not reported written", async () => {
-  const target = new CrashingBackend("never");
+  const target = new CrashingBackend();
   const { fx, recordId, refresh } = await imported({ target });
   const first = await fx.target.read("imp/themes/a");
   await fx.target.write("imp/themes/a", { ...first.doc, body: "First local edit.\n" });
   const plan = await planDocumentRefresh(refresh({ overwrite: ["imp/themes/a"] }));
-  (target as unknown as { crashOn: string }).crashOn = "imp/themes/a";
+  target.arm("imp/themes/a");
   await assert.rejects(applyDocumentRefresh(refresh({ overwrite: ["imp/themes/a"] }), plan.plan_token!), TransferInterrupted);
   const second = await fx.target.read("imp/themes/a");
   await fx.target.write("imp/themes/a", { ...second.doc, body: "Second local edit.\n" });
@@ -1121,8 +1134,7 @@ test("v0.1: copies written before a crash are adopted on resume, not flagged for
   await put(source, "themes/a", { type: "Theme", title: "A2" }, "A2.\n");
   await put(source, "themes/b", { type: "Theme", title: "B2" }, "B2.\n");
   const refreshPlan = await planDocumentRefresh(refresh);
-  target.crashed = false;
-  (target as unknown as { crashOn: string }).crashOn = "imp/themes/b";
+  target.arm("imp/themes/b");
   await assert.rejects(applyDocumentRefresh(refresh, refreshPlan.plan_token!), TransferInterrupted);
   const resumed = await resumeDocumentTransfer(bundle, plan.record.id, from, { actor: "importer" });
   assert.equal(resumed.left, undefined);
@@ -1288,7 +1300,7 @@ test("refreshing one record of a larger import keeps links into its other record
   assert.equal((await fx.target.read(ids.at(-1)!)).doc.frontmatter.promotion_state, "applied", "the other records are read, not written");
 });
 
-test("resume and refresh refuse a record whose import no longer holds together", async () => {
+test("resume refuses a record whose import no longer holds together", async () => {
   const cases: Array<[string, (fx: Fixture, ids: ConceptId[]) => Promise<void>, RegExp]> = [
     ["another record is gone", async (fx, ids) => { await MemoryBackend.prototype.delete.call(fx.target, ids[1]!); }, /another record of the same import, is missing/],
     ["another record names a different source", async (fx, ids) => {
@@ -1314,11 +1326,14 @@ test("resume and refresh refuse a record whose import no longer holds together",
       await fx.target.write(ids[0]!, { ...doc, frontmatter: { ...doc.frontmatter, parts: { index: 1, of: ids.length, records: [ids[0]!, "conventions/row", ...ids.slice(2)] } } });
     }, /which is not record 2 of/],
   ];
+  const fx = await bulkFixture(ROWS, new CrashingBackend(rowId(ROWS - 10)));
+  const plan = await planDocumentTransfer(bulkRequest(fx));
+  const ids = recordsOf(plan);
+  await assert.rejects(applyDocumentTransfer(bulkRequest(fx), plan.plan_token!), TransferInterrupted);
+  // Each refusal must leave the interrupted import untouched except for our own tampering.
+  const originals = await Promise.all(ids.map(async id => (await fx.target.read(id)).doc));
+  const interrupted = await versionsOf(fx.target);
   for (const [name, tamper, expected] of cases) {
-    const fx = await bulkFixture(ROWS, new CrashingBackend(rowId(ROWS - 10)));
-    const plan = await planDocumentTransfer(bulkRequest(fx));
-    const ids = recordsOf(plan);
-    await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!).catch(() => undefined);
     await tamper(fx, ids);
     const before = await versionsOf(fx.target);
     const { target, from, options } = resumer(fx);
@@ -1328,6 +1343,8 @@ test("resume and refresh refuse a record whose import no longer holds together",
       return true;
     });
     assert.deepEqual(await versionsOf(fx.target), before, `${name}: a refused resume writes nothing`);
+    for (const record of originals) await fx.target.write(record.id, record);
+    assert.deepEqual(await versionsOf(fx.target), interrupted, `${name}: restored the interrupted import`);
   }
 });
 
@@ -1347,34 +1364,20 @@ test("a record that cannot journal even one document is a conflict in the plan, 
 
 // ── an import over several records: failures outside the document loop ─────
 
-/** A target that fails the n-th write of one id, once. */
-class NthWriteBackend extends NoDeleteBackend {
-  readonly crashOn: ConceptId;
-  readonly nth: number;
-  private seen = 0;
-  crashed = false;
-  constructor(crashOn: ConceptId, nth: number) { super(); this.crashOn = crashOn; this.nth = nth; }
-  override async write(id: ConceptId, doc: OkfDocument, options?: WriteOptions): Promise<Version> {
-    if (id === this.crashOn && !this.crashed && ++this.seen === this.nth) {
-      this.crashed = true;
-      throw Object.assign(new Error("EIO: simulated crash"), { code: "EIO" });
-    }
-    return super.write(id, doc, options);
-  }
-}
-
-/** The record ids an import of the bulk fixture plans, found on a throwaway copy. */
-async function bulkRecordIds(): Promise<ConceptId[]> {
-  const ids = recordsOf(await planDocumentTransfer(bulkRequest(await bulkFixture(ROWS))));
+/** Inject a failure at the record named by the actual plan, before applying it. */
+async function planRecordCrash(index: number, nth = 1) {
+  const target = new CrashingBackend();
+  const fx = await bulkFixture(ROWS, target);
+  const plan = await planDocumentTransfer(bulkRequest(fx));
+  const ids = recordsOf(plan);
   assert.ok(ids.length > 2, "the fixture needs at least three records");
-  return ids;
+  target.arm(ids[index]!, nth);
+  return { fx, plan, ids };
 }
 
 test("a record of another plan at one of the ids is never adopted", async () => {
-  const ids = await bulkRecordIds();
-  const fx = await bulkFixture(ROWS, new CrashingBackend(ids[2]!));
-  const plan = await planDocumentTransfer(bulkRequest(fx));
-  await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!).catch(() => undefined);
+  const { fx, plan, ids } = await planRecordCrash(2);
+  await assert.rejects(applyDocumentTransfer(bulkRequest(fx), plan.plan_token!), TransferInterrupted);
   const { doc } = await fx.target.read(ids[1]!);
   await fx.target.write(ids[1]!, { ...doc, frontmatter: { ...doc.frontmatter, plan_token: "document-transfer/v1:sha256:" + "f".repeat(64) } });
   const before = await versionsOf(fx.target);
@@ -1383,10 +1386,8 @@ test("a record of another plan at one of the ids is never adopted", async () => 
 });
 
 test("a crash while closing one record leaves it applying with its documents, and resume closes it", async () => {
-  const ids = await bulkRecordIds();
   // A record is written once when created and once when closed.
-  const fx = await bulkFixture(ROWS, new NthWriteBackend(ids[1]!, 2));
-  const plan = await planDocumentTransfer(bulkRequest(fx));
+  const { fx, plan, ids } = await planRecordCrash(1, 2);
   const error = await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!).then(() => null, (e: unknown) => e);
   assert.ok(error instanceof TransferInterrupted, String(error));
   assert.equal(error.recordId, ids[1]);
@@ -1418,13 +1419,14 @@ test("re-applying a finished import reads its records from disk, whatever a fres
 });
 
 test("a refresh waits for every record of the import, names its own part, and checks the others", async () => {
-  const ids = await bulkRecordIds();
-  const last = ids.at(-1)!;
   const refreshOf = (fx: Fixture, recordId: ConceptId): RefreshRequest => ({ target: { root: "/t", backend: fx.target }, recordId, from: { alias: "wave", binding: fx.binding }, actor: "process:importer" });
 
   // While a later record is still applying, an applied one is not refreshed.
   const stopped = await bulkFixture(ROWS, new CrashingBackend(rowId(ROWS - 10)));
-  await applyDocumentTransfer(bulkRequest(stopped), (await planDocumentTransfer(bulkRequest(stopped))).plan_token!).catch(() => undefined);
+  const plan = await planDocumentTransfer(bulkRequest(stopped));
+  const ids = recordsOf(plan);
+  const last = ids.at(-1)!;
+  await assert.rejects(applyDocumentTransfer(bulkRequest(stopped), plan.plan_token!), TransferInterrupted);
   const waiting = await planDocumentRefresh(refreshOf(stopped, ids[0]!));
   assert.equal(waiting.ready, false);
   assert.deepEqual(waiting.conflicts.map((c) => [c.code, c.target]), [["record_state", last]]);
@@ -1458,10 +1460,7 @@ test("re-applying an import whose record is mid-refresh still says to resume it"
 });
 
 test("a crash while the records are being written names them, and nothing finishes the import until they are gone", async () => {
-  const ids = await bulkRecordIds();
-  const fx = await bulkFixture(ROWS, new CrashingBackend(ids[1]!));
-  const plan = await planDocumentTransfer(bulkRequest(fx));
-  assert.deepEqual(recordsOf(plan), ids);
+  const { fx, plan, ids } = await planRecordCrash(1);
   const error = await applyDocumentTransfer(bulkRequest(fx), plan.plan_token!).then(() => null, (e: unknown) => e);
   assert.ok(error instanceof TransferInterrupted, String(error));
   assert.deepEqual(error.recordsWritten, [ids[0]]);
