@@ -1741,7 +1741,9 @@ function refuseStoppedMove(boardPath: string, gitDir: string): void {
   const isGone = runGit(boardPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).status !== 0;
   throw new BoardGitError("CONFLICT", `an update of '${branch}' was stopped part way in ${boardPath}, and its files may still be there; sync committed nothing and left it as it is`, {
     details: { reason: "stopped_update_waits", branch, path: boardPath },
-    help: `${isGone ? `run \`${git} branch ${shellToken(branch)} ${from}\`, since that branch is gone, then ` : "run "}\`${git} checkout ${shellToken(branch)}\` and re-run sync, which undoes it; then switch back`,
+    help: `run ${isGone ? `\`${git} branch ${shellToken(branch)} ${from}\` and \`${git} branch -u ${BOARD_REMOTE}/${shellToken(branch)} ${shellToken(branch)}\`, since that branch is gone, then ` : ""}` +
+      `\`${git} checkout ${shellToken(branch)}\` and re-run sync, which undoes it; then switch back. If the checkout would overwrite changes of your own, commit those first, ` +
+      "naming each file in both `git add` and `git commit`, and nothing else. Do not stash: that takes the stopped update's files along",
   });
 }
 

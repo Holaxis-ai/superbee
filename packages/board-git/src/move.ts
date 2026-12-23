@@ -148,9 +148,11 @@ function replaceFiles(boardPath: string, gitDir: string, branch: string, from: s
 
   writeFileSync(`${record}.new`, `${branch} ${from} ${to}\n`, { flush: true });
   renameSync(`${record}.new`, record);
-  // A copy that is there although it is outside the sparse area goes, as Git has it go.
+  // A copy that is there although it is outside the sparse area goes, as Git has it go. Not one staged
+  // from the teammate's version already: Git then never looked at the file, which may be edited since.
+  const staged = new Set(outside.size === 0 ? [] : nulFields(mustGit(boardPath, ["diff-index", "--cached", "--name-only", "--no-renames", "-z", from, "--"])));
   const steps = moving.map(({ relPath, added, blob }): Step => ({ relPath, arrives: blob !== null && !outside.has(relPath), seen: added ? null : before.get(relPath)! }))
-    .filter(({ relPath, seen }) => seen !== null || !outside.has(relPath));
+    .filter(({ relPath, seen }) => !outside.has(relPath) || (seen !== null && !staged.has(relPath)));
   if (!place(arriving, boardPath, steps)) return { status: "edited" };
   // Only the index: the files are there. What anyone staged meanwhile is carried along.
   const recorded = git("read-tree", "-m", "-i", from, to);
@@ -179,7 +181,7 @@ function moveFailed(what: string, cause: unknown): BoardGitError {
   const why = cause instanceof Error ? cause.message : String(cause);
   return new BoardGitError("RUNTIME", `sync ${what}: ${why}`, {
     details: { reason: "move_failed" },
-    help: /invalid path|outside repository/i.test(why) ? "a commit on the shared board holds a path Git refuses to check out. Take that path out of the shared board, then re-run sync"
+    help: /invalid path|outside repository/i.test(why) ? "a commit on the shared board holds a path Git refuses to check out here. Rename it or remove it on the shared board, then re-run sync"
       : "free some disk space if it is full, and make sure the board folder can be written to; then re-run sync. Every file in the folder is whole",
   });
 }

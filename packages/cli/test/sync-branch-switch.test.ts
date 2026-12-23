@@ -3,6 +3,7 @@
 // nothing back from it.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,7 +11,7 @@ import path from "node:path";
 
 import { sync } from "../src/commands/sync.js";
 import { CliError } from "../src/errors.js";
-import { withIsolatedUserEnv } from "./support/user-env.js";
+import { isolatedUserEnv, withIsolatedUserEnv } from "./support/user-env.js";
 import {
   BOARD_BRANCH,
   PRIVATE_BRANCH,
@@ -20,6 +21,7 @@ import {
   makeTwoCloneTopology,
   plantPrivateBranch,
   publishNamedBoard,
+  withActionAtGitCall,
   withBranchSwitch,
   writeBoardDoc,
   type BoardRepo,
@@ -218,6 +220,52 @@ test("sync: a named clone switched as soon as sync has proved its board still na
     assert.equal(originRefs(scene), before, "nothing was pushed");
     assertKept(scene, privateTip);
   });
+});
+
+test("sync: with an update of another board stopped part way it shares nothing here, and following the message gets everything through", posix, async () => {
+  for (const isGone of [false, true]) {
+    await withScene("named", async (scene) => {
+      const { mine, topo } = scene;
+      const board = mine.board;
+      const SEED = "tasks/seed-one.md";
+      git(board, ["checkout", "-q", "-b", BOARD_BRANCH, "--track", `origin/${BOARD_BRANCH}`]);
+      writeFileSync(path.join(board, SEED), doc("one", "differs between the boards"));
+      git(board, ["commit", "-qm", "differs", "--", SEED]);
+      git(board, ["push", "-q", "origin", BOARD_BRANCH]);
+      git(board, ["checkout", "-q", NAMED]);
+
+      // Stopped with the files and the index in place, then switched away, which carries them along.
+      const killed = await withActionAtGitCall("kill -9 $CALLER $PPID", "update-ref -m superbee", () =>
+        spawnSync("node", [path.resolve("../superbee/dist/superbee.mjs"), "sync", "--dir", board], { env: isolatedUserEnv(scene.home, { PATH: process.env.PATH }) }).signal);
+      assert.equal(killed.result, "SIGKILL");
+      git(board, ["checkout", "-q", BOARD_BRANCH]);
+      if (isGone) git(board, ["branch", "-qD", NAMED]);
+      const own = { [SEED]: doc("one", "an edit of mine"), "notes/fair.md": doc("fair", "new and mine") };
+      for (const [file, text] of Object.entries(own)) writeFileSync(path.join(board, file), text);
+
+      const before = originRefs(scene);
+      for (const flags of [[], ["--pull-only"]]) {
+        const { err } = await runSync(scene, ...flags);
+        assert.equal(err?.exitCode, 5, err?.message);
+        assert.equal(err!.details?.reason, "stopped_update_waits");
+        assert.equal(originRefs(scene), before, "nothing was pushed");
+      }
+      const { err } = await runSync(scene);
+      assert.match(err!.help!, /naming each file in both `git add` and `git commit`/);
+      git(board, ["add", "--", ...Object.keys(own)]);
+      git(board, ["commit", "-qm", "mine", "--", ...Object.keys(own)]);
+      const commands = [...err!.help!.matchAll(/`(git -C [^`]+)`/g)].map((match) => match[1]!);
+      assert.equal(commands.length, isGone ? 3 : 1);
+      for (const command of commands) execFileSync("sh", ["-c", command], { stdio: "pipe" });
+      assert.equal((await runSync(scene)).err, undefined);
+      for (const file of ["notes/earlier.md", "notes/mine.md", "notes/theirs.md"]) assert.equal(has(topo.origin, NAMED, file), true, file);
+      assert.equal(has(topo.origin, NAMED, "notes/fair.md"), false);
+      git(board, ["checkout", "-q", BOARD_BRANCH]);
+      assert.equal((await runSync(scene)).err, undefined);
+      for (const [file, text] of Object.entries(own)) assert.equal(git(topo.origin, ["show", `${BOARD_BRANCH}:${file}`]), text);
+      assert.equal(has(topo.origin, BOARD_BRANCH, "notes/theirs.md"), false, "the other board's document was never shared here");
+    });
+  }
 });
 
 test("sync: a switch while the gate runs holds the push", posix, async () => {

@@ -732,6 +732,27 @@ test("stageAndCommit: what a stopped move of another branch left is not committe
   });
 });
 
+test("pull: outside a sparse area too, an edit made on top of the teammate's staged version is left alone", posix, async () => {
+  for (const area of [["--cone", "plan"], ["--no-cone", "/*", "!/far/"]]) {
+    for (const mine of ["MINE ON TOP\n", "newer\n"]) {
+      await withScene(({ theirs, board, push }) => {
+        mkdirSync(path.join(theirs, "far"));
+        writeFileSync(path.join(theirs, "far/x.txt"), "older\n");
+        push("far");
+        assert.equal(pullBoard(board).updated, true);
+        git(board, ["sparse-checkout", "set", ...area]);
+        writeFileSync(path.join(theirs, "far/x.txt"), "newer\n");
+        push("newer");
+        git(board, ["fetch", "-q", "origin"]);
+        git(board, ["checkout", "-q", "--ignore-skip-worktree-bits", `origin/${BOARD_BRANCH}`, "--", "far/x.txt"]);
+        writeFileSync(path.join(board, "far/x.txt"), mine);
+        assert.equal(pullBoard(board).updated, true, area[0]);
+        assert.equal(read(board, "far/x.txt"), mine, area[0]);
+      });
+    }
+  }
+});
+
 const failing = (code: string) => Object.assign(new Error(`${code}: made up`), { code });
 
 test("pull: with the Git directory on another disk each file is copied beside its place first, under a name sync never shares", posix, async () => {
