@@ -24,14 +24,14 @@ import { CliError } from "../../errors.js";
 import { cliInvocation } from "../../invocation.js";
 import { render, resolveMode } from "../../output.js";
 import { assertPathOutsidePrivateState } from "../../private-state-bundle-boundary.js";
-import { copyIsCarried, decodesLosslessly, dirSuffix, firstStep, inspectCommand } from "../../saved-conflicts.js";
+import { copyIsCarried, copyName, decodesLosslessly, dirSuffix, firstStep, inspectCommand, resolveCommand } from "../../saved-conflicts.js";
 import type { SyncCliDeps } from "../../sync-cli.js";
 import { CLAIM_LOST_KEY, claimLostStatement, ENGINE_STAMPED_FIELDS, loadClaimPolicy, recordedOwner } from "./claim-conflict.js";
 import { parseSyncArgs } from "./orchestrate.js";
 import { syncVerbNotApplicable } from "../../sync-outcomes.js";
 
 /** The raw flags that ask for a conflict verb (as opposed to a hosted-only deletion verb). */
-const CONFLICT_FLAGS = ["--inspect", "--resolve", "--doc"] as const;
+const CONFLICT_FLAGS = ["--inspect", "--resolve", "--doc", "--copy"] as const;
 /** Hosted-only verbs: a Git board has no held or refused deletions, and no held link removals. */
 const HOSTED_ONLY_FLAGS = ["--accept-deletes", "--restore-deletes", "--take-host-deletions", "--replace-links", "--max-documents"] as const;
 /** Flags of the Git sync run that have no meaning for a conflict verb. */
@@ -47,7 +47,7 @@ function hasFlag(argv: readonly string[], flags: readonly string[]): boolean {
   return false;
 }
 
-/** True when raw argv asks for `--inspect`, `--resolve` or `--doc`. */
+/** True when raw argv asks for `--inspect`, `--resolve`, `--doc` or `--copy`. */
 export function requestsConflictVerb(argv: readonly string[]): boolean {
   return hasFlag(argv, CONFLICT_FLAGS);
 }
@@ -74,6 +74,8 @@ interface ConflictArgs {
   inspect: boolean;
   /** As typed: {@link choiceOf} judges it once the board is known, since a hosted checkout takes more. */
   resolve?: string;
+  /** The saved copy `--resolve` settles, by the name `--inspect` printed. */
+  copy?: string;
   out?: string;
   dir?: string;
   json?: boolean;
@@ -110,6 +112,9 @@ function parseConflictArgs(argv: string[]): ConflictArgs {
   if (values.out !== undefined && values.inspect === undefined) {
     throw new CliError("USAGE", "--out writes the teammate's version for --inspect", { help: `${inv} sync --inspect --doc <id> --out <file>` });
   }
+  if (values.copy !== undefined && values.resolve === undefined) {
+    throw new CliError("USAGE", "--copy names the saved copy for --resolve; --inspect prints the whole command", { help: `${inv} sync --inspect --doc <id>` });
+  }
   const raw = (target ?? "").trim();
   if (path.isAbsolute(raw) || /^[A-Za-z]:[\\/]/.test(raw)) {
     throw new CliError("USAGE", `'${raw}' is an absolute path; --doc takes a document id or a file's path inside the bundle, such as feeds/a.json`, { help: `${inv} sync --inspect --doc <id|path>` });
@@ -124,6 +129,7 @@ function parseConflictArgs(argv: string[]): ConflictArgs {
     id,
     inspect: values.inspect !== undefined,
     ...(values.resolve !== undefined ? { resolve: values.resolve } : {}),
+    ...(values.copy !== undefined ? { copy: values.copy } : {}),
     ...(values.out !== undefined ? { out: values.out } : {}),
     ...(values.dir !== undefined ? { dir: values.dir } : {}),
     ...(values.json !== undefined ? { json: values.json } : {}),
@@ -313,8 +319,8 @@ function claimFields(divergence: Divergence): Record<string, unknown> {
   return divergence.claim?.statement !== undefined ? { [CLAIM_LOST_KEY]: divergence.claim.statement } : {};
 }
 
-function commandFor(args: ConflictArgs, choice: Choice): string {
-  return `${cliInvocation()} sync --resolve ${choice} --doc ${commandToken(args.id)}${dirSuffix(args.dir)}`;
+function commandFor(args: ConflictArgs, choice: Choice, local: Buffer): string {
+  return String(resolveCommand(cliInvocation(), choice, args.id, copyName(local), args.dir));
 }
 
 /** `--inspect --out`: the teammate's version written whole to a file outside the bundle. */
@@ -389,7 +395,7 @@ async function runInspect(args: ConflictArgs, board: Board, cwd: string): Promis
       take,
       revise: `edit the ${board.kind} to the result you want, or write it again if it was deleted, then run the revise command and sync`,
     },
-    help: [commandFor(args, "take"), commandFor(args, "revise"), `${cliInvocation()} sync${dirSuffix(args.dir)}`],
+    help: [commandFor(args, "take", local), commandFor(args, "revise", local), `${cliInvocation()} sync${dirSuffix(args.dir)}`],
   };
 }
 
@@ -400,8 +406,17 @@ async function discardSavedCopy(board: Board): Promise<void> {
 
 async function runResolve(args: ConflictArgs, choice: Choice, board: Board): Promise<Record<string, unknown>> {
   const inv = cliInvocation();
-  const remote = readUpstream(board, args.id);
   const local = await fs.readFile(board.exportPath);
+  const later = board.laterCopies.length;
+  if (args.copy === undefined ? later > 0 : args.copy !== copyName(local)) {
+    throw new CliError("CONFLICT", args.copy === undefined
+      ? `${later + 1} saved copies of '${args.id}' wait, so name the one you read; nothing changed`
+      : `the saved copy of '${args.id}' that command names is not the one waiting now, so read the one that is; nothing changed`, {
+      details: { id: args.id, saved_at: board.exportPath, reason: "other_copy_waits" },
+      help: inspectCommand(inv, args.id, args.dir),
+    });
+  }
+  const remote = readUpstream(board, args.id);
   const divergence = await divergenceOf(board, local, remote);
   const present = await readBoardFile(args, board);
   let fileState: string;
@@ -426,7 +441,7 @@ async function runResolve(args: ConflictArgs, choice: Choice, board: Board): Pro
       if (restored.status !== 0) {
         throw new CliError("RUNTIME", `could not restore the teammate's version of '${args.id}'; your saved copy was kept`, {
           details: { id: args.id, git: restored.stderr.trim() },
-          help: commandFor(args, "take"),
+          help: commandFor(args, "take", local),
         });
       }
       fileState = "restored";
@@ -441,7 +456,7 @@ async function runResolve(args: ConflictArgs, choice: Choice, board: Board): Pro
     if (remote !== null && present.equals(remote) && !copyIsCarried(board.relPath, local, present)) {
       throw new CliError("CONFLICT", `'${args.id}' equals its upstream version and does not hold your saved copy, so revise would discard the copy with nothing carried; edit the ${board.kind} first, or use take, which discards the copy and leaves this ${board.kind} unchanged`, {
         details: { id: args.id, saved_at: board.exportPath },
-        help: commandFor(args, "take"),
+        help: commandFor(args, "take", local),
       });
     }
     fileState = "unchanged";

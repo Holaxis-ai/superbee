@@ -5,6 +5,7 @@
 // person's, and the run reports the value it held. Both are judged on the file's text.
 // Everything else stays named until `--resolve` or removing the file: any other difference, a state
 // field included, is something the person wrote.
+import { createHash } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { assertSafeConceptId, conceptIdFromPath, isReservedFile, parseMarkdown } from "@superbee/core";
@@ -100,6 +101,8 @@ export interface UnsettledConflict {
   id: string | null;
   /** Oldest first; the verbs settle them in this order, so the newest has the last word. */
   copies: SavedCopy[];
+  /** The first copy's {@link copyName}; empty when it could not be read. */
+  name: string;
   /**
    * What discards a copy and leaves the document as it is: take when the document equals the
    * upstream version or is absent there too, revise when it holds local edits a take would undo,
@@ -160,10 +163,12 @@ async function classify(boardPath: string, key: string, branch?: string): Promis
   for (const copy of copies) {
     let discardWith: UnsettledConflict["discardWith"] = "remove";
     let unreadable = false;
+    let name = "";
     // Reporting a copy can never stop a sync: what cannot be read stays listed, as unsettled.
     try {
       const bytes = await readIfThere(copy.file);
       if (bytes === null) continue;
+      name = copyName(bytes);
       const current = await readIfThere(path.join(boardPath, copy.relPath));
       if (copyIsCarried(copy.relPath, bytes, current)) {
         carried.push(copy);
@@ -187,7 +192,7 @@ async function classify(boardPath: string, key: string, branch?: string): Promis
     } catch {
       unreadable = true;
     }
-    const entry = byPath.get(copy.relPath) ?? { relPath: copy.relPath, id: isConceptDocPath(copy.relPath) ? conceptIdFromPath(copy.relPath) : null, copies: [], discardWith };
+    const entry = byPath.get(copy.relPath) ?? { relPath: copy.relPath, id: isConceptDocPath(copy.relPath) ? conceptIdFromPath(copy.relPath) : null, copies: [], name, discardWith };
     if (unreadable) entry.unreadable = true;
     entry.copies.push(copy);
     byPath.set(copy.relPath, entry);
@@ -253,20 +258,31 @@ function conflictVerbTarget(conflict: Pick<UnsettledConflict, "id" | "relPath">)
   }
 }
 
+/** What names one saved copy in a command: a short digest of its bytes. */
+export const copyName = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex").slice(0, 12);
+
+/**
+ * The command that settles one saved copy. It names the copy, so that running it twice, or after someone
+ * else settled that copy, does not settle another one nobody has read.
+ */
+export function resolveCommand(inv: CommandPrefix, choice: "take" | "revise", target: string, copy: string, dir: string | undefined): CommandText {
+  return commandFragment`${inv} sync --resolve ${commandToken(choice)} --doc ${commandToken(target)} --copy ${commandToken(copy)}${dirSuffix(dir)}`;
+}
+
 /** The row `sync` reports for one unsettled file. */
 export function unsettledRow(conflict: UnsettledConflict, inv: CommandPrefix, dir: string | undefined): Record<string, unknown> {
-  const newest = conflict.copies[conflict.copies.length - 1]!;
+  // The copy the verbs settle next, which is the one every command and path here is about.
   const oldest = conflict.copies[0]!;
   const target = conflictVerbTarget(conflict);
   return {
     ...(conflict.id !== null ? { id: conflict.id } : { path: conflict.relPath }),
-    saved_at: newest.file,
+    saved_at: oldest.file,
     copies: conflict.copies.length,
     ...(conflict.unreadable ? { note: "this copy could not be compared with the document or its upstream version, so it stays listed" } : {}),
     next: firstStep(inv, conflict, dir),
     discard:
       target !== null && conflict.discardWith !== "remove" && !conflict.unreadable
-        ? String(commandFragment`${inv} sync --resolve ${commandToken(conflict.discardWith)} --doc ${commandToken(target)}${dirSuffix(dir)}`)
+        ? String(resolveCommand(inv, conflict.discardWith, target, conflict.name, dir))
         : `rm ${commandToken(oldest.file)}${oldest.bodyFile === null ? "" : ` ${commandToken(oldest.bodyFile)}`}`,
   };
 }

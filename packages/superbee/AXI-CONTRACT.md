@@ -457,7 +457,11 @@ final local version when the local tip has the file, otherwise the last stop's c
 processes saving a copy each keep theirs. Copies are kept per clone folder, so a known limit is that
 moving a clone leaves them under the old key, unreported. `--inspect` and `--resolve` take a
 document's copies oldest first, name the rest in `later_copies`, and a `take` while a later copy
-waits leaves the document alone. Each new conflict row's `next` and the error's help, which turn end
+waits leaves the document alone. Every printed `--resolve` command names its copy with `--copy`, a
+digest of the copy's bytes, and a row's `saved_at` and `discard` are about that same copy. A command
+whose copy is not the one waiting, because it was run twice or someone else settled that copy, is
+CONFLICT `reason: other_copy_waits` (exit 5) and changes nothing. `--copy` may be left out only while
+one copy waits. Each new conflict row's `next` and the error's help, which turn end
 repeats, name `--inspect`. It shows both versions and where each is, `claim_lost` and
 `frontmatter_differs` as facts, and two choices: `take`, or `revise` after editing the document to
 the wanted result (or writing it again if it was deleted), then `sync`. `--resolve revise` exits 5

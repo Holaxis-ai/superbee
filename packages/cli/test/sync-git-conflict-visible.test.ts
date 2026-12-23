@@ -160,6 +160,43 @@ test("a pull-only sync names the unresolved conflict without failing", async () 
   }
 });
 
+/** The arguments of the command `--inspect` prints for a choice, for the copy it shows. */
+async function printed(f: Awaited<ReturnType<typeof fixture>>, choice: "take" | "revise"): Promise<string[]> {
+  const command = ((await inspect(f)).help as string[]).find((line) => line.includes(`--resolve ${choice} `))!;
+  return ["--resolve", choice, "--doc", ID, "--copy", /--copy (\S+)/.exec(command)![1]!, "--dir", f.topo.b.root, "--json"];
+}
+
+test("a resolve command settles only the copy it was printed for", async () => {
+  const f = await fixture();
+  try {
+    for (const n of [1, 2]) await f.collide(ID, { body: `# Seed one\n\nA${n}.\n` }, { body: `# Seed one\n\nB${n}.\n` });
+    const first = path.join(exportsOf(f.topo, f.homeB), `${ID}.md`);
+    const [row] = (await syncBlock(f.topo, f.homeB)).sync.conflicts === 1 ? (JSON.parse((await runSync(f.homeB, ["--dir", f.topo.b.root, "--json"])).out).saved_conflicts.rows as Record<string, string>[]) : [];
+    assert.equal(row!.saved_at, first, "the row names the copy its commands are about");
+    const [take, revise] = [await printed(f, "take"), await printed(f, "revise")];
+    assert.ok(row!.discard!.includes(`--copy ${take[5]!}`));
+    const texts = async () => (await inspect(f)).local.content as string;
+    assert.match(await texts(), /B1/);
+
+    const unnamed = await runSync(f.homeB, ["--resolve", "take", "--doc", ID, "--dir", f.topo.b.root]);
+    assert.equal(unnamed.err?.details?.reason, "other_copy_waits", "with two copies the command must name one");
+    assert.equal((await runSync(f.homeB, take)).err, undefined);
+    assert.equal(existsSync(first), false);
+    // The same command again, and the other choice someone else read for the same copy.
+    for (const again of [take, revise]) {
+      const refused = await runSync(f.homeB, again);
+      assert.equal(refused.err?.exitCode, 5);
+      assert.equal(refused.err?.details?.reason, "other_copy_waits");
+      assert.match(await texts(), /B2/, "the copy nobody read is still there");
+    }
+    // With one copy left the short command is clear enough.
+    assert.equal((await runSync(f.homeB, ["--resolve", "take", "--doc", ID, "--dir", f.topo.b.root])).err, undefined);
+    assert.equal((await runSync(f.homeB, take)).err?.code, "NOT_FOUND");
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("a repeat conflict on one document keeps both saved copies, and each is settled in turn", async () => {
   const f = await fixture();
   try {
@@ -190,13 +227,13 @@ test("a repeat conflict on one document keeps both saved copies, and each is set
 
     const workingFile = path.join(f.topo.b.board, `${ID}.md`);
     await rm(workingFile);
-    const absent = await runSync(f.homeB, ["--resolve", "revise", "--doc", ID, "--dir", f.topo.b.root]);
+    const absent = await runSync(f.homeB, await printed(f, "revise"));
     assert.equal(absent.err?.exitCode, 5);
     assert.match(absent.err?.message ?? "", /use take, which discards this copy/);
     assert.equal(existsSync(workingFile), false);
     await writeFile(workingFile, current);
 
-    const dropped = await runSync(f.homeB, ["--resolve", "take", "--doc", ID, "--dir", f.topo.b.root, "--json"]);
+    const dropped = await runSync(f.homeB, await printed(f, "take"));
     assert.equal(dropped.err, undefined, dropped.err?.message);
     assert.deepEqual(JSON.parse(dropped.out).later_copies, [newest]);
     assert.equal(existsSync(primary), false);
@@ -204,7 +241,7 @@ test("a repeat conflict on one document keeps both saved copies, and each is set
     assert.equal((await syncBlock(f.topo, f.homeB)).sync.state, "needs_decision");
 
     assert.equal((await runDoc(f.homeB, ["update", ID, "--body-file", (await inspect(f)).local.saved_body, "--dir", f.topo.b.root])).err, undefined);
-    assert.equal((await runSync(f.homeB, ["--resolve", "revise", "--doc", ID, "--dir", f.topo.b.root])).err, undefined);
+    assert.equal((await runSync(f.homeB, await printed(f, "revise"))).err, undefined);
     assert.equal((await runSync(f.homeB, ["--dir", f.topo.b.root])).err, undefined);
     assert.equal(existsSync(newest), false);
     assert.match(git(f.topo.origin, ["show", `board:${ID}.md`]), /B second/);
@@ -220,7 +257,7 @@ test("taking an earlier copy leaves the document alone while a later copy waits"
     await f.collide(ID, { body: "# Seed one\n\nA first.\n" }, { body: "# Seed one\n\nB first.\n" });
     await f.collide(ID, { body: "# Seed one\n\nA second.\n" }, { body: "# Seed one\n\nB second.\n" });
     await modifyBoardDoc(f.topo.b, ID, { body: "# Seed one\n\nMerged by hand.\n" });
-    const dropped = await runSync(f.homeB, ["--resolve", "take", "--doc", ID, "--dir", f.topo.b.root, "--json"]);
+    const dropped = await runSync(f.homeB, await printed(f, "take"));
     assert.equal(dropped.err, undefined, dropped.err?.message);
     assert.equal(JSON.parse(dropped.out).file_state, "unchanged");
     assert.match(await readBoardFile(f.topo.b, `${ID}.md`), /Merged by hand/);
@@ -654,8 +691,8 @@ test("revise then take preserves the manual merge as a saved copy", async () => 
     await f.collide(ID, { body: "# Seed one\n\nA1.\n" }, { body: "# Seed one\n\nB1 unique.\n" });
     await f.collide(ID, { body: "# Seed one\n\nA2.\n" }, { body: "# Seed one\n\nB2.\n" });
     await modifyBoardDoc(f.topo.b, ID, { body: "# Seed one\n\nA2.\nB1 unique.\n" });
-    assert.equal((await runSync(f.homeB, ["--resolve", "revise", "--doc", ID, "--dir", f.topo.b.root])).err, undefined);
-    const taken = await runSync(f.homeB, ["--resolve", "take", "--doc", ID, "--dir", f.topo.b.root, "--json"]);
+    assert.equal((await runSync(f.homeB, await printed(f, "revise"))).err, undefined);
+    const taken = await runSync(f.homeB, await printed(f, "take"));
     assert.equal(taken.err, undefined, taken.err?.message);
     assert.match(await readFile(JSON.parse(taken.out).unsent_edit_saved_at, "utf8"), /A2\.\nB1 unique\./);
   } finally {
@@ -726,7 +763,7 @@ test("--inspect on a reserved file with a saved copy says so and gives the remov
 });
 
 test("home points at the row's real next step when a document's copy cannot be compared", () => {
-  const unsettled = [{ relPath: "tasks/big.md", id: "tasks/big", copies: [{ relPath: "tasks/big.md", file: "/x/tasks/big.md", bodyFile: null }], discardWith: "remove" as const, unreadable: true }];
+  const unsettled = [{ relPath: "tasks/big.md", id: "tasks/big", copies: [{ relPath: "tasks/big.md", file: "/x/tasks/big.md", bodyFile: null }], name: "", discardWith: "remove" as const, unreadable: true }];
   const { block } = buildBoardBlock({ state: "provisioned", cache: null, selfActors: [], unpushed: 0, uncommitted: 0, unsettled }, undefined, cliInvocation());
   const line = String((block as Record<string, unknown>).saved_conflicts);
   assert.doesNotMatch(line, /--inspect/);

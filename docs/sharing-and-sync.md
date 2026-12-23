@@ -67,7 +67,8 @@ the same reported repair when it finds either entry missing.
 ## Conflicts
 
 When a document changed on both sides, sync converges: your teammate's version is kept, and yours
-is saved to an export file. `sync --inspect --doc <id>` shows both and says what to run next:
+is saved to an export file. `sync --inspect --doc <id>` shows both and prints what to run next. Use the
+printed commands: each names the saved copy you were shown, so it cannot settle a different one.
 
 - **Keep theirs:** `sync --resolve take --doc <id>`.
 - **Anything else:** edit the document to the result you want, or write it again if it was deleted, then
