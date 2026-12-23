@@ -151,8 +151,9 @@ Git left missing or cut off, so running sync again is safe; one it could not put
 `damaged_files`, and the help has the command that does. A person's Git hooks do not run for the replay
 or the update.
 
-Local commits that include a merge finished by hand are sent as they are when that merge already holds
-the shared board. Otherwise they are replayed as one commit, so an edit only the merge holds is kept.
+Local commits that include a merge are sent as they are when they already hold the shared board.
+Otherwise everything up to the newest merge is replayed as one commit, so an edit only the merge holds
+is kept.
 
 Sync never rebases in the board folder. A Git rebase it finds there, a person's or one an older
 version was killed in, is refused with CONFLICT `reason: rebase_in_progress` and left as it is; the

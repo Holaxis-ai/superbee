@@ -24,6 +24,8 @@
  *     are never rewritten by a host's global Windows checkout policy.
  *   - Path quoting OFF (`-c core.quotepath=off`): non-ASCII paths come back as raw UTF-8, never
  *     C-quoted — parsed paths must round-trip back into git as pathspecs (see `runGit`'s header).
+ *   - Signature text OFF (`-c log.showSignature=false`): it would come before the format a `git log`
+ *     here is asked for, and be read as part of it.
  *   - No raw git on stdout: every failure routes through `classifyGitError` (errors.ts)
  *     into the typed `BoardGitError` taxonomy; the CLI command boundary maps it to exit codes.
  *
@@ -415,6 +417,8 @@ export function runGitBytes(dir: string, args: string[], opts: RunOptions = {}):
     "core.autocrlf=false",
     "-c",
     "core.eol=lf",
+    "-c",
+    "log.showSignature=false",
     ...repositoryArgs,
     ...args,
   ], {
@@ -2738,9 +2742,26 @@ export function ignoredFileInTheWay(boardPath: string, moving: readonly ChangedP
       break;
     }
   }
-  if (inTheWay.size === 0) return null;
-  const literal = [...inTheWay].map((relPath) => `:(literal)${relPath}`);
-  return nulFields(mustGit(boardPath, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...literal]))[0] ?? null;
+  const paths = [...inTheWay];
+  // A file may be here under another letter case. That is the file in the way only where the folder
+  // ignores case, which the two names being one entry on disk shows.
+  const oneEntry = (left: string, right: string): boolean => {
+    const [a, b] = [left, right].map((relPath) => lstatSync(path.join(boardPath, relPath), { bigint: true, throwIfNoEntry: false }));
+    return a !== undefined && b !== undefined && a.dev === b.dev && a.ino === b.ino;
+  };
+  // In batches: a command line has a limit, and `ls-files` takes no list on stdin.
+  for (let start = 0; start < paths.length; start += 100) {
+    const batch = paths.slice(start, start + 100);
+    const pathspecs = batch.map((relPath) => `:(literal,icase)${relPath}`);
+    const ignored = nulFields(mustGit(boardPath, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...pathspecs]));
+    const hit = ignored.find((file) => batch.some((at) => {
+      const here = file.slice(0, at.length);
+      return `${file}/`[at.length] === "/" &&
+        (here === at || (here.toLowerCase() === at.toLowerCase() && oneEntry(here, at)));
+    }));
+    if (hit !== undefined) return hit;
+  }
+  return null;
 }
 
 /** What stops every pull that {@link ignoredFileInTheWay} finds a file for. */

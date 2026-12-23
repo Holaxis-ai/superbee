@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { discardReplay, fetchBoard, isBoardGitError, rebaseResolving } from "../src/index.js";
+import { discardReplay, fetchBoard, ignoredFileInTheWay, isBoardGitError, rebaseResolving } from "../src/index.js";
 import {
   commitBoard,
   divergeDifferentDoc,
@@ -14,6 +14,7 @@ import {
   gitTry,
   makeTwoCloneTopology,
   pushBoard,
+  withActionAtGitCall,
   type BoardRepo,
   type TwoCloneTopology,
 } from "./git-harness.js";
@@ -27,6 +28,7 @@ async function withTopo(body: (topo: TwoCloneTopology, exportDir: string) => Pro
   }
 }
 
+const posix = { skip: process.platform === "win32" };
 const head = (board: string): string => git(board, ["rev-parse", "HEAD"]).trim();
 
 test("rebaseResolving: a merge rule in the board's .gitattributes still applies", async () => {
@@ -136,8 +138,42 @@ test("rebaseResolving: what only a hand-made merge holds survives the teammate's
     const at = (file: string) => git(board, ["show", `HEAD:${file}`]);
     assert.deepEqual([docPath, "tasks/seed-two.md", "new-in-merge.txt", "later.txt"].map(at), ["MERGED\n", "ONLY IN THE MERGE\n", "NEW IN THE MERGE\n", "LATER\n"]);
     assert.equal(git(board, ["log", "-1", "--format=%P|%an <%ae>|%ad", "--date=raw"]).trim(), `${upstream}|Merger <merger@example.invalid>|1700000000 +0530`);
-    assert.equal(git(board, ["log", "-1", "--format=%B"]).trim(), "board: local work with a merge finished by hand\n\n- board: B edits tasks/seed-one");
+    assert.equal(git(board, ["log", "-1", "--format=%B"]).trim(), "board: local work that includes a merge\n\n- board: B edits tasks/seed-one");
     assert.equal(git(board, ["status", "--porcelain"]), "");
+  });
+});
+
+test("rebaseResolving: a merge keeps its author when Git shows signatures in every log", posix, async () => {
+  await withTopo(async (topo, exportDir) => {
+    const { board } = topo.b;
+    const signer = path.join(topo.dir, "signer");
+    writeFileSync(signer, `#!/bin/sh
+case "$*" in *--verify*) echo 'gpg: Good signature from "somebody"' >&2; echo '[GNUPG:] GOODSIG 1 somebody'; exit 0;; esac
+cat > /dev/null; printf '\\n[GNUPG:] SIG_CREATED \\n' >&2; printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nstub\\n-----END PGP SIGNATURE-----\\n'
+`, { mode: 0o755 });
+    for (const [key, value] of Object.entries({ "gpg.program": signer, "commit.gpgSign": "true", "log.showSignature": "true" })) git(board, ["config", key, value]);
+    await mergeByHand(topo);
+    assert.match(git(board, ["log", "-1", "--format=%an"]), /Good signature/, "a plain git log is changed by these settings");
+    writeFileSync(path.join(topo.a.board, "later.txt"), "LATER\n");
+    commitBoard(topo.a, "later");
+    pushBoard(topo.a);
+    fetchBoard(board);
+    assert.deepEqual(rebaseResolving(board, exportDir), { status: "clean" });
+    const raw = git(board, ["cat-file", "commit", "HEAD"]);
+    assert.match(raw, /^author Merger <merger@example\.invalid> 1700000000 \+0530$/m);
+    assert.match(raw, /\n\nboard: local work that includes a merge\n\n- board: B edits tasks\/seed-one\n$/);
+  });
+});
+
+test("ignoredFileInTheWay: many arriving files are asked about in batches", posix, async () => {
+  await withTopo(async ({ b: { board } }) => {
+    writeFileSync(path.join(board, ".git-exclude"), "*.local\n");
+    git(board, ["config", "core.excludesFile", path.join(board, ".git-exclude")]);
+    const moving = Array.from({ length: 250 }, (_, index) => ({ relPath: `f${index}${index === 240 ? ".local" : ""}`, added: true, mode: "100644", blob: "0" }));
+    for (const { relPath } of moving) writeFileSync(path.join(board, relPath), "x\n");
+    const { result, calls } = await withActionAtGitCall(":", 0, () => ignoredFileInTheWay(board, moving));
+    assert.equal(result, "f240.local");
+    assert.deepEqual(calls.map((call) => call.split(":(").length - 1), [100, 100, 50]);
   });
 });
 

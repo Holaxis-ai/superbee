@@ -409,18 +409,26 @@ test("sync: a move that stops part way through a file publishes no damaged docum
 test("sync: when a cut-off file cannot be put right, the message names it and its command does", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
   await withConflict(async (scene) => {
     const { board, topo } = scene;
+    // One file my last commit holds, and one that was arriving for the first time.
+    const NEW = "tasks/arrives.md";
+    writeFileSync(path.join(topo.a.board, NEW), doc("ARRIVES"));
+    commitBoard(topo.a, "arrives");
+    pushBoard(topo.a);
     const part = doc("THEIRS").slice(0, 15);
     const folder = path.join(board, "tasks");
     try {
-      const { result: { err } } = await withActionAtGitCall(`${cutOff(scene, { [ONE]: part })}; [ ! -e '${scene.home}/cut' ] || chmod 555 '${folder}'`, " read-tree -m -u ", () => runSync(scene));
+      const { result: { err } } = await withActionAtGitCall(`${cutOff(scene, { [ONE]: part, [NEW]: part })}; [ ! -e '${scene.home}/cut' ] || chmod 555 '${folder}'`, " read-tree -m -u ", () => runSync(scene));
       assert.equal(err?.details?.reason, "move_failed", err?.message);
-      assert.deepEqual(err?.details?.damaged_files, [ONE]);
-      assert.match(err!.message, new RegExp(`These files are missing or cut off: ${ONE}$`));
+      assert.deepEqual(err?.details?.damaged_files, [NEW, ONE]);
+      assert.match(err!.message, new RegExp(`These files are missing or cut off: ${NEW}, ${ONE}$`));
+      assert.match(err!.help ?? "", /back, delete tasks\/arrives\.md in the folder if there, which sync will bring again, then re-run sync$/);
       assert.equal(read(board, ONE), part);
       execFileSync("chmod", ["755", folder]);
       execFileSync("sh", ["-c", commandsIn(err!.help)[0]!]);
       assert.match(read(board, ONE), /MINE/);
+      rmSync(path.join(board, NEW));
       assert.equal((await runSync(scene)).err?.exitCode, 5, "the conflict it was about is now settled as usual");
+      assert.equal(read(board, NEW), doc("ARRIVES"));
       assert.ok(savedCopies(scene.home).some(([, saved]) => saved.includes("MINE")));
       const damaged = git(board, ["hash-object", path.join(scene.home, "part-0")]).trim();
       for (const repo of [board, topo.origin]) assert.notEqual(gitTry(repo, ["cat-file", "-e", damaged]).status, 0, "no commit ever held it");
@@ -658,4 +666,74 @@ test("sync: an ignored file in the way is named even while saves keep the move f
     assert.equal(run.result.err?.details?.reason, "ignored_file_in_the_way");
     assert.equal(read(board, "plan.local"), "MY OWN\n");
   });
+});
+
+test("sync: text merged by hand is saved even when an earlier try already put the teammate's version in the folder", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+  for (const how of ["the move fails on another file", "someone commits before the branch moves"]) {
+    await withConflict(async (scene) => {
+      const { board, topo, home } = scene;
+      git(board, ["fetch", "-q", "origin"]);
+      assert.notEqual(gitTry(board, ["merge", `origin/${BOARD_BRANCH}`]).status, 0);
+      writeFileSync(path.join(board, ONE), doc("MERGED"));
+      git(board, ["add", "-A"]);
+      git(board, ["commit", "-q", "-m", "merged by hand"]);
+      writeFileSync(path.join(topo.a.board, ONE), doc("THEIRS AGAIN"));
+      writeFileSync(path.join(topo.a.board, "notes/theirs.md"), doc("THEIR-NEW AGAIN"));
+      commitBoard(topo.a, "again");
+      pushBoard(topo.a);
+      const notes = path.join(board, "notes");
+      let last;
+      if (how.startsWith("the move")) {
+        try {
+          execFileSync("chmod", ["555", notes]);
+          assert.equal((await runSync(scene)).err?.details?.reason, "move_failed", how);
+        } finally {
+          execFileSync("chmod", ["755", notes]);
+        }
+        last = await runSync(scene);
+      } else {
+        const act = `cd '${board}' && [ -e hand.txt ] || { echo hand > '${board}/hand.txt'; git -C '${board}' add hand.txt; git -C '${board}' commit -qm hand; }`;
+        last = (await withActionAtGitCall(act, " update-ref -m superbee ", () => runSync(scene))).result;
+      }
+      assert.equal(last.err?.exitCode, 5, `${how}: ${last.err?.message}`);
+      const [copy, ...more] = savedCopies(home);
+      assert.deepEqual(more, [], how);
+      assert.ok(copy![1].includes("MERGED") && last.err!.message.includes(copy![0]), how);
+      assert.ok(boardHas(board, ONE, "THEIRS AGAIN") && boardHas(board, "notes/kept.md", "KEPT"), how);
+      assert.equal((await runSync(scene)).err, undefined, how);
+    });
+  }
+});
+
+test("sync: an ignored file under another letter case is in the way only where the folder ignores case", posix, async () => {
+  for (const { mine, add, theirs } of [
+    { mine: "Plan.local", add: "plan.local", theirs: (board: string) => writeFileSync(path.join(board, "plan.local"), "THEIRS\n") },
+    { mine: "Feeds/keep.local", add: "feeds", theirs: (board: string) => { rmSync(path.join(board, "feeds"), { recursive: true }); writeFileSync(path.join(board, "feeds"), "THEIRS\n"); } },
+  ]) {
+    await withConflict(async (scene) => {
+      const { board, topo } = scene;
+      mkdirSync(path.join(topo.a.board, "feeds"));
+      writeFileSync(path.join(topo.a.board, "feeds/a.txt"), "a\n");
+      writeFileSync(path.join(topo.a.board, ".gitignore"), "*.local\n");
+      commitBoard(topo.a, "ignore");
+      pushBoard(topo.a);
+      git(board, ["fetch", "-q", "origin"]);
+      git(board, ["reset", "-q", "--hard", `origin/${BOARD_BRANCH}`]);
+      const ignoresCase = existsSync(path.join(board, ".GITIGNORE"));
+      mkdirSync(path.dirname(path.join(board, mine)), { recursive: true });
+      writeFileSync(path.join(board, mine), "MY OWN\n");
+      theirs(topo.a.board);
+      git(topo.a.board, ["add", "-Af"]);
+      commitBoard(topo.a, "clash");
+      pushBoard(topo.a);
+      const { err } = await runSync(scene);
+      assert.equal(read(board, mine), "MY OWN\n");
+      if (ignoresCase) {
+        assert.equal(err?.details?.reason, "ignored_file_in_the_way", mine);
+      } else {
+        assert.equal(err, undefined, `two different names: ${err?.message}`);
+        assert.equal(read(board, add), "THEIRS\n");
+      }
+    });
+  }
 });
