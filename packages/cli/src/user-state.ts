@@ -376,25 +376,25 @@ async function initializeCanonicalRoot(
   input?: UserStateInput,
   hooks: UserStateRootInitializationHooks = {},
 ): Promise<void> {
-  const policy = resolveUserStatePolicy(input);
-  const parent = dirname(root);
-  await ensureParentDirectory(parent);
-  const lockOptions = hooks.lockRoot === undefined
-    ? { portableRoot: root }
-    : { portableRoot: root, lockRoot: hooks.lockRoot };
-  await withFilesystemMutationLock(root, () => publishCanonicalRoot(root, input, hooks), lockOptions);
-
-  const marker = await inspectUserStateMarker(root, input);
-  if (!marker.recognized) {
-    throw unrecognizedStateRootError(root);
+  // The lease serializes creation through marker publication. Once published, the marker
+  // itself is the evidence. Inspect it on every use, including after waiting for a creator.
+  let inspection = await inspectPublishedRoot(root, input);
+  if (inspection.state !== "ready") {
+    await ensureParentDirectory(dirname(root));
+    await withFilesystemMutationLock(root, () => publishCanonicalRoot(root, input, hooks), {
+      portableRoot: root,
+      ...(hooks.lockRoot === undefined ? {} : { lockRoot: hooks.lockRoot }),
+    });
+    inspection = await inspectPublishedRoot(root, input);
+    if (inspection.state !== "ready") throw unrecognizedStateRootError(root);
   }
   // Ownership is proven, so drifted permissions are repaired rather than refused — the directory
   // first, so the marker is re-tightened inside an already-private root. A root already at 0700
   // is left alone: the mode is set when it is created, and a needless chmod is a write that a
   // sandbox allowing reads of home but not writes would refuse before any real work.
   if (currentPrivateStateHost().enforcePrivateMode) {
-    if (((await lstat(root)).mode & 0o7777) !== DIR_MODE) await chmod(root, DIR_MODE);
-    if (!marker.hardened) await chmod(join(root, USER_STATE_MARKER_FILE_NAME), FILE_MODE);
+    if ((inspection.mode & 0o7777) !== DIR_MODE) await chmod(root, DIR_MODE);
+    if (!inspection.marker.hardened) await chmod(join(root, USER_STATE_MARKER_FILE_NAME), FILE_MODE);
   }
   await ensureStateRootGitignore(root, input);
 }
@@ -569,6 +569,23 @@ export interface UserStateRootInspection {
   readonly hardening: "hardened" | "loose";
 }
 
+async function inspectPublishedRoot(root: string, input?: UserStateInput): Promise<
+  | { state: "absent" | "conflict" }
+  | { state: "ready"; mode: number; marker: UserStateMarkerInspection }
+> {
+  try {
+    const before = await lstat(root);
+    if (!privateStateEntryIsOwned(before, "directory", input)) return { state: "conflict" };
+    const marker = await inspectUserStateMarker(root, input);
+    if (!marker.recognized) return { state: "conflict" };
+    const after = await lstat(root);
+    if (!sameFileIdentity(before, after) || !privateStateEntryIsOwned(after, "directory", input)) return { state: "conflict" };
+    return { state: "ready", mode: after.mode, marker };
+  } catch (error) {
+    return { state: errno(error) === "ENOENT" ? "absent" : "conflict" };
+  }
+}
+
 /**
  * Marker read used by setup inspection; it does not create or repair anything. It reports the two
  * independent facts separately so no caller has to re-derive one from the other.
@@ -578,23 +595,10 @@ export async function inspectCanonicalUserStateRootDetail(
 ): Promise<UserStateRootInspection> {
   const policy = resolveUserStatePolicy(input);
   if (policy.state === "blocked") return { state: "conflict", hardening: "hardened" };
-  const root = canonicalUserStateDir(input);
-  let looseRoot = false;
-  try {
-    await assertRealDirectory(root);
-    const status = await lstat(root);
-    if (status.isSymbolicLink() || !status.isDirectory()) return { state: "conflict", hardening: "hardened" };
-    if (currentPrivateStateHost().enforcePrivateMode) {
-      const currentUid = currentPrivateStateHost().currentUid();
-      if (currentUid !== undefined && status.uid !== currentUid) return { state: "conflict", hardening: "hardened" };
-      looseRoot = (status.mode & 0o077) !== 0;
-    }
-  } catch (error) {
-    return { state: errno(error) === "ENOENT" ? "absent" : "conflict", hardening: "hardened" };
-  }
-  const marker = await inspectUserStateMarker(root, input);
-  if (!marker.recognized) return { state: "conflict", hardening: "hardened" };
-  return { state: "ready", hardening: looseRoot || !marker.hardened ? "loose" : "hardened" };
+  const inspection = await inspectPublishedRoot(canonicalUserStateDir(input), input);
+  if (inspection.state !== "ready") return { state: inspection.state, hardening: "hardened" };
+  const looseRoot = currentPrivateStateHost().enforcePrivateMode && (inspection.mode & 0o077) !== 0;
+  return { state: "ready", hardening: looseRoot || !inspection.marker.hardened ? "loose" : "hardened" };
 }
 
 export async function inspectCanonicalUserStateRoot(input: UserStateInput = homedir()): Promise<UserStateRootState> {
