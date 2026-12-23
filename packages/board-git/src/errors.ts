@@ -159,6 +159,13 @@ function hasUnmergeableOriginRef(text: string): boolean {
   return false;
 }
 
+/** The lock Git found in its way on this machine; a remote's is not the person's to judge. */
+function lockInTheWay(text: string): string | undefined {
+  const [before, after] = ["Unable to create '", "': File exists"];
+  const line = text.split("\n").find((each) => !each.startsWith("remote:") && each.includes(before) && each.includes(`.lock${after}`));
+  return line?.slice(line.indexOf(before) + before.length, line.lastIndexOf(after));
+}
+
 /** Another git holds `lock`, or one that was stopped left it there; Git never removes such a file itself. */
 export function gitBusy(lock: string | undefined, op?: string): BoardGitError {
   return new BoardGitError("GIT_BUSY", "another git process is using this repository — retry once it finishes", {
@@ -208,8 +215,7 @@ export function classifyGitError(f: GitFailure): BoardGitError {
     });
   }
   if (/index\.lock|Another git process seems to be running/i.test(text)) {
-    // Only a lock Git found in its way, and only on this machine: a remote's is not the person's to judge.
-    return gitBusy(/^(?!remote:).*Unable to create '(.+\.lock)': File exists/m.exec(text)?.[1], op);
+    return gitBusy(lockInTheWay(text), op);
   }
   if (
     op === "push" &&
