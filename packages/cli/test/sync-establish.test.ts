@@ -30,10 +30,10 @@ import { recipe } from "../src/commands/recipe.js";
 import { list } from "../src/commands/list.js";
 import {
   ESTABLISH_ALREADY,
-  ESTABLISH_COMMITTED_PREVIEW,
   ESTABLISH_DONE,
   establishNextSteps,
-} from "../src/commands/sync-establish.js";
+} from "../src/commands/sync/establish.js";
+import { ESTABLISH_COMMITTED_PREVIEW } from "../src/commands/sync/establish-committed.js";
 import { CliError } from "../src/errors.js";
 import { cliInvocation } from "../src/invocation.js";
 import {

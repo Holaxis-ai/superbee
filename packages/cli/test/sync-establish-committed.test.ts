@@ -39,9 +39,9 @@ import { withIsolatedUserEnv } from "./support/user-env.js";
 
 import { sync } from "../src/commands/sync.js";
 import { buildBoardBlock, defaultLoadBoardStatus } from "../src/commands/home.js";
+import { ESTABLISH_ALREADY } from "../src/commands/sync/establish.js";
 import {
   CLEANUP_BRANCH,
-  ESTABLISH_ALREADY,
   ESTABLISH_COMMITTED_ALREADY,
   ESTABLISH_COMMITTED_DONE,
   ESTABLISH_COMMITTED_PREVIEW,
@@ -49,7 +49,7 @@ import {
   committedNextSteps,
   committedPreviewRecord,
   rolloutNote,
-} from "../src/commands/sync-establish.js";
+} from "../src/commands/sync/establish-committed.js";
 import { GITIGNORE_ENTRIES, withIgnoreEntries } from "@superbee/board-git";
 import { CliError } from "../src/errors.js";
 import { cliInvocation } from "../src/invocation.js";
@@ -97,7 +97,7 @@ async function tempHome(): Promise<{ home: string; cleanup: () => Promise<void> 
   return { home, cleanup: () => rm(home, { recursive: true, force: true }) };
 }
 
-/** The committed case's crash-window marker (write-time provenance; see sync-establish.ts). */
+/** The committed case's crash-window marker (write-time provenance; see sync/establish-committed.ts). */
 function committedMarkerPath(root: string): string {
   return path.join(
     git(root, ["rev-parse", "--absolute-git-dir"]).trim(),

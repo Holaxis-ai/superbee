@@ -26,8 +26,7 @@
     "src/bundle.ts",
     "src/actor.ts",
     "src/sync-outcomes.ts",
-    "src/commands/sync.ts",
-    "src/commands/sync-establish.ts"
+    "src/commands/sync.ts"
   ],
   "inPlace": true,
   "disableTypeChecks": "**/*.{ts,tsx,cts,mts}",

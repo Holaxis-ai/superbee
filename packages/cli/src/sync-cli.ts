@@ -1,6 +1,6 @@
 // `sync-cli.ts` — the sync family's shared CLI-side deps (board-git A1).
 //
-// Both sync command modules (`commands/sync.ts`, `commands/sync-establish.ts`) consume these;
+// Both sync command modules (`commands/sync.ts`, `commands/sync/establish.ts`) consume these;
 // hosting them here keeps command modules from importing each other for shared CLI facts (the
 // A0 discipline). Deliberately CLI-side: `SyncCliDeps` is an output-channel seam and
 // `hookInstallHintOnce` composes the hook probe with invocation-aware hint copy — neither is

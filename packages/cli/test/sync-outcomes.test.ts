@@ -26,7 +26,7 @@ import {
   type SyncOutcomeLineKey,
 } from "../src/sync-outcomes.js";
 import { showIncomingInTreeNoBasis } from "../src/commands/sync.js";
-import { CLEANUP_BRANCH } from "../src/commands/sync-establish.js";
+import { CLEANUP_BRANCH } from "../src/commands/sync/establish-committed.js";
 import { buildBoardBlock } from "../src/commands/home.js";
 import { CliError, toEnvelope } from "../src/errors.js";
 import { renderErrorEnvelope } from "../src/output.js";
