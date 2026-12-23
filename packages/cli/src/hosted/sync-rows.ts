@@ -171,7 +171,8 @@ export function buildRows(inputs: RowInputs): SyncRow[] {
     const row = refusalRow(id, head, inputs.accessWithdrawn);
     if (row.state === "paused" || row.reason === "read_only" || row.reason === "access_withdrawn") pausedBy = row;
   }
-  const heldIds = new Set(inputs.held.map((row) => row.id));
+  // Another file's row can have the same id, as `readme` has beside `readme.md`.
+  const heldIds = new Set(inputs.held.filter((row) => row.path === `${row.id}.md`).map((row) => row.id));
   const out = new Map<string, SyncRow>();
   for (const [id, rows] of byTarget) {
     const head = rows[0]!;

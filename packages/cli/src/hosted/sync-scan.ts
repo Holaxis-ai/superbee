@@ -449,6 +449,8 @@ export interface ScanReport {
   /** Documents whose only differences were managed fields. */
   readonly managedOnly: string[];
   readonly held: HeldFile[];
+  /** Documents with something other than their file at its path: nothing recorded for them is sent either. */
+  readonly obstructed: Set<string>;
   /** Documents whose file was edited against a version the host has since changed or deleted. */
   readonly conflicted: string[];
   /** In a preview: the edits and deletions the scan would journal (nothing is journaled). */
@@ -804,7 +806,7 @@ export function unsendable(
  */
 export async function scanCheckout(context: ScanContext): Promise<ScanReport> {
   const { folder, local, projection } = context;
-  const report: ScanReport = { committed: [], deleted: [], managedOnly: [], held: [], conflicted: [], pending: [] };
+  const report: ScanReport = { committed: [], deleted: [], managedOnly: [], held: [], obstructed: new Set(), conflicted: [], pending: [] };
   const seen = new Set<string>();
   const blobs = context.blobs ? await captureTrackedBlobChanges(folder, context.blobs, context.preview) : { keys: new Set<string>(), held: [] };
   report.held.push(...blobs.held.map(row => held(row.key, row.key, row.reason, row.message)));
@@ -820,7 +822,10 @@ export async function scanCheckout(context: ScanContext): Promise<ScanReport> {
       // The root step reports a root that is not a plain file, under the one id `index.md`.
       if (rel === ROOT_INDEX) continue;
       report.held.push(held(id, rel, "symlink", `${rel} is a symbolic link; sync sends only plain files`));
-      seen.add(id);
+      if (isMarkdown) {
+        seen.add(id);
+        report.obstructed.add(id);
+      }
       continue;
     }
     if (rel === ROOT_INDEX) {
@@ -856,6 +861,7 @@ export async function scanCheckout(context: ScanContext): Promise<ScanReport> {
     if (at.state === "missing") continue;
     seen.add(id);
     if (at.state === "unsafe") {
+      report.obstructed.add(id);
       report.held.push(held(id, rel, "unsafe_path", `${rel} ${UNSAFE_PLACE}, so sync cannot read it`));
       continue;
     }
@@ -945,13 +951,14 @@ export async function scanCheckout(context: ScanContext): Promise<ScanReport> {
   // the file held, compare-and-swap on the host.
   const deletions: { id: string; rel: string; version: string }[] = [];
   // A document with a change waiting to be sent is looked at too: its deletion took it off the record.
-  const waiting = (await local.backend.listIntents("pending")).map((row) => row.target);
+  const waiting = (await local.backend.listIntents(["pending", "refused"])).map((row) => row.target);
   for (const id of new Set([...Object.keys(projection.files), ...waiting])) {
     if (seen.has(id) || (context.only && !context.only.has(id))) continue;
     const rel = `${id}.md`;
     const { state } = await readPlaced(folder, path.join(folder, rel));
     if (state === "present") continue;
     if (state === "unsafe") {
+      report.obstructed.add(id);
       // The walk already reported a link or a file; a folder it only went into.
       if (!report.held.some((row) => rel === row.path || rel.startsWith(`${row.path}/`))) {
         report.held.push(held(id, rel, "unsafe_path", `${rel} ${UNSAFE_PLACE}, so sync does not take '${id}' as deleted`));

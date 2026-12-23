@@ -632,7 +632,10 @@ test("FS3c what stands where a document's file was is held, never read as a dele
 test("FS3d nothing recorded earlier is sent past what now stands at the document's path, and --restore-deletes withdraws it", async () => {
   const obstacles: [string, (h: Harness) => Promise<void>][] = [
     ["a folder", async (h) => { await mkdir(fileOf(h, "notes/alpha")); }],
-    ...(process.platform === "win32" ? [] : [["a link to nowhere", (h) => symlink("nowhere.md", fileOf(h, "notes/alpha"))]] as [string, (h: Harness) => Promise<void>][]),
+    ...(process.platform === "win32" ? [] : [
+      ["a link to nowhere", (h) => symlink("nowhere.md", fileOf(h, "notes/alpha"))],
+      ["its folder a link to nowhere", async (h) => { await rename(path.join(h.folder, "notes"), path.join(h.cwd, "moved")); await symlink("../gone", path.join(h.folder, "notes")); }],
+    ] as [string, (h: Harness) => Promise<void>][]),
   ];
   for (const [what, block] of obstacles) {
     for (const change of ["delete", "edit"]) {
@@ -651,15 +654,44 @@ test("FS3d nothing recorded earlier is sent past what now stands at the document
         for (const args of [[], ["--accept-deletes", "1"], []]) {
           const { receipt } = await attempt(h, args) as { receipt: Record<string, unknown> | null };
           assert.equal(h.host.docs.get("notes/alpha")?.body, before, at);
-          if (args.length === 0) assert.match(JSON.stringify(rowFor(receipt, "notes/alpha")), /"held".*nothing is sent/, at);
+          if (args.length === 0) assert.match(JSON.stringify(rowFor(receipt, what.startsWith("its") ? "notes" : "notes/alpha")), /"held".*nothing is sent/, at);
         }
-        await rm(fileOf(h, "notes/alpha"), { recursive: true });
+        if (what.startsWith("its")) {
+          await rm(path.join(h.folder, "notes"));
+          await rename(path.join(h.cwd, "moved"), path.join(h.folder, "notes"));
+        } else await rm(fileOf(h, "notes/alpha"), { recursive: true });
         await attempt(h);
         const [kept, isBack] = [h.host.docs.has("notes/alpha"), await read(h, "notes/alpha").then(() => true, () => false)];
         if (change === "delete") assert.deepEqual([kept, isBack], [restore, restore], `the person's decision stands once the place is clear: ${at}`);
       }
     }
   }
+});
+
+test("FS3e a hold for any other reason, or on another file of the same name, does not keep a recorded change back", async () => {
+  const h = await harness();
+  await writeDoc(h, "readme", "Readme", "One.\n");
+  await ok(h);
+  await writeFile(path.join(h.folder, "readme"), "not a document\n");
+  await writeDoc(h, "readme", "Readme", "Two.\n");
+  await fails(h);
+  assert.equal(hostDoc(h, "readme").body, "Two.\n");
+  await rm(fileOf(h, "readme"));
+  await fails(h);
+  assert.equal(h.host.docs.has("readme"), false);
+
+  const ids = Array.from({ length: 12 }, (_, index) => `notes/m${index}`);
+  const host = new FakeHost();
+  for (const id of ids) host.put(id, { type: "Note", title: "M" }, "One.\n");
+  const many = await harness(host);
+  for (const id of ids) await writeDoc(many, id, "M", "Two, unsent.\n");
+  many.host.unavailable = true;
+  await fails(many);
+  many.host.unavailable = false;
+  for (const id of ids) await rm(fileOf(many, id));
+  await fails(many);
+  await ok(many, ["--restore-deletes"]);
+  for (const id of ids) assert.match(await read(many, id), /Two, unsent/);
 });
 
 test("FS4 huge files are held too_large; the rest still syncs", async () => {

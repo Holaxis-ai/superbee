@@ -789,7 +789,7 @@ async function caseCollidingCreates(store: JournaledBackend): Promise<HeldFile[]
   return out;
 }
 
-async function pushChanges(session: Session, deps: HostedSyncDeps, acceptDeletes?: number, heldSink: { value?: { deletions: number; baseline: number } } = {}, publicationHolds: readonly InitialPlacementHold[] = [], maxDocuments?: number, held: readonly HeldFile[] = []): Promise<PushOutcome> {
+async function pushChanges(session: Session, deps: HostedSyncDeps, acceptDeletes?: number, heldSink: { value?: { deletions: number; baseline: number } } = {}, publicationHolds: readonly InitialPlacementHold[] = [], maxDocuments?: number, obstructed: ReadonlySet<string> = new Set()): Promise<PushOutcome> {
   const { store, local, binding, reader } = session;
   const acknowledged = new Map<string, string>();
   const deleted = new Set<string>();
@@ -813,10 +813,9 @@ async function pushChanges(session: Session, deps: HostedSyncDeps, acceptDeletes
     },
     stream: (route, input, signal) => session.carrier.stream(route, input, signal),
   };
-  // Nothing is sent for a document the scan holds, a change recorded by an earlier run included. One that
-  // may already have reached the host is still looked up.
-  const heldIds = new Set(held.map((row) => row.id));
-  const sendable = (row: IntentRecord) => !heldIds.has(row.target) || row.attempts > 0;
+  // A change recorded by an earlier run waits too while something else is in the document's place, unless
+  // the host may have it already: that one is looked up, and sent again if it never arrived.
+  const sendable = (row: IntentRecord) => !obstructed.has(row.target) || (row.attempts > 0 && row.state !== "refused");
   // A fixed target set spans resume, folded successors and every retry pass. The native journal
   // retains deferred requests; neither the caller nor a transport invents replacement identities.
   const candidates = (await store.listIntents(UNSETTLED_STATES)).filter(sendable).sort((a, b) => Number(b.attempts > 0) - Number(a.attempts > 0));
@@ -1483,7 +1482,7 @@ async function runSync(binding: CheckoutBinding, values: HostedValues, deps: Hos
       const current = await initialArtifactOwner(store, projection, hold.publication);
       if (equalJournalValue(current, hold)) currentHolds.push(hold);
     }
-    const scanOnly = currentHolds.length ? new Set((await walk(binding.path)).filter(row => row.rel.endsWith(".md") && !row.symlink).map(row => row.rel.slice(0, -3)).concat(Object.keys(projection.files)).filter(id => !currentHolds.some(h => h.publication.id === id))) : undefined;
+    const scanOnly = currentHolds.length ? new Set((await walk(binding.path)).filter(row => row.rel.endsWith(".md") && !row.symlink).map(row => row.rel.slice(0, -3)).concat(Object.keys(projection.files), (await store.listIntents(UNSETTLED_STATES)).map(row => row.target)).filter(id => !currentHolds.some(h => h.publication.id === id))) : undefined;
     const scan = await scanCheckout({
       ...(scanOnly ? { only: scanOnly } : {}),
       blobs: await blobCaptureContext(session, deps),
@@ -1549,7 +1548,7 @@ async function runSync(binding: CheckoutBinding, values: HostedValues, deps: Hos
     let outcome: PushOutcome;
     const heldSink: { value?: { deletions: number; baseline: number } } = {};
     try {
-      outcome = await pushChanges(session, deps, scan.acceptDeletes, heldSink, currentHolds, maxDocuments, scan.held);
+      outcome = await pushChanges(session, deps, scan.acceptDeletes, heldSink, currentHolds, maxDocuments, scan.obstructed);
     } catch (error) {
       // The deletes the host held before the push failed stay parked; keep its counts with them.
       await recordHostHold(store, heldSink.value, scan.hold).catch(() => undefined);
