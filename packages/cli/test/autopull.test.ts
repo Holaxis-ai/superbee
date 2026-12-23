@@ -238,7 +238,7 @@ test("ff-only: a DIVERGED board is swallowed — no rebase, no mid-state, HEAD u
     const outcome = await withHome(homeB, () =>
       maybeAutoPull(topo.b.board, { env: {}, now: at(0) }),
     );
-    assert.equal(outcome, "skipped", "the diverged pull is swallowed per ffPull's matrix");
+    assert.equal(outcome, "skipped", "the diverged pull is swallowed by the pull");
     assert.equal(boardHead(topo.b), d.bHead, "never rebased, never moved");
     assert.ok(!isMidRebase(topo.b), "no rebase state left behind");
     const key = resolveBundleKey(topo.b.board);

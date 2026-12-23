@@ -249,7 +249,7 @@ test("sync: a switch before the retry of a lost push race stops it", posix, asyn
 });
 
 test("sync --pull-only: a branch switch at any step of the pull is reported, and moves neither branch", posix, async () => {
-  for (const at of [{ when: "after", call: " fetch --prune origin " }, { when: "before", call: " read-tree -m -u " }] as const) {
+  for (const at of [{ when: "after", call: " fetch --prune origin " }, { when: "before", call: "superbee-move.d/arriving" }] as const) {
     await withScene("standalone", async (scene) => {
       const { board } = scene.mine;
       git(board, ["reset", "-q", "--hard", "HEAD~1"]);

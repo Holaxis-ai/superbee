@@ -24,7 +24,7 @@ import { provisionBoardWorktree } from "../board-runtime.js";
 // the last-known cache with the pinned offline note, and the NEXT session's pull refreshes it.
 //
 // Budget floor and local-op contract:
-//   • Every NETWORK boundary (the provision fetch, ffPull's fetch) is double-protected: a
+//   • Every NETWORK boundary (the provision fetch, the pull's fetch) is double-protected: a
 //     {@link MIN_USEFUL_BUDGET_MS} guard immediately before the op takes the offline path when
 //     the budget is effectively spent, AND git.ts's runGitBytes chokepoint treats a non-positive
 //     `timeoutMs` as an IMMEDIATE fired timeout without spawning — because Node's spawnSync
@@ -97,7 +97,7 @@ export const SESSION_START_PULL_BUDGET_MS = 7_000;
 export const SESSION_START_CONNECT_TIMEOUT_SECONDS = 5;
 /**
  * The explicit budget floor: below this remaining budget, EVERY network boundary (the provision
- * fetch and ffPull's fetch — both guarded) takes the offline path outright instead of spawning
+ * fetch and the pull's fetch, both guarded) takes the offline path outright instead of spawning
  * with a decayed slice. See the module header's BUDGET FLOOR contract; the runGitBytes
  * non-positive-timeout floor closes the residual guard-to-spawn decay race.
  */
@@ -217,7 +217,7 @@ async function sessionBundleRoot(dir: string | undefined, known: string | undefi
   }
 }
 
-/** `ffPull` swallow reasons that mean "could not reach/verify the remote" → the offline note. */
+/** Pull swallow reasons that mean "could not reach/verify the remote" → the offline note. */
 const OFFLINE_REASONS = new Set(["network", "auth", "busy", "git-missing"]);
 
 /** The same offline classes as {@link OFFLINE_REASONS}, in `BoardGitError.code` vocabulary (in-tree fetch). */

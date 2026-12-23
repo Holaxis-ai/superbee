@@ -17,11 +17,13 @@ Domain-neutral operations, typed results, and injected stores/adapters:
   conflicted file, then moves the board folder. It never rebases in the board folder. A rebase already
   there is refused with its way out (`rebaseInProgress`), never finished or cancelled.
 - **The move** (`src/move.ts`): `moveBoard`, the one way the board folder and its branch reach another
-  commit, for the replay and for the fast-forwarding pull (`fetchForPull` + `fastForward`, together
-  `ffPull`). It refuses, changing nothing, when a file was saved since the last commit, and the outcome
-  is `edited`: the caller commits and asks again. A record in the worktree's Git directory names the
-  move while Git writes; `settleStoppedMove` puts back what a stopped one left. The host calls it under
-  the bundle root lock, before anything else that changes the folder.
+  commit, for the replay and for the pull that only fast-forwards (`fetchForPull`, then `fastForward`).
+  Git checks the arriving files out into a private folder in the worktree's Git directory, and each takes
+  its place by a rename. When a file was saved since the last commit nothing moves and the outcome is
+  `edited`: the caller commits and asks again. A record in the Git directory names the branch and the
+  two commits while files are being replaced; `settleStoppedMove` undoes a move that stopped, on that
+  branch only, taking back only paths that are exactly as the move leaves them. The host calls it under the bundle root lock, before anything else
+  that changes the folder.
 - **Channel detection** (`src/channel.ts`, PR B): the `BoardChannel` union — `branch` (defaults
   `board`/`origin` from the porcelain constants), `in-tree`, `local-only` — and
   `detectBoardChannel`, a READ-ONLY classifier (injected remote probe for tests) that composes

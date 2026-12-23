@@ -177,7 +177,7 @@ export type BoardFolderLock = <T>(boardPath: string, body: () => T) => Promise<T
 
 /** What {@link pullBoardAndRecord} did — session-start maps this into its render outcome. */
 export interface BoardPullRecordResult {
-  /** `ffPull`'s swallow reason when the pull did not complete (offline, diverged, dirty, …). */
+  /** `FfPullResult.swallowed`, when the pull did not complete. */
   swallowed?: string;
   /** True when the pull SUCCEEDED and the cursor/cache were rewritten (incl. the re-anchor path). */
   refreshed: boolean;

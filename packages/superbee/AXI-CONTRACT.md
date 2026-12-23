@@ -138,24 +138,36 @@ deadline (the turn-end hook), then exits 0 with a skipped receipt: `status: skip
 for the next sync. Document writes are ordered around the steps that move worktree files (stage and
 commit, replay and move, fast-forward), never inside them.
 
-Sync does not begin to update the board folder over a file saved since its last commit, whichever
-program saved it: the edit is committed and sent, stays in place, or becomes a saved copy the receipt
-names. The exception is while Git writes the arriving files, which can take seconds when thousands
-arrive: a save to one of those same files in that time can be lost. Saves to any other file are safe.
+Sync does not update a file in the board folder that was saved since its last commit, whichever program
+saved it: the edit is committed and sent, stays in place, or becomes a saved copy the receipt names.
+Git first writes the arriving files into a folder of sync's own, and sync then puts each in its place
+by a rename, right after a last look at the file there. A save is missed only in the instant between
+that look and that file's rename, or when a program opened the file before it and writes after it.
 If saves keep arriving, sync stops after 5 attempts with RUNTIME `reason: folder_kept_changing`
 (exit 1). A file Git ignores that a teammate's file or folder would replace is CONFLICT
 `reason: ignored_file_in_the_way` naming the `path` (exit 5) on a full sync and on `--pull-only`; a
-background pull leaves the board as it is and its command succeeds. One case is not caught: on a disk
-that ignores letter case, an ignored file whose name differs only in the case of an accented letter is
-replaced. An update that fails for any other reason stops the sync (`reason: move_failed`, exit 1) and
-puts the folder back as the last commit has it: each file the update had written, in whole or in part,
-or removed. A file with any other content is a person's and stays. When sync or the Git it runs is
-stopped while the files are written, the next sync, background pull or document write does the same
-before anything else, so a cut-off file is neither shared nor written over. A file that cannot be put
-back is listed in `damaged_files`, and no sync or document write goes on until it can be. Not covered:
-a cut-off file that another program has changed, or that someone has committed with Git, before that
-next command. `--pull-only` and background pulls update the folder in this same way. A person's Git
-hooks do not run for the replay or the update.
+background pull leaves the board as it is and its command succeeds.
+
+Sync creates, replaces and removes files only through folders that are really in the board folder, never
+through a link, and only at paths Git itself checks out; what arrives outside a sparse area stays out. An
+arriving file moves nothing when something else is in its place or on the way to it, or when two files
+need one place on this disk because it ignores letter case: CONFLICT `reason: path_taken` naming the
+`path` (exit 5). The help says to rename one of two files the board has, and never to move one out. A
+full sync first commits a file of your own that is there, which usually settles it as a conflict.
+
+Every file in the folder is always whole: the last commit's version, the arriving one, or a person's
+own. An update that cannot finish is undone and commits nothing (`reason: move_failed`, exit 1). One
+that was stopped is undone by the next sync, background pull or document write, before anything else.
+Undoing takes back only what the update itself did: a path that holds exactly the arriving version, or
+is absent where the teammate deleted it, goes back to the last commit. A file a person has since
+changed, shortened, emptied, renamed or deleted stays as they left it, and so does one they committed.
+While another branch is checked out, or a rebase is in progress, a stopped update waits and nothing is
+touched; the next command after the board's branch is back undoes it.
+Until an update can be undone, for example while the folder cannot be written to, no sync or document
+write goes on. `--pull-only` and background pulls update the folder in this same way. Not covered: a
+document that had just arrived is not there again until the next sync brings it, and a program other
+than superbee that reads the folder after a stop sees arriving versions that no commit here has yet.
+A person's Git hooks do not run for the replay or the update.
 
 Local commits that include a merge are sent as they are when they already hold the shared board.
 Otherwise everything up to the newest merge is replayed as one commit, so an edit only the merge holds

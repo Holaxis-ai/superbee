@@ -6,7 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -32,6 +32,7 @@ import {
   withActionAtGitCall,
   type TwoCloneTopology,
 } from "../../board-git/test/git-harness.js";
+import { beforeChange } from "../../board-git/test/before-change.mjs";
 
 const posix = { skip: process.platform === "win32" };
 const doc = (text: string): string => `---\ntype: Note\ntitle: t\n---\n${text}\n`;
@@ -199,7 +200,7 @@ test("sync: a branch changed without a checkout, and with no reflog, is noticed 
     const boardTip = git(board, ["rev-parse", BOARD_BRANCH]);
     const published = git(topo.origin, ["for-each-ref"]);
     const act = `git -C '${board}' symbolic-ref HEAD refs/heads/${PRIVATE_BRANCH}; git -C '${board}' reset -q --hard`;
-    for (const at of [" rebase -X ", " rebase --continue ", " read-tree -n ", " read-tree -m -u ", " update-ref -m superbee "]) {
+    for (const at of [" rebase -X ", " rebase --continue ", " read-tree -m ", "superbee-move.d/arriving", " update-ref -m superbee "]) {
       await reset();
       const run = await withActionAtGitCall(act, at, () => runSync(scene));
       assert.ok(run.acted > 0, at);
@@ -219,7 +220,7 @@ test("sync: a switch seen before the move means Git never writes into the other 
     const run = await withActionAtGitCall(`git -C '${scene.board}' checkout -q ${PRIVATE_BRANCH}`, " cat-file blob ", () => runSync(scene));
     assert.equal(run.acted, 1);
     assert.equal(run.result.err?.details?.state, "board-branch-moved");
-    assert.deepEqual(run.calls.filter((call) => / read-tree -n /.test(call) || / update-ref /.test(call)), []);
+    assert.deepEqual(run.calls.filter((call) => /superbee-move/.test(call) || / update-ref /.test(call)), []);
     execFileSync("sh", ["-c", commandsIn(run.result.err?.help)[0]!], { stdio: "pipe" });
     assert.match((await runSync(scene)).err?.message ?? "", /teammate's version kept/, "the command it shows brings the board back");
     assertTidy(scene);
@@ -239,7 +240,7 @@ test("sync: someone who switches branch and commits during the move keeps that c
       cd '${board}' && git checkout -q ${PRIVATE_BRANCH} && echo mine > own.txt && echo changed >> private-note.md && git add own.txt private-note.md && git commit -qm own &&
       git rev-parse HEAD > '${scene.home}/own' && echo unsaved >> private-note.md; }`;
     // Right before Git writes the files, and right after.
-    for (const at of [" read-tree -m -u ", " update-ref -m "]) {
+    for (const at of ["superbee-move.d/arriving", " update-ref -m "]) {
       await reset();
       const { result, acted } = await withActionAtGitCall(work, at, () => runSync(scene));
       assert.ok(acted > 0, at);
@@ -351,7 +352,7 @@ test("sync: when saves never stop, it gives up after five tries with the newest 
   await withConflict(async (scene) => {
     const { board, home } = scene;
     const save = `n=$(cat '${home}/n' 2>/dev/null || echo 0); n=$((n + 1)); echo $n > '${home}/n'; { cat '${scene.live}'; echo "save $n"; } > '${path.join(board, ONE)}'`;
-    const run = await withActionAtGitCall(save, " read-tree -n ", () => runSync(scene));
+    const run = await withActionAtGitCall(save, " rev-list --left-right ", () => runSync(scene));
     assert.equal(run.result.err?.exitCode, 1);
     assert.equal(run.result.err?.details?.reason, "folder_kept_changing");
     assert.match(run.result.err!.message, /^Committed to the board locally\. Your work is saved\. files in the board folder kept changing while sync ran, so it stopped before updating them \(5 attempts\); nothing was overwritten$/);
@@ -361,218 +362,208 @@ test("sync: when saves never stop, it gives up after five tries with the newest 
   });
 });
 
-/** What the teammate sends, named for the state a stopped Git leaves it in. */
-const ARRIVING = ["notes/a-whole.md", "notes/b-cut.md", "notes/c-missing.md", "notes/d-empty.md", "notes/e-new.md", "notes/f-new-cut.md", "tasks/a-stop.md", "tasks/z-later.md"];
+const LONG = (first: string): string => doc(`${first}\n${"the rest of a long document\n".repeat(400)}`);
+/** In the order a move takes them: what the teammate deletes, then what arrives. */
+const MOVING = ["notes/gone.md", "notes/a.md", "notes/b.md", "notes/new.md", "tasks/c.md"];
 
 const runDocUpdate = (scene: Pick<Scene, "home" | "board">, file: string) =>
   withIsolatedUserEnv(scene.home, () => docUpdate([file.replace(/\.md$/, ""), "--title", "RETITLED", "--dir", scene.board], { stdout: () => {} }));
 
-/** The teammate sends new versions of all but the `-new` files, which are new. `mine`: I have a commit to send that conflicts too. */
-async function withStoppedMove(mine: boolean, body: (scene: Scene, stop: (act: string, ...flags: string[]) => Promise<CliError | undefined>) => Promise<void>): Promise<void> {
+/** The teammate changes a, b and c, deletes one and adds one. With `mine` I have a commit to send, which conflicts about another document. */
+async function withMove(mine: boolean, body: (scene: Scene & { reset(): Promise<void>; push(text: string): void }) => Promise<void>): Promise<void> {
   await withConflict(async (scene) => {
     const { board, topo } = scene;
-    const a = topo.a.board;
-    git(a, ["reset", "-q", "--hard", "HEAD~1"]);
-    git(a, ["push", "-q", "-f", "origin", BOARD_BRANCH]);
-    for (const file of ARRIVING) if (!file.includes("-new")) writeFileSync(path.join(a, file), TOP(`old ${file}`));
-    commitBoard(topo.a, "old");
+    const theirs = topo.a.board;
+    const push = (text: string): void => {
+      for (const file of MOVING.slice(1)) writeFileSync(path.join(theirs, file), LONG(`${text} ${file}`));
+      commitBoard(topo.a, text);
+      pushBoard(topo.a);
+    };
+    git(theirs, ["reset", "-q", "--hard", "HEAD~1"]);
+    git(theirs, ["push", "-q", "-f", "origin", BOARD_BRANCH]);
+    writeFileSync(path.join(theirs, "notes/gone.md"), LONG("OLD notes/gone.md"));
+    push("OLD");
+    rmSync(path.join(theirs, "notes/new.md"));
+    commitBoard(topo.a, "not yet");
     pushBoard(topo.a);
     const own = git(board, ["rev-parse", "HEAD"]).trim();
     git(board, ["fetch", "-q", "origin"]);
     git(board, ["reset", "-q", "--hard", `origin/${BOARD_BRANCH}`]);
     git(board, ["clean", "-qfd"]);
     if (mine) git(board, ["cherry-pick", own]);
-    for (const file of ARRIVING) writeFileSync(path.join(a, file), TOP(`NEW ${file}`));
-    if (mine) writeFileSync(path.join(a, ONE), doc("THEIRS"));
-    commitBoard(topo.a, "new");
-    pushBoard(topo.a);
-    const reset = await repeatable(scene);
-    await body(scene, async (act, ...flags) => {
-      await reset();
-      const damage = "cut() { head -c $1 $2 > part; cat part > $2; rm part; }; cut 3000 notes/b-cut.md; cut 12 notes/f-new-cut.md; rm notes/c-missing.md; : > notes/d-empty.md";
-      stopGitAtFile(topo, topo.b, "tasks/a-stop.md", `${damage}; ${act}`);
-      let err: CliError | undefined;
-      if (act.includes("$CLI")) {
-        const cli = path.resolve("../superbee/dist/superbee.mjs");
-        spawnSync("node", [cli, "sync", "--dir", board, ...flags], { env: isolatedUserEnv(scene.home, { PATH: process.env.PATH }) });
-        assert.deepEqual(ARRIVING.map((file) => existsSync(path.join(board, file)) ? statSync(path.join(board, file)).size : -1).slice(0, 7), [TOP("NEW notes/a-whole.md").length, 3000, -1, 0, TOP("NEW notes/e-new.md").length, 12, -1], "the folder is as a stopped Git leaves it");
-      } else {
-        err = (await runSync(scene, ...flags)).err;
-      }
-      return err;
-    });
+    rmSync(path.join(theirs, "notes/gone.md"));
+    if (mine) writeFileSync(path.join(theirs, ONE), doc("THEIRS"));
+    push("NEW");
+    await body({ ...scene, reset: await repeatable(scene), push });
   });
 }
 
-/** Both sides are complete, and nothing a stopped Git left was ever taken for something I wrote. */
-function assertStoppedMoveSettled({ board, topo, home }: Scene, mine: boolean, where: string): void {
-  for (const file of ARRIVING) {
-    assert.equal(read(board, file), TOP(`NEW ${file}`), `${file} is whole: ${where}`);
-    assert.equal(git(topo.origin, ["show", `${BOARD_BRANCH}:${file}`]), TOP(`NEW ${file}`), `${file} is whole on the shared board: ${where}`);
-  }
-  assert.deepEqual(savedCopies(home).map(([, saved]) => /MINE/.test(saved)), mine ? [true] : [], `only my own version is saved: ${where}`);
-  const sent = git(topo.origin, ["diff", "--name-only", git(topo.a.board, ["rev-parse", "HEAD"]).trim(), BOARD_BRANCH]).split("\n").filter(Boolean);
-  assert.deepEqual(sent, mine ? ["notes/kept.md"] : [], `only what I wrote was sent: ${where}`);
-  assert.equal(git(board, ["status", "--porcelain"]), "", where);
+const CLI = path.resolve("../superbee/dist/superbee.mjs");
+const BEFORE_CHANGE = new URL("../../board-git/test/before-change.mjs", import.meta.url).href;
+
+/** Run a command as a person does, killed with everything it started at one change to `target`, or when it ends. */
+function killedBefore(scene: Scene, target: string, nth: number, ...args: string[]): NodeJS.Signals | null {
+  return spawnSync("node", ["--import", BEFORE_CHANGE, CLI, ...args, "--dir", scene.board], {
+    env: isolatedUserEnv(scene.home, { PATH: process.env.PATH, STOP_BEFORE: JSON.stringify({ target, nth }) }),
+  }).signal;
 }
 
-const STOPS = { "Ctrl-C": "kill -INT $GIT $CLI", kill: "kill -TERM $CLI $GIT", "kill -9": "kill -9 $CLI $GIT", "Git alone": "kill -TERM $GIT" };
-
-test("sync: stopped at any point while Git writes the files, it leaves nothing the next command shares or loses", posix, async () => {
-  for (const mine of [true, false]) {
-    await withStoppedMove(mine, async (scene, stop) => {
-      const { board } = scene;
-      const flags = mine ? [] : ["--pull-only"];
-      for (const how of mine ? ["Ctrl-C", "kill", "kill -9", "Git alone"] as const : ["Ctrl-C", "Git alone"] as const) {
-        const where = `${how}, sync ${flags.join()}`;
-        const err = await stop(STOPS[how], ...flags);
-        if (how === "Git alone") {
-          assert.equal(err?.details?.reason, "move_failed", `${where}: ${err?.message}`);
-          assert.equal(git(board, ["status", "--porcelain"]), "", `every file is back: ${where}`);
+test("sync: killed at any step of moving the folder, it leaves whole files, and the next command shares and loses nothing", posix, async () => {
+  await withMove(true, async (scene) => {
+    const { board, topo, home, reset, push } = scene;
+    const gitDir = path.resolve(board, git(board, ["rev-parse", "--git-dir"]).trim());
+    const kill = (at: number | string) => withActionAtGitCall("kill -9 $CALLER $PPID", at, () => killedBefore(scene, home, 0, "sync"));
+    await reset();
+    const { calls } = await withActionAtGitCall(":", 0, () => runSync(scene));
+    const refMoved = calls.findIndex((call) => / update-ref -m superbee /.test(call)) + 1;
+    const stops: Record<string, () => unknown> = {
+      "while Git prepares the files": () => kill("superbee-move.d/arriving"),
+      ...Object.fromEntries(Array.from({ length: MOVING.length + 1 }, (_, index) => [`before change ${index + 1}`, () => killedBefore(scene, board, index + 1, "sync")])),
+      "before the index is replaced": () => kill(" read-tree -m -i "),
+      "before the branch moves": () => kill(refMoved),
+      "after the branch has moved": () => kill(refMoved + 1),
+    };
+    const every = process.env.SUPERBEE_TEST_EVERY_GIT_CALL !== undefined;
+    for (const [where, stop] of Object.entries(stops)) {
+      if (!every && /change [1356]$/.test(where)) continue;
+      for (const inRepair of where === "before change 4" ? (every ? [0, 1, 2, 3, 4] : [0, 1, 3]) : [0]) {
+        const at = `${where}${inRepair ? `, and the repair before its change ${inRepair}` : ""}`;
+        await reset();
+        const signal = await stop();
+        assert.equal(typeof signal === "object" && signal !== null ? (signal as { result: unknown }).result : signal, "SIGKILL", at);
+        for (const file of MOVING) {
+          const text = read(board, file);
+          assert.ok([LONG(`OLD ${file}`), LONG(`NEW ${file}`), ""].includes(text), `${file} is whole: ${at}`);
         }
-        if (how === "kill -9") {
-          // Git's own lock is left too. Sync stages nothing until it is gone, as ever.
-          assert.equal((await runSync(scene)).err?.code, "GIT_BUSY", where);
-          rmSync(path.resolve(board, git(board, ["rev-parse", "--git-path", "index.lock"]).trim()));
+        if (inRepair) assert.equal(killedBefore(scene, board, inRepair, "sync"), "SIGKILL", at);
+        // The teammate changes the same documents again before I come back.
+        git(topo.a.board, ["fetch", "-q", "origin"]);
+        git(topo.a.board, ["reset", "-q", "--hard", `origin/${BOARD_BRANCH}`]);
+        push("AGAIN");
+        const { err } = await runSync(scene);
+        const moved = where.startsWith("after");
+        assert.equal(err?.exitCode, moved ? undefined : 5, `${at}: ${err?.message}`);
+        assert.equal((await runSync(scene)).err, undefined, at);
+        for (const file of MOVING.slice(1)) {
+          assert.equal(read(board, file), LONG(`AGAIN ${file}`), `${file}: ${at}`);
+          assert.equal(git(topo.origin, ["show", `${BOARD_BRANCH}:${file}`]), LONG(`AGAIN ${file}`), `${file} on the shared board: ${at}`);
         }
-        const next = await runSync(scene, ...flags);
-        assert.equal(next.err?.exitCode, mine ? 5 : undefined, `${where}: ${next.err?.message}`);
-        if (mine) assert.match(next.err!.message, /doc tasks\/seed-one . teammate's version kept/, `not about a document cut off inside its frontmatter: ${where}`);
-        assert.equal((await runSync(scene)).err, undefined, where);
-        assertStoppedMoveSettled(scene, mine, where);
+        assert.equal(existsSync(path.join(board, "notes/gone.md")), false, at);
+        // Killed after the branch moved, the copy was already saved; otherwise the conflict is found again.
+        assert.deepEqual([...new Set(savedCopies(home).map(([, text]) => text))], [doc("MINE")], `only what I wrote is saved: ${at}`);
+        assert.deepEqual(git(topo.origin, ["diff", "--name-only", git(topo.a.board, ["rev-parse", "HEAD"]).trim(), BOARD_BRANCH]), "notes/kept.md\n", `only what I wrote is sent: ${at}`);
+        assert.equal(git(board, ["status", "--porcelain"]), "", at);
+        assert.deepEqual(readdirSync(gitDir).filter((name) => name.startsWith("superbee-")), [], at);
       }
-    });
-  }
-});
-
-test("sync: a document changed by a command after a sync was stopped keeps its end", posix, async () => {
-  await withStoppedMove(true, async (scene, stop) => {
-    const { board, topo } = scene;
-    const file = "notes/b-cut.md";
-    await stop(STOPS["Ctrl-C"]);
-    await runDocUpdate(scene, file);
-    assert.match(read(board, file), /title: RETITLED/);
-    assert.match(read(board, file), /old notes\/b-cut\.md/, "it changed the last committed version, not the cut-off one");
-    assert.equal(read(board, "notes/c-missing.md"), TOP("old notes/c-missing.md"), "and everything else is back");
-    assert.equal(read(board, "notes/f-new-cut.md"), "");
-    assert.equal((await runSync(scene)).err?.exitCode, 5, "about the other document only");
-    assert.equal((await runSync(scene)).err, undefined);
-    const shared = git(topo.origin, ["show", `${BOARD_BRANCH}:${file}`]);
-    assert.match(shared, /title: RETITLED[^]*NEW notes\/b-cut\.md/, "my change and the teammate's are both there");
-    assert.equal(shared.match(/the rest of a long document/g)?.length, 400);
-
-    // The pull beside a command that only reads settles it as well.
-    await stop(STOPS["Ctrl-C"]);
-    await withIsolatedUserEnv(scene.home, () => maybeAutoPull(board, { env: {} }));
-    assert.equal(read(board, file), TOP(`old ${file}`));
-  });
-});
-
-test("sync: a cut-off file a person has since written stays theirs", posix, async () => {
-  await withStoppedMove(false, async (scene, stop) => {
-    const { board, topo } = scene;
-    await stop(STOPS["Ctrl-C"]);
-    writeFileSync(path.join(board, "notes/b-cut.md"), doc("WRITTEN AGAIN"));
-    writeFileSync(path.join(board, "notes/f-new-cut.md"), doc("WRITTEN AGAIN TOO"));
-    const { err } = await runSync(scene);
-    assert.equal(err?.exitCode, 5);
-    const saved = savedCopies(scene.home).map(([, text]) => text);
-    assert.deepEqual(saved.sort(), [doc("WRITTEN AGAIN"), doc("WRITTEN AGAIN TOO")].sort());
-    assert.equal((await runSync(scene)).err, undefined);
-    assert.equal(git(topo.origin, ["rev-parse", BOARD_BRANCH]), git(topo.a.board, ["rev-parse", "HEAD"]), "and nothing else came of it");
-  });
-});
-
-const TOP = (first: string): string => doc(`${first}\n${"the rest of a long document\n".repeat(400)}`);
-
-/** Leave `file` as a write Git could not finish leaves it, right before the move, which Git then refuses. */
-const cutOff = (scene: Scene, files: Record<string, string>): string => {
-  const replaying = path.join(scene.topo.b.root, ".git", "superbee-replay");
-  const from = Object.entries(files).map(([file, text], index) => {
-    const source = path.join(scene.home, `part-${index}`);
-    writeFileSync(source, text);
-    return `cat '${source}' > '${path.join(scene.board, file)}'`;
-  });
-  return `[ -e '${replaying}' ] || [ -e '${scene.home}/cut' ] || { : > '${scene.home}/cut'; ${from.join("; ")}; }`;
-};
-
-test("sync: a move that stops part way through a file publishes no damaged document", posix, async () => {
-  await withConflict(async (scene) => {
-    const { board, topo } = scene;
-    // The teammate changed only the top of a long document, and appended to a short one.
-    writeFileSync(path.join(topo.a.board, TWO), TOP("old top"));
-    writeFileSync(path.join(topo.a.board, "notes/grows.md"), doc("start"));
-    commitBoard(topo.a, "long");
-    pushBoard(topo.a);
-    assert.equal((await runSync(scene)).err?.exitCode, 5);
-    assert.equal((await runSync(scene)).err, undefined);
-    git(topo.a.board, ["pull", "-q", "--ff-only", "origin", BOARD_BRANCH]);
-    writeFileSync(path.join(topo.a.board, TWO), TOP("NEW TOP"));
-    writeFileSync(path.join(topo.a.board, "notes/grows.md"), doc("start\nmore"));
-    writeFileSync(path.join(topo.a.board, "notes/arrives.md"), TOP("ARRIVES"));
-    commitBoard(topo.a, "top");
-    pushBoard(topo.a);
-
-    const untouched = statSync(path.join(board, "notes/grows.md")).ino;
-    const act = cutOff(scene, { [TWO]: TOP("NEW TOP").slice(0, 3000), "notes/arrives.md": TOP("ARRIVES").slice(0, 3000) });
-    const { result: { err } } = await withActionAtGitCall(act, " read-tree -m -u ", () => runSync(scene));
-    assert.equal(err?.exitCode, 1);
-    assert.equal(err?.details?.reason, "move_failed");
-    assert.equal(err?.details?.damaged_files, undefined);
-    assert.equal(err?.help, "free some disk space if it is full, then re-run sync; every file in the folder is whole");
-    assert.equal(read(board, TWO), TOP("old top"), "the committed version is back");
-    assert.equal(existsSync(path.join(board, "notes/arrives.md")), false);
-    assert.equal(read(board, "notes/grows.md"), doc("start"), "a file the move did not reach stays, though the new version begins with it");
-    assert.equal(statSync(path.join(board, "notes/grows.md")).ino, untouched, "not even replaced by itself");
-    assert.equal(git(board, ["status", "--porcelain"]), "");
-
-    assert.equal((await runSync(scene)).err, undefined);
-    assert.equal(read(board, TWO), TOP("NEW TOP"));
-    assert.equal(git(topo.origin, ["show", `${BOARD_BRANCH}:${TWO}`]), TOP("NEW TOP"));
-    assert.equal(read(board, "notes/arrives.md"), TOP("ARRIVES"));
-  });
-});
-
-test("sync: when a cut-off file cannot be put back, the message names it, and the next sync puts it back first", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
-  await withConflict(async (scene) => {
-    const { board, topo } = scene;
-    // One file my last commit holds, and one that was arriving for the first time.
-    const NEW = "tasks/arrives.md";
-    writeFileSync(path.join(topo.a.board, NEW), doc("ARRIVES"));
-    commitBoard(topo.a, "arrives");
-    pushBoard(topo.a);
-    const part = doc("THEIRS").slice(0, 15);
-    const folder = path.join(board, "tasks");
-    try {
-      const { result: { err } } = await withActionAtGitCall(`${cutOff(scene, { [ONE]: part, [NEW]: part })}; [ ! -e '${scene.home}/cut' ] || chmod 555 '${folder}'`, " read-tree -m -u ", () => runSync(scene));
-      assert.equal(err?.details?.reason, "move_failed", err?.message);
-      assert.deepEqual(err?.details?.damaged_files, [NEW, ONE]);
-      assert.match(err!.message, new RegExp(`These files are missing or cut off: ${NEW}, ${ONE}$`));
-      assert.match(err!.help ?? "", /make sure the folder can be written to; then re-run sync, which puts them back before anything else$/);
-      assert.equal(read(board, ONE), part);
-      // Still so: neither a sync nor a write to a document goes on from here.
-      assert.deepEqual((await runSync(scene)).err?.details?.damaged_files, [NEW, ONE]);
-      await assert.rejects(runDocUpdate(scene, TWO), /These files are missing or cut off/);
-      execFileSync("chmod", ["755", folder]);
-      assert.equal((await runSync(scene)).err?.exitCode, 5, "the conflict it was about is now settled as usual");
-      assert.equal(read(board, NEW), doc("ARRIVES"));
-      assert.ok(savedCopies(scene.home).some(([, saved]) => saved.includes("MINE")));
-      const damaged = git(board, ["hash-object", path.join(scene.home, "part-0")]).trim();
-      for (const repo of [board, topo.origin]) assert.notEqual(gitTry(repo, ["cat-file", "-e", damaged]).status, 0, "no commit ever held it");
-    } finally {
-      execFileSync("chmod", ["755", folder]);
     }
   });
 });
 
-test("sync: a move that fails around a person's own save leaves that save alone", posix, async () => {
-  await withConflict(async (scene) => {
-    const { board } = scene;
-    const act = cutOff(scene, { [ONE]: doc("THEIRS").slice(0, 15), "notes/theirs.md": doc("MY OWN TEXT") });
-    const { result: { err } } = await withActionAtGitCall(act, " read-tree -m -u ", () => runSync(scene));
-    assert.equal(err?.details?.reason, "move_failed");
-    assert.match(read(board, "notes/theirs.md"), /MY OWN TEXT/);
-    assert.match(read(board, ONE), /MINE/);
+test("sync: a file saved between two steps of the move joins the board, and everything still arrives", posix, async () => {
+  await withMove(true, async (scene) => {
+    const { board, topo, home, reset } = scene;
+    for (const [file, at] of [["notes/b.md", 2], ["tasks/c.md", 4], [TWO, 3], ["notes/fresh.md", 4]] as const) {
+      await reset();
+      let saved = false;
+      const undo = beforeChange(board, (count) => {
+        if (count !== at || saved) return;
+        saved = true;
+        writeFileSync(path.join(board, file), doc("LIVE"));
+      });
+      let err: CliError | undefined;
+      try {
+        err = (await runSync(scene)).err;
+      } finally {
+        undo();
+      }
+      assert.ok(saved, file);
+      assert.equal(err?.exitCode, 5, `${file}: ${err?.message}`);
+      const copies = savedCopies(home).map(([, text]) => text);
+      const conflicts = file === "notes/b.md" || file === "tasks/c.md";
+      assert.deepEqual(copies.sort(), conflicts ? [doc("LIVE"), doc("MINE")] : [doc("MINE")], file);
+      if (!conflicts) assert.equal(read(board, file), doc("LIVE"), file);
+      assert.equal((await runSync(scene)).err, undefined, file);
+      if (!conflicts) assert.equal(git(topo.origin, ["show", `${BOARD_BRANCH}:${file}`]), doc("LIVE"), file);
+      for (const arrived of MOVING.slice(1)) assert.equal(read(board, arrived), LONG(`NEW ${arrived}`), `${arrived}, with ${file}`);
+    }
+  });
+});
+
+test("sync: after a stop the next command of any kind finds the last commit, and what a person has done since", posix, async () => {
+  await withMove(false, async (scene) => {
+    const { board, topo, home, reset } = scene;
+    const stop = async () => {
+      await reset();
+      assert.equal(killedBefore(scene, board, 5, "sync", "--pull-only"), "SIGKILL");
+      assert.equal(read(board, "notes/b.md"), LONG("NEW notes/b.md"));
+    };
+    await stop();
+    await runDocUpdate(scene, "notes/b.md");
+    assert.match(read(board, "notes/b.md"), /title: RETITLED[^]*OLD notes\/b\.md/, "a command changes the last commit's version");
+    assert.equal(read(board, "notes/a.md"), LONG("OLD notes/a.md"), "and everything else is back");
+    assert.equal(existsSync(path.join(board, "notes/new.md")), false);
+    assert.equal((await runSync(scene)).err, undefined);
+    const shared = git(topo.origin, ["show", `${BOARD_BRANCH}:notes/b.md`]);
+    assert.match(shared, /title: RETITLED[^]*NEW notes\/b\.md/, "my change and the teammate's are both there");
+    assert.equal(shared.match(/the rest of a long document/g)?.length, 400);
+
+    await stop();
+    await withIsolatedUserEnv(home, () => maybeAutoPull(board, { env: {} }));
+    assert.equal(git(board, ["status", "--porcelain"]), "", "a background pull settles it and goes on");
+    assert.equal(read(board, "tasks/c.md"), LONG("NEW tasks/c.md"));
+
+    // Deleting, renaming, shortening or emptying a document that had arrived is a change like any other.
+    await stop();
+    rmSync(path.join(board, "notes/a.md"));
+    renameSync(path.join(board, "notes/b.md"), path.join(board, "notes/renamed.md"));
+    writeFileSync(path.join(board, "notes/new.md"), "");
+    writeFileSync(path.join(board, "tasks/c.md"), LONG("OLD tasks/c.md").slice(0, 2000));
+    const { err } = await runSync(scene);
+    assert.equal(err?.exitCode, 5, err?.message);
+    assert.match(err!.message, /doc notes\/a . teammate's version kept \(your side deleted it[^]*doc notes\/b . teammate's version kept \(your side deleted it/);
+    assert.equal(git(board, ["show", "HEAD:notes/renamed.md"]), LONG("NEW notes/b.md"), "the new name is kept");
+    // Their change to the top and mine to the end go together.
+    assert.equal(git(board, ["show", "HEAD:tasks/c.md"]), LONG("NEW tasks/c.md").slice(0, 2000));
+  });
+});
+
+test("sync: a move that fails is undone, and when even that fails the next command finishes undoing it", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+  await withMove(false, async (scene) => {
+    const { board, topo, reset } = scene;
+    const before = git(topo.origin, ["for-each-ref"]);
+    // Git fails while it prepares the files: nothing in the folder was touched.
+    await reset();
+    const full = await withActionAtGitCall("kill -TERM $PPID", "superbee-move.d/arriving", () => runSync(scene));
+    assert.equal(full.result.err?.details?.reason, "move_failed", full.result.err?.message);
+    assert.equal(git(board, ["status", "--porcelain"]), "");
+
+    // The last folder cannot be written to; then neither can the one that was already done.
+    for (const undoFails of [false, true]) {
+      await reset();
+      execFileSync("chmod", ["555", path.join(board, "tasks")]);
+      const undo = beforeChange(board, (count) => {
+        if (undoFails && count === MOVING.length) execFileSync("chmod", ["555", path.join(board, "notes")]);
+      });
+      try {
+        const { err } = await runSync(scene);
+        undo();
+        assert.equal(err?.exitCode, 1, err?.message);
+        assert.equal(err?.details?.reason, "move_failed");
+        assert.match(err!.help ?? "", /make sure the board folder can be written to; then re-run sync\. Every file in the folder is whole$/);
+        assert.equal(git(board, ["status", "--porcelain"]) === "", !undoFails);
+        if (undoFails) {
+          assert.match(err!.message, /could not undo that: EACCES/);
+          await assert.rejects(runDocUpdate(scene, TWO), /could not undo that/, "nothing is built on half a move");
+        }
+      } finally {
+        undo();
+        for (const folder of ["tasks", "notes"]) execFileSync("chmod", ["755", path.join(board, folder)]);
+      }
+      assert.equal(git(topo.origin, ["for-each-ref"]), before);
+      assert.equal((await runSync(scene)).err, undefined);
+      for (const file of MOVING.slice(1)) assert.equal(read(board, file), LONG(`NEW ${file}`));
+      assert.equal(git(topo.origin, ["for-each-ref"]), before, "nothing of the teammate's was sent as mine");
+    }
   });
 });
 
@@ -583,7 +574,7 @@ test("sync: a repeated conflict is settled when Git is set to remember resolutio
       for (const key of ["rerere.enabled", "rerere.autoUpdate"]) git(board, ["config", key, "true"]);
       const once = `[ -e '${home}/once' ] || { : > '${home}/once'; ${act === "save" ? `cat '${live}' > '${path.join(board, ONE)}'` : "kill -9 $CALLER $PPID"}; }`;
       const cli = path.resolve("../superbee/dist/superbee.mjs");
-      const first = await withActionAtGitCall(once, " read-tree -n ", async () => act === "save" ? (await runSync(scene)).err?.exitCode
+      const first = await withActionAtGitCall(once, "superbee-move.d/arriving", async () => act === "save" ? (await runSync(scene)).err?.exitCode
         : spawnSync("node", [cli, "sync", "--dir", board], { env: isolatedUserEnv(home, { PATH: process.env.PATH }) }).signal);
       assert.equal(first.result, act === "save" ? 5 : "SIGKILL");
       if (act === "kill") assert.equal((await runSync(scene)).err?.exitCode, 5);
@@ -703,28 +694,35 @@ test("sync: a rebase stopped while Git still writes the shared files is ended by
   }
 });
 
-test("sync: a rebase someone left for another branch is dropped by the command shown, with no file changed", posix, async () => {
-  const topo = await makeTwoCloneTopology();
-  const home = await mkdtemp(path.join(tmpdir(), "superbee-live-home-"));
-  try {
-    const { board } = topo.b;
-    await wedgeMidRebase(topo);
-    git(board, ["checkout", "-q", "-f", "-b", "side", BOARD_BRANCH]);
-    writeFileSync(path.join(board, TWO), doc("EDITED SINCE"));
-    const { err } = await runSync({ board, home });
-    assert.equal(err?.details?.reason, "rebase_in_progress");
-    const [command, ...more] = commandsIn(err?.help);
-    assert.match(command!, / rebase --quit$/);
-    assert.deepEqual(more, []);
-    execFileSync("sh", ["-c", command!]);
-    assert.match(read(board, TWO), /EDITED SINCE/);
-    git(board, ["checkout", "-q", BOARD_BRANCH]);
-    await runSync({ board, home });
-    assert.equal((await runSync({ board, home })).err, undefined);
-    assert.match(git(topo.origin, ["show", `${BOARD_BRANCH}:${TWO}`]), /EDITED SINCE/);
-  } finally {
-    await rm(home, { recursive: true, force: true });
-    await topo.cleanup();
+test("sync: a rebase someone left by a checkout is dropped by the command shown, with no file or commit changed", posix, async () => {
+  for (const to of [["-b", "side", BOARD_BRANCH], [BOARD_BRANCH]]) {
+    const topo = await makeTwoCloneTopology();
+    const home = await mkdtemp(path.join(tmpdir(), "superbee-live-home-"));
+    try {
+      const { board } = topo.b;
+      await wedgeMidRebase(topo);
+      git(board, ["checkout", "-q", "-f", ...to]);
+      if (to.length === 1) {
+        writeFileSync(path.join(board, "notes/by-hand.md"), doc("COMMITTED SINCE"));
+        commitBoard(topo.b, "by hand");
+      }
+      writeFileSync(path.join(board, TWO), doc("EDITED SINCE"));
+      const { err } = await runSync({ board, home });
+      assert.equal(err?.details?.reason, "rebase_in_progress");
+      const [command, ...more] = commandsIn(err?.help);
+      assert.match(command!, / rebase --quit$/);
+      assert.deepEqual(more, []);
+      execFileSync("sh", ["-c", command!]);
+      assert.match(read(board, TWO), /EDITED SINCE/);
+      git(board, ["checkout", "-q", BOARD_BRANCH]);
+      await runSync({ board, home });
+      assert.equal((await runSync({ board, home })).err, undefined);
+      assert.match(git(topo.origin, ["show", `${BOARD_BRANCH}:${TWO}`]), /EDITED SINCE/);
+      if (to.length === 1) assert.match(git(topo.origin, ["show", `${BOARD_BRANCH}:notes/by-hand.md`]), /COMMITTED SINCE/);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+      await topo.cleanup();
+    }
   }
 });
 
@@ -835,7 +833,7 @@ test("sync: an ignored file in the way is named even while saves keep the move f
     writeFileSync(path.join(scene.topo.a.board, ONE), doc("THEIRS"));
     commitBoard(scene.topo.a, "one");
     pushBoard(scene.topo.a);
-    const run = await withActionAtGitCall(`echo again >> '${path.join(board, ONE)}'`, " read-tree -n ", () => runSync(scene));
+    const run = await withActionAtGitCall(`echo again >> '${path.join(board, ONE)}'`, " ls-files -z --others ", () => runSync(scene));
     assert.equal(run.acted, 1, "it does not try again");
     assert.equal(run.result.err?.exitCode, 5, run.result.err?.message);
     assert.equal(run.result.err?.details?.reason, "ignored_file_in_the_way");
@@ -883,6 +881,8 @@ test("sync: text merged by hand is saved even when an earlier try already put th
 test("sync: an ignored file under another letter case is in the way only where the folder ignores case", posix, async () => {
   for (const { mine, add, theirs } of [
     { mine: "Plan.local", add: "plan.local", theirs: (board: string) => writeFileSync(path.join(board, "plan.local"), "THEIRS\n") },
+    // Git ignores case in plain letters only, so this one is found when its place is taken.
+    { mine: "\u00c9.local", add: "\u00e9.local", theirs: (board: string) => writeFileSync(path.join(board, "\u00e9.local"), "THEIRS\n") },
     { mine: "Feeds/keep.local", add: "feeds", theirs: (board: string) => { rmSync(path.join(board, "feeds"), { recursive: true }); writeFileSync(path.join(board, "feeds"), "THEIRS\n"); } },
   ]) {
     await withConflict(async (scene) => {
@@ -904,7 +904,7 @@ test("sync: an ignored file under another letter case is in the way only where t
       const { err } = await runSync(scene);
       assert.equal(read(board, mine), "MY OWN\n");
       if (ignoresCase) {
-        assert.equal(err?.details?.reason, "ignored_file_in_the_way", mine);
+        assert.equal(err?.details?.reason, mine.startsWith("\u00c9") ? "path_taken" : "ignored_file_in_the_way", mine);
       } else {
         assert.equal(err, undefined, `two different names: ${err?.message}`);
         assert.equal(read(board, add), "THEIRS\n");

@@ -15,7 +15,6 @@ import {
   declaredBoardBranchAtRef,
   fetchBoard as fetchRemoteBoard,
   rebaseResolving,
-  ffPull,
   wedgedBoardRebase,
   isBoardBranchName,
   isBoardGitError,
@@ -39,6 +38,7 @@ import {
   publishNamedBoard,
   type BoardRepo,
 } from "./git-harness.js";
+import { pullBoard } from "./pull.js";
 
 const fetchThenRebaseResolving = (board: string, exportDir: string) => { fetchRemoteBoard(board); return rebaseResolving(board, exportDir); };
 
@@ -107,12 +107,12 @@ test("named boards: a tag or remote sharing the branch's name does not redirect 
       git(root, share);
       assert.equal(boardBranchOf(root), NAME);
       assert.equal(resolveProvisionedBoardPath(root), root);
-      assert.deepEqual(ffPull(root), { updated: false, heads: { before, after: before } });
+      assert.deepEqual(pullBoard(root), { updated: false, heads: { before, after: before } });
       assert.equal(git(root, ["rev-parse", "HEAD"]).trim(), before, "the checkout stays on its own board");
     }
     git(root, ["checkout", "-q", "--detach"]);
     git(root, ["update-ref", "refs/tags/HEAD", "HEAD"]);
-    assert.equal(ffPull(root).swallowed, "detached-head");
+    assert.equal(pullBoard(root).swallowed, "detached-head");
   } finally {
     await topo.cleanup();
   }
@@ -143,7 +143,7 @@ test("named boards: commit, rebase and push move only origin/board-<name>", asyn
     assert.equal(git(topo.origin, ["rev-parse", NAME]).trim(), git(b, ["rev-parse", "HEAD"]).trim());
     assert.equal(gitTry(topo.origin, ["merge-base", "--is-ancestor", git(a, ["rev-parse", "HEAD"]).trim(), NAME]).status, 0);
 
-    const pulled = ffPull(a);
+    const pulled = pullBoard(a);
     assert.equal(pulled.updated, true);
     assert.equal(git(a, ["rev-parse", "HEAD"]).trim(), git(topo.origin, ["rev-parse", NAME]).trim());
     assert.equal(git(topo.origin, ["rev-parse", BOARD_BRANCH]).trim(), boardBefore, "the default board is untouched");

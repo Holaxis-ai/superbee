@@ -639,12 +639,14 @@ export function boardBranchMoved(boardPath: string, branch: string): BoardGitErr
  */
 export function rebaseInProgress(boardPath: string): BoardGitError {
   const git = `git -C ${shellToken(boardPath)} rebase`;
-  // On another branch than it started from, someone left it by a checkout: an abort would take that
-  // branch's edits away, and dropping the rebase changes no file. On the same branch Git was stopped
-  // before it detached HEAD, with the files already part way to the other side: only an abort puts
-  // them back. Git names the starting branch before it touches any file, so no name is the first case.
+  // On a branch, someone left it by a checkout: an abort would take that branch's edits, and commits
+  // made since, away, and dropping the rebase changes no file. Except on the starting branch before
+  // the first commit is replayed: Git was stopped before it left the branch, with the files already
+  // part way to the other side, and only an abort puts them back.
   const on = currentBranch(boardPath);
-  const help = on === "HEAD" || on === rebaseStartBranch(boardPath)
+  const gitDir = worktreeGitDir(boardPath);
+  const replaying = ["rebase-merge/done", "rebase-apply/next"].some((name) => existsSync(path.join(gitDir, name)));
+  const help = on === "HEAD" || (on === rebaseStartBranch(boardPath) && !replaying)
     ? `first copy any file you edited in the folder since the rebase began to somewhere else, because the next command discards those edits; ` +
       `then run \`${git} --abort\`, which puts your commits back, and re-run sync` +
       (on === "HEAD" ? `. If you started the rebase and want it, finish it with \`${git} --continue\` instead` : "")
@@ -2692,6 +2694,24 @@ export function ensureBoardGitignoreWorkingTree(top: string): GitignoreUpdate {
 }
 
 // ── what a move of the board folder touches ───────────────────────────────────
+
+/**
+ * What `local` and `origin/<branch>` as last fetched do not share: each commit only here, before its
+ * parents, as `[commit, ...parents]`, and the tip there, or null when that has nothing new. Null when
+ * there is no such branch on origin. One process, so one tip: another fetch can move the ref.
+ */
+export function commitsApart(boardPath: string, local: string, branch: string): { ahead: string[][]; upstream: string | null } | null {
+  const ref = `refs/remotes/${BOARD_REMOTE}/${branch}`;
+  const args = ["rev-list", "--left-right", "--parents", `${local}...${ref}`];
+  const listed = runGit(boardPath, args);
+  if (listed.status !== 0) {
+    if (runGit(boardPath, ["rev-parse", "--verify", "--quiet", ref]).status !== 0) return null;
+    throw classifyGitError(failureOf(args, listed));
+  }
+  const rows = listed.stdout.split("\n");
+  const only = (side: string) => rows.filter((row) => row.startsWith(side)).map((row) => row.slice(1).split(" "));
+  return { ahead: only("<"), upstream: only(">")[0]?.[0] ?? null };
+}
 
 /** A path that differs between two commits: the blob the first one holds there, and the second's (`blob` null: nothing). */
 export interface ChangedPath {

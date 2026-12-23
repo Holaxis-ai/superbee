@@ -712,7 +712,7 @@ export async function withActionAtGitCall<T>(
   // One line per call: a commit's message travels on stdin, and no argument holds a newline.
   writeFileSync(
     path.join(shim, "git"),
-    `#!/bin/sh\nPATH='${saved}'\nread -r n < '${count}'; n=$((n + 1)); echo "$n" > '${count}'\necho "$*" >> '${log}'\nif ${due}; then echo x >> '${acted}'; CALLER=$PPID sh '${script}' >&2; fi\nexec git "$@"\n`,
+    `#!/bin/sh\nPATH='${saved}'\nread -r n < '${count}'; n=$((n + 1)); echo "$n" > '${count}'\necho "$*" >> '${log}'\nif ${due}; then echo x >> '${acted}'; env -u GIT_INDEX_FILE CALLER=$PPID sh '${script}' >&2; fi\nexec git "$@"\n`,
     { mode: 0o755 },
   );
   process.env.PATH = `${shim}${path.delimiter}${saved}`;

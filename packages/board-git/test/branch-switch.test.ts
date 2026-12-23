@@ -8,7 +8,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { ffPull, isBoardGitError, rebaseResolving, stageAndCommit } from "../src/index.js";
+import { isBoardGitError, rebaseResolving, stageAndCommit } from "../src/index.js";
 import {
   BOARD_BRANCH,
   PRIVATE_BRANCH,
@@ -27,6 +27,7 @@ import {
   type BoardRepo,
   type TwoCloneTopology,
 } from "./git-harness.js";
+import { pullBoard } from "./pull.js";
 
 const posix = { skip: process.platform === "win32" };
 const doc = (body: string): string => `---\ntype: Note\ntitle: mine\n---\n${body}\n`;
@@ -73,7 +74,7 @@ const STEPS: Array<{ name: string; prepare: (topo: TwoCloneTopology) => Promise<
       commitBoard(topo.a, "teammate");
       pushBoard(topo.a);
     },
-    step: (board) => ffPull(board, BOARD_BRANCH),
+    step: (board) => pullBoard(board, BOARD_BRANCH),
   },
   { name: "rebase", prepare: (topo) => divergeDifferentDoc(topo), step: (board, copies) => rebaseResolving(board, copies, undefined, BOARD_BRANCH) },
   {

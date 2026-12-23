@@ -10,9 +10,9 @@ import path from "node:path";
 import { conceptIdFromPath } from "@superbee/core";
 import { BoardGitError, classifyGitError } from "./errors.js";
 import {
-  BOARD_REMOTE,
   NETWORK_TIMEOUT_MS,
   boardBranchOf,
+  commitsApart,
   detectStaleRebase,
   failureOf,
   identityFlags,
@@ -85,17 +85,13 @@ export function rebaseResolving(
   branch: string = boardBranchOf(boardPath),
 ): FetchRebaseResolvingOutcome {
   const { head: local, commonDir } = requireBoardBranch(boardPath, branch);
-  // One commit from here on: another fetch can move the ref.
-  const fetched = runGit(boardPath, ["rev-parse", "--verify", "--quiet", `refs/remotes/${BOARD_REMOTE}/${branch}^{commit}`]);
-  if (fetched.status !== 0) return { status: "no_upstream" };
-  const upstream = fetched.stdout.trim();
-  // Each row: `<` (here only) or `>` (upstream only) and the commit, then its parents.
-  const apart = mustGit(boardPath, ["rev-list", "--left-right", "--parents", `${local}...${upstream}`]).split("\n");
-  const ahead = apart.filter((row) => row.startsWith("<"));
-  if (!apart.some((row) => row.startsWith(">"))) return { status: "clean" };
+  const apart = commitsApart(boardPath, local, branch);
+  if (apart === null) return { status: "no_upstream" };
+  const { ahead, upstream } = apart;
+  if (upstream === null) return { status: "clean" };
   // Prove a copy can be saved before doing work that may need one.
   if (ahead.length > 0) protectCopy(() => {});
-  const parents = new Map(ahead.map((row) => row.slice(1).split(" ")).map(([commit, ...rest]) => [commit!, rest]));
+  const parents = new Map(ahead.map(([commit, ...rest]) => [commit!, rest]));
   let newest = local;
   while (parents.get(newest)?.length === 1) newest = parents.get(newest)![0]!;
   const merge = (parents.get(newest)?.length ?? 0) > 1 ? newest : null;
