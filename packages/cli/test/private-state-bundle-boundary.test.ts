@@ -40,6 +40,7 @@ import { foldPath } from "@superbee/core";
 import { privilegedLinuxSkip, sudo } from "./support/privileged-linux.js";
 import { boundaryFixture, runCli, type BoundaryFixture } from "./support/private-state-fixtures.js";
 import { isolatedUserEnv } from "./support/user-env.js";
+import { assertCommandParity, runCommandBatch, type CommandResult } from "./support/command-batch.js";
 import { syncExportsRoot } from "../src/cursor.js";
 import { builtinRecipeFiles, loadBuiltinRecipe } from "@superbee/core/builtin-recipes";
 import { recipeSourceDigest } from "@superbee/core/recipe-lifecycle";
@@ -1028,15 +1029,42 @@ const CROSSING_ROWS: readonly CrossingRow[] = [
   },
 ];
 
-async function runCrossingRow(fixture: BoundaryFixture, row: CrossingRow): Promise<void> {
+function crossingRole(row: CrossingRow): CliPathRole {
   const leaf = [...PUBLIC_LEAVES, HOME_LEAF].find((candidate) => candidate.id === row.leaf);
   assert.ok(leaf, `unknown leaf id: ${row.leaf}`);
+  return surfaceRole(leaf, row.surface);
+}
+
+// Only the private-target refusals may share a runtime. Every benign control and every row
+// without a control still runs the packaged executable. Compare its bytes on each kind of path.
+function crossingRefusals(fixture: BoundaryFixture): Map<string, CommandResult> {
+  const workspace = { cwd: fixture.project, home: fixture.home };
+  const requests = CROSSING_ROWS
+    .filter((row) => !row.skip && !row.controlSkip && row.expect === undefined)
+    .map((row) => {
+      const id = `${row.leaf} ${row.surface}`;
+      assert.ok(row.argv, `${id}: an executed row needs a complete valid invocation`);
+      return { id, argv: row.argv(guardedTarget(crossingRole(row), fixture, id)) };
+    });
+  const results = runCommandBatch(requests, workspace);
+  for (const id of ["status --dir", "docWrite --body-file", "promote <0>", "docRead --out"]) {
+    const request = requests.find((item) => item.id === id);
+    assert.ok(request, `missing executable comparison: ${id}`);
+    const built = runCli(request.argv, workspace);
+    assert.ifError(built.error);
+    assert.equal(built.signal, null);
+    assertCommandParity(results.get(id)!, { status: built.status!, stdout: built.stdout, stderr: built.stderr }, id);
+  }
+  return results;
+}
+
+function runCrossingRow(fixture: BoundaryFixture, row: CrossingRow, batched: CommandResult | undefined): void {
   const key = `${row.leaf} ${row.surface}`;
-  const role = surfaceRole(leaf!, row.surface);
+  const role = crossingRole(row);
   const argv = row.argv;
   assert.ok(argv, `${key}: an executed row needs a complete valid invocation`);
 
-  const refusal = runCli(argv!(guardedTarget(role, fixture, key)), { cwd: fixture.project, home: fixture.home });
+  const refusal = batched ?? runCli(argv(guardedTarget(role, fixture, key)), { cwd: fixture.project, home: fixture.home });
   const envelope = row.channel === "stderr" ? refusal.stderr : refusal.stdout;
   if (row.expect === "usage-rejected") {
     // The flag never becomes a filesystem target because the command refuses it outright.
@@ -1056,7 +1084,7 @@ async function runCrossingRow(fixture: BoundaryFixture, row: CrossingRow): Promi
   }
 
   if (row.controlSkip) return;
-  const control = runCli(argv!(row.control?.(fixture) ?? benignTarget(role, fixture, key)), {
+  const control = runCli(argv(row.control?.(fixture) ?? benignTarget(role, fixture, key)), {
     cwd: fixture.project,
     home: fixture.home,
   });
@@ -1066,12 +1094,13 @@ async function runCrossingRow(fixture: BoundaryFixture, row: CrossingRow): Promi
 
 test("every byte-channel crossing point refuses a private-state path", async (t) => {
   const fixture = await boundaryFixture();
-  await pluginFixture(fixture.outside);
   try {
+    await pluginFixture(fixture.outside);
+    const refusals = crossingRefusals(fixture);
     for (const row of CROSSING_ROWS) {
       const key = `${row.leaf} ${row.surface}`;
-      await t.test(key, row.skip === undefined ? {} : { skip: row.skip }, async () => {
-        await runCrossingRow(fixture, row);
+      await t.test(key, row.skip === undefined ? {} : { skip: row.skip }, () => {
+        runCrossingRow(fixture, row, refusals.get(key));
       });
     }
 
