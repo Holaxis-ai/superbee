@@ -4,7 +4,7 @@ import { BODY_DELIVERY_LIMITS } from "@superbee/core/governed-body-write";
 import type { JournalGuard } from "@superbee/core/journaled-backend";
 import { IDBFactory } from "fake-indexeddb";
 import { openLocalBundle, bootstrap, commitBodyLocal, commitLocal, push, pull, reclaimInFlight, resume, syncStatus, settleIntent, inspectConflict, resolveConflict, conflictResolutionKey, type ConflictChoice } from "../src/local-bundle.ts";
-import { admitBodyMode, bodyRecordKey, BODY_MODE_KEY, bodySnapshot, assertBodyCapacity, projectBodyGuard, jsonBytes, BODY_RUNTIME_LIMITS, writeBodyControl, validateBodyRecord, validateBodyResolutionReceipt, captureBodyRefresh } from "../src/body-journal.ts";
+import { type BodyRecord, admitBodyMode, bodyRecordKey, BODY_MODE_KEY, bodySnapshot, assertBodyCapacity, projectBodyGuard, jsonBytes, BODY_RUNTIME_LIMITS, writeBodyControl, validateBodyRecord, validateBodyResolutionReceipt, captureBodyRefresh } from "../src/body-journal.ts";
 import { createBrowserLocalRuntime } from "../src/platform/browser-local.ts";
 import { MemoryJournaledBackend } from "./fixtures/memory-journaled-backend.ts";
 import { createBodyAuthority } from "./fixtures/body-authority.ts";
@@ -28,6 +28,14 @@ for (const adapter of ADAPTERS) {
       assert.equal((await s.backend.readIntent(intent.requestId))!.content, intent.content);
       assert.notEqual(confirmed.provenance.version, intent.local);
       assert.equal(s.authority.counts.applied, 1);
+      const settled = (await s.backend.readIntent(intent.requestId))!;
+      const descriptor = await s.backend.readMeta<BodyRecord>(bodyRecordKey(intent.requestId));
+      const mode = (await admitBodyMode(s.backend))!;
+      assert.ok(descriptor?.prepared);
+      const badBase = "invalid" as typeof settled.base;
+      assert.throws(() => validateBodyRecord(mode, { ...settled, base: badBase }, { ...descriptor, initialVersion: badBase }), /invalid version/);
+      assert.throws(() => validateBodyRecord(mode, { ...settled, createdAt: "bad" }, descriptor), /invalid timestamp/);
+      assert.throws(() => validateBodyRecord(mode, settled, { ...descriptor, prepared: { ...descriptor.prepared, requestId: "other" } }), /changed original history/);
       await assert.rejects(commitLocal(s.backend, "notes/example", { buildCandidate: doc => doc! }), /explicit body commit/);
       await assert.rejects(settleIntent(s.backend, intent.requestId, { kind: "committed", version: intent.local }, 1), /content evidence/);
     } finally { s.close(); }
