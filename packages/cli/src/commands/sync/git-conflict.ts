@@ -387,8 +387,7 @@ async function runInspect(args: ConflictArgs, board: Board, cwd: string): Promis
     ...(args.out !== undefined ? { remote_written_to: path.resolve(cwd, args.out) } : {}),
     choices: {
       take,
-      // Copying the whole saved file would take back a claim the teammate's version won.
-      revise: `edit the ${board.kind} to the result you want, or write it again if it was deleted${divergence.claim === undefined ? "; to keep your version whole, copy the saved file over it" : ""}; then run the revise command and sync`,
+      revise: `edit the ${board.kind} to the result you want, or write it again if it was deleted, then run the revise command and sync`,
     },
     help: [commandFor(args, "take"), commandFor(args, "revise"), `${cliInvocation()} sync${dirSuffix(args.dir)}`],
   };
