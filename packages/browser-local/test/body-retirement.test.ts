@@ -67,6 +67,11 @@ for (const adapter of ADAPTERS) {
   test(`${adapter}: twenty-one consecutive saves of a 900 KiB document all land and keep one acknowledged row`, async () => {
     const s = await setup(adapter);
     try {
+      const assertConfirmed = async (body: string) => {
+        const saved = await s.runtime.read(ID);
+        assert.equal(saved.provenance.state, "shared-confirmed");
+        assert.equal(saved.doc.body, body);
+      };
       const seen: string[] = [];
       for (let save = 1; save <= 21; save++) {
         const body = largeBody(`Save ${save}`);
@@ -81,13 +86,15 @@ for (const adapter of ADAPTERS) {
         const requestId = intents[0]!.requestId;
         assert.deepEqual(delivery.result.settled, [{ requestId, target: ID, state: "acknowledged" }]);
         seen.push(requestId);
-        const saved = await s.runtime.read(ID);
-        assert.equal(saved.provenance.state, "shared-confirmed");
-        assert.equal(saved.doc.body, body);
+        await assertConfirmed(body);
       }
-      assert.equal((await s.runtime.sync()).pending, 0);
+      const status = await s.runtime.sync();
+      assert.equal(status.pending, 0);
+      assert.equal(status.lastSync?.ok, true);
+      const finalBody = largeBody("Save 21");
+      await assertConfirmed(finalBody);
       assert.equal(s.authority.counts.applied, 21);
-      assert.equal((await s.authority.backend.read(ID)).doc.body, largeBody("Save 21"));
+      assert.equal((await s.authority.backend.read(ID)).doc.body, finalBody);
       // Only the newest row keeps its descriptor; every retired row's evidence left with it.
       assert.deepEqual(await descriptorKeys(s.backend, seen), [seen.at(-1)]);
     } finally { s.close(); }
