@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -277,30 +277,54 @@ test("a PR, a stale attempt or a skipped gate cannot qualify release bytes", () 
   assert.throws(() => fullQualification(repo, sha, () => { throw new Error("unavailable"); }), /unavailable/);
 });
 
+const ci = yaml.safeLoad(read("ci-tests.yml")).jobs;
 const hasJq = spawnSync("jq", ["--version"]).status === 0;
-test("the required gate allows exactly the planned skips and never accepts a missing result",
-  { skip: hasJq || process.env.CI ? false : "jq unavailable on this host" }, () => {
-    const { gate, runtime, "aliasing-host": mac } = yaml.safeLoad(read("ci-tests.yml")).jobs;
-    const step = gate.steps.find(step => step.env?.RESULTS);
-    assert.equal(step.env.FULL, runtime.if);
-    assert.equal(mac.if, runtime.if);
-    const deferred = ["runtime", "aliasing-host"];
-    for (const full of [true, false]) {
-      const results = Object.fromEntries(gate.needs.map(name => [name, {
-        result: !full && deferred.includes(name) ? "skipped" : "success",
-      }]));
-      const passes = needs => spawnSync("bash", ["-eo", "pipefail", "-c", step.run], {
-        env: { ...process.env, RESULTS: JSON.stringify(needs), FULL: String(full) },
-      }).status === 0;
-      assert.ok(passes(results));
-      for (const name of gate.needs) {
-        for (const result of ["success", "skipped", "failure", "cancelled", undefined]) {
-          if (result === results[name].result) continue;
-          assert.equal(passes({ ...results, [name]: result && { result } }), false, `${full}: ${name} ${result}`);
-        }
+const needsJq = { skip: hasJq || process.env.CI ? false : "jq unavailable on this host" };
+
+test("only a contributor PR from this repository to the exact main branch defers runtime", needsJq, t => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "ci-scope-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const input = path.join(dir, "event"), output = path.join(dir, "output");
+  const repo = "example/repo", user = { type: "User" }, bot = { type: "Bot" };
+  const pr = { user, base: { ref: "main" }, head: { repo: { full_name: repo } } };
+  function select(pull_request, sender = user, event = "pull_request") {
+    writeFileSync(input, JSON.stringify({ pull_request, sender }));
+    writeFileSync(output, "");
+    const result = spawnSync("bash", ["-e", "-c", ci.scope.steps[0].run], {
+      env: { ...process.env, GITHUB_REPOSITORY: repo, GITHUB_EVENT_NAME: event, GITHUB_EVENT_PATH: input, GITHUB_OUTPUT: output },
+    });
+    assert.equal(result.status, 0, String(result.stderr));
+    return readFileSync(output, "utf8").trim();
+  }
+  assert.equal(select(pr), "full=false");
+  for (const patch of [{ base: { ref: "Main" } }, { base: {} }, { head: null },
+    { head: { repo: { full_name: "fork/repo" } } }, { user: bot }]) {
+    assert.equal(select({ ...pr, ...patch }), "full=true");
+  }
+  assert.equal(select(pr, bot), "full=true");
+  for (const event of ["merge_group", "workflow_dispatch"]) assert.equal(select(pr, user, event), "full=true");
+});
+
+test("the required gate allows exactly the planned skips and never accepts a missing result", needsJq, () => {
+  const { gate } = ci;
+  const step = gate.steps.find(step => step.env?.RESULTS);
+  const deferred = ["runtime", "aliasing-host"];
+  for (const full of [true, false]) {
+    const results = Object.fromEntries(gate.needs.map(name => [name, {
+      result: !full && deferred.includes(name) ? "skipped" : "success",
+    }]));
+    const passes = needs => spawnSync("bash", ["-eo", "pipefail", "-c", step.run], {
+      env: { ...process.env, RESULTS: JSON.stringify(needs), FULL: String(full) },
+    }).status === 0;
+    assert.ok(passes(results));
+    for (const name of gate.needs) {
+      for (const result of ["success", "skipped", "failure", "cancelled", undefined]) {
+        if (result === results[name].result) continue;
+        assert.equal(passes({ ...results, [name]: result && { result } }), false, `${full}: ${name} ${result}`);
       }
     }
-  });
+  }
+});
 
 test("finalizer waits for the exact package, channel and tarball to converge", () => {
   const start = finalize.indexOf("T=\"$T\" node --input-type=module <<'NODE'");

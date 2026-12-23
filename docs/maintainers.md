@@ -133,6 +133,7 @@ A green PR cannot qualify a release.
 
 | Lane | Local command | CI job | Node | Lighter PR |
 | --- | --- | --- | --- | --- |
+| event selection | workflow only | `scope` | — | runs |
 | runtime | `npm run ci:runtime-cli` (4 shards) and `npm run ci:runtime-common` | `runtime` | 22, 26 | queue only |
 | aliasing-host | `npm run ci:aliasing-host` | `aliasing-host` | 24.22.1 | queue only |
 | distribution and scripts | `npm run ci:distribution` and `npm run ci:scripts` | `distribution` | 24.22.1 | runs |
