@@ -508,6 +508,9 @@ test("GIT_BUSY: a held index.lock yields a structured RETRY envelope, never a ra
       assert.equal(err.details?.retryable, true, "the structured-retry signal");
       // exit/envelope projection: the CLI's parity table (test/board-git-errors.test.ts).
       assert.doesNotMatch(err.message, /fatal:|Unable to create/i, "no raw git strand");
+      const lockPath = String(err.details?.lock_path);
+      assert.ok(existsSync(lockPath) && lockPath.endsWith("index.lock"), "the file a stopped git leaves is named");
+      assert.ok(err.help?.includes(lockPath));
     } finally {
       lock.release();
     }
@@ -1605,6 +1608,14 @@ test("classifyGitError: index.lock → GIT_BUSY with details.retryable", () => {
   });
   assert.equal(err.code, "GIT_BUSY");
   assert.equal(err.details?.retryable, true);
+  assert.equal(err.details?.lock_path, "/repo/.git/worktrees/b/index.lock");
+});
+
+test("classifyGitError: a lock is named for deletion only when Git found that very file here", () => {
+  const lockOf = (stderr: string) => classifyGitError({ args: ["add", "-A"], status: 128, stdout: "", stderr }).details?.lock_path;
+  assert.equal(lockOf("fatal: Unable to create '/me/it's mine/b/.git/index.lock': File exists."), "/me/it's mine/b/.git/index.lock");
+  assert.equal(lockOf("fatal: Unable to create '/repo/.git/index.lock': Permission denied"), undefined);
+  assert.equal(lockOf("remote: error: cannot lock ref 'refs/heads/board': Unable to create '/srv/o.git/refs/heads/board.lock': File exists.\nAnother git process seems to be running"), undefined);
 });
 
 test("classifyGitError: missing origin / unresolvable origin/board → NO_UPSTREAM", () => {

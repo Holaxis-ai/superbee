@@ -159,6 +159,21 @@ function hasUnmergeableOriginRef(text: string): boolean {
   return false;
 }
 
+/** The lock Git found in its way on this machine; a remote's is not the person's to judge. */
+function lockInTheWay(text: string): string | undefined {
+  const [before, after] = ["Unable to create '", "': File exists"];
+  const line = text.split("\n").find((each) => !each.startsWith("remote:") && each.includes(before) && each.includes(`.lock${after}`));
+  return line?.slice(line.indexOf(before) + before.length, line.lastIndexOf(after));
+}
+
+/** Another git holds `lock`, or one that was stopped left it there; Git never removes such a file itself. */
+export function gitBusy(lock: string | undefined, op?: string): BoardGitError {
+  return new BoardGitError("GIT_BUSY", "another git process is using this repository — retry once it finishes", {
+    details: { ...(op === undefined ? {} : { op }), retryable: true, ...(lock === undefined ? {} : { lock_path: lock }) },
+    ...(lock === undefined ? {} : { help: `if it stays busy and no git command is running, one that was stopped left ${lock} behind: delete that file, then retry` }),
+  });
+}
+
 /**
  * Classify one failed git invocation into a `BoardGitError` — the ONE chokepoint between raw git
  * and the structured surface: no raw git strand ever reaches stdout; every failure lands typed.
@@ -200,11 +215,7 @@ export function classifyGitError(f: GitFailure): BoardGitError {
     });
   }
   if (/index\.lock|Another git process seems to be running/i.test(text)) {
-    return new BoardGitError(
-      "GIT_BUSY",
-      "another git process is using this repository — retry once it finishes",
-      { details: { op, retryable: true } },
-    );
+    return gitBusy(lockInTheWay(text), op);
   }
   if (
     op === "push" &&

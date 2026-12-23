@@ -68,7 +68,7 @@ import {
   mutationActorFromFrontmatter,
   parseMarkdown,
 } from "@superbee/core";
-import { BoardGitError, classifyGitError, isBoardGitError, type GitFailure } from "./errors.js";
+import { BoardGitError, classifyGitError, gitBusy, isBoardGitError, type GitFailure } from "./errors.js";
 import { normalizeGitLexicalPath } from "./git-path.js";
 import {
   PRIVATE_STATE_MAX_RECORD_BYTES,
@@ -1755,14 +1755,16 @@ function refuseStoppedMove(boardPath: string, gitDir: string, isUnready: boolean
   const [branch = "", from = ""] = record.trim().split(" ");
   // The undo waits for what someone has not finished, which has a message of its own; or it could not finish.
   if (branch === currentBranch(boardPath) && isUnready) return;
-  if (branch === currentBranch(boardPath)) throw new BoardGitError("GIT_BUSY", "another git process is using this repository — retry once it finishes", { details: { retryable: true } });
+  const lock = path.join(gitDir, "index.lock");
+  if (branch === currentBranch(boardPath)) throw gitBusy(existsSync(lock) ? lock : undefined);
   const git = `git -C ${shellToken(boardPath)}`;
   const isGone = runGit(boardPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).status !== 0;
   throw new BoardGitError("CONFLICT", `an update of '${branch}' was stopped part way in ${boardPath}, and its files may still be there; sync committed nothing and left it as it is`, {
     details: { reason: "stopped_update_waits", branch, path: boardPath },
     // Git carries what is not committed here along to the other board, where the next sync would share it.
-    help: "first commit every change of your own here, naming each file in both `git add` and `git commit` and nothing else, and finish any merge. " +
-      `Do not stash: that takes the stopped update's files along. Then run ${isGone ? `\`${git} branch ${shellToken(branch)} ${from}\` and \`${git} branch -u ${BOARD_REMOTE}/${shellToken(branch)} ${shellToken(branch)}\`, since that branch is gone, then ` : ""}` +
+    help: "if a merge is in progress, finish it first: `git add` each file you resolved, then `git commit --no-edit`. Then commit every other change of your own here, " +
+      "naming each file in both `git add` and `git commit`. Never use `git add -A` or a stash, which take the stopped update's files along. " +
+      `Then run ${isGone ? `\`${git} branch ${shellToken(branch)} ${from}\` and \`${git} branch -u ${BOARD_REMOTE}/${shellToken(branch)} ${shellToken(branch)}\`, since that branch is gone, then ` : ""}` +
       `\`${git} checkout ${shellToken(branch)}\` and re-run sync, which undoes it; then switch back`,
   });
 }
@@ -2616,7 +2618,7 @@ export function push(
  */
 export function pushBoardUpstream(top: string): void {
   assertNoPrivateStateOutgoing(top, `refs/heads/${BOARD_BRANCH}`, { ...PUSH_BACKSTOP, base: remoteRefIfPresent(top, BOARD_BRANCH) });
-  mustGit(top, ["push", "-u", BOARD_REMOTE, BOARD_BRANCH], { timeoutMs: PUSH_TIMEOUT_MS });
+  mustGit(top, ["push", "-u", BOARD_REMOTE, `refs/heads/${BOARD_BRANCH}:refs/heads/${BOARD_BRANCH}`], { timeoutMs: PUSH_TIMEOUT_MS });
 }
 
 /**

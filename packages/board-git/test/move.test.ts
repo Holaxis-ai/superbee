@@ -129,6 +129,7 @@ test("settleStoppedMove: what a killed run left in the Git directory stops nothi
     assert.equal(read(board, "old.txt"), LONG("OLD old.txt"));
     assert.deepEqual(kept(gitDir), ["index.lock", "superbee-move"]);
     assert.equal(pullBoard(board).swallowed, "busy");
+    assert.throws(() => stageAndCommit(board), (error: { code: string; details?: Record<string, unknown> }) => error.code === "GIT_BUSY" && error.details?.lock_path === path.join(gitDir, "index.lock"));
     rmSync(path.join(gitDir, "index.lock"));
     const head = git(board, ["rev-parse", "HEAD"]);
     assert.equal(pullBoard(board).swallowed, "busy");

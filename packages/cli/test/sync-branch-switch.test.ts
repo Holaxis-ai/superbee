@@ -251,7 +251,7 @@ test("sync: with an update of another board stopped part way it shares nothing h
         assert.equal(originRefs(scene), before, "nothing was pushed");
       }
       const { err } = await runSync(scene);
-      assert.match(err!.help!, /^first commit every change of your own here, naming each file in both `git add` and `git commit`/);
+      assert.match(err!.help!, /^if a merge is in progress, finish it first.* commit every other change of your own here, naming each file in both `git add` and `git commit`/);
       git(board, ["add", "--", ...Object.keys(own)]);
       git(board, ["commit", "-qm", "mine", "--", ...Object.keys(own)]);
       const commands = [...err!.help!.matchAll(/`(git -C [^`]+)`/g)].map((match) => match[1]!);

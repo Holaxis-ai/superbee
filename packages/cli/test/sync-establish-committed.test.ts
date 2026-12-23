@@ -390,6 +390,23 @@ test("sync --establish --yes on a committed folder: files-not-history board bran
 
 // ── idempotence ───────────────────────────────────────────────────────────────
 
+test("sync --establish --yes works in a project that has a tag named board", async () => {
+  const topo = await makeCommittedFolderTopology();
+  const { home, cleanup } = await tempHome();
+  try {
+    git(topo.a.root, ["tag", "board"]);
+    const { err } = await runSync(home, ["--establish", "--yes", "--dir", topo.a.root]);
+    assert.equal(err, undefined, err?.message);
+    const shared = git(topo.origin, ["rev-parse", "refs/heads/board"]).trim();
+    assert.notEqual(shared, git(topo.a.root, ["rev-parse", "refs/tags/board"]).trim());
+    assert.match(git(topo.origin, ["ls-tree", "-r", "--name-only", "refs/heads/board"]), /^index\.md$/m);
+    assert.equal(git(topo.a.root, ["config", "branch.board.merge"]).trim(), "refs/heads/board");
+  } finally {
+    await topo.cleanup();
+    await cleanup();
+  }
+});
+
 test("sync --establish --yes is idempotent: re-run and teammate-run both report already established (exit 0)", async () => {
   const topo = await makeCommittedFolderTopology();
   const { home, cleanup } = await tempHome();
