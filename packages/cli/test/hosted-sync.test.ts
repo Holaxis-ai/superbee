@@ -11,7 +11,8 @@ import { publications, initialArtifactOwner, admitArtifactRecord } from "../src/
 import test from "node:test";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
-import { chmod, cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import fileSystem, { chmod, cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -1494,6 +1495,40 @@ test("an unchanged checkout checkpoint leaves the private file in place but repa
   await rm(file, { recursive: true });
   await save();
   assert.equal(JSON.parse(await readFile(file, "utf8")).root, "def");
+});
+
+test("a same-size edit as the checkpoint read closes invalidates the comparison", async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), "sb-checkpoint-drift-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const id = "719c45da-491c-4a01-a16c-dc540ad90f12";
+  const file = path.join(checkoutDir(home, id), PROJECTION_FILE);
+  const save = projectionCheckpoint(home, id, { files: {}, root: "abc" });
+  await save();
+  const original = await readFile(file, "utf8");
+  await utimes(file, 100, 100);
+  const open = fileSystem.open;
+  let edited = false;
+  const hook = t.mock.method(fileSystem, "open", async (...args: Parameters<typeof open>) => {
+    const handle = await open(...args);
+    if (args[0] === file && !edited) {
+      const close = handle.close.bind(handle);
+      handle.close = async () => {
+        await close();
+        await writeFile(file, original.replace("abc", "xyz"));
+        edited = true;
+      };
+    }
+    return handle;
+  });
+  syncBuiltinESMExports();
+  try {
+    await save();
+  } finally {
+    hook.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.ok(edited);
+  assert.equal(await readFile(file, "utf8"), original);
 });
 
 /** The checkout's projection record file, read and written as JSON. */

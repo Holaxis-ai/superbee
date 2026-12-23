@@ -8,6 +8,7 @@ export type { UserStateEnvironment, UserStatePolicy } from "./runtime-types.js";
 // superseded root; setup only checks whether one holds state.
 import { randomBytes } from "node:crypto";
 import {
+  type BigIntStats,
   chmodSync,
   closeSync,
   constants,
@@ -125,7 +126,7 @@ interface PrivateStateStatus {
   isSymbolicLink(): boolean;
 }
 
-function sameFileIdentity(left: PrivateStateStatus, right: PrivateStateStatus): boolean {
+function sameFileIdentity(left: PrivateStateStatus | BigIntStats, right: PrivateStateStatus | BigIntStats): boolean {
   return left.dev === right.dev && left.ino === right.ino;
 }
 
@@ -134,21 +135,19 @@ export function privateStateEntryIsSafe(
   kind: "directory" | "file",
   input?: UserStateInput,
 ): boolean {
-  if (status.isSymbolicLink() || (kind === "directory" ? !status.isDirectory() : !status.isFile())) return false;
-  if (!currentPrivateStateHost().enforcePrivateMode) return true;
-  const currentUid = currentPrivateStateHost().currentUid();
-  return (status.mode & 0o077) === 0 && (currentUid === undefined || status.uid === currentUid);
+  return privateStateEntryIsOwned(status, kind, input)
+    && (!currentPrivateStateHost().enforcePrivateMode || (status.mode & 0o077) === 0);
 }
 
 function privateStateEntryIsOwned(
-  status: PrivateStateStatus,
+  status: PrivateStateStatus | BigIntStats,
   kind: "directory" | "file",
   input?: UserStateInput,
 ): boolean {
   if (status.isSymbolicLink() || (kind === "directory" ? !status.isDirectory() : !status.isFile())) return false;
   if (!currentPrivateStateHost().enforcePrivateMode) return true;
   const currentUid = currentPrivateStateHost().currentUid();
-  return currentUid === undefined || status.uid === currentUid;
+  return currentUid === undefined || Number(status.uid) === currentUid;
 }
 
 async function assertRealDirectory(directory: string): Promise<void> {
@@ -552,15 +551,16 @@ async function matchesPrivateRecord(input: UserStateInput, root: string, file: s
   if (size > limit) return false;
   try {
     await assertPrivateDirectoryChain(root, file, input);
-    const before = await lstat(file);
-    if (before.size !== size || !privateStateEntryIsSafe(before, "file", input)) return false;
+    const before = await lstat(file, { bigint: true });
+    if (before.size !== BigInt(size) || !privateStateEntryIsOwned(before, "file", input)) return false;
     if (currentPrivateStateHost().enforcePrivateMode) {
-      if ((before.mode & 0o7777) !== FILE_MODE || ((await lstat(dirname(file))).mode & 0o7777) !== DIR_MODE) return false;
+      if ((Number(before.mode) & 0o7777) !== FILE_MODE || ((await lstat(dirname(file))).mode & 0o7777) !== DIR_MODE) return false;
     }
     const bytes = await boundedLocalFileBytes(file, size);
     if (!bytes.equals(Buffer.from(content))) return false;
-    const after = await lstat(file);
-    return sameFileIdentity(before, after) && before.mode === after.mode && before.uid === after.uid && after.nlink === 1;
+    const after = await lstat(file, { bigint: true });
+    return sameFileIdentity(before, after) && before.mode === after.mode && before.uid === after.uid && after.nlink === 1n
+      && before.size === after.size && before.mtimeNs === after.mtimeNs && before.ctimeNs === after.ctimeNs;
   } catch {
     return false;
   }
