@@ -12,7 +12,7 @@ import test from "node:test";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { syncBuiltinESMExports } from "node:module";
-import fileSystem, { chmod, cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
+import fileSystem, { chmod, cp, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -1469,9 +1469,6 @@ test("an unchanged checkout checkpoint leaves the private file in place but repa
   await save();
   assert.equal((await stat(file)).mtimeMs, prior.mtimeMs);
 
-  // A new session must establish its durable baseline even when it inherits equal bytes.
-  await projectionCheckpoint(home, id, record)();
-  assert.notEqual((await stat(file)).mtimeMs, prior.mtimeMs);
   await writeFile(file, original.replace("abc", "xyz"));
   await save();
   assert.equal(await readFile(file, "utf8"), original);
@@ -1488,13 +1485,19 @@ test("an unchanged checkout checkpoint leaves the private file in place but repa
   await save();
   assert.equal(await readFile(file, "utf8"), original);
 
-  await unlink(file);
+  // Block the new session's first rename. Restoring equal bytes cannot turn the failed
+  // baseline into a success. The retry must publish, even though the content matches.
+  const next = projectionCheckpoint(home, id, record);
+  const moved = path.join(home, "previous");
+  await utimes(file, 100, 100);
+  await rename(file, moved);
   await mkdir(file);
-  record.root = "def";
-  await assert.rejects(save);
+  await assert.rejects(next);
   await rm(file, { recursive: true });
-  await save();
-  assert.equal(JSON.parse(await readFile(file, "utf8")).root, "def");
+  await rename(moved, file);
+  await next();
+  assert.notEqual((await stat(file)).mtimeMs, prior.mtimeMs);
+  assert.equal(await readFile(file, "utf8"), original);
 });
 
 test("a same-size edit as the checkpoint read closes invalidates the comparison", async (t) => {
