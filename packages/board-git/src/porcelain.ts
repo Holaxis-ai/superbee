@@ -1761,7 +1761,7 @@ function refuseStoppedMove(boardPath: string, gitDir: string, isUnready: boolean
   throw new BoardGitError("CONFLICT", `an update of '${branch}' was stopped part way in ${boardPath}, and its files may still be there; sync committed nothing and left it as it is`, {
     details: { reason: "stopped_update_waits", branch, path: boardPath },
     // Git carries what is not committed here along to the other board, where the next sync would share it.
-    help: "first commit every change of your own here, naming each file in both `git add` and `git commit` and nothing else, and finish any merge. " +
+    help: "first commit every change of your own here, naming each file in both `git add` and `git commit` and nothing else, and finish any merge with a plain `git commit`, never `git add -A`, which takes the stopped update's files along. " +
       `Do not stash: that takes the stopped update's files along. Then run ${isGone ? `\`${git} branch ${shellToken(branch)} ${from}\` and \`${git} branch -u ${BOARD_REMOTE}/${shellToken(branch)} ${shellToken(branch)}\`, since that branch is gone, then ` : ""}` +
       `\`${git} checkout ${shellToken(branch)}\` and re-run sync, which undoes it; then switch back`,
   });
@@ -2616,7 +2616,7 @@ export function push(
  */
 export function pushBoardUpstream(top: string): void {
   assertNoPrivateStateOutgoing(top, `refs/heads/${BOARD_BRANCH}`, { ...PUSH_BACKSTOP, base: remoteRefIfPresent(top, BOARD_BRANCH) });
-  mustGit(top, ["push", "-u", BOARD_REMOTE, BOARD_BRANCH], { timeoutMs: PUSH_TIMEOUT_MS });
+  mustGit(top, ["push", "-u", BOARD_REMOTE, `refs/heads/${BOARD_BRANCH}:refs/heads/${BOARD_BRANCH}`], { timeoutMs: PUSH_TIMEOUT_MS });
 }
 
 /**

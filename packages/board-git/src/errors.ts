@@ -200,11 +200,11 @@ export function classifyGitError(f: GitFailure): BoardGitError {
     });
   }
   if (/index\.lock|Another git process seems to be running/i.test(text)) {
-    return new BoardGitError(
-      "GIT_BUSY",
-      "another git process is using this repository — retry once it finishes",
-      { details: { op, retryable: true } },
-    );
+    const lock = /'([^'\n]+\.lock)'/.exec(text)?.[1];
+    return new BoardGitError("GIT_BUSY", "another git process is using this repository — retry once it finishes", {
+      details: { op, retryable: true, ...(lock === undefined ? {} : { lock_path: lock }) },
+      ...(lock === undefined ? {} : { help: `if it stays busy and no git command is running, one that was stopped left ${lock} behind: delete that file, then retry` }),
+    });
   }
   if (
     op === "push" &&

@@ -508,6 +508,9 @@ test("GIT_BUSY: a held index.lock yields a structured RETRY envelope, never a ra
       assert.equal(err.details?.retryable, true, "the structured-retry signal");
       // exit/envelope projection: the CLI's parity table (test/board-git-errors.test.ts).
       assert.doesNotMatch(err.message, /fatal:|Unable to create/i, "no raw git strand");
+      const lockPath = String(err.details?.lock_path);
+      assert.ok(existsSync(lockPath) && lockPath.endsWith("index.lock"), "the file a stopped git leaves is named");
+      assert.ok(err.help?.includes(lockPath));
     } finally {
       lock.release();
     }
