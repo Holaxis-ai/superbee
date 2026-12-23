@@ -114,7 +114,7 @@ Usage:
   superbee sync [--pull-only] [--dir <path>] [--limit <n>] [--json]
   superbee sync --establish [--yes] [--dir <path>] [--json]
   superbee sync --inspect --doc <id|path> [--out <file>] [--dir <path>] [--json]
-  superbee sync --resolve take|revise --doc <id|path> [--dir <path>] [--json]
+  superbee sync --resolve take|revise --doc <id|path> --copy <name> [--dir <path>] [--json]
 
 Before first publication, check whether the intended remote repository exists, then whether
 origin/board exists. Superbee does not create the remote repository. If the repository is
@@ -189,8 +189,8 @@ saving any unsent edit in the document as a new copy, which it names. \`--resolv
 the document as it is now, so edit it to the result you want first, or write it again if it was deleted. It
 is refused while the document equals its upstream version and does not hold your copy: after a merge
 is pushed, or to drop a lost claim, use take, which then leaves the document unchanged.
-Each removes one saved copy, oldest first; while a later copy waits, take leaves the document
-alone. Neither commits or pushes: the next \`sync\` shares the result. A file that is not a
+Each settles the one saved copy that \`--copy\` names, or nothing, so run the command \`--inspect\` prints;
+while other copies wait, take leaves the document alone. Neither commits or pushes: the next \`sync\` shares the result. A file that is not a
 document (a JSON snapshot, say) takes the same verbs by its full path, \`--doc feeds/a.json\`:
 \`--inspect\` shows each side's size and sha256 and its text when it is UTF-8. When a document id and
 a file share a name, the id means the document. A reserved file (index.md, log.md) has no verbs:
@@ -273,9 +273,10 @@ Options:
                        Show a saved conflict: your saved version and the teammate's
                        (--inspect <id> is an alias; --out <file> writes theirs whole). A file
                        that is not a document is named by its full path, e.g. feeds/a.json
-  --resolve take|revise --doc <id|path>
+  --resolve take|revise --doc <id|path> --copy <name>
                        Settle a saved conflict: take keeps theirs, revise keeps the file as
-                       you edited it; sync then pushes it
+                       you edited it; sync then pushes it. --inspect prints the command, with
+                       the name of the copy it showed
   --dir <path>         Directory to run sync from (default: the cwd) — must be inside a git repo
   --limit <n>          Cap the incoming-delta row list to <n> rows (default: 20; 0 = unlimited)
   --json               Emit compact JSON instead of TOON
@@ -513,6 +514,7 @@ export function parseSyncArgs(argv: string[]) {
           inspect: { type: "string" },
           resolve: { type: "string" },
           doc: { type: "string" },
+          copy: { type: "string" },
           "accept-deletes": { type: "string" },
           "restore-deletes": { type: "boolean" },
           "take-host-deletions": { type: "string" },

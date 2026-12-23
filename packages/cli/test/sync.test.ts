@@ -18,6 +18,7 @@
 //      `withHome`) — per-machine credential/state separation is a real thing to model even
 //      though the keying alone would now keep the files apart.
 import test from "node:test";
+import { shownCopy } from "./support/shown-copy.js";
 import assert from "node:assert/strict";
 import { chmod, mkdtemp, rm, rename, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
@@ -800,7 +801,7 @@ test("sync: a named board (board-<name>) syncs from a standalone clone without t
     assert.equal(inspected.err, undefined, inspected.err?.message);
     assert.match(inspected.out, new RegExp(`origin/${name} \\(as of the last fetch\\)`));
     assert.match(inspected.out, /Writer wins the race/);
-    const taken = await runSync(homes[1]!, ["--dir", reader, "--resolve", "take", "--doc", "tasks/seed-one"]);
+    const taken = await runSync(homes[1]!, ["--dir", reader, "--resolve", "take", "--doc", "tasks/seed-one", "--copy", await shownCopy(runSync, homes[1]!, "tasks/seed-one", reader)]);
     assert.equal(taken.err, undefined, taken.err?.message);
     assert.equal((await runSync(homes[1]!, ["--dir", reader])).err, undefined);
     assert.match(git(topo.origin, ["show", `${name}:tasks/seed-one.md`]), /Writer wins the race/);

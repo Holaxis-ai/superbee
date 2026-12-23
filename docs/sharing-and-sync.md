@@ -67,11 +67,12 @@ the same reported repair when it finds either entry missing.
 ## Conflicts
 
 When a document changed on both sides, sync converges: your teammate's version is kept, and yours
-is saved to an export file. `sync --inspect --doc <id>` shows both and says what to run next:
+is saved to an export file. `sync --inspect --doc <id>` shows both and prints what to run next. Use the
+printed commands: each names the saved copy you were shown, so it cannot settle a different one.
 
-- **Keep theirs:** `sync --resolve take --doc <id>`.
+- **Keep theirs:** run the printed `sync --resolve take` command.
 - **Anything else:** edit the document to the result you want, or write it again if it was deleted, then
-  run `sync --resolve revise --doc <id>` and `sync`.
+  run the printed `sync --resolve revise` command, and `sync`.
 
 Any other file (a JSON snapshot, say) works the same way by its path. For `index.md` and `log.md`,
 merge what you need from the saved copy by hand, then delete it. Until a conflict is settled, `status` reports it as needing a decision.

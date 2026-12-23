@@ -291,7 +291,7 @@ export function requestsHostedVerb(argv: readonly string[]): boolean {
   return argv.some((token) => ["--inspect", "--resolve", "--doc", "--accept-deletes", "--restore-deletes", "--take-host-deletions", "--replace-links", "--max-documents"].some((flag) => token === flag || token.startsWith(`${flag}=`)));
 }
 
-const GIT_ONLY_FLAGS = ["establish", "pull-only", "yes", "migrate"] as const;
+const GIT_ONLY_FLAGS = ["establish", "pull-only", "yes", "migrate", "copy"] as const;
 
 interface HostedValues {
   "accept-deletes"?: string;

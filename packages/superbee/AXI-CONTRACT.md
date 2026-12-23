@@ -456,8 +456,12 @@ matching a saved copy are that copy; each conflicted file gets one saved copy pe
 final local version when the local tip has the file, otherwise the last stop's copy, and racing
 processes saving a copy each keep theirs. Copies are kept per clone folder, so a known limit is that
 moving a clone leaves them under the old key, unreported. `--inspect` and `--resolve` take a
-document's copies oldest first, name the rest in `later_copies`, and a `take` while a later copy
-waits leaves the document alone. Each new conflict row's `next` and the error's help, which turn end
+document's copies oldest first, name the rest in `other_copies`, and a `take` while another copy
+waits leaves the document alone. `--resolve` takes `--copy`, a digest of a saved copy's bytes, and
+settles exactly that copy: every printed command has it, and a row's `saved_at` and `discard` are about
+one and the same copy. Without it, or with one that is no longer there because the command ran twice or
+someone else settled that copy, it is CONFLICT `reason: copy_not_named` (exit 5) and changes nothing.
+It takes the locks a `sync` and a document write hold, and is GIT_BUSY when one outlasts the wait. Each new conflict row's `next` and the error's help, which turn end
 repeats, name `--inspect`. It shows both versions and where each is, `claim_lost` and
 `frontmatter_differs` as facts, and two choices: `take`, or `revise` after editing the document to
 the wanted result (or writing it again if it was deleted), then `sync`. `--resolve revise` exits 5

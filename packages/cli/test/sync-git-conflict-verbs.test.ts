@@ -10,6 +10,7 @@ import { settleAsPrinted } from "./support/printed-steps.js";
 import { withIsolatedUserEnv } from "./support/user-env.js";
 
 import { sync } from "../src/commands/sync.js";
+import { shownCopy } from "./support/shown-copy.js";
 import { doc } from "../src/commands/doc.js";
 import { CliError } from "../src/errors.js";
 import { bundleKey, syncExportsDir } from "../src/cursor.js";
@@ -134,7 +135,7 @@ test("--resolve take keeps the teammate's version, discards the saved copy, and 
   const { topo, homeB, cleanup } = await conflicted();
   try {
     const before = await readBoardFile(topo.b, "tasks/seed-one.md");
-    const taken = await runSync(homeB, ["--resolve", "take", "--doc", "tasks/seed-one", "--dir", topo.b.root, "--json"]);
+    const taken = await runSync(homeB, ["--resolve", "take", "--doc", "tasks/seed-one", "--copy", await shownCopy(runSync, homeB, "tasks/seed-one", topo.b.root), "--dir", topo.b.root, "--json"]);
     assert.equal(taken.err, undefined, taken.err?.message);
     const record = JSON.parse(taken.out) as Record<string, any>;
     assert.equal(record.choice, "take");
@@ -175,7 +176,7 @@ test("--resolve revise records the document as it was edited, and the next sync 
     const edited = await runDoc(homeB, ["update", "tasks/seed-one", "--body-file", merged, "--dir", topo.b.board]);
     assert.equal(edited.err, undefined, edited.err?.message);
 
-    const revised = await runSync(homeB, ["--resolve", "revise", "--doc", "tasks/seed-one", "--dir", topo.b.root, "--json"]);
+    const revised = await runSync(homeB, ["--resolve", "revise", "--doc", "tasks/seed-one", "--copy", await shownCopy(runSync, homeB, "tasks/seed-one", topo.b.root), "--dir", topo.b.root, "--json"]);
     assert.equal(revised.err, undefined, revised.err?.message);
     const record = JSON.parse(revised.out) as Record<string, any>;
     assert.equal(record.choice, "revise");
@@ -278,7 +279,7 @@ test("--resolve take restores the teammate's version over an edit made since the
   try {
     const theirs = git(topo.b.board, ["show", "refs/remotes/origin/board:tasks/seed-one.md"]);
     await modifyBoardDoc(topo.b, "tasks/seed-one", { body: "# Seed one\n\nAn edit after the conflict.\n" });
-    const taken = await runSync(homeB, ["--resolve", "take", "--doc", "tasks/seed-one", "--dir", topo.b.root, "--json"]);
+    const taken = await runSync(homeB, ["--resolve", "take", "--doc", "tasks/seed-one", "--copy", await shownCopy(runSync, homeB, "tasks/seed-one", topo.b.root), "--dir", topo.b.root, "--json"]);
     assert.equal(taken.err, undefined, taken.err?.message);
     const record = JSON.parse(taken.out) as Record<string, any>;
     assert.equal(record.file_state, "restored");
@@ -300,7 +301,7 @@ test("--resolve revise refuses while a document the teammate deleted is still ab
     assert.equal((await runSync(homeA, ["--dir", topo.a.root])).err, undefined);
     await modifyBoardDoc(topo.b, "tasks/seed-one", { body: "# Seed one\n\nB kept working.\n" });
     assert.equal((await runSync(homeB, ["--dir", topo.b.root])).err?.exitCode, 5);
-    const revised = await runSync(homeB, ["--resolve", "revise", "--doc", "tasks/seed-one", "--dir", topo.b.root]);
+    const revised = await runSync(homeB, ["--resolve", "revise", "--doc", "tasks/seed-one", "--copy", await shownCopy(runSync, homeB, "tasks/seed-one", topo.b.root), "--dir", topo.b.root]);
     assert.equal(revised.err?.code, "CONFLICT");
     assert.ok(existsSync(exportPathFor(topo, homeB, "tasks/seed-one.md")), "the saved copy survives the refusal");
   } finally {

@@ -11,6 +11,10 @@ import path from "node:path";
 import { withIsolatedUserEnv } from "./support/user-env.js";
 
 import { sync } from "../src/commands/sync.js";
+import { shownCopy } from "./support/shown-copy.js";
+import { withSyncFolderLock } from "../src/commands/sync/folder-lock.js";
+import { cliFilesystemRuntime } from "../src/filesystem-runtime.js";
+import { boardGitCommonDir } from "@superbee/board-git";
 import { doc } from "../src/commands/doc.js";
 import { status } from "../src/commands/status.js";
 import { buildBoardBlock } from "../src/commands/home.js";
@@ -160,6 +164,85 @@ test("a pull-only sync names the unresolved conflict without failing", async () 
   }
 });
 
+/** The command `--inspect` prints for a choice, about the copy it shows. */
+const printed = async (f: Fixture, choice: "take" | "revise"): Promise<string[]> =>
+  ["--resolve", choice, "--doc", ID, "--copy", await shownCopy(runSync, f.homeB, ID, f.topo.b.root), "--dir", f.topo.b.root, "--json"];
+
+test("a resolve command settles only the copy it was printed for", async () => {
+  const f = await fixture();
+  try {
+    for (const n of [1, 2]) await f.collide(ID, { body: `# Seed one\n\nA${n}.\n` }, { body: `# Seed one\n\nB${n}.\n` });
+    const first = path.join(exportsOf(f.topo, f.homeB), `${ID}.md`);
+    const [row] = (await syncBlock(f.topo, f.homeB)).sync.conflicts === 1 ? (JSON.parse((await runSync(f.homeB, ["--dir", f.topo.b.root, "--json"])).out).saved_conflicts.rows as Record<string, string>[]) : [];
+    assert.equal(row!.saved_at, first, "the row names the copy its commands are about");
+    const [take, revise] = [await printed(f, "take"), await printed(f, "revise")];
+    assert.ok(row!.discard!.includes(`--copy ${take[5]!}`));
+    const texts = async () => (await inspect(f)).local.content as string;
+    assert.match(await texts(), /B1/);
+
+    const unnamed = await runSync(f.homeB, ["--resolve", "take", "--doc", ID, "--dir", f.topo.b.root]);
+    assert.equal(unnamed.err?.details?.reason, "copy_not_named");
+    assert.equal((await runSync(f.homeB, take)).err, undefined);
+    assert.equal(existsSync(first), false);
+    // The same command again, the other choice for the same copy, and one typed without a copy.
+    for (const again of [take, revise, ["--resolve", "take", "--doc", ID, "--dir", f.topo.b.root]]) {
+      const refused = await runSync(f.homeB, again);
+      assert.equal(refused.err?.exitCode, 5);
+      assert.equal(refused.err?.details?.reason, "copy_not_named");
+      assert.match(await texts(), /B2/, "the copy nobody read is still there");
+    }
+    assert.equal((await runSync(f.homeB, await printed(f, "take"))).err, undefined);
+    assert.equal((await runSync(f.homeB, take)).err?.code, "NOT_FOUND");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("the discard command of a row works when an older copy is already in the document", async () => {
+  const f = await fixture();
+  try {
+    for (const n of [1, 2]) await f.collide(ID, { body: `# Seed one\n\nA${n}.\n` }, { body: `# Seed one\n\nB${n}.\n` });
+    await writeFile(path.join(f.topo.b.board, `${ID}.md`), await readFile(path.join(exportsOf(f.topo, f.homeB), `${ID}.md`)));
+    const rows = JSON.parse((await runSync(f.homeB, ["--dir", f.topo.b.root, "--pull-only", "--json"])).out).saved_conflicts.rows as Record<string, string>[];
+    assert.match(await readFile(rows[0]!.saved_at!, "utf8"), /B2/);
+    const settled = await runSync(f.homeB, rows[0]!.discard!.split(" sync ")[1]!.split(" "));
+    assert.equal(settled.err, undefined, settled.err?.message);
+    assert.equal(existsSync(rows[0]!.saved_at!), false);
+    assert.match(await readBoardFile(f.topo.b, `${ID}.md`), /B1/, "the document is left as it is");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a resolve waits for a running sync, and for a document write", async () => {
+  const f = await fixture();
+  try {
+    const { board } = f.topo.b;
+    const holds: Record<string, (body: () => Promise<void>) => Promise<unknown>> = {
+      sync: (body) => withSyncFolderLock(boardGitCommonDir(board)!, 1000, body),
+      write: (body) => cliFilesystemRuntime().withRootMutationLock(board, body),
+    };
+    for (const [what, hold] of Object.entries(holds)) {
+      await f.collide(ID, { body: `# Seed one\n\nA ${what}.\n` }, { body: `# Seed one\n\nB ${what}.\n` });
+      const take = await printed(f, "take");
+      await withIsolatedUserEnv(f.homeB, async () => {
+        let release = (): void => {};
+        const held = new Promise<void>((resolve) => { release = resolve; });
+        let holder: Promise<unknown> | undefined;
+        await new Promise<void>((entered) => { holder = hold(async () => { entered(); await held; }); });
+        let settled = false;
+        const done = sync(take, { stdout: () => {} }).then(() => { settled = true; });
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        assert.equal(settled, false, what);
+        release();
+        await Promise.all([holder, done]);
+      });
+    }
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("a repeat conflict on one document keeps both saved copies, and each is settled in turn", async () => {
   const f = await fixture();
   try {
@@ -184,27 +267,27 @@ test("a repeat conflict on one document keeps both saved copies, and each is set
     const shown = await runSync(f.homeB, ["--inspect", "--doc", ID, "--dir", f.topo.b.root, "--json"]);
     const inspected = JSON.parse(shown.out) as Record<string, any>;
     assert.match(inspected.local.content, /B first/);
-    assert.deepEqual(inspected.later_copies, [newest]);
+    assert.deepEqual(inspected.other_copies, [newest]);
 
     const current = await readBoardFile(f.topo.b, `${ID}.md`);
 
     const workingFile = path.join(f.topo.b.board, `${ID}.md`);
     await rm(workingFile);
-    const absent = await runSync(f.homeB, ["--resolve", "revise", "--doc", ID, "--dir", f.topo.b.root]);
+    const absent = await runSync(f.homeB, await printed(f, "revise"));
     assert.equal(absent.err?.exitCode, 5);
     assert.match(absent.err?.message ?? "", /use take, which discards this copy/);
     assert.equal(existsSync(workingFile), false);
     await writeFile(workingFile, current);
 
-    const dropped = await runSync(f.homeB, ["--resolve", "take", "--doc", ID, "--dir", f.topo.b.root, "--json"]);
+    const dropped = await runSync(f.homeB, await printed(f, "take"));
     assert.equal(dropped.err, undefined, dropped.err?.message);
-    assert.deepEqual(JSON.parse(dropped.out).later_copies, [newest]);
+    assert.deepEqual(JSON.parse(dropped.out).other_copies, [newest]);
     assert.equal(existsSync(primary), false);
     assert.equal(existsSync(newest), true, "settling one copy leaves the other");
     assert.equal((await syncBlock(f.topo, f.homeB)).sync.state, "needs_decision");
 
     assert.equal((await runDoc(f.homeB, ["update", ID, "--body-file", (await inspect(f)).local.saved_body, "--dir", f.topo.b.root])).err, undefined);
-    assert.equal((await runSync(f.homeB, ["--resolve", "revise", "--doc", ID, "--dir", f.topo.b.root])).err, undefined);
+    assert.equal((await runSync(f.homeB, await printed(f, "revise"))).err, undefined);
     assert.equal((await runSync(f.homeB, ["--dir", f.topo.b.root])).err, undefined);
     assert.equal(existsSync(newest), false);
     assert.match(git(f.topo.origin, ["show", `board:${ID}.md`]), /B second/);
@@ -220,7 +303,7 @@ test("taking an earlier copy leaves the document alone while a later copy waits"
     await f.collide(ID, { body: "# Seed one\n\nA first.\n" }, { body: "# Seed one\n\nB first.\n" });
     await f.collide(ID, { body: "# Seed one\n\nA second.\n" }, { body: "# Seed one\n\nB second.\n" });
     await modifyBoardDoc(f.topo.b, ID, { body: "# Seed one\n\nMerged by hand.\n" });
-    const dropped = await runSync(f.homeB, ["--resolve", "take", "--doc", ID, "--dir", f.topo.b.root, "--json"]);
+    const dropped = await runSync(f.homeB, await printed(f, "take"));
     assert.equal(dropped.err, undefined, dropped.err?.message);
     assert.equal(JSON.parse(dropped.out).file_state, "unchanged");
     assert.match(await readBoardFile(f.topo.b, `${ID}.md`), /Merged by hand/);
@@ -233,10 +316,10 @@ test("every settled route stops the report: take, revise, your version written b
   const yours = { body: "# Seed one\n\nB's half.\n" };
   const theirs = { body: "# Seed one\n\nA's half.\n" };
   const routes: Record<string, (f: Fixture) => Promise<void>> = {
-    take: async (f) => void assert.equal((await runSync(f.homeB, ["--resolve", "take", "--doc", ID, "--dir", f.topo.b.root])).err, undefined),
+    take: async (f) => void assert.equal((await runSync(f.homeB, ["--resolve", "take", "--doc", ID, "--copy", await shownCopy(runSync, f.homeB, ID, f.topo.b.root), "--dir", f.topo.b.root])).err, undefined),
     revise: async (f) => {
       await modifyBoardDoc(f.topo.b, ID, { body: "# Seed one\n\nMerged.\n" });
-      assert.equal((await runSync(f.homeB, ["--resolve", "revise", "--doc", ID, "--dir", f.topo.b.root])).err, undefined);
+      assert.equal((await runSync(f.homeB, ["--resolve", "revise", "--doc", ID, "--copy", await shownCopy(runSync, f.homeB, ID, f.topo.b.root), "--dir", f.topo.b.root])).err, undefined);
     },
     yours: async (f) => void assert.equal((await runDoc(f.homeB, ["update", ID, "--body-file", (await inspect(f)).local.saved_body, "--dir", f.topo.b.root])).err, undefined),
     removed: async (f) => {
@@ -300,7 +383,7 @@ test("a frontmatter difference is named, and a merge carries both people's work"
 
     // A merge: apply the field to the teammate's version, then record the result.
     assert.equal((await runDoc(f.homeB, ["update", "u/fm", "--title", "Bob's title", "--dir", f.topo.b.root])).err, undefined);
-    const revised = await runSync(f.homeB, ["--resolve", "revise", "--doc", "u/fm", "--dir", f.topo.b.root, "--json"]);
+    const revised = await runSync(f.homeB, ["--resolve", "revise", "--doc", "u/fm", "--copy", await shownCopy(runSync, f.homeB, "u/fm", f.topo.b.root), "--dir", f.topo.b.root, "--json"]);
     assert.equal(revised.err, undefined, revised.err?.message);
     assert.equal(existsSync(saved), false);
     assert.equal((await runSync(f.homeB, ["--dir", f.topo.b.root])).err, undefined);
@@ -317,7 +400,7 @@ test("--resolve revise refuses a document still equal to the teammate's, which w
   try {
     await f.collide(ID, { body: "# Seed one\n\nA's half.\n" }, { body: "# Seed one\n\nB's half.\n" });
     const saved = path.join(exportsOf(f.topo, f.homeB), `${ID}.md`);
-    const refused = await runSync(f.homeB, ["--resolve", "revise", "--doc", ID, "--dir", f.topo.b.root]);
+    const refused = await runSync(f.homeB, ["--resolve", "revise", "--doc", ID, "--copy", await shownCopy(runSync, f.homeB, ID, f.topo.b.root), "--dir", f.topo.b.root]);
     assert.equal(refused.err?.exitCode, 5);
     assert.equal(existsSync(saved), true);
     assert.match(refused.err?.help ?? "", /--resolve take/);
@@ -331,7 +414,7 @@ test("--resolve take settles in one step and names what it discards", async () =
   try {
     await f.collide(ID, { body: "# Seed one\n\nA's half.\n" }, { frontmatter: { title: "B's title" }, body: "# Seed one\n\nB's half.\n" });
     const saved = path.join(exportsOf(f.topo, f.homeB), `${ID}.md`);
-    const taken = await runSync(f.homeB, ["--resolve", "take", "--doc", ID, "--dir", f.topo.b.root, "--json"]);
+    const taken = await runSync(f.homeB, ["--resolve", "take", "--doc", ID, "--copy", await shownCopy(runSync, f.homeB, ID, f.topo.b.root), "--dir", f.topo.b.root, "--json"]);
     assert.equal(taken.err, undefined, taken.err?.message);
     assert.equal(JSON.parse(taken.out).discarded, saved, "take names what it discards, by the person's choice");
     assert.equal(existsSync(saved), false);
@@ -380,11 +463,11 @@ test("a hand merge pushes and exits 0, its copy stays listed, and take settles i
 
     const saved = path.join(exportsOf(f.topo, f.homeB), `${ID}.md`);
     const merged = await readBoardFile(f.topo.b, `${ID}.md`);
-    const refused = await runSync(f.homeB, ["--resolve", "revise", "--doc", ID, "--dir", f.topo.b.root]);
+    const refused = await runSync(f.homeB, ["--resolve", "revise", "--doc", ID, "--copy", await shownCopy(runSync, f.homeB, ID, f.topo.b.root), "--dir", f.topo.b.root]);
     assert.equal(refused.err?.exitCode, 5, "the document equals upstream and does not hold the copy");
     assert.match(refused.err?.help ?? "", /--resolve take/);
     assert.equal(existsSync(saved), true);
-    const taken = await runSync(f.homeB, ["--resolve", "take", "--doc", ID, "--dir", f.topo.b.root, "--json"]);
+    const taken = await runSync(f.homeB, ["--resolve", "take", "--doc", ID, "--copy", await shownCopy(runSync, f.homeB, ID, f.topo.b.root), "--dir", f.topo.b.root, "--json"]);
     assert.equal(taken.err, undefined, taken.err?.message);
     assert.equal(JSON.parse(taken.out).file_state, "unchanged");
     assert.equal(await readBoardFile(f.topo.b, `${ID}.md`), merged);
@@ -449,14 +532,14 @@ test("revise refuses on the upstream version whatever the clocks say", async () 
     // A restored backup makes the copy look old.
     const old = new Date(Date.now() - 86_400_000);
     await utimes(saved, old, old);
-    assert.equal((await runSync(f.homeB, ["--resolve", "revise", "--doc", ID, "--dir", f.topo.b.root])).err?.exitCode, 5);
+    assert.equal((await runSync(f.homeB, ["--resolve", "revise", "--doc", ID, "--copy", await shownCopy(runSync, f.homeB, ID, f.topo.b.root), "--dir", f.topo.b.root])).err?.exitCode, 5);
     assert.equal(existsSync(saved), true);
 
     // A teammate's later ordinary edit is an upstream version that holds none of B's words.
     await modifyBoardDoc(f.topo.a, ID, { body: "# Seed one\n\nA again.\n" });
     assert.equal((await runSync(f.homeA, ["--dir", f.topo.a.root])).err, undefined);
     assert.equal((await runSync(f.homeB, ["--dir", f.topo.b.root])).err, undefined);
-    assert.equal((await runSync(f.homeB, ["--resolve", "revise", "--doc", ID, "--dir", f.topo.b.root])).err?.exitCode, 5);
+    assert.equal((await runSync(f.homeB, ["--resolve", "revise", "--doc", ID, "--copy", await shownCopy(runSync, f.homeB, ID, f.topo.b.root), "--dir", f.topo.b.root])).err?.exitCode, 5);
     assert.equal(existsSync(saved), true);
   } finally {
     await f.cleanup();
@@ -533,7 +616,7 @@ test("a copy differing by owner and state is not settled by itself, and take set
     assert.equal(next.err, undefined, next.err?.message);
     assert.equal(existsSync(saved), true, "B's done status is on the board nowhere");
     assert.equal(JSON.parse(next.out).conflicts, 1);
-    assert.equal((await runSync(f.homeB, ["--resolve", "take", "--doc", ID, "--dir", f.topo.b.root])).err, undefined);
+    assert.equal((await runSync(f.homeB, ["--resolve", "take", "--doc", ID, "--copy", await shownCopy(runSync, f.homeB, ID, f.topo.b.root), "--dir", f.topo.b.root])).err, undefined);
     assert.equal(existsSync(saved), false);
   } finally {
     await f.cleanup();
@@ -630,7 +713,7 @@ test("take saves an unsent merge as a new copy and names it", async () => {
   try {
     await f.collide(ID, { body: "# Seed one\n\nA.\n" }, { body: "# Seed one\n\nB.\n" });
     await modifyBoardDoc(f.topo.b, ID, { body: "# Seed one\n\nHour of merging.\n" });
-    const taken = await runSync(f.homeB, ["--resolve", "take", "--doc", ID, "--dir", f.topo.b.root, "--json"]);
+    const taken = await runSync(f.homeB, ["--resolve", "take", "--doc", ID, "--copy", await shownCopy(runSync, f.homeB, ID, f.topo.b.root), "--dir", f.topo.b.root, "--json"]);
     assert.equal(taken.err, undefined, taken.err?.message);
     const receipt = JSON.parse(taken.out) as Record<string, any>;
     assert.equal(receipt.file_state, "restored");
@@ -639,7 +722,7 @@ test("take saves an unsent merge as a new copy and names it", async () => {
     assert.equal((await syncBlock(f.topo, f.homeB)).sync.saved_copies, 1, "the new copy stays listed");
 
     // Now the document is upstream's: the next take just settles the copy.
-    const again = await runSync(f.homeB, ["--resolve", "take", "--doc", ID, "--dir", f.topo.b.root, "--json"]);
+    const again = await runSync(f.homeB, ["--resolve", "take", "--doc", ID, "--copy", await shownCopy(runSync, f.homeB, ID, f.topo.b.root), "--dir", f.topo.b.root, "--json"]);
     assert.equal(JSON.parse(again.out).unsent_edit_saved_at, undefined);
     assert.equal(existsSync(receipt.unsent_edit_saved_at), false);
     assert.equal((await syncBlock(f.topo, f.homeB)).sync.state, "clean");
@@ -654,8 +737,8 @@ test("revise then take preserves the manual merge as a saved copy", async () => 
     await f.collide(ID, { body: "# Seed one\n\nA1.\n" }, { body: "# Seed one\n\nB1 unique.\n" });
     await f.collide(ID, { body: "# Seed one\n\nA2.\n" }, { body: "# Seed one\n\nB2.\n" });
     await modifyBoardDoc(f.topo.b, ID, { body: "# Seed one\n\nA2.\nB1 unique.\n" });
-    assert.equal((await runSync(f.homeB, ["--resolve", "revise", "--doc", ID, "--dir", f.topo.b.root])).err, undefined);
-    const taken = await runSync(f.homeB, ["--resolve", "take", "--doc", ID, "--dir", f.topo.b.root, "--json"]);
+    assert.equal((await runSync(f.homeB, await printed(f, "revise"))).err, undefined);
+    const taken = await runSync(f.homeB, await printed(f, "take"));
     assert.equal(taken.err, undefined, taken.err?.message);
     assert.match(await readFile(JSON.parse(taken.out).unsent_edit_saved_at, "utf8"), /A2\.\nB1 unique\./);
   } finally {
@@ -726,7 +809,7 @@ test("--inspect on a reserved file with a saved copy says so and gives the remov
 });
 
 test("home points at the row's real next step when a document's copy cannot be compared", () => {
-  const unsettled = [{ relPath: "tasks/big.md", id: "tasks/big", copies: [{ relPath: "tasks/big.md", file: "/x/tasks/big.md", bodyFile: null }], discardWith: "remove" as const, unreadable: true }];
+  const unsettled = [{ relPath: "tasks/big.md", id: "tasks/big", copies: [{ relPath: "tasks/big.md", file: "/x/tasks/big.md", bodyFile: null }], name: "", discardWith: "remove" as const, unreadable: true }];
   const { block } = buildBoardBlock({ state: "provisioned", cache: null, selfActors: [], unpushed: 0, uncommitted: 0, unsettled }, undefined, cliInvocation());
   const line = String((block as Record<string, unknown>).saved_conflicts);
   assert.doesNotMatch(line, /--inspect/);
