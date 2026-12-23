@@ -58,7 +58,9 @@ test("only complete unmodified verifier-owned values may become a fresh director
     const second = await materializeExport(verified, parent);
     assert.notEqual(second, directory);
     await rm(directory, { recursive: true }); await rm(second, { recursive: true });
-    const invalid = [ { ...whole() }, page("first"), whole(), whole(), whole() ];
+    const hiddenPage = Object.defineProperty(whole(), "page", { value: page("first").page });
+    assert.throws(() => exportProvenance(hiddenPage), ExportArchiveError);
+    const invalid = [ { ...whole() }, page("first"), whole(), whole(), whole(), hiddenPage ];
     invalid[2]!.entries[0]!.bytes[0] ^= 1;
     (invalid[3]!.source as { revision: number }).revision = 100;
     (invalid[4]!.entries[0] as { path: string }).path = "../outside";

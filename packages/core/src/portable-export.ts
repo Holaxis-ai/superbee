@@ -583,9 +583,12 @@ function rememberVerified(verified: VerifiedExport, manifests: ExportProvenance[
 // Byte views can be Buffers, subclasses or from another realm. Compare their contents
 // in archive order against the private copy already needed for placement.
 function matchesSnapshot(value: VerifiedExport, snapshot: VerifiedExport): boolean {
-  const { entries, ...metadata } = value;
-  const { entries: accepted, ...expected } = snapshot;
-  return isDeepStrictEqual(metadata, expected) && Array.isArray(entries) && entries.length === accepted.length
+  const { entries } = value;
+  const accepted = snapshot.entries;
+  return value.exportedAt === snapshot.exportedAt && value.bytes === snapshot.bytes
+    && isDeepStrictEqual(value.source, snapshot.source) && isDeepStrictEqual(value.counts, snapshot.counts)
+    && isDeepStrictEqual(value.page, snapshot.page)
+    && Array.isArray(entries) && entries.length === accepted.length
     && accepted.every(({ path, kind, bytes }, i) => {
       const entry = entries[i];
       return entry?.path === path && entry.kind === kind && types.isUint8Array(entry.bytes)
