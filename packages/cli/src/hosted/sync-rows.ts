@@ -122,7 +122,16 @@ export function unstorableHelp(sync: string): string {
   return `repair the documents named in the FRONTMATTER_ rows where they are stored; this client cannot store them. Then: ${sync}`;
 }
 
+/**
+ * True for a change that waits while something else is in its document's place. One the host may have
+ * already does not: it is looked up, and sent again if it never arrived.
+ */
+export const isKeptBack = (row: IntentRecord, obstructed: ReadonlySet<string>): boolean =>
+  obstructed.has(row.target) && (row.state === "refused" || (row.state === "pending" && row.attempts === 0));
+
 export interface RowInputs {
+  /** The scan's: documents with something other than their file at its path. */
+  readonly obstructed: ReadonlySet<string>;
   /** Files edited against a version the host has since changed or deleted (`folderConflicts`). */
   readonly folderConflicts?: readonly FolderConflict[];
   /** Unsettled intents after the push, in journal order. */
@@ -162,7 +171,8 @@ function withFindings(row: SyncRow, findings: HostedRowFindings | undefined): Sy
 /** One row per document, in a stable order: not-committed rows first, then by id. */
 export function buildRows(inputs: RowInputs): SyncRow[] {
   const byTarget = new Map<string, IntentRecord[]>();
-  for (const row of inputs.unsettled) byTarget.set(row.target, [...(byTarget.get(row.target) ?? []), row]);
+  // What is in a document's place is the reason its change waits, and that has a row of its own.
+  for (const row of inputs.unsettled) if (!isKeptBack(row, inputs.obstructed)) byTarget.set(row.target, [...(byTarget.get(row.target) ?? []), row]);
   // A pause (quota, sign-in, read-only) stops the push, so the documents after it wait on it.
   let pausedBy: SyncRow | null = null;
   for (const [id, rows] of byTarget) {
@@ -233,7 +243,7 @@ export function buildRows(inputs: RowInputs): SyncRow[] {
   for (const file of inputs.held) {
     const existing = out.get(file.id);
     if (existing && existing.state !== "committed") continue;
-    out.set(file.id, { id: file.id, state: "held", reason: file.reason, version: null, message: file.standalone ? file.message : `${file.message}. The file stays as it is and nothing is sent.` });
+    out.set(file.id, { id: file.id, state: "held", reason: file.reason, version: null, message: file.standalone ? file.message : `${file.message}. The file stays as it is and ${existing ? "only the change recorded before is sent" : "nothing is sent"}.` });
   }
   const order = (row: SyncRow) => (row.state === "committed" ? 1 : 0);
   return [...out.values()].map((row) => withFindings(row, inputs.findings?.get(row.id))).sort((a, b) => order(a) - order(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -264,7 +274,7 @@ export function rowsFailure(rows: readonly SyncRow[], includesBlobs = false): { 
  * with it: the same rows and the same exit as a sync that holds them. Null when it stored them all.
  */
 export function unstorableReceipt(documents: readonly UnstorableDocument[] | undefined, sync: string): { fields: Record<string, unknown>; help: string[]; failure: CliError } | null {
-  const rows = buildRows({ unsettled: [], acknowledged: new Map(), held: unstorableHeld(documents), notSent: null });
+  const rows = buildRows({ unsettled: [], obstructed: new Set(), acknowledged: new Map(), held: unstorableHeld(documents), notSent: null });
   const failure = rowsFailure(rows);
   if (!failure) return null;
   const counts = countRows(rows);

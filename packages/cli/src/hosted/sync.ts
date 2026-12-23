@@ -80,7 +80,7 @@ import { hostedFailure, type createHostedSyncClient } from "./client.js";
 import { connectCheckout } from "./account.js";
 import { storeOkfVersion, withIdleCheckoutStore } from "./checkout-store.js";
 import { bundleAbsent } from "./refusals.js";
-import { buildRows, BUSY_REFUSAL_CODES, countRows, isUnstorableRow, receiptFailure, rowsFailure, storeOpenFailure, assertStoreReadable, unstorableHeld, unstorableHelp, type NotSentReason, type SyncRow } from "./sync-rows.js";
+import { buildRows, BUSY_REFUSAL_CODES, countRows, isKeptBack, isUnstorableRow, receiptFailure, rowsFailure, storeOpenFailure, assertStoreReadable, unstorableHeld, unstorableHelp, type NotSentReason, type SyncRow } from "./sync-rows.js";
 import {
   walk,
   exportCheckout,
@@ -101,7 +101,7 @@ import {
   type HeldFile,
   type ProjectionRecord,
 } from "./sync-scan.js";
-import { digestOf, replaceGuarded, ROOT_INDEX } from "./projection.js";
+import { digestOf, readPlaced, replaceGuarded, ROOT_INDEX, UNSAFE_PLACE } from "./projection.js";
 import { refuseTreePrivateState } from "../private-state-publication.js";
 import { unstorableRoot, adoptHostRoot, moveRootBase, readRootFile, rootConflict, settleRootSent, syncRoot, type HostRoot, type RootStepReport } from "./root-sync.js";
 import { declaredHostedSyncGate, runHostedSyncGate, SYNC_GATE_CONFIG, type HostedGateDeclaration } from "../commands/sync/gate.js";
@@ -690,9 +690,9 @@ async function hostRestamped(
   for (const id of acknowledged.keys()) {
     const base = await store.readMeta<SharedBase>(baseKey(id));
     if (base?.refetch !== true) continue;
-    const bytes = await fs.readFile(path.join(folder, `${id}.md`)).catch(() => null);
+    const at = await readPlaced(folder, path.join(folder, `${id}.md`));
     const entry = projection.files[id];
-    if (bytes !== null && entry !== undefined && !entry.deleted && digestOf(bytes) === entry.digest) ids.add(id);
+    if (at.state === "present" && entry !== undefined && !entry.deleted && digestOf(at.bytes) === entry.digest) ids.add(id);
     else {
       const { refetch: _refetch, ...kept } = base;
       try {
@@ -789,7 +789,7 @@ async function caseCollidingCreates(store: JournaledBackend): Promise<HeldFile[]
   return out;
 }
 
-async function pushChanges(session: Session, deps: HostedSyncDeps, acceptDeletes?: number, heldSink: { value?: { deletions: number; baseline: number } } = {}, publicationHolds: readonly InitialPlacementHold[] = [], maxDocuments?: number): Promise<PushOutcome> {
+async function pushChanges(session: Session, deps: HostedSyncDeps, acceptDeletes?: number, heldSink: { value?: { deletions: number; baseline: number } } = {}, publicationHolds: readonly InitialPlacementHold[] = [], maxDocuments?: number, obstructed: ReadonlySet<string> = new Set()): Promise<PushOutcome> {
   const { store, local, binding, reader } = session;
   const acknowledged = new Map<string, string>();
   const deleted = new Set<string>();
@@ -815,7 +815,7 @@ async function pushChanges(session: Session, deps: HostedSyncDeps, acceptDeletes
   };
   // A fixed target set spans resume, folded successors and every retry pass. The native journal
   // retains deferred requests; neither the caller nor a transport invents replacement identities.
-  const candidates = [...await store.listIntents(UNSETTLED_STATES)].sort((a, b) => Number(b.attempts > 0) - Number(a.attempts > 0));
+  const candidates = (await store.listIntents(UNSETTLED_STATES)).filter((row) => !isKeptBack(row, obstructed)).sort((a, b) => Number(b.attempts > 0) - Number(a.attempts > 0));
   const selected = maxDocuments === undefined ? undefined : new Set([...new Set(candidates.map(row => row.target))].slice(0, maxDocuments));
   // Selection stays in front of resume/requeue as well as delivery. Revalidate original
   // ownership each time; an updated state alone is not a successor or a visibility baseline.
@@ -823,7 +823,7 @@ async function pushChanges(session: Session, deps: HostedSyncDeps, acceptDeletes
     if (prop === "listIntents") return async (states?: Parameters<JournaledBackend["listIntents"]>[0]) => {
       const rows = await inner.listIntents(states);
       const owners = await Promise.all(publicationHolds.map(h => initialArtifactOwner(store, session.projection, h.publication)));
-      return rows.filter(row => (!selected || selected.has(row.target)) && !owners.some(owner => owner && equalJournalValue(owner.intent, row)));
+      return rows.filter(row => !isKeptBack(row, obstructed) && (!selected || selected.has(row.target)) && !owners.some(owner => owner && equalJournalValue(owner.intent, row)));
     };
     const value = Reflect.get(inner, prop, inner); return typeof value === "function" ? value.bind(inner) : value;
   } });
@@ -1479,7 +1479,7 @@ async function runSync(binding: CheckoutBinding, values: HostedValues, deps: Hos
       const current = await initialArtifactOwner(store, projection, hold.publication);
       if (equalJournalValue(current, hold)) currentHolds.push(hold);
     }
-    const scanOnly = currentHolds.length ? new Set((await walk(binding.path)).filter(row => row.rel.endsWith(".md") && !row.symlink).map(row => row.rel.slice(0, -3)).concat(Object.keys(projection.files)).filter(id => !currentHolds.some(h => h.publication.id === id))) : undefined;
+    const scanOnly = currentHolds.length ? new Set((await walk(binding.path)).filter(row => row.rel.endsWith(".md") && !row.symlink).map(row => row.rel.slice(0, -3)).concat(Object.keys(projection.files), (await store.listIntents(UNSETTLED_STATES)).map(row => row.target)).filter(id => !currentHolds.some(h => h.publication.id === id))) : undefined;
     const scan = await scanCheckout({
       ...(scanOnly ? { only: scanOnly } : {}),
       blobs: await blobCaptureContext(session, deps),
@@ -1545,7 +1545,7 @@ async function runSync(binding: CheckoutBinding, values: HostedValues, deps: Hos
     let outcome: PushOutcome;
     const heldSink: { value?: { deletions: number; baseline: number } } = {};
     try {
-      outcome = await pushChanges(session, deps, scan.acceptDeletes, heldSink, currentHolds, maxDocuments);
+      outcome = await pushChanges(session, deps, scan.acceptDeletes, heldSink, currentHolds, maxDocuments, scan.obstructed);
     } catch (error) {
       // The deletes the host held before the push failed stay parked; keep its counts with them.
       await recordHostHold(store, heldSink.value, scan.hold).catch(() => undefined);
@@ -1595,6 +1595,7 @@ async function runSync(binding: CheckoutBinding, values: HostedValues, deps: Hos
     const rows = buildRows({
       folderConflicts: conflicts,
       unsettled: await store.listIntents(UNSETTLED_STATES),
+      obstructed: scan.obstructed,
       acknowledged: outcome.acknowledged,
       deleted: inbound,
       held: [...currentHolds.map(h => ({ id: h.publication.id, path: `${h.publication.id}.md`, reason: "not_sendable" as const, message: "initial Artifact record placement is held; original request was not sent" })), ...scan.held.filter(row => !blobOutcome.rows.some(blob => blob.key === row.id && blob.key === row.path)), ...exported.held, ...(blobs?.held.filter(row => !blobOutcome.rows.some(blob => blob.key === row.key)).map(row => ({ id: row.key, path: row.key, reason: row.reason, message: row.message })) ?? []), ...unsafeIdRows(session.unsafeIds), ...unstorableHeld(pulled.unstorable)],
@@ -1768,13 +1769,14 @@ function preview(content: string | null): { content: string | null; truncated: b
   return { content: content.length > INSPECT_PREVIEW_CHARS ? content.slice(0, INSPECT_PREVIEW_CHARS) : content, truncated: content.length > INSPECT_PREVIEW_CHARS, chars: content.length };
 }
 
-async function readIfPresent(file: string): Promise<Buffer | null> {
-  try {
-    return await fs.readFile(file);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
+/** The file a document or an ordinary file has in the folder, or null when nothing is there. */
+async function fileNow(folder: string, file: string): Promise<Buffer | null> {
+  const read = await readPlaced(folder, file);
+  if (read.state !== "unsafe") return read.state === "present" ? read.bytes : null;
+  throw new CliError("CONFLICT", `${file} ${UNSAFE_PLACE}; nothing was changed`, {
+    details: { reason: "unsafe_path", file },
+    help: "move what is there out of the folder, then run the command again",
+  });
 }
 
 /**
@@ -1788,7 +1790,7 @@ type Conflict =
 
 async function conflictFor(session: Session, id: string, resumeCommand: CommandText): Promise<Conflict> {
   const file = path.join(session.binding.path, `${id}.md`);
-  const bytes = await readIfPresent(file);
+  const bytes = await fileNow(session.binding.path, file);
   const reason = await folderConflictFor(id, bytes, session.projection.files[id], session.store);
   if (reason !== null) {
     const stored = await session.store.readWithJournal(id, { meta: [baseKey(id)] });
@@ -1934,7 +1936,7 @@ async function resolveAgain(session: Session, id: string, choice: "keep" | "take
   if (row.state !== "pending" || row.attempts !== 0) throw refuse("it may already have been sent");
   if (row.base === null) throw refuse("it re-creates a document the host deleted");
   if (row.baseContent === null) throw refuse("the host's version it was kept over cannot be stored by this client");
-  const bytes = await readIfPresent(file);
+  const bytes = await fileNow(binding.path, file);
   const entry = projection.files[id];
   if (bytes !== null && digestOf(bytes) !== entry?.digest) {
     throw new CliError("CONFLICT", `${file} has edits made since the resolution, which take would discard`, {
@@ -2312,9 +2314,9 @@ async function runResolve(binding: CheckoutBinding, values: HostedValues, deps: 
     const { projection, store, local, reader } = session;
     const file = path.join(binding.path, `${id}.md`);
     // `take` on a deletion sync held or the host refused brings the file back, as --restore-deletes does.
-    if (choice === "take" && (await readIfPresent(file)) === null) {
+    if (choice === "take" && (await fileNow(binding.path, file)) === null) {
       const restored = await restoreDeletions(session, new Set([id]));
-      if (restored.length > 0) {
+      if (restored.placed.length > 0) {
         await session.persist();
         return resolvedRecord(binding, id, choice, "restored", false);
       }
@@ -2347,7 +2349,7 @@ async function runResolve(binding: CheckoutBinding, values: HostedValues, deps: 
       if (conflict.deleted && !deleting && choice !== "take") await assertInspectedTombstone(session, id, conflict.review.remote.tombstone ?? null, choice);
       // Keeping your deletion deletes the host's current version: only one --inspect has shown.
       if (deleting && choice === "keep" && !conflict.deleted) await assertInspectedRemote(session, id, conflict.review.remote.version);
-      const bytes = await readIfPresent(file);
+      const bytes = await fileNow(binding.path, file);
       const entry = projection.files[id];
       const edited = bytes !== null && digestOf(bytes) !== entry?.digest;
       if (choice !== "revise" && edited) {
@@ -2423,15 +2425,17 @@ async function assertInspectedRemote(session: Session, id: string, current: stri
  * gone, the store still has the document and nothing is journaled for it), and a journaled
  * delete that never left (pending, never sent) or that the host refused (read-only). Anything
  * that may have reached the host, or is in conflict, is left to sync and `--resolve`. Returns
- * the ids whose files were placed back; a file written meanwhile is never overwritten.
+ * the ids whose files were placed back, and those whose deletion is withdrawn while something else is in the
+ * file's place; a file written meanwhile is never overwritten.
  */
-async function restoreDeletions(session: Session, only?: ReadonlySet<string>): Promise<string[]> {
+async function restoreDeletions(session: Session, only?: ReadonlySet<string>): Promise<{ placed: readonly string[]; blocked: readonly string[] }> {
   const { binding, store, projection } = session;
   const candidates = new Set<string>();
+  const placeOf = async (id: string) => (await readPlaced(binding.path, path.join(binding.path, `${id}.md`))).state;
   const unsettled = await store.listIntents(UNSETTLED_STATES);
   for (const [id, entry] of Object.entries(projection.files)) {
     if ((only && !only.has(id)) || entry.deleted || unsettled.some((row) => row.target === id)) continue;
-    if ((await readIfPresent(path.join(binding.path, `${id}.md`))) !== null) continue;
+    if ((await placeOf(id)) !== "missing") continue;
     if (!(await store.readWithJournal(id)).document) continue;
     delete projection.files[id];
     candidates.add(id);
@@ -2443,7 +2447,7 @@ async function restoreDeletions(session: Session, only?: ReadonlySet<string>): P
     const row = rows[0]!;
     if (rows.length !== 1 || row.kind !== DOCUMENT_DELETE_KIND || row.base === null || row.baseContent === null) continue;
     if (!((row.state === "pending" && row.attempts === 0) || (row.state === "refused" && row.refusal !== undefined))) continue;
-    if ((await readIfPresent(path.join(binding.path, `${id}.md`))) !== null) continue;
+    if ((await placeOf(id)) === "present") continue;
     const parsed = parseMarkdown(row.baseContent, id, { okfVersion: session.okfVersion });
     const meta = [{ key: baseKey(id), value: { version: row.base, content: row.baseContent } }];
     const doc = { id, frontmatter: parsed.frontmatter, body: parsed.body };
@@ -2453,20 +2457,21 @@ async function restoreDeletions(session: Session, only?: ReadonlySet<string>): P
     delete projection.files[id];
     candidates.add(id);
   }
-  if (candidates.size === 0) return [];
+  if (candidates.size === 0) return { placed: [], blocked: [] };
   const exported = await exportCheckout(binding.path, store, projection, { only: candidates, placeMissing: true });
-  return exported.placed;
+  return { placed: exported.placed, blocked: exported.held.map((row) => row.id) };
 }
 
 async function runRestore(binding: CheckoutBinding, deps: HostedSyncDeps, mode: OutputMode): Promise<void> {
   const resumeCommand = syncCommand(binding, commandLiteral(" --restore-deletes"));
   const record = await withSession(binding, deps, resumeCommand, async (session) => {
-    const restored = await restoreDeletions(session);
+    const { placed: restored, blocked } = await restoreDeletions(session);
     await session.persist();
     return {
       restored: restored.length,
       ...(restored.length > 0 ? { files: restored.slice(0, 50).map((id) => path.join(binding.path, `${id}.md`)) } : {}),
-      next: restored.length > 0 ? "the files are back as the checkout last had them; nothing is sent for them" : "no held or unsent deletion to restore",
+      ...(blocked.length > 0 ? { not_placed: blocked.slice(0, 50), note: "these are no longer deleted, but something else is in the file's place: move it away, and the next sync puts the file back" } : {}),
+      next: restored.length > 0 ? "the files are back as the checkout last had them; nothing is sent for them" : blocked.length > 0 ? "nothing is sent for them" : "no held or unsent deletion to restore",
       help: [syncCommand(binding)],
     };
   });
@@ -2516,7 +2521,7 @@ async function runInspectBlob(binding: CheckoutBinding, key: string, values: Hos
   const found = await withLocalStore(binding, deps, store => readBlobConflict(store, bindingBlobScope(binding), key));
   if (found.state !== "conflict") throw new CliError(found.state === "none" ? "NOT_FOUND" : "CONFLICT", found.state === "none" ? `'${key}' has no ordinary-file conflict to inspect in this checkout` : `'${key}' has ${found.state === "placement" ? "unfinished placement evidence" : "a request still awaiting delivery or its answer"}`, { details: { reason: found.state === "none" ? "no_conflict" : found.state === "placement" ? "blob_placement_recovery" : "blob_outstanding", key }, help: String(syncCommand(binding)) });
   const e = found.evidence, file = path.join(binding.path, ...key.split("/"));
-  const bytes = await readIfPresent(file);
+  const bytes = await fileNow(binding.path, file);
   const [keep, take] = blobConflictHelp(binding, [key]);
   deps.stdout(render({
     conflict: key, route: "blob", file, reason: e.actual === null ? "deleted_remotely" : "changed_remotely", request_id: e.requestId, operation: e.operation,
