@@ -394,7 +394,7 @@ export interface GitRunBytesResult {
  * timeouts, non-interactive editors) hold for both. `stdout` is returned as a Buffer of the EXACT
  * bytes git produced; {@link runGit} is the utf8-decoding projection every text parser rides.
  * Call THIS directly when the payload is a raw blob that must round-trip byte-identically (the
- * `:3:` conflict export, `show-incoming --out`'s byte channel) — routing a blob through a UTF-8
+ * conflict export) — routing a blob through a UTF-8
  * string silently rewrites invalid sequences to U+FFFD.
  */
 export function runGitBytes(dir: string, args: string[], opts: RunOptions = {}): GitRunBytesResult {

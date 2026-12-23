@@ -17,7 +17,7 @@ import test from "node:test";
 
 import { HOME_LEAF, PUBLIC_LEAVES, type CliLeafSpec } from "../src/command-spec.js";
 import { runCli, scratch } from "./support/private-state-fixtures.js";
-import { makeTwoCloneTopology } from "../../board-git/test/git-harness.js";
+import { commitBoard, makeTwoCloneTopology, modifyBoardDoc, pushBoard } from "../../board-git/test/git-harness.js";
 
 const ALL_LEAVES: readonly CliLeafSpec[] = [...PUBLIC_LEAVES, HOME_LEAF];
 
@@ -120,30 +120,12 @@ const EGRESS_ROWS: readonly EgressRow[] = [
   {
     leaf: "sync",
     flag: "--out",
-    argv: (t) => ["sync", "--show-incoming", "tasks/seed-one", "--out", t, "--dir", ".", "--json"],
-    // Incoming bytes are a whole OKF document, like doc read --out. Preserve deliberate recovery
-    // copies but make a teammate-version overwrite loud; inert and outside paths remain quiet.
-    expect: {
-      "in-bundle-doc-md": "warn",
-      "in-bundle-reserved-md": "warn",
-      "in-bundle-inert": "silent-ok",
-      "outside-alias-into-bundle-doc": "warn",
-      "outside-dangling-alias-into-bundle-doc": "warn",
-      "in-bundle-alias-outside-doc": "silent-ok",
-      "outside-bundle": "silent-ok",
-    },
-    fixture: "board",
-  },
-  {
-    leaf: "sync",
-    flag: "--body-out",
-    argv: (t) => ["sync", "--show-incoming", "tasks/seed-one", "--body-out", t, "--dir", ".", "--json"],
-    // The parsed incoming body has no OKF frontmatter, so it owes the same refusal as doc read's
-    // body channel rather than the whole-document raw channel's warning.
+    argv: (t) => ["sync", "--inspect", "--doc", "tasks/seed-one", "--out", t, "--dir", ".", "--json"],
+    // The teammate's version belongs outside the bundle, where the next sync cannot send it.
     expect: {
       "in-bundle-doc-md": "refuse",
       "in-bundle-reserved-md": "refuse",
-      "in-bundle-inert": "silent-ok",
+      "in-bundle-inert": "refuse",
       "outside-alias-into-bundle-doc": "refuse",
       "outside-dangling-alias-into-bundle-doc": "refuse",
       "in-bundle-alias-outside-doc": "silent-ok",
@@ -204,9 +186,15 @@ function fixture(): Fixture {
   };
 }
 
+/** Clone B with a saved conflict on tasks/seed-one. */
 async function boardFixture(): Promise<Fixture> {
   const topology = await makeTwoCloneTopology();
   const home = scratch("superbee-in-bundle-egress-board-home-");
+  await modifyBoardDoc(topology.a, "tasks/seed-one", { body: "Theirs.\n" });
+  commitBoard(topology.a, "board: theirs");
+  pushBoard(topology.a);
+  await modifyBoardDoc(topology.b, "tasks/seed-one", { body: "Yours.\n" });
+  assert.equal(runCli(["sync"], { cwd: topology.b.root, home }).status, 5);
   return {
     project: topology.b.root,
     home,
@@ -229,7 +217,7 @@ function targetFor(fx: Fixture, shape: TargetShape): { target: string; guarded?:
     case "in-bundle-reserved-md":
       return { target: path.join(bundleFromProject, "index.md"), guarded: path.join(fx.bundle, "index.md") };
     case "in-bundle-inert":
-      return { target: path.join(bundleFromProject, "exported.html") };
+      return { target: path.join(bundleFromProject, "exported.html"), guarded: path.join(fx.bundle, "exported.html") };
     case "outside-alias-into-bundle-doc": {
       const alias = path.join(fx.project, "outside-alias");
       symlinkSync(fx.bundle, alias, "dir");

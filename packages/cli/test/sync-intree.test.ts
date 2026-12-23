@@ -1,13 +1,12 @@
 // PR C acceptance suite for the IN-TREE board's CLI surface (in-tree
 // mode is read-side only in v1) — detection wired at sync's/session-start's own
 // resolution points, the write-verb refusals, `--pull-only`'s fetch-and-report, the
-// `--show-incoming` upstream viewer, the home/session-start render, the post-persist
+// home/session-start render, the post-persist
 // self-attribution hook's invariants, and the structural autopull exclusion.
 //
 // Adversarial coverage this file owns (the gate owns the risk it guards):
 //   • refusal paths: full sync in-tree (structured, `details.state` discriminator);
 //     `--establish` under an INDETERMINATE detection (both the tracked and untracked arms);
-//     `--show-incoming` with no comparison basis;
 //   • mode-flip cursor isolation, direction in-tree→branch (the package suite pins the other);
 //   • no-upstream/detached degradation at the interactive verb (exit 0, honest empty state);
 //   • the dead-remote fetch time-box on session-start (bounded, render always appears);
@@ -304,33 +303,13 @@ test("in-tree --pull-only fetches ONLY the tracked remote — a dead tracking re
   }
 });
 
-// ── --show-incoming (upstream-scoped viewer) ──────────────────────────────────
-
-test("in-tree --show-incoming: reads the upstream version under the board prefix, as of last fetch; refuses honestly with no basis", async () => {
+test("in-tree: git show of the tracking upstream prints an incoming document before it is pulled", async () => {
   const topo = await makeCommittedFolderTopology();
   const { home: h, cleanup } = await tempHome();
   try {
     await teammateShipsDoc(h, topo.b, "tasks/incoming-view", "human:sara");
-    // Fetch once (the viewer itself never fetches — adjudication G).
-    await runSyncJson(h, ["--pull-only", "--dir", topo.a.root]);
-
-    const { rec, err } = await runSyncJson(h, ["--show-incoming", "tasks/incoming-view", "--dir", topo.a.root]);
-    assert.equal(err, undefined, err?.message);
-    assert.equal(rec.id, "tasks/incoming-view");
-    assert.equal(rec.as_of, "last fetch");
-    assert.match(String(rec.body), /from teammate/);
-
-    // Absent upstream renders the in-tree expected state, not an error.
-    const absent = await runSyncJson(h, ["--show-incoming", "tasks/never-existed", "--dir", topo.a.root]);
-    assert.equal(absent.err, undefined);
-    assert.match(String(absent.rec.state), new RegExp(`absent upstream — not under ${BUNDLE_DIR}/`));
-
-    // No comparison basis → an honest NO_UPSTREAM refusal that names the in-tree state.
-    git(topo.a.root, ["checkout", "-b", "feature"]);
-    const noBasis = await runSyncJson(h, ["--show-incoming", "tasks/incoming-view", "--dir", topo.a.root]);
-    assert.equal(noBasis.err?.code, "NO_UPSTREAM");
-    assert.equal((noBasis.err?.details as Record<string, unknown>)?.state, "in-tree");
-    assert.match(noBasis.err!.message, /rides the current branch/);
+    const { rec } = await runSyncJson(h, ["--pull-only", "--dir", topo.a.root]);
+    assert.match(git(topo.a.root, ["show", `${rec.upstream}:${BUNDLE_DIR}/tasks/incoming-view.md`]), /from teammate/);
   } finally {
     await cleanup();
     await topo.cleanup();

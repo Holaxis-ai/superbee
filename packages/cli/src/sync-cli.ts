@@ -12,10 +12,7 @@ import type { CommandPrefix } from "./command-text.js";
 
 export interface SyncCliDeps {
   stdout: (s: string) => void;
-  /** show-incoming's receipt/envelope channel when stdout is reserved for raw bytes (--out -). */
   stderr: (s: string) => void;
-  /** Raw byte writes for `--show-incoming --out -` (stdout stays a pure byte stream). */
-  writeStdoutBytes: (data: Uint8Array) => void;
   /** The installed-hook probe behind the one-time onboarding hint (default hook.ts's {@link hookInstalled}). */
   hookInstalled: () => boolean;
   /**

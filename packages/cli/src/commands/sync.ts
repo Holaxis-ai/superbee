@@ -1,8 +1,7 @@
 // `agentstate-lite sync` — the historical import surface; the implementation lives in ./sync/
-// (orchestration, conflict convergence + receipts, the --show-incoming viewer).
+// (orchestration, conflict convergence + receipts).
 export * from "./sync/orchestrate.js";
 export * from "./sync/converge.js";
-export * from "./sync/show-incoming.js";
 // The refusal/guidance templates live in THE sync-outcome table (../sync-outcomes.ts); these
 // re-exports keep the module's historical import surface stable.
 export { ffSwallowToError, inTreeNoBasisNote, syncInTreeRefusalMessage, upstreamHelp } from "../sync-outcomes.js";
@@ -59,7 +58,7 @@ export async function sync(argv: string[], deps: UnifiedSyncDeps = {}): Promise<
     throw unboundCopyRefusal(copy, "USAGE", `${copy.folder} is a copy of a hosted checkout of '${copy.marker.bundle_id}' that is not bound here, so sync has nowhere to send it`);
   }
   // The conflict verbs are one grammar for both homes: on a Git board they read the copy a
-  // converged sync saved and finish its reconcile chain. The deletion verbs stay hosted-only.
+  // converged sync saved and settle it. The deletion verbs stay hosted-only.
   if (requestsHostedOnlyVerb(argv)) throw hostedOnlyVerbError(await targetHome(argv, deps.cwd ?? process.cwd(), home), argv);
   if (requestsConflictVerb(argv)) {
     try {

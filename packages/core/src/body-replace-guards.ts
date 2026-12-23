@@ -8,8 +8,7 @@ import type { Bundle, Link, OkfDocument } from "./types.js";
 import { bodyPage } from "./body-pages.js";
 import { readCommonMarkLinks, type MarkdownRevision, type MarkdownSource } from "./markdown-syntax.js";
 
-/** The preview bound, in characters, for records that may list many bodies (`doc history`,
- * `sync show-incoming`). */
+/** The preview bound, in characters, for records that may list many bodies (`doc history`). */
 export const BODY_PREVIEW_LIMIT = 1000;
 
 /** The `doc read` record's body bound, in UTF-8 bytes: a body this size or smaller arrives whole.

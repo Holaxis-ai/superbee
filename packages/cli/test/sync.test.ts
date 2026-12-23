@@ -2,7 +2,7 @@
 // — entry self-heal, provision, commit, pull, push, envelope, the CONVERGING conflict
 // mechanic's pinned strings/composite framing, and the awareness cache/cursor write U4 consumes.
 // The U3b-specific scenarios (binding convergence chain, multi-commit loop, reserved-file
-// conflict, --show-incoming) live in `sync-conflict.test.ts`.
+// conflict) live in `sync-conflict.test.ts`.
 //
 // Two layers, mirroring the codebase's own convention (status.ts/home.ts export pure helpers for
 // direct unit testing; git-backed behavior is exercised over the U0 harness):
@@ -32,10 +32,8 @@ import {
   buildConvergeMessage,
   cap,
   convergeDocLine,
-  convergeHelp,
   entryLabel,
   ffSwallowToError,
-  pickHelp,
   pushFailureMessage,
   PUSH_FAIL_ACCESS_MESSAGE,
   buildPushFailurePartial,
@@ -196,24 +194,20 @@ test("plain bare binding remains a selected local bundle and never probes either
   }
 });
 
-test("bare binding-selected show-incoming reads the private board ref", async () => {
+test("bare binding-selected --inspect reads the private board's saved conflict", async () => {
   const topology = await makeTwoCloneTopology();
   const homes = await tempHomes(1);
   try {
+    await modifyBoardDoc(topology.a, "tasks/seed-one", { body: "Theirs.\n" });
+    commitBoard(topology.a, "board: theirs");
+    pushBoard(topology.a);
+    await modifyBoardDoc(topology.b, "tasks/seed-one", { body: "Yours.\n" });
     await writeFile(path.join(topology.a.root, ".superbee.json"), JSON.stringify({ bundle: topology.b.board }));
-    await writeBoardDoc(topology.b, "tasks/private-incoming", {
-      frontmatter: { type: "Task", title: "Private incoming", actor: "private-owner" },
-      body: "# Private incoming\n",
-    });
-    commitBoard(topology.b, "board: private incoming");
-    pushBoard(topology.b);
-    git(topology.b.board, ["fetch", "origin"]);
-    const publicHead = boardHead(topology.a);
-
-    const result = await inDir(topology.a.root, () => runSync(homes.homes[0]!, ["--show-incoming", "tasks/private-incoming"]));
-    assert.equal(result.err, undefined, result.err?.message);
-    assert.match(result.out, /id: tasks\/private-incoming/);
-    assert.equal(boardHead(topology.a), publicHead, "show-incoming never retargeted to the public board");
+    const converged = await inDir(topology.a.root, () => runSync(homes.homes[0]!, []));
+    assert.equal(converged.err?.exitCode, 5, converged.err?.message);
+    const shown = await inDir(topology.a.root, () => runSync(homes.homes[0]!, ["--inspect", "--doc", "tasks/seed-one"]));
+    assert.equal(shown.err, undefined, shown.err?.message);
+    assert.match(shown.out, /Yours\./);
   } finally {
     await topology.cleanup();
     await homes.cleanup();
@@ -232,8 +226,8 @@ test("cap: shows all rows under the limit; caps + reports total over it; 0 means
 
 test("convergeDocLine: concept doc, EXACT test-pinned per-doc string (adjudication D)", () => {
   assert.equal(
-    convergeDocLine({ entry: "tasks/seed-one", isDoc: true, exportPath: "/x/tasks/seed-one.md", bodyExportPath: "/x/tasks/seed-one.body.md", landed: true }),
-    "doc tasks/seed-one — teammate's version kept; yours saved at /x/tasks/seed-one.md — reconcile with doc update",
+    convergeDocLine({ entry: "tasks/seed-one", isDoc: true, exportPath: "/x/tasks/seed-one.md", landed: true }),
+    "doc tasks/seed-one — teammate's version kept; yours saved at /x/tasks/seed-one.md",
   );
 });
 
@@ -244,115 +238,40 @@ test("entryLabel: driven by the EXPLICIT isDoc discriminator — a dotted doc id
   assert.equal(entryLabel({ entry: "notes/v1.2", isDoc: true }), "doc notes/v1.2");
 });
 
-test("convergeDocLine: a reserved-file entry (log.md) renders VERBATIM — never 'doc log.md' — and drops the reconcile suffix", () => {
-  const line = convergeDocLine({ entry: "log.md", isDoc: false, exportPath: "/x/log.md", bodyExportPath: null, landed: true });
+test("convergeDocLine: a reserved-file entry (log.md) renders VERBATIM — never 'doc log.md'", () => {
+  const line = convergeDocLine({ entry: "log.md", isDoc: false, exportPath: "/x/log.md", landed: true });
   assert.equal(line, "log.md — teammate's version kept; yours saved at /x/log.md");
   assert.ok(!line.includes("doc log.md"), `expected no "doc log.md" in: ${line}`);
-  assert.ok(!line.includes("reconcile with doc update"), "no doc-update reconcile hint for a reserved file");
 });
 
 test("convergeDocLine: a local-side deletion (no export) says so honestly instead of naming a missing file", () => {
   assert.equal(
-    convergeDocLine({ entry: "tasks/seed-one", isDoc: true, exportPath: null, bodyExportPath: null, landed: true }),
+    convergeDocLine({ entry: "tasks/seed-one", isDoc: true, exportPath: null, landed: true }),
     "doc tasks/seed-one — teammate's version kept (your side deleted it; nothing to save); the document is back with their change, so carry it over if you moved it, then delete it again",
   );
 });
 
-test("convergeDocLine: a doc DELETED UPSTREAM says 'deletion kept' and points at --resolve keep, never doc update (review fix 2)", () => {
-  const line = convergeDocLine({ entry: "tasks/seed-one", isDoc: true, exportPath: "/x/tasks/seed-one.md", bodyExportPath: "/x/tasks/seed-one.body.md", landed: false });
+test("convergeDocLine: a doc DELETED UPSTREAM says 'deletion kept'", () => {
   assert.equal(
-    line,
-    "doc tasks/seed-one — teammate's deletion kept; yours saved at /x/tasks/seed-one.md — re-create with sync --resolve keep",
+    convergeDocLine({ entry: "tasks/seed-one", isDoc: true, exportPath: "/x/tasks/seed-one.md", landed: false }),
+    "doc tasks/seed-one — teammate's deletion kept; yours saved at /x/tasks/seed-one.md",
   );
-  assert.ok(!line.includes("doc update"), "doc update on a deleted doc fails NOT_FOUND — never suggested here");
-});
-
-test("convergeDocLine: NO body export (unparseable/non-roundtrippable local blob) — the fixing-verb suffix is DROPPED (round-3 LOW 1)", () => {
-  // Only the FULL export exists; telling the user to `doc update --body-file` with it would nest
-  // YAML frontmatter into the body — so no verb is suggested at all (mirrors the deletion case).
-  const landedLine = convergeDocLine({ entry: "tasks/weird", isDoc: true, exportPath: "/x/tasks/weird.md", bodyExportPath: null, landed: true });
-  assert.equal(landedLine, "doc tasks/weird — teammate's version kept; yours saved at /x/tasks/weird.md");
-  assert.ok(!landedLine.includes("doc update"), "no doc-update suffix without a body export");
-  const deletedLine = convergeDocLine({ entry: "tasks/weird", isDoc: true, exportPath: "/x/tasks/weird.md", bodyExportPath: null, landed: false });
-  assert.equal(deletedLine, "doc tasks/weird — teammate's deletion kept; yours saved at /x/tasks/weird.md");
-  assert.ok(!deletedLine.includes("doc write"), "no doc-write suffix without a body export");
 });
 
 test("buildConvergeMessage: multiple entries join with '; ', and the DROPPED phrase stays dropped (amended pack c)", () => {
   const msg = buildConvergeMessage(
     [
-      { entry: "tasks/seed-one", isDoc: true, exportPath: "/x/tasks/seed-one.md", bodyExportPath: "/x/tasks/seed-one.body.md", landed: true },
-      { entry: "log.md", isDoc: false, exportPath: "/x/log.md", bodyExportPath: null, landed: true },
+      { entry: "tasks/seed-one", isDoc: true, exportPath: "/x/tasks/seed-one.md", landed: true },
+      { entry: "log.md", isDoc: false, exportPath: "/x/log.md", landed: true },
     ],
     [],
   );
   assert.equal(
     msg,
-    "doc tasks/seed-one — teammate's version kept; yours saved at /x/tasks/seed-one.md — reconcile with doc update; " +
+    "doc tasks/seed-one — teammate's version kept; yours saved at /x/tasks/seed-one.md; " +
       "log.md — teammate's version kept; yours saved at /x/log.md",
   );
   assert.ok(!msg.includes("nothing was overwritten"), "the amended pack DROPS this phrase");
-});
-
-test("convergeHelp: the documented reconcile chain — show-incoming → doc update --body-file → sync", () => {
-  assert.equal(
-    convergeHelp(testInvocation("aslite"), "tasks/seed-one", "/x/tasks/seed-one.md"),
-    "aslite sync --show-incoming tasks/seed-one → aslite doc update tasks/seed-one --body-file /x/tasks/seed-one.md → aslite sync",
-  );
-});
-
-test("pickHelp: prefers a LANDED doc; falls back to the doc-write re-create chain; none usable → no help (review fix 2 + round-2 REQUIRED 3)", () => {
-  const landed = {
-    relPath: "tasks/a.md", entry: "tasks/a", isDoc: true,
-    exportPath: "/x/tasks/a.md", bodyExportPath: "/x/tasks/a.body.md", landed: true,
-  };
-  const deletedUpstream = {
-    relPath: "tasks/b.md", entry: "tasks/b", isDoc: true,
-    exportPath: "/x/tasks/b.md", bodyExportPath: "/x/tasks/b.body.md", landed: false,
-  };
-  const localDeletion = {
-    relPath: "tasks/c.md", entry: "tasks/c", isDoc: true,
-    exportPath: null, bodyExportPath: null, landed: true,
-  };
-  const unparseable = {
-    relPath: "tasks/d.md", entry: "tasks/d", isDoc: true,
-    exportPath: "/x/tasks/d.md", bodyExportPath: null, landed: true,
-  };
-
-  // A deleted-upstream doc listed FIRST must not win over a landed one — and the chain names the
-  // BODY-ONLY export (round-2 REQUIRED 3: `--body-file` input, literally executable).
-  assert.equal(
-    pickHelp(testInvocation("aslite"), [deletedUpstream, landed], []),
-    "aslite sync --show-incoming tasks/a → aslite doc update tasks/a --body-file /x/tasks/a.body.md → aslite sync",
-  );
-  // Every conflicted doc deleted upstream → the doc-write re-create chain (body export again).
-  assert.equal(
-    pickHelp(testInvocation("aslite"), [deletedUpstream], []),
-    "aslite sync --resolve keep --doc tasks/b → aslite sync",
-  );
-  // Nothing usable at all (no export, or no BODY export to feed --body-file) → no help.
-  assert.equal(pickHelp(testInvocation("aslite"), [localDeletion], []), undefined);
-  assert.equal(pickHelp(testInvocation("aslite"), [unparseable], []), undefined);
-});
-
-test("pickHelp: a claim-only conflict is never the chain's subject — the loser is not routed into publishing over the winner", () => {
-  const claimOnly = {
-    relPath: "tasks/a.md", entry: "tasks/a", isDoc: true,
-    exportPath: "/x/tasks/a.md", bodyExportPath: "/x/tasks/a.body.md", landed: true,
-  };
-  const bodyDiverged = {
-    relPath: "tasks/b.md", entry: "tasks/b", isDoc: true,
-    exportPath: "/x/tasks/b.md", bodyExportPath: "/x/tasks/b.body.md", landed: true,
-  };
-  const claimAnalysis = { meta: {}, frontmatterDiffers: [], claim: { statement: "owner is a", only: true } };
-  const plainAnalysis = { meta: {}, frontmatterDiffers: ["title"] };
-
-  assert.equal(pickHelp(testInvocation("aslite"), [claimOnly], [claimAnalysis]), undefined, "no chain at all for a claim-only run");
-  // A claim-only doc listed FIRST must not win the pick over a doc that really needs merging.
-  assert.equal(
-    pickHelp(testInvocation("aslite"), [claimOnly, bodyDiverged], [claimAnalysis, plainAnalysis]),
-    "aslite sync --show-incoming tasks/b → aslite doc update tasks/b --body-file /x/tasks/b.body.md → aslite sync",
-  );
 });
 
 test("ffSwallowToError: git-missing / no-upstream reuse the EXACT test-pinned wording (message pack f)", () => {
@@ -1426,7 +1345,7 @@ test("sync: CONVERGING conflict (pre-committed divergence) — exit 5, upstream 
     const exportPath = path.join(syncExportsDir(bundleKey({ remoteUrl: topo.origin, subpath: "", checkoutRoot: topo.b.board }), homeB!), div.docPath);
     assert.equal(
       result.err!.message,
-      `doc ${div.docId} — teammate's version kept; yours saved at ${exportPath} — reconcile with doc update`,
+      `doc ${div.docId} — teammate's version kept; yours saved at ${exportPath}`,
     );
     assert.ok(!result.err!.message.includes("nothing was overwritten"), "the amended pack DROPS this phrase");
 
@@ -1441,8 +1360,7 @@ test("sync: CONVERGING conflict (pre-committed divergence) — exit 5, upstream 
     const exported = await readFile(exportPath, "utf8");
     assert.equal(exported, localBytes, "export file byte-identical to the local version");
 
-    // The envelope rows carry {id, kind, title, yours, yours_body, theirs} + the help chain
-    // (amended pack c; round-2 REQUIRED 3: the chain consumes the BODY-ONLY export).
+    // The envelope rows carry {id, kind, title, yours, yours_body, theirs}.
     const bodyExportPath = exportPath.replace(/\.md$/, ".body.md");
     const conflicts = (result.err!.details as { conflicts: { rows: Record<string, unknown>[] } }).conflicts;
     assert.equal(conflicts.rows.length, 1);
@@ -1453,12 +1371,8 @@ test("sync: CONVERGING conflict (pre-committed divergence) — exit 5, upstream 
     assert.equal(conflicts.rows[0]!.yours_body, bodyExportPath);
     assert.equal(conflicts.rows[0]!.theirs, "kept");
     assert.ok(
-      result.err!.help!.includes(`sync --show-incoming ${rendered(div.docId)}`),
-      `help chain step 1: ${result.err!.help}`,
-    );
-    assert.ok(
-      result.err!.help!.includes(`doc update ${rendered(div.docId)} --body-file ${rendered(bodyExportPath)}`),
-      `help chain step 2 (body-only input): ${result.err!.help}`,
+      result.err!.help!.includes(`sync --inspect --doc ${rendered(div.docId)}`),
+      `first step: ${result.err!.help}`,
     );
     // The body-only companion really is body-only (no YAML frontmatter to nest).
     const bodyExport = await readFile(bodyExportPath, "utf8");
@@ -1507,7 +1421,7 @@ test("sync: commit-then-conflict — the run's OWN commit lands, then the envelo
     assert.equal(
       result.err!.message,
       "Committed to the board locally. Your work is saved. " +
-        `doc tasks/seed-one — teammate's version kept; yours saved at ${exportPath} — reconcile with doc update`,
+        `doc tasks/seed-one — teammate's version kept; yours saved at ${exportPath}`,
     );
     assert.ok(JSON.stringify(result.err!.details ?? {}).includes("tasks/seed-one"), "conflict rows carry the doc id");
 

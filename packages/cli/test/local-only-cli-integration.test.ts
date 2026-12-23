@@ -127,6 +127,18 @@ test("built CLI: --remote is refused before any work, wherever it appears", asyn
   }
 });
 
+test("built CLI: sync --show-incoming writes its refusal to stderr when stdout was asked for bytes", async () => {
+  const cwd = await mkdtemp(path.join(tmpdir(), "superbee-retired-show-incoming-"));
+  try {
+    const result = await run(["sync", "--show-incoming", "notes/a", "--body-out", "-"], cwd);
+    assert.equal(result.code, 2);
+    assert.equal(result.stdout, "", "a pipe into doc update --body-file - receives nothing");
+    assert.match(result.stderr, /input: "--show-incoming"/);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 test("built CLI: an old MCP launch receives the installer link on stderr", async () => {
   for (const argv of [
     ["mcp"],

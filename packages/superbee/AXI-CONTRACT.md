@@ -78,6 +78,11 @@ that still has the old server. A URL-valued project binding is
 refused with `RETIRED_URL_BINDING` and the file in `details.binding`; no refusal echoes the URL.
 `session-start` and `turn-end` never refuse. See `packages/cli/test/local-only-cli-integration.test.ts`.
 
+`sync --show-incoming` and its `--body-out`, and `sync --resolve keep` on a Git board, are refused with
+`USAGE`, exit 2, `details.code` `RETIRED_FLAG` and the spelling in `details.input`. The help names
+`sync --inspect --doc <id>` (or `git show <upstream>:<path>` for a file with no conflict) and the
+`--resolve revise` sequence. A hosted checkout keeps `--resolve keep`.
+
 ## Standing mutation invariant
 
 All public mutations are idempotent at their advertised semantic boundary. Repeating a request that
@@ -427,51 +432,47 @@ help says to copy out unsent edits and make a fresh checkout, and `status` repor
 `index.md` included, carries `remote.unstorable` with the `code` and `message`, and
 `remote.full_version` and `take_unavailable` say what cannot be shown or taken. `--resolve take` is
 refused with exit 5, `details.reason` set to the code, and nothing changed; `keep` sends your version
-against the version inspected. When a Git board's converged conflict kept a version whose frontmatter
-is refused, its row carries `theirs_refused` with the code, and the help names copying the saved
-export over the document. Evidence: `packages/cli/test/hosted-sync-unstorable.test.ts`,
-`packages/browser-local/test/pull-unstorable.test.ts` and
-`packages/cli/test/sync-git-conflict-verbs.test.ts`.
+against the version inspected. Evidence: `packages/cli/test/hosted-sync-unstorable.test.ts` and
+`packages/browser-local/test/pull-unstorable.test.ts`.
 
 A Git board's saved conflict copy stays reported until it is settled. The copies themselves are the
 record: there is no separate list. While one is unsettled, `status` reports `sync.state:
 needs_decision` (`behind` and `diverged` keep their names) with `sync.conflicts` and
-`sync.conflict_ids` and `sync.saved_copies`, `session-start` and `home` carry a `saved_conflicts` line, and `sync` and
-`--pull-only` list rows in `saved_conflicts` with `next` and a one-command `discard`, counting them in
-`conflicts`. Only a new conflict exits 5: a copy from an earlier run does not change the exit code,
-make `publish` refuse (its preview counts `saved_copies`), or make turn end sync or block. A
-`discard` is the `--resolve` verb that leaves the document as it is, or `rm` of the copy when the
-person deleted the document. A copy is settled by `--resolve`, by removing its file (a body companion
-left behind is ignored), or when the file's text is the document's apart from engine stamp lines; the
-next full `sync` removes such a copy. A lost claim race is settled the same way: a copy whose text
-differs from the document only by the one-line owner field its Kind declares is not listed, and the
-next full `sync` removes it and reports it once in `lost_claims_settled`, with the current `owner` and
-the copy's `your_owner`, on its receipt or its new conflict's `details`. Any other difference in the
-text stays listed, including a comment, an inline comment or multi-line value on the owner field, a
-state field, and a reordered key. A repeat conflict on one document keeps every earlier copy, the new copy landing beside
-it, except that bytes matching a saved copy are that copy; each conflicted file gets one saved copy
-per sync run, the final local version when the local tip has the file, otherwise the last stop's
-copy, and racing processes saving a copy each keep theirs. Copies are
-kept per clone folder, so a known limit is that moving a clone leaves them under the old key,
-unreported. `--inspect` and `--resolve` take a document's copies oldest first, name the rest in
-`later_copies`, and a `take` while a later copy waits leaves the document alone. `--resolve keep` exits
-5 with `details.frontmatter_differs` and nothing changed when the saved copy differs from the kept
-version in any frontmatter field other than engine stamps and lost-claim fields, because it writes
-only the body, and with `details.reason: unsent_edit` when the document holds a body that is neither
-upstream's nor the copy's. `--resolve revise` exits 5 while the document equals its upstream version
-and does not hold the copy, with no clock involved, so after a merge is pushed the copy settles with
-`take`, which then leaves the document unchanged. A `take` that would erase a document differing from
-upstream by more than engine stamps first saves it as a new copy, named in `unsent_edit_saved_at`,
-and `--inspect` then offers `revise` first. Text comparison needs a lossless decode on both sides, so
-bytes that decode the same are not treated as equal. A copy that cannot be compared, such as one whose
-upstream version is too large to read, never stops a sync: it stays listed with a `note` and only
-removal offered. A file that is not a document takes the same verbs by its full path and is settled
-byte for byte: `--inspect` reports `kind: file` and each side's `bytes` and `sha256`, with `content`
-only when the bytes decode losslessly (otherwise `binary: true`); `--resolve keep` writes the saved
-bytes whole, keeping the file's mode, and exits 5 with nothing changed and `details.reason`
-`unsent_edit` when the file holds bytes that are neither side's, `later_copy_waits` while a later copy
-of it waits, or `not_a_regular_file` for a link or folder. Its row's `next` and `discard` name the
-verbs; a reserved file keeps the hand merge. Evidence: `packages/cli/test/sync-git-conflict-files.test.ts`,
+`sync.conflict_ids` and `sync.saved_copies`, `session-start` and `home` carry a `saved_conflicts`
+line, and `sync` and `--pull-only` list rows in `saved_conflicts` with `next` and a one-command
+`discard`, counting them in `conflicts`. Only a new conflict exits 5: a copy from an earlier run
+does not change the exit code, make `publish` refuse (its preview counts `saved_copies`), or make
+turn end sync or block. A `discard` is the `--resolve` verb that leaves the document as it is, or
+`rm` of the copy when the person deleted the document. A copy is settled by `--resolve`, by removing
+its file (a body companion left behind is ignored), or when the file's text is the document's apart
+from engine stamp lines; the next full `sync` removes such a copy. A lost claim race is settled the
+same way: a copy whose text differs from the document only by the one-line owner field its Kind
+declares is not listed, and the next full `sync` removes it and reports it once in
+`lost_claims_settled`, with the current `owner` and the copy's `your_owner`, on its receipt or its
+new conflict's `details`. Any other difference in the text stays listed, including a comment, an
+inline comment or multi-line value on the owner field, a state field, and a reordered key. A repeat
+conflict on one document keeps every earlier copy, the new copy landing beside it, except that bytes
+matching a saved copy are that copy; each conflicted file gets one saved copy per sync run, the
+final local version when the local tip has the file, otherwise the last stop's copy, and racing
+processes saving a copy each keep theirs. Copies are kept per clone folder, so a known limit is that
+moving a clone leaves them under the old key, unreported. `--inspect` and `--resolve` take a
+document's copies oldest first, name the rest in `later_copies`, and a `take` while a later copy
+waits leaves the document alone. Each new conflict row's `next` and the error's help, which turn end
+repeats, name `--inspect`. It shows both versions and where each is, `claim_lost` and
+`frontmatter_differs` as facts, and two choices: `take`, or `revise` after editing the document to
+the wanted result (or writing it again if it was deleted), then `sync`. `--resolve revise` exits 5
+while the document equals its upstream version and does not hold the copy, with no clock involved,
+so after a merge is pushed the copy settles with `take`, which then leaves the document unchanged. A
+`take` that would erase a document differing from upstream by more than engine stamps first saves it
+as a new copy, named in `unsent_edit_saved_at`, and `--inspect` says so. Text comparison needs a
+lossless decode on both sides, so bytes that decode the same are not treated as equal. A copy that
+cannot be compared, such as one whose upstream version is too large to read, never stops a sync: it
+stays listed with a `note` and only removal offered. A file that is not a document takes the same
+verbs by its full path and is settled byte for byte: `--inspect` reports `kind: file` and each
+side's `bytes` and `sha256`, with `content` only when the bytes decode losslessly (otherwise
+`binary: true`). A path that is now a folder, or sits under a file, exits 5 with nothing changed and
+`details.reason` `not_a_regular_file`. Its row's `next` and `discard` name the verbs; a reserved
+file keeps the hand merge. Evidence: `packages/cli/test/sync-git-conflict-files.test.ts`,
 `packages/cli/test/sync-git-conflict-visible.test.ts` and
 `packages/board-git/test/saved-copies.test.ts`.
 

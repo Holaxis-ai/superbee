@@ -370,20 +370,6 @@ test("local-only board: bare sync and --pull-only refuse; --establish publishes 
   }
 });
 
-test("local-only board: --show-incoming routes an UNPUBLISHED local board to --establish, not the viewer's no-fetched-state message", async () => {
-  const topo = await makeGreenfieldTopology();
-  const { home, cleanup } = await tempHome();
-  try {
-    await handBuildLocalOnlyBoard(topo.a, "notes/local-only", "hand-built, never pushed");
-    const { err } = await runSync(home, ["--show-incoming", "notes/local-only", "--dir", topo.a.root]);
-    assert.equal(err?.code, "NO_UPSTREAM");
-    assert.match(err?.message ?? "", /sync --establish/, "an unpublished local board has a real publication path");
-  } finally {
-    await cleanup();
-    await topo.cleanup();
-  }
-});
-
 test("stale origin/board tracking ref cannot make bare sync recreate a remotely deleted board", async () => {
   const topo = await makeGreenfieldTopology();
   const { home, cleanup } = await tempHome();
@@ -1259,13 +1245,12 @@ test("ambiguous Repository not found preflight diagnoses access without routing 
 
 // ── USAGE guards ───────────────────────────────────────────────────────────────
 
-test("sync flag combinations: --establish is mutually exclusive with --pull-only / --migrate / --show-incoming", async () => {
+test("sync flag combinations: --establish is mutually exclusive with --pull-only / --migrate", async () => {
   const { home, cleanup } = await tempHome();
   try {
     for (const argv of [
       ["--establish", "--pull-only"],
       ["--establish", "--migrate"],
-      ["--establish", "--show-incoming", "some/id"],
     ]) {
       const { err } = await runSync(home, argv);
       assert.equal(err?.code, "USAGE", `expected USAGE for ${JSON.stringify(argv)}`);

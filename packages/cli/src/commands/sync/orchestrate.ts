@@ -80,14 +80,14 @@ import {
   type SyncedBoard,
 } from "./converge.js";
 import { removeCarriedCopies, unsettledConflicts, unsettledRow, type SettledClaim } from "../../saved-conflicts.js";
-import { showIncoming } from "./show-incoming.js";
 import { SYNC_GATE_CONFIG, declaredSyncGate, runSyncGate } from "./gate.js";
 import { ffSwallowToError, syncOutcomeError, syncOutcomeLine, withSharingDetails } from "../../sync-outcomes.js";
 import { DEADLINE_SYNC_FOLDER_LOCK_WAIT_MS, SYNC_FOLDER_LOCK_WAIT_MS, withSyncFolderLock, withSyncRootLock } from "./folder-lock.js";
-import { CliError, asHandled, cliErrorFromBoardGit, toExit } from "../../errors.js";
+import { CliError, asHandled, cliErrorFromBoardGit } from "../../errors.js";
 import { parseLeafOrUsage } from "../../args.js";
+import { refuseRetiredSyncFlag } from "../../deprecation-notices.js";
 import { CLI_LEAVES } from "../../command-spec.js";
-import { render, renderErrorEnvelope, resolveMode, type OutputMode } from "../../output.js";
+import { render, resolveMode, type OutputMode } from "../../output.js";
 import { cliInvocation } from "../../invocation.js";
 import {
   assertBoardStatePlacement,
@@ -104,7 +104,7 @@ import {
   type ResolvedLocalRoute,
 } from "../../bundle.js";
 import type { BoundBoardOwner } from "../../bound-board-owner.js";
-import { commandToken, type CommandPrefix } from "../../command-text.js";
+import type { CommandPrefix } from "../../command-text.js";
 import { syncEnvelope, withSyncEnvelope } from "../../sync-outcomes.js";
 import { MOVED_MARKER_FILE, movedBoardRefusal, readMovedMarker } from "../../hosted/moved-marker.js";
 
@@ -113,9 +113,8 @@ export const SYNC_USAGE = `superbee sync — share the board branch with a remot
 Usage:
   superbee sync [--pull-only] [--dir <path>] [--limit <n>] [--json]
   superbee sync --establish [--yes] [--dir <path>] [--json]
-  superbee sync --show-incoming <id> [--out <file> | --body-out <file>] [--dir <path>] [--json]
   superbee sync --inspect --doc <id|path> [--out <file>] [--dir <path>] [--json]
-  superbee sync --resolve keep|take|revise --doc <id|path> [--dir <path>] [--json]
+  superbee sync --resolve take|revise --doc <id|path> [--dir <path>] [--json]
 
 Before first publication, check whether the intended remote repository exists, then whether
 origin/board exists. Superbee does not create the remote repository. If the repository is
@@ -170,9 +169,8 @@ enriched delta of docs that arrived this run (capped; --limit controls the row c
 When a doc changed on BOTH sides, sync CONVERGES: your teammate's version is kept on the board,
 YOUR version is saved to an export file named in the receipt, and the sync completes (the
 board is never left mid-state; non-conflicted local changes land on the local board, unpushed until the next sync). The run exits 5 with
-one row per conflicted doc and the reconcile chain: \`sync --show-incoming <id>\` to view the kept
-incoming version, \`doc update <id> --body-file <export-file>\` to write your merged version on
-top, then \`sync\` again to share it. The saved copy stays listed until you settle it.
+one row per conflicted doc and the command that shows both versions, \`sync --inspect --doc <id>\`, which
+says what to run next. The saved copy stays listed until you settle it.
 
 A saved copy stays reported until it is settled: \`status\` reads \`needs_decision\` and names the
 document, and every later \`sync\` lists it in \`saved_conflicts\`, with the command that shows it
@@ -185,32 +183,18 @@ a state field included, stays listed. A repeat conflict on one document keeps
 the earlier copy and saves the new one beside it, unless its bytes match a saved copy, which is
 then that copy. Copies are kept per clone folder, so moving a clone leaves them under its old path.
 
-A hosted checkout's conflict verbs work on a saved conflict too, over the same flow (sync still
-keeps the teammate's version first): \`--inspect --doc <id>\` shows your saved version and the
-teammate's (\`--out <file>\` writes theirs whole); \`--resolve take\` restores theirs and discards your saved copy, first
-saving any unsent edit in the document as a new copy, which it names; \`--resolve keep\` writes your saved body over theirs with
-\`doc update\`, and is refused with nothing changed when your copy also differs in frontmatter,
-since keep carries only the body, or when the document holds unsent words it would overwrite;
-\`--resolve revise\` records the document as it is now, so edit it to the result you want first, and
+\`sync --inspect --doc <id>\` shows your saved version and the teammate's, and the commands to run
+next (\`--out <file>\` writes theirs whole). \`--resolve take\` leaves theirs and discards your saved copy, first
+saving any unsent edit in the document as a new copy, which it names. \`--resolve revise\` records
+the document as it is now, so edit it to the result you want first, or write it again if it was deleted. It
 is refused while the document equals its upstream version and does not hold your copy: after a merge
 is pushed, or to drop a lost claim, use take, which then leaves the document unchanged.
 Each removes one saved copy, oldest first; while a later copy waits, take leaves the document
-alone. None commits or pushes: the next \`sync\` shares keep and revise. A file that is not a
-document (a JSON snapshot, say) takes the same verbs by its full path, \`--doc feeds/a.json\`, byte
-for byte: \`--inspect\` shows each side's size and sha256 and its text when it is UTF-8, keep writes
-your saved bytes over the file (re-creating it if the teammate deleted it), and keep is refused
-with nothing changed when the file holds changes that are neither side, or while a later copy of it
-waits, since the newest copy has the last word. Keep restores your saved copy over whatever the
-file holds now, including a newer teammate version a later sync brought in, so run \`--inspect\`
-first. When a document id and a file share a name, the id means the document. A reserved file's
-copy has no verbs: merge what you need by hand and delete the saved file.
-
-\`sync --show-incoming <id>\` prints the board's incoming (upstream) version of one doc — the
-state of \`origin/board\` as of the last fetch (it never fetches). Full doc-read semantics: large
-parsed bodies truncate and point at \`--body-out <file>\` (body-only Markdown, directly safe for
-\`doc update --body-file\`); \`--out <file>\` remains the exact whole-blob channel for documents
-and arbitrary paths. A \`-\` destination streams only payload bytes to stdout with the receipt (or
-any error envelope) on stderr. A doc absent upstream renders as an expected state, not an error.
+alone. Neither commits or pushes: the next \`sync\` shares the result. A file that is not a
+document (a JSON snapshot, say) takes the same verbs by its full path, \`--doc feeds/a.json\`:
+\`--inspect\` shows each side's size and sha256 and its text when it is UTF-8. When a document id and
+a file share a name, the id means the document. A reserved file (index.md, log.md) has no verbs:
+merge what you need from the saved copy by hand, then delete it. A hosted checkout also takes \`--resolve keep\` (see below).
 
 If the push fails after a local commit already landed (offline, revoked/expired credentials, or a
 locked repository), the receipt still reports what committed/pulled successfully — your work is
@@ -240,8 +224,8 @@ A board can also ride IN-TREE: \`.superbee/\` or legacy \`.agentstate-lite/\` co
 branch, with no dedicated \`board\` branch anywhere. That is a supported, read-side mode — sync
 recognizes it and behaves accordingly: \`sync --pull-only\` fetches the branch's own tracking
 upstream and reports incoming board doc changes (your normal \`git pull\` delivers them);
-\`session-start\`/\`home\` show the same upstream awareness; \`--show-incoming <id>\` reads the
-upstream version. Sharing YOUR board changes rides your normal commit/push — a full \`sync\`
+\`session-start\`/\`home\` show the same upstream awareness; \`git show <upstream>:<path>\` prints an
+incoming document. Sharing YOUR board changes rides your normal commit/push — a full \`sync\`
 refuses (it would have to publish the code branch itself) and \`sync --establish\` remains the
 explicit conversion to a dedicated \`board\` branch. If the branch has no upstream (or a detached
 HEAD), in-tree awareness honestly reports that there is no comparison basis rather than guessing.
@@ -285,17 +269,13 @@ Options:
                        already committed on the branch is handled too — preview first)
   --yes                Execute the committed-folder establishment (without it, that case prints
                        a preview and changes nothing; the uncommitted case never needs it)
-  --show-incoming <id> Print the upstream (origin/board) version of one doc, as of the last fetch
-  --out <file>         With --show-incoming: write the raw bytes to <file> ('-' = raw to stdout)
-  --body-out <file>    With --show-incoming: write only a parsed doc body ('-' = body to stdout)
   --inspect --doc <id|path>
                        Show a saved conflict: your saved version and the teammate's
                        (--inspect <id> is an alias; --out <file> writes theirs whole). A file
                        that is not a document is named by its full path, e.g. feeds/a.json
-  --resolve keep|take|revise --doc <id|path>
-                       Settle a saved conflict: keep writes yours (a document's body with doc
-                       update, any other file byte for byte), take keeps theirs, revise keeps
-                       the file as you edited it; sync then pushes it
+  --resolve take|revise --doc <id|path>
+                       Settle a saved conflict: take keeps theirs, revise keeps the file as
+                       you edited it; sync then pushes it
   --dir <path>         Directory to run sync from (default: the cwd) — must be inside a git repo
   --limit <n>          Cap the incoming-delta row list to <n> rows (default: 20; 0 = unlimited)
   --json               Emit compact JSON instead of TOON
@@ -387,7 +367,6 @@ interface SyncRun {
 /** The arg-parse phase's dispatch decision. */
 type SyncDispatch =
   | { kind: "help" }
-  | { kind: "show-incoming"; id: string; values: { out?: string; "body-out"?: string; dir?: string; json?: boolean }; route?: ResolvedLocalRoute }
   | { kind: "run"; options: Pick<SyncRun, "dir" | "dirFlag" | "mode" | "limit" | "pullOnly" | "owner" | "route">; establish: boolean; yes: boolean };
 
 /**
@@ -489,45 +468,17 @@ async function syncInTree(run: SyncRun): Promise<void> {
 export async function sync(argv: string[], deps: Partial<SyncCliDeps> = {}): Promise<void> {
   const stderr = deps.stderr ?? ((s: string) => void process.stderr.write(s));
   let warned = false;
-  const run = async (): Promise<void> => {
-    try {
-      await withOptionalBoardState(() => syncCommand(argv, deps), (error) => {
-        if (warned) return;
-        warned = true;
-        const message = error instanceof Error ? error.message : String(error);
-        const help = error instanceof CliError && error.help ? ` ${error.help}` : "";
-        stderr(`superbee: warning: Git board state was unavailable. ${message}.${help}\n`);
-      });
-    } catch (err) {
-      throw isBoardGitError(err) ? cliErrorFromBoardGit(err) : err;
-    }
-  };
-  if (!requestsShowIncomingStdoutByteChannel(argv)) {
-    await run();
-    return;
-  }
-
-  // Reserve stdout from RAW argv, before parsing, bundle resolution, or Git. Otherwise an early
-  // usage failure can put an error envelope where the caller expects only document/body bytes.
-  // Deeper show-incoming errors already carry `handled`; honoring it here prevents double emission.
   try {
-    await run();
+    await withOptionalBoardState(() => syncCommand(argv, deps), (error) => {
+      if (warned) return;
+      warned = true;
+      const message = error instanceof Error ? error.message : String(error);
+      const help = error instanceof CliError && error.help ? ` ${error.help}` : "";
+      stderr(`superbee: warning: Git board state was unavailable. ${message}.${help}\n`);
+    });
   } catch (err) {
-    const { envelope, handled } = toExit(err);
-    if (!handled) stderr(renderErrorEnvelope(envelope));
-    throw handled ? err : asHandled(err);
+    throw isBoardGitError(err) ? cliErrorFromBoardGit(err) : err;
   }
-}
-
-/** True when raw sync argv reserves stdout for show-incoming bytes (split and --flag=- forms). */
-function requestsShowIncomingStdoutByteChannel(argv: string[]): boolean {
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if ((arg === "--out" || arg === "--body-out") && argv[i + 1]?.trim() === "-") return true;
-    if (arg?.startsWith("--out=") && arg.slice("--out=".length).trim() === "-") return true;
-    if (arg?.startsWith("--body-out=") && arg.slice("--body-out=".length).trim() === "-") return true;
-  }
-  return false;
 }
 
 /**
@@ -544,6 +495,7 @@ function bareInspect(argv: string[]): string[] {
  * checkout (`../../hosted/sync.ts`, which owns `--inspect`, `--resolve` and `--doc`).
  */
 export function parseSyncArgs(argv: string[]) {
+  refuseRetiredSyncFlag(argv);
   return parseLeafOrUsage(
     () =>
       parseArgs({
@@ -551,11 +503,9 @@ export function parseSyncArgs(argv: string[]) {
         options: {
           "pull-only": { type: "boolean" },
           establish: { type: "boolean" },
-          "show-incoming": { type: "string" },
           migrate: { type: "boolean" },
           yes: { type: "boolean" },
           out: { type: "string" },
-          "body-out": { type: "string" },
           dir: { type: "string" },
           limit: { type: "string" },
           json: { type: "boolean" },
@@ -606,61 +556,8 @@ async function parseSyncInvocation(argv: string[], inv: CommandPrefix): Promise<
     });
   }
 
-  // `--show-incoming <id>` is the conflict VIEWER — a pure read of the last-fetched origin/board
-  // state, dispatched before any of the sync flow (it never provisions, commits, pulls or pushes).
-  if (values["show-incoming"] !== undefined) {
-    const id = values["show-incoming"].trim();
-    if (!id) {
-      throw new CliError("USAGE", "--show-incoming was given an empty value — pass a doc id (or a reserved path like log.md)", {
-        help: `${inv} sync --show-incoming <id>`,
-      });
-    }
-    if (values["pull-only"]) {
-      throw new CliError("USAGE", "--show-incoming and --pull-only cannot be combined — the viewer never pulls");
-    }
-    if (values.establish) {
-      throw new CliError("USAGE", "--show-incoming and --establish cannot be combined");
-    }
-    const outValue = values.out;
-    const bodyOutValue = values["body-out"];
-    const outPresent = outValue !== undefined;
-    const bodyOutPresent = bodyOutValue !== undefined;
-    if (outPresent && bodyOutPresent) {
-      throw new CliError(
-        "USAGE",
-        "--out and --body-out cannot be combined — each reserves one output channel",
-        { help: `${inv} sync --show-incoming ${commandToken(id)} --body-out (<path> | -)` },
-      );
-    }
-    if (outValue !== undefined && outValue.trim() === "") {
-      throw new CliError(
-        "USAGE",
-        "--out was given an empty value — pass a file path or '-' for stdout.",
-        { help: `${inv} sync --show-incoming ${commandToken(id)} --out (<path> | -)` },
-      );
-    }
-    if (bodyOutValue !== undefined && bodyOutValue.trim() === "") {
-      throw new CliError(
-        "USAGE",
-        "--body-out was given an empty value — pass a file path or '-' for stdout.",
-        { help: `${inv} sync --show-incoming ${commandToken(id)} --body-out (<path> | -)` },
-      );
-    }
-    let route: ResolvedLocalRoute | undefined;
-    if (values.dir === undefined && await resolveProjectBinding(process.cwd())) {
-      route = await resolveLocalBundleRoute(undefined);
-    }
-    return { kind: "show-incoming", id, values, ...(route ? { route } : {}) };
-  }
   if (values.out !== undefined) {
-    throw new CliError("USAGE", "--out only applies to sync --show-incoming <id>", {
-      help: `${inv} sync --show-incoming <id> --out <file>`,
-    });
-  }
-  if (values["body-out"] !== undefined) {
-    throw new CliError("USAGE", "--body-out only applies to sync --show-incoming <id>", {
-      help: `${inv} sync --show-incoming <id> --body-out <file>`,
-    });
+    throw new CliError("USAGE", "--out only applies to sync --inspect --doc <id>", { help: `${inv} sync --inspect --doc <id> --out <file>` });
   }
   if (values.establish && values["pull-only"]) {
     throw new CliError(
@@ -828,7 +725,7 @@ async function fastForwardBoard({ boardPath, branch }: SyncBoard): Promise<FfPul
  * The pull phase. Full sync replays local commits with the CONVERGING conflict mechanic (keep
  * upstream, export local, then move the board folder once); `--pull-only` fast-forwards by the same
  * move (NEVER rebases, see the module header). A conflicted run is a CONFLICT(5) terminal even though the
- * board MOVED: the push is deliberately SKIPPED — the documented reconcile chain's next
+ * board MOVED: the push is deliberately SKIPPED — the person's next
  * `sync` commits the merged version and pushes everything in one pass. Any post-commit failure
  * composes the "work is saved" framing and the honest cache write via
  * {@link throwPostCommitFailure}.
@@ -894,7 +791,7 @@ async function convergingRebase(run: SyncRun, board: SyncBoard, commitResult: Co
     throw await fail(withUpstreamHelp(toCliError(rawErr, "rebase"), run.inv));
   }
   if (rebaseOutcome.status === "resolved") {
-    throw await fail(await buildConvergeError(board, rebaseOutcome.conflicts, run.inv, run.limit));
+    throw await fail(await buildConvergeError(board, rebaseOutcome.conflicts, run.inv, run.limit, run.dirFlag));
   }
   if (rebaseOutcome.status === "no_upstream") {
     // First publication is ALWAYS explicit. A local branch name or an index.md file is evidence
@@ -1167,10 +1064,6 @@ async function syncCommand(argv: string[], deps: Partial<SyncCliDeps> = {}): Pro
   const dispatch = await parseSyncInvocation(argv, inv);
   if (dispatch.kind === "help") {
     stdout(renderUsage(SYNC_USAGE));
-    return;
-  }
-  if (dispatch.kind === "show-incoming") {
-    await showIncoming(dispatch.id, dispatch.values, deps, dispatch.route);
     return;
   }
   const run: SyncRun = { ...dispatch.options, inv, stdout, deps };

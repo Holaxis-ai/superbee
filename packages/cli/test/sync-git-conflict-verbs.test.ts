@@ -1,12 +1,12 @@
-// `sync --inspect` and `sync --resolve keep|take|revise` on a Git board: the hosted checkout's
-// conflict grammar as aliases over the Git board's converge-and-export flow. The converge itself is
-// pinned in sync-conflict.test.ts and must not change; these tests pin the aliases on top of it.
+// `sync --inspect` and `sync --resolve take|revise` on a Git board, over its converge-and-export
+// flow. The converge itself is pinned in sync-conflict.test.ts.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { settleAsPrinted } from "./support/printed-steps.js";
 import { withIsolatedUserEnv } from "./support/user-env.js";
 
 import { sync } from "../src/commands/sync.js";
@@ -54,8 +54,14 @@ function exportPathFor(topo: TwoCloneTopology, home: string, relPath: string): s
   return path.join(syncExportsDir(bundleKey({ remoteUrl: topo.origin, subpath: "", checkoutRoot: topo.b.board }), home), relPath);
 }
 
+/** Write a file again from its saved copy, making its folder when Git removed it. */
+async function writeAgain(file: string, saved: string): Promise<void> {
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, await readFile(saved));
+}
+
 /** A converged conflict on tasks/seed-one: A's version on the board, B's saved aside. */
-async function conflicted(options: { teammateRetitles?: boolean } = {}): Promise<{ topo: TwoCloneTopology; homeA: string; homeB: string; cleanup: () => Promise<void> }> {
+async function conflicted(options: { teammateRetitles?: boolean } = {}): Promise<{ topo: TwoCloneTopology; homeA: string; homeB: string; conflictHelp?: string; cleanup: () => Promise<void> }> {
   const topo = await makeTwoCloneTopology();
   const homeA = await mkdtemp(path.join(tmpdir(), "sb-conflict-verbs-a-"));
   const homeB = await mkdtemp(path.join(tmpdir(), "sb-conflict-verbs-b-"));
@@ -69,6 +75,7 @@ async function conflicted(options: { teammateRetitles?: boolean } = {}): Promise
     topo,
     homeA,
     homeB,
+    conflictHelp: bSync.err?.help,
     cleanup: async () => {
       await topo.cleanup();
       await rm(homeA, { recursive: true, force: true });
@@ -89,8 +96,8 @@ test("--inspect shows your saved version and the teammate's, and --inspect <id> 
     assert.equal(record.local.saved_at, exportPathFor(topo, homeB, "tasks/seed-one.md"));
     assert.match(record.remote.content, /A's half/);
     assert.deepEqual(record.frontmatter_differs, ["title"]);
-    assert.deepEqual(Object.keys(record.choices), ["take", "revise"], "keep cannot carry a differing field, so it is not offered");
-    assert.equal(record.help.length, 2);
+    assert.deepEqual(Object.keys(record.choices), ["take", "revise"]);
+    assert.equal(record.help.length, 3, "take, revise and the sync that shares it");
 
     const alias = await runSync(homeB, ["--inspect", "tasks/seed-one", "--dir", topo.b.root, "--json"]);
     assert.deepEqual(JSON.parse(alias.out), record);
@@ -146,20 +153,12 @@ test("--resolve take keeps the teammate's version, discards the saved copy, and 
   }
 });
 
-test("--resolve keep writes your saved body with doc update, and the next sync pushes it", async () => {
-  const { topo, homeA, homeB, cleanup } = await conflicted({ teammateRetitles: false });
+test("editing the document as --inspect says, then its commands, puts your version in and shares it", async () => {
+  const { topo, homeA, homeB, conflictHelp, cleanup } = await conflicted({ teammateRetitles: false });
   try {
-    const kept = await runSync(homeB, ["--resolve", "keep", "--doc", "tasks/seed-one", "--dir", topo.b.root, "--json"]);
-    assert.equal(kept.err, undefined, kept.err?.message);
-    const record = JSON.parse(kept.out) as Record<string, any>;
-    assert.equal(record.file_state, "written");
-    assert.equal(record.sent, false, "--resolve never pushes");
-    assert.equal(record.help.length, 1);
-    assert.match(await readBoardFile(topo.b, "tasks/seed-one.md"), /B's half/);
+    const shown = await settleAsPrinted(homeB, conflictHelp!, (record) => runDoc(homeB, ["update", "tasks/seed-one", "--body-file", record.local.saved_body, "--dir", topo.b.board]));
+    assert.equal(shown.remote.file, path.join(topo.b.board, "tasks/seed-one.md"), "the teammate's version is the file in the folder");
     assert.equal(existsSync(exportPathFor(topo, homeB, "tasks/seed-one.md")), false);
-
-    const pushed = await runSync(homeB, ["--dir", topo.b.root]);
-    assert.equal(pushed.err, undefined, pushed.err?.message);
     assert.match(git(topo.origin, ["show", "board:tasks/seed-one.md"]), /B's half/);
     const pulled = await runSync(homeA, ["--dir", topo.a.root, "--pull-only"]);
     assert.equal(pulled.err, undefined, pulled.err?.message);
@@ -193,7 +192,7 @@ test("--resolve revise records the document as it was edited, and the next sync 
   }
 });
 
-test("--resolve keep re-creates a document the teammate deleted", async () => {
+test("a document the teammate deleted is written again, recorded and shared", async () => {
   const topo = await makeTwoCloneTopology();
   const homeA = await mkdtemp(path.join(tmpdir(), "sb-conflict-verbs-a-"));
   const homeB = await mkdtemp(path.join(tmpdir(), "sb-conflict-verbs-b-"));
@@ -201,17 +200,13 @@ test("--resolve keep re-creates a document the teammate deleted", async () => {
     await deleteBoardDoc(topo.a, "tasks/seed-one");
     assert.equal((await runSync(homeA, ["--dir", topo.a.root])).err, undefined);
     await modifyBoardDoc(topo.b, "tasks/seed-one", { body: "# Seed one\n\nB kept working.\n" });
-    assert.equal((await runSync(homeB, ["--dir", topo.b.root])).err?.exitCode, 5);
+    const conflict = await runSync(homeB, ["--dir", topo.b.root]);
+    assert.equal(conflict.err?.exitCode, 5);
 
-    const shown = JSON.parse((await runSync(homeB, ["--inspect", "--doc", "tasks/seed-one", "--dir", topo.b.root, "--json"])).out) as Record<string, any>;
+    const shown = await settleAsPrinted(homeB, conflict.err!.help!, (record) => writeAgain(path.join(topo.b.board, "tasks/seed-one.md"), record.local.saved_at));
     assert.equal(shown.reason, "deleted_remotely");
     assert.equal(shown.remote.deleted, true);
-
-    const kept = await runSync(homeB, ["--resolve", "keep", "--doc", "tasks/seed-one", "--dir", topo.b.root, "--json"]);
-    assert.equal(kept.err, undefined, kept.err?.message);
-    assert.equal((JSON.parse(kept.out) as Record<string, unknown>).file_state, "re-created");
-    assert.match(await readBoardFile(topo.b, "tasks/seed-one.md"), /B kept working/);
-    assert.equal((await runSync(homeB, ["--dir", topo.b.root])).err, undefined);
+    assert.equal(existsSync(exportPathFor(topo, homeB, "tasks/seed-one.md")), false);
     assert.match(git(topo.origin, ["show", "board:tasks/seed-one.md"]), /B kept working/);
   } finally {
     await topo.cleanup();
@@ -229,7 +224,7 @@ test("conflict verbs refuse cleanly: no saved conflict, bad arguments, and hoste
 
     for (const argv of [
       ["--inspect"],
-      ["--resolve", "keep"],
+      ["--resolve", "take"],
       ["--resolve", "merge", "--doc", "tasks/seed-one"],
       ["--doc", "tasks/seed-one"],
       ["--inspect", "--doc", "tasks/seed-one", "--resolve", "take"],
@@ -245,6 +240,17 @@ test("conflict verbs refuse cleanly: no saved conflict, bad arguments, and hoste
     assert.match(hostedOnly.err!.message, /^--restore-deletes is not applicable in a git bundle/);
     assert.deepEqual(hostedOnly.err!.details, { reason: "not_applicable", home: "git", flags: ["--restore-deletes"] });
     assert.match(hostedOnly.err!.help ?? "", /sync --help$/);
+
+    const id = "tasks/seed-one";
+    for (const [input, argv] of Object.entries({
+      "--show-incoming": ["--show-incoming", id, "--body-out", path.join(homeB, "body.md")],
+      "--resolve keep": ["--resolve", "keep", "--doc", id],
+    })) {
+      const retired = await runSync(homeB, [...argv, "--dir", topo.b.root]);
+      assert.equal(retired.err?.code, "USAGE", input);
+      assert.deepEqual(retired.err?.details, { code: "RETIRED_FLAG", input });
+      assert.match(retired.err?.help ?? "", /sync --inspect --doc <id>/, input);
+    }
 
     // The saved copy survived every refusal.
     assert.ok(existsSync(exportPathFor(topo, homeB, "tasks/seed-one.md")));
@@ -316,7 +322,7 @@ test("--dir may name any folder of the project, as it may for a plain sync", asy
   }
 });
 
-test("--inspect --out refuses a symbolic link and stdout", async () => {
+test("--inspect --out refuses a symbolic link, stdout and private state", async () => {
   const { topo, homeB, cleanup } = await conflicted();
   try {
     const link = path.join(homeB, "theirs.md");
@@ -326,12 +332,16 @@ test("--inspect --out refuses a symbolic link and stdout", async () => {
     assert.equal(existsSync(path.join(topo.b.board, "tasks", "planted.md")), false);
     const dash = await runSync(homeB, ["--inspect", "--doc", "tasks/seed-one", "--out", "-", "--dir", topo.b.root]);
     assert.equal(dash.err?.code, "USAGE");
+    const state = path.join(homeB, ".superbee-state", "theirs.md");
+    const guarded = await runSync(homeB, ["--inspect", "--doc", "tasks/seed-one", "--out", state, "--dir", topo.b.root]);
+    assert.equal(guarded.err?.code, "CONFLICT", guarded.err?.message);
+    assert.equal(existsSync(state), false);
   } finally {
     await cleanup();
   }
 });
 
-test("a lost claim is reported, never offered back: no keep, and no owner field to re-apply", async () => {
+test("a lost claim is reported, never offered back: no owner field to re-apply", async () => {
   const topo = await makeTwoCloneTopology();
   const homeA = await mkdtemp(path.join(tmpdir(), "sb-conflict-verbs-a-"));
   const homeB = await mkdtemp(path.join(tmpdir(), "sb-conflict-verbs-b-"));
@@ -365,11 +375,7 @@ test("a lost claim is reported, never offered back: no keep, and no owner field 
     assert.match(record.claim_lost, /owner is agent-a as of origin\/board@/);
     assert.equal(record.frontmatter_differs, undefined);
     assert.deepEqual(Object.keys(record.choices), ["take", "revise"]);
-    assert.doesNotMatch(JSON.stringify(record.help), /--resolve keep/);
-
-    const kept = await runSync(homeB, ["--resolve", "keep", "--doc", "tasks/seed-one", "--dir", topo.b.root]);
-    assert.equal(kept.err?.code, "CONFLICT");
-    assert.doesNotMatch(`${kept.err!.message} ${kept.err!.help}`, /assignee/);
+    assert.doesNotMatch(JSON.stringify([record.help, record.choices]), /assignee/);
   } finally {
     await topo.cleanup();
     await rm(homeA, { recursive: true, force: true });
@@ -377,7 +383,7 @@ test("a lost claim is reported, never offered back: no keep, and no owner field 
   }
 });
 
-test("a kept version over the frontmatter limit: the printed recovery works, and doc update is not offered", async () => {
+test("a kept version over the frontmatter limit: replacing the file and then the printed commands settle it", async () => {
   const topo = await makeTwoCloneTopology();
   const homeB = await mkdtemp(path.join(tmpdir(), "sb-conflict-verbs-limit-"));
   try {
@@ -390,35 +396,28 @@ test("a kept version over the frontmatter limit: the printed recovery works, and
     const conflict = await runSync(homeB, ["--dir", topo.b.root]);
     assert.equal(conflict.err?.exitCode, 5);
     const yours = exportPathFor(topo, homeB, "tasks/seed-one.md");
-    const help = conflict.err!.help!;
-    assert.doesNotMatch(help, /doc update/);
-    assert.doesNotMatch(conflict.err!.message, /reconcile with doc update/);
-    assert.match(conflict.err!.message, /FRONTMATTER_TOO_LARGE/);
-    assert.equal(JSON.stringify(conflict.err!.details).includes('"theirs_refused":"FRONTMATTER_TOO_LARGE"'), true);
 
-    // What the old help offered is refused on this document.
+    // A body write is refused on this document.
     const offered = await runDoc(homeB, ["update", "tasks/seed-one", "--body-file", yours.replace(/\.md$/, ".body.md"), "--dir", topo.b.root]);
     assert.ok(offered.err, "doc update cannot read the kept version");
 
-    const inspected = await runSync(homeB, ["--inspect", "--doc", "tasks/seed-one", "--dir", topo.b.root, "--json"]);
-    assert.equal(inspected.err, undefined, inspected.err?.message);
-    assert.deepEqual(Object.keys((JSON.parse(inspected.out) as { choices: object }).choices), ["take", "revise"]);
-    const kept = await runSync(homeB, ["--resolve", "keep", "--doc", "tasks/seed-one", "--dir", topo.b.root]);
-    assert.equal(kept.err?.exitCode, 5);
-    assert.equal(kept.err?.help, help, "keep names the same recovery");
-
-    // Follow the printed steps, exactly.
-    assert.match(help, /discards the teammate's version from your working tree/);
-    const steps = /^cp (\S+) (\S+) \(.*\) → .* sync$/.exec(help);
-    assert.ok(steps, help);
-    assert.equal(steps[1], yours);
-    await copyFile(steps[1]!, steps[2]!);
-    const after = await runSync(homeB, ["--dir", topo.b.root]);
-    assert.equal(after.err, undefined, after.err?.message);
+    await settleAsPrinted(homeB, conflict.err!.help!, (record) => writeAgain(path.join(topo.b.board, "tasks/seed-one.md"), record.local.saved_at));
     git(topo.a.board, ["pull", "origin", "board"]);
     assert.match(await readBoardFile(topo.a, "tasks/seed-one.md"), /B's half/);
   } finally {
     await topo.cleanup();
     await rm(homeB, { recursive: true, force: true });
+  }
+});
+
+test("--resolve keep outside a Git board names the wrong folder, not a removed command", async () => {
+  const home = await mkdtemp(path.join(tmpdir(), "sb-conflict-verbs-nowhere-"));
+  const folder = path.join(home, "work");
+  await mkdir(folder);
+  try {
+    const { err } = await runSync(home, ["--resolve", "keep", "--doc", "notes/one", "--dir", folder]);
+    assert.match(err?.message ?? "", /this bundle is neither/);
+  } finally {
+    await rm(home, { recursive: true, force: true });
   }
 });

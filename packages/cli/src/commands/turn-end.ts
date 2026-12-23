@@ -509,11 +509,7 @@ function gitReasonFor(root: string, error: CliError): string {
   if (error.code === "AUTH_REQUIRED") {
     lines.push(`Your changes are committed locally. Git could not sign in to the board's remote: tell the person${error.help ? ` (${error.help})` : ""}, then run: ${sync}`);
   } else {
-    lines.push(
-      error.help
-        ? `Next: ${error.help}`
-        : `See the kept version with ${cliInvocation()} sync --show-incoming <id>, write your merged version with doc update <id> --body-file <export-file>, then run: ${sync}`,
-    );
+    lines.push(error.help ? `Next: ${error.help}` : `Then run: ${sync}`);
   }
   // A board moved to hosted names the work that stays behind in this folder.
   if (typeof error.details?.local_work === "string") lines.push(error.details.local_work);

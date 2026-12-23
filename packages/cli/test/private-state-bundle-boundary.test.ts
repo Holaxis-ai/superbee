@@ -965,22 +965,7 @@ const CROSSING_ROWS: readonly CrossingRow[] = [
   { leaf: "docRead", surface: "--body-out", argv: (t) => ["doc", "read", "notes/a", "--body-out", t, "--dir", ".superbee", "--json"] },
   { leaf: "docRead", surface: "--rendered-out", argv: (t) => ["doc", "read", "notes/a", "--rendered-out", t, "--dir", ".superbee", "--json"] },
   { leaf: "pull", surface: "--out", argv: (t) => ["pull", "--doc-key", "notes/a.md", "--out", t, "--dir", ".superbee", "--json"] },
-  {
-    leaf: "sync",
-    surface: "--out",
-    argv: (t) => ["sync", "--show-incoming", "notes/a", "--out", t, "--dir", ".superbee", "--json"],
-    // The fixture project is not a git work tree, so the benign run reaches the command and then
-    // fails for a git reason (RUNTIME) — which is all the control owes F6: parsing got that far.
-    controlExit: 1,
-  },
-  {
-    leaf: "sync",
-    surface: "--body-out",
-    argv: (t) => ["sync", "--show-incoming", "notes/a", "--body-out", t, "--dir", ".superbee", "--json"],
-    // As with raw --out above, the benign fixture is not a git work tree; reaching that RUNTIME
-    // proves parsing accepted the complete invocation while the guarded target was stopped first.
-    controlExit: 1,
-  },
+  { leaf: "sync", surface: "--out", skip: "Requires a Git board with a saved conflict; sync-git-conflict-verbs.test.ts proves the private-state refusal with that fixture" },
 
   {
     leaf:"sourcePluginRegister",surface:"<0>",

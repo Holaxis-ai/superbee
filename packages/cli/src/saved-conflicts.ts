@@ -220,21 +220,29 @@ export async function removeCarriedCopies(boardPath: string, key: string, branch
   return [...settled.values()];
 }
 
-/** The command that shows one unsettled document's first copy. */
-export function inspectCommand(inv: CommandPrefix, id: string, dir: string | undefined): CommandText {
-  const suffix = dir === undefined ? commandFragment`` : commandFragment` --dir ${commandToken(dir)}`;
-  return commandFragment`${inv} sync --inspect --doc ${commandToken(id)}${suffix}`;
+/** The `--dir` a printed command repeats, so it runs from anywhere. */
+export function dirSuffix(dir: string | undefined): CommandText {
+  return dir === undefined ? commandFragment`` : commandFragment` --dir ${commandToken(dir)}`;
 }
 
-export function removeCommand(copy: SavedCopy): string {
-  return `rm ${commandToken(copy.file)}${copy.bodyFile === null ? "" : ` ${commandToken(copy.bodyFile)}`}`;
+/** The command that shows one unsettled document's first copy. */
+export function inspectCommand(inv: CommandPrefix, id: string, dir: string | undefined): CommandText {
+  return commandFragment`${inv} sync --inspect --doc ${commandToken(id)}${dirSuffix(dir)}`;
+}
+
+/** The first step for one conflicted file: the command that shows it, or a hand merge when no verb takes it. */
+export function firstStep(inv: CommandPrefix, conflict: Pick<UnsettledConflict, "id" | "relPath" | "unreadable">, dir: string | undefined): string {
+  const target = conflictVerbTarget(conflict);
+  return target !== null && !conflict.unreadable
+    ? inspectCommand(inv, target, dir)
+    : `merge what you need into ${conflict.relPath} by hand, then delete the saved file`;
 }
 
 /**
  * What `--inspect` and `--resolve` take for this conflict: the document id, or a file's own path.
  * A reserved file, or a path no document id could spell, has no verbs and is merged by hand.
  */
-export function conflictVerbTarget(conflict: Pick<UnsettledConflict, "id" | "relPath">): string | null {
+function conflictVerbTarget(conflict: Pick<UnsettledConflict, "id" | "relPath">): string | null {
   if (conflict.id !== null) return conflict.id;
   if (isReservedFile(conflict.relPath) || conceptIdFromPath(conflict.relPath) !== conflict.relPath) return null;
   try {
@@ -248,21 +256,18 @@ export function conflictVerbTarget(conflict: Pick<UnsettledConflict, "id" | "rel
 /** The row `sync` reports for one unsettled file. */
 export function unsettledRow(conflict: UnsettledConflict, inv: CommandPrefix, dir: string | undefined): Record<string, unknown> {
   const newest = conflict.copies[conflict.copies.length - 1]!;
-  const suffix = dir === undefined ? commandFragment`` : commandFragment` --dir ${commandToken(dir)}`;
+  const oldest = conflict.copies[0]!;
   const target = conflictVerbTarget(conflict);
   return {
     ...(conflict.id !== null ? { id: conflict.id } : { path: conflict.relPath }),
     saved_at: newest.file,
     copies: conflict.copies.length,
     ...(conflict.unreadable ? { note: "this copy could not be compared with the document or its upstream version, so it stays listed" } : {}),
-    next:
-      target !== null && !conflict.unreadable
-        ? String(inspectCommand(inv, target, dir))
-        : `merge what you need into ${conflict.relPath} by hand, then delete the saved file`,
+    next: firstStep(inv, conflict, dir),
     discard:
       target !== null && conflict.discardWith !== "remove" && !conflict.unreadable
-        ? String(commandFragment`${inv} sync --resolve ${commandToken(conflict.discardWith)} --doc ${commandToken(target)}${suffix}`)
-        : removeCommand(conflict.copies[0]!),
+        ? String(commandFragment`${inv} sync --resolve ${commandToken(conflict.discardWith)} --doc ${commandToken(target)}${dirSuffix(dir)}`)
+        : `rm ${commandToken(oldest.file)}${oldest.bodyFile === null ? "" : ` ${commandToken(oldest.bodyFile)}`}`,
   };
 }
 

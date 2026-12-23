@@ -67,15 +67,25 @@ the same reported repair when it finds either entry missing.
 ## Conflicts
 
 When a document changed on both sides, sync converges: your teammate's version is kept, and yours
-is saved to an export file. `sync --show-incoming <id>` shows the incoming version, and
-`sync --inspect --doc <id>` with `sync --resolve keep|take|revise --doc <id>` settles a saved
-conflict. Until then `status` reports it as needing a decision. No git surgery is needed.
+is saved to an export file. `sync --inspect --doc <id>` shows both and says what to run next:
+
+- **Keep theirs:** `sync --resolve take --doc <id>`.
+- **Anything else:** edit the document to the result you want, or write it again if it was deleted, then
+  run `sync --resolve revise --doc <id>` and `sync`.
+
+Any other file (a JSON snapshot, say) works the same way by its path. For `index.md` and `log.md`,
+merge what you need from the saved copy by hand, then delete it. Until a conflict is settled, `status` reports it as needing a decision.
+
+`sync --show-incoming` and, on a Git board, `--resolve keep` were removed; each names its replacement
+when used. A hosted checkout still takes `--resolve keep`.
 
 ## A bundle committed with your code
 
 Bundles committed directly to a code branch are supported as the IN-TREE mode: board documents
 travel with your normal commit, push and pull. `sync --pull-only` fetches the branch's upstream and
-reports incoming board changes, and a full `sync` refuses with guidance.
+reports incoming board changes, and a full `sync` refuses with guidance. To read an incoming document
+before you pull, use Git: `git show <upstream>:<path>`, such as
+`git show origin/main:.superbee/tasks/example.md`.
 
 `sync --establish` converts such a project to a dedicated board branch. It prints a preview first,
 and `--yes` executes: it publishes the board branch from the folder's current files and prepares a

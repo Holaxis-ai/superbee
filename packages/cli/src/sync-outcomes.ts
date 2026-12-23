@@ -239,11 +239,6 @@ export function withSharingDetails(
   });
 }
 
-/** `--show-incoming` (branch mode) reads only the last fetched remote ref, never fetches implicitly. */
-export const SHOW_INCOMING_NO_UPSTREAM =
-  "there is no fetched origin/board state to show — either this board is local-only (no remote " +
-  "board branch, so no incoming versions exist), or nothing has been fetched yet";
-
 /**
  * "The local board hasn't been published yet" — unified wording (PR2, sync-copy-unification):
  * `ff.no-upstream.unpublished` (`--pull-only`) and `sync.full.no-upstream` (full sync's own
@@ -475,26 +470,12 @@ export const SYNC_OUTCOMES = {
       `policy clearance, run ${p.inv} sync --establish; the push is the decisive write test`,
   }),
 
-  // The in-tree board's write refusal + the viewer's no-comparison-basis refusal.
+  // The in-tree board's write refusal.
   "in-tree.sync-refusal": row<{ inv: CommandPrefix; boardPath: string; hasOrigin: boolean }>({
     code: "USAGE",
     message: (p) => syncInTreeRefusalMessage(p.inv, p.hasOrigin, path.basename(p.boardPath)),
     details: (p) => ({ path: p.boardPath, state: "in-tree" }),
     help: (p) => (p.hasOrigin ? `${p.inv} sync --establish` : `git remote add ${BOARD_REMOTE} <url>`),
-  }),
-  "in-tree.show-incoming.no-basis": row<{ inv: CommandPrefix; reason: InTreeNoBasisReason; ref?: string }>({
-    code: "NO_UPSTREAM",
-    message: (p) => `this board rides the current branch, and ${inTreeNoBasisNote(p.reason, p.ref)}`,
-    details: () => ({ state: "in-tree" }),
-    help: (p) =>
-      `configure tracking (git branch --set-upstream-to=<remote>/<branch>) or fetch once, then re-run ${p.inv} sync --show-incoming <id>`,
-  }),
-  // The branch-mode viewer's own no-comparison-basis refusal: nothing has been fetched at all yet
-  // (the in-tree row above covers the read-side-mode twin).
-  "show-incoming.no-upstream": row<{ inv: CommandPrefix }>({
-    code: "NO_UPSTREAM",
-    message: () => SHOW_INCOMING_NO_UPSTREAM,
-    help: (p) => `on a shared board, run ${p.inv} sync --pull-only once to fetch origin/board, then re-run --show-incoming`,
   }),
 
   "establish.local-git-missing": row<Record<string, never>>({
@@ -904,8 +885,8 @@ export function withSyncEnvelope(receipt: Record<string, unknown>, envelope: Syn
 /**
  * The one answer for a sync verb that belongs to another home: `--accept-deletes`,
  * `--restore-deletes` and `--take-host-deletions` in a Git board or a local bundle (only hosted sync
- * has a mass-delete guard), and `--establish`, `--pull-only`, `--show-incoming` and the like in a
- * hosted checkout (it has no Git branch to share or read).
+ * has a mass-delete guard), and `--establish`, `--pull-only` and the like in a
+ * hosted checkout (it has no Git branch to share).
  */
 export function syncVerbNotApplicable(flags: readonly string[], home: SyncHome, why: string, help: string): CliError {
   const spelled = flags.map((flag) => "--" + flag);

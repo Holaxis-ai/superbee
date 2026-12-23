@@ -659,8 +659,8 @@ test("plain bindings keep sync, pull/view, autopull, home, session-start, and in
       await inDir(topo.a.root, () => sync(["--pull-only"], { stdout: (line) => (pullOut += line) }));
       assert.match(pullOut, /nothing to sync/);
       await assert.rejects(
-        () => inDir(topo.a.root, () => sync(["--show-incoming", "tasks/seed-one"], { stdout: () => {} })),
-        (err: unknown) => (err as { code?: string }).code === "NO_UPSTREAM",
+        () => inDir(topo.a.root, () => sync(["--inspect", "--doc", "tasks/seed-one"], { stdout: () => {} })),
+        (err: unknown) => (err as { code?: string }).code === "USAGE",
       );
 
       let homeOut = "";

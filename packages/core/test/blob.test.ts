@@ -20,7 +20,7 @@ import { writeDoc, list, readBlob, writeBlob, existsBlob, listBlobs, deleteBlob 
 import { FilesystemBackend } from "../src/backend.js";
 import { MemoryBackend } from "../src/memory-backend.js";
 import { blobVersion, VersionConflict } from "../src/versioning.js";
-import { assertSafeBlobKey } from "../src/paths.js";
+import { assertSafeBlobKey, assertSafeFilePath } from "../src/paths.js";
 import { InvalidInputError } from "../src/errors.js";
 import { resolveContentType } from "../src/content-type.js";
 import type { Bundle, Version } from "../src/types.js";
@@ -371,21 +371,9 @@ test("a port whose copyMode fails still replaces the file, with the new file's d
   }
 });
 
-test("replaceFilesystemFile writes any bundle file the blob rules would refuse, under a compare-and-swap", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "sb-file-replace-"));
-  try {
-    const { replaceFilesystemFile } = await import("../src/backend.js");
-    const backend = new FilesystemBackend(root);
-    const bytes = new TextEncoder().encode("{}\n");
-    for (const rel of [".github/snap.json", "feeds/.snap.json", "feeds/SNAP.MD"]) {
-      await replaceFilesystemFile(backend, rel, bytes, null);
-      await assert.rejects(replaceFilesystemFile(backend, rel, bytes, null), VersionConflict, "absent was expected, the file is there");
-      await replaceFilesystemFile(backend, rel, new TextEncoder().encode("[]\n"), blobVersion(bytes));
-    }
-    for (const rel of ["../out.json", "/abs.json", "a/./b.json", "a\\b.json", ".git/hooks/pre-commit", ".GIT/config", "x/.superbee-state/y", ".agentstate/mutation-locks/x", "index.md", "a/LOG.md"]) {
-      await assert.rejects(replaceFilesystemFile(backend, rel, bytes, null), InvalidInputError);
-    }
-  } finally {
-    await rm(root, { recursive: true, force: true });
+test("assertSafeFilePath takes any bundle file the blob rules would refuse, and nothing outside the bundle", () => {
+  for (const rel of [".github/snap.json", "feeds/.snap.json", "feeds/SNAP.MD"]) assertSafeFilePath(rel);
+  for (const rel of ["../out.json", "/abs.json", "a/./b.json", "a\\b.json", ".git/hooks/pre-commit", ".GIT/config", "x/.superbee-state/y", ".agentstate/mutation-locks/x", "index.md", "a/LOG.md"]) {
+    assert.throws(() => assertSafeFilePath(rel), InvalidInputError);
   }
 });

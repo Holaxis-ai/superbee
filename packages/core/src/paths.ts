@@ -38,8 +38,8 @@ function assertPortablePath(value: string, label: string): void {
 }
 
 /**
- * Guard a bundle-relative file path that is neither a concept document nor a blob key (a board's
- * conflicted non-document file): canonical and portable, with no traversal or absolute escape.
+ * Guard a bundle-relative file path that is neither a concept document nor a blob key (a file a
+ * recipe carries): canonical and portable, with no traversal or absolute escape.
  * Which files may be written is the caller's rule; this only keeps the path inside the bundle.
  */
 export function assertSafeFilePath(rel: string): void {

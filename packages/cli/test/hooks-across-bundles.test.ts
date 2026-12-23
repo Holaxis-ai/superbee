@@ -283,14 +283,14 @@ test("turn-end --git-boards hands a conflict back once, stays quiet for offline,
   };
   try {
     const conflict = new CliError("CONFLICT", "notes/a changed on both sides; teammate's version kept, yours saved at /x/notes/a.md", {
-      help: "superbee sync --show-incoming notes/a",
+      help: "superbee sync --inspect --doc notes/a",
     });
     failure = conflict;
     const first = JSON.parse(await run()) as { decision: string; reason: string };
     assert.equal(first.decision, "block");
     assert.match(first.reason, /Git board/);
     assert.match(first.reason, /teammate's version kept/);
-    assert.match(first.reason, /sync --show-incoming notes\/a/);
+    assert.match(first.reason, /sync --inspect --doc notes\/a/);
     assert.equal(await run(), "", "the same condition is reported once");
     assert.equal(await run(JSON.stringify({ stop_hook_active: true })), "");
 
