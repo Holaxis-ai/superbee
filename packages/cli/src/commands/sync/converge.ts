@@ -1,5 +1,5 @@
 // The converging-rebase mechanic's CLI half + receipt assembly: conflict labeling, the pinned
-// converge strings and help chains, row projection, the push/post-commit failure framing, and
+// converge strings, row projection, the push/post-commit failure framing, and
 // the sync receipt + awareness-cache builders.
 import { readFileSync } from "node:fs";
 import { MalformedDocumentError, parseMarkdown, type MalformedDocumentCode } from "@superbee/core";
@@ -19,8 +19,8 @@ import {
   type ProvisionOutcome,
   type ResolvedConflict,
 } from "@superbee/board-git";
-import { defaultSyncStore, readBoardConflictCopies } from "../../cursor.js";
-import { conflictVerbTarget, firstStep, putBackSteps } from "../../saved-conflicts.js";
+import { defaultSyncStore } from "../../cursor.js";
+import { firstStep } from "../../saved-conflicts.js";
 import { upstreamHelp } from "../../sync-outcomes.js";
 import { CliError, cliErrorFromBoardGit } from "../../errors.js";
 import {
@@ -209,13 +209,13 @@ export interface ClaimDivergence {
    * but no owner is asserted — silence beats an unfounded name.
    */
   statement?: string;
-  /** The claim is the ONLY substantive divergence — no body-merge chain applies to this doc. */
+  /** The claim is the ONLY substantive divergence: there are not two versions to merge. */
   only: boolean;
 }
 
 /**
  * What one conflicted entry's two sides say, derived from ONE read of each: the kept doc's
- * display meta, the local frontmatter keys the body-merge chain would NOT carry over, and, when
+ * display meta, the local frontmatter keys whose values differ, and, when
  * the doc's kind DECLARES claim coordinates that disagree, the ownership statement that replaces
  * the re-apply guidance for exactly those fields.
  */
@@ -245,7 +245,7 @@ function keptDocMeta(frontmatter: Record<string, unknown>): { kind?: string; tit
  * Analyze one conflicted entry against the content that LANDED on the board (HEAD after the
  * completed rebase). Two jobs, one pair of reads:
  *
- * 1. No silent local-data loss: the reconcile chain writes a merged BODY, so a LOCAL frontmatter
+ * 1. No silent local-data loss: a merge usually writes the BODY, so a LOCAL frontmatter
  *    change (a status flip, a retitle) would otherwise vanish without a trace. Surface the
  *    top-level keys whose values differ, `timestamp` excluded (the engine refreshes it on every
  *    write — it ALWAYS differs, pure noise).
@@ -336,16 +336,16 @@ function analyzeConflict(boardPath: string, c: LandedConflict, policy: ClaimPoli
  * Project the resolved conflicts into the envelope's row shape: `claim_lost` = who owns the
  * arbitrated version and the ref it was arbitrated at (present only for a lost declared claim),
  * `yours` = the full-fidelity export's path (recoverable byte-for-byte), `yours_body` = the
- * BODY-ONLY export the reconcile chain consumes literally, `theirs` = the teammate's version's
+ * BODY-ONLY export `doc update --body-file` takes literally, `theirs` = the teammate's version's
  * disposition ("kept", or "kept (deleted upstream)" when keeping it meant removing the file),
- * `frontmatter_differs` = the local frontmatter fields the body-merge chain would NOT carry over —
- * re-apply via `doc update` flags. A DECLARED claim field never appears in that list: a lost claim
- * is not re-applied, it is reported. `next` = the commands that settle it.
+ * `frontmatter_differs` = the local frontmatter fields whose values differ. A DECLARED claim field
+ * never appears in that list: a lost claim is not re-applied, it is reported. `next` = the first step to settle it.
  */
 function toConflictRows(
   conflicts: LandedConflict[],
   analyses: readonly ConflictAnalysis[],
-  next: readonly (string | undefined)[],
+  inv: CommandPrefix,
+  dir: string | undefined,
 ): Record<string, unknown>[] {
   return conflicts.map((c, i) => {
     const analysis = analyses[i] ?? EMPTY_ANALYSIS;
@@ -353,13 +353,12 @@ function toConflictRows(
     if (c.isDoc) Object.assign(row, analysis.meta);
     if (analysis.claim) row[CLAIM_LOST_KEY] = analysis.claim.statement;
     row.yours = c.exportPath !== null ? c.exportPath : "deleted locally — nothing to save";
-    // The body export exists to feed the reconcile chain. A claim-only conflict is not offered
-    // that chain, so naming its input would be an invitation with no destination.
+    // A claim-only conflict has no second body to merge.
     if (c.bodyExportPath !== null && analysis.claim?.only !== true) row.yours_body = c.bodyExportPath;
     if (analysis.frontmatterDiffers.length > 0) row.frontmatter_differs = analysis.frontmatterDiffers;
     row.theirs = c.landed ? "kept" : "kept (deleted upstream)";
     if (analysis.keptRefused) row.theirs_refused = analysis.keptRefused;
-    if (next[i] !== undefined) row.next = next[i];
+    if (c.exportPath !== null) row.next = firstStep(inv, { id: c.isDoc ? c.entry : null, relPath: c.relPath }, dir);
     return row;
   });
 }
@@ -369,12 +368,12 @@ export const SAVED_COPIES_NOTE = "each saved copy stays listed until its file is
 
 /**
  * The CONFLICT(5) terminal's envelope for a CONVERGED rebase. ONE landed probe and ONE analysis
- * per conflict feed the message lines, the rows, AND the next steps. The bundle's own kind
+ * per conflict feed the message lines and the rows. The bundle's own kind
  * conventions are read ONCE per run for the claim vocabulary — a bundle that declares none pays a
  * cheap list-of-nothing and gets byte-for-byte the pre-claim report.
  */
 export async function buildConvergeError(
-  { boardPath, key, branch }: SyncedBoard,
+  { boardPath, branch }: Omit<SyncedBoard, "key">,
   resolved: ResolvedConflict[],
   inv: CommandPrefix,
   limit: number,
@@ -383,20 +382,8 @@ export async function buildConvergeError(
   const conflicts = annotateLanded(boardPath, resolved);
   const policy = await loadClaimPolicy(boardPath, branch);
   const analyses = conflicts.map((c) => analyzeConflict(boardPath, c, policy));
-  const saved = readBoardConflictCopies(defaultSyncStore.exportsDir(key), boardPath);
-  const next = conflicts.map((c, i): string | undefined => {
-    const { claim, frontmatterDiffers, keptRefused } = analyses[i]!;
-    if (c.exportPath === null || claim?.only) return undefined;
-    const conflict = { id: c.isDoc ? c.entry : null, relPath: c.relPath };
-    const first = firstStep(inv, conflict, dir);
-    const target = conflictVerbTarget(conflict);
-    // The verbs settle the oldest copy first, so with an earlier one waiting this copy's steps come later.
-    if (target === null || saved.filter((copy) => copy.relPath === c.relPath).length > 1) return first;
-    const steps = putBackSteps(inv, boardPath, target, { relPath: c.relPath, file: c.exportPath, bodyFile: c.bodyExportPath }, { frontmatterDiffers, claim, theirsRefused: keptRefused !== undefined }, dir);
-    return steps === null ? first : `${first} → ${steps}`;
-  });
-  const rows = toConflictRows(conflicts, analyses, next);
-  const help = next.find((step) => step !== undefined);
+  const rows = toConflictRows(conflicts, analyses, inv, dir);
+  const help = rows.find((row) => row.next !== undefined)?.next as string | undefined;
   return new CliError("CONFLICT", buildConvergeMessage(conflicts, analyses), {
     details: { conflicts: cap(rows, limit), saved_copies: SAVED_COPIES_NOTE },
     ...(help ? { help } : {}),

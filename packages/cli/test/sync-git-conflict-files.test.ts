@@ -3,17 +3,18 @@
 // document verbs' guarantees. Two clones write the same file; nothing either wrote may be lost.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { runPrintedSteps } from "./support/printed-steps.js";
+import { settleAsPrinted } from "./support/printed-steps.js";
 import { withIsolatedUserEnv } from "./support/user-env.js";
 
 import { sync } from "../src/commands/sync.js";
 import { status } from "../src/commands/status.js";
 import { CliError } from "../src/errors.js";
+import { cliInvocation } from "../src/invocation.js";
 import { bundleKey, syncExportsDir } from "../src/cursor.js";
 import { git, makeTwoCloneTopology, type BoardRepo, type TwoCloneTopology } from "../../board-git/test/git-harness.js";
 
@@ -83,11 +84,12 @@ async function fixture(rel = REL): Promise<Fixture> {
   };
 }
 
-/** The steps `--inspect` prints to put your version in. */
-async function putBack(f: Fixture): Promise<string> {
-  const shown = await runSync(f.homeB, ["--inspect", "--doc", REL, "--dir", f.topo.b.root, "--json"]);
-  return (JSON.parse(shown.out) as { help: string[] }).help.find((line) => line.includes("cp "))!;
-}
+/** Settle as `--inspect` says, with `bytes` as the edit. */
+const settleWith = (f: Fixture, bytes: Buffer): Promise<Record<string, any>> =>
+  settleAsPrinted(f.homeB, `${cliInvocation()} sync --inspect --doc ${REL} --dir ${f.topo.b.root}`, async () => {
+    await mkdir(path.dirname(f.file(f.topo.b)), { recursive: true });
+    await writeFile(f.file(f.topo.b), bytes);
+  });
 
 const sha = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
@@ -107,7 +109,7 @@ test("--inspect names a file by its path and shows both sides byte for byte, cha
     assert.equal(record.remote.sha256, sha(THEIRS));
     assert.equal(record.remote.content, THEIRS.toString("utf8"));
     assert.deepEqual(Object.keys(record.choices), ["take", "revise"]);
-    assert.ok(record.help.every((line: string) => line.includes(`--doc ${REL}`)));
+    assert.ok(record.help.slice(0, 2).every((line: string) => line.includes(`--doc ${REL}`)));
     assert.deepEqual(await readFile(f.file(f.topo.b)), THEIRS);
     assert.deepEqual(await readFile(f.saved()), YOURS);
     assert.equal(git(f.topo.b.board, ["status", "--porcelain"]), "");
@@ -134,22 +136,6 @@ test("status and sync point a file's saved conflict at the verbs instead of a ha
   }
 });
 
-test("the printed steps put your saved bytes in whole, keep the file mode, and publish them", async () => {
-  const f = await fixture();
-  try {
-    await f.collide(THEIRS, YOURS);
-    await chmod(f.file(f.topo.b), 0o755);
-    await runPrintedSteps(f.homeB, f.homeB, await putBack(f));
-    assert.deepEqual(await readFile(f.file(f.topo.b)), YOURS);
-    assert.equal((await stat(f.file(f.topo.b))).mode & 0o777, 0o755, "the mode survives");
-    assert.equal(existsSync(f.saved()), false);
-    assert.equal((await runSync(f.homeA, ["--dir", f.topo.a.root])).err, undefined);
-    assert.deepEqual(await readFile(f.file(f.topo.a)), YOURS, "the teammate receives your bytes exactly");
-  } finally {
-    await f.cleanup();
-  }
-});
-
 test("--resolve take restores the teammate's bytes and discards your saved copy", async () => {
   const f = await fixture();
   try {
@@ -166,7 +152,7 @@ test("--resolve take restores the teammate's bytes and discards your saved copy"
   }
 });
 
-test("a change made since the conflict is never written over: revise comes first, and take saves it", async () => {
+test("take over a change made since the conflict says so and saves it first", async () => {
   const f = await fixture();
   try {
     await f.collide(THEIRS, YOURS);
@@ -174,8 +160,8 @@ test("a change made since the conflict is never written over: revise comes first
     await writeFile(f.file(f.topo.b), merged);
 
     const inspected = JSON.parse((await runSync(f.homeB, ["--inspect", "--doc", REL, "--dir", f.topo.b.root, "--json"])).out) as Record<string, any>;
-    assert.ok(inspected.help.every((line: string) => !line.includes("cp ")), "no step writes over unsent bytes");
-    assert.equal(Object.keys(inspected.choices)[0], "revise");
+    assert.match(inspected.choices.take, /unsent edit/);
+    assert.equal(inspected.remote.file, undefined, "the file in the folder is no longer the teammate's version");
 
     const taken = await runSync(f.homeB, ["--resolve", "take", "--doc", REL, "--dir", f.topo.b.root, "--json"]);
     assert.equal(taken.err, undefined, taken.err?.message);
@@ -203,7 +189,7 @@ test("--resolve revise records the file as you merged it, and the next sync publ
   }
 });
 
-test("the printed steps settle two saved copies oldest first, and lose neither", async () => {
+test("two saved copies are settled oldest first, and neither is lost", async () => {
   const f = await fixture();
   try {
     await f.collide(THEIRS, YOURS);
@@ -211,29 +197,27 @@ test("the printed steps settle two saved copies oldest first, and lose neither",
     await f.collide(Buffer.from('{"alerts":["A2"]}\n'), newer);
     assert.deepEqual(await readFile(f.saved(2)), newer, "the second conflict saved a second copy");
 
-    const inspect = async (): Promise<Record<string, any>> => JSON.parse((await runSync(f.homeB, ["--inspect", "--doc", REL, "--dir", f.topo.b.root, "--json"])).out);
-    const older = await inspect();
+    // The older copy comes first: its text goes into the file, then the newer copy's beside it.
+    const older = await settleWith(f, Buffer.concat([YOURS, newer]));
     assert.equal(older.local.sha256, sha(YOURS));
-    assert.ok(older.help.every((line: string) => !line.includes("cp ")), "the older copy is not written past the later one");
-    await runPrintedSteps(f.homeB, f.homeB, older.help[0]);
-    assert.equal((await inspect()).local.sha256, sha(newer));
-    await runPrintedSteps(f.homeB, f.homeB, await putBack(f));
-    assert.deepEqual(await readFile(f.file(f.topo.b)), newer);
+    assert.deepEqual(older.later_copies, [f.saved(2)]);
+    const last = JSON.parse((await runSync(f.homeB, ["--inspect", "--doc", REL, "--dir", f.topo.b.root, "--json"])).out) as Record<string, any>;
+    assert.equal(last.local.sha256, sha(newer));
+    assert.equal((await runSync(f.homeB, ["--resolve", "take", "--doc", REL, "--dir", f.topo.b.root])).err, undefined);
+    assert.deepEqual(await readFile(f.file(f.topo.b)), Buffer.concat([YOURS, newer]), "what was merged and sent stays");
   } finally {
     await f.cleanup();
   }
 });
 
-test("the printed steps re-create a file the teammate deleted, folder and all", async () => {
+test("a file the teammate deleted is written again byte for byte, recorded and shared", async () => {
   const f = await fixture();
   try {
     await f.collide(null, YOURS);
-    const shown = JSON.parse((await runSync(f.homeB, ["--inspect", "--doc", REL, "--dir", f.topo.b.root, "--json"])).out) as Record<string, any>;
+    const shown = await settleWith(f, YOURS);
     assert.equal(shown.reason, "deleted_remotely");
-
-    assert.equal(existsSync(path.dirname(f.file(f.topo.b))), false, "Git removed the emptied folder");
-    await runPrintedSteps(f.homeB, f.homeB, await putBack(f));
-    assert.deepEqual(await readFile(f.file(f.topo.b)), YOURS);
+    assert.equal((await runSync(f.homeA, ["--dir", f.topo.a.root])).err, undefined);
+    assert.deepEqual(await readFile(f.file(f.topo.a)), YOURS, "the teammate receives your bytes exactly");
   } finally {
     await f.cleanup();
   }

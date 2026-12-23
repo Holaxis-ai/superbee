@@ -24,7 +24,7 @@ import { CliError } from "../../errors.js";
 import { cliInvocation } from "../../invocation.js";
 import { render, resolveMode } from "../../output.js";
 import { assertPathOutsidePrivateState } from "../../private-state-bundle-boundary.js";
-import { copyIsCarried, decodesLosslessly, dirSuffix, firstStep, inspectCommand, putBackSteps } from "../../saved-conflicts.js";
+import { copyIsCarried, decodesLosslessly, dirSuffix, firstStep, inspectCommand } from "../../saved-conflicts.js";
 import type { SyncCliDeps } from "../../sync-cli.js";
 import { CLAIM_LOST_KEY, claimLostStatement, ENGINE_STAMPED_FIELDS, loadClaimPolicy, recordedOwner } from "./claim-conflict.js";
 import { parseSyncArgs } from "./orchestrate.js";
@@ -366,37 +366,26 @@ async function runInspect(args: ConflictArgs, board: Board, cwd: string): Promis
   const present = await readBoardFile(args, board);
   const deleted = remote === null;
   const later = board.laterCopies.length > 0;
-  const unsent = takeWouldErase(board, local, remote, present);
-  // Putting your version in whole would write over an unsent edit, or pass over a later copy.
-  const putBack = unsent || later ? null : putBackSteps(cliInvocation(), board.root, args.id, { relPath: board.relPath, file: board.exportPath, bodyFile: board.bodyExportPath }, {
-    frontmatterDiffers: divergence.differs,
-    claim: divergence.claim,
-    theirsRefused: board.kind === "document" && remote !== null && parsed(remote, board.relPath) === null,
-  }, args.dir);
   const take = later
     ? `this copy is discarded and the ${board.kind} left as it is, since a later copy waits`
-    : unsent
-      ? `your unsent edit in the ${board.kind} is saved as a new copy, the teammate's version is restored, and this saved copy is discarded`
-      : deleted
-        ? `accept the deletion: the ${board.kind} is removed and your saved copy is discarded`
-        : "the teammate's version stays: your saved copy is discarded";
-  const revise = `the ${board.kind} as it is now becomes the result: ${putBack === null ? "" : "put your version in with the command in help, or "}edit it to what you want first`;
-  // With unsent words in the document, recording them comes first: it is the verb that keeps them.
-  const choices = unsent ? { revise, take } : { take, revise };
-  const commands = { take: commandFor(args, "take"), revise: putBack ?? commandFor(args, "revise") };
+    : `the teammate's ${deleted ? "deletion" : "version"} stands and your saved copy is discarded` +
+      (takeWouldErase(board, local, remote, present) ? `; your unsent edit in the ${board.kind} is saved as a new copy first` : "");
   return {
     conflict: args.id,
     ...(board.kind === "file" ? { kind: "file" } : {}),
     file: board.file,
     reason: deleted ? "deleted_remotely" : "changed_remotely",
-    local: { saved_at: board.exportPath, ...side(board, local) },
-    remote: { ref: `${boardRefOf(board.root)} (as of the last fetch)`, ...(deleted ? { deleted: true } : side(board, remote)) },
+    local: { saved_at: board.exportPath, ...(board.bodyExportPath !== null ? { saved_body: board.bodyExportPath } : {}), ...side(board, local) },
+    remote: { ref: `${boardRefOf(board.root)} (as of the last fetch)`, ...(deleted ? { deleted: true } : { ...(present?.equals(remote) ? { file: board.file } : {}), ...side(board, remote) }) },
     ...claimFields(divergence),
     ...(divergence.differs.length > 0 ? { frontmatter_differs: divergence.differs } : {}),
     ...(later ? { later_copies: board.laterCopies } : {}),
     ...(args.out !== undefined ? { remote_written_to: path.resolve(cwd, args.out) } : {}),
-    choices,
-    help: (Object.keys(choices) as Choice[]).map((choice) => commands[choice]),
+    choices: {
+      take,
+      revise: `edit the ${board.kind} to the result you want, or write it again if it was deleted, then run the revise command and sync`,
+    },
+    help: [commandFor(args, "take"), commandFor(args, "revise"), `${cliInvocation()} sync${dirSuffix(args.dir)}`],
   };
 }
 
@@ -440,13 +429,9 @@ async function runResolve(args: ConflictArgs, choice: Choice, board: Board): Pro
     }
   } else {
     if (present === null) {
-      const later = board.laterCopies.length > 0;
-      const recovery = later
-        ? "use take to discard this copy and move on to the later copy"
-        : "use take to accept the deletion; --inspect prints the command that puts your saved version back";
-      throw new CliError("CONFLICT", `'${args.id}' is not in the bundle: re-create it as you want it first, or ${recovery}`, {
+      throw new CliError("CONFLICT", `'${args.id}' is not in the bundle: write it again as you want it first, or use take, which ${board.laterCopies.length > 0 ? "discards this copy and moves on to the later one" : "accepts the deletion"}`, {
         details: { id: args.id, saved_at: board.exportPath },
-        help: later ? commandFor(args, "take") : inspectCommand(inv, args.id, args.dir),
+        help: inspectCommand(inv, args.id, args.dir),
       });
     }
     if (remote !== null && present.equals(remote) && !copyIsCarried(board.relPath, local, present)) {

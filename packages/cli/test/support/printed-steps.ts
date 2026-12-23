@@ -1,30 +1,22 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import assert from "node:assert/strict";
 import { cliInvocation } from "../../src/invocation.js";
-import { doc } from "../../src/commands/doc.js";
 import { sync } from "../../src/commands/sync.js";
 import { parseCommandLine } from "./rendered-command.js";
 import { withIsolatedUserEnv } from "./user-env.js";
 
-/** Run a printed `a → b → c` chain exactly as printed, from `cwd`. A step that fails throws. */
-export async function runPrintedSteps(home: string, cwd: string, chain: string): Promise<void> {
-  const previous = process.cwd();
-  process.chdir(cwd);
-  try {
-    await withIsolatedUserEnv(home, async () => {
-      for (const command of chain.split(" → ").flatMap((step) => step.split(" && "))) {
-        const inv = `${cliInvocation()} `;
-        const words = parseCommandLine(command.startsWith(inv) ? command.slice(inv.length) : command);
-        const [verb, ...rest] = words;
-        if (verb === "mkdir") await mkdir(rest[1]!, { recursive: true });
-        // `cp` keeps an existing file's mode, which `copyFile` does not.
-        else if (verb === "cp") await writeFile(rest[1]!, await readFile(rest[0]!));
-        else if (verb === "sync") await sync(rest, { stdout: () => {}, stderr: () => {} });
-        else if (verb === "doc") await doc(rest, { stdout: () => {}, readStdin: async () => undefined });
-        else assert.fail(`not a runnable step: ${command}`);
-      }
-    });
-  } finally {
-    process.chdir(previous);
-  }
+/** Run one printed `sync` command as printed, and return its JSON receipt. A failure throws. */
+export async function runPrintedSync(home: string, command: string): Promise<Record<string, any>> {
+  const inv = `${cliInvocation()} sync`;
+  if (!command.startsWith(inv)) throw new Error(`not a printed sync command: ${command}`);
+  const out: string[] = [];
+  await withIsolatedUserEnv(home, () => sync([...parseCommandLine(command.slice(inv.length)), "--json"], { stdout: (text) => void out.push(text), stderr: () => {} }));
+  return JSON.parse(out.join("")) as Record<string, any>;
+}
+
+/** Settle a conflict as the output says: run the printed first step, make the edit, then record and send it. */
+export async function settleAsPrinted(home: string, first: string, edit: (shown: Record<string, any>) => Promise<unknown>): Promise<Record<string, any>> {
+  const shown = await runPrintedSync(home, first);
+  await edit(shown);
+  await runPrintedSync(home, shown.help[1]);
+  await runPrintedSync(home, shown.help[2]);
+  return shown;
 }

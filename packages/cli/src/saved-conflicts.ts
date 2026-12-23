@@ -5,7 +5,6 @@
 // person's, and the run reports the value it held. Both are judged on the file's text.
 // Everything else stays named until `--resolve` or removing the file: any other difference, a state
 // field included, is something the person wrote.
-import { existsSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { assertSafeConceptId, conceptIdFromPath, isReservedFile, parseMarkdown } from "@superbee/core";
@@ -232,52 +231,18 @@ export function inspectCommand(inv: CommandPrefix, id: string, dir: string | und
 }
 
 /** The first step for one conflicted file: the command that shows it, or a hand merge when no verb takes it. */
-export function firstStep(inv: CommandPrefix, conflict: Pick<UnsettledConflict, "id" | "relPath">, dir: string | undefined): string {
+export function firstStep(inv: CommandPrefix, conflict: Pick<UnsettledConflict, "id" | "relPath" | "unreadable">, dir: string | undefined): string {
   const target = conflictVerbTarget(conflict);
-  return target !== null
+  return target !== null && !conflict.unreadable
     ? inspectCommand(inv, target, dir)
     : `the teammate's version is already in ${conflict.relPath}: merge what you need from the saved file into it by hand, then delete the saved file`;
-}
-
-/** What tells apart a saved copy and the teammate's version. */
-export interface SidesDiffer {
-  /** Frontmatter keys that differ, lost claim fields left out. */
-  frontmatterDiffers: readonly string[];
-  /** The claim the teammate's version won, which no printed command may take back. */
-  claim?: { only: boolean };
-  /** `doc update` cannot read the teammate's version. */
-  theirsRefused: boolean;
-}
-
-/**
- * The commands that put a saved copy in as the result: write it, record it, share it. A document
- * whose body is all that differs is written with `doc update`; otherwise the saved file is copied
- * whole, since a body write would drop its frontmatter. Null when a claim was lost and the body is
- * not the only thing to carry: the whole copy would take the claim back.
- */
-export function putBackSteps(inv: CommandPrefix, boardPath: string, target: string, copy: SavedCopy, sides: SidesDiffer, dir: string | undefined): string | null {
-  const file = path.join(boardPath, copy.relPath);
-  const fields = sides.frontmatterDiffers.filter((key) => !ENGINE_STAMPED_FIELDS.has(key));
-  const bodyIsAll = copy.bodyFile !== null && existsSync(file) && !sides.theirsRefused && fields.length === 0;
-  if (sides.claim !== undefined && (sides.claim.only || !bodyIsAll)) return null;
-  const folder = path.dirname(file);
-  // Yours replaces theirs deliberately, so a link only their body carries is no reason to stop. Git
-  // removes a folder with its last file, so a copy may have to make it again.
-  const write = bodyIsAll
-    ? commandFragment`${inv} doc update ${commandToken(target)} --body-file ${commandToken(copy.bodyFile!)} --replace-links${dirSuffix(dir === undefined ? undefined : boardPath)}`
-    : commandFragment`${existsSync(folder) ? commandFragment`` : commandFragment`mkdir -p ${commandToken(folder)} && `}cp ${commandToken(copy.file)} ${commandToken(file)}`;
-  return [write, commandFragment`${inv} sync --resolve revise --doc ${commandToken(target)}${dirSuffix(dir)}`, commandFragment`${inv} sync${dirSuffix(dir)}`].join(" → ");
-}
-
-export function removeCommand(copy: SavedCopy): string {
-  return `rm ${commandToken(copy.file)}${copy.bodyFile === null ? "" : ` ${commandToken(copy.bodyFile)}`}`;
 }
 
 /**
  * What `--inspect` and `--resolve` take for this conflict: the document id, or a file's own path.
  * A reserved file, or a path no document id could spell, has no verbs and is merged by hand.
  */
-export function conflictVerbTarget(conflict: Pick<UnsettledConflict, "id" | "relPath">): string | null {
+function conflictVerbTarget(conflict: Pick<UnsettledConflict, "id" | "relPath">): string | null {
   if (conflict.id !== null) return conflict.id;
   if (isReservedFile(conflict.relPath) || conceptIdFromPath(conflict.relPath) !== conflict.relPath) return null;
   try {
@@ -291,20 +256,18 @@ export function conflictVerbTarget(conflict: Pick<UnsettledConflict, "id" | "rel
 /** The row `sync` reports for one unsettled file. */
 export function unsettledRow(conflict: UnsettledConflict, inv: CommandPrefix, dir: string | undefined): Record<string, unknown> {
   const newest = conflict.copies[conflict.copies.length - 1]!;
+  const oldest = conflict.copies[0]!;
   const target = conflictVerbTarget(conflict);
   return {
     ...(conflict.id !== null ? { id: conflict.id } : { path: conflict.relPath }),
     saved_at: newest.file,
     copies: conflict.copies.length,
     ...(conflict.unreadable ? { note: "this copy could not be compared with the document or its upstream version, so it stays listed" } : {}),
-    next:
-      !conflict.unreadable
-        ? firstStep(inv, conflict, dir)
-        : `merge what you need into ${conflict.relPath} by hand, then delete the saved file`,
+    next: firstStep(inv, conflict, dir),
     discard:
       target !== null && conflict.discardWith !== "remove" && !conflict.unreadable
         ? String(commandFragment`${inv} sync --resolve ${commandToken(conflict.discardWith)} --doc ${commandToken(target)}${dirSuffix(dir)}`)
-        : removeCommand(conflict.copies[0]!),
+        : `rm ${commandToken(oldest.file)}${oldest.bodyFile === null ? "" : ` ${commandToken(oldest.bodyFile)}`}`,
   };
 }
 

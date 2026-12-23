@@ -1360,8 +1360,7 @@ test("sync: CONVERGING conflict (pre-committed divergence) — exit 5, upstream 
     const exported = await readFile(exportPath, "utf8");
     assert.equal(exported, localBytes, "export file byte-identical to the local version");
 
-    // The envelope rows carry {id, kind, title, yours, yours_body, theirs} + the help chain
-    // (amended pack c; round-2 REQUIRED 3: the chain consumes the BODY-ONLY export).
+    // The envelope rows carry {id, kind, title, yours, yours_body, theirs}.
     const bodyExportPath = exportPath.replace(/\.md$/, ".body.md");
     const conflicts = (result.err!.details as { conflicts: { rows: Record<string, unknown>[] } }).conflicts;
     assert.equal(conflicts.rows.length, 1);
@@ -1373,11 +1372,7 @@ test("sync: CONVERGING conflict (pre-committed divergence) — exit 5, upstream 
     assert.equal(conflicts.rows[0]!.theirs, "kept");
     assert.ok(
       result.err!.help!.includes(`sync --inspect --doc ${rendered(div.docId)}`),
-      `help chain step 1: ${result.err!.help}`,
-    );
-    assert.ok(
-      result.err!.help!.includes(`doc update ${rendered(div.docId)} --body-file ${rendered(bodyExportPath)}`),
-      `help chain step 2 (body-only input): ${result.err!.help}`,
+      `first step: ${result.err!.help}`,
     );
     // The body-only companion really is body-only (no YAML frontmatter to nest).
     const bodyExport = await readFile(bodyExportPath, "utf8");

@@ -169,9 +169,8 @@ enriched delta of docs that arrived this run (capped; --limit controls the row c
 When a doc changed on BOTH sides, sync CONVERGES: your teammate's version is kept on the board,
 YOUR version is saved to an export file named in the receipt, and the sync completes (the
 board is never left mid-state; non-conflicted local changes land on the local board, unpushed until the next sync). The run exits 5 with
-one row per conflicted doc and the exact commands that settle it: \`sync --inspect --doc <id>\` to see
-both versions, a command that puts your version in, \`sync --resolve revise --doc <id>\` to record the
-result, then \`sync\` again to share it. The saved copy stays listed until you settle it.
+one row per conflicted doc and the command that shows both versions, \`sync --inspect --doc <id>\`, which
+says what to run next. The saved copy stays listed until you settle it.
 
 A saved copy stays reported until it is settled: \`status\` reads \`needs_decision\` and names the
 document, and every later \`sync\` lists it in \`saved_conflicts\`, with the command that shows it
@@ -187,7 +186,7 @@ then that copy. Copies are kept per clone folder, so moving a clone leaves them 
 \`sync --inspect --doc <id>\` shows your saved version and the teammate's, and the commands to run
 next (\`--out <file>\` writes theirs whole). \`--resolve take\` leaves theirs and discards your saved copy, first
 saving any unsent edit in the document as a new copy, which it names. \`--resolve revise\` records
-the document as it is now, so make it the result you want first: your own version, or a merge. It
+the document as it is now, so edit it to the result you want first, or write it again if it was deleted. It
 is refused while the document equals its upstream version and does not hold your copy: after a merge
 is pushed, or to drop a lost claim, use take, which then leaves the document unchanged.
 Each removes one saved copy, oldest first; while a later copy waits, take leaves the document
@@ -276,8 +275,8 @@ Options:
                        (--inspect <id> is an alias; --out <file> writes theirs whole). A file
                        that is not a document is named by its full path, e.g. feeds/a.json
   --resolve take|revise --doc <id|path>
-                       Settle a saved conflict: take keeps theirs, revise keeps the file as it is
-                       now, your version or a merge; sync then pushes it
+                       Settle a saved conflict: take keeps theirs, revise keeps the file as
+                       you edited it; sync then pushes it
   --dir <path>         Directory to run sync from (default: the cwd) — must be inside a git repo
   --limit <n>          Cap the incoming-delta row list to <n> rows (default: 20; 0 = unlimited)
   --json               Emit compact JSON instead of TOON
@@ -727,7 +726,7 @@ async function fastForwardBoard({ boardPath, branch }: SyncBoard): Promise<FfPul
  * The pull phase. Full sync replays local commits with the CONVERGING conflict mechanic (keep
  * upstream, export local, then move the board folder once); `--pull-only` fast-forwards by the same
  * move (NEVER rebases, see the module header). A conflicted run is a CONFLICT(5) terminal even though the
- * board MOVED: the push is deliberately SKIPPED — the documented reconcile chain's next
+ * board MOVED: the push is deliberately SKIPPED — the person's next
  * `sync` commits the merged version and pushes everything in one pass. Any post-commit failure
  * composes the "work is saved" framing and the honest cache write via
  * {@link throwPostCommitFailure}.

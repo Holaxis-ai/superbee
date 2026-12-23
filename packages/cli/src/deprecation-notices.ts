@@ -82,7 +82,7 @@ const RETIRED_SYNC = {
   "--show-incoming": (cli: string): string =>
     `See both versions of a conflict: ${cli} sync --inspect --doc <id>. Any other incoming file: git show <upstream>:<path>, where <upstream> is origin/board on a Git board, or the branch's upstream for a bundle committed with your code.`,
   "--resolve keep": (cli: string): string =>
-    `Put your version in the document (doc update <id> --body-file <saved body copy>), then ${cli} sync --resolve revise --doc <id>, then ${cli} sync. ${cli} sync --inspect --doc <id> prints the exact commands.`,
+    `See both versions: ${cli} sync --inspect --doc <id>. Edit the document to the result you want, or write it again if it was deleted, then run ${cli} sync --resolve revise --doc <id> and ${cli} sync.`,
 } as const;
 
 /** Refuse `sync --show-incoming`. A stdout byte request gets the refusal on stderr, never in its bytes. */

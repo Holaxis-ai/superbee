@@ -433,8 +433,8 @@ help says to copy out unsent edits and make a fresh checkout, and `status` repor
 `remote.full_version` and `take_unavailable` say what cannot be shown or taken. `--resolve take` is
 refused with exit 5, `details.reason` set to the code, and nothing changed; `keep` sends your version
 against the version inspected. When a Git board's converged conflict kept a version whose frontmatter
-is refused, its row carries `theirs_refused` with the code, and the printed commands copy the saved
-file over the document instead of using `doc update`. Evidence: `packages/cli/test/hosted-sync-unstorable.test.ts`,
+is refused, its row carries `theirs_refused` with the code, since `doc update` cannot
+edit it: replace the file itself. Evidence: `packages/cli/test/hosted-sync-unstorable.test.ts`,
 `packages/browser-local/test/pull-unstorable.test.ts` and
 `packages/cli/test/sync-git-conflict-verbs.test.ts`.
 
@@ -460,24 +460,22 @@ final local version when the local tip has the file, otherwise the last stop's c
 processes saving a copy each keep theirs. Copies are kept per clone folder, so a known limit is that
 moving a clone leaves them under the old key, unreported. `--inspect` and `--resolve` take a
 document's copies oldest first, name the rest in `later_copies`, and a `take` while a later copy
-waits leaves the document alone. Each new conflict row's `next`, the error's help (which turn end
-repeats) and `--inspect` print one set of commands: see both versions, write your version,
-`--resolve revise`, `sync`. Your version is written with `doc update --body-file` when the body is
-all that differs, and otherwise by copying the saved file whole, so its frontmatter is not lost. It
-is not offered over an unsent edit, while a later copy waits, or when it would take back a lost
-claim; then `--inspect` alone is named. `--resolve revise` exits 5 while the document equals its
-upstream version and does not hold the copy, with no clock involved, so after a merge is pushed the
-copy settles with `take`, which then leaves the document unchanged. A `take` that would erase a
-document differing from upstream by more than engine stamps first saves it as a new copy, named in
-`unsent_edit_saved_at`, and `--inspect` then offers `revise` first. Text comparison needs a lossless
-decode on both sides, so bytes that decode the same are not treated as equal. A copy that cannot be
-compared, such as one whose upstream version is too large to read, never stops a sync: it stays
-listed with a `note` and only removal offered. A file that is not a document takes the same verbs by
-its full path and is settled byte for byte: `--inspect` reports `kind: file` and each side's `bytes`
-and `sha256`, with `content` only when the bytes decode losslessly (otherwise `binary: true`). A
-path that is now a folder, or sits under a file, exits 5 with nothing changed and `details.reason`
-`not_a_regular_file`. Its row's `next` and `discard` name the verbs; a reserved file keeps the hand
-merge. Evidence: `packages/cli/test/sync-git-conflict-files.test.ts`,
+waits leaves the document alone. Each new conflict row's `next` and the error's help, which turn end
+repeats, name `--inspect`. It shows both versions and where each is, `claim_lost` and
+`frontmatter_differs` as facts, and two choices: `take`, or `revise` after editing the document to
+the wanted result (or writing it again if it was deleted), then `sync`. `--resolve revise` exits 5
+while the document equals its upstream version and does not hold the copy, with no clock involved,
+so after a merge is pushed the copy settles with `take`, which then leaves the document unchanged. A
+`take` that would erase a document differing from upstream by more than engine stamps first saves it
+as a new copy, named in `unsent_edit_saved_at`, and `--inspect` says so. Text comparison needs a
+lossless decode on both sides, so bytes that decode the same are not treated as equal. A copy that
+cannot be compared, such as one whose upstream version is too large to read, never stops a sync: it
+stays listed with a `note` and only removal offered. A file that is not a document takes the same
+verbs by its full path and is settled byte for byte: `--inspect` reports `kind: file` and each
+side's `bytes` and `sha256`, with `content` only when the bytes decode losslessly (otherwise
+`binary: true`). A path that is now a folder, or sits under a file, exits 5 with nothing changed and
+`details.reason` `not_a_regular_file`. Its row's `next` and `discard` name the verbs; a reserved
+file keeps the hand merge. Evidence: `packages/cli/test/sync-git-conflict-files.test.ts`,
 `packages/cli/test/sync-git-conflict-visible.test.ts` and
 `packages/board-git/test/saved-copies.test.ts`.
 
