@@ -2170,7 +2170,7 @@ export async function pull(local: LocalTarget, remote: StorageBackend, options: 
   let known: string | undefined;
   let fence: PullFence | undefined;
   // An unfinished pull learned nothing about them: what is held stays named until one completes.
-  const carried = (await syncStatus(local)).unstorable;
+  const { unstorable: carried } = await refreshMarkers(backend);
   const heldUntilCompleted = carried === undefined ? {} : { unstorable: carried };
   if (!bodyMode && backend.journalSnapshotCas === true) {
     const acknowledged = await backend.readMeta<AcknowledgedMarker>(ACKNOWLEDGED_KEY);
@@ -2374,19 +2374,23 @@ export interface SyncStatus {
   retirementFailures?: RetirementDiagnostic[];
 }
 
+async function refreshMarkers(backend: JournaledBackend) {
+  const marker = await backend.readMeta<BootstrapMarker>(BOOTSTRAP_KEY);
+  const lastPull = await backend.readMeta<PullMarker>(PULL_KEY);
+  const pulledSince = lastPull !== undefined && (marker?.completedAt === undefined || lastPull.startedAt >= marker.completedAt);
+  const unstorable = pulledSince ? lastPull.unstorable : marker?.unstorable;
+  return { marker, lastPull, unstorable };
+}
+
 /** Counts of intents by state plus the pause and bootstrap markers. */
 export async function syncStatus(local: LocalTarget): Promise<SyncStatus> {
   const backend = await runtimeBackend(local);
-  const mode = await admitBodyMode(backendOf(local));
-  if (mode) for (const id of new Set((await backend.listIntents()).map(row => row.target))) await bodySnapshot(backendOf(local), id, mode);
+  // Admission checks each body target. Count all targets together in one fresh journal read.
   const counts: Record<OperationState, number> = { pending: 0, in_flight: 0, acknowledged: 0, conflict: 0, refused: 0, unknown: 0 };
   for (const row of await backend.listIntents()) counts[row.state] += 1;
   const control = await backend.readMeta<SyncControl>(SYNC_KEY);
-  const marker = await backend.readMeta<BootstrapMarker>(BOOTSTRAP_KEY);
-  const lastPull = await backend.readMeta<PullMarker>(PULL_KEY);
+  const { marker, lastPull, unstorable } = await refreshMarkers(backend);
   const retirement = retirementDiagnostics(backendOf(local));
-  const pulledSince = lastPull !== undefined && (marker?.completedAt === undefined || lastPull.startedAt >= marker.completedAt);
-  const unstorable = pulledSince ? lastPull.unstorable : marker?.unstorable;
   return {
     counts,
     paused: control?.paused === true,

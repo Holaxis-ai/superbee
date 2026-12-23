@@ -469,6 +469,8 @@ for (const adapter of ADAPTERS) {
       await s.backend.updateIntent(intent.requestId, "pending", { attempts: -1 });
       const control = await s.backend.readMeta(BODY_MODE_KEY);
       await assert.rejects(s.runtime.read("notes/example"), /Invalid body journal state/);
+      await assert.rejects(syncStatus(s.local), /Invalid body journal state/);
+      await assert.rejects(pull(s.local, s.authority.backend), /Invalid body journal state/);
       await assert.rejects(push(s.local, exact, { bodyTransport: s.authority.transport }));
       await assert.rejects(resume(s.backend), /Invalid body journal state/);
       assert.deepEqual(await s.backend.readMeta(BODY_MODE_KEY), control);
