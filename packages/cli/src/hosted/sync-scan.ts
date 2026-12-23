@@ -820,6 +820,7 @@ export async function scanCheckout(context: ScanContext): Promise<ScanReport> {
       // The root step reports a root that is not a plain file, under the one id `index.md`.
       if (rel === ROOT_INDEX) continue;
       report.held.push(held(id, rel, "symlink", `${rel} is a symbolic link; sync sends only plain files`));
+      seen.add(id);
       continue;
     }
     if (rel === ROOT_INDEX) {
@@ -851,10 +852,13 @@ export async function scanCheckout(context: ScanContext): Promise<ScanReport> {
     }
     const file = path.join(folder, rel);
     const at = await readPlaced(folder, file);
-    // Gone, or no longer a plain file, since the walk: the pass over recorded documents below judges it.
-    if (at.state === "unsafe") report.held.push(held(id, rel, "unsafe_path", `${rel} ${UNSAFE_PLACE}, so sync cannot read it`));
-    if (at.state !== "present") continue;
+    // Gone since the walk: the pass over recorded documents below takes it as deleted.
+    if (at.state === "missing") continue;
     seen.add(id);
+    if (at.state === "unsafe") {
+      report.held.push(held(id, rel, "unsafe_path", `${rel} ${UNSAFE_PLACE}, so sync cannot read it`));
+      continue;
+    }
     const { bytes } = at;
     const digest = digestOf(bytes);
     const entry = projection.files[id];
