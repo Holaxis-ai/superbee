@@ -30,6 +30,21 @@ test("whole and joined page provenance bind raw manifests and one exact inventor
   assert.equal(exportProvenance(verified).source.revision, 2);
 });
 
+test("the same inventory binds Buffer and plain byte views but cannot authorize a reordered handle", () => {
+  const input = archive("export-200");
+  const expected = exportProvenance(whole());
+  for (const data of [input, Uint8Array.from(input)]) {
+    const verified = verifyExport(data, "notes.a");
+    assert.deepEqual(exportProvenance(verified), expected);
+    // Sorting rows for the digest must not make archive order interchangeable.
+    (verified.entries as unknown[]).reverse();
+    assert.throws(() => exportProvenance(verified), ExportArchiveError);
+    (verified.entries as unknown[]).reverse();
+    verified.entries[0]!.bytes[0] ^= 1;
+    assert.throws(() => exportProvenance(verified), ExportArchiveError);
+  }
+});
+
 test("only complete unmodified verifier-owned values may become a fresh directory", async () => {
   const parent = await mkdtemp(path.join(tmpdir(), "sb-materialize-"));
   try {
