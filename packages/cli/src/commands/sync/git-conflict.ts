@@ -72,7 +72,8 @@ export type GitConflictDeps = Partial<SyncCliDeps> & { cwd?: string };
 interface ConflictArgs {
   id: string;
   inspect: boolean;
-  resolve?: Choice;
+  /** As typed: {@link choiceOf} judges it once the board is known, since a hosted checkout takes more. */
+  resolve?: string;
   out?: string;
   dir?: string;
   json?: boolean;
@@ -101,11 +102,7 @@ function parseConflictArgs(argv: string[]): ConflictArgs {
     }
     target = values.inspect === "" ? values.doc : values.inspect;
   } else if (values.resolve !== undefined) {
-    if (values.resolve === "keep") throw retiredInputRefusal("--resolve keep");
     if (values.doc === undefined) throw new CliError("USAGE", "--resolve needs --doc <id>", { help: `${inv} sync --resolve ${commandToken(values.resolve)} --doc <id>` });
-    if (!["take", "revise"].includes(values.resolve)) {
-      throw new CliError("USAGE", `--resolve takes take or revise on a Git board, not '${values.resolve}'`, { help: `${inv} sync --resolve take|revise --doc <id>` });
-    }
     target = values.doc;
   } else {
     throw new CliError("USAGE", "--doc names the document for --inspect or --resolve", { help: `${inv} sync --inspect --doc ${commandToken(values.doc ?? "<id>")}` });
@@ -126,11 +123,18 @@ function parseConflictArgs(argv: string[]): ConflictArgs {
   return {
     id,
     inspect: values.inspect !== undefined,
-    ...(values.resolve !== undefined ? { resolve: values.resolve as Choice } : {}),
+    ...(values.resolve !== undefined ? { resolve: values.resolve } : {}),
     ...(values.out !== undefined ? { out: values.out } : {}),
     ...(values.dir !== undefined ? { dir: values.dir } : {}),
     ...(values.json !== undefined ? { json: values.json } : {}),
   };
+}
+
+/** The choice, on what is now known to be a Git board. */
+function choiceOf(resolve: string): Choice {
+  if (resolve === "take" || resolve === "revise") return resolve;
+  if (resolve === "keep") throw retiredInputRefusal("--resolve keep");
+  throw new CliError("USAGE", `--resolve takes take or revise on a Git board, not '${resolve}'`, { help: `${cliInvocation()} sync --resolve take|revise --doc <id>` });
 }
 
 /** The board a conflict verb reads: its folder, the state key its exports live under, and the id's saved copy. */
@@ -383,7 +387,8 @@ async function runInspect(args: ConflictArgs, board: Board, cwd: string): Promis
     ...(args.out !== undefined ? { remote_written_to: path.resolve(cwd, args.out) } : {}),
     choices: {
       take,
-      revise: `edit the ${board.kind} to the result you want, or write it again if it was deleted, then run the revise command and sync`,
+      // Copying the whole saved file would take back a claim the teammate's version won.
+      revise: `edit the ${board.kind} to the result you want, or write it again if it was deleted${divergence.claim === undefined ? "; to keep your version whole, copy the saved file over it" : ""}; then run the revise command and sync`,
     },
     help: [commandFor(args, "take"), commandFor(args, "revise"), `${cliInvocation()} sync${dirSuffix(args.dir)}`],
   };
@@ -478,6 +483,6 @@ export async function gitConflictVerb(argv: string[], deps: GitConflictDeps = {}
   const cwd = deps.cwd ?? process.cwd();
   const mode = resolveMode({ json: args.json });
   const board = await locateBoard(args, cwd);
-  const record = args.inspect ? await runInspect(args, board, cwd) : await runResolve(args, args.resolve!, board);
+  const record = args.inspect ? await runInspect(args, board, cwd) : await runResolve(args, choiceOf(args.resolve!), board);
   stdout(render(record, mode));
 }

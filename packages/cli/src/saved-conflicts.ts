@@ -235,7 +235,7 @@ export function firstStep(inv: CommandPrefix, conflict: Pick<UnsettledConflict, 
   const target = conflictVerbTarget(conflict);
   return target !== null && !conflict.unreadable
     ? inspectCommand(inv, target, dir)
-    : `the teammate's version is already in ${conflict.relPath}: merge what you need from the saved file into it by hand, then delete the saved file`;
+    : `merge what you need into ${conflict.relPath} by hand, then delete the saved file`;
 }
 
 /**

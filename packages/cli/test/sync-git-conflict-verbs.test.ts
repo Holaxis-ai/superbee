@@ -396,7 +396,6 @@ test("a kept version over the frontmatter limit: replacing the file and then the
     const conflict = await runSync(homeB, ["--dir", topo.b.root]);
     assert.equal(conflict.err?.exitCode, 5);
     const yours = exportPathFor(topo, homeB, "tasks/seed-one.md");
-    assert.equal(JSON.stringify(conflict.err!.details).includes('"theirs_refused":"FRONTMATTER_TOO_LARGE"'), true);
 
     // A body write is refused on this document.
     const offered = await runDoc(homeB, ["update", "tasks/seed-one", "--body-file", yours.replace(/\.md$/, ".body.md"), "--dir", topo.b.root]);
@@ -408,5 +407,17 @@ test("a kept version over the frontmatter limit: replacing the file and then the
   } finally {
     await topo.cleanup();
     await rm(homeB, { recursive: true, force: true });
+  }
+});
+
+test("--resolve keep outside a Git board names the wrong folder, not a removed command", async () => {
+  const home = await mkdtemp(path.join(tmpdir(), "sb-conflict-verbs-nowhere-"));
+  const folder = path.join(home, "work");
+  await mkdir(folder);
+  try {
+    const { err } = await runSync(home, ["--resolve", "keep", "--doc", "notes/one", "--dir", folder]);
+    assert.match(err?.message ?? "", /this bundle is neither/);
+  } finally {
+    await rm(home, { recursive: true, force: true });
   }
 });

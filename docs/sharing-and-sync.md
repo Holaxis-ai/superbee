@@ -73,9 +73,8 @@ is saved to an export file. `sync --inspect --doc <id>` shows both and says what
 - **Anything else:** edit the document to the result you want, or write it again if it was deleted, then
   run `sync --resolve revise --doc <id>` and `sync`.
 
-Any other file (a JSON snapshot, say) works the same way by its path. For `index.md` and `log.md`, the
-teammate's version is the file in the bundle and yours is the saved copy: merge what you need by hand,
-then delete the saved copy. Until a conflict is settled, `status` reports it as needing a decision.
+Any other file (a JSON snapshot, say) works the same way by its path. For `index.md` and `log.md`,
+merge what you need from the saved copy by hand, then delete it. Until a conflict is settled, `status` reports it as needing a decision.
 
 `sync --show-incoming` and, on a Git board, `--resolve keep` were removed; each names its replacement
 when used. A hosted checkout still takes `--resolve keep`.

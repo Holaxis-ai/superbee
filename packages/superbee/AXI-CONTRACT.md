@@ -432,11 +432,8 @@ help says to copy out unsent edits and make a fresh checkout, and `status` repor
 `index.md` included, carries `remote.unstorable` with the `code` and `message`, and
 `remote.full_version` and `take_unavailable` say what cannot be shown or taken. `--resolve take` is
 refused with exit 5, `details.reason` set to the code, and nothing changed; `keep` sends your version
-against the version inspected. When a Git board's converged conflict kept a version whose frontmatter
-is refused, its row carries `theirs_refused` with the code, since `doc update` cannot
-edit it: replace the file itself. Evidence: `packages/cli/test/hosted-sync-unstorable.test.ts`,
-`packages/browser-local/test/pull-unstorable.test.ts` and
-`packages/cli/test/sync-git-conflict-verbs.test.ts`.
+against the version inspected. Evidence: `packages/cli/test/hosted-sync-unstorable.test.ts` and
+`packages/browser-local/test/pull-unstorable.test.ts`.
 
 A Git board's saved conflict copy stays reported until it is settled. The copies themselves are the
 record: there is no separate list. While one is unsettled, `status` reports `sync.state:

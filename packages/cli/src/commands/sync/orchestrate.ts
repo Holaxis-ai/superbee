@@ -193,9 +193,8 @@ Each removes one saved copy, oldest first; while a later copy waits, take leaves
 alone. Neither commits or pushes: the next \`sync\` shares the result. A file that is not a
 document (a JSON snapshot, say) takes the same verbs by its full path, \`--doc feeds/a.json\`:
 \`--inspect\` shows each side's size and sha256 and its text when it is UTF-8. When a document id and
-a file share a name, the id means the document. A reserved file (index.md, log.md) has no verbs: the
-file in the bundle is the teammate's version and yours is the saved copy, so merge what you need by
-hand and delete the saved file. A hosted checkout also takes \`--resolve keep\` (see below).
+a file share a name, the id means the document. A reserved file (index.md, log.md) has no verbs:
+merge what you need from the saved copy by hand, then delete it. A hosted checkout also takes \`--resolve keep\` (see below).
 
 If the push fails after a local commit already landed (offline, revoked/expired credentials, or a
 locked repository), the receipt still reports what committed/pulled successfully — your work is

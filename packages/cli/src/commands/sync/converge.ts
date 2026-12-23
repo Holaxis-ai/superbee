@@ -2,7 +2,7 @@
 // converge strings, row projection, the push/post-commit failure framing, and
 // the sync receipt + awareness-cache builders.
 import { readFileSync } from "node:fs";
-import { MalformedDocumentError, parseMarkdown, type MalformedDocumentCode } from "@superbee/core";
+import { parseMarkdown } from "@superbee/core";
 import {
   annotateLanded,
   classifyGitError,
@@ -225,8 +225,6 @@ export interface ConflictAnalysis {
   /** Non-claim local frontmatter keys that differ from the kept version's, sorted. */
   frontmatterDiffers: string[];
   claim?: ClaimDivergence;
-  /** Why the kept version's frontmatter cannot be read. */
-  keptRefused?: MalformedDocumentCode;
 }
 
 const EMPTY_ANALYSIS: ConflictAnalysis = { meta: {}, frontmatterDiffers: [] };
@@ -272,8 +270,8 @@ function analyzeConflict(boardPath: string, c: LandedConflict, policy: ClaimPoli
   let kept: ReturnType<typeof parseMarkdown>;
   try {
     kept = parseMarkdown(shown.stdout, c.relPath);
-  } catch (error) {
-    return error instanceof MalformedDocumentError ? { ...EMPTY_ANALYSIS, keptRefused: error.code } : EMPTY_ANALYSIS;
+  } catch {
+    return EMPTY_ANALYSIS;
   }
   const keptFm = kept.frontmatter as Record<string, unknown>;
   const meta = keptDocMeta(keptFm);
@@ -357,7 +355,6 @@ function toConflictRows(
     if (c.bodyExportPath !== null && analysis.claim?.only !== true) row.yours_body = c.bodyExportPath;
     if (analysis.frontmatterDiffers.length > 0) row.frontmatter_differs = analysis.frontmatterDiffers;
     row.theirs = c.landed ? "kept" : "kept (deleted upstream)";
-    if (analysis.keptRefused) row.theirs_refused = analysis.keptRefused;
     if (c.exportPath !== null) row.next = firstStep(inv, { id: c.isDoc ? c.entry : null, relPath: c.relPath }, dir);
     return row;
   });
