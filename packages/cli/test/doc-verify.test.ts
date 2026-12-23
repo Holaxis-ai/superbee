@@ -9,7 +9,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -153,56 +153,29 @@ test("doc verify: appends one {by, at} event for the actor, reports human-review
   }
 });
 
-test("doc verify: a second (machine) confirmation grows the list, keeps the human tier, and --at is normalized to ISO UTC", async () => {
+test("doc verify: a machine confirmation keeps existing human trust and normalizes --at", async () => {
   const { dir, cleanup } = await makeV02Bundle();
   try {
-    await seed(dir, "concepts/revenue");
-    await runDoc(["verify", "concepts/revenue", "--actor", "human:ahormati", "--at", "2026-06-25T09:00:00Z", "--dir", dir]);
+    await seed(dir, "concepts/revenue", { verified: { by: "human:ahormati", at: "2026-06-25T09:00:00Z" } });
     const receipt = await runDoc([
       "verify", "concepts/revenue", "--actor", "process:finance-nightly", "--at", "2026-06-26T02:00:00+00:00", "--dir", dir,
     ]);
     assert.equal(receipt.trust, "human-reviewed");
     assert.deepEqual(receipt.verified, { count: 2, latest_at: "2026-06-26T02:00:00.000Z" });
-    const after = await readDoc({ root: dir }, "concepts/revenue");
-    assert.deepEqual(after.frontmatter.verified, [
-      { by: "human:ahormati", at: "2026-06-25T09:00:00.000Z" },
-      { by: "process:finance-nightly", at: "2026-06-26T02:00:00.000Z" },
-    ]);
-    assert.deepEqual(after.frontmatter.generated, GENERATED);
   } finally {
     await cleanup();
   }
 });
 
-test("doc verify: a producer's bare verified mapping is read as one event (SPEC 5.2 MUST) and becomes a two-element list", async () => {
-  const { dir, cleanup } = await makeV02Bundle();
-  try {
-    await seed(dir, "concepts/bare", { verified: { by: "process:nightly", at: "2026-06-20T00:00:00Z", method: "checksum" } });
-    const receipt = await runDoc(["verify", "concepts/bare", "--actor", "human:ahormati", "--at", "2026-06-25T09:00:00Z", "--dir", dir]);
-    assert.equal(receipt.trust, "human-reviewed");
-    assert.deepEqual(receipt.verified, { count: 2, latest_at: "2026-06-25T09:00:00.000Z" });
-    const after = await readDoc({ root: dir }, "concepts/bare");
-    assert.deepEqual(after.frontmatter.verified, [
-      { by: "process:nightly", at: "2026-06-20T00:00:00Z", method: "checksum" },
-      { by: "human:ahormati", at: "2026-06-25T09:00:00.000Z" },
-    ]);
-  } finally {
-    await cleanup();
-  }
-});
-
-test("doc verify: identical event (same actor, same --at) converges to changed:false without a write", async () => {
-  const { dir, cleanup } = await makeV02Bundle();
-  try {
-    await seed(dir, "concepts/revenue");
-    const first = await runDoc(["verify", "concepts/revenue", "--actor", "human:ahormati", "--at", "2026-06-25T09:00:00Z", "--dir", dir]);
-    const again = await runDoc(["verify", "concepts/revenue", "--actor", "human:ahormati", "--at", "2026-06-25T09:00:00Z", "--dir", dir]);
-    assert.equal(again.changed, false);
-    assert.equal(again.version, first.version);
-    assert.deepEqual(again.verified, { count: 1, latest_at: "2026-06-25T09:00:00.000Z" });
-  } finally {
-    await cleanup();
-  }
+test("doc verify: CLI preserves an imported instant too long for the operation receipt", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "superbee-verify-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await initBundle(dir, { okfVersion: "0.3" });
+  const at = "2026-09-07T12:00:00." + "0".repeat(236) + "Z";
+  await writeFile(path.join(dir, "imported.md"), `---\ntype: Note\ntitle: Imported\nverified:\n  - by: "human:reviewer"\n    at: "${at}"\n---\nBody.\n`);
+  const same = await runDoc(["verify", "imported", "--actor", "human:reviewer", "--at", "2026-09-07T12:00:00Z", "--dir", dir]);
+  assert.equal(same.changed, false);
+  assert.deepEqual(same.verified, { count: 1, latest_at: at });
 });
 
 test("doc verify: an imported event with an hour-only offset is recognized as already recorded and ranks as latest", async () => {

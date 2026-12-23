@@ -323,13 +323,13 @@ export interface VerifyRun {
  * append. Words nothing: the failure behind a
  * refusal (Core's error, or the checkout guard's) reaches the caller as thrown.
  */
-export async function runVerify(run: VerifyRun): Promise<OperationWritten> {
+export async function runVerify(run: VerifyRun) {
   const { bundle, id, registry, actor, expectedVersion } = run;
   const { ports, written } = writePorts(bundle, registry, run.edition ?? (await readBundleEdition(bundle)), actor, {});
   const input = { documentId: id, ...(expectedVersion === undefined ? {} : { expectedVersion }) };
   const clock = run.clock;
-  await runWhole(documentsVerify, { ...ports, ...(clock === undefined ? {} : { clock: () => clock }) }, input);
-  return written();
+  const { trust, verified } = await runWhole(documentsVerify, { ...ports, ...(clock === undefined ? {} : { clock: () => clock }) }, input);
+  return { ...written(), trust, verified };
 }
 
 /** What `doc write` saves: a document's whole authored frontmatter and body. */

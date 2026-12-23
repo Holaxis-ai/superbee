@@ -20,7 +20,6 @@ import {
   loadKinds,
   supportedEditionsText,
   supportsEdition,
-  trustTier,
   verificationEvents,
   type Version,
 } from "@superbee/core";
@@ -34,7 +33,7 @@ import { CLI_LEAVES } from "../../command-spec.js";
 import { CliError } from "../../errors.js";
 import { render, resolveMode } from "../../output.js";
 import { cliInvocation } from "../../invocation.js";
-import { firePostPersist, mutationCliError, runVerify, type MutateResult } from "../../mutate.js";
+import { firePostPersist, mutationCliError, runVerify } from "../../mutate.js";
 import { boardPostPersistHook } from "../../board-attribution.js";
 import { resolveActor } from "../../actor.js";
 import { actorRefusal } from "../../actor-guidance.js";
@@ -150,9 +149,9 @@ export async function docVerify(argv: string[], deps: Partial<DocCliDeps>): Prom
 
   const registry = await loadKinds(bundle, { okfVersion });
   if (route) await assertResolvedLocalRouteIdentity(route);
-  let result: MutateResult;
+  let saved: Awaited<ReturnType<typeof runVerify>>;
   try {
-    ({ result } = await runVerify({
+    saved = await runVerify({
       bundle,
       id,
       registry,
@@ -160,7 +159,7 @@ export async function docVerify(argv: string[], deps: Partial<DocCliDeps>): Prom
       actor,
       ...(expectedVersion === undefined ? {} : { expectedVersion: expectedVersion.trim() as Version }),
       ...(clock === undefined ? {} : { clock }),
-    }));
+    });
   } catch (error) {
     throw await mutationCliError(error, {
       bundle,
@@ -182,16 +181,17 @@ export async function docVerify(argv: string[], deps: Partial<DocCliDeps>): Prom
       },
     });
   }
+  const { result, trust, verified } = saved;
   if (result.changed) await firePostPersist(boardPostPersistHook(route ? boardAttributionForRoute(route) : { kind: "none" }, actor));
 
-  const events = verificationEvents(result.doc.frontmatter);
-  const latest = latestVerifiedAt(events, okfVersion);
+  // The operation omits oversized instants from the wire. CLI output preserves their original spelling.
+  const latest = verified.latestAt ?? latestVerifiedAt(verificationEvents(result.doc.frontmatter), okfVersion);
   const receipt: Record<string, unknown> = {
     doc: "verified",
     id: result.doc.id,
     type: result.doc.frontmatter.type,
-    trust: trustTier(result.doc.frontmatter, okfVersion),
-    verified: { count: events.length, ...(latest === undefined ? {} : { latest_at: latest }) },
+    trust,
+    verified: { count: verified.count, ...(latest === undefined ? {} : { latest_at: latest }) },
     changed: result.changed,
     version: result.version,
   };
