@@ -107,7 +107,7 @@ test("named boards: a tag or remote sharing the branch's name does not redirect 
       git(root, share);
       assert.equal(boardBranchOf(root), NAME);
       assert.equal(resolveProvisionedBoardPath(root), root);
-      assert.deepEqual(ffPull(root), { updated: false });
+      assert.deepEqual(ffPull(root), { updated: false, heads: { before, after: before } });
       assert.equal(git(root, ["rev-parse", "HEAD"]).trim(), before, "the checkout stays on its own board");
     }
     git(root, ["checkout", "-q", "--detach"]);

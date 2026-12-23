@@ -725,3 +725,23 @@ export async function withActionAtGitCall<T>(
     rmSync(shim, { recursive: true, force: true });
   }
 }
+
+/**
+ * Make the next write of `file` in `board`, by whichever Git command, stop there: everything Git
+ * writes before it in path order is whole, and it and the rest are not reached. `act` then runs, with
+ * `$GIT` and `$CLI` for that Git process and the one that called it.
+ */
+export function stopGitAtFile(topo: TwoCloneTopology, repo: BoardRepo, file: string, act: string): void {
+  const [once, script] = [path.join(topo.dir, "stopped"), path.join(topo.dir, "stop.sh")];
+  rmSync(once, { force: true });
+  writeFileSync(script, `#!/bin/sh
+[ ! -e '${once}' ] || exec cat
+: > '${once}'; cat > /dev/null
+up() { ps -o ppid= -p "$1" | tr -d ' '; }
+GIT=$PPID; case "$(ps -o comm= -p $GIT)" in *git*) ;; *) GIT=$(up $GIT);; esac
+CLI=$(up $GIT)
+cd '${repo.board}' && { ${act}; }
+`, { mode: 0o755 });
+  writeFileSync(path.join(repo.root, ".git", "info", "attributes"), `${file} filter=stop\n`);
+  git(repo.board, ["config", "filter.stop.smudge", `'${script}'`]);
+}

@@ -10,7 +10,7 @@ import { provisionBoardWorktree } from "../../board-runtime.js";
 // state-store schema. It keeps COMMAND UX: arg parsing, envelopes, help text, and the git tier's
 // CLI command boundary (BoardGitError → CliError, see `sync()`).
 //
-// TWO CALLERS, ONE `ffPull` PRIMITIVE, DIFFERENT TOLERANCE: `ffPull` is deliberately
+// TWO CALLERS, ONE `fastForward` PRIMITIVE, DIFFERENT TOLERANCE: `fastForward` is deliberately
 // fail-soft for the SessionStart caller. `--pull-only` is an interactive verb that must report a
 // REAL structured outcome, so `ffSwallowToError` translates every swallowed reason into the
 // capped CliError taxonomy instead of silently no-op'ing.
@@ -26,15 +26,14 @@ import {
   bundleDirNameForProject,
   committedBundleAtHead,
   changesSince,
-  checkoutDocsBetween,
   countUncommitted,
   boardTip,
   boardGitCommonDir,
   discardReplay,
   fetchBoard,
   rebaseResolving,
-  ffPull,
-  ffPullWithHeads,
+  fastForward,
+  fetchForPull,
   hasLocalOnlyBundle,
   wedgedBoardRebase,
   inTreeFetchAndRecord,
@@ -44,7 +43,6 @@ import {
   push,
   repoTopLevel,
   resolveBundleKey,
-  ignoredFileError,
   rebaseInProgress,
   requireBoardBranch,
   resolveOriginRef,
@@ -58,6 +56,7 @@ import {
   type HeldDocument,
   type DocChange,
   type FetchRebaseResolvingOutcome,
+  type FfPullResult,
   type ProvisionOutcome,
   type SyncCursor,
   NETWORK_TIMEOUT_MS,
@@ -500,12 +499,7 @@ export async function sync(argv: string[], deps: Partial<SyncCliDeps> = {}): Pro
         stderr(`superbee: warning: Git board state was unavailable. ${message}.${help}\n`);
       });
     } catch (err) {
-      const error = isBoardGitError(err) ? cliErrorFromBoardGit(err) : err;
-      if (!(error instanceof CliError) || error.details?.state !== "board-branch-moved") throw error;
-      throw new CliError(error.code, error.message, {
-        details: error.details,
-        help: `check out '${error.details.branch}' in ${error.details.path}, then ${cliInvocation()} sync`,
-      });
+      throw isBoardGitError(err) ? cliErrorFromBoardGit(err) : err;
     }
   };
   if (!requestsShowIncomingStdoutByteChannel(argv)) {
@@ -824,10 +818,16 @@ async function commitLocal(run: SyncRun, board: SyncBoard): Promise<CommitResult
   return commitResult;
 }
 
+/** Fetch, then fast-forward under the root lock. */
+async function fastForwardBoard({ boardPath, branch }: SyncBoard): Promise<FfPullResult> {
+  const fetched = fetchForPull(boardPath, {}, branch);
+  return withSyncRootLock(boardPath, () => fastForward(boardPath, fetched));
+}
+
 /**
  * The pull phase. Full sync replays local commits with the CONVERGING conflict mechanic (keep
- * upstream, export local, then move the board folder once); `--pull-only` ff-only-merges (NEVER
- * rebases, see the module header). A conflicted run is a CONFLICT(5) terminal even though the
+ * upstream, export local, then move the board folder once); `--pull-only` fast-forwards by the same
+ * move (NEVER rebases, see the module header). A conflicted run is a CONFLICT(5) terminal even though the
  * board MOVED: the push is deliberately SKIPPED — the documented reconcile chain's next
  * `sync` commits the merged version and pushes everything in one pass. Any post-commit failure
  * composes the "work is saved" framing and the honest cache write via
@@ -835,18 +835,16 @@ async function commitLocal(run: SyncRun, board: SyncBoard): Promise<CommitResult
  */
 async function pullPhase(
   run: SyncRun, board: SyncBoard, commitResult: CommitResult,
-): Promise<DocChange[] | null | undefined> {
+): Promise<DocChange[] | undefined> {
   const { boardPath, outcome, branch } = board;
   if (run.pullOnly) {
-    const result = await withSyncRootLock(boardPath, () => ffPullWithHeads(boardPath, branch));
+    const result = await fastForwardBoard(board);
     if (result.swallowed) {
       requireBoardBranch(boardPath, branch);
-      const refusal = result.blockedBy === undefined
-        ? ffSwallowToError(result.swallowed, run.inv, boardPath)
-        : toCliError(ignoredFileError(result.blockedBy), "merge");
+      const refusal = result.failure ? toCliError(result.failure, "pull") : ffSwallowToError(result.swallowed, run.inv, boardPath);
       throw withProvisionAnnouncement(refusal, outcome);
     }
-    return checkoutDocsBetween(boardPath, result.heads);
+    return originDocsBetween(boardPath, result.heads!.before, result.heads!.after);
   }
   await convergingRebase(run, board, commitResult);
   return undefined;
@@ -1003,7 +1001,7 @@ async function pushPhase(
     } catch (err) {
       const moved = withProvisionAnnouncement(toCliError(err, "push"), board.outcome);
       await writeAwarenessCache(board, delta.changes, delta.reanchorNote);
-      throw new CliError(moved.code, commitResult.committed ? pushFailureMessage(moved) : moved.message, { details: moved.details });
+      throw new CliError(moved.code, commitResult.committed ? pushFailureMessage(moved) : moved.message, { details: moved.details, help: moved.help });
     }
     // An unknown count is gated too: the gate is skipped only when nothing is known to be sent.
     if (gate && (counted === null || ahead > 0)) {
@@ -1093,11 +1091,10 @@ async function failGate(
 async function receiptPhase(
   run: SyncRun, board: SyncBoard, commitResult: CommitResult, delta: SyncDelta,
   pushed: { commits: number; documents: number; gate?: Record<string, unknown> }, establishAlreadyNote: string | undefined,
-  checkoutDelta?: DocChange[] | null,
+  receiptDocs: DocChange[] = delta.originDelta,
 ): Promise<void> {
   await writeAwarenessCache(board, delta.changes, delta.reanchorNote);
   const hookHint = await hookInstallHintOnce(board.key, run.inv, run.deps.hookInstalled);
-  const receiptDocs = checkoutDelta === undefined ? delta.originDelta : checkoutDelta;
   const receipt = buildSyncReceipt({
     outcome: board.outcome, commitDocs: commitResult.docs, pushedCount: pushed.commits,
     receiptDocs, limit: run.limit,
@@ -1106,7 +1103,7 @@ async function receiptPhase(
   if (pushed.gate) receipt.gate = `passed: ${String(pushed.gate.command)} (attempt ${String(pushed.gate.attempt)})`;
   if (run.settledClaims?.length) receipt.lost_claims_settled = cap(run.settledClaims.map((claim) => ({ ...claim })), run.limit);
   const unsettled = await unsettledConflicts(board.boardPath, board.key, board.branch);
-  const counts = { sent: pushed.documents, received: receiptDocs?.length ?? 0 };
+  const counts = { sent: pushed.documents, received: receiptDocs.length };
   // A copy from an earlier run is listed and does not fail this one: the exit reports what this run
   // did, and a saved copy can wait as long as the person likes. Exit 5 is for a new conflict.
   if (unsettled.length > 0) {
@@ -1126,7 +1123,7 @@ async function receiptPhase(
  * fix, and the run exits 5 so the turn-end hook hands it back to the writer.
  */
 async function heldRun(run: SyncRun, board: SyncBoard, baseline: SyncBaseline, held: readonly HeldDocument[]): Promise<void> {
-  const pulled = await withSyncRootLock(board.boardPath, () => ffPull(board.boardPath, board.branch));
+  const pulled = await fastForwardBoard(board);
   if (pulled.swallowed) requireBoardBranch(board.boardPath, board.branch);
   const delta = await deltaPhase(board, baseline);
   await writeAwarenessCache(board, delta.changes, delta.reanchorNote);
@@ -1255,6 +1252,8 @@ async function syncLocked(run: SyncRun, dispatch: Extract<SyncDispatch, { kind: 
   if (board === null) return;
   assertBoardStatePlacement(board.boardPath);
   assertBundleOutsidePrivateState(board.boardPath);
+  // Taking the lock puts back what a stopped sync left, before any check below reads the folder.
+  await withSyncRootLock(board.boardPath, () => {});
   // A board moved to hosted (its marker already here) takes nothing from this run. A pull-only run
   // never pushes, so it still pulls: that is how a board moved back (its marker reverted) returns.
   // Origin as it stood before the entry check's fetch, so the receipt's incoming counts what that
@@ -1275,7 +1274,7 @@ async function syncLocked(run: SyncRun, dispatch: Extract<SyncDispatch, { kind: 
   // Before anything moves: a pull could change the document these copies were judged against.
   if (!run.pullOnly) run.settledClaims = await removeCarriedCopies(board.boardPath, board.key, board.branch);
   let commitResult: CommitResult;
-  let checkoutDelta: DocChange[] | null | undefined;
+  let checkoutDelta: DocChange[] | undefined;
   try {
     commitResult = await commitPhase(run, board);
     if (commitResult.held) {

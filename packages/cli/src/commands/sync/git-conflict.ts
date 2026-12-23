@@ -22,7 +22,8 @@
 import { constants as fsConstants, existsSync, promises as fs } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { assertSafeConceptId, blobVersion, conceptIdFromPath, FilesystemBackend, replaceFilesystemFile, VersionConflict, isReservedFile, MalformedDocumentError, parseMarkdown, pathFromConceptId, versionOfBytes } from "@superbee/core";
+import { assertSafeConceptId, blobVersion, conceptIdFromPath, replaceFilesystemFile, VersionConflict, isReservedFile, MalformedDocumentError, parseMarkdown, pathFromConceptId, versionOfBytes } from "@superbee/core";
+import { cliFilesystemRuntime } from "../../filesystem-runtime.js";
 import { boardRefOf, bundleDirNameForProject, isConceptDocPath, readDocBytesAtRef, repoTopLevel, resolveBundleKey, retargetBoardInterior, runGit, saveCopyWithBody } from "@superbee/board-git";
 import { resolveLocalBundleRoute } from "../../bundle.js";
 import { commandFragment, commandToken, type CommandText } from "../../command-text.js";
@@ -562,7 +563,7 @@ async function keepFile(args: ConflictArgs, board: Board, local: Buffer, remote:
   // judged above, so a change since that read is refused, never overwritten. Which files keep may
   // write is this verb's rule (a saved copy's own path inside the bundle), not the blob namespace's.
   try {
-    await replaceFilesystemFile(new FilesystemBackend(board.root), board.relPath, local, present === null ? null : blobVersion(present));
+    await replaceFilesystemFile(cliFilesystemRuntime().backend(board.root), board.relPath, local, present === null ? null : blobVersion(present));
   } catch (error) {
     if (error instanceof VersionConflict) {
       // Say what the file holds now: another keep may have written the same bytes, or it was deleted.

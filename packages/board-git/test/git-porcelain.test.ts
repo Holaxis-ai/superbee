@@ -22,7 +22,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, writeFile, readFile, rename, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -83,10 +83,8 @@ import {
   malformedOutgoingDocuments,
   push,
   ffPull,
-  ffPullWithHeads,
   pullBoardAndRecord,
   type SyncStore,
-  checkoutDocsBetween,
   changesSince,
   diffDocsBetween,
   unpushedCount,
@@ -148,6 +146,12 @@ async function plantForeignBoardWorktreeAt(scratchDir: string, boardPath: string
 
 // ── user code untouched (staged + unstaged, any branch) ───────────────────────
 
+/** The verdict of a pull, without the commits it reports. */
+const pull = (board: string) => {
+  const { updated, swallowed } = ffPull(board);
+  return { updated, ...(swallowed === undefined ? {} : { swallowed }) };
+};
+
 test("user code untouched: staged + unstaged main-worktree changes survive commit/push/ffPull on ANY branch", async () => {
   const topo = await makeTwoCloneTopology();
   try {
@@ -161,7 +165,7 @@ test("user code untouched: staged + unstaged main-worktree changes survive commi
     const commit = stageAndCommit(topo.a.board);
     assert.equal(commit.committed, true);
     push(topo.a.board);
-    assert.deepEqual(ffPull(topo.a.board), { updated: false });
+    assert.deepEqual(pull(topo.a.board), { updated: false });
 
     assert.equal(git(topo.a.root, ["rev-parse", "--abbrev-ref", "HEAD"]).trim(), "feature/wip");
     assert.deepEqual(porcelain(topo.a.root).sort(), rootBefore, "user-code status byte-identical");
@@ -196,8 +200,8 @@ test("stageAndCommit: new, modified, AND deleted docs are committed with the rig
     assert.equal(porcelain(topo.a.board).length, 0, "clean after commit");
     // All three cross the wire.
     push(topo.a.board);
-    const pull = ffPull(topo.b.board);
-    assert.deepEqual(pull, { updated: true });
+    const pulled = pull(topo.b.board);
+    assert.deepEqual(pulled, { updated: true });
     assert.match(await readBoardFile(topo.b, "tasks/fresh.md"), /Fresh/);
     assert.match(await readBoardFile(topo.b, "tasks/seed-one.md"), /EDITED/);
     assert.ok(!existsSync(path.join(topo.b.board, "notes", "welcome.md")), "deletion crossed");
@@ -269,8 +273,8 @@ test("repository discovery distinguishes no repo from broken Git plumbing withou
 test("ffPull swallow matrix: not-a-repo (bare mkdtemp)", async () => {
   const bare = await mkdtemp(path.join(tmpdir(), "aslite-not-a-repo-"));
   try {
-    assert.deepEqual(ffPull(bare), { updated: false, swallowed: "not-a-repo" });
-    assert.deepEqual(ffPull(path.join(bare, "missing-subdir")), { updated: false, swallowed: "not-a-repo" });
+    assert.deepEqual(pull(bare), { updated: false, swallowed: "not-a-repo" });
+    assert.deepEqual(pull(path.join(bare, "missing-subdir")), { updated: false, swallowed: "not-a-repo" });
   } finally {
     await rm(bare, { recursive: true, force: true });
   }
@@ -292,14 +296,14 @@ test("ffPull swallow matrix: detached HEAD in the board worktree", async () => {
   const topo = await makeTwoCloneTopology();
   try {
     git(topo.a.board, ["checkout", "--detach"]);
-    assert.deepEqual(ffPull(topo.a.board), { updated: false, swallowed: "detached-head" });
+    assert.deepEqual(pull(topo.a.board), { updated: false, swallowed: "detached-head" });
   } finally {
     await topo.cleanup();
   }
 });
 
 test("ffPull: a checkout off its board branch is reported, however late it was switched", { skip: process.platform === "win32" }, async () => {
-  const moments = [undefined, { when: "after", call: " fetch --prune origin " }, { when: "before", call: " merge --ff-only " }] as const;
+  const moments = [undefined, { when: "after", call: " fetch --prune origin " }, { when: "before", call: " read-tree -m -u " }, { when: "after", call: " read-tree -m -u " }] as const;
   for (const at of moments) {
     const topo = await makeTwoCloneTopology();
     try {
@@ -320,9 +324,8 @@ test("ffPull: a checkout off its board branch is reported, however late it was s
       assert.deepEqual(result, { swallowed: "branch-moved", refreshed: false });
       assert.deepEqual(written, [], "no cursor or cache claims a pull");
       assert.equal(git(board, ["rev-parse", BOARD_BRANCH]).trim(), other, "the board did not move");
-      // A switch after the last check hands Git the other branch, which it can only move forward.
-      if (at?.when === "before") git(board, ["merge-base", "--is-ancestor", other, PRIVATE_BRANCH]);
-      else assert.equal(history(), before, "the other branch never moved");
+      assert.equal(history(), before, "the other branch never moved");
+      assert.equal(git(board, ["status", "--porcelain", "--untracked-files=no"]), "", "and has its own files");
     } finally {
       await topo.cleanup();
     }
@@ -333,7 +336,7 @@ test("ffPull swallow matrix: divergence refuses ff and is swallowed", async () =
   const topo = await makeTwoCloneTopology();
   try {
     await divergeSameDoc(topo);
-    assert.deepEqual(ffPull(topo.b.board), { updated: false, swallowed: "diverged" });
+    assert.deepEqual(pull(topo.b.board), { updated: false, swallowed: "diverged" });
   } finally {
     await topo.cleanup();
   }
@@ -347,7 +350,7 @@ test("ffPull swallow matrix: dirty-worktree overwrite refusal is swallowed", asy
     pushBoard(topo.a);
     // B has an UNCOMMITTED edit to the same file the incoming ff would rewrite.
     await modifyBoardDoc(topo.b, "tasks/seed-one", { body: "# Seed one\n\nB uncommitted\n" });
-    assert.deepEqual(ffPull(topo.b.board), { updated: false, swallowed: "dirty" });
+    assert.deepEqual(pull(topo.b.board), { updated: false, swallowed: "dirty" });
     assert.match(await readBoardFile(topo.b, "tasks/seed-one.md"), /B uncommitted/, "local edit intact");
   } finally {
     await topo.cleanup();
@@ -441,55 +444,34 @@ test("ffPull: fast-forwards when origin/board is ahead", async () => {
     pushBoard(topo.a);
     const before = boardHead(topo.b);
     const target = boardHead(topo.a);
-    const { updated, heads } = ffPullWithHeads(topo.b.board);
-    assert.equal(updated, true);
-    assert.deepEqual(heads, { before, target, after: target });
-    assert.deepEqual(checkoutDocsBetween(topo.b.board, heads)?.map((row) => row.docId), ["tasks/seed-two"]);
+    assert.deepEqual(ffPull(topo.b.board), { updated: true, heads: { before, after: target } });
     assert.match(await readBoardFile(topo.b, "tasks/seed-two.md"), /from A/);
-    assert.deepEqual(ffPull(topo.b.board), { updated: false }, "second pull is a clean no-op");
+    assert.deepEqual(pull(topo.b.board), { updated: false }, "second pull is a clean no-op");
 
     await modifyBoardDoc(topo.b, "tasks/seed-one", { body: "# Local only\n" });
     commitBoard(topo.b, "author a local task edit");
     const local = boardHead(topo.b);
-    const unchanged = ffPullWithHeads(topo.b.board);
-    assert.deepEqual(unchanged, { updated: false, heads: { before: local, target, after: local } });
-    assert.deepEqual(checkoutDocsBetween(topo.b.board, unchanged.heads), [], "local commits are never incoming");
+    assert.deepEqual(ffPull(topo.b.board), { updated: false, heads: { before: local, after: local } }, "local commits are never incoming");
   } finally {
     await topo.cleanup();
   }
 });
 
-test("ffPull: the receipt excludes a local document committed by post-merge", async () => {
+test("ffPull: a file only touched does not stop it, and no hook runs", { skip: process.platform === "win32" }, async () => {
   const topo = await makeTwoCloneTopology();
   try {
     await modifyBoardDoc(topo.a, "tasks/seed-two", { body: "# Upstream edit\n" });
     commitBoard(topo.a, "author an upstream task edit");
     pushBoard(topo.a);
-    const target = originBoardHead(topo);
-
     const hooks = path.join(topo.dir, "pull-hooks");
     await mkdir(hooks);
-    await writeFile(path.join(hooks, "post-merge"), [
-      "#!/bin/sh",
-      "set -eu",
-      "printf '\\nLocal hook edit\\n' >> tasks/seed-one.md",
-      "git add -- tasks/seed-one.md",
-      "git commit -qm 'author a local task edit'",
-      "",
-    ].join("\n"), { mode: 0o755 });
+    for (const hook of ["post-merge", "post-checkout"]) await writeFile(path.join(hooks, hook), "#!/bin/sh\ntouch hook-ran\n", { mode: 0o755 });
     git(topo.b.board, ["config", "core.hooksPath", hooks]);
-
-    const { updated, swallowed, heads } = ffPullWithHeads(topo.b.board);
-    assert.equal(swallowed, undefined);
-    assert.equal(updated, true);
-    assert.equal(git(topo.b.board, ["rev-parse", "HEAD^"]).trim(), target, "the hook appended a local commit");
-    assert.match(await readBoardFile(topo.b, "tasks/seed-one.md"), /Local hook edit/);
+    const touched = path.join(topo.b.board, "tasks/seed-two.md");
+    utimesSync(touched, 1, 1);
+    assert.deepEqual(pull(topo.b.board), { updated: true });
     assert.match(await readBoardFile(topo.b, "tasks/seed-two.md"), /Upstream edit/);
-    assert.deepEqual(checkoutDocsBetween(topo.b.board, heads)?.map((row) => row.docId), ["tasks/seed-two"]);
-    assert.ok(heads);
-    assert.equal(checkoutDocsBetween(topo.b.board, { ...heads, after: heads.before }), null);
-    const unrelated = git(topo.b.board, ["rev-parse", "refs/heads/main"]).trim();
-    assert.equal(checkoutDocsBetween(topo.b.board, { ...heads, after: unrelated }), null);
+    assert.equal(git(topo.b.board, ["status", "--porcelain"]), "");
   } finally {
     await topo.cleanup();
   }
@@ -1127,7 +1109,7 @@ test("provisionBoardWorktree: THE MOUNT-MOVE FIELD FINDING — stale ABSOLUTE po
     const commit = stageAndCommit(movedRepo.board);
     assert.equal(commit.committed, true);
     push(movedRepo.board);
-    assert.deepEqual(ffPull(topo.b.board), { updated: true });
+    assert.deepEqual(pull(topo.b.board), { updated: true });
     assert.match(await readBoardFile(topo.b, "tasks/seed-one.md"), /post-repair edit/);
   } finally {
     await topo.cleanup();
@@ -1448,7 +1430,7 @@ test("changesSince: actor comes from the doc's FRONTMATTER, never the commit sub
     await modifyBoardDoc(topo.a, "tasks/seed-one", { frontmatter: { actor: "mike" }, body: "# Seed one\n\nmoved\n" });
     commitBoard(topo.a, "board: alice — updated tasks/seed-one", { author: { name: "alice", email: "alice@example.invalid" } });
     pushBoard(topo.a);
-    assert.deepEqual(ffPull(topo.b.board), { updated: true });
+    assert.deepEqual(pull(topo.b.board), { updated: true });
 
     const r = changesSince(topo.b.board, cursor);
     assert.ok(r.ok);
@@ -1476,7 +1458,7 @@ test("changesSince: producer-qualified mutation attribution wins over legacy act
       author: { name: "wrong", email: "wrong@example.invalid" },
     });
     pushBoard(topo.a);
-    assert.deepEqual(ffPull(topo.b.board), { updated: true });
+    assert.deepEqual(pull(topo.b.board), { updated: true });
 
     const result = changesSince(topo.b.board, cursor);
     assert.ok(result.ok);
@@ -1495,7 +1477,7 @@ test("changesSince: created/updated/deleted enrichment (deletion attributed from
     await deleteBoardDoc(topo.a, "notes/welcome"); // actor mike in the outgoing frontmatter
     commitBoard(topo.a, "board: churn", { author: { name: "alice", email: "alice@example.invalid" } });
     pushBoard(topo.a);
-    assert.deepEqual(ffPull(topo.b.board), { updated: true });
+    assert.deepEqual(pull(topo.b.board), { updated: true });
 
     const r = changesSince(topo.b.board, cursor);
     assert.ok(r.ok);
@@ -1822,8 +1804,6 @@ test("diffDocsBetween: a failed diff throws classified by default; tolerateDiffF
     const err = capture(() => diffDocsBetween(topo.a.board, bogus, head));
     assert.ok(isBoardGitError(err), "default posture: classified throw, mirroring changesSince's mustGit");
     assert.deepEqual(diffDocsBetween(topo.a.board, bogus, head, { tolerateDiffFailure: true }), []);
-    assert.equal(checkoutDocsBetween(topo.a.board, { before: bogus, target: head, after: head }), null);
-    assert.equal(checkoutDocsBetween(topo.a.board), null);
   } finally {
     await topo.cleanup();
   }

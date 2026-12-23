@@ -103,6 +103,30 @@ test("under a deadline (the turn-end hook) a busy folder skips at once; an expli
   }
 });
 
+test("a pull beside another command gives up on a folder that is busy, and the command still answers", async () => {
+  const { topo, home, done } = await fixture();
+  try {
+    writeFileSync(path.join(topo.a.board, "notes/theirs.md"), note("theirs"));
+    commitBoard(topo.a, "theirs");
+    pushBoard(topo.a);
+    const before = head(topo);
+    const list = () => new Promise<number | null>((resolve) => {
+      const env = isolatedUserEnv(home);
+      delete env.SUPERBEE_NO_AUTOPULL;
+      spawn("node", [CLI, "list", "--dir", topo.b.board], { env, stdio: "ignore" }).on("close", resolve);
+    });
+    await withSyncRootLock(topo.b.board, async () => {
+      assert.equal(await list(), 0);
+      assert.equal(head(topo), before, "it did not move the folder under the other step");
+    });
+    await rm(path.join(home, ".superbee-state"), { recursive: true, force: true });
+    assert.equal(await list(), 0);
+    assert.notEqual(head(topo), before, "a free folder is pulled");
+  } finally {
+    await done();
+  }
+});
+
 test("the root lock orders a document write after a sync's worktree step", async () => {
   const { topo, home, done } = await fixture();
   try {

@@ -95,8 +95,7 @@ for (const { name, prepare, step } of STEPS) {
     for (let nth = 1, more = true; more; nth += 1) {
       await withTopology(async (topo, mine, copies) => {
         const { board } = mine;
-        // Without a commit of its own, the other branch is one a pull can move forward.
-        plantPrivateBranch(board, name === "pull" ? {} : { "private-note.md": "secret\n" });
+        plantPrivateBranch(board, { "private-note.md": "secret\n" });
         await prepare(topo);
         const { reached, theirs } = await withOtherProcess(board, { when: "before", call: " ", nth, afterwards: "commit" }, () => attempt(() => step(board, copies)));
         more = reached;
@@ -105,7 +104,7 @@ for (const { name, prepare, step } of STEPS) {
         const where = `at git call ${nth}`;
         assert.equal(gitTry(board, ["merge-base", "--is-ancestor", theirs, PRIVATE_BRANCH]).status, 0, `their commit is kept ${where}`);
         assert.ok(existsSync(path.join(board, "their-work.md")), `their file is on disk ${where}`);
-        if (name !== "pull") assert.ok(has(board, PRIVATE_BRANCH, "private-note.md"), `their earlier work is kept ${where}`);
+        assert.ok(has(board, PRIVATE_BRANCH, "private-note.md"), `their earlier work is kept ${where}`);
         const onBoard = git(board, ["log", "--name-only", "--format=", `refs/heads/${BOARD_BRANCH}`]);
         assert.doesNotMatch(onBoard, /private-|their-work/, `the board has nothing of theirs ${where}`);
         if (name === "commit" || name === "conflict") assert.ok(has(board, BOARD_BRANCH, "notes/mine.md") || existsSync(path.join(board, "notes", "mine.md")), `the document is kept ${where}`);
@@ -178,13 +177,21 @@ test("commit: the commit is byte for byte what git commit makes, signature and e
   }
 });
 
-test("commit: a merge or cherry-pick in progress stops it before anything is staged", posix, async () => {
-  for (const command of ["merge", "cherry-pick", "revert"] as const) {
+test("commit: a merge, cherry-pick, revert or git am in progress stops it before anything is staged", posix, async () => {
+  for (const command of ["merge", "cherry-pick", "revert", "am"] as const) {
     await withTopology(async (topo, { board }) => {
       await divergeSameDoc(topo);
       const tip = git(board, ["rev-parse", "HEAD"]).trim();
+      // Two commits, of which the first conflicts: finishing has to take the second as well.
+      writeFileSync(path.join(topo.a.board, "notes", "second.md"), doc("second"));
+      if (command === "revert") git(topo.a.board, ["reset", "-q", "--hard", "HEAD~1"]);
+      else commitBoard(topo.a, "second");
+      git(board, ["fetch", "-q", topo.a.board, `+${BOARD_BRANCH}:refs/theirs`]);
+      const patches = path.join(topo.dir, "patches");
+      if (command === "am") writeFileSync(patches, git(board, ["format-patch", "-2", "--stdout", "refs/theirs"]));
+      const start = { merge: ["merge", "refs/theirs"], "cherry-pick": ["cherry-pick", "refs/theirs~1", "refs/theirs"], revert: ["revert", `origin/${BOARD_BRANCH}`], am: ["am", "-3", patches] }[command];
       // Reverting the teammate's commit conflicts here as taking it does: this board changed the same lines.
-      assert.notEqual(gitTry(board, [command, `origin/${BOARD_BRANCH}`]).status, 0);
+      assert.notEqual(gitTry(board, start).status, 0);
       const status = git(board, ["status", "--porcelain"]);
       const err = attempt(() => stageAndCommit(board));
       assert.ok(isBoardGitError(err), "it stops");
@@ -199,12 +206,13 @@ test("commit: a merge or cherry-pick in progress stops it before anything is sta
       const run = (command_: string) => execFileSync("sh", ["-c", command_], { stdio: "pipe", env: { ...process.env, GIT_EDITOR: "false" } });
       run(abort!);
       assert.equal(stageAndCommit(board).committed, false, "nothing is unfinished after the abort");
-      assert.notEqual(gitTry(board, [command, `origin/${BOARD_BRANCH}`]).status, 0);
+      assert.notEqual(gitTry(board, start).status, 0);
       writeFileSync(path.join(board, "tasks", "seed-one.md"), doc("resolved"));
       run(add!);
       run(commit!);
       assert.equal(stageAndCommit(board).committed, false, "nothing is unfinished after the commit");
       assert.match(git(board, ["show", "HEAD:tasks/seed-one.md"]), /resolved/);
+      assert.equal(has(board, "HEAD", "notes/second.md"), command !== "revert", `all of the ${command}`);
     });
   }
 });

@@ -5,33 +5,26 @@
 // file it would replace has a save newer than the last commit: the caller commits it and asks again.
 // Once Git begins to write, it does not look again, so a save to one of the arriving files made while
 // they are being written can be lost. The board folder itself is never in the middle of a rebase.
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { conceptIdFromPath } from "@superbee/core";
 import { BoardGitError, classifyGitError } from "./errors.js";
 import {
   BOARD_REMOTE,
   NETWORK_TIMEOUT_MS,
-  boardBranchMoved,
   boardBranchOf,
-  checkoutFacts,
   detectStaleRebase,
   failureOf,
   identityFlags,
-  ignoredFileError,
-  ignoredFileInTheWay,
   isConceptDocPath,
-  moveBoardRef,
   mustGit,
   nulFields,
-  pathsBetween,
   requireBoardBranch,
   runGit,
   runGitBytes,
-  shellToken,
-  type ChangedPath,
   type GitRunResult,
 } from "./porcelain.js";
+import { moveBoard, noHooks, type EditedOutcome } from "./move.js";
 import { saveCopyWithBody } from "./saved-copies.js";
 
 /** One conflicted file: the shared version was kept and the local one saved aside. */
@@ -63,11 +56,11 @@ export type FetchRebaseResolvingOutcome =
    * The board did not move and no copy was kept, because the folder or its branch holds something
    * newer than the commit this replay started from. Commit it and ask again. `refusal` is Git's own, when it gave one.
    */
-  | { status: "edited"; refusal?: BoardGitError }
+  | EditedOutcome
   /** `origin` has no such board branch. The command layer routes to explicit `sync --establish`. */
   | { status: "no_upstream" };
 
-/** The private checkout's folder in the common git dir, and the start of its name under `worktrees/`. */
+/** The private checkout's folder in the common git dir, the start of its name under `worktrees/`, and the note there that it is ours. */
 const REPLAY = "superbee-replay";
 
 /**
@@ -79,9 +72,6 @@ const REBASE_BY_PATH = ["-X", "no-renames"];
 
 /** Backstop: every stop finishes or drops one commit of a finite list, so this should be unreachable. */
 const MAX_REPLAY_STOPS = 1000;
-
-/** A folder nobody creates: a person's Git hooks never run for a step sync takes on its own. */
-const noHooks = (gitDir: string): string[] => ["-c", `core.hooksPath=${path.join(gitDir, "superbee-no-hooks")}`];
 
 /**
  * Bring `branch`'s checkout at `boardPath` onto `origin/<branch>` as last fetched. Local commits that
@@ -138,150 +128,6 @@ export function rebaseResolving(
 }
 
 /**
- * Move `branch` and its checkout from commit `from` to `to`, or return `edited` for the caller to
- * commit what is new and ask again. Git's dry run decides, from the files as they are, whether a
- * newer save is in the way; no message is parsed. A move that may have written some files before it
- * failed throws, and the caller must not commit.
- */
-function moveBoard(boardPath: string, branch: string, from: string, to: string): { status: "edited"; refusal?: BoardGitError } | null {
-  const { head, gitDir } = requireBoardBranch(boardPath, branch);
-  if (head !== from) return { status: "edited" };
-  const moving = pathsBetween(boardPath, from, to);
-  const quiet = noHooks(gitDir);
-  const readTree = (...args: string[]) => runGit(boardPath, [...quiet, "read-tree", ...args], { timeoutMs: NETWORK_TIMEOUT_MS });
-  const refused = readTree("-n", "-m", "-u", from, to);
-  // Asked last, and whatever the dry run said: an older Git may refuse for an ignored file itself,
-  // and no commit can clear that.
-  const ignored = ignoredFileInTheWay(boardPath, moving);
-  if (ignored !== null) throw ignoredFileError(ignored);
-  if (refused.status !== 0) return { status: "edited", refusal: classifyGitError(failureOf(["read-tree"], refused)) };
-  const written = readTree("-m", "-u", from, to);
-  if (written.status !== 0) {
-    requireBoardBranch(boardPath, branch);
-    const failure = classifyGitError(failureOf(["read-tree"], written));
-    // A save after the dry run makes Git refuse here instead, before it writes anything.
-    if (!mayHaveWritten(boardPath, to, moving)) return { status: "edited", refusal: failure };
-    const damaged = repairPartialWrites(boardPath, from, to, moving);
-    const names = (added: boolean) => damaged.filter((file) => file.added === added).map(({ relPath }) => relPath);
-    const [committed, arriving, all] = [names(false), names(true), damaged.map(({ relPath }) => relPath)];
-    throw new BoardGitError(failure.code, `sync could not finish updating the files in ${boardPath}: ${failure.message}` +
-      (all.length === 0 ? "" : `. These files are missing or cut off: ${all.join(", ")}`), {
-      details: { ...failure.details, reason: "move_failed", ...(all.length === 0 ? {} : { damaged_files: all }) },
-      help: "free some disk space if it is full, " +
-        (committed.length === 0 ? "" : `run \`git -C ${shellToken(boardPath)} checkout HEAD -- ${committed.map(shellToken).join(" ")}\` to put your last committed version of those files back, `) +
-        (arriving.length === 0 ? "" : `delete ${arriving.map(shellToken).join(" ")} in the folder if there, which sync will bring again, `) +
-        `then re-run sync${all.length === 0 ? "; every file in the folder is whole" : ""}`,
-    });
-  }
-  const moveRef = (was: string, now: string) =>
-    moveBoardRef(boardPath, branch, was, now, "superbee sync: move to the shared board", quiet).status === 0;
-  const moved = moveRef(from, to);
-  // Git writes into whatever is checked out. If someone switched branches meanwhile, their folder gets
-  // its own files back and the board keeps the commit it had.
-  const after = checkoutFacts(boardPath);
-  if (after?.branch !== branch && !(after && detectStaleRebase(boardPath, after.gitDir))) {
-    giveBack(boardPath, gitDir, to, moving);
-    if (moved) moveRef(to, from);
-    throw boardBranchMoved(boardPath, branch);
-  }
-  // The branch got a commit of its own after the check. The files have moved, so that commit and what
-  // the folder now holds are replayed together.
-  return moved ? null : { status: "edited" };
-}
-
-/**
- * Whether a failed move may have written into the folder. Git writes a file from its start, so what it
- * leaves is missing, or a beginning of the version it was writing; a file as committed was not reached,
- * and one with any other content is a person's.
- */
-function mayHaveWritten(boardPath: string, to: string, moving: readonly ChangedPath[]): boolean {
-  const changed = new Set(nulFields(mustGit(boardPath, ["diff-files", "--name-only", "-z"])));
-  return moving.some(({ relPath, added, blob }) => {
-    const kind = kindAt(boardPath, relPath);
-    if (added ? kind === "missing" : !changed.has(relPath)) return false;
-    if (kind !== "file") return true;
-    if (blob === null) return false;
-    const now = readFileSync(path.join(boardPath, relPath));
-    const theirs = versionAt(boardPath, to, relPath);
-    return theirs === null || beginsWith(theirs, now);
-  });
-}
-
-function kindAt(boardPath: string, relPath: string): "file" | "missing" | "other" {
-  try {
-    return lstatSync(path.join(boardPath, relPath)).isFile() ? "file" : "other";
-  } catch {
-    return "missing";
-  }
-}
-
-/** The bytes `commit` puts in the folder at a path, or null when it holds no file there. */
-function versionAt(boardPath: string, commit: string, relPath: string): Buffer | null {
-  const r = runGitBytes(boardPath, ["cat-file", "--filters", `${commit}:${relPath}`]);
-  return r.status === 0 ? r.stdout : null;
-}
-
-const beginsWith = (whole: Buffer, start: Buffer): boolean => whole.subarray(0, start.length).equals(start);
-
-/**
- * After a move that stopped part way, put back every file it left missing or cut off, so the next
- * commit cannot carry one. A file with any other content stays: it is whole, or a person's. Returns
- * the files it could not put right, for a person to.
- */
-function repairPartialWrites(boardPath: string, from: string, to: string, moving: readonly ChangedPath[]): ChangedPath[] {
-  const damaged: ChangedPath[] = [];
-  for (const changed of moving) {
-    const { relPath, added, blob } = changed;
-    if (blob === null) continue;
-    const file = path.join(boardPath, relPath);
-    /** Remove the file if it is only the beginning of `whole`. */
-    const removeCutOff = (whole: Buffer | null): boolean => {
-      const now = readFileSync(file);
-      if (whole === null || now.length >= whole.length || !beginsWith(whole, now)) return false;
-      rmSync(file);
-      return true;
-    };
-    try {
-      const kind = kindAt(boardPath, relPath);
-      if (kind === "other" || (kind === "missing" && added)) continue;
-      const committed = added ? null : versionAt(boardPath, from, relPath);
-      if (kind === "file" && (committed?.equals(readFileSync(file)) || !removeCutOff(versionAt(boardPath, to, relPath)))) continue;
-      // `checkout-index` only creates: a file saved here meanwhile stays.
-      if (added || runGit(boardPath, ["checkout-index", "-q", "--", relPath]).status === 0) continue;
-      if (kindAt(boardPath, relPath) === "missing" || removeCutOff(committed)) damaged.push(changed);
-    } catch {
-      damaged.push(changed);
-    }
-  }
-  return damaged;
-}
-
-/**
- * Give the branch now checked out its own version of the files a move wrote into its folder. Only a
- * file that is still exactly as the move wrote it, on disk and in the index: one its owner has since
- * edited, staged or committed stays as it is. Git checks that again as it writes.
- */
-function giveBack(boardPath: string, gitDir: string, to: string, moving: readonly ChangedPath[]): void {
-  const indexFile = path.join(gitDir, "superbee-give-back");
-  try {
-    const touched = new Set([["diff-index", "--cached", to], ["diff-files"]].flatMap(([command, ...args]) =>
-      nulFields(mustGit(boardPath, [command!, "--name-only", "--no-renames", "-z", ...args]))));
-    const mine = moving.filter(({ relPath, blob }) => !touched.has(relPath) && (blob !== null || !existsSync(path.join(boardPath, relPath))));
-    if (mine.length === 0) return;
-    // Their commit with these files as the move wrote them: the step from it to their commit is these files alone.
-    mustGit(boardPath, ["read-tree", "HEAD"], { indexFile });
-    const rows = mine.map(({ relPath, mode, blob }) => `${blob === null ? "0" : mode} ${blob ?? "0".repeat(to.length)}\t${relPath}\0`);
-    mustGit(boardPath, ["update-index", "-z", "--index-info"], { indexFile, input: rows.join("") });
-    const asWritten = mustGit(boardPath, ["write-tree"], { indexFile }).trim();
-    mustGit(boardPath, [...noHooks(gitDir), "read-tree", "-m", "-u", asWritten, "HEAD"]);
-  } catch {
-    /* what could not be given back stays staged on their branch, where they see it */
-  } finally {
-    rmSync(indexFile, { force: true });
-  }
-}
-
-/**
  * Replay the commits of `local` that `upstream` lacks onto it, keeping `upstream`'s version of every
  * file both sides changed. Returns the new commit and, for each such file, the last local blob a stop
  * held (null when the local side deleted it).
@@ -305,6 +151,7 @@ function replay(
   ]);
   try {
     const gitDir = path.resolve(checkout, readFileSync(path.join(checkout, ".git"), "utf8").trim().slice("gitdir: ".length));
+    writeFileSync(path.join(gitDir, REPLAY), "");
     // Attributes decide how a file merges, and Git reads them from the checkout.
     mkdirSync(path.join(gitDir, "info"), { recursive: true });
     writeFileSync(path.join(gitDir, "info", "sparse-checkout"), ".gitattributes\n");
@@ -380,21 +227,11 @@ function replay(
   }
 }
 
-/** Whether two paths name one folder, by its identity on disk; null when that cannot be read. */
-function sameFolder(a: string, b: string): boolean | null {
-  try {
-    const [left, right] = [statSync(a, { bigint: true }), statSync(b, { bigint: true })];
-    return left.ino === 0n || right.ino === 0n ? null : left.ino === right.ino && left.dev === right.dev;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Remove the private checkout, including one a killed sync left. The caller holds the clone's sync
- * lock. A registration under this name that belongs to a folder elsewhere, or that cannot be told
- * from one, is left: it may be somebody's own, and it stops no replay. What cannot be removed now (a
- * file another program holds open) stays for the next run.
+ * lock. A registration under this name without our note is left, unless Git had not yet given it a
+ * folder: it may be somebody's own, and it stops nothing. What cannot be removed now (a file another
+ * program holds open) stays for the next run.
  */
 export function discardReplay(commonDir: string): void {
   const remove = (target: string) => {
@@ -408,12 +245,7 @@ export function discardReplay(commonDir: string): void {
   const names = existsSync(registrations) ? readdirSync(registrations).filter((name) => name.startsWith(REPLAY)) : [];
   for (const name of names) {
     const registration = path.join(registrations, name);
-    const pointer = path.join(registration, "gitdir");
-    if (existsSync(pointer)) {
-      const folder = path.dirname(path.resolve(registration, readFileSync(pointer, "utf8").trim()));
-      if (path.basename(folder) !== REPLAY || sameFolder(path.dirname(folder), commonDir) !== true) continue;
-    }
-    remove(registration);
+    if (existsSync(path.join(registration, REPLAY)) || !existsSync(path.join(registration, "gitdir"))) remove(registration);
   }
   remove(path.join(commonDir, REPLAY));
 }

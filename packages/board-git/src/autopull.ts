@@ -42,9 +42,9 @@
 // provisioned, stale board.
 //
 // CONSTRAINTS (all binding, from the task):
-//   • ff-only ONLY — the pull is `ffPull` (fetch + merge --ff-only), NEVER a rebase; a
-//     diverged board is swallowed per ffPull's matrix and left exactly as it was (the interactive
-//     `sync` verb reports that state with real exit codes — this trigger never does).
+//   • ff-only ONLY: the pull is `fetchForPull` + `fastForward`, NEVER a rebase; a
+//     diverged board is swallowed and left exactly as it was (the interactive
+//     `sync` verb reports that state with real exit codes; this trigger never does).
 //   • DETECTION-GATED — a read must NEVER provision: nothing on this path calls
 //     `provisionBoardWorktree`. On an unprovisioned checkout the trigger simply doesn't fire
 //     (provisioning stays sync/session-start's job).
@@ -79,11 +79,13 @@ import {
   BUNDLE_DIRS,
   countUncommitted,
   currentHead,
-  pullFastForward,
   resolveProvisionedBoardPath,
+  swallowReason,
   unpushedCount,
   type NetworkBudgetOptions,
 } from "./porcelain.js";
+import { isBoardGitError } from "./errors.js";
+import { fastForward, fetchForPull, type FfPullResult } from "./move.js";
 import { changesSince } from "./diff.js";
 import { type SyncStore } from "./cursor.js";
 import { resolveBundleKey, toDeltaRows } from "./engine.js";
@@ -167,6 +169,12 @@ export function findBoardCandidate(start: string): { top: string; boardPath: str
   }
 }
 
+/**
+ * Runs `body` while no document write or other sync step can touch the board folder, or throws
+ * without running it when the folder stays busy.
+ */
+export type BoardFolderLock = <T>(boardPath: string, body: () => T) => Promise<T>;
+
 /** What {@link pullBoardAndRecord} did — session-start maps this into its render outcome. */
 export interface BoardPullRecordResult {
   /** `ffPull`'s swallow reason when the pull did not complete (offline, diverged, dirty, …). */
@@ -190,6 +198,7 @@ export async function pullBoardAndRecord(
   key: string,
   budget: NetworkBudgetOptions = {},
   now: () => Date = () => new Date(),
+  lock: BoardFolderLock = async (_boardPath, body) => body(),
 ): Promise<BoardPullRecordResult> {
   const storedCursor = await store.readCursor(key);
   const cursorToken =
@@ -197,7 +206,13 @@ export async function pullBoardAndRecord(
       ? storedCursor.token
       : undefined;
   const baseline = cursorToken ?? currentHead(boardPath);
-  const ff = pullFastForward(boardPath, budget, false);
+  const fetched = fetchForPull(boardPath, budget);
+  let ff: FfPullResult;
+  try {
+    ff = await lock(boardPath, () => fastForward(boardPath, fetched));
+  } catch (error) {
+    ff = { updated: false, swallowed: isBoardGitError(error) ? swallowReason(error) : "busy" };
+  }
   if (ff.swallowed) {
     // No cursor advance, no cache write (the pull did not succeed).
     return { swallowed: ff.swallowed, refreshed: false };
@@ -205,14 +220,14 @@ export async function pullBoardAndRecord(
 
   // Successful pull: mirror sync's step 5 — cursor-based delta (self-inclusive; the render
   // filters self-authored rows), cursor advanced to the post-pull HEAD, cache refreshed.
-  const postPullHead = ff.after!;
+  const postPullHead = ff.heads!.after;
   const delta = baseline === postPullHead ? { ok: true as const, changes: [] } : changesSince(boardPath, baseline, postPullHead);
   if (delta.ok) {
     await store.writeCursor(key, { tier: "git", token: postPullHead });
     await store.writeCache(key, {
       updatedAt: now().toISOString(),
       delta: toDeltaRows(delta.changes),
-      unpushedCount: unpushedCount(boardPath, ff.branch) ?? 0,
+      unpushedCount: unpushedCount(boardPath, fetched.branch) ?? 0,
       uncommittedCount: countUncommitted(boardPath),
     });
   } else {
@@ -221,7 +236,7 @@ export async function pullBoardAndRecord(
     await store.recordReanchor(
       key,
       { tier: "git", token: postPullHead },
-      { unpushedCount: unpushedCount(boardPath, ff.branch) ?? 0, uncommittedCount: countUncommitted(boardPath) },
+      { unpushedCount: unpushedCount(boardPath, fetched.branch) ?? 0, uncommittedCount: countUncommitted(boardPath) },
       now,
     );
   }
@@ -260,6 +275,8 @@ export interface AutoPullDeps {
    * conventional-folder discovery walk). Only consulted for the bundle-scope check.
    */
   resolveBundleRoot: (start: string) => Promise<string | null>;
+  /** Held around the step that moves files, never around the fetch. */
+  lock?: BoardFolderLock;
   /** The state key of the bundle root `resolveBundleRoot` names, when the host has already derived it. */
   stateKey?: string;
 }
@@ -354,6 +371,7 @@ export async function maybeAutoPull(
         connectTimeoutSeconds: opts.connectTimeoutSeconds ?? AUTO_PULL_CONNECT_TIMEOUT_SECONDS,
       },
       now,
+      deps.lock,
     );
     return result.refreshed ? "pulled" : "skipped";
   } catch {

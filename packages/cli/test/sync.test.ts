@@ -747,18 +747,6 @@ test("sync: standalone board-branch root checkout commits, pushes, pulls, and st
   }
 });
 
-test("sync: a pull receipt with an unavailable comparison explains the unknown count", () => {
-  const receipt = buildSyncReceipt({
-    outcome: { kind: "already", boardPath: "/board" },
-    commitDocs: [], pushedCount: 0, receiptDocs: null, limit: 20,
-  });
-  assert.deepEqual(receipt, {
-    committed: 0, pushed: 0, pull: "completed, but the incoming document count could not be determined",
-  });
-  assert.match(render(receipt, "default"), /the incoming document count could not be determined/);
-  assert.match(render(receipt, "json"), /the incoming document count could not be determined/);
-});
-
 test("sync: a standalone pull-only retry reports documents after the tracking ref already advanced", async () => {
   const topo = await makeTwoCloneTopology();
   const { homes: [home], cleanup } = await tempHomes(1);

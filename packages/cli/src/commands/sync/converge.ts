@@ -499,14 +499,14 @@ export function toIncomingRows(changes: DocChange[]): Record<string, unknown>[] 
 
 /** The `{committed, pushed, pulled, actor?, incoming}` block both receipt shapes share. */
 function assignCounts(
-  rec: Record<string, unknown>, commitDocs: CommitResult["docs"], pushed: number, receiptDocs: DocChange[] | null, limit: number,
+  rec: Record<string, unknown>, commitDocs: CommitResult["docs"], pushed: number, receiptDocs: DocChange[], limit: number,
 ): void {
   rec.committed = commitDocs.length;
   rec.pushed = pushed;
-  if (receiptDocs !== null) rec.pulled = receiptDocs.length;
+  rec.pulled = receiptDocs.length;
   const actor = singleActor(commitDocs);
   if (actor) rec.actor = actor;
-  if (receiptDocs !== null) rec.incoming = cap(toIncomingRows(receiptDocs), limit);
+  rec.incoming = cap(toIncomingRows(receiptDocs), limit);
 }
 
 /**
@@ -529,7 +529,7 @@ export function buildPushFailurePartial(
 
 export interface SyncReceiptInput {
   outcome: ProvisionOutcome; commitDocs: CommitResult["docs"]; pushedCount: number;
-  receiptDocs: DocChange[] | null; limit: number;
+  receiptDocs: DocChange[]; limit: number;
   establishAlreadyNote?: string; reanchorNote?: string; hookHint?: string;
 }
 
@@ -546,13 +546,12 @@ export function buildSyncReceipt(input: SyncReceiptInput): Record<string, unknow
   if (establishAlreadyNote) rec.establish = establishAlreadyNote;
   const announcement = provisionAnnouncement(outcome);
   if (announcement) Object.assign(rec, announcement);
-  if (commitDocs.length === 0 && receiptDocs?.length === 0 && pushedCount === 0 && !reanchorNote) {
+  if (commitDocs.length === 0 && receiptDocs.length === 0 && pushedCount === 0 && !reanchorNote) {
     rec.sync = "already up to date";
     if (hookHint) rec.hint = hookHint;
     return rec;
   }
   assignCounts(rec, commitDocs, pushedCount, receiptDocs, limit);
-  if (receiptDocs === null) rec.pull = "completed, but the incoming document count could not be determined";
   if (reanchorNote) rec.note = reanchorNote;
   if (hookHint) rec.hint = hookHint;
   return rec;

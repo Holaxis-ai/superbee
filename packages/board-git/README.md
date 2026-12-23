@@ -9,15 +9,19 @@ Domain-neutral operations, typed results, and injected stores/adapters:
 
 - **Porcelain ops** (`src/porcelain.ts`): the ONE spawn wrapper (`runGit`/`runGitBytes`, plus the
   throw-on-failure `mustGit`) and the named ops — provisioning/self-heal, stage-and-commit,
-  fetch, ff-pull, push, `currentHead`, `countUncommitted`, `unpushedCount`.
+  fetch, push, `currentHead`, `countUncommitted`, `unpushedCount`.
   Channel constants (`BOARD_BRANCH`/`BOARD_REMOTE`/`BOARD_REF`/`BUNDLE_DIR`) are the
   `branch`-mode defaults of the BoardChannel seam (`src/channel.ts`).
 - **The replay** (`src/replay.ts`): `rebaseResolving` replays local commits onto the fetched board in
   a private sparse worktree at `<git common dir>/superbee-replay`, saves the local version of each
-  conflicted file, then moves the board folder and its branch once. It never rebases in the board
-  folder. The move refuses, changing nothing, when a file was saved since the last commit, and the
-  outcome is `edited`: the caller commits and asks again. A rebase already in the folder is refused
-  with its way out (`rebaseInProgress`), never finished or cancelled.
+  conflicted file, then moves the board folder. It never rebases in the board folder. A rebase already
+  there is refused with its way out (`rebaseInProgress`), never finished or cancelled.
+- **The move** (`src/move.ts`): `moveBoard`, the one way the board folder and its branch reach another
+  commit, for the replay and for the fast-forwarding pull (`fetchForPull` + `fastForward`, together
+  `ffPull`). It refuses, changing nothing, when a file was saved since the last commit, and the outcome
+  is `edited`: the caller commits and asks again. A record in the worktree's Git directory names the
+  move while Git writes; `settleStoppedMove` puts back what a stopped one left. The host calls it under
+  the bundle root lock, before anything else that changes the folder.
 - **Channel detection** (`src/channel.ts`, PR B): the `BoardChannel` union — `branch` (defaults
   `board`/`origin` from the porcelain constants), `in-tree`, `local-only` — and
   `detectBoardChannel`, a READ-ONLY classifier (injected remote probe for tests) that composes

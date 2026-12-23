@@ -169,7 +169,7 @@ test("ignoredFileInTheWay: many arriving files are asked about in batches", posi
   await withTopo(async ({ b: { board } }) => {
     writeFileSync(path.join(board, ".git-exclude"), "*.local\n");
     git(board, ["config", "core.excludesFile", path.join(board, ".git-exclude")]);
-    const moving = Array.from({ length: 250 }, (_, index) => ({ relPath: `f${index}${index === 240 ? ".local" : ""}`, added: true, mode: "100644", blob: "0" }));
+    const moving = Array.from({ length: 250 }, (_, index) => ({ relPath: `f${index}${index === 240 ? ".local" : ""}`, added: true, mode: "100644", was: "0", blob: "0" }));
     for (const { relPath } of moving) writeFileSync(path.join(board, relPath), "x\n");
     const { result, calls } = await withActionAtGitCall(":", 0, () => ignoredFileInTheWay(board, moving));
     assert.equal(result, "f240.local");
@@ -226,6 +226,39 @@ test("discardReplay: a person's own worktree of that name stays registered", asy
     discardReplay(path.join(topo.b.root, ".git"));
     assert.match(git(topo.b.root, ["worktree", "list"]), /superbee-replay/);
     assert.equal(git(own, ["status", "--porcelain"]), "");
+  });
+});
+
+test("discardReplay: a registration a kill left without our note stops nothing, and Git clears it", async () => {
+  await withTopo(async (topo, exportDir) => {
+    await divergeSameDoc(topo);
+    const common = path.join(topo.b.root, ".git");
+    const registration = path.join(common, "worktrees", "superbee-replay");
+    git(topo.b.root, ["worktree", "add", "-q", "--detach", "--no-checkout", path.join(common, "superbee-replay")]);
+    discardReplay(common);
+    assert.equal(existsSync(path.join(common, "superbee-replay")), false);
+    assert.equal(existsSync(registration), true, "it could be somebody's own");
+    git(topo.b.board, ["status"]);
+    git(topo.b.root, ["worktree", "prune"]);
+    assert.equal(existsSync(registration), false);
+
+    // Not pruned, a replay takes its place.
+    git(topo.b.root, ["worktree", "add", "-q", "--detach", "--no-checkout", path.join(common, "superbee-replay")]);
+    assert.equal(rebaseResolving(topo.b.board, exportDir).status, "resolved");
+    assert.equal(git(topo.b.root, ["worktree", "list"]).trim().split("\n").length, 2);
+  });
+});
+
+test("rebaseResolving: a host that changes what pathspecs mean changes nothing here", async () => {
+  await withTopo(async (topo, exportDir) => {
+    const { docPath } = await divergeSameDoc(topo);
+    process.env.GIT_LITERAL_PATHSPECS = "1";
+    try {
+      assert.equal(rebaseResolving(topo.b.board, exportDir).status, "resolved");
+    } finally {
+      delete process.env.GIT_LITERAL_PATHSPECS;
+    }
+    assert.match(readFileSync(path.join(topo.b.board, docPath), "utf8"), /changed by A/);
   });
 });
 

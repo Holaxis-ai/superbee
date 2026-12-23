@@ -12,7 +12,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { sync } from "../src/commands/sync.js";
+import { maybeAutoPull } from "../src/autopull.js";
 import { list } from "../src/commands/list.js";
+import { docUpdate } from "../src/commands/doc/update.js";
 import { CliError } from "../src/errors.js";
 import { isolatedUserEnv, withIsolatedUserEnv } from "./support/user-env.js";
 import {
@@ -25,6 +27,7 @@ import {
   makeTwoCloneTopology,
   plantPrivateBranch,
   pushBoard,
+  stopGitAtFile,
   wedgeMidRebase,
   withActionAtGitCall,
   type TwoCloneTopology,
@@ -217,6 +220,8 @@ test("sync: a switch seen before the move means Git never writes into the other 
     assert.equal(run.acted, 1);
     assert.equal(run.result.err?.details?.state, "board-branch-moved");
     assert.deepEqual(run.calls.filter((call) => / read-tree -n /.test(call) || / update-ref /.test(call)), []);
+    execFileSync("sh", ["-c", commandsIn(run.result.err?.help)[0]!], { stdio: "pipe" });
+    assert.match((await runSync(scene)).err?.message ?? "", /teammate's version kept/, "the command it shows brings the board back");
     assertTidy(scene);
   });
 });
@@ -356,6 +361,128 @@ test("sync: when saves never stop, it gives up after five tries with the newest 
   });
 });
 
+/** What the teammate sends, named for the state a stopped Git leaves it in. */
+const ARRIVING = ["notes/a-whole.md", "notes/b-cut.md", "notes/c-missing.md", "notes/d-empty.md", "notes/e-new.md", "notes/f-new-cut.md", "tasks/a-stop.md", "tasks/z-later.md"];
+
+const runDocUpdate = (scene: Pick<Scene, "home" | "board">, file: string) =>
+  withIsolatedUserEnv(scene.home, () => docUpdate([file.replace(/\.md$/, ""), "--title", "RETITLED", "--dir", scene.board], { stdout: () => {} }));
+
+/** The teammate sends new versions of all but the `-new` files, which are new. `mine`: I have a commit to send that conflicts too. */
+async function withStoppedMove(mine: boolean, body: (scene: Scene, stop: (act: string, ...flags: string[]) => Promise<CliError | undefined>) => Promise<void>): Promise<void> {
+  await withConflict(async (scene) => {
+    const { board, topo } = scene;
+    const a = topo.a.board;
+    git(a, ["reset", "-q", "--hard", "HEAD~1"]);
+    git(a, ["push", "-q", "-f", "origin", BOARD_BRANCH]);
+    for (const file of ARRIVING) if (!file.includes("-new")) writeFileSync(path.join(a, file), TOP(`old ${file}`));
+    commitBoard(topo.a, "old");
+    pushBoard(topo.a);
+    const own = git(board, ["rev-parse", "HEAD"]).trim();
+    git(board, ["fetch", "-q", "origin"]);
+    git(board, ["reset", "-q", "--hard", `origin/${BOARD_BRANCH}`]);
+    git(board, ["clean", "-qfd"]);
+    if (mine) git(board, ["cherry-pick", own]);
+    for (const file of ARRIVING) writeFileSync(path.join(a, file), TOP(`NEW ${file}`));
+    if (mine) writeFileSync(path.join(a, ONE), doc("THEIRS"));
+    commitBoard(topo.a, "new");
+    pushBoard(topo.a);
+    const reset = await repeatable(scene);
+    await body(scene, async (act, ...flags) => {
+      await reset();
+      const damage = "cut() { head -c $1 $2 > part; cat part > $2; rm part; }; cut 3000 notes/b-cut.md; cut 12 notes/f-new-cut.md; rm notes/c-missing.md; : > notes/d-empty.md";
+      stopGitAtFile(topo, topo.b, "tasks/a-stop.md", `${damage}; ${act}`);
+      let err: CliError | undefined;
+      if (act.includes("$CLI")) {
+        const cli = path.resolve("../superbee/dist/superbee.mjs");
+        spawnSync("node", [cli, "sync", "--dir", board, ...flags], { env: isolatedUserEnv(scene.home, { PATH: process.env.PATH }) });
+        assert.deepEqual(ARRIVING.map((file) => existsSync(path.join(board, file)) ? statSync(path.join(board, file)).size : -1).slice(0, 7), [TOP("NEW notes/a-whole.md").length, 3000, -1, 0, TOP("NEW notes/e-new.md").length, 12, -1], "the folder is as a stopped Git leaves it");
+      } else {
+        err = (await runSync(scene, ...flags)).err;
+      }
+      return err;
+    });
+  });
+}
+
+/** Both sides are complete, and nothing a stopped Git left was ever taken for something I wrote. */
+function assertStoppedMoveSettled({ board, topo, home }: Scene, mine: boolean, where: string): void {
+  for (const file of ARRIVING) {
+    assert.equal(read(board, file), TOP(`NEW ${file}`), `${file} is whole: ${where}`);
+    assert.equal(git(topo.origin, ["show", `${BOARD_BRANCH}:${file}`]), TOP(`NEW ${file}`), `${file} is whole on the shared board: ${where}`);
+  }
+  assert.deepEqual(savedCopies(home).map(([, saved]) => /MINE/.test(saved)), mine ? [true] : [], `only my own version is saved: ${where}`);
+  const sent = git(topo.origin, ["diff", "--name-only", git(topo.a.board, ["rev-parse", "HEAD"]).trim(), BOARD_BRANCH]).split("\n").filter(Boolean);
+  assert.deepEqual(sent, mine ? ["notes/kept.md"] : [], `only what I wrote was sent: ${where}`);
+  assert.equal(git(board, ["status", "--porcelain"]), "", where);
+}
+
+const STOPS = { "Ctrl-C": "kill -INT $GIT $CLI", kill: "kill -TERM $CLI $GIT", "kill -9": "kill -9 $CLI $GIT", "Git alone": "kill -TERM $GIT" };
+
+test("sync: stopped at any point while Git writes the files, it leaves nothing the next command shares or loses", posix, async () => {
+  for (const mine of [true, false]) {
+    await withStoppedMove(mine, async (scene, stop) => {
+      const { board } = scene;
+      const flags = mine ? [] : ["--pull-only"];
+      for (const how of mine ? ["Ctrl-C", "kill", "kill -9", "Git alone"] as const : ["Ctrl-C", "Git alone"] as const) {
+        const where = `${how}, sync ${flags.join()}`;
+        const err = await stop(STOPS[how], ...flags);
+        if (how === "Git alone") {
+          assert.equal(err?.details?.reason, "move_failed", `${where}: ${err?.message}`);
+          assert.equal(git(board, ["status", "--porcelain"]), "", `every file is back: ${where}`);
+        }
+        if (how === "kill -9") {
+          // Git's own lock is left too. Sync stages nothing until it is gone, as ever.
+          assert.equal((await runSync(scene)).err?.code, "GIT_BUSY", where);
+          rmSync(path.resolve(board, git(board, ["rev-parse", "--git-path", "index.lock"]).trim()));
+        }
+        const next = await runSync(scene, ...flags);
+        assert.equal(next.err?.exitCode, mine ? 5 : undefined, `${where}: ${next.err?.message}`);
+        if (mine) assert.match(next.err!.message, /doc tasks\/seed-one . teammate's version kept/, `not about a document cut off inside its frontmatter: ${where}`);
+        assert.equal((await runSync(scene)).err, undefined, where);
+        assertStoppedMoveSettled(scene, mine, where);
+      }
+    });
+  }
+});
+
+test("sync: a document changed by a command after a sync was stopped keeps its end", posix, async () => {
+  await withStoppedMove(true, async (scene, stop) => {
+    const { board, topo } = scene;
+    const file = "notes/b-cut.md";
+    await stop(STOPS["Ctrl-C"]);
+    await runDocUpdate(scene, file);
+    assert.match(read(board, file), /title: RETITLED/);
+    assert.match(read(board, file), /old notes\/b-cut\.md/, "it changed the last committed version, not the cut-off one");
+    assert.equal(read(board, "notes/c-missing.md"), TOP("old notes/c-missing.md"), "and everything else is back");
+    assert.equal(read(board, "notes/f-new-cut.md"), "");
+    assert.equal((await runSync(scene)).err?.exitCode, 5, "about the other document only");
+    assert.equal((await runSync(scene)).err, undefined);
+    const shared = git(topo.origin, ["show", `${BOARD_BRANCH}:${file}`]);
+    assert.match(shared, /title: RETITLED[^]*NEW notes\/b-cut\.md/, "my change and the teammate's are both there");
+    assert.equal(shared.match(/the rest of a long document/g)?.length, 400);
+
+    // The pull beside a command that only reads settles it as well.
+    await stop(STOPS["Ctrl-C"]);
+    await withIsolatedUserEnv(scene.home, () => maybeAutoPull(board, { env: {} }));
+    assert.equal(read(board, file), TOP(`old ${file}`));
+  });
+});
+
+test("sync: a cut-off file a person has since written stays theirs", posix, async () => {
+  await withStoppedMove(false, async (scene, stop) => {
+    const { board, topo } = scene;
+    await stop(STOPS["Ctrl-C"]);
+    writeFileSync(path.join(board, "notes/b-cut.md"), doc("WRITTEN AGAIN"));
+    writeFileSync(path.join(board, "notes/f-new-cut.md"), doc("WRITTEN AGAIN TOO"));
+    const { err } = await runSync(scene);
+    assert.equal(err?.exitCode, 5);
+    const saved = savedCopies(scene.home).map(([, text]) => text);
+    assert.deepEqual(saved.sort(), [doc("WRITTEN AGAIN"), doc("WRITTEN AGAIN TOO")].sort());
+    assert.equal((await runSync(scene)).err, undefined);
+    assert.equal(git(topo.origin, ["rev-parse", BOARD_BRANCH]), git(topo.a.board, ["rev-parse", "HEAD"]), "and nothing else came of it");
+  });
+});
+
 const TOP = (first: string): string => doc(`${first}\n${"the rest of a long document\n".repeat(400)}`);
 
 /** Leave `file` as a write Git could not finish leaves it, right before the move, which Git then refuses. */
@@ -406,7 +533,7 @@ test("sync: a move that stops part way through a file publishes no damaged docum
   });
 });
 
-test("sync: when a cut-off file cannot be put right, the message names it and its command does", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+test("sync: when a cut-off file cannot be put back, the message names it, and the next sync puts it back first", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
   await withConflict(async (scene) => {
     const { board, topo } = scene;
     // One file my last commit holds, and one that was arriving for the first time.
@@ -421,12 +548,12 @@ test("sync: when a cut-off file cannot be put right, the message names it and it
       assert.equal(err?.details?.reason, "move_failed", err?.message);
       assert.deepEqual(err?.details?.damaged_files, [NEW, ONE]);
       assert.match(err!.message, new RegExp(`These files are missing or cut off: ${NEW}, ${ONE}$`));
-      assert.match(err!.help ?? "", /back, delete tasks\/arrives\.md in the folder if there, which sync will bring again, then re-run sync$/);
+      assert.match(err!.help ?? "", /make sure the folder can be written to; then re-run sync, which puts them back before anything else$/);
       assert.equal(read(board, ONE), part);
+      // Still so: neither a sync nor a write to a document goes on from here.
+      assert.deepEqual((await runSync(scene)).err?.details?.damaged_files, [NEW, ONE]);
+      await assert.rejects(runDocUpdate(scene, TWO), /These files are missing or cut off/);
       execFileSync("chmod", ["755", folder]);
-      execFileSync("sh", ["-c", commandsIn(err!.help)[0]!]);
-      assert.match(read(board, ONE), /MINE/);
-      rmSync(path.join(board, NEW));
       assert.equal((await runSync(scene)).err?.exitCode, 5, "the conflict it was about is now settled as usual");
       assert.equal(read(board, NEW), doc("ARRIVES"));
       assert.ok(savedCopies(scene.home).some(([, saved]) => saved.includes("MINE")));
@@ -530,13 +657,59 @@ test("sync: a rebase in the board folder is refused, and following the message g
   }
 });
 
-test("sync: a rebase someone left by a checkout is dropped by the command shown, with no file changed", posix, async () => {
+test("sync: a rebase stopped while Git still writes the shared files is ended by the command shown, with nothing unsent lost", posix, async () => {
+  for (const how of ["an older sync", "git pull --rebase by hand"]) {
+    const topo = await makeTwoCloneTopology();
+    const home = await mkdtemp(path.join(tmpdir(), "superbee-live-home-"));
+    try {
+      const { board } = topo.b;
+      writeFileSync(path.join(topo.a.board, "notes/theirs.md"), doc("THEIR-NEW"));
+      writeFileSync(path.join(topo.a.board, ONE), doc("THEIRS"));
+      writeFileSync(path.join(topo.a.board, TWO), doc("THEIRS"));
+      commitBoard(topo.a, "theirs");
+      pushBoard(topo.a);
+      writeFileSync(path.join(board, "notes/unsent.md"), doc("UNSENT"));
+      commitBoard(topo.b, "mine");
+      stopGitAtFile(topo, topo.b, TWO, "kill -TERM $GIT");
+      if (how === "an older sync") {
+        git(board, ["fetch", "-q", "origin"]);
+        writeFileSync(path.resolve(board, git(board, ["rev-parse", "--git-dir"]).trim(), "superbee-sync-rebase"), "1\n");
+        gitTry(board, ["rebase", `origin/${BOARD_BRANCH}`]);
+      } else {
+        gitTry(board, ["pull", "-q", "--rebase", "origin", BOARD_BRANCH]);
+      }
+      assert.equal(git(board, ["symbolic-ref", "--short", "HEAD"]).trim(), BOARD_BRANCH, "Git had not left the branch yet");
+      assert.equal(existsSync(path.join(board, "notes/unsent.md")), false, "but had begun to change the files");
+      writeFileSync(path.join(board, "notes/since.md"), doc("SINCE"));
+
+      const { err } = await runSync({ board, home });
+      assert.equal(err?.details?.reason, "rebase_in_progress", how);
+      assert.match(err?.help ?? "", /^first copy any file you edited in the folder since the rebase began to somewhere else/);
+      const [command, ...more] = commandsIn(err?.help);
+      assert.match(command!, / rebase --abort$/);
+      assert.deepEqual(more, [], "there is nothing to continue yet");
+      const copied = read(board, "notes/since.md");
+      execFileSync("sh", ["-c", command!]);
+      writeFileSync(path.join(board, "notes/since.md"), copied);
+      assert.equal((await runSync({ board, home })).err, undefined, how);
+      for (const [file, text] of [["notes/unsent.md", "UNSENT"], ["notes/since.md", "SINCE"], ["notes/theirs.md", "THEIR-NEW"], [ONE, "THEIRS"], [TWO, "THEIRS"]] as const) {
+        assert.equal(git(topo.origin, ["show", `${BOARD_BRANCH}:${file}`]), doc(text), `${how}: ${file}`);
+      }
+      assert.equal(existsSync(path.resolve(board, git(board, ["rev-parse", "--git-dir"]).trim(), "superbee-sync-rebase")), false, "the older version's mark cannot cancel a person's next rebase");
+    } finally {
+      await rm(home, { recursive: true, force: true });
+      await topo.cleanup();
+    }
+  }
+});
+
+test("sync: a rebase someone left for another branch is dropped by the command shown, with no file changed", posix, async () => {
   const topo = await makeTwoCloneTopology();
   const home = await mkdtemp(path.join(tmpdir(), "superbee-live-home-"));
   try {
     const { board } = topo.b;
     await wedgeMidRebase(topo);
-    git(board, ["checkout", "-q", "-f", BOARD_BRANCH]);
+    git(board, ["checkout", "-q", "-f", "-b", "side", BOARD_BRANCH]);
     writeFileSync(path.join(board, TWO), doc("EDITED SINCE"));
     const { err } = await runSync({ board, home });
     assert.equal(err?.details?.reason, "rebase_in_progress");
@@ -545,6 +718,7 @@ test("sync: a rebase someone left by a checkout is dropped by the command shown,
     assert.deepEqual(more, []);
     execFileSync("sh", ["-c", command!]);
     assert.match(read(board, TWO), /EDITED SINCE/);
+    git(board, ["checkout", "-q", BOARD_BRANCH]);
     await runSync({ board, home });
     assert.equal((await runSync({ board, home })).err, undefined);
     assert.match(git(topo.origin, ["show", `${BOARD_BRANCH}:${TWO}`]), /EDITED SINCE/);
@@ -603,6 +777,7 @@ test("sync: a file Git ignores is never overwritten by a teammate's file of that
       assert.equal(err?.exitCode, 5, err?.message);
       assert.equal(err?.details?.reason, "ignored_file_in_the_way");
       assert.equal(err?.details?.path, "plan.local");
+      assert.equal(err?.help, "move your plan.local out of the board folder, then re-run sync. A new name inside the folder is shared with your team unless Git ignores that name too");
       assert.equal(err?.message, "a teammate's change would replace plan.local, a file in the board folder that Git ignores; sync did not overwrite it, so nothing was pulled");
       assert.equal(read(board, "plan.local"), "MY OWN\n");
       assert.equal(git(board, ["rev-parse", "HEAD"]), head);

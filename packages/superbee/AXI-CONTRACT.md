@@ -147,11 +147,15 @@ If saves keep arriving, sync stops after 5 attempts with RUNTIME `reason: folder
 `reason: ignored_file_in_the_way` naming the `path` (exit 5) on a full sync and on `--pull-only`; a
 background pull leaves the board as it is and its command succeeds. One case is not caught: on a disk
 that ignores letter case, an ignored file whose name differs only in the case of an accented letter is
-replaced. An update that fails for any other
-reason stops the sync and commits nothing (`reason: move_failed`, exit 1). It first puts back any file
-Git left missing or cut off, so running sync again is safe; one it could not put back is listed in
-`damaged_files`, and the help has the command that does. A person's Git hooks do not run for the replay
-or the update.
+replaced. An update that fails for any other reason stops the sync (`reason: move_failed`, exit 1) and
+puts the folder back as the last commit has it: each file the update had written, in whole or in part,
+or removed. A file with any other content is a person's and stays. When sync or the Git it runs is
+stopped while the files are written, the next sync, background pull or document write does the same
+before anything else, so a cut-off file is neither shared nor written over. A file that cannot be put
+back is listed in `damaged_files`, and no sync or document write goes on until it can be. Not covered:
+a cut-off file that another program has changed, or that someone has committed with Git, before that
+next command. `--pull-only` and background pulls update the folder in this same way. A person's Git
+hooks do not run for the replay or the update.
 
 Local commits that include a merge are sent as they are when they already hold the shared board.
 Otherwise everything up to the newest merge is replayed as one commit, so an edit only the merge holds
@@ -160,7 +164,7 @@ is kept.
 Sync never rebases in the board folder. A Git rebase it finds there, a person's or one an older
 version was killed in, is refused with CONFLICT `reason: rebase_in_progress` and left as it is; the
 help gives the commands that end it and says which edits they discard. An unfinished merge,
-cherry-pick or revert there is CONFLICT `reason: unfinished_git_operation`, with the same kind of help.
+cherry-pick, revert or `git am` there is CONFLICT `reason: unfinished_git_operation`, with the same kind of help.
 
 A lock whose holder is gone but cannot be reclaimed is CONFLICT `reason: lock_orphaned`, naming the
 lock to delete. Evidence: `packages/cli/test/sync-folder-lock.test.ts` and

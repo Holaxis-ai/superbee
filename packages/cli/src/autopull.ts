@@ -10,6 +10,7 @@ import { currentBoardHost } from "./runtime-context.js";
 import {
   maybeAutoPull as maybeAutoPullWith,
   pullBoardAndRecord as pullBoardAndRecordWith,
+  type BoardFolderLock,
   type AutoPullOptions,
   type BoardPullRecordResult,
   type NetworkBudgetOptions,
@@ -20,6 +21,7 @@ import { realpath } from "node:fs/promises";
 import path from "node:path";
 
 import { defaultSyncStore } from "./cursor.js";
+import { cliFilesystemRuntime } from "./filesystem-runtime.js";
 import { findBundleRoot, resolveLocalBundleRoute, type ResolvedLocalRoute } from "./bundle.js";
 import { cliInvocation } from "./invocation.js";
 import { commandToken } from "./command-text.js";
@@ -145,6 +147,11 @@ async function attemptHostedPull(binding: CheckoutBinding, opts: HostedAutoPullO
   return result.state === "pulled" ? "pulled" : result.state === "busy" ? "busy" : "signed-out";
 }
 
+/** A pull beside another command gives up on a folder that stays busy this long. */
+const BACKGROUND_LOCK_WAIT_MS = 250;
+const lock: BoardFolderLock = (boardPath, body) =>
+  cliFilesystemRuntime().withRootMutationLock(boardPath, async () => body(), BACKGROUND_LOCK_WAIT_MS);
+
 /** See the package's `maybeAutoPull` — this binds the CLI's store + bundle discovery. */
 export async function maybeAutoPull(
   dir?: string,
@@ -183,13 +190,13 @@ export async function maybeAutoPull(
     if (route.readiness !== "ready") return "no-board";
     const { bundleRoot, stateKey } = route.owner;
     return maybeAutoPullWith(
-      { hostPolicy: currentBoardHost(), store: defaultSyncStore, resolveBundleRoot: async () => bundleRoot, stateKey },
+      { hostPolicy: currentBoardHost(), store: defaultSyncStore, lock, resolveBundleRoot: async () => bundleRoot, stateKey },
       bundleRoot,
       // The proven key belongs to this root only, so the pull must target it and nothing else.
       { ...opts, requireBoardBundle: true },
     );
   }
-  return maybeAutoPullWith({ hostPolicy: currentBoardHost(), store: defaultSyncStore, resolveBundleRoot: findBundleRoot }, dir, opts);
+  return maybeAutoPullWith({ hostPolicy: currentBoardHost(), store: defaultSyncStore, lock, resolveBundleRoot: findBundleRoot }, dir, opts);
 }
 
 /** See the package's `pullBoardAndRecord` — this binds the CLI's `defaultSyncStore`. */
@@ -199,5 +206,5 @@ export async function pullBoardAndRecord(
   budget: NetworkBudgetOptions = {},
   now: () => Date = () => new Date(),
 ): Promise<BoardPullRecordResult> {
-  return pullBoardAndRecordWith(defaultSyncStore, boardPath, key, budget, now);
+  return pullBoardAndRecordWith(defaultSyncStore, boardPath, key, budget, now, lock);
 }

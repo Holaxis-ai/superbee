@@ -92,7 +92,7 @@ function assertStopped(scene: Scene, err: CliError | undefined, committed: boole
     err?.message,
     `${committed ? "Committed to the board locally. Your work is saved. " : ""}the board checkout left '${scene.branch}' during sync; nothing more was pushed`,
   );
-  assert.match(err?.help ?? "", new RegExp(`^check out '${scene.branch}' in ${scene.mine.board}, then .*superbee sync$`));
+  assert.match(err?.help ?? "", new RegExp(`^run \`git -C \\S*${scene.mine.board}\\S* checkout ${scene.branch}\`, then re-run sync$`));
 }
 
 /** Every document is somewhere safe, and the other branch holds exactly its commit. */
@@ -248,8 +248,8 @@ test("sync: a switch before the retry of a lost push race stops it", posix, asyn
   });
 });
 
-test("sync --pull-only: a branch switch during the pull is reported, and a pull never runs past a switch it can see", posix, async () => {
-  for (const at of [{ when: "after", call: " fetch --prune origin " }, { when: "before", call: " merge --ff-only " }] as const) {
+test("sync --pull-only: a branch switch at any step of the pull is reported, and moves neither branch", posix, async () => {
+  for (const at of [{ when: "after", call: " fetch --prune origin " }, { when: "before", call: " read-tree -m -u " }] as const) {
     await withScene("standalone", async (scene) => {
       const { board } = scene.mine;
       git(board, ["reset", "-q", "--hard", "HEAD~1"]);
@@ -258,8 +258,7 @@ test("sync --pull-only: a branch switch during the pull is reported, and a pull 
       const { err } = await withBranchSwitch(board, at, () => runSync(scene, "--pull-only"));
       assertStopped(scene, err, false);
       assert.equal(git(board, ["rev-parse", scene.branch]).trim(), privateTip, "the board did not move");
-      // Past the last check Git has the other branch, and moves it forward onto the teammate's commit.
-      if (at.when === "after") assert.equal(git(board, ["rev-parse", PRIVATE_BRANCH]).trim(), privateTip);
+      assert.equal(git(board, ["rev-parse", PRIVATE_BRANCH]).trim(), privateTip);
     });
   }
 });

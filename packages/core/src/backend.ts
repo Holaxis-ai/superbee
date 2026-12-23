@@ -246,18 +246,22 @@ function reservedPath(dir: string, name: ReservedFilename): string {
  * never inside it. `body` receives no capability and must not write through a backend for the same
  * root: that write would wait on this lock.
  */
-export function withFilesystemRootMutationLock<T>(root: string, body: () => Promise<T>, hostPolicy?: FilesystemHostPolicy): Promise<T> {
-  return createFilesystemMutationCoordinator(createNodeFilesystemIdentityPort(hostPolicy), path.resolve(root), hostPolicy).run(body);
+export function withFilesystemRootMutationLock<T>(root: string, body: () => Promise<T>, hostPolicy?: FilesystemHostPolicy, waitMs?: number): Promise<T> {
+  return createFilesystemMutationCoordinator(createNodeFilesystemIdentityPort(hostPolicy), path.resolve(root), hostPolicy).run(body, waitMs);
 }
 
 export class FilesystemBackend implements StorageBackend {
   readonly #root: string;
   readonly #port: FilesystemIdentityPort;
   readonly #coordinator: ReturnType<typeof createFilesystemMutationCoordinator>;
+  readonly #beforeMutation: FilesystemBackendOptions["beforeMutation"];
 
   /** The coordinator is private: no transaction callback or held-root capability escapes. */
   #withRootMutation<T>(body: () => Promise<T>): Promise<T> {
-    return this.#coordinator.run(body);
+    return this.#coordinator.run(async () => {
+      this.#beforeMutation?.(this.#root);
+      return body();
+    });
   }
 
   #mutateExact<T>(rel: string, body: (context: MutationContext) => Promise<T>): Promise<T> {
@@ -328,6 +332,7 @@ export class FilesystemBackend implements StorageBackend {
     this.#port = createNodeFilesystemIdentityPort(options.hostPolicy);
     this.#root = path.resolve(root);
     this.#coordinator = createFilesystemMutationCoordinator(this.#port, this.#root, options.hostPolicy);
+    this.#beforeMutation = options.beforeMutation;
     publicationContexts.set(this, {
       root: this.#root, port: this.#port,
       // A catalog refresh must use the captured interpretation for every batch, even if

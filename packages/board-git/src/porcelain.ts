@@ -290,7 +290,10 @@ const RELATIVE_WORKTREE_CONFIG = ["-c", "worktree.useRelativePaths=true"];
 // ── the ONE spawn wrapper ─────────────────────────────────────────────────────
 
 /** Env keys whose INHERITED values override `-C` — scrubbed on every invocation (invariant). */
-const SCRUBBED_GIT_VARS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] as const;
+const SCRUBBED_GIT_VARS = [
+  "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+  "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS",
+] as const;
 
 // A discovery pass can ask several nested Git helpers about each folder. A JS timer
 // cannot interrupt spawnSync, so cap every child in this pass at the same deadline.
@@ -626,6 +629,7 @@ export function checkoutFacts(dir: string): CheckoutFacts | null {
 export function boardBranchMoved(boardPath: string, branch: string): BoardGitError {
   return new BoardGitError("CONFLICT", `the board checkout left '${branch}' during sync; nothing more was pushed`, {
     details: { state: "board-branch-moved", branch, path: boardPath },
+    help: `run \`git -C ${shellToken(boardPath)} checkout ${branch}\`, then re-run sync`,
   });
 }
 
@@ -635,12 +639,15 @@ export function boardBranchMoved(boardPath: string, branch: string): BoardGitErr
  */
 export function rebaseInProgress(boardPath: string): BoardGitError {
   const git = `git -C ${shellToken(boardPath)} rebase`;
-  // A rebase runs on a detached HEAD. On a branch, someone left it by a checkout, and an abort would
-  // take that branch's edits away; dropping the rebase changes no file.
-  const help = currentBranch(boardPath) === "HEAD"
+  // On another branch than it started from, someone left it by a checkout: an abort would take that
+  // branch's edits away, and dropping the rebase changes no file. On the same branch Git was stopped
+  // before it detached HEAD, with the files already part way to the other side: only an abort puts
+  // them back. Git names the starting branch before it touches any file, so no name is the first case.
+  const on = currentBranch(boardPath);
+  const help = on === "HEAD" || on === rebaseStartBranch(boardPath)
     ? `first copy any file you edited in the folder since the rebase began to somewhere else, because the next command discards those edits; ` +
-      `then run \`${git} --abort\`, which puts your commits back, and re-run sync. If you started the rebase and want it, ` +
-      `finish it with \`${git} --continue\` instead`
+      `then run \`${git} --abort\`, which puts your commits back, and re-run sync` +
+      (on === "HEAD" ? `. If you started the rebase and want it, finish it with \`${git} --continue\` instead` : "")
     : `run \`${git} --quit\`, which drops the unfinished rebase and changes no file, then re-run sync`;
   return new BoardGitError("CONFLICT", `a git rebase is in progress in ${boardPath}; sync stopped and left it as it is`, {
     details: { reason: "rebase_in_progress", folder: boardPath, retryable: false },
@@ -656,8 +663,8 @@ export function rebaseInProgress(boardPath: string): BoardGitError {
  */
 export function requireBoardBranch(boardPath: string, branch: string): CheckoutFacts & { head: string } {
   const now = checkoutFacts(boardPath);
+  if (now && [branch, "HEAD"].includes(now.branch ?? "") && detectStaleRebase(boardPath, now.gitDir)) throw rebaseInProgress(boardPath);
   if (now?.branch === branch && now.head !== null) return { ...now, head: now.head };
-  if (now?.branch === "HEAD" && detectStaleRebase(boardPath, now.gitDir)) throw rebaseInProgress(boardPath);
   throw boardBranchMoved(boardPath, branch);
 }
 
@@ -1708,9 +1715,25 @@ export function provisionBoardWorktree(dir: string, budget: NetworkBudgetOptions
   });
 }
 
-/** True when a Git rebase is in progress in the board worktree. */
+/** True when a Git rebase is in progress in the board worktree. `git am` shares a folder with it. */
 export function detectStaleRebase(boardPath: string, gitDir: string = worktreeGitDir(boardPath)): boolean {
-  return rebaseStateDirs(gitDir).some((stateDir) => existsSync(stateDir));
+  return rebaseStateDirs(gitDir).some((stateDir) => existsSync(stateDir) && !existsSync(path.join(stateDir, "applying")));
+}
+
+/** Refuse a merge, cherry-pick, revert or `git am` someone has not finished: its files are not theirs to share yet. */
+export function refuseUnfinishedGit(boardPath: string, gitDir: string): void {
+  const states = { MERGE_HEAD: "merge", CHERRY_PICK_HEAD: "cherry-pick", REVERT_HEAD: "revert", "rebase-apply/applying": "am" };
+  const command = Object.entries(states).find(([state]) => existsSync(path.join(gitDir, state)))?.[1];
+  if (command === undefined) return;
+  const git = `git -C ${shellToken(boardPath)}`;
+  // `--continue` also takes the rest of a sequence; no editor opens where there is no terminal.
+  const finish = command === "merge" ? `${git} commit --no-edit` : `${git} -c core.editor=true ${command} --continue`;
+  throw new BoardGitError("CONFLICT", `a git ${command} is unfinished in ${boardPath}; sync committed nothing and left it as it is`, {
+    details: { reason: "unfinished_git_operation", operation: command, path: boardPath },
+    help: `to finish it, ${command === "am" ? "make the change the patch could not" : "resolve any conflicts"}, run \`${git} add -A\` and \`${finish}\`, then re-run sync. ` +
+      `To drop it instead, first copy any file you edited in the folder since it began to somewhere else, because an abort discards those edits, ` +
+      `then run \`${git} ${command} --abort\` and re-run sync`,
+  });
 }
 
 /** The repository's git common-dir, realpathed: one per clone, shared by all its worktrees. */
@@ -1999,19 +2022,9 @@ function commitSubject(docs: DocChange[]): string {
 export function stageAndCommit(boardPath: string, options: { deletedBy?: string; branch?: string } = {}): CommitResult {
   const { branch = boardBranchOf(boardPath) } = options;
   const { gitDir, head } = requireBoardBranch(boardPath, branch);
-  const refuseUnfinished = () => {
-    const command = Object.entries({ MERGE_HEAD: "merge", CHERRY_PICK_HEAD: "cherry-pick", REVERT_HEAD: "revert" })
-      .find(([state]) => existsSync(path.join(gitDir, state)))?.[1];
-    if (command === undefined) return;
-    const git = `git -C ${shellToken(boardPath)}`;
-    throw new BoardGitError("CONFLICT", `a git ${command} is unfinished in ${boardPath}; sync committed nothing and left it as it is`, {
-      details: { reason: "unfinished_git_operation", operation: command, path: boardPath },
-      help: `to finish it, resolve any conflicts, run \`${git} add -A\` and \`${git} commit --no-edit\`, then re-run sync. ` +
-        `To drop it instead, first copy any file you edited in the folder since it began to somewhere else, because an abort discards those edits, ` +
-        `then run \`${git} ${command} --abort\` and re-run sync`,
-    });
-  };
-  refuseUnfinished();
+  refuseUnfinishedGit(boardPath, gitDir);
+  // No rebase is in progress: a mark an older version left would make it cancel a person's next one.
+  rmSync(path.join(gitDir, "superbee-sync-rebase"), { force: true });
   // Git replaces the file that records HEAD on every checkout, so its identity shows even a switch away and back.
   const lastSwitch = () => ["HEAD", "reftable/tables.list"].map((name) => {
     const file = lstatSync(path.join(gitDir, name), { bigint: true, throwIfNoEntry: false });
@@ -2065,7 +2078,7 @@ export function stageAndCommit(boardPath: string, options: { deletedBy?: string;
     requireBoardBranch(boardPath, branch);
     throw boardBranchMoved(boardPath, branch);
   }
-  refuseUnfinished();
+  refuseUnfinishedGit(boardPath, gitDir);
   const sign = runGit(boardPath, ["config", "--type=bool", "--get", "commit.gpgSign"]).stdout.trim() === "true" ? ["-S"] : [];
   const sha = mustGit(boardPath, [...identityFlags(boardPath, primaryActor(docs)), "commit-tree", ...sign, "-p", head, tree], { input: message }).trim();
   const updated = moveBoardRef(boardPath, branch, head, sha, `commit: ${subject}`);
@@ -2678,34 +2691,14 @@ export function ensureBoardGitignoreWorkingTree(top: string): GitignoreUpdate {
   return { changed: true, path: gitignorePath, entries };
 }
 
-// ── ff-only pull (the fail-soft SessionStart path) ────────────────────────────
+// ── what a move of the board folder touches ───────────────────────────────────
 
-export interface FfPullResult {
-  /** True when `origin/board` fast-forwarded the local board HEAD. */
-  updated: boolean;
-  /**
-   * Present when a nonzero exit was SWALLOWED (the fail-soft matrix): `not-a-repo`,
-   * `detached-head`, `no-upstream`, `diverged`, `dirty`, `auth`, `network`, `busy`, `git-missing`,
-   * `conflict`, `branch-moved` (the checkout is not on its board branch), `ignored-file`, or
-   * `runtime`. A successful merge after a failed fetch still reports the fetch's reason
-   * (best-effort freshness: the merge ran against the last-known `origin/board`).
-   */
-  swallowed?: string;
-  /** With `ignored-file`: the file Git ignores that the fast-forward would have overwritten. */
-  blockedBy?: string;
-}
-
-export interface FfPullHeads {
-  before: string;
-  target: string;
-  after: string;
-}
-
-/** A path that differs between two commits, and what the second one holds there (`blob` null: nothing). */
+/** A path that differs between two commits: the blob the first one holds there, and the second's (`blob` null: nothing). */
 export interface ChangedPath {
   relPath: string;
   added: boolean;
   mode: string;
+  was: string;
   blob: string | null;
 }
 
@@ -2714,8 +2707,8 @@ export function pathsBetween(boardPath: string, from: string, to: string): Chang
   const fields = nulFields(mustGit(boardPath, ["diff-tree", "-r", "-z", "--no-renames", from, to]));
   return fields.flatMap((field, index) => {
     if (index % 2 === 1) return [];
-    const [, mode = "", , blob = "", letter] = field.split(" ");
-    return [{ relPath: fields[index + 1]!, added: letter === "A", mode, blob: letter === "D" ? null : blob }];
+    const [, mode = "", was = "", blob = "", letter] = field.split(" ");
+    return [{ relPath: fields[index + 1]!, added: letter === "A", mode, was, blob: letter === "D" ? null : blob }];
   });
 }
 
@@ -2771,13 +2764,13 @@ export function ignoredFileError(relPath: string): BoardGitError {
     `a teammate's change would replace ${relPath}, a file in the board folder that Git ignores; sync did not overwrite it, so nothing was pulled`,
     {
       details: { reason: "ignored_file_in_the_way", path: relPath },
-      help: `move or rename your ${relPath}, then re-run sync`,
+      help: `move your ${relPath} out of the board folder, then re-run sync. A new name inside the folder is shared with your team unless Git ignores that name too`,
     },
   );
 }
 
 /** Map a classified BoardGitError code to the ff-pull swallow-reason vocabulary. */
-function swallowReason(err: BoardGitError): string {
+export function swallowReason(err: BoardGitError): string {
   switch (err.code) {
     case "GIT_MISSING":
       return "git-missing";
@@ -2791,84 +2784,10 @@ function swallowReason(err: BoardGitError): string {
       // A stopped step is not evidence the host is unreachable.
       return err.details?.reason === "timeout" ? "timeout" : "network";
     case "CONFLICT":
+      if (err.details?.reason === "ignored_file_in_the_way") return "ignored-file";
       return err.details?.state === "board-branch-moved" ? "branch-moved" : "conflict";
     default:
       return "runtime";
-  }
-}
-
-/**
- * `git fetch origin` → `git merge --ff-only origin/board`, SWALLOWING every nonzero exit — the
- * fail-soft matrix: not-a-repo, no-remote/no-upstream, detached HEAD, divergence, dirty
- * refusal, auth/network, a held lock, even a missing git binary. This is the SessionStart pull's
- * primitive: it must never throw and never block a render on repo state.
- */
-export function ffPull(boardPath: string, branch?: string): FfPullResult {
-  const { after: _after, branch: _branch, ...result } = pullFastForward(boardPath, {}, false, branch);
-  return result;
-}
-
-/** The explicit pull receipt needs the checkout commits observed by the merge operation. */
-export function ffPullWithHeads(boardPath: string, branch?: string): FfPullResult & { heads?: FfPullHeads } {
-  const { after: _after, branch: _branch, ...result } = pullFastForward(boardPath, {}, true, branch);
-  return result;
-}
-
-/**
- * {@link ffPull} plus `branch`, the board branch pulled, and `after`, its commit once the merge
- * finished; both set whenever the merge ran. A caller that already knows its board passes `onBranch`.
- */
-export function pullFastForward(
-  boardPath: string, budget: NetworkBudgetOptions, captureHeads: boolean, onBranch?: string,
-): FfPullResult & { heads?: FfPullHeads; after?: string; branch?: string } {
-  try {
-    const checkout = checkoutFacts(boardPath);
-    if (!checkout) return { updated: false, swallowed: "not-a-repo" };
-    // Detached HEAD: an ff merge would move the detached HEAD, not the board branch — skip.
-    if (checkout.branch === "HEAD") return { updated: false, swallowed: "detached-head" };
-    const branch = onBranch ?? boardBranchOf(boardPath, checkout.branch ?? "HEAD");
-
-    let fetchReason: string | undefined;
-    const fetched = runGit(boardPath, ["fetch", "--prune", BOARD_REMOTE], {
-      timeoutMs: budget.fetchTimeoutMs ?? NETWORK_TIMEOUT_MS,
-      connectTimeoutSeconds: budget.connectTimeoutSeconds,
-    });
-    if (fetched.status !== 0) {
-      // Keep going: origin/board may exist from an earlier fetch; the merge is still meaningful.
-      fetchReason = swallowReason(classifyGitError(failureOf(["fetch", "--prune"], fetched)));
-    }
-
-    const ref = `refs/remotes/${BOARD_REMOTE}/${branch}`;
-    // Pin the receipt target before the merge. Hooks can move HEAD or the tracking ref.
-    const resolved = captureHeads
-      ? runGit(boardPath, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])
-      : undefined;
-    const target = resolved?.status === 0 ? resolved.stdout.trim() : undefined;
-    const { head: before } = requireBoardBranch(boardPath, branch);
-    const merged = runGit(boardPath, ["merge", "--ff-only", "--no-overwrite-ignore", target ?? ref]);
-    if (merged.status !== 0) {
-      const text = `${merged.stderr}\n${merged.stdout}`;
-      if (/Not possible to fast-forward/i.test(text) || /have diverged/i.test(text)) {
-        return { updated: false, swallowed: "diverged" };
-      }
-      if (/local changes .* would be overwritten|Please commit your changes or stash/i.test(text)) {
-        return { updated: false, swallowed: "dirty" };
-      }
-      const swallowed = swallowReason(classifyGitError(failureOf(["merge"], merged)));
-      const blockedBy = swallowed === "runtime" ? ignoredFileInTheWay(boardPath, pathsBetween(boardPath, before, target ?? ref)) : null;
-      return blockedBy === null ? { updated: false, swallowed } : { updated: false, swallowed: "ignored-file", blockedBy };
-    }
-
-    const after = boardTip(boardPath, branch);
-    if (after === before && merged.stdout.startsWith("Updating ")) requireBoardBranch(boardPath, branch);
-    const result: ReturnType<typeof pullFastForward> = { updated: after !== before, after, branch };
-    if (target !== undefined) result.heads = { before, target, after };
-    if (fetchReason !== undefined) result.swallowed = fetchReason;
-    return result;
-  } catch (err) {
-    // Fail-soft to the last defense: even a spawn-level failure is swallowed here.
-    if (isBoardGitError(err)) return { updated: false, swallowed: swallowReason(err) };
-    return { updated: false, swallowed: "runtime" };
   }
 }
 
