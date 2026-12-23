@@ -944,7 +944,9 @@ export async function scanCheckout(context: ScanContext): Promise<ScanReport> {
   // A recorded document whose file is gone is a local deletion: a delete of exactly the version
   // the file held, compare-and-swap on the host.
   const deletions: { id: string; rel: string; version: string }[] = [];
-  for (const [id, entry] of Object.entries(projection.files)) {
+  // A document with a change waiting to be sent is looked at too: its deletion took it off the record.
+  const waiting = (await local.backend.listIntents("pending")).map((row) => row.target);
+  for (const id of new Set([...Object.keys(projection.files), ...waiting])) {
     if (seen.has(id) || (context.only && !context.only.has(id))) continue;
     const rel = `${id}.md`;
     const { state } = await readPlaced(folder, path.join(folder, rel));
@@ -956,6 +958,8 @@ export async function scanCheckout(context: ScanContext): Promise<ScanReport> {
       }
       continue;
     }
+    const entry = projection.files[id];
+    if (!entry) continue;
     const stored = await local.backend.readWithJournal(id);
     if (entry.deleted || !stored.document) {
       // Deleted on both sides: nothing is left to decide.

@@ -690,9 +690,9 @@ async function hostRestamped(
   for (const id of acknowledged.keys()) {
     const base = await store.readMeta<SharedBase>(baseKey(id));
     if (base?.refetch !== true) continue;
-    const bytes = await fs.readFile(path.join(folder, `${id}.md`)).catch(() => null);
+    const at = await readPlaced(folder, path.join(folder, `${id}.md`));
     const entry = projection.files[id];
-    if (bytes !== null && entry !== undefined && !entry.deleted && digestOf(bytes) === entry.digest) ids.add(id);
+    if (at.state === "present" && entry !== undefined && !entry.deleted && digestOf(at.bytes) === entry.digest) ids.add(id);
     else {
       const { refetch: _refetch, ...kept } = base;
       try {
@@ -789,7 +789,7 @@ async function caseCollidingCreates(store: JournaledBackend): Promise<HeldFile[]
   return out;
 }
 
-async function pushChanges(session: Session, deps: HostedSyncDeps, acceptDeletes?: number, heldSink: { value?: { deletions: number; baseline: number } } = {}, publicationHolds: readonly InitialPlacementHold[] = [], maxDocuments?: number): Promise<PushOutcome> {
+async function pushChanges(session: Session, deps: HostedSyncDeps, acceptDeletes?: number, heldSink: { value?: { deletions: number; baseline: number } } = {}, publicationHolds: readonly InitialPlacementHold[] = [], maxDocuments?: number, held: readonly HeldFile[] = []): Promise<PushOutcome> {
   const { store, local, binding, reader } = session;
   const acknowledged = new Map<string, string>();
   const deleted = new Set<string>();
@@ -813,9 +813,13 @@ async function pushChanges(session: Session, deps: HostedSyncDeps, acceptDeletes
     },
     stream: (route, input, signal) => session.carrier.stream(route, input, signal),
   };
+  // Nothing is sent for a document the scan holds, a change recorded by an earlier run included. One that
+  // may already have reached the host is still looked up.
+  const heldIds = new Set(held.map((row) => row.id));
+  const sendable = (row: IntentRecord) => !heldIds.has(row.target) || row.attempts > 0;
   // A fixed target set spans resume, folded successors and every retry pass. The native journal
   // retains deferred requests; neither the caller nor a transport invents replacement identities.
-  const candidates = [...await store.listIntents(UNSETTLED_STATES)].sort((a, b) => Number(b.attempts > 0) - Number(a.attempts > 0));
+  const candidates = (await store.listIntents(UNSETTLED_STATES)).filter(sendable).sort((a, b) => Number(b.attempts > 0) - Number(a.attempts > 0));
   const selected = maxDocuments === undefined ? undefined : new Set([...new Set(candidates.map(row => row.target))].slice(0, maxDocuments));
   // Selection stays in front of resume/requeue as well as delivery. Revalidate original
   // ownership each time; an updated state alone is not a successor or a visibility baseline.
@@ -823,7 +827,7 @@ async function pushChanges(session: Session, deps: HostedSyncDeps, acceptDeletes
     if (prop === "listIntents") return async (states?: Parameters<JournaledBackend["listIntents"]>[0]) => {
       const rows = await inner.listIntents(states);
       const owners = await Promise.all(publicationHolds.map(h => initialArtifactOwner(store, session.projection, h.publication)));
-      return rows.filter(row => (!selected || selected.has(row.target)) && !owners.some(owner => owner && equalJournalValue(owner.intent, row)));
+      return rows.filter(row => sendable(row) && (!selected || selected.has(row.target)) && !owners.some(owner => owner && equalJournalValue(owner.intent, row)));
     };
     const value = Reflect.get(inner, prop, inner); return typeof value === "function" ? value.bind(inner) : value;
   } });
@@ -1545,7 +1549,7 @@ async function runSync(binding: CheckoutBinding, values: HostedValues, deps: Hos
     let outcome: PushOutcome;
     const heldSink: { value?: { deletions: number; baseline: number } } = {};
     try {
-      outcome = await pushChanges(session, deps, scan.acceptDeletes, heldSink, currentHolds, maxDocuments);
+      outcome = await pushChanges(session, deps, scan.acceptDeletes, heldSink, currentHolds, maxDocuments, scan.held);
     } catch (error) {
       // The deletes the host held before the push failed stay parked; keep its counts with them.
       await recordHostHold(store, heldSink.value, scan.hold).catch(() => undefined);
@@ -2315,7 +2319,7 @@ async function runResolve(binding: CheckoutBinding, values: HostedValues, deps: 
     // `take` on a deletion sync held or the host refused brings the file back, as --restore-deletes does.
     if (choice === "take" && (await fileNow(binding.path, file)) === null) {
       const restored = await restoreDeletions(session, new Set([id]));
-      if (restored.length > 0) {
+      if (restored.placed.length > 0) {
         await session.persist();
         return resolvedRecord(binding, id, choice, "restored", false);
       }
@@ -2424,16 +2428,17 @@ async function assertInspectedRemote(session: Session, id: string, current: stri
  * gone, the store still has the document and nothing is journaled for it), and a journaled
  * delete that never left (pending, never sent) or that the host refused (read-only). Anything
  * that may have reached the host, or is in conflict, is left to sync and `--resolve`. Returns
- * the ids whose files were placed back; a file written meanwhile is never overwritten.
+ * the ids whose files were placed back, and those whose deletion is withdrawn while something else is in the
+ * file's place; a file written meanwhile is never overwritten.
  */
-async function restoreDeletions(session: Session, only?: ReadonlySet<string>): Promise<string[]> {
+async function restoreDeletions(session: Session, only?: ReadonlySet<string>): Promise<{ placed: readonly string[]; blocked: readonly string[] }> {
   const { binding, store, projection } = session;
   const candidates = new Set<string>();
-  const isMissing = async (id: string) => (await readPlaced(binding.path, path.join(binding.path, `${id}.md`))).state === "missing";
+  const placeOf = async (id: string) => (await readPlaced(binding.path, path.join(binding.path, `${id}.md`))).state;
   const unsettled = await store.listIntents(UNSETTLED_STATES);
   for (const [id, entry] of Object.entries(projection.files)) {
     if ((only && !only.has(id)) || entry.deleted || unsettled.some((row) => row.target === id)) continue;
-    if (!(await isMissing(id))) continue;
+    if ((await placeOf(id)) !== "missing") continue;
     if (!(await store.readWithJournal(id)).document) continue;
     delete projection.files[id];
     candidates.add(id);
@@ -2445,7 +2450,7 @@ async function restoreDeletions(session: Session, only?: ReadonlySet<string>): P
     const row = rows[0]!;
     if (rows.length !== 1 || row.kind !== DOCUMENT_DELETE_KIND || row.base === null || row.baseContent === null) continue;
     if (!((row.state === "pending" && row.attempts === 0) || (row.state === "refused" && row.refusal !== undefined))) continue;
-    if (!(await isMissing(id))) continue;
+    if ((await placeOf(id)) === "present") continue;
     const parsed = parseMarkdown(row.baseContent, id, { okfVersion: session.okfVersion });
     const meta = [{ key: baseKey(id), value: { version: row.base, content: row.baseContent } }];
     const doc = { id, frontmatter: parsed.frontmatter, body: parsed.body };
@@ -2455,20 +2460,21 @@ async function restoreDeletions(session: Session, only?: ReadonlySet<string>): P
     delete projection.files[id];
     candidates.add(id);
   }
-  if (candidates.size === 0) return [];
+  if (candidates.size === 0) return { placed: [], blocked: [] };
   const exported = await exportCheckout(binding.path, store, projection, { only: candidates, placeMissing: true });
-  return exported.placed;
+  return { placed: exported.placed, blocked: exported.held.map((row) => row.id) };
 }
 
 async function runRestore(binding: CheckoutBinding, deps: HostedSyncDeps, mode: OutputMode): Promise<void> {
   const resumeCommand = syncCommand(binding, commandLiteral(" --restore-deletes"));
   const record = await withSession(binding, deps, resumeCommand, async (session) => {
-    const restored = await restoreDeletions(session);
+    const { placed: restored, blocked } = await restoreDeletions(session);
     await session.persist();
     return {
       restored: restored.length,
       ...(restored.length > 0 ? { files: restored.slice(0, 50).map((id) => path.join(binding.path, `${id}.md`)) } : {}),
-      next: restored.length > 0 ? "the files are back as the checkout last had them; nothing is sent for them" : "no held or unsent deletion to restore",
+      ...(blocked.length > 0 ? { not_placed: blocked.slice(0, 50), note: "these are no longer deleted, but something else is in the file's place: move it away, and the next sync puts the file back" } : {}),
+      next: restored.length > 0 ? "the files are back as the checkout last had them; nothing is sent for them" : blocked.length > 0 ? "nothing is sent for them" : "no held or unsent deletion to restore",
       help: [syncCommand(binding)],
     };
   });

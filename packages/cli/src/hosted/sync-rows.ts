@@ -171,9 +171,12 @@ export function buildRows(inputs: RowInputs): SyncRow[] {
     const row = refusalRow(id, head, inputs.accessWithdrawn);
     if (row.state === "paused" || row.reason === "read_only" || row.reason === "access_withdrawn") pausedBy = row;
   }
+  const heldIds = new Set(inputs.held.map((row) => row.id));
   const out = new Map<string, SyncRow>();
   for (const [id, rows] of byTarget) {
     const head = rows[0]!;
+    // What holds the document is the reason its recorded change waits.
+    if (head.state === "pending" && head.attempts === 0 && heldIds.has(id)) continue;
     switch (head.state) {
       case "conflict": {
         const deleted = head.remote !== undefined && head.remote.version === null;
@@ -233,7 +236,7 @@ export function buildRows(inputs: RowInputs): SyncRow[] {
   for (const file of inputs.held) {
     const existing = out.get(file.id);
     if (existing && existing.state !== "committed") continue;
-    out.set(file.id, { id: file.id, state: "held", reason: file.reason, version: null, message: file.standalone ? file.message : `${file.message}. The file stays as it is and nothing is sent.` });
+    out.set(file.id, { id: file.id, state: "held", reason: file.reason, version: null, message: file.standalone ? file.message : `${file.message}. The file stays as it is and ${existing ? "only the change recorded before is sent" : "nothing is sent"}.` });
   }
   const order = (row: SyncRow) => (row.state === "committed" ? 1 : 0);
   return [...out.values()].map((row) => withFindings(row, inputs.findings?.get(row.id))).sort((a, b) => order(a) - order(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
