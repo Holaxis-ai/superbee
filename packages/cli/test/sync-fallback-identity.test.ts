@@ -26,7 +26,7 @@ import path from "node:path";
 import { withIsolatedUserEnv } from "./support/user-env.js";
 
 import { sync } from "../src/commands/sync.js";
-import { CLEANUP_BRANCH, ESTABLISH_COMMITTED_DONE } from "../src/commands/sync-establish.js";
+import { CLEANUP_BRANCH, ESTABLISH_COMMITTED_DONE } from "../src/commands/sync/establish-committed.js";
 import { doc } from "../src/commands/doc.js";
 import { CliError } from "../src/errors.js";
 import {

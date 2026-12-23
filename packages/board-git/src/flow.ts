@@ -1,5 +1,5 @@
 // `flow.ts` — the sync/establish ENGINE steps (board-git A1, carved from the CLI's
-// `commands/sync.ts` / `commands/sync-establish.ts` per the plan's acceptance bar: git/channel
+// `commands/sync.ts` / `commands/sync/establish.ts` per the plan's acceptance bar: git/channel
 // orchestration only). Everything here is a named probe or mutation with a typed result — no
 // CliError, no invocation-aware copy, no rendering. The command shells (refusal policy, preview
 // records, receipts) stay in the CLI and compose these.
