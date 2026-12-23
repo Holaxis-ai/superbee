@@ -15,9 +15,7 @@ import {
   declaredBoardBranchAtRef,
   fetchBoard as fetchRemoteBoard,
   rebaseResolving,
-  ffPull,
   wedgedBoardRebase,
-  abortStaleRebase,
   isBoardBranchName,
   isBoardGitError,
   isDeclaredBoardBranch,
@@ -40,6 +38,7 @@ import {
   publishNamedBoard,
   type BoardRepo,
 } from "./git-harness.js";
+import { pullBoard } from "./pull.js";
 
 const fetchThenRebaseResolving = (board: string, exportDir: string) => { fetchRemoteBoard(board); return rebaseResolving(board, exportDir); };
 
@@ -84,6 +83,7 @@ test("named boards: a standalone clone of a declared board-<name> branch is its 
     assert.deepEqual(provisionBoardWorktree(root, { allowLocalBranch: false, ensureIgnore: true }), {
       kind: "already",
       boardPath: root,
+      branch: NAME,
     });
     assert.equal(existsSync(path.join(root, BUNDLE_DIR)), false, "never creates a nested bundle worktree");
     assert.equal(resolveOriginRef(root), git(topo.origin, ["rev-parse", NAME]).trim());
@@ -107,12 +107,12 @@ test("named boards: a tag or remote sharing the branch's name does not redirect 
       git(root, share);
       assert.equal(boardBranchOf(root), NAME);
       assert.equal(resolveProvisionedBoardPath(root), root);
-      assert.deepEqual(ffPull(root), { updated: false });
+      assert.deepEqual(pullBoard(root), { updated: false, heads: { before, after: before } });
       assert.equal(git(root, ["rev-parse", "HEAD"]).trim(), before, "the checkout stays on its own board");
     }
     git(root, ["checkout", "-q", "--detach"]);
     git(root, ["update-ref", "refs/tags/HEAD", "HEAD"]);
-    assert.equal(ffPull(root).swallowed, "detached-head");
+    assert.equal(pullBoard(root).swallowed, "detached-head");
   } finally {
     await topo.cleanup();
   }
@@ -143,7 +143,7 @@ test("named boards: commit, rebase and push move only origin/board-<name>", asyn
     assert.equal(git(topo.origin, ["rev-parse", NAME]).trim(), git(b, ["rev-parse", "HEAD"]).trim());
     assert.equal(gitTry(topo.origin, ["merge-base", "--is-ancestor", git(a, ["rev-parse", "HEAD"]).trim(), NAME]).status, 0);
 
-    const pulled = ffPull(a);
+    const pulled = pullBoard(a);
     assert.equal(pulled.updated, true);
     assert.equal(git(a, ["rev-parse", "HEAD"]).trim(), git(topo.origin, ["rev-parse", NAME]).trim());
     assert.equal(git(topo.origin, ["rev-parse", BOARD_BRANCH]).trim(), boardBefore, "the default board is untouched");
@@ -220,7 +220,7 @@ test("named boards: a symlinked marker cannot declare a board", async () => {
   }
 });
 
-test("named boards: a crashed rebase on a named board is recognized and healed in place", async () => {
+test("named boards: a crashed rebase on a named board is recognized and left alone", async () => {
   const topo = await makeTwoCloneTopology({ provision: false });
   try {
     publishNamedBoard(topo, NAME);
@@ -234,16 +234,15 @@ test("named boards: a crashed rebase on a named board is recognized and healed i
     push(upstream);
     await modifyBoardDoc(local, "tasks/seed-one", { frontmatter: { actor: "bob" }, body: "# Local\n" });
     stageAndCommit(wedged);
-    const localHead = git(wedged, ["rev-parse", "HEAD"]).trim();
     git(wedged, ["fetch", "origin"]);
     assert.notEqual(gitTry(wedged, ["rebase", `origin/${NAME}`]).status, 0, "fixture is genuinely mid-rebase");
+    const stopped = git(wedged, ["rev-parse", "HEAD"]).trim();
 
     assert.equal(boardBranchOf(wedged), NAME, "a detached mid-rebase checkout keeps its board branch");
     assert.equal(isRecoverableStandaloneBoardCheckout(wedged), true);
     assert.equal(wedgedBoardRebase(wedged), wedged);
-    abortStaleRebase(wedged);
-    assert.equal(git(wedged, ["rev-parse", "--abbrev-ref", "HEAD"]).trim(), NAME);
-    assert.equal(git(wedged, ["rev-parse", "HEAD"]).trim(), localHead);
+    assert.throws(() => stageAndCommit(wedged), (err) => isBoardGitError(err) && err.details?.reason === "rebase_in_progress");
+    assert.equal(git(wedged, ["rev-parse", "HEAD"]).trim(), stopped, "nothing was committed into the rebase");
   } finally {
     await topo.cleanup();
   }

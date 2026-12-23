@@ -118,7 +118,7 @@ export async function validateBoundBoardOwner(target: LocalBundleTarget): Promis
   if (!listed) throw failure(target, "worktree-registration", "the selected worktree is not registered by its owner");
 
   // A board-origin rebase is structural evidence of this exact worktree, but validation itself
-  // is read-only.  Explicit sync owns any later recovery transition.
+  // is read-only.  Explicit sync refuses the rebase and says how to end it.
   if (readiness === "recovery-pending") {
     if (!rebaseWasFromBoardBranch(bundleRoot, board.gitDir)) {
       throw failure(target, "rebase-origin", "the selected worktree has a rebase not started from the board branch");

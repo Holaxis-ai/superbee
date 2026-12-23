@@ -14,7 +14,6 @@ import {
   BUNDLE_DIRS,
   bundleDirNameForProject,
   checkoutFacts,
-  clearStaleSyncRebaseMarker,
   detectStaleRebase,
   isRecoverableStandaloneBoardCheckout,
   repoTopLevel,
@@ -82,7 +81,7 @@ function retargetStaleBoardInteriorByPath(dir: string): string | null {
  * `doc write --dir .superbee` (or a legacy bundle) — must not leak a doubled path. The structural signature of
  * "standing inside the board" is a repo top that has a recognized bundle name AND is a linked
  * worktree; retarget to its parent directory (the
- * enclosing project), where the normal resolution — heal probe, then provisioning's idempotent
+ * enclosing project), where the normal resolution — rebase check, then provisioning's idempotent
  * "already" branch — proceeds against the REAL board path.
  */
 export function retargetBoardInterior(dir: string): string {
@@ -98,36 +97,12 @@ export function retargetBoardInterior(dir: string): string {
 }
 
 /**
- * Clear a stale sync-rebase marker from each checkout sync could treat as this project's board:
- * the repository root (a standalone board clone) and its own conventional linked worktree.
- * Best-effort, like {@link wedgedBoardRebase}; the caller holds the board folder's sync lock.
- */
-export function clearStaleSyncRebaseMarkers(dir: string): void {
-  try {
-    const top = repoTopLevel(dir);
-    if (!top) return;
-    clearStaleSyncRebaseMarker(top);
-    const boardPath = linkedBoardCheckout(top);
-    if (boardPath) clearStaleSyncRebaseMarker(boardPath);
-  } catch {
-    /* best-effort: a marker left here only makes a later hand-started rebase read as sync's own */
-  }
-}
-
-/**
- * The board checkout wedged mid-rebase that sync's step-0 entry heal would act on, or null.
- * The heal runs before `provisionBoardWorktree`:
- * `isProvisioned` requires the `board` branch checked out, but a REBASE detaches HEAD, so a
- * genuinely-provisioned-but-wedged worktree would misclassify as a stray directory and the refusal
- * would fire before the heal ever ran. The probe names ONLY a candidate proven as either (a) a
- * standalone root checkout with the exact branch/upstream/index/history authority contract, or
- * (b) its OWN linked-worktree root (`repoTopLevel` resolves back to itself — never a plain
- * subdirectory of the enclosing repo, whose shared git dir an abort would destroy). A standalone
- * nested repo at the conventional bundle path is never named. Best-effort otherwise: any failure
- * answers null, and a genuine problem resurfaces, classified, from `provisionBoardWorktree`.
- *
- * The caller aborts the rebase only when sync started it ({@link syncStartedRebase}) and only
- * while holding the board folder's sync lock, which proves that sync is gone.
+ * The board checkout with a Git rebase in progress, or null. Sync asks before `provisionBoardWorktree`,
+ * which would take the detached HEAD for a stray directory and refuse with the wrong advice. Names ONLY
+ * (a) a standalone root checkout with the exact branch/upstream/index/history authority contract, or
+ * (b) its OWN linked-worktree root, never a plain subdirectory of the enclosing repo or a standalone
+ * nested repo at the conventional bundle path. Best-effort otherwise: any failure answers null, and a
+ * genuine problem resurfaces, classified, from `provisionBoardWorktree`.
  */
 export function wedgedBoardRebase(dir: string): string | null {
   try {

@@ -78,7 +78,6 @@ import {
   pushBoard,
   readBoardFile,
   wedgeMidRebase,
-  markSyncStartedRebase,
   writeBoardDoc,
   git,
   type BoardRepo,
@@ -748,18 +747,6 @@ test("sync: standalone board-branch root checkout commits, pushes, pulls, and st
   }
 });
 
-test("sync: a pull receipt with an unavailable comparison explains the unknown count", () => {
-  const receipt = buildSyncReceipt({
-    outcome: { kind: "already", boardPath: "/board" },
-    commitDocs: [], pushedCount: 0, receiptDocs: null, limit: 20,
-  });
-  assert.deepEqual(receipt, {
-    committed: 0, pushed: 0, pull: "completed, but the incoming document count could not be determined",
-  });
-  assert.match(render(receipt, "default"), /the incoming document count could not be determined/);
-  assert.match(render(receipt, "json"), /the incoming document count could not be determined/);
-});
-
 test("sync: a standalone pull-only retry reports documents after the tracking ref already advanced", async () => {
   const topo = await makeTwoCloneTopology();
   const { homes: [home], cleanup } = await tempHomes(1);
@@ -1120,7 +1107,7 @@ test("sync: an unrelated tracked board root cannot acquire publication authority
   }
 });
 
-test("sync: a legitimate standalone checkout heals an interrupted board rebase before routing", async () => {
+test("sync: a rebase in a standalone checkout is refused before routing, and left as it is", async () => {
   const topo = await makeTwoCloneTopology();
   const { homes, cleanup } = await tempHomes(1);
   const upstream = path.join(topo.dir, "root-rebase-upstream");
@@ -1137,17 +1124,16 @@ test("sync: a legitimate standalone checkout heals an interrupted board rebase b
 
     await modifyBoardDoc(wedgedRepo, "tasks/seed-one", { frontmatter: { actor: "bob" }, body: "# Local\n" });
     commitBoard(wedgedRepo, "local divergence");
-    const localBefore = git(wedged, ["rev-parse", "HEAD"]).trim();
     git(wedged, ["fetch", "origin"]);
     assert.notEqual(gitTry(wedged, ["rebase", `origin/${BOARD_BRANCH}`]).status, 0);
-    markSyncStartedRebase(wedged);
+    const stoppedAt = git(wedged, ["rev-parse", "HEAD"]).trim();
     const rebasePath = path.resolve(wedged, git(wedged, ["rev-parse", "--git-path", "rebase-merge"]).trim());
     assert.equal(existsSync(rebasePath), true, "fixture is genuinely mid-rebase");
 
     const result = await runSync(homes[0]!, ["--dir", wedged, "--pull-only"]);
-    assert.equal(result.err?.code, "CONFLICT", "the healed checkout remains honestly diverged");
-    assert.equal(existsSync(rebasePath), false, "entry recovery clears the interrupted rebase");
-    assert.equal(git(wedged, ["rev-parse", "HEAD"]).trim(), localBefore);
+    assert.equal(result.err?.details?.reason, "rebase_in_progress");
+    assert.equal(existsSync(rebasePath), true);
+    assert.equal(git(wedged, ["rev-parse", "HEAD"]).trim(), stoppedAt);
     assert.equal(existsSync(path.join(wedged, BUNDLE_DIR)), false);
   } finally {
     await cleanup();
@@ -1591,37 +1577,6 @@ test("sync: push-fail after a successful commit -> PARTIAL envelope leading with
   }
 });
 
-test("sync: a stale mid-rebase state at ENTRY self-heals (adjudication C) before reaching its terminal outcome", async () => {
-  const topo = await makeTwoCloneTopology();
-  const { homes, cleanup } = await tempHomes(2);
-  const [homeA, homeB] = homes;
-  try {
-    // Plant a real same-doc divergence and ACTUALLY wedge B's board worktree mid-rebase (a
-    // crash/kill mid-run) — the exact U0 fixture built for this.
-    const div = await wedgeMidRebase(topo);
-    assert.equal(isMidRebase(topo.b), true, "sanity: really wedged");
-
-    const result = await runSync(homeB!, ["--dir", topo.b.root]);
-
-    // The self-heal must have run BEFORE anything else: the worktree is never left mid-rebase,
-    // regardless of the outcome below.
-    assert.equal(isMidRebase(topo.b), false, "self-healed — never left stuck mid-rebase");
-
-    // The underlying divergence is REAL (same doc, both sides), so a fresh rebase attempt hits it
-    // again immediately after healing — and since U3b the fresh attempt CONVERGES (upstream kept,
-    // local exported, rebase completed) and reaches the CONFLICT(5) terminal envelope; the command
-    // never hangs or re-wedges.
-    assert.ok(result.err, "expected a thrown CliError");
-    assert.equal(result.err!.code, "CONFLICT");
-    assert.equal(result.err!.exitCode, 5);
-    assert.ok(result.err!.message.includes(div.docId));
-    assert.ok(result.err!.message.includes("teammate's version kept"), "the converging terminal string");
-  } finally {
-    await cleanup();
-    await topo.cleanup();
-  }
-});
-
 test("sync: git-missing exit taxonomy — a broken PATH surfaces GIT_MISSING/exit 1 with the exact message", async () => {
   const { homes, cleanup } = await tempHomes(1);
   const plainDir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-sync-test-nogit-"));
@@ -1860,7 +1815,7 @@ test("sync: FINDING 3 — a commit that lands, then a fetch failure, still gets 
     // B is already provisioned (the topology's default) — break its origin AFTER provisioning, so
     // THIS run's commit step (purely local) still succeeds, and only the fetch/rebase step fails.
     // provisionBoardWorktree short-circuits to "already" for an already-provisioned worktree
-    // WITHOUT re-fetching, so the broken URL is never touched until fetchRebase's own throwing fetch.
+    // WITHOUT re-fetching, so the broken URL is never touched until the pull's own throwing fetch.
     const badOrigin = "/nonexistent-origin-path-xyz";
     git(topo.b.root, ["remote", "set-url", "origin", badOrigin]);
     await writeBoardDoc(topo.b, "notes/stranded", {
@@ -2219,37 +2174,22 @@ test("sync: loud provisioning — a FRESH provision followed by a broken-origin 
   }
 });
 
-test("sync: THE HEAL-ORDERING EDGE — a repaired worktree that was ALSO wedged mid-rebase gets healed before the commit/pull step, converging cleanly instead of failing on 'rebase already in progress'", async () => {
+test("sync: a moved worktree with a rebase in progress is repaired, then refused for the rebase", async () => {
   const topo = await makeTwoCloneTopology();
   const { homes, cleanup } = await tempHomes(1);
   try {
-    // Wedge B mid-rebase on a genuine same-doc conflict (tasks/seed-one), THEN move the entire
-    // repo — reproducing a worse-case composite: `healStaleRebaseBeforeProvisioning`'s entry-heal
-    // (STEP 0) correctly SKIPS this worktree at entry (its stale pointers make repoTopLevel(...)
-    // resolve to nothing, reading as "not a linked worktree yet" rather than "wedged") — so without
-    // the heal-ordering fix, provisioning's own repair would fix the POINTERS but leave the wedge
-    // behind, and the next `git rebase` attempt would fail outright ("a rebase is already in
-    // progress") instead of cleanly reaching the converging conflict mechanic.
-    const div = await wedgeMidRebase(topo);
-    assert.ok(isMidRebase(topo.b), "sanity: genuinely wedged before the move");
-
+    // The entry check cannot see the rebase through stale pointers; only the repair makes it visible.
+    await wedgeMidRebase(topo);
     const movedRoot = path.join(path.dirname(topo.b.root), `moved-${path.basename(topo.b.root)}`);
     await rename(topo.b.root, movedRoot);
     const movedBoard = path.join(movedRoot, BUNDLE_DIR);
 
     const result = await runSync(homes[0]!, ["--dir", movedRoot]);
-    // The healed wedge lets STEP 3 start a FRESH rebase, which re-hits the SAME same-doc conflict —
-    // resolved by the CONVERGING mechanic (U3b), a clean CONFLICT(5) terminal, never a raw
-    // "rebase already in progress" RUNTIME failure.
-    assert.ok(result.err, "expected the converging CONFLICT terminal");
-    assert.equal(result.err!.code, "CONFLICT");
-    assert.ok(result.err!.message.includes(div.docId), result.err!.message);
-    // Loud provisioning still applies on this (error) path too — rider 2 is not receipt-only.
-    assert.equal(result.err!.details?.repaired, `${movedBoard} — worktree pointers repaired`);
-
-    // And the heal genuinely ran: the worktree is no longer wedged mid-rebase.
-    const movedRepo: BoardRepo = { name: "B-moved", root: movedRoot, board: movedBoard };
-    assert.equal(isMidRebase(movedRepo), false, "the wedge was healed before the pull step reached it");
+    assert.equal(result.err?.code, "CONFLICT");
+    assert.equal(result.err?.details?.reason, "rebase_in_progress");
+    // The error path announces the repair too.
+    assert.equal(result.err?.details?.repaired, `${movedBoard} — worktree pointers repaired`);
+    assert.equal(isMidRebase({ name: "B-moved", root: movedRoot, board: movedBoard }), true, "the rebase is left alone");
   } finally {
     await cleanup();
     await topo.cleanup();

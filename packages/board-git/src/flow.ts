@@ -8,7 +8,7 @@ import path from "node:path";
 
 import {
   BOARD_BRANCH,
-  boardRefOf,
+  boardBranchOf,
   BOARD_REMOTE,
   BUNDLE_DIRS,
   bundleDirNameForProject,
@@ -17,9 +17,9 @@ import {
   repoTopLevel,
   runGit,
   withIgnoreEntries,
-  type ResolvedConflict,
   type BundleDirName,
 } from "./porcelain.js";
+import type { ResolvedConflict } from "./replay.js";
 import { BoardGitError } from "./errors.js";
 
 // ── ref probes ────────────────────────────────────────────────────────────────
@@ -46,9 +46,9 @@ export function localBranchExists(top: string, name: string): boolean {
   return runGit(top, ["rev-parse", "--verify", "--quiet", `refs/heads/${name}`]).status === 0;
 }
 
-/** The checkout's `refs/remotes/origin/<board branch>` sha, or `null` when it doesn't resolve (mirrors `unpushedCount`'s own check). */
-export function resolveOriginRef(boardPath: string): string | null {
-  const r = runGit(boardPath, ["rev-parse", "--verify", "--quiet", `refs/remotes/${boardRefOf(boardPath)}`]);
+/** The `refs/remotes/origin/<branch>` sha, or `null` when it doesn't resolve (mirrors `unpushedCount`'s own check). */
+export function resolveOriginRef(boardPath: string, branch: string = boardBranchOf(boardPath)): string | null {
+  const r = runGit(boardPath, ["rev-parse", "--verify", "--quiet", `refs/remotes/${BOARD_REMOTE}/${branch}`]);
   return r.status === 0 ? r.stdout.trim() : null;
 }
 

@@ -136,11 +136,54 @@ overlap. A sync that finds another one running waits up to 15 seconds, or about 
 deadline (the turn-end hook), then exits 0 with a skipped receipt: `status: skipped`,
 `reason: sync_busy`, `holder_pid`, `waited_ms`, and help saying the documents stay in the folder
 for the next sync. Document writes are ordered around the steps that move worktree files (stage and
-commit, rebase, abort, fast-forward), never inside them. A rebase a killed sync left is aborted by
-the next sync; a rebase a person started is refused with CONFLICT `reason: rebase_in_progress` and
-never touched. A lock whose holder is gone but cannot be reclaimed is CONFLICT
-`reason: lock_orphaned`, naming the lock to delete. Evidence:
-`packages/cli/test/sync-folder-lock.test.ts`.
+commit, replay and move, fast-forward), never inside them.
+
+Sync does not update a file in the board folder that was saved since its last commit, whichever program
+saved it: the edit is committed and sent, stays in place, or becomes a saved copy the receipt names.
+Git first writes the arriving files into a folder of sync's own, and sync then puts each in its place
+by a rename, right after a last look at the file there. A save is missed only in the instant between
+that look and that file's rename, or when a program opened the file before it and writes after it.
+If saves keep arriving, sync stops after 5 attempts with RUNTIME `reason: folder_kept_changing`
+(exit 1). A file Git ignores that a teammate's file or folder would replace is CONFLICT
+`reason: ignored_file_in_the_way` naming the `path` (exit 5) on a full sync and on `--pull-only`; a
+background pull leaves the board as it is and its command succeeds.
+
+Sync creates, replaces and removes files only through folders that are really in the board folder, never
+through a link, and only at paths Git itself checks out; what arrives outside a sparse area stays out,
+and ignored files there stay. An arriving file moves nothing when something else is in its place or on
+the way to it, or when two files need one place on this disk because it ignores letter case: CONFLICT
+`reason: path_taken` naming the `path` (exit 5). The help says to rename one of two files the board has, and never to move one out. A
+full sync first commits a file of your own that is there, which usually settles it as a conflict.
+
+Every file in the folder is always whole: the last commit's version, the arriving one, or a person's
+own. An update that cannot finish is undone and commits nothing (`reason: move_failed`, exit 1). One
+that was stopped is undone by the next sync, background pull or document write, before anything else.
+Undoing takes back only what the update itself did: a path that holds exactly the arriving version, or
+is absent where the teammate deleted it, goes back to the last commit. A file a person has since
+changed, shortened, emptied, renamed or deleted stays as they left it, and so does one they committed.
+While another branch is checked out, or a rebase, merge, cherry-pick, revert or `git am` is unfinished, a
+stopped update waits and nothing is touched; the next command after that undoes what is left of it.
+Until then sync commits and moves nothing there either, since the files may be the stopped update's: on
+another board's branch CONFLICT `reason: stopped_update_waits` naming the `branch` (exit 5). When another
+Git process keeps the undo from finishing, sync is GIT_BUSY (exit 1) and the next command finishes it.
+Until an update can be undone, for example while the folder cannot be written to, no sync or document
+write goes on. `--pull-only` and background pulls update the folder in this same way. Not covered: a
+document that had just arrived is not there again until the next sync brings it, and a program other
+than superbee that reads the folder after a stop sees arriving versions that no commit here has yet.
+A person's Git hooks do not run for the replay or the update.
+
+Local commits that include a merge are sent as they are when they already hold the shared board.
+Otherwise everything up to the newest merge is replayed as one commit, so an edit only the merge holds
+is kept.
+
+Sync never rebases in the board folder. A Git rebase it finds there, a person's or one an older
+version was killed in, is refused with CONFLICT `reason: rebase_in_progress` and left as it is; the
+help gives the commands that end it and says which edits they discard. An unfinished merge,
+cherry-pick, revert or `git am` there is CONFLICT `reason: unfinished_git_operation`, with the same kind of help.
+
+A lock whose holder is gone but cannot be reclaimed is CONFLICT `reason: lock_orphaned`, naming the
+lock to delete. Evidence: `packages/cli/test/sync-folder-lock.test.ts` and
+`packages/cli/test/sync-live-edits.test.ts`.
 
 ## Kind field types are additive
 

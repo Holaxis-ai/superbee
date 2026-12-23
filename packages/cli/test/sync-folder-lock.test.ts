@@ -1,6 +1,5 @@
 // One Git sync at a time per board folder, and document writes ordered around the steps that move
-// worktree files. Each "live sync" below is this process holding the folder lock while a rebase
-// sync started is stopped in the checkout: the state a running sync is in while it resolves a stop.
+// worktree files.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -18,7 +17,6 @@ import {
   modifyBoardDoc,
   commitBoard,
   pushBoard,
-  wedgeMidRebase,
   type TwoCloneTopology,
 } from "../../board-git/test/git-harness.js";
 import { sync } from "../src/commands/sync.js";
@@ -60,10 +58,11 @@ function note(id: string): string {
 
 const head = (topo: TwoCloneTopology) => git(topo.b.board, ["rev-parse", "HEAD"]).trim();
 
-test("a second sync never aborts the rebase a live sync is resolving: it skips and changes nothing", async () => {
+test("a second sync skips while another one runs, and changes nothing", async () => {
   const { topo, home, done } = await fixture();
   try {
-    await wedgeMidRebase(topo);
+    await divergeSameDoc(topo);
+    writeFileSync(path.join(topo.b.board, "notes/y1.md"), note("y1"));
     const before = head(topo);
     const result = await holdingFolderLock(topo, () => runSync(home, ["--dir", topo.b.root], Date.now() + 20_000));
     assert.equal(result.err, undefined, "a skipped sync is not an error");
@@ -72,88 +71,8 @@ test("a second sync never aborts the rebase a live sync is resolving: it skips a
     assert.equal(receipt.reason, "sync_busy");
     assert.equal(receipt.holder_pid, process.pid);
     assert.equal(receipt.sync, "Skipped: another superbee sync is running in this folder. Nothing changed.");
-    assert.equal(isMidRebase(topo.b), true, "the live sync's rebase is untouched");
     assert.equal(head(topo), before);
-  } finally {
-    await done();
-  }
-});
-
-test("a document written during a live sync's rebase stop is not erased by a second sync", async () => {
-  const { topo, home, done } = await fixture();
-  try {
-    await wedgeMidRebase(topo);
-    await modifyBoardDoc(topo.b, "tasks/seed-two", { frontmatter: { title: "WRITER EDIT" } });
-    await holdingFolderLock(topo, () => runSync(home, ["--dir", topo.b.root], Date.now() + 20_000));
-    assert.match(readFileSync(path.join(topo.b.board, "tasks/seed-two.md"), "utf8"), /WRITER EDIT/);
-  } finally {
-    await done();
-  }
-});
-
-test("a second sync never stages or commits into a live sync's rebase stop", async () => {
-  const { topo, home, done } = await fixture();
-  try {
-    await wedgeMidRebase(topo);
-    writeFileSync(path.join(topo.b.board, "notes/y1.md"), note("y1"));
-    const before = head(topo);
-    await holdingFolderLock(topo, () => runSync(home, ["--dir", topo.b.root], Date.now() + 20_000));
-    assert.equal(head(topo), before, "no commit landed on the stopped rebase");
     assert.equal(git(topo.b.board, ["ls-files", "notes/y1.md"]).trim(), "", "the new document stays unstaged");
-    assert.equal(isMidRebase(topo.b), true);
-  } finally {
-    await done();
-  }
-});
-
-test("a sync killed mid-rebase is healed by the next sync, and every document reaches origin", async () => {
-  const { topo, home, done } = await fixture();
-  try {
-    await wedgeMidRebase(topo);
-    writeFileSync(path.join(topo.b.board, "notes/y1.md"), note("y1"));
-    const first = await runSync(home, ["--dir", topo.b.root]);
-    assert.equal(first.err?.code, "CONFLICT", "the healed run converges the same-document conflict");
-    assert.equal(isMidRebase(topo.b), false);
-    const second = await runSync(home, ["--dir", topo.b.root]);
-    assert.equal(second.err, undefined, second.out);
-    assert.match(git(topo.origin, ["ls-tree", "-r", "--name-only", "board"]), /notes\/y1\.md/);
-  } finally {
-    await done();
-  }
-});
-
-test("a rebase a person started is refused, never aborted", async () => {
-  const { topo, home, done } = await fixture();
-  try {
-    await wedgeMidRebase(topo);
-    const marker = path.resolve(topo.b.board, git(topo.b.board, ["rev-parse", "--git-path", "superbee-sync-rebase"]).trim());
-    await rm(marker, { force: true });
-    const result = await runSync(home, ["--dir", topo.b.root]);
-    assert.equal(result.err?.code, "CONFLICT");
-    assert.equal(result.err?.details?.reason, "rebase_in_progress");
-    assert.match(result.err!.message, /a git rebase is in progress in .* that this sync did not start; finish it with `git rebase --continue` or `git rebase --abort`, then run `.*sync`/);
-    assert.equal(isMidRebase(topo.b), true);
-  } finally {
-    await done();
-  }
-});
-
-test("a marker a sync left after its rebase ended is cleared, so a later hand-started rebase is refused", async () => {
-  const { topo, home, done } = await fixture();
-  try {
-    const marker = path.resolve(topo.b.board, git(topo.b.board, ["rev-parse", "--git-path", "superbee-sync-rebase"]).trim());
-    writeFileSync(marker, "0\n");
-    // A pull-only run never rebases, so only the entry heal can clear the marker.
-    const clean = await runSync(home, ["--dir", topo.b.root, "--pull-only"]);
-    assert.equal(clean.err, undefined, clean.out);
-    assert.equal(existsSync(marker), false, "the stale marker is gone");
-    await divergeSameDoc(topo);
-    assert.notEqual(gitTry(topo.b.board, ["rebase", "origin/board"]).status, 0);
-    const before = head(topo);
-    const refused = await runSync(home, ["--dir", topo.b.root]);
-    assert.equal(refused.err?.details?.reason, "rebase_in_progress");
-    assert.equal(isMidRebase(topo.b), true, "the person's rebase is untouched");
-    assert.equal(head(topo), before);
   } finally {
     await done();
   }
@@ -179,6 +98,30 @@ test("under a deadline (the turn-end hook) a busy folder skips at once; an expli
     assert.equal(waited.err, undefined, waited.out);
     assert.notEqual(JSON.parse(waited.out).status, "skipped");
     assert.match(git(topo.origin, ["ls-tree", "-r", "--name-only", "board"]), /notes\/y1\.md/);
+  } finally {
+    await done();
+  }
+});
+
+test("a pull beside another command gives up on a folder that is busy, and the command still answers", async () => {
+  const { topo, home, done } = await fixture();
+  try {
+    writeFileSync(path.join(topo.a.board, "notes/theirs.md"), note("theirs"));
+    commitBoard(topo.a, "theirs");
+    pushBoard(topo.a);
+    const before = head(topo);
+    const list = () => new Promise<number | null>((resolve) => {
+      const env = isolatedUserEnv(home);
+      delete env.SUPERBEE_NO_AUTOPULL;
+      spawn("node", [CLI, "list", "--dir", topo.b.board], { env, stdio: "ignore" }).on("close", resolve);
+    });
+    await withSyncRootLock(topo.b.board, async () => {
+      assert.equal(await list(), 0);
+      assert.equal(head(topo), before, "it did not move the folder under the other step");
+    });
+    await rm(path.join(home, ".superbee-state"), { recursive: true, force: true });
+    assert.equal(await list(), 0);
+    assert.notEqual(head(topo), before, "a free folder is pulled");
   } finally {
     await done();
   }

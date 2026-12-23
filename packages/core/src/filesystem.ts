@@ -32,21 +32,28 @@ export interface FilesystemRuntime {
    * Run `body` holding the same root lock every document write to the bundle at `root` holds, so
    * an outside step that moves files under the bundle (a Git rebase, say) is ordered with writes.
    * `body` must not write through a backend for the same root: that write would wait on this lock.
+   * A lock still held after `waitMs` is a `FilesystemMutationLockError`, and `body` did not run.
    */
-  withRootMutationLock<T>(root: string, body: () => Promise<T>): Promise<T>;
+  withRootMutationLock<T>(root: string, body: () => Promise<T>, waitMs?: number): Promise<T>;
 }
 
-/** Each runtime retains its selected host; it never changes another consumer's defaults. */
-export function createFilesystemRuntime(policy?: FilesystemHostPolicy): FilesystemRuntime {
+/**
+ * Each runtime retains its selected host; it never changes another consumer's defaults.
+ * `beforeMutation` runs first whenever this runtime takes a root lock, for its backends' writes too.
+ */
+export function createFilesystemRuntime(policy?: FilesystemHostPolicy, beforeMutation?: (root: string) => void): FilesystemRuntime {
   const hostPolicy = captureFilesystemHostPolicy(policy);
   return Object.freeze({
-    backend: (root: string) => new FilesystemBackend(root, { hostPolicy }),
+    backend: (root: string) => new FilesystemBackend(root, { hostPolicy, ...(beforeMutation ? { beforeMutation } : {}) }),
     initBundle: (root: string, options?: InitBundleOptions) => initBundle(root, options, { hostPolicy }),
     withMutationLock: <T>(target: string, body: () => Promise<T>, options?: Omit<FilesystemMutationLockOptions, "hostPolicy">) =>
       withFilesystemMutationLock(target, body, { ...options, hostPolicy }),
     mutationLockPath: (target: string, portableRoot?: string) => filesystemMutationLockPath(target, portableRoot, hostPolicy),
-    withRootMutationLock: <T>(root: string, body: () => Promise<T>) =>
-      withFilesystemRootMutationLock(root, body, hostPolicy),
+    withRootMutationLock: <T>(root: string, body: () => Promise<T>, waitMs?: number) =>
+      withFilesystemRootMutationLock(root, async () => {
+        beforeMutation?.(root);
+        return body();
+      }, hostPolicy, waitMs),
   });
 }
 

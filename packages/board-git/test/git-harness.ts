@@ -19,7 +19,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile, unlink, realpath, readFile } from "node:fs/promises";
-import { mkdtempSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -533,11 +533,8 @@ export function isMidRebase(repo: BoardRepo): boolean {
 }
 
 /**
- * Plant a SAME-DOC divergence and then ACTUALLY start `rebase origin/board` in clone B, leaving its
- * board worktree WEDGED mid-rebase (`rebase-merge` present) — the crash/kill-mid-run state sync
- * entry must self-heal (adjudication C). The rebase carries the marker sync writes while its own
- * rebase runs, so it models a sync killed mid-rebase, not a rebase a person started by hand.
- * Returns the underlying divergence.
+ * Leave clone B's board stopped on a conflict in a rebase, as a person's own rebase does, and as an
+ * older superbee did when it was killed while it rebased in the board folder. Returns the divergence.
  */
 export async function wedgeMidRebase(topo: TwoCloneTopology, docId = "tasks/seed-one"): Promise<Divergence> {
   const d = await divergeSameDoc(topo, docId);
@@ -548,14 +545,7 @@ export async function wedgeMidRebase(topo: TwoCloneTopology, docId = "tasks/seed
   if (!isMidRebase(topo.b)) {
     throw new Error(`wedgeMidRebase: rebase exited ${r.status} but left no rebase-merge state`);
   }
-  markSyncStartedRebase(topo.b.board);
   return d;
-}
-
-/** Leave the marker sync's own rebase carries, so a rebase started here reads as a killed sync's. */
-export function markSyncStartedRebase(checkout: string): void {
-  const rel = git(checkout, ["rev-parse", "--git-path", "superbee-sync-rebase"]).trim();
-  writeFileSync(path.resolve(checkout, rel), "0\n");
 }
 
 // ── concurrent-sync / held index.lock fixture (adjudication B) ────────────────
@@ -616,4 +606,142 @@ export function publishNamedBoard(topo: TwoCloneTopology, name: string, marker?:
   git(seed, ["add", "-A"]);
   git(seed, ["commit", "--allow-empty", "-m", `board: declare ${name}`]);
   git(seed, ["push", "origin", name]);
+}
+
+/** The branch {@link plantPrivateBranch} makes: someone's own work in the board's clone. */
+export const PRIVATE_BRANCH = "private";
+
+/**
+ * Plant a branch in the board's clone that no sync may move or publish: the board's commits plus one
+ * that adds or replaces `files`. Returns its commit; the board stays checked out.
+ */
+export function plantPrivateBranch(board: string, files: Record<string, string>): string {
+  const on = git(board, ["symbolic-ref", "--short", "HEAD"]).trim();
+  git(board, ["checkout", "-q", "--no-track", "-b", PRIVATE_BRANCH]);
+  for (const [name, text] of Object.entries(files)) writeFileSync(path.join(board, name), text);
+  if (Object.keys(files).length > 0) {
+    git(board, ["add", "--", ...Object.keys(files)]);
+    git(board, ["commit", "-q", "-m", "private work"]);
+  }
+  const tip = git(board, ["rev-parse", "HEAD"]).trim();
+  git(board, ["checkout", "-q", on]);
+  return tip;
+}
+
+/** When another process acts in a board's clone: around the first (or `nth`) git call containing `call`. */
+export interface BranchSwitch {
+  when: "before" | "after";
+  call: string;
+  nth?: number;
+  /** True to act on the branch that is checked out instead of switching. */
+  stay?: boolean;
+  /** One more `git` command it runs then. */
+  then?: string;
+  /** What it does right after that call, if Git let it switch: commit its own `their-work.md`, or check the board out again. */
+  afterwards?: "commit" | "return";
+}
+
+/**
+ * Run `body` while another process checks out {@link PRIVATE_BRANCH} in `board`, leaving an untracked
+ * `private-draft.md`. Reports whether that git call came, whether Git let it switch, and the commit it
+ * made, if any.
+ */
+export async function withOtherProcess<T>(
+  board: string, at: BranchSwitch, body: () => Promise<T> | T,
+): Promise<{ result: T; reached: boolean; switched: boolean; theirs?: string }> {
+  const shim = mkdtempSync(path.join(tmpdir(), "board-git-switch-"));
+  const saved = process.env.PATH ?? "";
+  const on = git(board, ["symbolic-ref", "--short", "HEAD"]).trim();
+  const read = (name: string): string | undefined =>
+    existsSync(path.join(shim, name)) ? readFileSync(path.join(shim, name), "utf8").trim() || undefined : undefined;
+  const go = `${at.stay ? ":" : `g checkout -q ${PRIVATE_BRANCH}`}; echo $? > '${shim}/switched'; echo draft > '${board}/private-draft.md'; ${at.then === undefined ? "" : `g ${at.then}`}`;
+  const afterwards = {
+    commit: `echo work > '${board}/their-work.md'; g add their-work.md; g commit -q -m theirs && git -C '${board}' rev-parse HEAD > '${shim}/theirs'`,
+    return: `g checkout -q ${on}`,
+    none: ":",
+  }[at.afterwards ?? "none"];
+  writeFileSync(path.join(shim, "git"), `#!/bin/sh
+PATH='${saved}'
+g() { GIT_AUTHOR_NAME=other GIT_AUTHOR_EMAIL=o@example.invalid GIT_COMMITTER_NAME=other GIT_COMMITTER_EMAIL=o@example.invalid git -C '${board}' "$@" >&2; }
+now=
+case " $* " in *'${at.call}'*) echo >> '${shim}/seen'; [ "$(wc -l < '${shim}/seen')" -ne ${at.nth ?? 1} ] || now=1;; esac
+${at.when === "before" ? `[ -z "$now" ] || { ${go}
+}` : ""}
+git "$@"
+status=$?
+${at.when === "after" ? `[ -z "$now" ] || { ${go}
+}` : ""}
+[ -z "$now" ] || [ "$(cat '${shim}/switched')" != 0 ] || { ${afterwards}
+}
+exit $status
+`, { mode: 0o755 });
+  process.env.PATH = `${shim}${path.delimiter}${saved}`;
+  try {
+    const result = await body();
+    const theirs = read("theirs");
+    return { result, reached: read("switched") !== undefined, switched: read("switched") === "0", ...(theirs === undefined ? {} : { theirs }) };
+  } finally {
+    process.env.PATH = saved;
+    rmSync(shim, { recursive: true, force: true });
+  }
+}
+
+/** {@link withOtherProcess}, failing when the switch never happened, so a test cannot pass without it. */
+export async function withBranchSwitch<T>(board: string, at: BranchSwitch, body: () => Promise<T> | T): Promise<T> {
+  const { result, switched } = await withOtherProcess(board, at, body);
+  if (!switched) throw new Error(`the checkout never switched ${at.when} '${at.call}'`);
+  return result;
+}
+
+/**
+ * Run `body` while the shell script `act` runs once, right before the git call numbered `at` (from 1),
+ * or before every call whose arguments contain `at`. `$CALLER` in it is the process that called git. Resolves to the body's result, every git call the
+ * body made, and how often `act` ran.
+ */
+export async function withActionAtGitCall<T>(
+  act: string, at: number | string, body: () => Promise<T> | T,
+): Promise<{ result: T; calls: string[]; acted: number }> {
+  const shim = mkdtempSync(path.join(tmpdir(), "board-git-act-"));
+  const saved = process.env.PATH ?? "";
+  const [log, count, script, acted] = ["calls", "count", "act.sh", "acted"].map((name) => path.join(shim, name)) as [string, string, string, string];
+  writeFileSync(log, "");
+  writeFileSync(count, "0\n");
+  writeFileSync(acted, "");
+  writeFileSync(script, `${act}\n`);
+  const due = typeof at === "number" ? `[ "$n" -eq ${at} ]` : `case " $* " in *'${at}'*) ;; *) false;; esac`;
+  // One line per call: a commit's message travels on stdin, and no argument holds a newline.
+  writeFileSync(
+    path.join(shim, "git"),
+    `#!/bin/sh\nPATH='${saved}'\nread -r n < '${count}'; n=$((n + 1)); echo "$n" > '${count}'\necho "$*" >> '${log}'\nif ${due}; then echo x >> '${acted}'; env -u GIT_INDEX_FILE CALLER=$PPID sh '${script}' >&2; fi\nexec git "$@"\n`,
+    { mode: 0o755 },
+  );
+  process.env.PATH = `${shim}${path.delimiter}${saved}`;
+  try {
+    const result = await body();
+    const lines = (file: string) => readFileSync(file, "utf8").split("\n").filter(Boolean);
+    return { result, calls: lines(log), acted: lines(acted).length };
+  } finally {
+    process.env.PATH = saved;
+    rmSync(shim, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Make the next write of `file` in `board`, by whichever Git command, stop there: everything Git
+ * writes before it in path order is whole, and it and the rest are not reached. `act` then runs, with
+ * `$GIT` and `$CLI` for that Git process and the one that called it.
+ */
+export function stopGitAtFile(topo: TwoCloneTopology, repo: BoardRepo, file: string, act: string): void {
+  const [once, script] = [path.join(topo.dir, "stopped"), path.join(topo.dir, "stop.sh")];
+  rmSync(once, { force: true });
+  writeFileSync(script, `#!/bin/sh
+[ ! -e '${once}' ] || exec cat
+: > '${once}'; cat > /dev/null
+up() { ps -o ppid= -p "$1" | tr -d ' '; }
+GIT=$PPID; case "$(ps -o comm= -p $GIT)" in *git*) ;; *) GIT=$(up $GIT);; esac
+CLI=$(up $GIT)
+cd '${repo.board}' && { ${act}; }
+`, { mode: 0o755 });
+  writeFileSync(path.join(repo.root, ".git", "info", "attributes"), `${file} filter=stop\n`);
+  git(repo.board, ["config", "filter.stop.smudge", `'${script}'`]);
 }

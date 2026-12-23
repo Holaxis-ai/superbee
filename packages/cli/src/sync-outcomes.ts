@@ -915,19 +915,6 @@ export function syncVerbNotApplicable(flags: readonly string[], home: SyncHome, 
   });
 }
 
-/**
- * A git rebase in the board checkout that sync did not start (a person's own, or one an older
- * superbee left without the marker), which sync never aborts or drives. A rebase a killed sync
- * left is healed instead.
- */
-export function rebaseInProgressRefusal(folder: string, inv: CommandPrefix): CliError {
-  return new CliError(
-    "CONFLICT",
-    `a git rebase is in progress in ${commandToken(folder)} that this sync did not start; finish it with \`git rebase --continue\` or \`git rebase --abort\`, then run \`${inv} sync\``,
-    { details: { reason: "rebase_in_progress", folder, retryable: false } },
-  );
-}
-
 /** A board folder's sync lock whose holder is gone but which cannot be reclaimed automatically. */
 export function syncLockOrphaned(lockPath: string, pid: number | null): CliError {
   const lock = commandToken(lockPath);

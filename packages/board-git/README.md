@@ -9,9 +9,22 @@ Domain-neutral operations, typed results, and injected stores/adapters:
 
 - **Porcelain ops** (`src/porcelain.ts`): the ONE spawn wrapper (`runGit`/`runGitBytes`, plus the
   throw-on-failure `mustGit`) and the named ops — provisioning/self-heal, stage-and-commit,
-  converging fetch-rebase, ff-pull, push, `currentHead`, `countUncommitted`, `unpushedCount`.
+  fetch, push, `currentHead`, `countUncommitted`, `unpushedCount`.
   Channel constants (`BOARD_BRANCH`/`BOARD_REMOTE`/`BOARD_REF`/`BUNDLE_DIR`) are the
   `branch`-mode defaults of the BoardChannel seam (`src/channel.ts`).
+- **The replay** (`src/replay.ts`): `rebaseResolving` replays local commits onto the fetched board in
+  a private sparse worktree at `<git common dir>/superbee-replay`, saves the local version of each
+  conflicted file, then moves the board folder. It never rebases in the board folder. A rebase already
+  there is refused with its way out (`rebaseInProgress`), never finished or cancelled.
+- **The move** (`src/move.ts`): `moveBoard`, the one way the board folder and its branch reach another
+  commit, for the replay and for the pull that only fast-forwards (`fetchForPull`, then `fastForward`).
+  Git checks the arriving files out into a private folder in the worktree's Git directory, and each takes
+  its place by a rename. When a file was saved since the last commit nothing moves and the outcome is
+  `edited`: the caller commits and asks again. A record in the Git directory names the branch and the
+  two commits while files are being replaced; `settleStoppedMove` undoes a move that stopped, on that
+  branch only, taking back only paths that are exactly as the move leaves them. The host calls it under
+  the bundle root lock, before anything else that changes the folder. Nothing is committed or moved
+  while a record waits.
 - **Channel detection** (`src/channel.ts`, PR B): the `BoardChannel` union — `branch` (defaults
   `board`/`origin` from the porcelain constants), `in-tree`, `local-only` — and
   `detectBoardChannel`, a READ-ONLY classifier (injected remote probe for tests) that composes
@@ -37,7 +50,7 @@ Domain-neutral operations, typed results, and injected stores/adapters:
   (`~/.superbee-state/sync`, the CLI's private atomic writer). Plus the pure key/schema vocabulary
   (`bundleKey`, cursor/cache/marker types).
 - **Neutral engine helpers** (`src/engine.ts`): `retargetBoardInterior`,
-  `healStaleRebaseBeforeProvisioning`, `resolveBundleKey`, `toDeltaRows`, `singleActor`,
+  `wedgedBoardRebase`, `resolveBundleKey`, `toDeltaRows`, `singleActor`,
   `provisionAnnouncement`.
 - **Flow steps** (`src/flow.ts`, carved in A1 from the CLI's `commands/sync*.ts`): the named
   sync/establish engine steps — ref/tree probes, git-dir crash markers, the committed-folder

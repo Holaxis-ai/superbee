@@ -13,6 +13,8 @@ export interface FilesystemHostPolicy {
 
 export interface FilesystemBackendOptions {
   readonly hostPolicy?: FilesystemHostPolicy;
+  /** Runs inside the root lock before each write, for a host that also moves files under the root itself. */
+  readonly beforeMutation?: (root: string) => void;
 }
 
 function defaultFilesystemHostPolicy(): FilesystemHostPolicy {

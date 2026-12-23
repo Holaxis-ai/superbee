@@ -600,6 +600,18 @@ async function prove({ expectedDigest, expectedSource, scratch }) {
       assert.deepEqual(await readFixtureFile(saved), localBytes);
     }
 
+    // Both sides hold commits the other lacks and no document conflicts: the sync replays, and the next one starts clean.
+    const diverged = path.join(scratch, "standalone diverged");
+    await git(scratch, ["clone", "--no-local", "--branch", "board", "--config", "core.autocrlf=false", origin, diverged]);
+    await git(diverged, ["reset", "--hard", firstTip]);
+    await writeFile(path.join(diverged, "diverged.md"), "---\ntype: Note\ntitle: Diverged\n---\n\nMine.\n");
+    const replayed = await sync(diverged);
+    assert.deepEqual([replayed.committed, replayed.pushed], [1, 1]);
+    assert.deepEqual(await readFile(document(diverged)), upstreamBytes);
+    assert.equal((await sync(diverged)).sync, "already up to date");
+    assert.equal(await git(diverged, ["status", "--porcelain"]), "");
+    await git(diverged, ["push", "--force", "origin", `${upstreamTip}:${boardRef}`]);
+
     const writeState = path.join(scratch, "unused guarded update read state");
     const writeOptions = { cwd: scratch, env: { ...readEnv, SUPERBEE_BOARD_STATE_DIR: writeState } };
     const snapshot = await cli(["doc", "read", docId, "--dir", cloneC], writeOptions);

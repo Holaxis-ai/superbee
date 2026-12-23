@@ -4,7 +4,6 @@
 // named projections. Do not reintroduce a per-caller copy of the name-status parse or the
 // enrichment — porcelain.ts's `stageAndCommit`/`snapshotBundleCommit` share the same vocabulary
 // (`nameStatusRows`/`verbOf`/`describeDocChange`), which is why it lives there and is imported here.
-import { isBoardGitError } from "./errors.js";
 import {
   describeDocChange,
   isConceptDocPath,
@@ -15,7 +14,6 @@ import {
   verbOf,
   type DocChange,
   type DocVerb,
-  type FfPullHeads,
 } from "./porcelain.js";
 
 // ── the ONE ref-to-ref doc diff (changes-since + the receipt's origin delta) ──
@@ -96,16 +94,16 @@ export type ChangesSinceOutcome =
   | { ok: false; reason: "dangling" };
 
 /**
- * The enriched delta feed since a cursor token — {@link diffDocsBetween} over `<token>..HEAD`,
+ * The enriched delta feed since a cursor token: {@link diffDocsBetween} over `<token>..<to>`,
  * guarded by `git cat-file -e <token>^{commit}` so a rewritten-away cursor reports `dangling`
  * instead of a fatal `Invalid revision range` — the honest re-anchor path is the CURSOR module's
  * job.
  */
-export function changesSince(boardPath: string, token: string): ChangesSinceOutcome {
+export function changesSince(boardPath: string, token: string, to: string = "HEAD"): ChangesSinceOutcome {
   if (runGit(boardPath, ["cat-file", "-e", `${token}^{commit}`]).status !== 0) {
     return { ok: false, reason: "dangling" };
   }
-  return { ok: true, changes: diffDocsBetween(boardPath, token, "HEAD") };
+  return { ok: true, changes: diffDocsBetween(boardPath, token, to) };
 }
 
 // ── the receipt's origin-side delta (moved from the CLI's sync command, board-git A1) ─────────
@@ -121,29 +119,4 @@ export function changesSince(boardPath: string, token: string): ChangesSinceOutc
 export function originDocsBetween(boardPath: string, fromRef: string | null, toRef: string | null): DocChange[] {
   if (!fromRef || !toRef || fromRef === toRef) return [];
   return diffDocsBetween(boardPath, fromRef, toRef, { tolerateDiffFailure: true });
-}
-
-/**
- * Documents delivered by a successful ff-only pull of a pinned target. A post-merge hook can
- * append local commits before Git returns, so only the history through the target is incoming.
- */
-export function checkoutDocsBetween(boardPath: string, heads?: FfPullHeads): DocChange[] | null {
-  if (!heads) return null;
-  const { before, target, after } = heads;
-  try {
-    if (before === after) {
-      if (before === target) return [];
-      // An already-ahead checkout stays put. A hook can also reset HEAD to its old value.
-      return runGit(boardPath, ["merge-base", "--is-ancestor", target, before]).status === 0 ? [] : null;
-    }
-    if (target !== after) {
-      if (before === target) return null;
-      if (runGit(boardPath, ["merge-base", "--is-ancestor", before, target]).status !== 0) return null;
-      if (runGit(boardPath, ["merge-base", "--is-ancestor", target, after]).status !== 0) return null;
-    }
-    return diffDocsBetween(boardPath, before, target);
-  } catch (error) {
-    if (isBoardGitError(error)) return null;
-    throw error;
-  }
 }

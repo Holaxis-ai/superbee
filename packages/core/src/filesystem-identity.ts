@@ -315,19 +315,19 @@ export function createFilesystemMutationCoordinator(
   _port: FilesystemIdentityPort,
   root: string,
   hostPolicy?: FilesystemHostPolicy,
-): { run<T>(body: () => Promise<T>): Promise<T>; namespace(): string } {
+): { run<T>(body: () => Promise<T>, waitMs?: number): Promise<T>; namespace(): string } {
   const policy = captureFilesystemHostPolicy(hostPolicy);
   let lockRoot: string | undefined;
   const namespace = () => lockRoot ??= filesystemMutationLockRoot(root, policy);
   return Object.freeze({
     namespace,
-    async run<T>(body: () => Promise<T>): Promise<T> {
+    async run<T>(body: () => Promise<T>, waitMs?: number): Promise<T> {
       const key = await filesystemRootMutationKey(root);
       const lockRoot = namespace();
       const queueKey = `${lockRoot}:${key}`;
       const previous = rootMutationQueues.get(queueKey) ?? Promise.resolve();
       const run = previous.then(async () => {
-        const release = await acquireFilesystemIdentityLock(key, root, { portableRoot: root, lockRoot, hostPolicy: policy });
+        const release = await acquireFilesystemIdentityLock(key, root, { portableRoot: root, lockRoot, hostPolicy: policy, ...(waitMs === undefined ? {} : { waitMs }) });
         try { return await body(); } finally { await release(); }
       });
       const settled = run.then(() => {}, () => {});

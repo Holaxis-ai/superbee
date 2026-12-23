@@ -647,7 +647,7 @@ test("stalled fetch: a pull that runs out of its budget says it timed out, never
 });
 
 test("zero-at-the-fetch-boundary: a budget that decays to 0 AFTER the guard never reaches spawnSync (PR#24 MEDIUM)", async () => {
-  // The exact reported mechanism: the ffPull call site is guarded, but local ops run between the
+  // The exact reported mechanism: the pull's call site is guarded, but local ops run between the
   // guard and the `remaining()` evaluation of the fetch slice — a scripted clock passes every
   // guard (calls 1-4 stay at t0) and then jumps past the deadline, so the slice handed to the
   // fetch is EXACTLY 0. Node's spawnSync treats timeout:0 as NO timeout, so without the
@@ -667,7 +667,7 @@ test("zero-at-the-fetch-boundary: a budget that decays to 0 AFTER the guard neve
     const t0real = Date.now();
     let calls = 0;
     // Calls 1-4: deadline mint, entry guard, provision slice, post-provision guard — all at t0.
-    // Call 5+ (the ffPull slice and after): past the deadline → remaining() clamps to exactly 0.
+    // Call 5+ (the pull's slice and after): past the deadline → remaining() clamps to exactly 0.
     const scriptedNow = () => {
       calls += 1;
       return calls <= 4 ? t0real : t0real + budgetMs + 1_000;

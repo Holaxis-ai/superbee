@@ -686,7 +686,7 @@ test("plain bindings keep sync, pull/view, autopull, home, session-start, and in
   }
 });
 
-test("bound-board establish remains idempotent and explicit sync recovers a pending board", async () => {
+test("bound-board establish remains idempotent and explicit sync refuses a rebase in the bound board", async () => {
   const topo = await makeTwoCloneTopology();
   const home = await mkdtemp(path.join(tmpdir(), "superbee-bound-establish-home-"));
   try {
@@ -702,11 +702,10 @@ test("bound-board establish remains idempotent and explicit sync recovers a pend
       const publicHeadAfterFixture = boardHead(topo.a);
       await assert.rejects(
         () => inDir(topo.a.root, () => sync([], { stdout: () => {} })),
-        (err: unknown) => (err as { code?: string }).code === "CONFLICT",
+        (err: unknown) => (err as { details?: { reason?: string } }).details?.reason === "rebase_in_progress",
       );
-      assert.equal(isMidRebase(topo.b), false, "explicit bound sync cancels the unfinished board rebase before continuing");
-      assert.equal(git(topo.b.board, ["rev-parse", "--abbrev-ref", "HEAD"]).trim(), "board");
-      assert.equal(boardHead(topo.a), publicHeadAfterFixture, "bound recovery never uses the invoking public board");
+      assert.equal(isMidRebase(topo.b), true, "the rebase is left alone");
+      assert.equal(boardHead(topo.a), publicHeadAfterFixture, "the invoking public board is not used instead");
     });
   } finally {
     await topo.cleanup();
@@ -1542,12 +1541,11 @@ test("a binding naming another project's conventional path never provisions the 
   }
 });
 
-test("architecture keeps validation read-only and recovery explicit-sync-only", async () => {
+test("architecture keeps owner validation in one place", async () => {
   const root = path.resolve(import.meta.dirname, "..");
-  const [bundle, owner, recovery, attribution, autopull, sessionStart, home, syncSource] = await Promise.all([
+  const [bundle, owner, attribution, autopull, sessionStart, home, syncSource] = await Promise.all([
     readFile(path.join(root, "src", "bundle.ts"), "utf8"),
     readFile(path.join(root, "src", "bound-board-owner.ts"), "utf8"),
-    readFile(path.join(root, "src", "bound-board-recovery.ts"), "utf8"),
     readFile(path.join(root, "src", "board-attribution.ts"), "utf8"),
     readFile(path.join(root, "src", "autopull.ts"), "utf8"),
     readFile(path.join(root, "src", "commands", "session-start.ts"), "utf8"),
@@ -1557,12 +1555,6 @@ test("architecture keeps validation read-only and recovery explicit-sync-only", 
   assert.match(bundle, /validateBoundBoardOwner/);
   for (const source of [autopull, sessionStart, home, syncSource]) assert.doesNotMatch(source, /validateBoundBoardOwner/);
   assert.doesNotMatch(owner, /WeakMap/);
-  assert.doesNotMatch(owner, /abortStaleRebase/);
-  assert.match(recovery, /abortStaleRebase/);
-  for (const source of [bundle, attribution, autopull, sessionStart, home]) {
-    assert.doesNotMatch(source, /bound-board-recovery|recoverBoundBoardOwner/);
-  }
-  assert.match(syncSource, /recoverBoundBoardOwner/);
   assert.doesNotMatch(attribution, /import .*resolveBundleKey|process\.cwd\(/);
   assert.match(attribution, /stateKey/);
   assert.equal(existsSync(path.join(root, "src", "bound-board-owner.ts")), true);

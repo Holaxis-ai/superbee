@@ -176,7 +176,7 @@ test("sync staging cannot capture an active filesystem mutation lock", async () 
       const canonicalTarget = path.join(await fs.realpath(root), "doc.md");
       const lockPath = filesystemMutationLockPath(canonicalTarget, root);
       assert.ok(path.relative(root, lockPath).startsWith(".."), "lock must not live in the board worktree");
-      assert.equal(stageAndCommit(root).committed, true);
+      assert.equal(stageAndCommit(root, { branch: git(root, ["symbolic-ref", "--short", "HEAD"]).trim() }).committed, true);
       assert.deepEqual(git(root, ["ls-tree", "-r", "--name-only", "HEAD"]).split("\n"), ["doc.md", "index.md"]);
       assert.doesNotMatch(git(root, ["show", "--format=", "--name-only", "HEAD"]), /agentstate|owner\.json/);
     } finally {

@@ -8,15 +8,17 @@ import {
 } from "@superbee/core";
 import { FileJournaledBackend, type FileJournaledBackendOptions } from "@superbee/core/file-journaled-backend";
 import { filesystemPushRoleLocks, type FilesystemPushRoleOptions } from "@superbee/core/filesystem-push-role";
+import { settleStoppedMove } from "@superbee/board-git";
 import { currentFilesystemHost } from "./runtime-context.js";
 const runtimes = new WeakMap<object, FilesystemRuntime>();
 let defaultRuntime: FilesystemRuntime | undefined;
+/** Whatever takes a root lock first puts back what a sync stopped part way left in that folder. */
 export function cliFilesystemRuntime(): FilesystemRuntime {
   const host = currentFilesystemHost();
-  if (!host) return (defaultRuntime ??= createFilesystemRuntime());
+  if (!host) return (defaultRuntime ??= createFilesystemRuntime(undefined, settleStoppedMove));
   let runtime = runtimes.get(host);
   if (!runtime) {
-    runtime = createFilesystemRuntime(host);
+    runtime = createFilesystemRuntime(host, settleStoppedMove);
     runtimes.set(host, runtime);
   }
   return runtime;

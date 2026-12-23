@@ -8,7 +8,8 @@ import { configuredBundle } from "../../filesystem-runtime.js";
 // diagnostics name the recorded actor string verbatim and a git REF — never a hostname, a person,
 // a "teammate", or a machine.
 import {
-  boardRefOf,
+  BOARD_REMOTE,
+  boardBranchOf,
   resolveOriginRef,
   runGit,
 } from "@superbee/board-git";
@@ -80,19 +81,19 @@ const INACTIVE_POLICY: ClaimPolicy = {
  * failure reading the bundle: a CONFLICT terminal must still report its conflicts, so this
  * enrichment can never become the reason the report is lost.
  */
-export async function loadClaimPolicy(boardPath: string): Promise<ClaimPolicy> {
+export async function loadClaimPolicy(boardPath: string, onBranch?: string): Promise<ClaimPolicy> {
   try {
-    const originSha = resolveOriginRef(boardPath);
+    const branch = onBranch ?? boardBranchOf(boardPath);
+    const originSha = resolveOriginRef(boardPath, branch);
     if (originSha === null) return INACTIVE_POLICY;
     const bundle = configuredBundle(boardPath);
     const [registry, okfVersion] = await Promise.all([loadKinds(bundle), readBundleOkfVersion(bundle)]);
     if (registry.kinds.size === 0) return INACTIVE_POLICY;
 
-    // The upstream ref the converging mechanic keeps content from — the claim's actual arbiter.
-    const upstreamRef = boardRefOf(boardPath);
     const resolved = new Map<string, KindClaimCoordinates | undefined>();
     return {
-      provenance: `${upstreamRef}@${originSha}`,
+      // The upstream the converging mechanic keeps content from: the claim's actual arbiter.
+      provenance: `${BOARD_REMOTE}/${branch}@${originSha}`,
       forType(type: unknown): KindClaimCoordinates | undefined {
         const name = typeof type === "string" ? type.trim() : "";
         if (name === "") return undefined;
@@ -103,7 +104,7 @@ export async function loadClaimPolicy(boardPath: string): Promise<ClaimPolicy> {
         return resolved.get(name);
       },
       upstreamFrontmatter(relPath: string): Record<string, unknown> | undefined {
-        const shown = runGit(boardPath, ["show", `${upstreamRef}:${relPath}`]);
+        const shown = runGit(boardPath, ["show", `${originSha}:${relPath}`]);
         if (shown.status !== 0) return undefined;
         try {
           return parseMarkdown(shown.stdout, relPath).frontmatter as Record<string, unknown>;

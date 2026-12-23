@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { promises as fs } from "node:fs";
+import { promises as fs, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -50,6 +50,38 @@ test("configured runtimes snapshot host members, retain initialized backends, an
     a.withMutationLock(target, async () => assert.equal((await fs.readdir(path.dirname(a.mutationLockPath(target)))).length, 1)),
     b.withMutationLock(target, async () => assert.equal((await fs.readdir(path.dirname(b.mutationLockPath(target)))).length, 1)),
   ]);
+});
+
+test("a runtime's beforeMutation runs inside the root lock before every write, and can stop it", async (t) => {
+  const dir = await fs.mkdtemp(path.join(tmpdir(), "sb-host-before-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const root = path.join(dir, "bundle");
+  const file = path.join(root, "x.md");
+  let before = (): void => {};
+  const runtime = createFilesystemRuntime(policy(dir, "a"), (given) => {
+    assert.equal(given, root);
+    before();
+  });
+  const backend = (await runtime.initBundle(root, { okfVersion: "0.1" })).backend!;
+  const seen = await runtime.backend(root).write("x", { id: "x", frontmatter: { type: "Note" }, body: "first" });
+  before = () => writeFileSync(file, "---\ntype: Note\n---\nput back\n");
+  await assert.rejects(runtime.backend(root).write("x", { id: "x", frontmatter: { type: "Note" }, body: "second" }, { expectedVersion: seen }), { name: "VersionConflict" });
+  assert.match(await fs.readFile(file, "utf8"), /put back/, "the version check sees what it did");
+  before = () => { throw new Error("not now"); };
+  await assert.rejects(runtime.backend(root).write("x", { id: "x", frontmatter: { type: "Note" }, body: "third" }), /not now/);
+  await assert.rejects(runtime.withRootMutationLock(root, async () => assert.fail("it ran")), /not now/);
+  assert.match(await fs.readFile(file, "utf8"), /put back/);
+  assert.ok(await backend.exists("x"), "a read does not run it");
+  before = () => {};
+  await runtime.withRootMutationLock(root, () => assert.rejects(new Promise((resolve, reject) => {
+    // Another process holds it: this one's own queue is not what is timed.
+    const child = spawnSync(process.execPath, ["--import", "./test/ts-loader.mjs", "--input-type=module", "-e", `
+      import { createFilesystemRuntime } from "./src/filesystem.ts";
+      const host = { runtimeLockParent: () => ${JSON.stringify(dir)}, runtimeOwnerKey: () => "a", enforcePrivateMode: true, isTransientOpenError: () => false, isReplacementConflict: () => false, isDirectoryContentionError: () => false };
+      await createFilesystemRuntime(host).withRootMutationLock(${JSON.stringify(root)}, async () => {}, 50).then(() => process.exit(0), (e) => { console.log(e.name); process.exit(3); });
+    `], { encoding: "utf8" });
+    child.status === 0 ? resolve(null) : reject(new Error(child.stdout.trim()));
+  }), /FilesystemMutationLockError/));
 });
 
 test("backend and publication raw observations retain their own captured open classification", async (t) => {
