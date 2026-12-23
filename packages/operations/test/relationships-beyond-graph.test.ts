@@ -80,28 +80,38 @@ test("over the graph's ceiling a local door pages through its edge source, from 
         relationshipScope: SCOPE,
         edgeSource: (_, selection, scan) => index.edgeSource({ ...scan, ...(selection && { selection }) }),
       });
-      for (const n of [0, 1, 2, 10, 44, 1_099]) {
+      const indexedPages = async (n: number) => {
         const id = linkedId(n);
         // Core's page reader over the same edges, read whole.
         const whole = await relationshipPage(memory, id, 10_000);
         assert.equal(whole.status, "ready");
-        const expected = whole.status === "ready"
-          ? whole.rows.map(({ documentId, title, label, direction }) => ({ documentId, title: (title?.trim() || documentId).slice(0, 256), label: label.slice(0, 256), direction }))
-          : [];
-        for (const reader of [ports, disk]) {
-          const answers = await pages(reader, id);
-          assert.ok(answers.every((answer) => answer.ok), id);
-          assert.deepEqual(answers.flatMap((answer) => answer.data!.links), expected, id);
-          for (const answer of answers.slice(0, -1)) {
-            assert.equal(answer.data!.links.length, 30);
-            assert.equal(answer.data!.next!.bundleId, SCOPE);
-          }
+        const expected = whole.rows.map(({ documentId, title, label, direction }) => ({
+          documentId, title: (title?.trim() || documentId).slice(0, 256), label: label.slice(0, 256), direction,
+        }));
+        const answers = await pages(disk, id);
+        assert.ok(answers.every((answer) => answer.ok), id);
+        assert.equal(answers.length, Math.ceil(expected.length / 30), id);
+        assert.deepEqual(answers.flatMap((answer) => answer.data!.links), expected, id);
+        for (const answer of answers.slice(0, -1)) {
+          assert.equal(answer.data!.links.length, 30);
+          assert.equal(answer.data!.next!.bundleId, SCOPE);
         }
-      }
+        return answers;
+      };
       const run = (input: unknown) => relationships.answer(input, ports, context()) as Promise<Answer>;
+      // The folder reader scans every file per page. Exercise each pagination shape once.
+      const partial = await indexedPages(0);
+      assert.ok(partial.length > 1 && partial.at(-1)!.data!.links.length < 30);
+      assert.deepEqual(await pages(ports, linkedId(0)), partial);
+      // A seek names the folder, so the fallback can finish a read started on disk.
+      const full = await indexedPages(1);
+      assert.equal(full.at(-1)!.data!.links.length, 30);
+      assert.deepEqual(await run({ documentId: linkedId(1), cursor: full.at(-2)!.data!.next }), full.at(-1));
+      for (const n of [2, 10, 44]) await indexedPages(n);
+      assert.deepEqual(await pages(ports, linkedId(1_099)), await indexedPages(1_099));
+
       assert.equal((await run({ documentId: "ghost/missing-1" })).error?.code, "document_not_found");
-      const first = await run({ documentId: linkedId(0) });
-      const next = first.data!.next!;
+      const next = partial[0]!.data!.next!;
       assert.equal((await run({ documentId: linkedId(0), cursor: { ...next, bundleId: "local-other" } })).error?.code, "invalid_input");
       assert.equal((await run({ documentId: linkedId(1), cursor: next })).error?.code, "invalid_input");
       // A graph cursor is the graph's: refused as the graph refuses this bundle.
