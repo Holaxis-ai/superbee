@@ -101,7 +101,7 @@ import {
   type HeldFile,
   type ProjectionRecord,
 } from "./sync-scan.js";
-import { digestOf, readPlaced, replaceGuarded, ROOT_INDEX } from "./projection.js";
+import { digestOf, readPlaced, replaceGuarded, ROOT_INDEX, UNSAFE_PLACE } from "./projection.js";
 import { refuseTreePrivateState } from "../private-state-publication.js";
 import { unstorableRoot, adoptHostRoot, moveRootBase, readRootFile, rootConflict, settleRootSent, syncRoot, type HostRoot, type RootStepReport } from "./root-sync.js";
 import { declaredHostedSyncGate, runHostedSyncGate, SYNC_GATE_CONFIG, type HostedGateDeclaration } from "../commands/sync/gate.js";
@@ -1597,7 +1597,7 @@ async function runSync(binding: CheckoutBinding, values: HostedValues, deps: Hos
       unsettled: await store.listIntents(UNSETTLED_STATES),
       acknowledged: outcome.acknowledged,
       deleted: inbound,
-      held: [...currentHolds.map(h => ({ id: h.publication.id, path: `${h.publication.id}.md`, reason: "not_sendable" as const, message: "initial Artifact record placement is held; original request was not sent" })), ...scan.held.filter(row => !blobOutcome.rows.some(blob => blob.key === row.id && blob.key === row.path)), ...exported.held.filter(row => !scan.held.some(seen => seen.path === row.path)), ...(blobs?.held.filter(row => !blobOutcome.rows.some(blob => blob.key === row.key)).map(row => ({ id: row.key, path: row.key, reason: row.reason, message: row.message })) ?? []), ...unsafeIdRows(session.unsafeIds), ...unstorableHeld(pulled.unstorable)],
+      held: [...currentHolds.map(h => ({ id: h.publication.id, path: `${h.publication.id}.md`, reason: "not_sendable" as const, message: "initial Artifact record placement is held; original request was not sent" })), ...scan.held.filter(row => !blobOutcome.rows.some(blob => blob.key === row.id && blob.key === row.path)), ...exported.held, ...(blobs?.held.filter(row => !blobOutcome.rows.some(blob => blob.key === row.key)).map(row => ({ id: row.key, path: row.key, reason: row.reason, message: row.message })) ?? []), ...unsafeIdRows(session.unsafeIds), ...unstorableHeld(pulled.unstorable)],
       blocked: outcome.collisions,
       accessWithdrawn: outcome.accessWithdrawn,
       notSent: outcome.notSent,
@@ -1772,7 +1772,7 @@ function preview(content: string | null): { content: string | null; truncated: b
 async function fileNow(folder: string, file: string): Promise<Buffer | null> {
   const read = await readPlaced(folder, file);
   if (read.state !== "unsafe") return read.state === "present" ? read.bytes : null;
-  throw new CliError("CONFLICT", `${file} is not a plain file, or is under something that is not a folder, so nothing changed`, {
+  throw new CliError("CONFLICT", `${file} ${UNSAFE_PLACE}; nothing was changed`, {
     details: { reason: "unsafe_path", file },
     help: "move what is there out of the folder, then run the command again",
   });

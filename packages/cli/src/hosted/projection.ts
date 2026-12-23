@@ -296,6 +296,8 @@ export async function parentUnsafe(folder: string, file: string): Promise<boolea
   return false;
 }
 
+export const UNSAFE_PLACE = "is not a plain file that can be read, or is under something that is not a folder";
+
 /**
  * What is at a document's path in the folder. Only `missing` can mean that a person deleted it: a link,
  * a folder, an unreadable file, or a link or file on the way there is `unsafe`, whatever a read through it finds.

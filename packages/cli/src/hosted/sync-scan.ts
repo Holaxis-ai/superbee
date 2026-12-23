@@ -36,7 +36,7 @@ import { commandToken } from "../command-text.js";
 import { cliInvocation } from "../invocation.js";
 import { readUserStateFile, writeUserStateFileAtomic0600 } from "../user-state.js";
 import { checkoutDir } from "./binding.js";
-import { digestOf, ensureParentInside, parentUnsafe, placeNew, PLACEMENT_TEMP, readPlaced, replaceGuarded, ROOT_INDEX, UnsafePlacementError } from "./projection.js";
+import { digestOf, ensureParentInside, parentUnsafe, placeNew, PLACEMENT_TEMP, readPlaced, replaceGuarded, ROOT_INDEX, UNSAFE_PLACE, UnsafePlacementError } from "./projection.js";
 
 import { captureTrackedBlobChanges, type BlobCaptureContext } from "./blob-sync.js";
 
@@ -849,9 +849,13 @@ export async function scanCheckout(context: ScanContext): Promise<ScanReport> {
       report.held.push(held(id, rel, "unsafe_path", `${rel} cannot be a document id (${(error as Error).message})`));
       continue;
     }
-    seen.add(id);
     const file = path.join(folder, rel);
-    const bytes = await fs.readFile(file);
+    const at = await readPlaced(folder, file);
+    // Gone, or no longer a plain file, since the walk: the pass over recorded documents below judges it.
+    if (at.state === "unsafe") report.held.push(held(id, rel, "unsafe_path", `${rel} ${UNSAFE_PLACE}, so sync cannot read it`));
+    if (at.state !== "present") continue;
+    seen.add(id);
+    const { bytes } = at;
     const digest = digestOf(bytes);
     const entry = projection.files[id];
     if (entry && !entry.deleted && entry.digest === digest) continue;
@@ -944,7 +948,7 @@ export async function scanCheckout(context: ScanContext): Promise<ScanReport> {
     if (state === "unsafe") {
       // The walk already reported a link or a file; a folder it only went into.
       if (!report.held.some((row) => rel === row.path || rel.startsWith(`${row.path}/`))) {
-        report.held.push(held(id, rel, "unsafe_path", `${rel} is not a plain file, or is under something that is not a folder, so sync cannot tell whether '${id}' was deleted`));
+        report.held.push(held(id, rel, "unsafe_path", `${rel} ${UNSAFE_PLACE}, so sync does not take '${id}' as deleted`));
       }
       continue;
     }
@@ -1147,7 +1151,7 @@ export async function exportCheckout(
     const next = Buffer.from(head.raw, "utf8");
     const at = await readPlaced(folder, file);
     if (at.state === "unsafe") {
-      report.held.push(held(head.id, rel, "unsafe_path", `${rel} is not a plain file, or is under something that is not a folder, so sync does not place it`));
+      report.held.push(held(head.id, rel, "unsafe_path", `${rel} ${UNSAFE_PLACE}, so sync does not place it`));
       continue;
     }
     const found = at.state === "present" ? at.bytes : null;
