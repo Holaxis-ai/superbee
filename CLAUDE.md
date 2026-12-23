@@ -83,14 +83,15 @@ shipping gate. Reviews and research reuse that evidence and run only their named
 
 The orchestrator or solo agent verifies commit scope and provenance, integrates builder commits,
 pushes the feature branch once, and promptly opens an in-scope PR for authorized implementation.
-Ensure CI is running on that exact SHA. Dispatch `CI tests` only when no PR will exist promptly.
+Confirm PR CI covers that head against its base. Dispatch `CI tests` only when no PR will exist
+promptly.
 Do not rerun valid builder evidence merely to duplicate it. If evidence is missing, stale, or from
 a changed tree, rerun the smallest relevant smoke.
 
-CI on the pushed SHA is the shipping verdict. A local lane or `npm run check` is never reported as
-that verdict. After applicable independent review, QA, and required PR checks pass, enqueue the PR
-and monitor the protected merge queue through merge. Respect any human hold or explicitly narrower
-authorization.
+Full CI on the merge candidate is the shipping verdict. PR checks establish queue eligibility. A
+local lane or `npm run check` is never reported as that verdict. After applicable independent
+review, QA, and required PR checks pass, enqueue the PR and monitor the protected merge queue
+through merge. Respect any human hold or explicitly narrower authorization.
 
 Detailed branch, commit, lane, generated-artifact, mutation-testing, integration, and review policy
 lives in [docs/maintainers.md](docs/maintainers.md).

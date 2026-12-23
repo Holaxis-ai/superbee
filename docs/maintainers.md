@@ -41,7 +41,7 @@ Ownership follows the verb, not the runtime or the task packet.
 | Builder | Implement one claim, run its pre-commit evidence, commit the coherent unit | Push, open PRs, sync the project bundle, dispatch CI, publish, release, or merge |
 | Orchestrator or solo agent | Verify commit identity and scope, integrate commits, push once and open an in-scope PR for authorized implementation, dispatch CI for the integrated SHA, and take an eligible PR through the protected merge queue | Re-run valid builder evidence as ceremony, rewrite a builder's commit, or bypass required reviews, QA, checks, or the merge queue |
 | Reviewer / QA | Inspect the exact target, attack the named risk, and record the result | Move the target while reviewing it or substitute broad reruns for a focused probe |
-| CI | Decide whether the pushed SHA passes the full repository gate | Author policy or repair a failing change |
+| CI | Check PR eligibility and fully qualify the integrated candidate | Author policy or repair a failing change |
 | Human maintainer | Set or narrow implementation scope, place a hold on delivery, and authorize other external or destructive operations | Delegate release, publication, deployment, or other authority by implication |
 
 A sub-agent commit is the handoff. The orchestrator checks its parent, diff, message, and evidence;
@@ -93,7 +93,7 @@ builder authority to push, open PRs, sync, dispatch CI, publish, release, or mer
 
 ## Checks and CI
 
-CI on the pushed SHA is the authoritative gate. During implementation, run the smallest lane that
+The merge queue fully qualifies the integrated revision. During implementation, run the smallest lane that
 owns the affected behavior. `npm run check` is the fullest local stand-in only when CI is
 unavailable; the pre-commit smoke is not the full gate.
 
@@ -115,28 +115,30 @@ command retains checks for bundled/Vite packages and any additional or newly int
 only an identical `tsc --noEmit` check is satisfied by the preceding compilation. Standalone
 `npm run typecheck` remains available without relying on a preceding root build.
 
-Two validations exist, and each needs exactly one run. PR validation (`pull_request`) proves the
-proposed change against its base before merge. Release-source validation is the newest recorded
-`CI required lanes` verdict on the exact tagged commit — ordinarily the merge-queue run, because
-`main` moves to the exact commit the queue tested; `release.yml` consumes that verdict fail-closed
-instead of rerunning CI. A push to `main` does not run CI again. For a commit that reached `main`
-another way, dispatch `CI tests` on it before tagging. The maintainer, orchestrator, or solo agent
-opens the PR immediately after the branch push so its run starts pre-merge validation. Dispatch
-`CI tests` on a branch only when no PR will exist promptly, since a PR run and a branch dispatch on
-the same SHA duplicate coverage. Every proof checkout binds `github.sha` explicitly. Queue runs do
-not cancel each other through PR cancellation rules.
+Open the PR promptly so CI checks its test merge against the base. For a same-repository
+PR targeting `main` with both author and sender identified as users, the runtime matrix and
+macOS proofs run in the queue. The smoke job runs `typecheck:after-build` on these PRs.
+Forks, bots, other targets and incomplete event information retain all lanes. Dispatch
+`CI tests` on a branch only when no PR will exist promptly.
 
-One gate job reports a single verdict, `CI required lanes`, which the merge queue and branch
-protection require. It fails unless every lane succeeded.
+Every merge candidate and manual run gets every lane. The required `CI required lanes` job
+checks the exact expected results, including both planned skips on lighter PRs. Missing,
+unexpected, failed and canceled results block that gate. Each proof checkout binds `github.sha`.
+Only PR runs cancel superseded work.
 
-| Lane | Local command | CI job | Node |
-| --- | --- | --- | --- |
-| runtime | `npm run ci:runtime-cli` (4 shards) and `npm run ci:runtime-common` | `runtime` | 22, 26 |
-| aliasing-host | `npm run ci:aliasing-host` | `aliasing-host` | 24.22.1 |
-| distribution and scripts | `npm run ci:distribution` and `npm run ci:scripts` | `distribution` | 24.22.1 |
-| browser | `npm run ci:browser` | `browser` | 24.22.1 |
-| smoke-node-22 | workflow only | `smoke-node-22` | 22.14.0 |
-| windows-installed | workflow only | `windows-installed` | 22.17.0 |
+`main` advances to the tested queue commit. No additional CI runs on that push. Before tagging
+a commit that reached main another way, dispatch `CI tests` on main. Release requires the newest
+full queue or manual attempt of `ci-tests.yml` on the tagged SHA and its successful gate.
+A green PR cannot qualify a release.
+
+| Lane | Local command | CI job | Node | Lighter PR |
+| --- | --- | --- | --- | --- |
+| runtime | `npm run ci:runtime-cli` (4 shards) and `npm run ci:runtime-common` | `runtime` | 22, 26 | queue only |
+| aliasing-host | `npm run ci:aliasing-host` | `aliasing-host` | 24.22.1 | queue only |
+| distribution and scripts | `npm run ci:distribution` and `npm run ci:scripts` | `distribution` | 24.22.1 | runs |
+| browser | `npm run ci:browser` | `browser` | 24.22.1 | runs |
+| smoke-node-22 | workflow only | `smoke-node-22` | 22.14.0 | runs |
+| windows-installed | workflow only | `windows-installed` | 22.17.0 | runs |
 
 On each Node version the `runtime` job runs four CLI shards and one common part. Each shard
 builds, then assigns the caller's discovered test files by descending estimated duration to the least-loaded shard, with
@@ -222,7 +224,7 @@ CI coverage and broader local reproduction commands by reach (not the default bu
 | `scripts/okf-upstream-watch.*` or `.github/workflows/okf-upstream-watch.yml` | `npm run ci:scripts`; a live `node scripts/okf-upstream-watch.mjs --dry-run` |
 
 A CI topology change must update the lane table above in the same unit; never add path skipping
-without a separately reviewed fail-closed classifier. Automatic CI runs on Linux
+without a separately reviewed fail-closed classifier. Full CI runs on Linux
 plus the `aliasing-host` lane, which runs `npm run ci:aliasing-host` on macOS with
 `SUPERBEE_TEST_EXPECT_ALIASING_HOST=1` (the Linux runtime jobs set `0`) so tests whose native
 branch needs a case-aliasing filesystem execute and fail closed on a mismatched host. The lane's
@@ -386,9 +388,9 @@ merged to `main`, then the tag `v<version>` on main's tip. Pushing the tag publi
 agents push one only when a human with release authority asks.
 
 `release.yml` has two jobs that matter. `build` is the only job that runs repository code, with
-`contents: read` and `checks: read` only. It requires the tag to be main's tip and to equal `v`
-plus the one version, every package's npm channel tag to move forward, and the recorded
-`CI required lanes` success on that commit. It then builds once, runs the operations, view-host and publisher
+`contents: read` and `actions: read` only. It requires the tag to be main's tip and to equal `v`
+plus the one version, every package's npm channel tag to move forward, and full CI
+qualification on that commit. It then builds once, runs the operations, view-host and publisher
 tests and the packed-artifact proofs, packs all eight tarballs and records their SHA-256 digests.
 `publish` runs in the `release` environment with no checkout. It re-checks every digest, attests
 all eight tarballs, and publishes them in dependency order (core, operations, view-host,
