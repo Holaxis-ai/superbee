@@ -668,6 +668,24 @@ test("FS3d nothing recorded earlier is sent past what now stands at the document
   }
 });
 
+test("FS3d2 a change the host refused earlier waits for what is in its place, and the receipt names that, not the refusal", async () => {
+  const h = await harness();
+  await unlink(fileOf(h, "notes/alpha"));
+  h.host.hook = (call) => (call.route === "delete" ? { kind: "respond", status: 403, body: { error: "access_denied" } } : undefined);
+  await fails(h);
+  h.host.hook = undefined;
+  await mkdir(fileOf(h, "notes/alpha"));
+  await writeDoc(h, "notes/beta", "Beta", "Still syncs.\n");
+  const { error, receipt } = await fails(h);
+  assert.equal(error.code, "CONFLICT");
+  assert.equal(rowFor(receipt, "notes/alpha")?.reason, "unsafe_path");
+  assert.equal(rowFor(receipt, "notes/beta")?.state, "committed");
+  assert.ok(h.host.docs.has("notes/alpha"));
+  await rm(fileOf(h, "notes/alpha"), { recursive: true });
+  await ok(h);
+  assert.equal(h.host.docs.has("notes/alpha"), false);
+});
+
 test("FS3e a hold for any other reason, or on another file of the same name, does not keep a recorded change back", async () => {
   const h = await harness();
   await writeDoc(h, "readme", "Readme", "One.\n");

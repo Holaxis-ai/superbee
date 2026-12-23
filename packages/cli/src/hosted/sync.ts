@@ -80,7 +80,7 @@ import { hostedFailure, type createHostedSyncClient } from "./client.js";
 import { connectCheckout } from "./account.js";
 import { storeOkfVersion, withIdleCheckoutStore } from "./checkout-store.js";
 import { bundleAbsent } from "./refusals.js";
-import { buildRows, BUSY_REFUSAL_CODES, countRows, isUnstorableRow, receiptFailure, rowsFailure, storeOpenFailure, assertStoreReadable, unstorableHeld, unstorableHelp, type NotSentReason, type SyncRow } from "./sync-rows.js";
+import { buildRows, BUSY_REFUSAL_CODES, countRows, isKeptBack, isUnstorableRow, receiptFailure, rowsFailure, storeOpenFailure, assertStoreReadable, unstorableHeld, unstorableHelp, type NotSentReason, type SyncRow } from "./sync-rows.js";
 import {
   walk,
   exportCheckout,
@@ -813,12 +813,9 @@ async function pushChanges(session: Session, deps: HostedSyncDeps, acceptDeletes
     },
     stream: (route, input, signal) => session.carrier.stream(route, input, signal),
   };
-  // A change recorded by an earlier run waits too while something else is in the document's place, unless
-  // the host may have it already: that one is looked up, and sent again if it never arrived.
-  const sendable = (row: IntentRecord) => !obstructed.has(row.target) || (row.attempts > 0 && row.state !== "refused");
   // A fixed target set spans resume, folded successors and every retry pass. The native journal
   // retains deferred requests; neither the caller nor a transport invents replacement identities.
-  const candidates = (await store.listIntents(UNSETTLED_STATES)).filter(sendable).sort((a, b) => Number(b.attempts > 0) - Number(a.attempts > 0));
+  const candidates = (await store.listIntents(UNSETTLED_STATES)).filter((row) => !isKeptBack(row, obstructed)).sort((a, b) => Number(b.attempts > 0) - Number(a.attempts > 0));
   const selected = maxDocuments === undefined ? undefined : new Set([...new Set(candidates.map(row => row.target))].slice(0, maxDocuments));
   // Selection stays in front of resume/requeue as well as delivery. Revalidate original
   // ownership each time; an updated state alone is not a successor or a visibility baseline.
@@ -826,7 +823,7 @@ async function pushChanges(session: Session, deps: HostedSyncDeps, acceptDeletes
     if (prop === "listIntents") return async (states?: Parameters<JournaledBackend["listIntents"]>[0]) => {
       const rows = await inner.listIntents(states);
       const owners = await Promise.all(publicationHolds.map(h => initialArtifactOwner(store, session.projection, h.publication)));
-      return rows.filter(row => sendable(row) && (!selected || selected.has(row.target)) && !owners.some(owner => owner && equalJournalValue(owner.intent, row)));
+      return rows.filter(row => !isKeptBack(row, obstructed) && (!selected || selected.has(row.target)) && !owners.some(owner => owner && equalJournalValue(owner.intent, row)));
     };
     const value = Reflect.get(inner, prop, inner); return typeof value === "function" ? value.bind(inner) : value;
   } });
@@ -1598,6 +1595,7 @@ async function runSync(binding: CheckoutBinding, values: HostedValues, deps: Hos
     const rows = buildRows({
       folderConflicts: conflicts,
       unsettled: await store.listIntents(UNSETTLED_STATES),
+      obstructed: scan.obstructed,
       acknowledged: outcome.acknowledged,
       deleted: inbound,
       held: [...currentHolds.map(h => ({ id: h.publication.id, path: `${h.publication.id}.md`, reason: "not_sendable" as const, message: "initial Artifact record placement is held; original request was not sent" })), ...scan.held.filter(row => !blobOutcome.rows.some(blob => blob.key === row.id && blob.key === row.path)), ...exported.held, ...(blobs?.held.filter(row => !blobOutcome.rows.some(blob => blob.key === row.key)).map(row => ({ id: row.key, path: row.key, reason: row.reason, message: row.message })) ?? []), ...unsafeIdRows(session.unsafeIds), ...unstorableHeld(pulled.unstorable)],
