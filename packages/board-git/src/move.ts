@@ -26,11 +26,12 @@ import {
   failureOf,
   ignoredFileError,
   ignoredFileInTheWay,
+  isSparse,
   moveBoardRef,
   mustGit,
   nulFields,
   pathsBetween,
-  refuseUnfinishedGit,
+  refuseUnreadyGit,
   requireBoardBranch,
   runGit,
   swallowReason,
@@ -64,7 +65,7 @@ const filesOf = (gitDir: string) => ({ record: path.join(gitDir, MOVE_RECORD), w
 export function moveBoard(boardPath: string, branch: string, from: string, to: string): EditedOutcome | null {
   const { head, gitDir } = requireBoardBranch(boardPath, branch);
   if (head !== from) return { status: "edited" };
-  refuseUnfinishedGit(boardPath, gitDir);
+  refuseUnreadyGit(boardPath, gitDir);
   const { record, work } = filesOf(gitDir);
   const moving = pathsBetween(boardPath, from, to);
   // No commit can clear this one, so it is not `edited`.
@@ -138,7 +139,6 @@ function replaceFiles(boardPath: string, gitDir: string, branch: string, from: s
   mkdirSync(work);
   copyFileSync(path.join(gitDir, "index"), path.join(work, "index"));
   const arriving = checkOut(gitDir, "arriving", from, to);
-  const outside = leftOut(boardPath, gitDir, arriving);
   // Git leaves one file where two names are the same on this disk.
   const seen = new Set<string>();
   for (const { relPath, blob, mode } of moving) {
@@ -150,18 +150,11 @@ function replaceFiles(boardPath: string, gitDir: string, branch: string, from: s
 
   writeFileSync(`${record}.new`, `${branch} ${from} ${to}\n`, { flush: true });
   renameSync(`${record}.new`, record);
-  // A copy that is there although it is outside the sparse area goes, as Git has it go, but only while it
-  // is what `from` holds. Git's dry run may not have looked at it. One that cannot be read or asked about stays.
-  const copies = moving.filter(({ relPath, added }) => outside.has(relPath) && !added && before.get(relPath) !== null && !relPath.includes("\n"));
-  const hashes = copies.length === 0 ? [] : runGit(boardPath, ["hash-object", "--stdin-paths"], { input: copies.map(({ relPath }) => `./${relPath}\n`).join("") }).stdout.split("\n");
-  const unchanged = new Set(copies.filter(({ was }, index) => hashes[index] === was).map(({ relPath }) => relPath));
-  const steps = moving.map(({ relPath, added, blob }): Step => ({ relPath, arrives: blob !== null && !outside.has(relPath), seen: added ? null : before.get(relPath)! }))
-    .filter(({ relPath }) => !outside.has(relPath) || unchanged.has(relPath));
+  const steps = moving.map(({ relPath, added, blob }): Step => ({ relPath, arrives: blob !== null, seen: added ? null : before.get(relPath)! }));
   if (!place(arriving, boardPath, steps)) return { status: "edited" };
   // Only the index: the files are there. What anyone staged meanwhile is carried along.
   const recorded = git("read-tree", "-m", "-i", from, to);
   if (recorded.status !== 0) return { status: "edited", refusal: classifyGitError(failureOf(["read-tree"], recorded)) };
-  keepOut(boardPath, moving.map(({ relPath }) => relPath).filter((relPath) => outside.has(relPath)));
   return null;
 }
 
@@ -224,7 +217,7 @@ function settle(boardPath: string, gitDir: string, anyBranch = false): void {
   const isKnown = from && to && runGit(boardPath, ["rev-list", "--no-walk", from, to, "--"]).status === 0;
   const now = isKnown ? checkoutFacts(boardPath) : null;
   // Someone's merge says in its commit that it holds what it merged, so nothing is taken out from under it.
-  if (isKnown && (!now?.head || detectStaleRebase(boardPath, gitDir) || unfinishedGit(gitDir) !== undefined || (now.branch !== branch && !anyBranch))) return;
+  if (isKnown && (!now?.head || detectStaleRebase(boardPath, gitDir) || unfinishedGit(boardPath, gitDir) !== undefined || isSparse(boardPath, gitDir) || (now.branch !== branch && !anyBranch))) return;
   try {
     rmSync(work, { recursive: true, force: true });
     if (now?.head && !undo(boardPath, gitDir, from!, to!, now.head)) return;
@@ -254,34 +247,14 @@ function undo(boardPath: string, gitDir: string, from: string, to: string, head:
   const arrived = new Set([null, ...steps.map((step) => step.seen)]);
   steps.push(...moving.filter(({ relPath, blob }) => blob === null && arrived.has(seen(relPath))).map(({ relPath }) => ({ relPath, arrives: true, seen: null })));
   const last = checkOut(gitDir, "last", to, head);
-  const outside = leftOut(boardPath, gitDir, last);
   for (const step of inOrder(steps)) place(last, boardPath, [step]);
   const reset = runGit(boardPath, ["--literal-pathspecs", "reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: moving.map(({ relPath }) => `${relPath}\0`).join("") });
-  if (reset.status === 0) keepOut(boardPath, moving.map(({ relPath }) => relPath).filter((relPath) => outside.has(relPath)));
   return reset.status === 0;
-}
-
-/** The paths outside a sparse area, which Git marked in the index beside `staged` and left out of it. */
-function leftOut(boardPath: string, gitDir: string, staged: string): Set<string> {
-  if (!entry(path.join(gitDir, "info", "sparse-checkout"))) return new Set();
-  if (runGit(boardPath, ["config", "--type=bool", "core.sparseCheckout"]).stdout.trim() !== "true") return new Set();
-  // Asked in `staged`, since Git takes the mark off a file it finds in the folder.
-  const listed = nulFields(mustGit(staged, ["ls-files", "-t", "-z"], { gitDir, workTree: staged, indexFile: path.join(filesOf(gitDir).work, "index") }));
-  return new Set(listed.filter((row) => row.startsWith("S ")).map((row) => row.slice(2)).filter((relPath) => !look(staged, relPath)));
-}
-
-/**
- * Mark those paths in the board's own index: unmarked, they would look deleted. Not `sparse-checkout
- * reapply`, which clears whole folders outside the area, a person's ignored files included.
- */
-function keepOut(boardPath: string, outside: string[]): void {
-  const input = outside.filter((relPath) => !look(boardPath, relPath)).map((relPath) => `${relPath}\0`).join("");
-  if (input) mustGit(boardPath, ["update-index", "--skip-worktree", "-z", "--stdin"], { input });
 }
 
 /**
  * Have Git write what differs between two commits into an empty folder of ours, exactly as it would in
- * the board folder: filters, modes, links, a sparse area, and no path it refuses. Nothing appears for a
+ * the board folder: filters, modes, links, and no path it refuses. Nothing appears for a
  * file it would leave alone. The index beside the folder, at the first commit, keeps Git's own as it is.
  */
 function checkOut(gitDir: string, name: string, from: string, to: string): string {
@@ -482,7 +455,7 @@ export function fastForward(boardPath: string, { branch, checkout, swallowed }: 
   try {
     const before = checkout.head;
     if (checkout.branch !== branch || before === null) throw boardBranchMoved(boardPath, branch);
-    refuseUnfinishedGit(boardPath, checkout.gitDir);
+    refuseUnreadyGit(boardPath, checkout.gitDir);
     const apart = commitsApart(boardPath, before, branch);
     if (apart === null) return stopped("no-upstream");
     const target = apart.upstream;

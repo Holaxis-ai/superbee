@@ -2,12 +2,13 @@
 // killed at each step are in packages/cli/test/sync-live-edits.test.ts.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { moveBoard, settleStoppedMove, stageAndCommit } from "../src/index.js";
+import { moveBoard, provisionBoardWorktree, settleStoppedMove, stageAndCommit } from "../src/index.js";
 import { beforeChange } from "./before-change.mjs";
-import { BOARD_BRANCH, git, withActionAtGitCall } from "./git-harness.js";
+import { BOARD_BRANCH, git, gitTry, makeTwoCloneTopology, withActionAtGitCall } from "./git-harness.js";
 import { pullBoard } from "./pull.js";
 import { LONG, kept, posix, read, status, withScene, withStoppedMove } from "./move-scene.js";
 
@@ -201,16 +202,10 @@ test("pull: an edit made on top of the teammate's version, staged from origin, i
 });
 
 test("pull: an edit in a file Git is told not to look at is not replaced", posix, async () => {
-  for (const mark of ["--assume-unchanged", "--skip-worktree", "sparse"]) {
+  for (const mark of ["--assume-unchanged", "--skip-worktree"]) {
     await withStoppedMove(({ board, record }) => {
       rmSync(record, { force: true });
-      if (mark === "sparse") {
-        git(board, ["update-index", "--refresh"]);
-        git(board, ["sparse-checkout", "set", "--no-cone", "/*", "!/old.txt"]);
-        assert.equal(existsSync(path.join(board, "old.txt")), false);
-      } else {
-        git(board, ["update-index", mark, "old.txt"]);
-      }
+      git(board, ["update-index", mark, "old.txt"]);
       writeFileSync(path.join(board, "old.txt"), "MINE ONLY\n");
       const { updated } = pullBoard(board);
       assert.equal(read(board, "old.txt"), "MINE ONLY\n", mark);
@@ -231,41 +226,6 @@ test("pull: when the files have moved and the branch cannot, the files go back",
     rmSync(lock);
     assert.equal(pullBoard(board).updated, true);
   });
-});
-
-test("pull: what arrives outside a sparse folder stays out of it", posix, async () => {
-  await withStoppedMove(({ board, record }) => {
-    rmSync(record, { force: true });
-    git(board, ["update-index", "--refresh"]);
-    git(board, ["sparse-checkout", "set", "--no-cone", "/*", "!/old.txt", "!/new/"]);
-    assert.equal(pullBoard(board).updated, true);
-    for (const file of ["old.txt", "new"]) assert.equal(existsSync(path.join(board, file)), false, file);
-    assert.equal(read(board, "plan/x.txt"), LONG("NEW x"));
-    assert.equal(status(board), "");
-    assert.equal(stageAndCommit(board).committed, false);
-  });
-});
-
-test("pull: a sparse folder keeps what is a person's outside its area, and an unchanged copy there goes", posix, async () => {
-  for (const area of [["--cone", "plan"], ["--no-cone", "/*", "!/far/"]]) {
-    await withScene(({ theirs, board, push }) => {
-      mkdirSync(path.join(theirs, "far"));
-      for (const file of [".gitignore", "far/x.txt", "far/y.txt"]) writeFileSync(path.join(theirs, file), "*.local\n");
-      push("far");
-      assert.equal(pullBoard(board).updated, true);
-      git(board, ["sparse-checkout", "set", ...area]);
-      mkdirSync(path.join(board, "far/mine.local"), { recursive: true });
-      for (const file of ["far/a.local", "far/mine.local/deep.txt"]) writeFileSync(path.join(board, file), "mine");
-      writeFileSync(path.join(board, "far/x.txt"), "*.local\n");
-      for (const file of ["index.md", "far/x.txt", "far/y.txt", "far/new.txt"]) writeFileSync(path.join(theirs, file), "newer\n");
-      push("newer");
-      assert.equal(pullBoard(board).updated, true, area[0]);
-      assert.equal(read(board, "index.md"), "newer\n");
-      assert.deepEqual(readdirSync(path.join(board, "far")).sort(), ["a.local", "mine.local"], area[0]);
-      assert.equal(read(board, "far/mine.local/deep.txt"), "mine");
-      assert.equal(status(board), "", area[0]);
-    });
-  }
 });
 
 test("stageAndCommit: what a stopped move of another branch left is not committed on this one", posix, async () => {
@@ -291,46 +251,81 @@ test("stageAndCommit: what a stopped move of another branch left is not committe
   });
 });
 
-test("pull: outside a sparse area too, an edit Git does not look at is left alone", posix, async () => {
-  for (const area of [["--cone", "plan"], ["--no-cone", "/*", "!/far/"]]) {
-    // Git before 2.36 keeps the mark of a file outside the area that is there, and so never looks at it.
-    await withScene(({ theirs, board, push }) => {
-      mkdirSync(path.join(theirs, "far"));
-      // Two names that a list with one name per line would misread, so that x got the answer for q.
-      const odd = ['far/"r.txt', "far/p", "far/p\nq"];
-      for (const file of ["q", ...odd, "far/x.txt", "far/y.txt"]) writeFileSync(path.join(theirs, file), "older\n");
-      push("far");
-      assert.equal(pullBoard(board).updated, true);
-      git(board, ["update-index", "--refresh"]);
-      git(board, ["config", "sparse.expectFilesOutsideOfPatterns", "true"]);
-      git(board, ["sparse-checkout", "set", ...area]);
-      mkdirSync(path.join(board, "far"), { recursive: true });
-      writeFileSync(path.join(board, "far/x.txt"), "MINE\n");
-      for (const file of [...odd, "far/y.txt"]) writeFileSync(path.join(board, file), "older\n");
-      assert.match(git(board, ["ls-files", "-t", "far"]), /^S far\/x.txt$/m);
-      for (const file of [...odd, "far/x.txt", "far/y.txt"]) writeFileSync(path.join(theirs, file), "newer\n");
-      push("newer");
-      assert.equal(pullBoard(board).updated, true, area[0]);
-      assert.equal(read(board, "far/x.txt"), "MINE\n", area[0]);
-      assert.deepEqual(readdirSync(path.join(board, "far")).sort(), ["p\nq", "x.txt"], "an unchanged one goes");
-    });
-    for (const mine of ["MINE ON TOP\n", "newer\n"]) {
-      await withScene(({ theirs, board, push }) => {
-        mkdirSync(path.join(theirs, "far"));
-        writeFileSync(path.join(theirs, "far/x.txt"), "older\n");
-        push("far");
-        assert.equal(pullBoard(board).updated, true);
-        git(board, ["sparse-checkout", "set", ...area]);
-        writeFileSync(path.join(theirs, "far/x.txt"), "newer\n");
-        push("newer");
-        git(board, ["fetch", "-q", "origin"]);
-        git(board, ["checkout", "-q", "--ignore-skip-worktree-bits", `origin/${BOARD_BRANCH}`, "--", "far/x.txt"]);
-        writeFileSync(path.join(board, "far/x.txt"), mine);
-        assert.equal(pullBoard(board).updated, true, area[0]);
-        assert.equal(read(board, "far/x.txt"), mine, area[0]);
-      });
-    }
+test("a sparse board folder is refused, and the printed command makes it whole and leaves the project's checkout sparse", async () => {
+  const topo = await makeTwoCloneTopology({ provision: false });
+  try {
+    const { root, board } = topo.b;
+    git(root, ["sparse-checkout", "set", "src"]);
+    provisionBoardWorktree(root);
+    assert.ok(existsSync(path.join(board, "tasks/seed-one.md")), "a sparse project still gets the whole board");
+    assert.equal(status(board), "");
+    git(board, ["sparse-checkout", "set", "notes"]);
+    assert.equal(existsSync(path.join(board, "tasks")), false);
+    mkdirSync(path.join(board, "tasks"));
+    writeFileSync(path.join(board, "tasks/mine.md"), "MINE\n");
+    let help = "";
+    const refusal = (error: { details?: Record<string, unknown>; help?: string }) => { help = error.help ?? ""; return error.details?.reason === "sparse_checkout"; };
+    assert.throws(() => stageAndCommit(board), refusal);
+    execFileSync("sh", ["-c", /`([^`]+)`/.exec(help)![1]!], { stdio: "pipe" });
+    assert.ok(existsSync(path.join(board, "tasks/seed-one.md")));
+    assert.equal(read(board, "tasks/mine.md"), "MINE\n");
+    assert.equal(git(root, ["sparse-checkout", "list"]).trim(), "src");
+    assert.equal(stageAndCommit(board).committed, true);
+  } finally {
+    await topo.cleanup();
   }
+});
+
+test("a file Git still lists as conflicted is not committed or moved, though no merge is in progress", posix, async () => {
+  for (const how of ["stash", "squash"]) {
+    await withScene(({ theirs, board, push }) => {
+      writeFileSync(path.join(theirs, "x.txt"), "base\n");
+      push("x");
+      assert.equal(pullBoard(board).updated, true);
+      const save = (text: string, ...args: string[]) => { writeFileSync(path.join(board, "x.txt"), text); git(board, args); };
+      if (how === "stash") {
+        save("one\n", "stash", "-q");
+        save("two\n", "commit", "-qam", "two");
+        assert.notEqual(gitTry(board, ["stash", "pop"]).status, 0);
+      } else {
+        git(board, ["checkout", "-q", "-b", "side"]);
+        save("one\n", "commit", "-qam", "one");
+        git(board, ["checkout", "-q", BOARD_BRANCH]);
+        save("two\n", "commit", "-qam", "two");
+        assert.notEqual(gitTry(board, ["merge", "--squash", "side"]).status, 0);
+      }
+      const [head, before] = [git(board, ["rev-parse", "HEAD"]), read(board, "x.txt")];
+      assert.match(before, /<<<<<<</);
+      assert.throws(() => stageAndCommit(board), (error: { message: string; details?: Record<string, unknown> }) => error.details?.operation === "conflict" && error.message.includes("x.txt"));
+      writeFileSync(path.join(theirs, "y.txt"), "y\n");
+      push("y");
+      assert.equal(pullBoard(board).updated, false);
+      assert.deepEqual([git(board, ["rev-parse", "HEAD"]), read(board, "x.txt")], [head, before], how);
+      writeFileSync(path.join(board, "x.txt"), "settled\n");
+      git(board, ["add", "-A"]);
+      assert.equal(stageAndCommit(board).committed, true, how);
+    });
+  }
+});
+
+test("a Git repository inside the board folder is refused, and one the board already points to can be removed", posix, async () => {
+  await withScene(({ board }) => {
+    git(board, ["init", "-q", "tool"]);
+    writeFileSync(path.join(board, "tool/notes.md"), "INSIDE\n");
+    git(path.join(board, "tool"), ["add", "-A"]);
+    git(path.join(board, "tool"), ["commit", "-qm", "inside"]);
+    writeFileSync(path.join(board, "mine.txt"), "MINE\n");
+    const before = status(board);
+    assert.throws(() => stageAndCommit(board), (error: { message: string; details?: Record<string, unknown> }) => error.details?.reason === "nested_repository" && error.message.includes("'tool"));
+    assert.equal(status(board), before, "nothing stays staged");
+    git(board, ["add", "-A"]);
+    git(board, ["commit", "-qm", "an older version shared it"]);
+    writeFileSync(path.join(board, "mine.txt"), "MINE AGAIN\n");
+    assert.equal(stageAndCommit(board).committed, true);
+    rmSync(path.join(board, "tool"), { recursive: true });
+    assert.equal(stageAndCommit(board).committed, true);
+    assert.doesNotMatch(git(board, ["ls-files", "-s"]), /^160000/m);
+  });
 });
 
 const failing = (code: string) => Object.assign(new Error(`${code}: made up`), { code });
