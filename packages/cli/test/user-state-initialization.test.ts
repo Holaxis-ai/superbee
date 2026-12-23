@@ -305,6 +305,21 @@ for (const row of [
   });
 }
 
+test("a published root needs no initialization lease and still checks ownership on each use", async () => {
+  const { root: scratch, home } = await scratchHome("superbee-user-state-ready-");
+  try {
+    const root = await ensureUserStateRoot(home);
+    const lockRoot = path.join(scratch, "new-runtime-locks");
+    assert.equal(await ensureUserStateRootForTest(home, { lockRoot }), root);
+    await assertAbsent(lockRoot);
+
+    await writeFile(path.join(root, USER_STATE_MARKER_FILE_NAME), "{}\n");
+    await assert.rejects(ensureUserStateRoot(home), /is not recognized as Superbee state/);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
 test("initialization lock refuses a runtime namespace inside the canonical root before mutation", async () => {
   const { root: scratch, home } = await scratchHome("superbee-user-state-overlap-");
   try {
