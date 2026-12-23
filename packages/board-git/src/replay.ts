@@ -9,6 +9,7 @@ import path from "node:path";
 import { conceptIdFromPath } from "@superbee/core";
 import { BoardGitError, classifyGitError } from "./errors.js";
 import {
+  MOVE_RECORD,
   NETWORK_TIMEOUT_MS,
   boardBranchOf,
   commitsApart,
@@ -83,7 +84,7 @@ export function rebaseResolving(
   protectCopy: <T>(save: () => T) => T = (save) => save(),
   branch: string = boardBranchOf(boardPath),
 ): FetchRebaseResolvingOutcome {
-  const { head: local, commonDir } = requireBoardBranch(boardPath, branch);
+  const { head: local, commonDir, gitDir } = requireBoardBranch(boardPath, branch);
   const apart = commitsApart(boardPath, local, branch);
   if (apart === null) return { status: "no_upstream" };
   const { ahead, upstream } = apart;
@@ -117,8 +118,9 @@ export function rebaseResolving(
     moved = true;
     return conflicts.length > 0 ? { status: "resolved", conflicts } : { status: "clean" };
   } finally {
-    // Copies of a conflict that did not happen would be reported as waiting for a decision.
-    if (!moved) for (const file of created) rmSync(file, { force: true });
+    // Copies of a conflict that did not happen would be reported as waiting for a decision. Until a
+    // move that failed is undone, the folder may hold the shared version, and the copy the only text of mine.
+    if (!moved && !existsSync(path.join(gitDir, MOVE_RECORD))) for (const file of created) rmSync(file, { force: true });
   }
 }
 

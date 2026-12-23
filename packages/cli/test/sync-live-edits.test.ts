@@ -567,6 +567,75 @@ test("sync: a move that fails is undone, and when even that fails the next comma
   });
 });
 
+test("sync: after a stopped update, a merge a person began keeps everything the teammate wrote, whatever command comes next", posix, async () => {
+  await withMove(true, async (scene) => {
+    const { board, topo, home, reset } = scene;
+    const next: [string, () => Promise<unknown>][] = [
+      ["sync", () => runSync(scene)],
+      ["a document write", () => runDocUpdate(scene, TWO)],
+      ["a background pull", () => withIsolatedUserEnv(home, () => maybeAutoPull(board, { env: {} }))],
+    ];
+    for (const [what, command] of next) {
+      await reset();
+      assert.equal(killedBefore(scene, board, 3, "sync"), "SIGKILL");
+      git(board, ["add", "-A"]);
+      git(board, ["commit", "-qm", "wip"]);
+      assert.notEqual(gitTry(board, ["merge", `origin/${BOARD_BRANCH}`]).status, 0);
+      await command();
+      writeFileSync(path.join(board, ONE), doc("MERGED"));
+      const { err } = await runSync(scene);
+      assert.equal(err?.details?.reason, "unfinished_git_operation", `${what}: ${err?.message}`);
+      for (const line of commandsIn(err!.help).slice(0, 2)) execFileSync("sh", ["-c", line], { env: { ...process.env, GIT_AUTHOR_NAME: "m", GIT_AUTHOR_EMAIL: "m@example.invalid", GIT_COMMITTER_NAME: "m", GIT_COMMITTER_EMAIL: "m@example.invalid" }, stdio: "pipe" });
+      assert.equal((await runSync(scene)).err, undefined, what);
+      const shared = (file: string) => gitTry(topo.origin, ["show", `${BOARD_BRANCH}:${file}`]).stdout;
+      for (const file of MOVING.slice(1)) assert.equal(shared(file), LONG(`NEW ${file}`), `${file} after ${what}`);
+      assert.equal(shared("notes/gone.md"), "", what);
+      assert.equal(shared(ONE), doc("MERGED"), what);
+      assertTidy(scene);
+    }
+  });
+});
+
+test("sync: the copy of my version stays until the folder is really back, and when only the last clean-up fails", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+  await withMove(true, async (scene) => {
+    const { board, home, reset } = scene;
+    const mine = read(board, ONE);
+    const copies = () => savedCopies(home).filter(([, text]) => text === mine).length;
+    const record = path.join(path.resolve(board, git(board, ["rev-parse", "--git-dir"]).trim()), "superbee-move");
+    // The board has moved, and only the record cannot be removed.
+    let failed = 0;
+    let undo = beforeChange(record, () => {
+      if (!existsSync(record)) return;
+      failed += 1;
+      throw Object.assign(new Error("EBUSY: made up"), { code: "EBUSY" });
+    });
+    try {
+      assert.equal((await runSync(scene)).err?.exitCode, 5);
+    } finally {
+      undo();
+    }
+    assert.equal(failed, 1);
+    assert.equal(copies(), 1);
+    assert.equal((await runSync(scene)).err, undefined);
+    assert.equal(existsSync(record), false);
+    assert.equal(copies(), 1);
+
+    // The update fails and cannot be undone either.
+    await reset();
+    undo = beforeChange(board, (count: number) => {
+      if (count === 3) execFileSync("chmod", ["555", path.join(board, "notes"), path.join(board, "tasks")]);
+    });
+    try {
+      assert.equal((await runSync(scene)).err?.details?.reason, "move_failed");
+    } finally {
+      undo();
+      execFileSync("chmod", ["755", path.join(board, "notes"), path.join(board, "tasks")]);
+    }
+    assert.equal(existsSync(record), true);
+    assert.equal(copies(), 1, "the folder may hold the teammate's version by now");
+  });
+});
+
 test("sync: a repeated conflict is settled when Git is set to remember resolutions", posix, async () => {
   for (const act of ["save", "kill"] as const) {
     await withConflict(async (scene) => {

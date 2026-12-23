@@ -161,11 +161,11 @@ that was stopped is undone by the next sync, background pull or document write, 
 Undoing takes back only what the update itself did: a path that holds exactly the arriving version, or
 is absent where the teammate deleted it, goes back to the last commit. A file a person has since
 changed, shortened, emptied, renamed or deleted stays as they left it, and so does one they committed.
-While another branch is checked out, or a rebase is in progress, a stopped update waits and nothing is
-touched; the next command after the board's branch is back undoes it. Until then sync commits and moves
-nothing there either, since the files may be the stopped update's: CONFLICT `reason:
-stopped_update_waits` naming the `branch` (exit 5). When another Git process keeps the undo from
-finishing, sync is GIT_BUSY (exit 1) and the next command finishes it.
+While another branch is checked out, or a rebase, merge, cherry-pick, revert or `git am` is unfinished, a
+stopped update waits and nothing is touched; the next command after that undoes what is left of it.
+Until then sync commits and moves nothing there either, since the files may be the stopped update's: on
+another board's branch CONFLICT `reason: stopped_update_waits` naming the `branch` (exit 5). When another
+Git process keeps the undo from finishing, sync is GIT_BUSY (exit 1) and the next command finishes it.
 Until an update can be undone, for example while the folder cannot be written to, no sync or document
 write goes on. `--pull-only` and background pulls update the folder in this same way. Not covered: a
 document that had just arrived is not there again until the next sync brings it, and a program other

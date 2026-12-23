@@ -34,6 +34,7 @@ import {
   requireBoardBranch,
   runGit,
   swallowReason,
+  unfinishedGit,
   type ChangedPath,
   type CheckoutFacts,
   type NetworkBudgetOptions,
@@ -89,7 +90,8 @@ export function moveBoard(boardPath: string, branch: string, from: string, to: s
   const after = checkoutFacts(boardPath);
   const left = after?.branch !== branch && !(after && detectStaleRebase(boardPath, after.gitDir));
   if (moved.status === 0 && !left) {
-    rmSync(record, { force: true });
+    // The board has moved, whatever happens here: with a record that stays, the next command finds nothing to undo.
+    try { rmSync(record, { force: true }); } catch { /* it goes then */ }
     return null;
   }
   // Someone switched branches, and their folder gets its own files back while the board keeps the
@@ -207,7 +209,7 @@ export function settleStoppedMove(boardPath: string): void {
  * back to the last commit: the arriving version, or nothing where the move deletes. Any other content
  * is a person's and stays, as does a path the branch has committed since. The command that moved undoes
  * on `anyBranch` it finds checked out; for a later one the record waits until the board's branch is
- * back. A record that cannot be read, or names commits this repository lacks, is dropped.
+ * back. For either it waits while a Git operation someone began is unfinished. A record that cannot be read, or names commits this repository lacks, is dropped.
  */
 function settle(boardPath: string, gitDir: string, anyBranch = false): void {
   const { record, work } = filesOf(gitDir);
@@ -220,16 +222,17 @@ function settle(boardPath: string, gitDir: string, anyBranch = false): void {
   const [branch, from, to] = /^(\S+) ([0-9a-f]{40,64}) ([0-9a-f]{40,64})\n$/.exec(text)?.slice(1) ?? [];
   const isKnown = from && to && runGit(boardPath, ["rev-list", "--no-walk", from, to, "--"]).status === 0;
   const now = isKnown ? checkoutFacts(boardPath) : null;
-  if (isKnown && (!now?.head || detectStaleRebase(boardPath, gitDir) || (now.branch !== branch && !anyBranch))) return;
+  // Someone's merge says in its commit that it holds what it merged, so nothing is taken out from under it.
+  if (isKnown && (!now?.head || detectStaleRebase(boardPath, gitDir) || unfinishedGit(gitDir) !== undefined || (now.branch !== branch && !anyBranch))) return;
   try {
     rmSync(work, { recursive: true, force: true });
     if (now?.head && !undo(boardPath, gitDir, from!, to!, now.head)) return;
+    rmSync(record, { force: true });
   } catch (error) {
     throw moveFailed(`was stopped while it updated the files in ${boardPath}, and could not undo that`, error);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
-  rmSync(record, { force: true });
 }
 
 /** The undoing itself; false when another Git kept the index locked, for the next command to finish. */

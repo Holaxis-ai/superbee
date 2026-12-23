@@ -1725,6 +1725,12 @@ export function detectStaleRebase(boardPath: string, gitDir: string = worktreeGi
 /** In the worktree's own Git directory: `<branch> <from> <to>` while `moveBoard` replaces files. */
 export const MOVE_RECORD = "superbee-move";
 
+/** The merge, cherry-pick, revert or `git am` someone has not finished, if any. */
+export function unfinishedGit(gitDir: string): string | undefined {
+  const states = { MERGE_HEAD: "merge", CHERRY_PICK_HEAD: "cherry-pick", REVERT_HEAD: "revert", "rebase-apply/applying": "am" };
+  return Object.entries(states).find(([state]) => existsSync(path.join(gitDir, state)))?.[1];
+}
+
 /** Refuse while a stopped move waits to be undone: what it left in the folder is not this branch's to share or to build on. */
 function refuseStoppedMove(boardPath: string, gitDir: string): void {
   let record: string;
@@ -1735,7 +1741,8 @@ function refuseStoppedMove(boardPath: string, gitDir: string): void {
   }
   if (detectStaleRebase(boardPath, gitDir)) throw rebaseInProgress(boardPath);
   const [branch = "", from = ""] = record.trim().split(" ");
-  // The undo that just ran could not finish.
+  // The undo waits for what someone has not finished, which has a message of its own; or it could not finish.
+  if (branch === currentBranch(boardPath) && unfinishedGit(gitDir) !== undefined) return;
   if (branch === currentBranch(boardPath)) throw new BoardGitError("GIT_BUSY", "another git process is using this repository — retry once it finishes", { details: { retryable: true } });
   const git = `git -C ${shellToken(boardPath)}`;
   const isGone = runGit(boardPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).status !== 0;
@@ -1750,8 +1757,7 @@ function refuseStoppedMove(boardPath: string, gitDir: string): void {
 /** Refuse a stopped move, and a merge, cherry-pick, revert or `git am` someone has not finished: its files are not theirs to share yet. */
 export function refuseUnfinishedGit(boardPath: string, gitDir: string): void {
   refuseStoppedMove(boardPath, gitDir);
-  const states = { MERGE_HEAD: "merge", CHERRY_PICK_HEAD: "cherry-pick", REVERT_HEAD: "revert", "rebase-apply/applying": "am" };
-  const command = Object.entries(states).find(([state]) => existsSync(path.join(gitDir, state)))?.[1];
+  const command = unfinishedGit(gitDir);
   if (command === undefined) return;
   const git = `git -C ${shellToken(boardPath)}`;
   // `--continue` also takes the rest of a sequence; no editor opens where there is no terminal.
