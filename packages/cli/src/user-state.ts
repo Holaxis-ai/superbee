@@ -8,6 +8,7 @@ export type { UserStateEnvironment, UserStatePolicy } from "./runtime-types.js";
 // superseded root; setup only checks whether one holds state.
 import { randomBytes } from "node:crypto";
 import {
+  type BigIntStats,
   chmodSync,
   closeSync,
   constants,
@@ -38,7 +39,7 @@ import {
 import { homedir } from "node:os";
 import path, { dirname, isAbsolute, join, relative } from "node:path";
 
-import { } from "@superbee/core";
+import { boundedLocalFileBytes } from "./bounded-local-file.js";
 import { CliError } from "./errors.js";
 
 /**
@@ -125,7 +126,7 @@ interface PrivateStateStatus {
   isSymbolicLink(): boolean;
 }
 
-function sameFileIdentity(left: PrivateStateStatus, right: PrivateStateStatus): boolean {
+function sameFileIdentity(left: PrivateStateStatus | BigIntStats, right: PrivateStateStatus | BigIntStats): boolean {
   return left.dev === right.dev && left.ino === right.ino;
 }
 
@@ -134,21 +135,19 @@ export function privateStateEntryIsSafe(
   kind: "directory" | "file",
   input?: UserStateInput,
 ): boolean {
-  if (status.isSymbolicLink() || (kind === "directory" ? !status.isDirectory() : !status.isFile())) return false;
-  if (!currentPrivateStateHost().enforcePrivateMode) return true;
-  const currentUid = currentPrivateStateHost().currentUid();
-  return (status.mode & 0o077) === 0 && (currentUid === undefined || status.uid === currentUid);
+  return privateStateEntryIsOwned(status, kind, input)
+    && (!currentPrivateStateHost().enforcePrivateMode || (status.mode & 0o077) === 0);
 }
 
 function privateStateEntryIsOwned(
-  status: PrivateStateStatus,
+  status: PrivateStateStatus | BigIntStats,
   kind: "directory" | "file",
   input?: UserStateInput,
 ): boolean {
   if (status.isSymbolicLink() || (kind === "directory" ? !status.isDirectory() : !status.isFile())) return false;
   if (!currentPrivateStateHost().enforcePrivateMode) return true;
   const currentUid = currentPrivateStateHost().currentUid();
-  return currentUid === undefined || status.uid === currentUid;
+  return currentUid === undefined || Number(status.uid) === currentUid;
 }
 
 async function assertRealDirectory(directory: string): Promise<void> {
@@ -545,15 +544,39 @@ export function ensureUserStateRootSync(input: UserStateInput = homedir()): stri
   return root;
 }
 
+// A match must preserve the repairs an atomic replacement would make. Uncertain evidence
+// falls through to the normal writer, which remains responsible for reporting failures.
+async function matchesPrivateRecord(input: UserStateInput, root: string, file: string, content: string, limit: number): Promise<boolean> {
+  const size = Buffer.byteLength(content);
+  if (size > limit) return false;
+  try {
+    await assertPrivateDirectoryChain(root, file, input);
+    const before = await lstat(file, { bigint: true });
+    if (before.size !== BigInt(size) || !privateStateEntryIsOwned(before, "file", input)) return false;
+    if (currentPrivateStateHost().enforcePrivateMode) {
+      if ((Number(before.mode) & 0o7777) !== FILE_MODE || ((await lstat(dirname(file))).mode & 0o7777) !== DIR_MODE) return false;
+    }
+    const bytes = await boundedLocalFileBytes(file, size);
+    if (!bytes.equals(Buffer.from(content))) return false;
+    const after = await lstat(file, { bigint: true });
+    return sameFileIdentity(before, after) && before.mode === after.mode && before.uid === after.uid && after.nlink === 1n
+      && before.size === after.size && before.mtimeNs === after.mtimeNs && before.ctimeNs === after.ctimeNs;
+  } catch {
+    return false;
+  }
+}
+
 /** One write entry point for every persistent private Superbee record. */
 export async function writeUserStateFileAtomic0600(
   input: UserStateInput,
   dir: string,
   fileName: string,
   content: string,
-  options: { beforeCommit?: () => boolean | Promise<boolean> } = {},
+  options: { beforeCommit?: () => boolean | Promise<boolean>; skipIfEqualUpToBytes?: number } = {},
 ): Promise<void> {
-  await ensureUserStateRoot(input);
+  const root = await ensureUserStateRoot(input);
+  if (!options.beforeCommit && options.skipIfEqualUpToBytes !== undefined
+    && await matchesPrivateRecord(input, root, join(dir, fileName), content, options.skipIfEqualUpToBytes)) return;
   await withUserStateWriteRefusal(input, () => writeFileAtomic0600(dir, fileName, content, options, input));
 }
 

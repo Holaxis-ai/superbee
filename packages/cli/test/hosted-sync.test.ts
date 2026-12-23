@@ -11,7 +11,8 @@ import { publications, initialArtifactOwner, admitArtifactRecord } from "../src/
 import test from "node:test";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import fileSystem, { chmod, cp, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -37,7 +38,7 @@ import { FakeIssuer } from "./support/fake-issuer.js";
 import { bindingForPath, checkoutDir, checkoutLockName, checkoutStoreDir } from "../src/hosted/binding.js";
 import { hostedStatus } from "../src/hosted/status.js";
 import { hostedPull } from "../src/hosted/sync.js";
-import { recoverPlacements } from "../src/hosted/sync-scan.js";
+import { PROJECTION_FILE, projectionCheckpoint, recoverPlacements } from "../src/hosted/sync-scan.js";
 import { assertAllowedInHostedCheckout, HOSTED_CHECKOUT_REFUSALS } from "../src/hosted/refusals.js";
 import { BUNDLE, FakeHost, HOST, TOKEN } from "./support/fake-hosted-sync.js";
 
@@ -1453,6 +1454,85 @@ test("a copied folder adopted with a front page that differs from the host's is 
 });
 
 // ── front page: review fixes (links, folders, keep, legacy records, pull-only, recovery, status) ──
+
+test("an unchanged checkout checkpoint leaves the private file in place but repairs changed or missing state", async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), "sb-checkpoint-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const id = "719c45da-491c-4a01-a16c-dc540ad90f12";
+  const file = path.join(checkoutDir(home, id), PROJECTION_FILE);
+  const record = { files: {}, root: "abc" };
+  const save = projectionCheckpoint(home, id, record);
+  await save();
+  const original = await readFile(file, "utf8");
+  await utimes(file, 100, 100);
+  const prior = await stat(file);
+  await save();
+  assert.equal((await stat(file)).mtimeMs, prior.mtimeMs);
+
+  await writeFile(file, original.replace("abc", "xyz"));
+  await save();
+  assert.equal(await readFile(file, "utf8"), original);
+  if (process.platform !== "win32") {
+    await chmod(file, 0o644);
+    await save();
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    await chmod(path.dirname(file), 0o500);
+    await save();
+    assert.equal((await stat(path.dirname(file))).mode & 0o777, 0o700);
+  }
+
+  await unlink(file);
+  await save();
+  assert.equal(await readFile(file, "utf8"), original);
+
+  // Block the new session's first rename. Restoring equal bytes cannot turn the failed
+  // baseline into a success. The retry must publish, even though the content matches.
+  const next = projectionCheckpoint(home, id, record);
+  const moved = path.join(home, "previous");
+  await utimes(file, 100, 100);
+  await rename(file, moved);
+  await mkdir(file);
+  await assert.rejects(next);
+  await rm(file, { recursive: true });
+  await rename(moved, file);
+  await next();
+  assert.notEqual((await stat(file)).mtimeMs, prior.mtimeMs);
+  assert.equal(await readFile(file, "utf8"), original);
+});
+
+test("a same-size edit as the checkpoint read closes invalidates the comparison", async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), "sb-checkpoint-drift-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const id = "719c45da-491c-4a01-a16c-dc540ad90f12";
+  const file = path.join(checkoutDir(home, id), PROJECTION_FILE);
+  const save = projectionCheckpoint(home, id, { files: {}, root: "abc" });
+  await save();
+  const original = await readFile(file, "utf8");
+  await utimes(file, 100, 100);
+  const open = fileSystem.open;
+  let edited = false;
+  const hook = t.mock.method(fileSystem, "open", async (...args: Parameters<typeof open>) => {
+    const handle = await open(...args);
+    if (args[0] === file && !edited) {
+      const close = handle.close.bind(handle);
+      handle.close = async () => {
+        await close();
+        await writeFile(file, original.replace("abc", "xyz"));
+        edited = true;
+      };
+    }
+    return handle;
+  });
+  syncBuiltinESMExports();
+  try {
+    await save();
+  } finally {
+    hook.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.ok(edited);
+  assert.equal(await readFile(file, "utf8"), original);
+});
 
 /** The checkout's projection record file, read and written as JSON. */
 async function projectionRecord(h: Harness): Promise<{ file: string; record: Record<string, unknown> }> {
