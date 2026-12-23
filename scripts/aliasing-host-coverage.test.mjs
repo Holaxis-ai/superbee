@@ -23,7 +23,9 @@ const SKIPPED_DIRS = new Set(["node_modules", "dist", "coverage", ".turbo"]);
 export const HOST_SENSITIVITY_MARKERS = {
   "host-class helper": /host-class/,
   "lane expectation variable": /SUPERBEE_TEST_EXPECT_ALIASING_HOST/,
-  "identity or lock module": /filesystem-identity|filesystem-lock/,
+  "identity, lock or host policy module": /filesystem-identity|filesystem-lock|filesystem-host/,
+  // Content stamps trust different devices on APFS and Linux, even with a single spelling.
+  "filesystem probe or stamp": /\b(?:probeFilesystemPath|filesystemDocumentStamp|isApfsDataVolume|openLocalSearchIndexWith)\b/,
   "unicode normalization fixture": /normalize\(\s*["'`]NF|\\u03[0-6][0-9a-fA-F]|[\u0300-\u036f]/,
   "case-variant derivation": /toUpperCase\s*\(/,
 };
@@ -142,7 +144,8 @@ function parseNodeTestInvocation(script, packageDir, listDir) {
       index += 1;
       continue;
     }
-    if (token.startsWith("-")) continue;
+    if (token === "--test") continue;
+    assert.ok(!token.startsWith("-"), `unrecognized lane test option: ${token}`);
     if (token.includes("*")) {
       const starAt = token.indexOf("*");
       assert.ok(!token.slice(starAt + 1).includes("*"), `unsupported glob in lane test script: ${token}`);
@@ -354,6 +357,7 @@ test("the completeness check goes red on host-sensitive tests outside the lane",
     ["expectation variable", "if (process.env.SUPERBEE_TEST_EXPECT_ALIASING_HOST === '1') assertAliased();"],
     ["helper import", "import { detectHostClass } from '../../core/test/host-class.js';"],
     ["identity module import", "import { identityKey } from '../../core/src/filesystem-identity.js';"],
+    ["native stamp", 'const trusted = await filesystemDocumentStamp(store, "notes/doc");'],
     ["normalization fixture", 'const decomposed = name.normalize("NFD");'],
     ["derived case variant", "const variant = base.toUpperCase();"],
     ["fold-equivalent spellings", 'await write("concepts/Auth.md"); await read("concepts/auth.md");'],
@@ -375,10 +379,17 @@ test("the completeness check goes red on host-sensitive tests outside the lane",
 test("the lane interpreter fails closed on segments it cannot prove", () => {
   assert.throws(() => laneCoveredFiles("npm run build && bash run-things.sh"), /unrecognized aliasing-host lane segment/);
   assert.throws(() => laneCoveredFiles(undefined), /must declare a package script/);
+  const withCoreScript = (script) => ({
+    readPackage: (dir) => {
+      const pkg = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8"));
+      if (pkg.name === "@superbee/core") pkg.scripts["test:host-class"] = script;
+      return pkg;
+    },
+  });
+  const lane = "npm run test:host-class -w @superbee/core";
+  assert.throws(() => laneCoveredFiles(lane, withCoreScript("vitest run")), /must invoke node directly/);
   assert.throws(
-    () => laneCoveredFiles("npm test -w @superbee/core --ignore-scripts", {
-      readPackage: (dir) => ({ ...JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8")), scripts: { test: "vitest run" } }),
-    }),
-    /must invoke node directly/,
+    () => laneCoveredFiles(lane, withCoreScript("node --test --test-name-pattern=one ./test/*.test.ts")),
+    /unrecognized lane test option/,
   );
 });

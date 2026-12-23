@@ -135,7 +135,7 @@ A green PR cannot qualify a release.
 | --- | --- | --- | --- | --- |
 | event selection | workflow only | `scope` | — | runs |
 | runtime | `npm run ci:runtime-cli` (4 shards) and `npm run ci:runtime-common` | `runtime` | 22, 26 | queue only |
-| aliasing-host | `npm run ci:aliasing-host` | `aliasing-host` | 24.22.1 | queue only |
+| aliasing-host (workspace `test:host-class` scripts) | `npm run ci:aliasing-host` | `aliasing-host` | 24.22.1 | queue only |
 | distribution and scripts | `npm run ci:distribution` and `npm run ci:scripts` | `distribution` | 24.22.1 | runs |
 | browser | `npm run ci:browser` | `browser` | 24.22.1 | runs |
 | smoke-node-22 | workflow only | `smoke-node-22` | 22.14.0 | runs |
@@ -229,9 +229,14 @@ without a separately reviewed fail-closed classifier. Full CI runs on Linux
 plus the `aliasing-host` lane, which runs `npm run ci:aliasing-host` on macOS with
 `SUPERBEE_TEST_EXPECT_ALIASING_HOST=1` (the Linux runtime jobs set `0`) so tests whose native
 branch needs a case-aliasing filesystem execute and fail closed on a mismatched host. The lane's
-scope is a constraint, not a list: `scripts/aliasing-host-coverage.test.mjs` fails when a
-host-sensitive workspace test is not executed by the lane's script chain. The `windows-installed`
-lane installs the candidate `superbee` and reusable CLI tarballs. It checks local project setup,
+workspace scripts select whole test files. Core keeps native identity, lock and volume stamp
+checks on macOS. Both Linux runtime versions run the full Core suite. When adding a native fixture,
+include it in the owning workspace's `test:host-class` script and extend the detector for new
+probe patterns. `scripts/aliasing-host-coverage.test.mjs` checks test files and their test-local
+imports against the lane's script chain and rejects options that could filter tests.
+
+The `windows-installed` lane installs the candidate `superbee` and reusable CLI tarballs.
+It checks local project setup,
 Git board sync, workspace access, and Hosted sign-in, checkout and sync on a native Windows runner.
 It uses Node 22.17.0, the first Node 22 release with the libuv fix for Windows file identity.
 The Linux installed-package smoke continues to use the package engines floor.
