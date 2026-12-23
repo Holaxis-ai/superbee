@@ -1,15 +1,14 @@
-// Tests for U3b — the CONVERGING conflict mechanic and the
-// `sync --show-incoming <id>` conflict viewer, over the U0 git harness.
+// Tests for U3b — the CONVERGING conflict mechanic, over the U0 git harness.
 //
 // The BINDING convergence acceptance test lives here: follow the documented reconcile chain
-// (show-incoming → doc update --body-file → sync) and assert ALL THREE:
+// (--inspect → doc update --body-file → sync) and assert ALL THREE:
 //   (i)   landed content == origin/board's version,
 //   (ii)  the export file is BYTE-IDENTICAL to the local version,
 //   (iii) the teammate's version is NOT clobbered in a two-founder e2e (their pushed content
 //         survives on origin after the subsequent push).
 // Plus: the multi-commit local stack terminates (the LOOP — rebase-merge gone), the reserved-file
 // (log.md) conflict (kept-upstream + exported + verbatim label), non-conflicted docs in the same
-// sync still landing, and the full show-incoming state/byte-channel matrix.
+// sync still landing.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
@@ -17,10 +16,8 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { withIsolatedUserEnv } from "./support/user-env.js";
-import { parseMarkdown, versionOfBytes } from "@superbee/core";
 
-import { sync, SHOW_INCOMING_AS_OF, SHOW_INCOMING_ABSENT_STATE, SHOW_INCOMING_NO_UPSTREAM } from "../src/commands/sync.js";
-import { convergeHelp } from "../src/commands/sync/converge.js";
+import { sync } from "../src/commands/sync.js";
 import { doc } from "../src/commands/doc.js";
 import { CliError } from "../src/errors.js";
 import { cliInvocation } from "../src/invocation.js";
@@ -41,9 +38,10 @@ import {
   writeBoardDoc,
   type TwoCloneTopology,
 } from "../../board-git/test/git-harness.js";
-import { parseCommandLine, rendered } from "./support/rendered-command.js";
+import { runPrintedSteps } from "./support/printed-steps.js";
+import { rendered } from "./support/rendered-command.js";
 
-// ── scaffolding (mirrors sync.test.ts; adds stderr + byte capture for --out -) ──
+// ── scaffolding (mirrors sync.test.ts) ──
 
 async function withHome<T>(home: string, run: () => Promise<T>): Promise<T> {
   return withIsolatedUserEnv(home, run);
@@ -51,25 +49,18 @@ async function withHome<T>(home: string, run: () => Promise<T>): Promise<T> {
 
 interface RunResult {
   out: string;
-  errOut: string;
-  bytes: Buffer;
   err?: CliError;
 }
 
-/** Run `sync(argv)` under an isolated HOME, capturing stdout, stderr, AND raw stdout bytes. */
+/** Run `sync(argv)` under an isolated HOME, capturing stdout. */
 async function runSync(home: string, argv: string[]): Promise<RunResult> {
   const out: string[] = [];
-  const errOut: string[] = [];
-  const byteChunks: Buffer[] = [];
   const deps = {
     stdout: (s: string) => void out.push(s),
-    stderr: (s: string) => void errOut.push(s),
-    writeStdoutBytes: (d: Uint8Array) => void byteChunks.push(Buffer.from(d)),
+    stderr: () => {},
   };
   const result = (err?: CliError): RunResult => ({
     out: out.join(""),
-    errOut: errOut.join(""),
-    bytes: Buffer.concat(byteChunks),
     ...(err ? { err } : {}),
   });
   try {
@@ -122,7 +113,7 @@ function assertPristine(repo: { name: string; board: string }, topoLabel: string
 
 // ── the BINDING convergence acceptance test ─────────────────────────────────────
 
-test("U3b BINDING: converge → show-incoming → doc update → sync — all three asserts, teammate never clobbered", async () => {
+test("U3b BINDING: converge → --inspect → doc update → sync — all three asserts, teammate never clobbered", async () => {
   const topo = await makeTwoCloneTopology();
   const { homes, cleanup } = await tempHomes(2);
   const [homeA, homeB] = homes;
@@ -160,11 +151,11 @@ test("U3b BINDING: converge → show-incoming → doc update → sync — all th
     assertPristine(topo.b, "B after converge");
 
     // ── the documented reconcile chain ──
-    // Step 1: view the kept incoming version (labeled "as of last fetch").
-    const incoming = await runSync(homeB!, ["--show-incoming", "tasks/seed-one", "--dir", topo.b.root]);
+    // Step 1: view both versions.
+    const incoming = await runSync(homeB!, ["--inspect", "--doc", "tasks/seed-one", "--dir", topo.b.root]);
     assert.equal(incoming.err, undefined, incoming.err?.message);
     assert.match(incoming.out, /A's half of the story/);
-    assert.ok(incoming.out.includes(SHOW_INCOMING_AS_OF), 'labeled "as of last fetch"');
+    assert.match(incoming.out, /as of the last fetch/);
 
     // Step 2: write the MERGED body on top as a NEW doc update (a fresh write — CAS semantics).
     const mergedFile = path.join(homeB!, "merged-body.md");
@@ -280,9 +271,7 @@ test("a later local commit that replays cleanly over a conflicted doc is in the 
     assert.equal(await readFile(row.yours as string, "utf8"), bFinal, "the saved copy is B's final version");
     assert.equal(existsSync(`${bExportsDir(topo, homeB!)}.repeat`), false, "no second copy is saved");
 
-    for (const step of conflicted.err!.help!.split(" → ")) {
-      await runChainStep(homeB!, topo.b.root, step);
-    }
+    await runPrintedSteps(homeB!, topo.b.root, conflicted.err!.help!);
     assertPristine(topo.b, "B after the reconcile chain");
 
     // The chain settled the conflict: the next plain sync lists no saved copy and --inspect has
@@ -301,7 +290,7 @@ test("a later local commit that replays cleanly over a conflicted doc is in the 
   }
 });
 
-test("a later local commit over a frontmatter conflict: the chain keeps its paragraph, and the one copy left holds it", async () => {
+test("a later local commit over a frontmatter conflict: the chain keeps its paragraph and its title", async () => {
   const topo = await makeTwoCloneTopology();
   const { homes, cleanup } = await tempHomes(2);
   const [homeA, homeB] = homes;
@@ -321,24 +310,13 @@ test("a later local commit over a frontmatter conflict: the chain keeps its para
     assert.equal(await readFile(row.yours as string, "utf8"), bFinal, "the saved copy is B's final version");
     assert.match(await readFile(row.yours_body as string, "utf8"), /B LATER PARAGRAPH/);
 
-    for (const step of conflicted.err!.help!.split(" → ")) {
-      await runChainStep(homeB!, topo.b.root, step);
-    }
+    await runPrintedSteps(homeB!, topo.b.root, conflicted.err!.help!);
     const originDoc = git(topo.origin, ["show", "board:tasks/seed-one.md"]);
     assert.match(originDoc, /B LATER PARAGRAPH/, "the later commit's paragraph survives the reconcile chain");
-    assert.match(originDoc, /title: A title/, "the teammate's kept title stays");
-
-    // B's retitle was surfaced, not applied, so one copy stays listed. It is B's final version, so
-    // whatever verb settles it later cannot take the paragraph back off the board.
+    assert.match(originDoc, /title: B title/, "your version goes in whole, so its title is not lost with the saved copy");
     const after = await runSync(homeB!, ["--dir", topo.b.root, "--json"]);
     assert.equal(after.err, undefined, after.err?.message);
-    const listed = (JSON.parse(after.out) as { saved_conflicts: { rows: Array<{ saved_at: string; copies: number }> } }).saved_conflicts.rows;
-    assert.equal(listed.length, 1, after.out);
-    assert.equal(listed[0]!.copies, 1, after.out);
-    assert.equal(await readFile(listed[0]!.saved_at, "utf8"), bFinal);
-    const inspected = await runSync(homeB!, ["--inspect", "--doc", "tasks/seed-one", "--dir", topo.b.root, "--json"]);
-    assert.equal(inspected.err, undefined, inspected.err?.message);
-    assert.match(inspected.out, /B LATER PARAGRAPH/, "--inspect shows the copy with the paragraph");
+    assert.equal((JSON.parse(after.out) as Record<string, unknown>).saved_conflicts, undefined, after.out);
   } finally {
     await cleanup();
     await topo.cleanup();
@@ -522,7 +500,7 @@ test("a deletion at the local tip does not surface copies from earlier conflicti
 });
 
 
-test("U3b deletion conflict (upstream deleted, local edited): deletion kept, yours exported, help points at --resolve keep, re-create clears", async () => {
+test("U3b deletion conflict (upstream deleted, local edited): deletion kept, yours exported, and the printed steps put it back", async () => {
   const topo = await makeTwoCloneTopology();
   const { homes, cleanup } = await tempHomes(2);
   const [homeA, homeB] = homes;
@@ -540,17 +518,13 @@ test("U3b deletion conflict (upstream deleted, local edited): deletion kept, you
     assert.ok(result.err, "expected the CONFLICT(5) terminal envelope");
     assert.equal(result.err!.code, "CONFLICT");
     assert.ok(result.err!.message.includes("teammate's deletion kept"), `deletion framing in: ${result.err!.message}`);
-    assert.ok(result.err!.message.includes("re-create with sync --resolve keep"), "points at --resolve keep");
-    assert.ok(!result.err!.message.includes("reconcile with doc update"), "doc update would fail NOT_FOUND — never suggested");
-
-    // REVIEW FIX 2: the help chain must NOT emit `doc update` for a doc whose file is gone.
-    assert.ok(result.err!.help, "a re-create chain is offered");
-    assert.ok(result.err!.help!.includes("sync --resolve keep --doc tasks/seed-two"), `help: ${result.err!.help}`);
+    // `doc update` would fail on a document whose file is gone, so the steps copy the saved file back.
+    const exportPath = exportPathFor(topo, homeB!, "tasks/seed-two.md");
+    assert.ok(result.err!.help!.includes(`cp ${rendered(exportPath)} `), `help: ${result.err!.help}`);
     assert.ok(!result.err!.help!.includes("doc update"), "no doc-update chain for a deleted-upstream doc");
 
     // The deletion LANDED (keep-upstream = the file is gone), yours exported byte-identically.
     assert.notEqual(gitTry(topo.b.board, ["cat-file", "-e", "HEAD:tasks/seed-two.md"]).status, 0, "file gone at HEAD");
-    const exportPath = exportPathFor(topo, homeB!, "tasks/seed-two.md");
     assert.equal(await readFile(exportPath, "utf8"), localBytes, "export byte-identical to the local version");
     const rows = (result.err!.details as { conflicts: { rows: Array<Record<string, unknown>> } }).conflicts.rows;
     assert.equal(rows[0]!.theirs, "kept (deleted upstream)");
@@ -560,14 +534,7 @@ test("U3b deletion conflict (upstream deleted, local edited): deletion kept, you
     assert.equal(isMidRebase(topo.b), false);
     assertPristine(topo.b, "B after upstream-deletion converge");
 
-    // The re-create chain clears it: doc write over the BODY-ONLY export (a fresh doc) → sync
-    // pushes, exit 0 — and the re-created doc's frontmatter is CLEAN (no nested YAML).
-    const recreated = await runDoc([
-      "write", "tasks/seed-two", "--type", "Task", "--title", "Seed two", "--body-file", bodyExportPath, "--dir", topo.b.board,
-    ]);
-    assert.equal(recreated.err, undefined, recreated.err?.message);
-    const cleared = await runSync(homeB!, ["--dir", topo.b.root]);
-    assert.equal(cleared.err, undefined, cleared.err?.message);
+    await runPrintedSteps(homeB!, topo.b.root, result.err!.help!);
     const originDoc = git(topo.origin, ["show", "board:tasks/seed-two.md"]);
     assert.match(originDoc, /B's edit of a doc A deleted/);
     assert.equal(originDoc.split("---").length, 3, "exactly one frontmatter block — no YAML nested into the body");
@@ -617,384 +584,9 @@ test("U3b deletion conflict (local deleted, upstream edited): teammate's version
   }
 });
 
-// ── `sync --show-incoming <id>` — the conflict viewer matrix ────────────────────
-
-test("show-incoming: an existing upstream doc renders parsed frontmatter + body, labeled as of last fetch", async () => {
-  const topo = await makeTwoCloneTopology();
-  const { homes, cleanup } = await tempHomes(1);
-  const [homeB] = homes;
-  try {
-    const result = await runSync(homeB!, ["--show-incoming", "tasks/seed-one", "--dir", topo.b.root]);
-    assert.equal(result.err, undefined, result.err?.message);
-    assert.match(result.out, /tasks\/seed-one/);
-    assert.match(result.out, /Task/);
-    assert.match(result.out, /Seed one/);
-    assert.match(result.out, /seed body/);
-    assert.ok(result.out.includes(SHOW_INCOMING_AS_OF), 'labeled "as of last fetch"');
-  } finally {
-    await cleanup();
-    await topo.cleanup();
-  }
-});
-
-// ── review fix (item 7): a reserved file never classifies as a
-// doc, under ANY spelling — the guard is on the DERIVED path (the doc/delete + link idiom), so
-// `log`, `log.md`, and nested `tasks/index.md` all render an honest `path:`, while a
-// `.md`-suffixed NON-reserved doc id stays a parsed DOC exactly like `doc read` ────────────────
-
-test("show-incoming: a reserved file renders `path:`, never `id:`, under every spelling; .md-spelled doc ids stay docs", async () => {
-  const topo = await makeTwoCloneTopology();
-  const { homes, cleanup } = await tempHomes(1);
-  const [homeB] = homes;
-  try {
-    await writeFile(path.join(topo.a.board, "log.md"), "- 2026-07-18T00:00:00.000Z mike wrote tasks/seed-one\n");
-    commitBoard(topo.a, "board: seed log.md");
-    pushBoard(topo.a);
-    // A NESTED reserved file (index.md/log.md are reserved at ANY directory level, gate 2).
-    await writeFile(path.join(topo.a.board, "tasks", "index.md"), "# nested reserved index\n");
-    // A distinct ordinary concept at canonical id tasks/index.md also exists physically beside
-    // it. The shorter `tasks/index.md` spelling must still mean the reserved path; the concept is
-    // addressed explicitly as `tasks/index.md.md`.
-    await writeFile(
-      path.join(topo.a.board, "tasks", "index.md.md"),
-      "---\ntype: Note\ntitle: Literal index.md concept\n---\n# Literal\n",
-    );
-    // Two adjacent levels in a `.md` identity chain pin the leading-`./` physical-path escape.
-    await writeFile(
-      path.join(topo.a.board, "tasks", "chain.md.md"),
-      "---\ntype: Note\ntitle: Middle chain.md concept\n---\n# Middle\n",
-    );
-    await writeFile(
-      path.join(topo.a.board, "tasks", "chain.md.md.md"),
-      "---\ntype: Note\ntitle: Deep chain.md.md concept\n---\n# Deep\n",
-    );
-    commitBoard(topo.a, "board: seed nested tasks/index.md");
-    pushBoard(topo.a);
-    fetchBoard(topo.b);
-
-    const rootLog = await runSync(homeB!, ["--show-incoming", "log.md", "--dir", topo.b.root]);
-    assert.equal(rootLog.err, undefined, rootLog.err?.message);
-    assert.match(rootLog.out, /^path: log\.md$/m, "reserved root file renders `path:`");
-    assert.doesNotMatch(rootLog.out, /^id: log\.md$/m, "never `id: log.md` — no fabricated concept identity");
-    assert.match(rootLog.out, /mike wrote tasks\/seed-one/, "raw content, no frontmatter parse attempted");
-
-    const nestedIndex = await runSync(homeB!, ["--show-incoming", "tasks/index.md", "--dir", topo.b.root]);
-    assert.equal(nestedIndex.err, undefined, nestedIndex.err?.message);
-    assert.match(nestedIndex.out, /^path: tasks\/index\.md$/m, "a NESTED reserved file renders `path:` too");
-    assert.doesNotMatch(nestedIndex.out, /^id: tasks\/index\.md$/m);
-
-    const literalIndex = await runSync(homeB!, ["--show-incoming", "tasks/index.md.md", "--dir", topo.b.root]);
-    assert.equal(literalIndex.err, undefined, literalIndex.err?.message);
-    assert.match(literalIndex.out, /^id: tasks\/index\.md$/m);
-    assert.match(literalIndex.out, /Literal index\.md concept/);
-
-    const bareChain = await runSync(homeB!, ["--show-incoming", "tasks/chain.md.md", "--dir", topo.b.root]);
-    assert.equal(bareChain.err, undefined, bareChain.err?.message);
-    assert.match(bareChain.out, /^id: tasks\/chain\.md\.md$/m, "bare spelling prefers the existing literal id");
-    assert.match(bareChain.out, /Deep chain\.md\.md concept/);
-
-    const physicalChain = await runSync(homeB!, ["--show-incoming", "./tasks/chain.md.md", "--dir", topo.b.root]);
-    assert.equal(physicalChain.err, undefined, physicalChain.err?.message);
-    assert.match(physicalChain.out, /^id: tasks\/chain\.md$/m, "leading ./ selects the exact physical path");
-    assert.match(physicalChain.out, /Middle chain\.md concept/);
-
-    // The BARE spelling resolves through the concept derivation to the same reserved file —
-    // still raw, and the render names the file it actually read (`log.md`, not an input echo).
-    const bareLog = await runSync(homeB!, ["--show-incoming", "log", "--dir", topo.b.root]);
-    assert.equal(bareLog.err, undefined, bareLog.err?.message);
-    assert.match(bareLog.out, /^path: log\.md$/m, "bare `log` renders the DERIVED reserved path");
-    assert.doesNotMatch(bareLog.out, /^id: log$/m, "no fabricated concept identity via the bare spelling");
-    assert.match(bareLog.out, /mike wrote tasks\/seed-one/);
-
-    // A `.md`-suffixed NON-reserved doc id collapses onto its own path but stays a DOC — the
-    // same classification `doc read tasks/seed-one.md` gives that spelling.
-    const mdDoc = await runSync(homeB!, ["--show-incoming", "tasks/seed-one.md", "--dir", topo.b.root]);
-    assert.equal(mdDoc.err, undefined, mdDoc.err?.message);
-    assert.match(mdDoc.out, /^id: tasks\/seed-one$/m, ".md path alias renders the canonical id actually read");
-    assert.doesNotMatch(mdDoc.out, /^path: tasks\/seed-one\.md$/m);
-    assert.match(mdDoc.out, /Task/, "parsed frontmatter fields present");
-    assert.match(mdDoc.out, /Seed one/);
-  } finally {
-    await cleanup();
-    await topo.cleanup();
-  }
-});
-
-test("show-incoming: a doc that is NEW upstream (never pulled locally) renders from the last-fetched ref", async () => {
-  const topo = await makeTwoCloneTopology();
-  const { homes, cleanup } = await tempHomes(2);
-  const [homeA, homeB] = homes;
-  try {
-    await writeBoardDoc(topo.a, "notes/fresh", {
-      frontmatter: { type: "Note", title: "Fresh from A", actor: "mike" },
-      body: "# Fresh\n\nbrand new upstream\n",
-    });
-    const aSync = await runSync(homeA!, ["--dir", topo.a.root]);
-    assert.equal(aSync.err, undefined, aSync.err?.message);
-
-    // B FETCHES (adjudication G: the viewer itself never fetches) but never pulls into the board.
-    fetchBoard(topo.b);
-    assert.equal(gitTry(topo.b.board, ["cat-file", "-e", "HEAD:notes/fresh.md"]).status !== 0, true, "sanity: not on B's board yet");
-
-    const result = await runSync(homeB!, ["--show-incoming", "notes/fresh", "--dir", topo.b.root]);
-    assert.equal(result.err, undefined, result.err?.message);
-    assert.match(result.out, /brand new upstream/);
-    assert.match(result.out, /Fresh from A/);
-  } finally {
-    await cleanup();
-    await topo.cleanup();
-  }
-});
-
-test("show-incoming: absent upstream (deleted, or never pushed) is an EXPECTED STATE — exit 0, honest state string", async () => {
-  const topo = await makeTwoCloneTopology();
-  const { homes, cleanup } = await tempHomes(2);
-  const [homeA, homeB] = homes;
-  try {
-    // Deleted upstream: A deletes seed-two and pushes; B fetches.
-    await deleteBoardDoc(topo.a, "tasks/seed-two");
-    const aSync = await runSync(homeA!, ["--dir", topo.a.root]);
-    assert.equal(aSync.err, undefined, aSync.err?.message);
-    fetchBoard(topo.b);
-
-    const deleted = await runSync(homeB!, ["--show-incoming", "tasks/seed-two", "--dir", topo.b.root]);
-    assert.equal(deleted.err, undefined, "deleted-upstream is a STATE, not a fatal");
-    assert.ok(deleted.out.includes(SHOW_INCOMING_ABSENT_STATE), `state string in: ${deleted.out}`);
-
-    // Never-pushed (a doc that only exists locally) reads the same honest absence.
-    await writeBoardDoc(topo.b, "notes/local-only", {
-      frontmatter: { type: "Note", title: "Local only", actor: "brian" },
-      body: "# local\n",
-    });
-    const localOnly = await runSync(homeB!, ["--show-incoming", "notes/local-only", "--dir", topo.b.root]);
-    assert.equal(localOnly.err, undefined);
-    assert.ok(localOnly.out.includes(SHOW_INCOMING_ABSENT_STATE));
-  } finally {
-    await cleanup();
-    await topo.cleanup();
-  }
-});
-
-test("show-incoming: --out <file> writes the raw upstream bytes; --out - streams bytes with the receipt on stderr", async () => {
-  const topo = await makeTwoCloneTopology();
-  const { homes, cleanup } = await tempHomes(1);
-  const [homeB] = homes;
-  const outDir = await mkdtemp(path.join(tmpdir(), "agentstate-lite-u3b-out-"));
-  try {
-    const upstream = git(topo.b.board, ["show", "refs/remotes/origin/board:tasks/seed-one.md"]);
-
-    // --out <file>: raw bytes to disk, receipt on stdout.
-    const outFile = path.join(outDir, "incoming.md");
-    const toFile = await runSync(homeB!, ["--show-incoming", "tasks/seed-one.md", "--out", outFile, "--dir", topo.b.root]);
-    assert.equal(toFile.err, undefined, toFile.err?.message);
-    assert.equal(await readFile(outFile, "utf8"), upstream, "raw upstream bytes on disk");
-    assert.match(toFile.out, /size_bytes/);
-    assert.match(toFile.out, /id: tasks\/seed-one\b/, "receipt reports the canonical id actually read");
-
-    // --out -: raw bytes on stdout's byte channel, receipt on STDERR, nothing else on stdout.
-    const toStdout = await runSync(homeB!, ["--show-incoming", "tasks/seed-one.md", "--out", "-", "--dir", topo.b.root]);
-    assert.equal(toStdout.err, undefined, toStdout.err?.message);
-    assert.equal(toStdout.bytes.toString("utf8"), upstream, "byte stream is the raw doc");
-    assert.equal(toStdout.out, "", "stdout carries ONLY the byte stream");
-    assert.match(toStdout.errOut, /size_bytes/);
-    assert.match(toStdout.errOut, /id: tasks\/seed-one\b/, "stream receipt reports the canonical id actually read");
-  } finally {
-    await cleanup();
-    await rm(outDir, { recursive: true, force: true });
-    await topo.cleanup();
-  }
-});
-
-test("show-incoming: --body-out writes ONLY the parsed upstream body; '-' keeps stdout body-only", async () => {
-  const topo = await makeTwoCloneTopology();
-  const { homes, cleanup } = await tempHomes(1);
-  const [homeB] = homes;
-  const outDir = await mkdtemp(path.join(tmpdir(), "superbee-show-incoming-body-out-"));
-  try {
-    const upstream = git(topo.b.board, ["show", "refs/remotes/origin/board:tasks/seed-one.md"]);
-    const expectedBody = parseMarkdown(upstream, "tasks/seed-one.md").body;
-    const expectedVersion = versionOfBytes(upstream);
-
-    const outFile = path.join(outDir, "incoming-body.md");
-    const toFile = await runSync(homeB!, [
-      "--show-incoming", "tasks/seed-one", "--body-out", outFile, "--dir", topo.b.root,
-    ]);
-    assert.equal(toFile.err, undefined, toFile.err?.message);
-    assert.equal(await readFile(outFile, "utf8"), expectedBody, "file contains the complete parsed body only");
-    assert.doesNotMatch(await readFile(outFile, "utf8"), /^---$/m, "frontmatter is never embedded in the edit body");
-    assert.match(toFile.out, /body_out:/);
-    assert.match(toFile.out, /content_type: text\/markdown; charset=utf-8/);
-    assert.ok(toFile.out.includes(expectedVersion), "receipt carries the incoming document's exact version");
-
-    const toStdout = await runSync(homeB!, [
-      "--show-incoming", "tasks/seed-one", "--body-out", "-", "--dir", topo.b.root,
-    ]);
-    assert.equal(toStdout.err, undefined, toStdout.err?.message);
-    assert.equal(toStdout.bytes.toString("utf8"), expectedBody, "stdout byte channel contains only the parsed body");
-    assert.equal(toStdout.out, "", "text stdout stays empty");
-    assert.match(toStdout.errOut, /body_out: "-"/);
-    assert.ok(toStdout.errOut.includes(expectedVersion));
-  } finally {
-    await cleanup();
-    await rm(outDir, { recursive: true, force: true });
-    await topo.cleanup();
-  }
-});
-
-test("show-incoming: --body-out refuses raw and malformed incoming blobs and points at exact --out", async () => {
-  const topo = await makeTwoCloneTopology();
-  const { homes, cleanup } = await tempHomes(1);
-  const [homeB] = homes;
-  const outDir = await mkdtemp(path.join(tmpdir(), "superbee-show-incoming-body-refusal-"));
-  try {
-    const raw = "- 2026-08-30T00:00:00.000Z mike wrote tasks/seed-one\n";
-    const malformed = "---\ntype: [unclosed\n---\nbody that has no trustworthy boundary\n";
-    const unterminated = "---\ntype: Note\ntitle: Missing close\n# Body that must not disappear\n";
-    await writeFile(path.join(topo.a.board, "log.md"), raw);
-    await writeFile(path.join(topo.a.board, "notes", "malformed.md"), malformed);
-    await writeFile(path.join(topo.a.board, "notes", "unterminated.md"), unterminated);
-    commitBoard(topo.a, "board: add raw and malformed show-incoming fixtures");
-    pushBoard(topo.a);
-    fetchBoard(topo.b);
-
-    for (const [id, code, targetName] of [
-      ["log.md", "USAGE", "raw-body.md"],
-      ["notes/malformed", "RUNTIME", "malformed-body.md"],
-      ["notes/unterminated", "RUNTIME", "unterminated-body.md"],
-    ] as const) {
-      const target = path.join(outDir, targetName);
-      const result = await runSync(homeB!, ["--show-incoming", id, "--body-out", target, "--dir", topo.b.root]);
-      assert.equal(result.err?.code, code);
-      assert.match(result.err?.help ?? "", /--out <file>/, "refusal points at the exact-byte recovery channel");
-      assert.equal(existsSync(target), false, "an unavailable body channel writes nothing");
-    }
-
-    const rawTarget = path.join(outDir, "malformed-raw.md");
-    const rawResult = await runSync(homeB!, [
-      "--show-incoming", "notes/malformed", "--out", rawTarget, "--dir", topo.b.root,
-    ]);
-    assert.equal(rawResult.err, undefined, rawResult.err?.message);
-    assert.equal(await readFile(rawTarget, "utf8"), malformed, "--out remains exact for malformed documents");
-  } finally {
-    await cleanup();
-    await rm(outDir, { recursive: true, force: true });
-    await topo.cleanup();
-  }
-});
-
-test("show-incoming: --body-out - reserves stdout before sync argument validation", async () => {
-  const { homes, cleanup } = await tempHomes(1);
-  try {
-    const result = await runSync(homes[0]!, [
-      "--show-incoming", "tasks/seed-one", "--body-out", "-", "--pull-only", "--dir", "/does/not/matter",
-    ]);
-    assert.equal(result.err?.code, "USAGE");
-    assert.equal(result.err?.handled, true, "outer sync boundary already emitted the envelope");
-    assert.equal(result.out, "", "text stdout stays reserved for body bytes even on an early error");
-    assert.equal(result.bytes.byteLength, 0);
-    assert.match(result.errOut, /code: USAGE/);
-    assert.match(result.errOut, /--show-incoming and --pull-only cannot be combined/);
-  } finally {
-    await cleanup();
-  }
-});
-
-test("show-incoming: no fetched origin/board ref returns the viewer-specific NO_UPSTREAM", async () => {
-  const { homes, cleanup } = await tempHomes(1);
-  const lone = await mkdtemp(path.join(tmpdir(), "agentstate-lite-u3b-localonly-"));
-  try {
-    git(lone, ["init", "-b", "main"]);
-    const result = await runSync(homes[0]!, ["--show-incoming", "tasks/seed-one", "--dir", lone]);
-    assert.ok(result.err, "expected a thrown CliError");
-    assert.equal(result.err!.code, "NO_UPSTREAM");
-    assert.equal(result.err!.message, SHOW_INCOMING_NO_UPSTREAM);
-    assert.match(result.err!.help ?? "", /--pull-only/, "the hint names the fetch path for shared boards");
-  } finally {
-    await cleanup();
-    await rm(lone, { recursive: true, force: true });
-  }
-});
-
-test("show-incoming: --out - routes an ERROR envelope to STDERR (stdout stays pure) and exits handled", async () => {
-  const { homes, cleanup } = await tempHomes(1);
-  const lone = await mkdtemp(path.join(tmpdir(), "agentstate-lite-u3b-lone-"));
-  try {
-    // A repo with NO origin/board anywhere: the viewer's no-upstream error, in stream mode.
-    git(lone, ["init", "-b", "main"]);
-    const result = await runSync(homes[0]!, ["--show-incoming", "tasks/seed-one", "--out", "-", "--dir", lone]);
-    assert.ok(result.err, "expected a thrown CliError");
-    assert.equal(result.err!.code, "NO_UPSTREAM");
-    assert.equal(result.err!.handled, true, "handled — the bin wrapper must not re-emit on stdout");
-    assert.equal(result.out, "", "stdout stays pure");
-    assert.equal(result.bytes.length, 0, "no bytes were streamed");
-    assert.match(result.errOut, /NO_UPSTREAM/);
-  } finally {
-    await cleanup();
-    await rm(lone, { recursive: true, force: true });
-  }
-});
-
-test("show-incoming: a large upstream body TRUNCATES and points at the safe --body-out edit channel", async () => {
-  const topo = await makeTwoCloneTopology();
-  const { homes, cleanup } = await tempHomes(2);
-  const [homeA, homeB] = homes;
-  try {
-    const bigBody = `# Big\n\n${"x".repeat(5000)}\n`;
-    await writeBoardDoc(topo.a, "notes/big", {
-      frontmatter: { type: "Note", title: "Big", actor: "mike" },
-      body: bigBody,
-    });
-    const aSync = await runSync(homeA!, ["--dir", topo.a.root]);
-    assert.equal(aSync.err, undefined, aSync.err?.message);
-    fetchBoard(topo.b);
-
-    const result = await runSync(homeB!, ["--show-incoming", "notes/big", "--dir", topo.b.root]);
-    assert.equal(result.err, undefined, result.err?.message);
-    assert.match(result.out, /body_truncated/);
-    assert.ok(!result.out.includes("x".repeat(2000)), "the full body never hits stdout");
-    assert.match(result.out, /--body-out <path-outside-bundle>/);
-  } finally {
-    await cleanup();
-    await topo.cleanup();
-  }
-});
-
-test("show-incoming: usage guards — empty id, combinations, egress without --show-incoming, no repo", async () => {
-  const { homes, cleanup } = await tempHomes(1);
-  const plain = await mkdtemp(path.join(tmpdir(), "agentstate-lite-u3b-plain-"));
-  try {
-    const empty = await runSync(homes[0]!, ["--show-incoming", "  ", "--dir", plain]);
-    assert.equal(empty.err?.code, "USAGE");
-
-    const combined = await runSync(homes[0]!, ["--show-incoming", "tasks/x", "--pull-only", "--dir", plain]);
-    assert.equal(combined.err?.code, "USAGE");
-
-    const strayOut = await runSync(homes[0]!, ["--out", "somewhere.md", "--dir", plain]);
-    assert.equal(strayOut.err?.code, "USAGE");
-
-    const strayBodyOut = await runSync(homes[0]!, ["--body-out", "somewhere.md", "--dir", plain]);
-    assert.equal(strayBodyOut.err?.code, "USAGE");
-
-    const channels = await runSync(homes[0]!, [
-      "--show-incoming", "tasks/x", "--out", "whole.md", "--body-out", "body.md", "--dir", plain,
-    ]);
-    assert.equal(channels.err?.code, "USAGE");
-
-    const blankBodyOut = await runSync(homes[0]!, ["--show-incoming", "tasks/x", "--body-out", "", "--dir", plain]);
-    assert.equal(blankBodyOut.err?.code, "USAGE");
-
-    const noRepo = await runSync(homes[0]!, ["--show-incoming", "tasks/x", "--dir", plain]);
-    assert.equal(noRepo.err?.code, "RUNTIME");
-    assert.match(noRepo.err!.message, /not inside a git repository/);
-  } finally {
-    await cleanup();
-    await rm(plain, { recursive: true, force: true });
-  }
-});
-
 // ── round-2 REQUIRED 1: byte-safety — invalid-UTF-8 blobs round-trip exactly ────
 
-test("U3b round-2 REQUIRED 1: an invalid-UTF-8 blob round-trips BYTE-IDENTICALLY through the conflict export AND show-incoming --out", async () => {
+test("U3b round-2 REQUIRED 1: an invalid-UTF-8 blob round-trips BYTE-IDENTICALLY through the conflict export AND --inspect --out", async () => {
   const topo = await makeTwoCloneTopology();
   const { homes, cleanup } = await tempHomes(2);
   const [homeA, homeB] = homes;
@@ -1024,17 +616,11 @@ test("U3b round-2 REQUIRED 1: an invalid-UTF-8 blob round-trips BYTE-IDENTICALLY
     assert.equal(Buffer.compare(await readFile(path.join(topo.b.board, "data.bin")), blobA), 0, "kept blob byte-identical to upstream");
     assertPristine(topo.b, "B after binary converge");
 
-    // (b) show-incoming --out delivers the upstream blob's EXACT bytes — file and stdout modes.
+    // (b) --inspect --out delivers the upstream blob's EXACT bytes.
     const outFile = path.join(outDir, "incoming.bin");
-    const toFile = await runSync(homeB!, ["--show-incoming", "data.bin", "--out", outFile, "--dir", topo.b.root]);
+    const toFile = await runSync(homeB!, ["--inspect", "--doc", "data.bin", "--out", outFile, "--dir", topo.b.root]);
     assert.equal(toFile.err, undefined, toFile.err?.message);
     assert.equal(Buffer.compare(await readFile(outFile), blobA), 0, "(b) --out <file> byte-identical");
-    assert.match(toFile.out, new RegExp(`size_bytes: ${blobA.byteLength}`), "size_bytes computed from the Buffer");
-
-    const toStdout = await runSync(homeB!, ["--show-incoming", "data.bin", "--out", "-", "--dir", topo.b.root]);
-    assert.equal(toStdout.err, undefined, toStdout.err?.message);
-    assert.equal(Buffer.compare(toStdout.bytes, blobA), 0, "(b) --out - streams the exact bytes");
-    assert.equal(toStdout.out, "", "stdout carries ONLY the byte stream");
   } finally {
     await cleanup();
     await rm(outDir, { recursive: true, force: true });
@@ -1042,7 +628,7 @@ test("U3b round-2 REQUIRED 1: an invalid-UTF-8 blob round-trips BYTE-IDENTICALLY
   }
 });
 
-test("U3b round-3 LOW 1+2: a doc that PARSES but does not utf8-round-trip gets NO body companion, NO verb suffix, NO chain", async () => {
+test("U3b round-3 LOW 1+2: a doc that PARSES but does not utf8-round-trip gets NO body companion, and its steps copy the exact file", async () => {
   const topo = await makeTwoCloneTopology();
   const { homes, cleanup } = await tempHomes(2);
   const [homeA, homeB] = homes;
@@ -1069,29 +655,15 @@ test("U3b round-3 LOW 1+2: a doc that PARSES but does not utf8-round-trip gets N
     assert.equal(Buffer.compare(await readFile(exportPath), blobB), 0, "full export byte-identical");
     assert.equal(existsSync(exportPath.replace(/\.md$/, ".body.md")), false, "no corrupted .body.md is ever written");
 
-    // No runnable artifact → no fixing-verb suffix on the line (LOW 1), no chain, no yours_body.
     assert.ok(conflicted.err!.message.includes("doc tasks/weird — teammate's version kept; yours saved at"), conflicted.err!.message);
-    assert.ok(!conflicted.err!.message.includes("reconcile with doc update"), "no doc-update suffix without a body export");
-    assert.equal(conflicted.err!.help, undefined, "no chain over a corrupted body");
+    assert.ok(!conflicted.err!.help!.includes("doc update"), "no body write from a corrupted body");
+    assert.ok(conflicted.err!.help!.includes(`cp ${rendered(exportPath)} `), conflicted.err!.help);
     const rows = (conflicted.err!.details as { conflicts: { rows: Array<Record<string, unknown>> } }).conflicts.rows;
     assert.equal(rows[0]!.id, "tasks/weird");
     assert.equal(rows[0]!.yours_body, undefined, "no body companion on the row");
     assert.equal(isMidRebase(topo.b), false);
     assertPristine(topo.b, "B after non-roundtrippable converge");
 
-    // The sibling viewer makes the same safety decision: no lossy decoded body channel, and its
-    // default preview points at the byte-exact hatch instead of advertising --body-out.
-    const bodyOut = await runSync(homeB!, ["--show-incoming", "tasks/weird", "--body-out", "-", "--dir", topo.b.root]);
-    assert.equal(bodyOut.err?.code, "RUNTIME");
-    assert.equal(bodyOut.out, "");
-    assert.equal(bodyOut.bytes.byteLength, 0);
-    assert.match(bodyOut.errOut, /not valid UTF-8/);
-    assert.match(bodyOut.err?.help ?? "", /--out <file>/);
-
-    const preview = await runSync(homeB!, ["--show-incoming", "tasks/weird", "--dir", topo.b.root]);
-    assert.equal(preview.err, undefined, preview.err?.message);
-    assert.match(preview.out, /--out <file>/);
-    assert.doesNotMatch(preview.out, /--body-out/);
   } finally {
     await cleanup();
     await topo.cleanup();
@@ -1137,12 +709,6 @@ test("U3b round-2 REQUIRED 2: a DOTTED doc id (notes/v1.2) conflicts as a DOC �
     assert.equal(await readFile(exportPath, "utf8"), localBytes);
     assert.ok(conflicted.err!.help!.includes("doc update notes/v1.2 --body-file"), "the doc-update chain names the dotted id");
 
-    // show-incoming prefers the CONCEPT interpretation for the dotted id.
-    const incoming = await runSync(homeB!, ["--show-incoming", "notes/v1.2", "--dir", topo.b.root]);
-    assert.equal(incoming.err, undefined, incoming.err?.message);
-    assert.match(incoming.out, /A's revision/);
-    assert.match(incoming.out, /Spec v1\.2/, "parsed as a doc (frontmatter rendered), not a raw path");
-
     const mergedFile = path.join(homeB!, "v12-merged.md");
     await writeFile(mergedFile, "# v1.2\n\nA's revision\n\nB's revision\n");
     const updated = await runDoc(["update", "notes/v1.2", "--body-file", mergedFile, "--dir", topo.b.board]);
@@ -1158,32 +724,7 @@ test("U3b round-2 REQUIRED 2: a DOTTED doc id (notes/v1.2) conflicts as a DOC �
 
 // ── round-2 REQUIRED 3: the emitted chain is LITERALLY executable ───────────────
 
-/** Execute one emitted help-chain step EXACTLY as printed (prefix-checked, split on spaces). */
-async function runChainStep(home: string, cwd: string, command: string): Promise<void> {
-  const inv = cliInvocation();
-  assert.ok(command.startsWith(`${inv} `), `chain step must start with the invocation verbatim: ${command}`);
-  // Tokenise the way a shell would. Splitting on spaces keeps a rendered token's quotes in
-  // the argv element, which on Windows makes the path unopenable — a harness failure that
-  // reads exactly like the emitted chain being wrong.
-  const argv = parseCommandLine(command.slice(inv.length + 1));
-  const prevCwd = process.cwd();
-  process.chdir(cwd);
-  try {
-    await withHome(home, async () => {
-      if (argv[0] === "sync") {
-        await sync(argv.slice(1), { stdout: () => {}, stderr: () => {}, writeStdoutBytes: () => {} });
-      } else if (argv[0] === "doc") {
-        await doc(argv.slice(1), { stdout: () => {}, readStdin: async () => undefined });
-      } else {
-        assert.fail(`unexpected chain verb: ${argv[0]}`);
-      }
-    });
-  } finally {
-    process.chdir(prevCwd);
-  }
-}
-
-test("U3b round-2 REQUIRED 3: the emitted help chain executes CHARACTER-FOR-CHARACTER — clean frontmatter, local frontmatter diff SURFACED", async () => {
+test("U3b round-2 REQUIRED 3: the emitted help chain executes CHARACTER-FOR-CHARACTER — clean frontmatter, no local change dropped", async () => {
   const topo = await makeTwoCloneTopology();
   const { homes, cleanup } = await tempHomes(2);
   const [homeA, homeB] = homes;
@@ -1209,21 +750,15 @@ test("U3b round-2 REQUIRED 3: the emitted help chain executes CHARACTER-FOR-CHAR
 
     // Constraint (a): execute the emitted chain EXACTLY as printed — every step, verbatim.
     const help = conflicted.err!.help!;
-    const steps = help.split(" → ");
-    assert.equal(steps.length, 3, `the chain has three steps: ${help}`);
-    for (const step of steps) {
-      await runChainStep(homeB!, topo.b.root, step);
-    }
+    assert.equal(help.split(" → ").length, 4, `inspect, write, record, share: ${help}`);
+    await runPrintedSteps(homeB!, topo.b.root, help);
 
     // The chain cleared the conflict and pushed; the doc's frontmatter is CLEAN (no nested YAML).
     const originDoc = git(topo.origin, ["show", "board:tasks/seed-one.md"]);
     assert.equal(originDoc.split("---").length, 3, "exactly one frontmatter block — no YAML nested into the body");
     assert.match(originDoc, /B's body/, "the chain applied B's body on top");
     assert.ok(!/\n# Seed one[\s\S]*type:/.test(originDoc), "no frontmatter keys leaked into the body");
-    // The kept title is upstream's ("Seed one") — the local retitle did NOT silently apply, and
-    // that is exactly why the envelope surfaced it for an explicit re-apply.
-    assert.match(originDoc, /title: Seed one/);
-    assert.ok(!originDoc.includes("B's retitle"), "the local retitle is not silently merged");
+    assert.match(originDoc, /B's retitle/, "the retitle goes in with the rest of B's version");
     assertPristine(topo.b, "B after literal chain execution");
   } finally {
     await cleanup();
@@ -1386,7 +921,7 @@ test("claim converge RED PROBE: the lost-claim envelope emits NEITHER the owner 
   }
 });
 
-test("claim converge: a MIXED conflict keeps the body reconcile chain while the claim fields stay suppressed", async () => {
+test("claim converge: a MIXED conflict points at --inspect while the claim fields stay suppressed", async () => {
   const topo = await makeTwoCloneTopology();
   const { homes, cleanup } = await tempHomes(2);
   const [homeA, homeB] = homes;
@@ -1419,14 +954,8 @@ test("claim converge: a MIXED conflict keeps the body reconcile chain while the 
     assert.ok(!differs.includes("assignee"), "the declared owner field is never offered for re-application");
     assert.equal(row!.yours_body, exportPathFor(topo, homeB!, "tasks/seed-one.body.md"));
 
-    // The body-merge chain is still offered — and still runnable — because a body really diverged.
-    const help = lost.err!.help;
-    assert.ok(help, "the mixed conflict keeps the reconcile chain for its body");
-    assert.equal(
-      help,
-      convergeHelp(cliInvocation(), "tasks/seed-one", exportPathFor(topo, homeB!, "tasks/seed-one.body.md")),
-    );
-    assert.ok(!help!.includes("assignee"), "the chain never carries the owner field");
+    // A body write would drop the title and the whole file would take the claim back, so only the view is printed.
+    assert.equal(lost.err!.help, `${cliInvocation()} sync --inspect --doc tasks/seed-one --dir ${rendered(topo.b.root)}`);
   } finally {
     await cleanup();
     await topo.cleanup();
@@ -1465,11 +994,7 @@ test("claim converge: a STATE-ONLY divergence is not a lost claim — the ordina
       `the diverging state field keeps its ordinary guidance: ${JSON.stringify(row)}`,
     );
     assert.equal(row!.yours_body, exportPathFor(topo, homeB!, "tasks/seed-one.body.md"));
-    assert.equal(
-      conflicted.err!.help,
-      convergeHelp(cliInvocation(), "tasks/seed-one", exportPathFor(topo, homeB!, "tasks/seed-one.body.md")),
-      "the reconcile chain is still offered — there is a real divergence to reconcile",
-    );
+    assert.match(conflicted.err!.help!, / → cp .* → .*--resolve revise --doc tasks\/seed-one/, "the steps carry the state field with the rest");
   } finally {
     await cleanup();
     await topo.cleanup();
@@ -1673,7 +1198,6 @@ test("claim converge: a side that never recorded an owner has the advice withdra
       ),
       `the line states the disposition without a verb: ${conflicted.err!.message}`,
     );
-    assert.ok(!conflicted.err!.message.includes("reconcile with doc update"));
   } finally {
     await cleanup();
     await topo.cleanup();
@@ -1705,14 +1229,10 @@ test("claim converge REGRESSION LOCK: a kind with NO claim declaration reports e
     );
     assert.equal(row!.yours_body, exportPathFor(topo, homeB!, "tasks/seed-one.body.md"));
     assert.equal(row!.theirs, "kept");
-    assert.equal(
-      conflicted.err!.help,
-      convergeHelp(cliInvocation(), "tasks/seed-one", exportPathFor(topo, homeB!, "tasks/seed-one.body.md")),
-      "the pre-claim reconcile chain is unchanged",
-    );
+    assert.match(conflicted.err!.help!, / → cp .* → .*--resolve revise --doc tasks\/seed-one/);
     assert.ok(
       conflicted.err!.message.includes(
-        `doc tasks/seed-one — teammate's version kept; yours saved at ${exportPathFor(topo, homeB!, "tasks/seed-one.md")} — reconcile with doc update`,
+        `doc tasks/seed-one — teammate's version kept; yours saved at ${exportPathFor(topo, homeB!, "tasks/seed-one.md")}`,
       ),
       `the pre-claim per-doc line is unchanged: ${conflicted.err!.message}`,
     );

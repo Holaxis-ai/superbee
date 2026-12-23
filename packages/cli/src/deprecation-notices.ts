@@ -2,7 +2,7 @@
 // each with its exact fix.
 import { SUPERBEE_NO_AUTOPULL_ENV } from "@superbee/board-git";
 import { SUPERBEE_ACTOR_ENV, SUPERBEE_NO_UPDATE_CHECK_ENV } from "./env-policy.js";
-import { CliError, toEnvelope } from "./errors.js";
+import { CliError, asHandled, toEnvelope } from "./errors.js";
 import { MCP_APP_INSTALL } from "./integration-guidance.js";
 import { cliInvocation } from "./invocation.js";
 import { renderErrorEnvelope } from "./output.js";
@@ -77,8 +77,27 @@ export function retiredFlagInParse(outcome: { error: unknown } | { values: objec
   return outcome.values !== undefined && Object.hasOwn(outcome.values, "remote");
 }
 
+/** Removed `sync` spellings and the commands that do the same job. */
+const RETIRED_SYNC = {
+  "--show-incoming": (cli: string): string =>
+    `See both versions of a conflict: ${cli} sync --inspect --doc <id>. Any other incoming file: git show <upstream>:<path>, where <upstream> is origin/board on a Git board, or the branch's upstream for a bundle committed with your code.`,
+  "--resolve keep": (cli: string): string =>
+    `Put your version in the document (doc update <id> --body-file <saved body copy>), then ${cli} sync --resolve revise --doc <id>, then ${cli} sync. ${cli} sync --inspect --doc <id> prints the exact commands.`,
+} as const;
+
+/** Refuse `sync --show-incoming`. A stdout byte request gets the refusal on stderr, never in its bytes. */
+export function refuseRetiredSyncFlag(argv: readonly string[]): void {
+  const end = argv.indexOf("--");
+  const flags = end === -1 ? argv : argv.slice(0, end);
+  if (!flags.some((arg) => arg === "--show-incoming" || arg.startsWith("--show-incoming="))) return;
+  const refusal = retiredInputRefusal("--show-incoming");
+  if (!requestsByteChannel(argv)) throw refusal;
+  process.stderr.write(renderErrorEnvelope(toEnvelope(refusal)));
+  throw asHandled(refusal);
+}
+
 /** The refusal for a retired input. A URL passed to the CLI may carry credentials, so omit it. */
-export function retiredInputRefusal(input: "--remote" | "serve" | "mcp"): CliError {
+export function retiredInputRefusal(input: "--remote" | "serve" | "mcp" | keyof typeof RETIRED_SYNC): CliError {
   if (input === "mcp") {
     return new CliError("USAGE", "The local MCP app is installed separately.", {
       help: MCP_APP_INSTALL.guide,
@@ -86,6 +105,12 @@ export function retiredInputRefusal(input: "--remote" | "serve" | "mcp"): CliErr
     });
   }
   const cli = cliInvocation();
+  if (Object.hasOwn(RETIRED_SYNC, input)) {
+    return new CliError("USAGE", `sync ${input} was removed${input === "--resolve keep" ? " on Git boards" : ""}.`, {
+      help: RETIRED_SYNC[input as keyof typeof RETIRED_SYNC](cli),
+      details: { code: "RETIRED_FLAG", input },
+    });
+  }
   if (input === "serve") {
     return new CliError("USAGE", "superbee serve was removed.", {
       help: `Use --dir <path>, and ${cli} ui --dir <path> for the browser. Old server: npx ${LAST_REMOTE_RELEASE} serve --dir <path>.`,

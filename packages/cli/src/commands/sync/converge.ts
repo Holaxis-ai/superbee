@@ -2,7 +2,6 @@
 // converge strings and help chains, row projection, the push/post-commit failure framing, and
 // the sync receipt + awareness-cache builders.
 import { readFileSync } from "node:fs";
-import path from "node:path";
 import { MalformedDocumentError, parseMarkdown, type MalformedDocumentCode } from "@superbee/core";
 import {
   annotateLanded,
@@ -20,7 +19,8 @@ import {
   type ProvisionOutcome,
   type ResolvedConflict,
 } from "@superbee/board-git";
-import { defaultSyncStore } from "../../cursor.js";
+import { defaultSyncStore, readBoardConflictCopies } from "../../cursor.js";
+import { conflictVerbTarget, firstStep, putBackSteps } from "../../saved-conflicts.js";
 import { upstreamHelp } from "../../sync-outcomes.js";
 import { CliError, cliErrorFromBoardGit } from "../../errors.js";
 import {
@@ -31,7 +31,7 @@ import {
   recordedOwner,
   type ClaimPolicy,
 } from "./claim-conflict.js";
-import { commandToken, type CommandPrefix } from "../../command-text.js";
+import type { CommandPrefix } from "../../command-text.js";
 
 /** A capped row list — the repo's standard `{shown, total, rows}` convention (see `status.ts`). */
 export interface Capped {
@@ -169,114 +169,31 @@ export function entryLabel(c: Pick<ResolvedConflict, "entry" | "isDoc">): string
 }
 
 /**
- * The converging mechanic's per-doc string (test-pinned), prefixed by {@link entryLabel}. Shape
- * choices: a reserved/raw path drops the fixing-verb suffix (no `doc update`/`doc write` verb
- * exists for log.md); a local-side DELETION (no stage-3 blob → nothing to export) says so
- * honestly instead of naming a file that doesn't exist; a doc DELETED UPSTREAM says "teammate's
- * deletion kept" and points at `--resolve keep`, which keeps the title — `doc update` on a doc whose file is gone fails
- * NOT_FOUND.
- *
- * A lost CLAIM ({@link ConflictAnalysis.claim}) is an ownership outcome, not a content
- * divergence. When it is the ONLY divergence the line reports ownership and stops: the
- * kept/exported/reconcile narration exists to merge two versions of a BODY, and there are not two
- * bodies here. When real content diverged too, the ordinary line stands and the ownership
- * statement is appended to it. An unattributed claim (the arbiter's own copy was unreadable) still
- * withdraws the fixing verb — the steal advice goes whether or not an owner can be named — and
- * simply says nothing about ownership.
+ * One conflicted file's outcome, prefixed by {@link entryLabel}: which version stands and where yours
+ * is. A lost claim with nothing else beside it reports ownership and stops, since there are not two
+ * versions to merge; beside a real difference the ownership statement is appended.
  */
 export function convergeDocLine(
-  c: Pick<LandedConflict, "entry" | "isDoc" | "exportPath" | "bodyExportPath" | "landed">,
+  c: Pick<LandedConflict, "entry" | "isDoc" | "exportPath" | "landed">,
   claim?: ClaimDivergence,
-  keptRefused?: KeptRefusal,
 ): string {
   if (claim?.only && claim.statement !== undefined) return `${CLAIM_LOST_KEY}: ${c.entry} — ${claim.statement}`;
   const label = entryLabel(c);
-  // The fixing-verb suffix is keyed on the BODY export's existence, not on isDoc alone — a doc
-  // with no .body.md (unparseable/non-utf8 local blob) must not tell the user to `doc update`
-  // with the FULL export (nesting YAML into the body). A claim-only conflict drops it for the
-  // same reason: no artifact the verb could honestly consume.
-  const fixingVerb = c.isDoc && c.bodyExportPath !== null && claim?.only !== true;
-  const line = ((): string => {
-    if (c.exportPath === null) {
-      return `${label} — teammate's version kept (your side deleted it; nothing to save); the ${c.isDoc ? "document" : "file"} is back with their change, so carry it over if you moved it, then delete it again`;
-    }
-    if (!c.landed) {
-      const recreate = fixingVerb ? " — re-create with sync --resolve keep" : "";
-      return `${label} — teammate's deletion kept; yours saved at ${c.exportPath}${recreate}`;
-    }
-    const reconcile = fixingVerb ? (keptRefused ? `; doc update cannot read the kept version (${keptRefused.code}), so copy yours over it to reconcile` : " — reconcile with doc update") : "";
-    return `${label} — teammate's version kept; yours saved at ${c.exportPath}${reconcile}`;
-  })();
+  const line = c.exportPath === null
+    ? `${label} — teammate's version kept (your side deleted it; nothing to save); the ${c.isDoc ? "document" : "file"} is back with their change, so carry it over if you moved it, then delete it again`
+    : `${label} — teammate's ${c.landed ? "version" : "deletion"} kept; yours saved at ${c.exportPath}`;
   return claim?.statement !== undefined ? `${line}; ${CLAIM_LOST_KEY}: ${claim.statement}` : line;
 }
 
 /**
  * The CONFLICT(5) envelope message: one converge line per conflicted entry, "; "-joined.
- * `analyses` is REQUIRED and index-aligned: a caller that forgot it would silently re-advertise
- * the withdrawn steal advice, so omission fails at the type level rather than at runtime.
+ * `analyses` is REQUIRED and index-aligned, so a caller cannot forget a lost claim.
  */
 export function buildConvergeMessage(
-  conflicts: Array<Pick<LandedConflict, "entry" | "isDoc" | "exportPath" | "bodyExportPath" | "landed">>,
+  conflicts: Array<Pick<LandedConflict, "entry" | "isDoc" | "exportPath" | "landed">>,
   analyses: readonly ConflictAnalysis[],
 ): string {
-  return conflicts.map((c, i) => convergeDocLine(c, analyses[i]?.claim, analyses[i]?.keptRefused)).join("; ");
-}
-
-/**
- * The reconcile HELP CHAIN: view the kept incoming version, write your merged version on top,
- * sync again. Only ever built for a conflict whose kept version LANDED (see {@link pickHelp}),
- * and ALWAYS over the BODY-ONLY export: `doc update --body-file` treats its input as a body, so
- * the full-fidelity export would nest YAML into it — the chain must be literally executable.
- */
-export function convergeHelp(inv: CommandPrefix, id: string, bodyExportPath: string): string {
-  return (
-    `${inv} sync --show-incoming ${commandToken(id)} → ${inv} doc update ${commandToken(id)} --body-file ${commandToken(bodyExportPath)} → ${inv} sync`
-  );
-}
-
-/**
- * The reconcile chain when the kept version's frontmatter cannot be read: `doc update` has to read
- * the document it patches, so it refuses. The full-fidelity export replaces the file instead, and
- * the help says what that does to the teammate's version.
- */
-export function copyOverHelp(inv: CommandPrefix, exportPath: string, file: string): string {
-  return `cp ${commandToken(exportPath)} ${commandToken(file)} (this discards the teammate's version from your working tree, and the sync replaces it on the board; it stays in the board's Git history) → ${inv} sync`;
-}
-
-/** The re-create chain for a doc DELETED upstream: keep re-creates it from the saved copy, then sync. */
-export function recreateHelp(inv: CommandPrefix, id: string): string {
-  return `${inv} sync --resolve keep --doc ${commandToken(id)} → ${inv} sync`;
-}
-
-/**
- * Pick the help chain from the ANNOTATED conflicts — prefer a doc whose kept version LANDED (the
- * reconcile chain is directly runnable for it); when every conflicted doc was deleted upstream,
- * fall back to the re-create chain. Both need the BODY-ONLY export; a doc with none (unparseable
- * local blob) is skipped. No usable doc → no help (the message lines carry the disposition).
- *
- * A doc whose ONLY divergence is a lost claim is skipped too: there is no body to merge, and
- * offering a merge chain for it would be the product asking the loser to publish over the winner.
- * `analyses` is REQUIRED and index-aligned for that reason — an omitted argument would restore the
- * chain silently, so omission fails at the type level.
- */
-export function pickHelp(
-  inv: CommandPrefix,
-  conflicts: LandedConflict[],
-  analyses: readonly ConflictAnalysis[],
-): string | undefined {
-  const usable = (c: LandedConflict, i: number): boolean =>
-    c.isDoc && c.bodyExportPath !== null && analyses[i]?.claim?.only !== true;
-  const index = conflicts.findIndex((c, i) => usable(c, i) && c.landed);
-  if (index >= 0) {
-    const reconcilable = conflicts[index]!;
-    const keptRefused = analyses[index]?.keptRefused;
-    return keptRefused && reconcilable.exportPath !== null
-      ? copyOverHelp(inv, reconcilable.exportPath, keptRefused.file)
-      : convergeHelp(inv, reconcilable.entry, reconcilable.bodyExportPath!);
-  }
-  const recreatable = conflicts.find(usable);
-  if (recreatable) return recreateHelp(inv, recreatable.entry);
-  return undefined;
+  return conflicts.map((c, i) => convergeDocLine(c, analyses[i]?.claim)).join("; ");
 }
 
 /**
@@ -296,12 +213,6 @@ export interface ClaimDivergence {
   only: boolean;
 }
 
-/** Why the kept version's frontmatter cannot be read, and the file that holds it. */
-export interface KeptRefusal {
-  code: MalformedDocumentCode;
-  file: string;
-}
-
 /**
  * What one conflicted entry's two sides say, derived from ONE read of each: the kept doc's
  * display meta, the local frontmatter keys the body-merge chain would NOT carry over, and, when
@@ -314,7 +225,8 @@ export interface ConflictAnalysis {
   /** Non-claim local frontmatter keys that differ from the kept version's, sorted. */
   frontmatterDiffers: string[];
   claim?: ClaimDivergence;
-  keptRefused?: KeptRefusal;
+  /** Why the kept version's frontmatter cannot be read. */
+  keptRefused?: MalformedDocumentCode;
 }
 
 const EMPTY_ANALYSIS: ConflictAnalysis = { meta: {}, frontmatterDiffers: [] };
@@ -361,7 +273,7 @@ function analyzeConflict(boardPath: string, c: LandedConflict, policy: ClaimPoli
   try {
     kept = parseMarkdown(shown.stdout, c.relPath);
   } catch (error) {
-    return error instanceof MalformedDocumentError ? { ...EMPTY_ANALYSIS, keptRefused: { code: error.code, file: path.join(boardPath, c.relPath) } } : EMPTY_ANALYSIS;
+    return error instanceof MalformedDocumentError ? { ...EMPTY_ANALYSIS, keptRefused: error.code } : EMPTY_ANALYSIS;
   }
   const keptFm = kept.frontmatter as Record<string, unknown>;
   const meta = keptDocMeta(keptFm);
@@ -428,11 +340,12 @@ function analyzeConflict(boardPath: string, c: LandedConflict, policy: ClaimPoli
  * disposition ("kept", or "kept (deleted upstream)" when keeping it meant removing the file),
  * `frontmatter_differs` = the local frontmatter fields the body-merge chain would NOT carry over —
  * re-apply via `doc update` flags. A DECLARED claim field never appears in that list: a lost claim
- * is not re-applied, it is reported.
+ * is not re-applied, it is reported. `next` = the commands that settle it.
  */
-export function toConflictRows(
+function toConflictRows(
   conflicts: LandedConflict[],
   analyses: readonly ConflictAnalysis[],
+  next: readonly (string | undefined)[],
 ): Record<string, unknown>[] {
   return conflicts.map((c, i) => {
     const analysis = analyses[i] ?? EMPTY_ANALYSIS;
@@ -445,7 +358,8 @@ export function toConflictRows(
     if (c.bodyExportPath !== null && analysis.claim?.only !== true) row.yours_body = c.bodyExportPath;
     if (analysis.frontmatterDiffers.length > 0) row.frontmatter_differs = analysis.frontmatterDiffers;
     row.theirs = c.landed ? "kept" : "kept (deleted upstream)";
-    if (analysis.keptRefused) row.theirs_refused = analysis.keptRefused.code;
+    if (analysis.keptRefused) row.theirs_refused = analysis.keptRefused;
+    if (next[i] !== undefined) row.next = next[i];
     return row;
   });
 }
@@ -455,21 +369,34 @@ export const SAVED_COPIES_NOTE = "each saved copy stays listed until its file is
 
 /**
  * The CONFLICT(5) terminal's envelope for a CONVERGED rebase. ONE landed probe and ONE analysis
- * per conflict feed the message lines, the rows, AND the help-chain pick. The bundle's own kind
+ * per conflict feed the message lines, the rows, AND the next steps. The bundle's own kind
  * conventions are read ONCE per run for the claim vocabulary — a bundle that declares none pays a
  * cheap list-of-nothing and gets byte-for-byte the pre-claim report.
  */
 export async function buildConvergeError(
-  { boardPath, branch }: Omit<SyncedBoard, "key">,
+  { boardPath, key, branch }: SyncedBoard,
   resolved: ResolvedConflict[],
   inv: CommandPrefix,
   limit: number,
+  dir: string | undefined,
 ): Promise<CliError> {
   const conflicts = annotateLanded(boardPath, resolved);
   const policy = await loadClaimPolicy(boardPath, branch);
   const analyses = conflicts.map((c) => analyzeConflict(boardPath, c, policy));
-  const rows = toConflictRows(conflicts, analyses);
-  const help = pickHelp(inv, conflicts, analyses);
+  const saved = readBoardConflictCopies(defaultSyncStore.exportsDir(key), boardPath);
+  const next = conflicts.map((c, i): string | undefined => {
+    const { claim, frontmatterDiffers, keptRefused } = analyses[i]!;
+    if (c.exportPath === null || claim?.only) return undefined;
+    const conflict = { id: c.isDoc ? c.entry : null, relPath: c.relPath };
+    const first = firstStep(inv, conflict, dir);
+    const target = conflictVerbTarget(conflict);
+    // The verbs settle the oldest copy first, so with an earlier one waiting this copy's steps come later.
+    if (target === null || saved.filter((copy) => copy.relPath === c.relPath).length > 1) return first;
+    const steps = putBackSteps(inv, boardPath, target, { relPath: c.relPath, file: c.exportPath, bodyFile: c.bodyExportPath }, { frontmatterDiffers, claim, theirsRefused: keptRefused !== undefined }, dir);
+    return steps === null ? first : `${first} → ${steps}`;
+  });
+  const rows = toConflictRows(conflicts, analyses, next);
+  const help = next.find((step) => step !== undefined);
   return new CliError("CONFLICT", buildConvergeMessage(conflicts, analyses), {
     details: { conflicts: cap(rows, limit), saved_copies: SAVED_COPIES_NOTE },
     ...(help ? { help } : {}),

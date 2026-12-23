@@ -3,11 +3,12 @@
 // document verbs' guarantees. Two clones write the same file; nothing either wrote may be lost.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { runPrintedSteps } from "./support/printed-steps.js";
 import { withIsolatedUserEnv } from "./support/user-env.js";
 
 import { sync } from "../src/commands/sync.js";
@@ -82,6 +83,12 @@ async function fixture(rel = REL): Promise<Fixture> {
   };
 }
 
+/** The steps `--inspect` prints to put your version in. */
+async function putBack(f: Fixture): Promise<string> {
+  const shown = await runSync(f.homeB, ["--inspect", "--doc", REL, "--dir", f.topo.b.root, "--json"]);
+  return (JSON.parse(shown.out) as { help: string[] }).help.find((line) => line.includes("cp "))!;
+}
+
 const sha = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
 test("--inspect names a file by its path and shows both sides byte for byte, changing nothing", async () => {
@@ -99,7 +106,7 @@ test("--inspect names a file by its path and shows both sides byte for byte, cha
     assert.equal(record.local.content, null);
     assert.equal(record.remote.sha256, sha(THEIRS));
     assert.equal(record.remote.content, THEIRS.toString("utf8"));
-    assert.deepEqual(Object.keys(record.choices), ["keep", "take", "revise"]);
+    assert.deepEqual(Object.keys(record.choices), ["take", "revise"]);
     assert.ok(record.help.every((line: string) => line.includes(`--doc ${REL}`)));
     assert.deepEqual(await readFile(f.file(f.topo.b)), THEIRS);
     assert.deepEqual(await readFile(f.saved()), YOURS);
@@ -127,22 +134,15 @@ test("status and sync point a file's saved conflict at the verbs instead of a ha
   }
 });
 
-test("--resolve keep writes your saved bytes whole, keeps the file mode, and the next sync publishes them", async () => {
+test("the printed steps put your saved bytes in whole, keep the file mode, and publish them", async () => {
   const f = await fixture();
   try {
     await f.collide(THEIRS, YOURS);
     await chmod(f.file(f.topo.b), 0o755);
-    const kept = await runSync(f.homeB, ["--resolve", "keep", "--doc", REL, "--dir", f.topo.b.root, "--json"]);
-    assert.equal(kept.err, undefined, kept.err?.message);
-    const record = JSON.parse(kept.out) as Record<string, any>;
-    assert.equal(record.file_state, "written");
-    assert.equal(record.sent, false);
-    assert.match(record.next, /share the file as it is now/);
+    await runPrintedSteps(f.homeB, f.homeB, await putBack(f));
     assert.deepEqual(await readFile(f.file(f.topo.b)), YOURS);
-    assert.equal((await stat(f.file(f.topo.b))).mode & 0o777, 0o755, "the mode survives the replace");
+    assert.equal((await stat(f.file(f.topo.b))).mode & 0o777, 0o755, "the mode survives");
     assert.equal(existsSync(f.saved()), false);
-
-    assert.equal((await runSync(f.homeB, ["--dir", f.topo.b.root])).err, undefined);
     assert.equal((await runSync(f.homeA, ["--dir", f.topo.a.root])).err, undefined);
     assert.deepEqual(await readFile(f.file(f.topo.a)), YOURS, "the teammate receives your bytes exactly");
   } finally {
@@ -166,7 +166,7 @@ test("--resolve take restores the teammate's bytes and discards your saved copy"
   }
 });
 
-test("keep never overwrites a change made since the conflict; revise records it and take saves it first", async () => {
+test("a change made since the conflict is never written over: revise comes first, and take saves it", async () => {
   const f = await fixture();
   try {
     await f.collide(THEIRS, YOURS);
@@ -174,14 +174,8 @@ test("keep never overwrites a change made since the conflict; revise records it 
     await writeFile(f.file(f.topo.b), merged);
 
     const inspected = JSON.parse((await runSync(f.homeB, ["--inspect", "--doc", REL, "--dir", f.topo.b.root, "--json"])).out) as Record<string, any>;
-    assert.equal(inspected.choices.keep, undefined, "keep is not offered over unsent bytes");
+    assert.ok(inspected.help.every((line: string) => !line.includes("cp ")), "no step writes over unsent bytes");
     assert.equal(Object.keys(inspected.choices)[0], "revise");
-
-    const kept = await runSync(f.homeB, ["--resolve", "keep", "--doc", REL, "--dir", f.topo.b.root, "--json"]);
-    assert.equal(kept.err?.exitCode, 5);
-    assert.equal(kept.err?.details?.reason, "unsent_edit");
-    assert.deepEqual(await readFile(f.file(f.topo.b)), merged, "nothing changed");
-    assert.deepEqual(await readFile(f.saved()), YOURS, "the saved copy stays");
 
     const taken = await runSync(f.homeB, ["--resolve", "take", "--doc", REL, "--dir", f.topo.b.root, "--json"]);
     assert.equal(taken.err, undefined, taken.err?.message);
@@ -209,7 +203,7 @@ test("--resolve revise records the file as you merged it, and the next sync publ
   }
 });
 
-test("keep of an older copy is refused while a later copy waits, so the newest has the last word", async () => {
+test("the printed steps settle two saved copies oldest first, and lose neither", async () => {
   const f = await fixture();
   try {
     await f.collide(THEIRS, YOURS);
@@ -217,108 +211,29 @@ test("keep of an older copy is refused while a later copy waits, so the newest h
     await f.collide(Buffer.from('{"alerts":["A2"]}\n'), newer);
     assert.deepEqual(await readFile(f.saved(2)), newer, "the second conflict saved a second copy");
 
-    const older = await runSync(f.homeB, ["--resolve", "keep", "--doc", REL, "--dir", f.topo.b.root, "--json"]);
-    assert.equal(older.err?.exitCode, 5);
-    assert.equal(older.err?.details?.reason, "later_copy_waits");
-    assert.deepEqual(await readFile(f.saved()), YOURS);
-    assert.equal(git(f.topo.b.board, ["status", "--porcelain"]), "", "nothing changed");
-
-    const setAside = await runSync(f.homeB, ["--resolve", "take", "--doc", REL, "--dir", f.topo.b.root, "--json"]);
-    assert.equal(setAside.err, undefined, setAside.err?.message);
-    const kept = await runSync(f.homeB, ["--resolve", "keep", "--doc", REL, "--dir", f.topo.b.root, "--json"]);
-    assert.equal(kept.err, undefined, kept.err?.message);
+    const inspect = async (): Promise<Record<string, any>> => JSON.parse((await runSync(f.homeB, ["--inspect", "--doc", REL, "--dir", f.topo.b.root, "--json"])).out);
+    const older = await inspect();
+    assert.equal(older.local.sha256, sha(YOURS));
+    assert.ok(older.help.every((line: string) => !line.includes("cp ")), "the older copy is not written past the later one");
+    await runPrintedSteps(f.homeB, f.homeB, older.help[0]);
+    assert.equal((await inspect()).local.sha256, sha(newer));
+    await runPrintedSteps(f.homeB, f.homeB, await putBack(f));
     assert.deepEqual(await readFile(f.file(f.topo.b)), newer);
   } finally {
     await f.cleanup();
   }
 });
 
-test("keep re-creates a file the teammate deleted, and refuses to write through a link", async () => {
+test("the printed steps re-create a file the teammate deleted, folder and all", async () => {
   const f = await fixture();
   try {
     await f.collide(null, YOURS);
     const shown = JSON.parse((await runSync(f.homeB, ["--inspect", "--doc", REL, "--dir", f.topo.b.root, "--json"])).out) as Record<string, any>;
     assert.equal(shown.reason, "deleted_remotely");
 
-    const outside = path.join(f.homeB, "outside.json");
-    await writeFile(outside, "outside\n");
-    await mkdir(path.dirname(f.file(f.topo.b)), { recursive: true });
-    await symlink(outside, f.file(f.topo.b));
-    const linked = await runSync(f.homeB, ["--resolve", "keep", "--doc", REL, "--dir", f.topo.b.root, "--json"]);
-    assert.equal(linked.err?.exitCode, 5);
-    assert.equal(await readFile(outside, "utf8"), "outside\n", "the link's target is untouched");
-    assert.ok(existsSync(f.saved()));
-    await rm(f.file(f.topo.b));
-
-    const kept = await runSync(f.homeB, ["--resolve", "keep", "--doc", REL, "--dir", f.topo.b.root, "--json"]);
-    assert.equal(kept.err, undefined, kept.err?.message);
-    assert.equal(JSON.parse(kept.out).file_state, "re-created");
+    assert.equal(existsSync(path.dirname(f.file(f.topo.b))), false, "Git removed the emptied folder");
+    await runPrintedSteps(f.homeB, f.homeB, await putBack(f));
     assert.deepEqual(await readFile(f.file(f.topo.b)), YOURS);
-  } finally {
-    await f.cleanup();
-  }
-});
-
-/** Run keep with `landing` applied to the file after keep has read it and before core's compare-and-swap. */
-async function keepWithLanding(f: Fixture, landing: (file: string) => Promise<void>): Promise<RunResult> {
-  const fsModule = await import("node:fs");
-  const target = f.file(f.topo.b), original = fsModule.promises.lstat;
-  let fired = false;
-  fsModule.promises.lstat = (async (...args: Parameters<typeof original>) => {
-    if (!fired && String(args[0]) === target) {
-      fired = true;
-      const answer = await original(...args);
-      await landing(target);
-      return answer;
-    }
-    return original(...args);
-  }) as typeof original;
-  try {
-    return await runSync(f.homeB, ["--resolve", "keep", "--doc", REL, "--dir", f.topo.b.root, "--json"]);
-  } finally {
-    fsModule.promises.lstat = original;
-  }
-}
-
-test("keep is a compare-and-swap: a change landing between its read and its write is refused, never overwritten", async () => {
-  const f = await fixture();
-  try {
-    await f.collide(THEIRS, YOURS);
-    const landed = Buffer.from('{"alerts":["landed"]}\n');
-    const kept = await keepWithLanding(f, (file) => writeFile(file, landed));
-    assert.equal(kept.err?.exitCode, 5);
-    assert.equal(kept.err?.details?.reason, "unsent_edit");
-    assert.deepEqual(await readFile(f.file(f.topo.b)), landed, "the change that landed is kept");
-    assert.deepEqual(await readFile(f.saved()), YOURS, "and so is the saved copy");
-  } finally {
-    await f.cleanup();
-  }
-});
-
-test("a keep that loses a race to the same bytes reports the file settled", async () => {
-  const f = await fixture();
-  try {
-    await f.collide(THEIRS, YOURS);
-    const kept = await keepWithLanding(f, (file) => writeFile(file, YOURS));
-    assert.equal(kept.err, undefined, kept.err?.message);
-    assert.equal(JSON.parse(kept.out).file_state, "unchanged");
-    assert.deepEqual(await readFile(f.file(f.topo.b)), YOURS);
-    assert.equal(existsSync(f.saved()), false);
-  } finally {
-    await f.cleanup();
-  }
-});
-
-test("a keep whose file is deleted mid-write says it was deleted, and keeps the saved copy", async () => {
-  const f = await fixture();
-  try {
-    await f.collide(THEIRS, YOURS);
-    const kept = await keepWithLanding(f, (file) => rm(file));
-    assert.equal(kept.err?.exitCode, 5);
-    assert.equal(kept.err?.details?.reason, "deleted_since_read");
-    assert.match(kept.err?.message ?? "", /was deleted/);
-    assert.equal(existsSync(f.file(f.topo.b)), false);
-    assert.deepEqual(await readFile(f.saved()), YOURS);
   } finally {
     await f.cleanup();
   }
@@ -355,22 +270,6 @@ test("--doc refuses an absolute path plainly instead of reading it as a bundle p
   }
 });
 
-for (const rel of [".github/snap.json", "feeds/.snap.json", "feeds/SNAP.MD"]) {
-  test(`keep writes a file whose path the blob namespace would refuse: ${rel}`, async () => {
-    const f = await fixture(rel);
-    try {
-      await f.collide(THEIRS, YOURS);
-      const kept = await runSync(f.homeB, ["--resolve", "keep", "--doc", rel, "--dir", f.topo.b.root, "--json"]);
-      assert.equal(kept.err, undefined, kept.err?.message);
-      assert.equal(JSON.parse(kept.out).file_state, "written");
-      assert.deepEqual(await readFile(f.file(f.topo.b)), YOURS);
-      assert.equal(existsSync(f.saved()), false);
-    } finally {
-      await f.cleanup();
-    }
-  });
-}
-
 test("a crash temp alone in a new untracked folder does not read as a local change", async () => {
   const f = await fixture();
   try {
@@ -394,14 +293,14 @@ test("a conflicted path that became a folder, or sits under a file, is refused a
     await f.collide(THEIRS, YOURS);
     await rm(f.file(f.topo.b));
     await mkdir(f.file(f.topo.b));
-    for (const argv of [["--inspect"], ["--resolve", "keep"], ["--resolve", "take"]]) {
+    for (const argv of [["--inspect"], ["--resolve", "revise"], ["--resolve", "take"]]) {
       const run = await runSync(f.homeB, [...argv, "--doc", REL, "--dir", f.topo.b.root, "--json"]);
       assert.equal(run.err?.details?.reason, "not_a_regular_file", `${argv.join(" ")}: ${run.err?.message}`);
     }
     await rm(f.file(f.topo.b), { recursive: true });
     await rm(path.dirname(f.file(f.topo.b)), { recursive: true });
     await writeFile(path.dirname(f.file(f.topo.b)), "a file where the folder was");
-    const under = await runSync(f.homeB, ["--resolve", "keep", "--doc", REL, "--dir", f.topo.b.root, "--json"]);
+    const under = await runSync(f.homeB, ["--resolve", "revise", "--doc", REL, "--dir", f.topo.b.root, "--json"]);
     assert.equal(under.err?.details?.reason, "not_a_regular_file", under.err?.message);
     assert.deepEqual(await readFile(f.saved()), YOURS);
   } finally {

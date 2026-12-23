@@ -120,24 +120,6 @@
       "bytes": "error:\n  code: USAGE\n  message: \"this board rides your code branch — '.superbee/' is committed with the code, so a full sync would have to publish the code branch itself; share board changes with your normal git commit/push, run 'aslite sync --pull-only' to fetch-and-report incoming board changes, or this repo has no 'origin' remote yet — Superbee does not create remote repositories; connect an existing repository, or only after absence is confirmed create one outside Superbee if authorized (otherwise ask an authorized owner or teammate). Then run 'git remote add origin <url>'\"\n  details:\n    path: /repo/.superbee\n    state: in-tree\n  help: git remote add origin <url>\n"
     },
     {
-      "key": "in-tree.show-incoming.no-basis",
-      "variant": "detached-head",
-      "kind": "envelope",
-      "bytes": "error:\n  code: NO_UPSTREAM\n  message: \"this board rides the current branch, and the checkout is on a detached HEAD (no branch, so no tracking upstream) — there is nothing to fetch from or compare against, so board freshness is unknown; sync will not guess an upstream\"\n  details:\n    state: in-tree\n  help: \"configure tracking (git branch --set-upstream-to=<remote>/<branch>) or fetch once, then re-run aslite sync --show-incoming <id>\"\n"
-    },
-    {
-      "key": "in-tree.show-incoming.no-basis",
-      "variant": "no-upstream",
-      "kind": "envelope",
-      "bytes": "error:\n  code: NO_UPSTREAM\n  message: \"this board rides the current branch, and the current branch has no upstream tracking configured — there is nothing to fetch from or compare against, so board freshness is unknown; sync will not guess an upstream\"\n  details:\n    state: in-tree\n  help: \"configure tracking (git branch --set-upstream-to=<remote>/<branch>) or fetch once, then re-run aslite sync --show-incoming <id>\"\n"
-    },
-    {
-      "key": "in-tree.show-incoming.no-basis",
-      "variant": "unusable-upstream",
-      "kind": "envelope",
-      "bytes": "error:\n  code: NO_UPSTREAM\n  message: \"this board rides the current branch, and the branch's tracking ref 'origin/main' does not resolve (never fetched, or deleted on the remote) — there is nothing to fetch from or compare against, so board freshness is unknown; sync will not guess an upstream\"\n  details:\n    state: in-tree\n  help: \"configure tracking (git branch --set-upstream-to=<remote>/<branch>) or fetch once, then re-run aslite sync --show-incoming <id>\"\n"
-    },
-    {
       "key": "establish.behind-origin",
       "variant": "default",
       "kind": "envelope",
@@ -454,12 +436,6 @@
       "variant": "default",
       "kind": "envelope",
       "bytes": "error:\n  code: NO_UPSTREAM\n  message: \"the existing remote repository has no origin/board; repository creation permission is irrelevant, and bare sync never creates it — run aslite sync --establish only with explicit publication consent\"\n  help: \"with explicit publication consent, repository-specific push capability, and branch-create policy clearance, run aslite sync --establish; the push is the decisive write test\"\n"
-    },
-    {
-      "key": "show-incoming.no-upstream",
-      "variant": "default",
-      "kind": "envelope",
-      "bytes": "error:\n  code: NO_UPSTREAM\n  message: \"there is no fetched origin/board state to show — either this board is local-only (no remote board branch, so no incoming versions exist), or nothing has been fetched yet\"\n  help: \"on a shared board, run aslite sync --pull-only once to fetch origin/board, then re-run --show-incoming\"\n"
     },
     {
       "key": "establish.on-board-branch",

@@ -25,7 +25,6 @@ import {
   type SyncOutcomeKey,
   type SyncOutcomeLineKey,
 } from "../src/sync-outcomes.js";
-import { showIncomingInTreeNoBasis } from "../src/commands/sync.js";
 import { CLEANUP_BRANCH } from "../src/commands/sync/establish-committed.js";
 import { buildBoardBlock } from "../src/commands/home.js";
 import { CliError, toEnvelope } from "../src/errors.js";
@@ -135,10 +134,6 @@ test("sync-outcome agreement: every row renders byte-identical to its pre-refact
         syncOutcomeError("in-tree.sync-refusal", { inv: INV, boardPath: BOARD_PATH, hasOrigin: true }),
       "in-tree.sync-refusal#no-origin": () =>
         syncOutcomeError("in-tree.sync-refusal", { inv: INV, boardPath: BOARD_PATH, hasOrigin: false }),
-      "in-tree.show-incoming.no-basis#detached-head": () => showIncomingInTreeNoBasis(INV, "detached-head"),
-      "in-tree.show-incoming.no-basis#no-upstream": () => showIncomingInTreeNoBasis(INV, "no-upstream"),
-      "in-tree.show-incoming.no-basis#unusable-upstream": () =>
-        showIncomingInTreeNoBasis(INV, "unusable-upstream", REF),
       "establish.behind-origin#default": () =>
         syncOutcomeError("establish.behind-origin", { inv: INV, branch: BRANCH, behind: BEHIND }),
       "establish.namespace-conflict.greenfield#default": () =>
@@ -215,7 +210,6 @@ test("sync-outcome agreement: every row renders byte-identical to its pre-refact
       "line.home.in-tree.pull-hint#n2": () => syncOutcomeLine("line.home.in-tree.pull-hint", { n: 2 }),
       // PR1 (sync-copy-unification): the remaining guidance sites become rows.
       "sync.full.no-upstream#default": () => syncOutcomeError("sync.full.no-upstream", { inv: INV }),
-      "show-incoming.no-upstream#default": () => syncOutcomeError("show-incoming.no-upstream", { inv: INV }),
       "establish.on-board-branch#default": () => syncOutcomeError("establish.on-board-branch", {}),
       "establish.committed-dirty#default": () =>
         syncOutcomeError("establish.committed-dirty", { inv: INV, bundleDir: BUNDLE_DIR, rows: DIRTY_ROWS, total: DIRTY_ROWS.length }),

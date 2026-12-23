@@ -67,15 +67,28 @@ the same reported repair when it finds either entry missing.
 ## Conflicts
 
 When a document changed on both sides, sync converges: your teammate's version is kept, and yours
-is saved to an export file. `sync --show-incoming <id>` shows the incoming version, and
-`sync --inspect --doc <id>` with `sync --resolve keep|take|revise --doc <id>` settles a saved
-conflict. Until then `status` reports it as needing a decision. No git surgery is needed.
+is saved to an export file. `sync --inspect --doc <id>` shows both and prints the next commands:
+
+- **Keep theirs:** `sync --resolve take --doc <id>`.
+- **Put yours in, or a merge:** make the document the result you want, then
+  `sync --resolve revise --doc <id>` and `sync`. `--inspect` prints the command that writes your saved
+  version: `doc update <id> --body-file <saved body copy>` when only the body differs, or a copy of the
+  saved file over the document when its frontmatter differs too or the teammate deleted it.
+
+Any other file (a JSON snapshot, say) works the same way by its path. For `index.md` and `log.md`, the
+teammate's version is the file in the bundle and yours is the saved copy: merge what you need by hand,
+then delete the saved copy. Until a conflict is settled, `status` reports it as needing a decision.
+
+`sync --show-incoming` and, on a Git board, `--resolve keep` were removed; each names its replacement
+when used. A hosted checkout still takes `--resolve keep`.
 
 ## A bundle committed with your code
 
 Bundles committed directly to a code branch are supported as the IN-TREE mode: board documents
 travel with your normal commit, push and pull. `sync --pull-only` fetches the branch's upstream and
-reports incoming board changes, and a full `sync` refuses with guidance.
+reports incoming board changes, and a full `sync` refuses with guidance. To read an incoming document
+before you pull, use Git: `git show <upstream>:<path>`, such as
+`git show origin/main:.superbee/tasks/example.md`.
 
 `sync --establish` converts such a project to a dedicated board branch. It prints a preview first,
 and `--yes` executes: it publishes the board branch from the folder's current files and prepares a

@@ -264,7 +264,8 @@ test("a Git board conflict makes zero network calls across --inspect and --resol
     const inspected = await run(box, ["sync", "--inspect", "--doc", "notes/shared", "--json"], founder);
     assert.equal(inspected.code, 0, inspected.stdout + inspected.stderr);
     assert.equal((JSON.parse(inspected.stdout) as { reason: string }).reason, "changed_remotely");
-    await runExpecting(box, ["sync", "--resolve", "keep", "--doc", "notes/shared"], founder);
+    await runExpecting(box, ["doc", "update", "notes/shared", "--body", "Teammate's, then Founder's."], founder);
+    await runExpecting(box, ["sync", "--resolve", "revise", "--doc", "notes/shared"], founder);
     await runExpecting(box, ["sync"], founder);
     assert.deepEqual(await networkLog(box), []);
   } finally {
