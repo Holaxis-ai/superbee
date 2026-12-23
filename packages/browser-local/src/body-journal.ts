@@ -167,18 +167,36 @@ export function validateBodyRecord(mode: BodyMode, intent: IntentRecord, value: 
   }
   const row = shape(value, ["schema", "requestId", "target", "scope", "okfVersion", "body", "initialVersion"], ["prepared", "receipt"]);
   if (intent.kind !== "document.body.update" || row.schema !== 1 || row.requestId !== intent.requestId || row.target !== intent.target || row.scope !== mode.scope || row.okfVersion !== mode.okfVersion || typeof row.body !== "string" || new TextEncoder().encode(row.body).length > BODY_DELIVERY_LIMITS.bodyBytes) throw new BodyRuntimeError("Body descriptor does not bind its intent.");
-  const candidate = parseMarkdown(intent.content, intent.target, { okfVersion: mode.okfVersion });
-  if (versionOfBytes(intent.content) !== intent.local || normalizeDocumentBodyForStorage(candidate.body) !== normalizeDocumentBodyForStorage(row.body)) throw new BodyRuntimeError("Body descriptor differs from local history.");
-  if (intent.after === undefined ? row.initialVersion !== intent.base || !row.initialVersion : row.initialVersion !== null) throw new BodyRuntimeError("Initial authority premise changed.");
   const record = row as unknown as BodyRecord;
-  // The shared preparation codec owns immutable input validation even before preparation is persisted.
-  if (!intent.base) throw new BodyRuntimeError("Body journal lacks its original premise.");
-  prepareBodyDelivery({ scope: mode.scope, requestId: intent.requestId, target: intent.target, okfVersion: mode.okfVersion, operation: { kind: "document.body.update", body: record.body }, local: intent.local, content: intent.content, createdAt: intent.createdAt }, { expectedVersion: intent.base });
-  if (Object.hasOwn(row, "prepared")) {
-    if (intent.attempts === 0) throw new BodyRuntimeError("Preparation has no attempted claim.");
-    record.prepared = validatePreparedBodyDelivery(row.prepared);
+  function validateOriginal() {
+    const candidate = parseMarkdown(intent.content, intent.target, { okfVersion: mode.okfVersion });
+    if (versionOfBytes(intent.content) !== intent.local || normalizeDocumentBodyForStorage(candidate.body) !== normalizeDocumentBodyForStorage(record.body)) throw new BodyRuntimeError("Body descriptor differs from local history.");
+    if (intent.after === undefined ? row.initialVersion !== intent.base || !row.initialVersion : row.initialVersion !== null) throw new BodyRuntimeError("Initial authority premise changed.");
+    if (!intent.base) throw new BodyRuntimeError("Body journal lacks its original premise.");
+    prepareBodyDelivery({ scope: mode.scope, requestId: intent.requestId, target: intent.target, okfVersion: mode.okfVersion, operation: { kind: "document.body.update", body: record.body }, local: intent.local, content: intent.content, createdAt: intent.createdAt }, { expectedVersion: intent.base });
+  }
+  const stored = Object.hasOwn(row, "prepared");
+  if (!stored || intent.attempts === 0) {
+    validateOriginal();
+    if (stored) throw new BodyRuntimeError("Preparation has no attempted claim.");
+  } else {
+    // Validate the stored bytes on every read. A matching root already proves the original
+    // content, hash and premise. Successors have a different premise from their original edit.
+    try {
+      record.prepared = validatePreparedBodyDelivery(row.prepared);
+    } catch (error) {
+      validateOriginal(); // Preserve the original edit's refusal when both are corrupt.
+      throw error;
+    }
     const p = record.prepared;
-    if (p.requestId !== intent.requestId || p.target !== intent.target || p.local !== intent.local || p.content !== intent.content || p.createdAt !== intent.createdAt || p.scope !== mode.scope || p.okfVersion !== mode.okfVersion || p.operation.body !== record.body || (intent.after === undefined && (p.expectedVersion !== record.initialVersion || p.predecessor !== undefined)) || (intent.after !== undefined && p.predecessor?.requestId !== intent.after)) throw new BodyRuntimeError("Prepared delivery changed original history.");
+    const matches = p.requestId === intent.requestId && p.target === intent.target && p.local === intent.local &&
+      p.content === intent.content && p.createdAt === intent.createdAt && p.scope === mode.scope &&
+      p.okfVersion === mode.okfVersion && p.operation.body === record.body &&
+      (intent.after === undefined
+        ? p.expectedVersion === record.initialVersion && p.expectedVersion === intent.base && p.predecessor === undefined
+        : p.predecessor?.requestId === intent.after);
+    if (!matches || intent.after !== undefined) validateOriginal();
+    if (!matches) throw new BodyRuntimeError("Prepared delivery changed original history.");
   }
   if (intent.attempts > 0 && !record.prepared) throw new BodyRuntimeError("Attempted body delivery has no durable preparation.");
   if (Object.hasOwn(row, "receipt")) {
