@@ -689,7 +689,7 @@ function realOrSame(p: string): string {
 }
 
 /** Compare physically resolved coordinates using the selected host spelling policy. */
-export function samePhysicalPath(a: string, b: string, hostPolicy: BoardHostPolicy): boolean {
+function samePhysicalPath(a: string, b: string, hostPolicy: BoardHostPolicy): boolean {
   const left = path.resolve(realOrSame(a));
   const right = path.resolve(realOrSame(b));
   return hostPolicy.sameResolvedPath(left, right);
@@ -1238,7 +1238,7 @@ export function trackedPlaceholderGuidance(top: string, boardPath: string, bundl
 }
 
 /** A shell-inert rendering of one argument, matching the CLI's command-token rule. */
-function shellToken(value: string): string {
+export function shellToken(value: string): string {
   return /^[A-Za-z0-9_@+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 }
 
@@ -2715,18 +2715,31 @@ export function pathsBetween(boardPath: string, from: string, to: string): Chang
   });
 }
 
-/** A file in the folder that Git ignores, so no commit holds it, where a move would write a new one. */
+/**
+ * A file in the folder that Git ignores, so no commit holds it, and that a move would replace: at an
+ * arriving path, above it (the file is a folder there), or below it (the folder is a file there).
+ */
 export function ignoredFileInTheWay(boardPath: string, moving: readonly ChangedPath[]): string | null {
-  const present = moving.filter(({ relPath, added }) => {
-    if (!added) return false;
-    try {
-      return !lstatSync(path.join(boardPath, relPath)).isDirectory();
-    } catch {
-      return false;
+  const folders = new Set<string>();
+  const inTheWay = new Set<string>();
+  for (const { relPath, added } of moving) {
+    if (!added) continue;
+    const parts = relPath.split("/");
+    for (let depth = 1; depth <= parts.length; depth += 1) {
+      const at = parts.slice(0, depth).join("/");
+      if (folders.has(at)) continue;
+      const entry = lstatSync(path.join(boardPath, at), { throwIfNoEntry: false });
+      if (entry === undefined) break;
+      if (entry.isDirectory() && depth < parts.length) {
+        folders.add(at);
+        continue;
+      }
+      inTheWay.add(at);
+      break;
     }
-  });
-  if (present.length === 0) return null;
-  const literal = present.map(({ relPath }) => `:(literal)${relPath}`);
+  }
+  if (inTheWay.size === 0) return null;
+  const literal = [...inTheWay].map((relPath) => `:(literal)${relPath}`);
   return nulFields(mustGit(boardPath, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...literal]))[0] ?? null;
 }
 
@@ -2734,7 +2747,7 @@ export function ignoredFileInTheWay(boardPath: string, moving: readonly ChangedP
 export function ignoredFileError(relPath: string): BoardGitError {
   return new BoardGitError(
     "CONFLICT",
-    `a teammate added ${relPath}, and the board folder already has a file there that Git ignores; sync did not overwrite it, so nothing was pulled`,
+    `a teammate's change would replace ${relPath}, a file in the board folder that Git ignores; sync did not overwrite it, so nothing was pulled`,
     {
       details: { reason: "ignored_file_in_the_way", path: relPath },
       help: `move or rename your ${relPath}, then re-run sync`,
@@ -2936,7 +2949,6 @@ function readStatusRows(
   return rows;
 }
 
-/** Both rebase policies consume the same exact unmerged path identities. */
 export function statusRows(dir: string, prefix?: string): StatusRow[] {
   return readStatusRows(dir, { prefix, tolerateFailure: true, renamePolicy: "configured" });
 }

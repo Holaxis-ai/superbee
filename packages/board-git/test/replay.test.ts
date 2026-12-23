@@ -2,7 +2,7 @@
 // saves while it runs is in packages/cli/test/sync-live-edits.test.ts.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { discardReplay, fetchBoard, isBoardGitError, rebaseResolving } from "../src/index.js";
@@ -11,8 +11,10 @@ import {
   divergeDifferentDoc,
   divergeSameDoc,
   git,
+  gitTry,
   makeTwoCloneTopology,
   pushBoard,
+  type BoardRepo,
   type TwoCloneTopology,
 } from "./git-harness.js";
 
@@ -74,6 +76,113 @@ test("rebaseResolving: the private checkout changes no configuration and needs n
   });
 });
 
+test("rebaseResolving: a replay works where only the platform is Windows, and leaves nothing for the next one", async () => {
+  await withTopo(async (topo, exportDir) => {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    await divergeDifferentDoc(topo);
+    try {
+      Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+      assert.deepEqual(rebaseResolving(topo.b.board, exportDir, undefined, "board"), { status: "clean" });
+      assert.equal(existsSync(path.join(topo.b.root, ".git", "worktrees", "superbee-replay")), false);
+      discardReplay(path.join(topo.b.root, ".git"));
+      assert.deepEqual(rebaseResolving(topo.b.board, exportDir, undefined, "board"), { status: "clean" });
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+    }
+  });
+});
+
+test("rebaseResolving: a resolution Git recorded earlier does not settle a conflict unseen", async () => {
+  await withTopo(async (topo, exportDir) => {
+    const { bHead, docId, docPath } = await divergeSameDoc(topo);
+    const { board } = topo.b;
+    git(board, ["config", "rerere.enabled", "true"]);
+    git(board, ["config", "rerere.autoUpdate", "true"]);
+    // What an earlier, unfinished sync leaves: Git remembers that the shared version settled this conflict.
+    assert.notEqual(gitTry(board, ["rebase", "origin/board"]).status, 0);
+    git(board, ["checkout", "origin/board", "--", docPath]);
+    git(board, ["rerere"]);
+    git(board, ["rebase", "--abort"]);
+    assert.equal(head(board), bHead);
+    const outcome = rebaseResolving(board, exportDir);
+    assert.equal(outcome.status, "resolved");
+    assert.deepEqual(outcome.status === "resolved" && outcome.conflicts.map((row) => row.entry), [docId]);
+  });
+});
+
+/** B merges the teammate's commit by hand, resolving the shared document and editing two more files in the merge. */
+async function mergeByHand(topo: TwoCloneTopology): Promise<string> {
+  const { board } = topo.b;
+  const { docPath } = await divergeSameDoc(topo);
+  assert.notEqual(gitTry(board, ["merge", "origin/board"]).status, 0);
+  writeFileSync(path.join(board, docPath), "MERGED\n");
+  writeFileSync(path.join(board, "tasks/seed-two.md"), "ONLY IN THE MERGE\n");
+  writeFileSync(path.join(board, "new-in-merge.txt"), "NEW IN THE MERGE\n");
+  git(board, ["add", "-A"]);
+  git(board, ["commit", "-q", "-m", "merged"], { GIT_AUTHOR_NAME: "Merger", GIT_AUTHOR_EMAIL: "merger@example.invalid", GIT_AUTHOR_DATE: "@1700000000 +0530" });
+  return docPath;
+}
+
+test("rebaseResolving: what only a hand-made merge holds survives the teammate's next push", async () => {
+  await withTopo(async (topo, exportDir) => {
+    const { board } = topo.b;
+    const docPath = await mergeByHand(topo);
+    writeFileSync(path.join(topo.a.board, "later.txt"), "LATER\n");
+    commitBoard(topo.a, "later");
+    pushBoard(topo.a);
+    fetchBoard(board);
+    const upstream = git(board, ["rev-parse", "origin/board"]).trim();
+    assert.deepEqual(rebaseResolving(board, exportDir), { status: "clean" });
+    const at = (file: string) => git(board, ["show", `HEAD:${file}`]);
+    assert.deepEqual([docPath, "tasks/seed-two.md", "new-in-merge.txt", "later.txt"].map(at), ["MERGED\n", "ONLY IN THE MERGE\n", "NEW IN THE MERGE\n", "LATER\n"]);
+    assert.equal(git(board, ["log", "-1", "--format=%P|%an <%ae>|%ad", "--date=raw"]).trim(), `${upstream}|Merger <merger@example.invalid>|1700000000 +0530`);
+    assert.equal(git(board, ["log", "-1", "--format=%B"]).trim(), "board: local work with a merge finished by hand\n\n- board: B edits tasks/seed-one");
+    assert.equal(git(board, ["status", "--porcelain"]), "");
+  });
+});
+
+test("rebaseResolving: a teammate's edit to a document a hand-made merge settled is a conflict like any other", async () => {
+  await withTopo(async (topo, exportDir) => {
+    const { board } = topo.b;
+    const docPath = await mergeByHand(topo);
+    writeFileSync(path.join(topo.a.board, docPath), "THEIRS AGAIN\n");
+    commitBoard(topo.a, "again");
+    pushBoard(topo.a);
+    fetchBoard(board);
+    const outcome = rebaseResolving(board, exportDir);
+    assert.ok(outcome.status === "resolved" && outcome.conflicts.length === 1);
+    assert.equal(readFileSync(outcome.conflicts[0]!.exportPath!, "utf8"), "MERGED\n");
+    assert.equal(git(board, ["show", `HEAD:${docPath}`]), "THEIRS AGAIN\n");
+    assert.equal(git(board, ["show", "HEAD:tasks/seed-two.md"]), "ONLY IN THE MERGE\n");
+  });
+});
+
+test("rebaseResolving: when each side already merged the other, nothing the teammate took back returns", async () => {
+  await withTopo(async (topo, exportDir) => {
+    const [a, b] = [topo.a.board, topo.b.board];
+    const save = (repo: BoardRepo, file: string, text: string) => {
+      writeFileSync(path.join(repo.board, file), text);
+      return commitBoard(repo, `${repo.name} ${file} ${text.trim()}`);
+    };
+    // Two best common ancestors: A's first commit and B's first commit, each merged by the other side.
+    const aFirst = save(topo.a, "a.txt", "A1\n");
+    const bFirst = save(topo.b, "b.txt", "B1\n");
+    git(a, ["fetch", "-q", b, "board"]);
+    git(b, ["fetch", "-q", a, "board"]);
+    git(a, ["merge", "-q", "--no-edit", bFirst]);
+    git(b, ["merge", "-q", "--no-edit", aFirst]);
+    // The teammate then takes back both files' content; this side adds one of its own.
+    git(a, ["rm", "-q", "a.txt", "b.txt"]);
+    commitBoard(topo.a, "taken back");
+    pushBoard(topo.a);
+    save(topo.b, "mine.txt", "MINE\n");
+    fetchBoard(b);
+    assert.equal(git(b, ["merge-base", "--all", "HEAD", "origin/board"]).trim().split("\n").length, 2);
+    assert.deepEqual(rebaseResolving(b, exportDir), { status: "clean" });
+    assert.equal(git(b, ["diff", "--name-status", "origin/board", "HEAD"]), "A\tmine.txt\n");
+  });
+});
+
 test("discardReplay: a person's own worktree of that name stays registered", async () => {
   await withTopo(async (topo) => {
     const own = path.join(topo.dir, "superbee-replay");
@@ -81,5 +190,19 @@ test("discardReplay: a person's own worktree of that name stays registered", asy
     discardReplay(path.join(topo.b.root, ".git"));
     assert.match(git(topo.b.root, ["worktree", "list"]), /superbee-replay/);
     assert.equal(git(own, ["status", "--porcelain"]), "");
+  });
+});
+
+test("discardReplay: a registration whose folder cannot be found is left, and stops no replay", async () => {
+  await withTopo(async (topo, exportDir) => {
+    await divergeSameDoc(topo);
+    // Someone's own worktree of that name, on a disk that is not connected now.
+    const disk = path.join(topo.dir, "disk");
+    mkdirSync(disk);
+    git(topo.b.root, ["worktree", "add", "-q", "--detach", path.join(disk, "superbee-replay")]);
+    renameSync(disk, `${disk}-away`);
+    assert.equal(rebaseResolving(topo.b.board, exportDir).status, "resolved");
+    renameSync(`${disk}-away`, disk);
+    assert.equal(git(path.join(disk, "superbee-replay"), ["status", "--porcelain"]), "");
   });
 });

@@ -1,14 +1,14 @@
 // Bringing a board folder up to date with the shared board.
 //
 // Local commits are replayed onto the shared board in a private checkout inside the repository's git
-// directory, then the board folder moves to the result in one step. That step refuses to overwrite a
-// file saved since the last commit, so a person's edit is never replaced: the caller commits it and
-// asks again. The board folder itself is never in the middle of a rebase.
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+// directory, then the board folder moves to the result in one step. That step does not begin while a
+// file it would replace has a save newer than the last commit: the caller commits it and asks again.
+// Once Git begins to write, it does not look again, so a save to one of the arriving files made while
+// they are being written can be lost. The board folder itself is never in the middle of a rebase.
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { conceptIdFromPath } from "@superbee/core";
 import { BoardGitError, classifyGitError } from "./errors.js";
-import { captureBoardHostPolicy } from "./host-policy.js";
 import {
   BOARD_REMOTE,
   NETWORK_TIMEOUT_MS,
@@ -28,7 +28,7 @@ import {
   requireBoardBranch,
   runGit,
   runGitBytes,
-  samePhysicalPath,
+  shellToken,
   type ChangedPath,
   type GitRunResult,
 } from "./porcelain.js";
@@ -99,12 +99,14 @@ export function rebaseResolving(
   const fetched = runGit(boardPath, ["rev-parse", "--verify", "--quiet", `refs/remotes/${BOARD_REMOTE}/${branch}^{commit}`]);
   if (fetched.status !== 0) return { status: "no_upstream" };
   const upstream = fetched.stdout.trim();
-  const [ahead = 0, behind = 0] = mustGit(boardPath, ["rev-list", "--left-right", "--count", `${local}...${upstream}`])
-    .trim().split(/\s+/).map(Number);
-  if (behind === 0) return { status: "clean" };
+  // Each row: `<` (here only) or `>` (upstream only) and the commit, then its parents.
+  const apart = mustGit(boardPath, ["rev-list", "--left-right", "--parents", `${local}...${upstream}`]).split("\n");
+  const ahead = apart.filter((row) => row.startsWith("<"));
+  if (!apart.some((row) => row.startsWith(">"))) return { status: "clean" };
   // Prove a copy can be saved before doing work that may need one.
-  if (ahead > 0) protectCopy(() => {});
-  const { next, stopped } = ahead > 0 ? replay(boardPath, commonDir, local, upstream) : { next: upstream, stopped: new Map() };
+  if (ahead.length > 0) protectCopy(() => {});
+  const merged = ahead.some((row) => row.split(" ").length > 2);
+  const { next, stopped } = ahead.length > 0 ? replay(boardPath, commonDir, local, upstream, merged) : { next: upstream, stopped: new Map() };
 
   const created: string[] = [];
   let moved = false;
@@ -145,18 +147,25 @@ function moveBoard(boardPath: string, branch: string, from: string, to: string):
   const quiet = noHooks(gitDir);
   const readTree = (...args: string[]) => runGit(boardPath, [...quiet, "read-tree", ...args], { timeoutMs: NETWORK_TIMEOUT_MS });
   const refused = readTree("-n", "-m", "-u", from, to);
-  if (refused.status !== 0) return { status: "edited", refusal: classifyGitError(failureOf(["read-tree"], refused)) };
+  // Asked last, and whatever the dry run said: an older Git may refuse for an ignored file itself,
+  // and no commit can clear that.
   const ignored = ignoredFileInTheWay(boardPath, moving);
   if (ignored !== null) throw ignoredFileError(ignored);
+  if (refused.status !== 0) return { status: "edited", refusal: classifyGitError(failureOf(["read-tree"], refused)) };
   const written = readTree("-m", "-u", from, to);
   if (written.status !== 0) {
     requireBoardBranch(boardPath, branch);
     const failure = classifyGitError(failureOf(["read-tree"], written));
     // A save after the dry run makes Git refuse here instead, before it writes anything.
     if (!mayHaveWritten(boardPath, to, moving)) return { status: "edited", refusal: failure };
-    throw new BoardGitError(failure.code, `sync could not finish updating the files in ${boardPath}: ${failure.message}`, {
-      details: { ...failure.details, reason: "move_failed" },
-      help: "free some disk space if it is full, check that the files in the folder are whole, then re-run sync",
+    const damaged = repairPartialWrites(boardPath, from, to, moving);
+    const fix = "free some disk space if it is full";
+    throw new BoardGitError(failure.code, `sync could not finish updating the files in ${boardPath}: ${failure.message}` +
+      (damaged.length === 0 ? "" : `. These files are missing or cut off: ${damaged.join(", ")}`), {
+      details: { ...failure.details, reason: "move_failed", ...(damaged.length === 0 ? {} : { damaged_files: damaged }) },
+      help: damaged.length === 0
+        ? `${fix}, then re-run sync; every file in the folder is whole`
+        : `${fix}, run \`git -C ${shellToken(boardPath)} checkout HEAD -- ${damaged.map(shellToken).join(" ")}\` to put your last committed version of them back, then re-run sync`,
     });
   }
   const moveRef = (was: string, now: string) =>
@@ -183,14 +192,62 @@ function moveBoard(boardPath: string, branch: string, from: string, to: string):
 function mayHaveWritten(boardPath: string, to: string, moving: readonly ChangedPath[]): boolean {
   const changed = new Set(nulFields(mustGit(boardPath, ["diff-files", "--name-only", "-z"])));
   return moving.some(({ relPath, added, blob }) => {
-    const entry = lstatSync(path.join(boardPath, relPath), { throwIfNoEntry: false });
-    if (added ? entry === undefined : !changed.has(relPath)) return false;
-    if (!entry?.isFile()) return true;
+    const kind = kindAt(boardPath, relPath);
+    if (added ? kind === "missing" : !changed.has(relPath)) return false;
+    if (kind !== "file") return true;
     if (blob === null) return false;
     const now = readFileSync(path.join(boardPath, relPath));
-    const theirs = runGitBytes(boardPath, ["cat-file", "--filters", `${to}:${relPath}`]);
-    return theirs.status !== 0 || theirs.stdout.subarray(0, now.length).equals(now);
+    const theirs = versionAt(boardPath, to, relPath);
+    return theirs === null || beginsWith(theirs, now);
   });
+}
+
+function kindAt(boardPath: string, relPath: string): "file" | "missing" | "other" {
+  try {
+    return lstatSync(path.join(boardPath, relPath)).isFile() ? "file" : "other";
+  } catch {
+    return "missing";
+  }
+}
+
+/** The bytes `commit` puts in the folder at a path, or null when it holds no file there. */
+function versionAt(boardPath: string, commit: string, relPath: string): Buffer | null {
+  const r = runGitBytes(boardPath, ["cat-file", "--filters", `${commit}:${relPath}`]);
+  return r.status === 0 ? r.stdout : null;
+}
+
+const beginsWith = (whole: Buffer, start: Buffer): boolean => whole.subarray(0, start.length).equals(start);
+
+/**
+ * After a move that stopped part way, put back every file it left missing or cut off, so the next
+ * commit cannot carry one. A file with any other content stays: it is whole, or a person's. Returns
+ * the files it could not put right, for a person to.
+ */
+function repairPartialWrites(boardPath: string, from: string, to: string, moving: readonly ChangedPath[]): string[] {
+  const damaged: string[] = [];
+  for (const { relPath, added, blob } of moving) {
+    if (blob === null) continue;
+    const file = path.join(boardPath, relPath);
+    /** Remove the file if it is only the beginning of `whole`. */
+    const removeCutOff = (whole: Buffer | null): boolean => {
+      const now = readFileSync(file);
+      if (whole === null || now.length >= whole.length || !beginsWith(whole, now)) return false;
+      rmSync(file);
+      return true;
+    };
+    try {
+      const kind = kindAt(boardPath, relPath);
+      if (kind === "other" || (kind === "missing" && added)) continue;
+      const committed = added ? null : versionAt(boardPath, from, relPath);
+      if (kind === "file" && (committed?.equals(readFileSync(file)) || !removeCutOff(versionAt(boardPath, to, relPath)))) continue;
+      // `checkout-index` only creates: a file saved here meanwhile stays.
+      if (added || runGit(boardPath, ["checkout-index", "-q", "--", relPath]).status === 0) continue;
+      if (kindAt(boardPath, relPath) === "missing" || removeCutOff(committed)) damaged.push(relPath);
+    } catch {
+      damaged.push(relPath);
+    }
+  }
+  return damaged;
 }
 
 /**
@@ -223,74 +280,111 @@ function giveBack(boardPath: string, gitDir: string, to: string, moving: readonl
  * file both sides changed. Returns the new commit and, for each such file, the last local blob a stop
  * held (null when the local side deleted it).
  *
+ * When `merged`, those commits include a merge someone made by hand. Replaying the commits around it
+ * would leave out whatever only the merge holds, so all of `local` lands as one commit: Git merges it
+ * with `upstream` from everything the two share, and the result has `upstream` as its only parent.
+ *
  * The private checkout is sparse, so only conflicting files are written, and every setting it needs
  * travels on the command line: the repository's own configuration does not change.
  */
-function replay(boardPath: string, commonDir: string, local: string, upstream: string): { next: string; stopped: Map<string, string | null> } {
+function replay(
+  boardPath: string, commonDir: string, local: string, upstream: string, merged: boolean,
+): { next: string; stopped: Map<string, string | null> } {
   const checkout = path.join(commonDir, REPLAY);
   discardReplay(commonDir);
   mustGit(boardPath, [
     "-c", "core.longpaths=true", "-c", "worktree.useRelativePaths=false",
-    "worktree", "add", "-q", "--force", "--force", "--detach", "--no-checkout", checkout, local,
+    "worktree", "add", "-q", "--force", "--force", "--detach", "--no-checkout", checkout, merged ? upstream : local,
   ]);
   try {
     const gitDir = path.resolve(checkout, readFileSync(path.join(checkout, ".git"), "utf8").trim().slice("gitdir: ".length));
     // Attributes decide how a file merges, and Git reads them from the checkout.
     mkdirSync(path.join(gitDir, "info"), { recursive: true });
     writeFileSync(path.join(gitDir, "info", "sparse-checkout"), ".gitattributes\n");
+    // A resolution Git recorded earlier must not settle a conflict before it is seen here.
     const flags = [
       "-c", "core.sparseCheckout=true", "-c", "core.sparseCheckoutCone=false", "-c", "core.longpaths=true",
-      "-c", "rebase.updateRefs=false", ...noHooks(gitDir), ...identityFlags(boardPath),
+      "-c", "rebase.updateRefs=false", "-c", "rerere.enabled=false", "-c", "merge.ff=true", ...noHooks(gitDir), ...identityFlags(boardPath),
     ];
-    const git = (...args: string[]): GitRunResult => runGit(checkout, [...flags, ...args], { rebase: true, timeoutMs: NETWORK_TIMEOUT_MS });
-    const must = (...args: string[]): string => {
-      const r = git(...args);
+    const run = (args: string[], input?: string): GitRunResult =>
+      runGit(checkout, [...flags, ...args], { rebase: true, timeoutMs: NETWORK_TIMEOUT_MS, ...(input === undefined ? {} : { input }) });
+    const git = (...args: string[]): GitRunResult => run(args);
+    const must = (args: string[], input?: string): string => {
+      const r = run(args, input);
       if (r.status !== 0) throw classifyGitError(failureOf(args, r));
       return r.stdout;
     };
-    must("read-tree", "-m", "-u", "HEAD");
+    must(["read-tree", "-m", "-u", "HEAD"]);
 
     const stopped = new Map<string, string | null>();
+    /** Settle every unmerged file with `upstream`'s version; false when there is none. */
+    const settle = (): boolean => {
+      // Rebasing INVERTS ours/theirs: stage 3 is the LOCAL version. Each row: mode, blob, stage, path.
+      const unmerged = nulFields(must(["ls-files", "-u", "-z"])).map((row) => {
+        const tab = row.indexOf("\t");
+        const [, blob = "", stage] = row.slice(0, tab).split(" ");
+        return { blob, stage, relPath: row.slice(tab + 1) };
+      });
+      for (const relPath of new Set(unmerged.map((row) => row.relPath))) {
+        stopped.set(relPath, unmerged.find((row) => row.relPath === relPath && row.stage === "3")?.blob ?? null);
+        if (git("cat-file", "-e", `${upstream}:${relPath}`).status === 0) {
+          must(["checkout", upstream, "--", `:(literal)${relPath}`]);
+        } else {
+          must(["update-index", "--force-remove", "--", relPath]);
+          rmSync(path.join(checkout, relPath), { recursive: true, force: true });
+        }
+      }
+      return unmerged.length > 0;
+    };
+    const unchanged = (): boolean => git("diff", "--cached", "--quiet", "HEAD").status === 0;
+
+    if (merged) {
+      const step = git("merge", "-q", "--squash", "--no-verify-signatures", ...REBASE_BY_PATH, local);
+      if (!settle() && step.status !== 0) throw classifyGitError(failureOf(["merge"], step));
+      if (!unchanged()) {
+        const [author, date] = must(["log", "-1", "--format=%an <%ae>%n%ad", "--date=raw", local]).split("\n");
+        const subjects = must(["log", "--no-merges", "--format=- %s", `${upstream}..${local}`]);
+        must(["commit", "-q", "--no-verify", `--author=${author}`, `--date=@${date}`, "-F", "-"],
+          `board: local work with a merge finished by hand\n\n${subjects}`);
+      }
+      return { next: must(["rev-parse", "HEAD"]).trim(), stopped };
+    }
     let step = git("rebase", ...REBASE_BY_PATH, upstream);
     for (let stops = 0; detectStaleRebase(checkout, gitDir); stops += 1) {
       if (stops === MAX_REPLAY_STOPS) {
         throw new BoardGitError("RUNTIME", `sync's replay did not finish after ${MAX_REPLAY_STOPS} stops; the board is unchanged`);
       }
-      // Rebasing INVERTS ours/theirs: stage 3 is the LOCAL version. Each row: mode, blob, stage, path.
-      const unmerged = nulFields(must("ls-files", "-u", "-z")).map((row) => {
-        const tab = row.indexOf("\t");
-        const [, blob = "", stage] = row.slice(0, tab).split(" ");
-        return { blob, stage, relPath: row.slice(tab + 1) };
-      });
-      if (unmerged.length === 0) {
-        // A commit whose every change was a file kept at upstream is now empty: drop it. Anything
-        // else Git stopped for is a failure, and skipping would lose what the commit holds.
-        if (git("diff", "--cached", "--quiet", "HEAD").status !== 0) throw classifyGitError(failureOf(["rebase"], step));
-        step = git("rebase", "--skip");
+      if (settle()) {
+        step = git("rebase", "--continue");
         continue;
       }
-      for (const relPath of new Set(unmerged.map((row) => row.relPath))) {
-        stopped.set(relPath, unmerged.find((row) => row.relPath === relPath && row.stage === "3")?.blob ?? null);
-        if (git("cat-file", "-e", `${upstream}:${relPath}`).status === 0) {
-          must("checkout", upstream, "--", `:(literal)${relPath}`);
-        } else {
-          must("update-index", "--force-remove", "--", relPath);
-          rmSync(path.join(checkout, relPath), { recursive: true, force: true });
-        }
-      }
-      step = git("rebase", "--continue");
+      // A commit whose every change was a file kept at upstream is now empty: drop it. Anything
+      // else Git stopped for is a failure, and skipping would lose what the commit holds.
+      if (!unchanged()) throw classifyGitError(failureOf(["rebase"], step));
+      step = git("rebase", "--skip");
     }
     if (step.status !== 0) throw classifyGitError(failureOf(["rebase"], step));
-    return { next: must("rev-parse", "HEAD").trim(), stopped };
+    return { next: must(["rev-parse", "HEAD"]).trim(), stopped };
   } finally {
     discardReplay(commonDir);
   }
 }
 
+/** Whether two paths name one folder, by its identity on disk; null when that cannot be read. */
+function sameFolder(a: string, b: string): boolean | null {
+  try {
+    const [left, right] = [statSync(a, { bigint: true }), statSync(b, { bigint: true })];
+    return left.ino === 0n || right.ino === 0n ? null : left.ino === right.ino && left.dev === right.dev;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Remove the private checkout, including one a killed sync left. The caller holds the clone's sync
- * lock. A registration under this name that belongs to a folder elsewhere is somebody's own. What
- * cannot be removed now (a file another program holds open) stays for the next run.
+ * lock. A registration under this name that belongs to a folder elsewhere, or that cannot be told
+ * from one, is left: it may be somebody's own, and it stops no replay. What cannot be removed now (a
+ * file another program holds open) stays for the next run.
  */
 export function discardReplay(commonDir: string): void {
   const remove = (target: string) => {
@@ -307,7 +401,7 @@ export function discardReplay(commonDir: string): void {
     const pointer = path.join(registration, "gitdir");
     if (existsSync(pointer)) {
       const folder = path.dirname(path.resolve(registration, readFileSync(pointer, "utf8").trim()));
-      if (path.basename(folder) !== REPLAY || !samePhysicalPath(path.dirname(folder), commonDir, captureBoardHostPolicy())) continue;
+      if (path.basename(folder) !== REPLAY || sameFolder(path.dirname(folder), commonDir) !== true) continue;
     }
     remove(registration);
   }

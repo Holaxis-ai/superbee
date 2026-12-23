@@ -572,6 +572,18 @@ async function prove({ expectedDigest, expectedSource, scratch }) {
 
     await git(cloneA, ["reset", "--hard", firstTip]);
 
+    // Both sides hold commits the other lacks and no document conflicts: the sync replays, and the next one starts clean.
+    const diverged = path.join(scratch, "standalone diverged");
+    await git(scratch, ["clone", "--no-local", "--branch", "board", "--config", "core.autocrlf=false", origin, diverged]);
+    await git(diverged, ["reset", "--hard", firstTip]);
+    await writeFile(path.join(diverged, "diverged.md"), "---\ntype: Note\ntitle: Diverged\n---\n\nMine.\n");
+    const replayed = await sync(diverged);
+    assert.deepEqual([replayed.committed, replayed.pushed], [1, 1]);
+    assert.deepEqual(await readFile(document(diverged)), upstreamBytes);
+    assert.equal((await sync(diverged)).sync, "already up to date");
+    assert.equal(await git(diverged, ["status", "--porcelain"]), "");
+    await git(diverged, ["push", "--force", "origin", `${upstreamTip}:${boardRef}`]);
+
     const recovered = new Map();
     const exportRoot = path.join(await realpath(boardState), "exports");
     for (const repo of [cloneA, cloneB]) {

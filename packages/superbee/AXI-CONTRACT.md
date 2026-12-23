@@ -138,14 +138,21 @@ deadline (the turn-end hook), then exits 0 with a skipped receipt: `status: skip
 for the next sync. Document writes are ordered around the steps that move worktree files (stage and
 commit, replay and move, fast-forward), never inside them.
 
-Sync does not overwrite a file saved since its last commit, whichever program saved it: the edit is
-committed and sent, stays in place, or becomes a saved copy the receipt names. If saves keep
-arriving, sync stops after 5 attempts with RUNTIME `reason: folder_kept_changing` (exit 1). A file
-Git ignores, where a teammate added a file of the same name, is CONFLICT
+Sync does not begin to update the board folder over a file saved since its last commit, whichever
+program saved it: the edit is committed and sent, stays in place, or becomes a saved copy the receipt
+names. The exception is while Git writes the arriving files, which can take seconds when thousands
+arrive: a save to one of those same files in that time can be lost. Saves to any other file are safe.
+If saves keep arriving, sync stops after 5 attempts with RUNTIME `reason: folder_kept_changing`
+(exit 1). A file Git ignores that a teammate's file or folder would replace is CONFLICT
 `reason: ignored_file_in_the_way` naming the `path` (exit 5) on a full sync and on `--pull-only`; a
-background pull leaves the board as it is and its command succeeds. A move that fails for any other
-reason stops the sync and commits nothing (`reason: move_failed`, exit 1). A person's Git hooks do not
-run for the replay or the move.
+background pull leaves the board as it is and its command succeeds. An update that fails for any other
+reason stops the sync and commits nothing (`reason: move_failed`, exit 1). It first puts back any file
+Git left missing or cut off, so running sync again is safe; one it could not put back is listed in
+`damaged_files`, and the help has the command that does. A person's Git hooks do not run for the replay
+or the update.
+
+Local commits that include a merge finished by hand are sent as they are when that merge already holds
+the shared board. Otherwise they are replayed as one commit, so an edit only the merge holds is kept.
 
 Sync never rebases in the board folder. A Git rebase it finds there, a person's or one an older
 version was killed in, is refused with CONFLICT `reason: rebase_in_progress` and left as it is; the
