@@ -35,6 +35,7 @@ export const DISTRIBUTION_RESOURCES: DistributionResource[] = [
   ...npmResources("operating-reference", [
     ["examples/references/modeling-and-delivery.md", "modeling-and-delivery.md"],
     ["examples/references/author-an-integration.md", "author-an-integration.md"],
+    ["examples/references/hosted-agent.md", "hosted-agent.md"],
     ["examples/references/hosted-checkout.md", "hosted-checkout.md"],
     ["examples/views/references/view-authoring-v0.md", "views/references/view-authoring-v0.md"],
   ]),
@@ -117,6 +118,7 @@ export interface SkillCapabilityPattern {
  * check above; adding a pattern row here is the same one-table discipline extended to free prose.
  */
 export const SKILL_CAPABILITY_PATTERNS: SkillCapabilityPattern[] = [
+  { pattern: /hosted MCP/i, requires: ["hosted-agent.md"] },
   {
     // `type: Page` stays in the pattern: it is the accepted legacy kind name, and any prose
     // mentioning it (even a legacy note) must ship the authoring reference alongside.
