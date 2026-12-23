@@ -7,15 +7,15 @@
 //   --resolve revise   the document as it is now (edited to the result first) is the resolution;
 //                      refused while it equals its upstream version and does not hold your copy
 //
-// A file that is not a document is named by its path. The verbs settle repeated conflicts oldest
-// first, and while a later copy waits take leaves the working copy alone.
+// A file that is not a document is named by its path. --resolve settles the one saved copy its --copy
+// names, or nothing; --inspect shows the oldest, and take leaves the file alone while others wait.
 //
 // Nothing here fetches, commits or pushes: the next plain `sync` shares the result.
-import { constants as fsConstants, existsSync, promises as fs } from "node:fs";
+import { constants as fsConstants, existsSync, promises as fs, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { assertSafeConceptId, conceptIdFromPath, isReservedFile, parseMarkdown, pathFromConceptId, versionOfBytes } from "@superbee/core";
-import { boardRefOf, bundleDirNameForProject, isConceptDocPath, readDocBytesAtRef, repoTopLevel, resolveBundleKey, retargetBoardInterior, runGit, saveCopyWithBody } from "@superbee/board-git";
+import { boardGitCommonDir, boardRefOf, bundleDirNameForProject, isConceptDocPath, readDocBytesAtRef, repoTopLevel, resolveBundleKey, retargetBoardInterior, runGit, saveCopyWithBody } from "@superbee/board-git";
 import { resolveLocalBundleRoute } from "../../bundle.js";
 import { commandToken } from "../../command-text.js";
 import { defaultSyncStore, readBoardConflictCopies, saveBoardConflictCopy } from "../../cursor.js";
@@ -27,6 +27,7 @@ import { assertPathOutsidePrivateState } from "../../private-state-bundle-bounda
 import { copyIsCarried, copyName, decodesLosslessly, dirSuffix, firstStep, inspectCommand, resolveCommand } from "../../saved-conflicts.js";
 import type { SyncCliDeps } from "../../sync-cli.js";
 import { CLAIM_LOST_KEY, claimLostStatement, ENGINE_STAMPED_FIELDS, loadClaimPolicy, recordedOwner } from "./claim-conflict.js";
+import { SYNC_FOLDER_LOCK_WAIT_MS, withSyncFolderLock } from "./folder-lock.js";
 import { parseSyncArgs } from "./orchestrate.js";
 import { syncVerbNotApplicable } from "../../sync-outcomes.js";
 
@@ -104,7 +105,7 @@ function parseConflictArgs(argv: string[]): ConflictArgs {
     }
     target = values.inspect === "" ? values.doc : values.inspect;
   } else if (values.resolve !== undefined) {
-    if (values.doc === undefined) throw new CliError("USAGE", "--resolve needs --doc <id>", { help: `${inv} sync --resolve ${commandToken(values.resolve)} --doc <id>` });
+    if (values.doc === undefined) throw new CliError("USAGE", "--resolve needs --doc <id> and --copy <name>; --inspect prints the whole command", { help: `${inv} sync --inspect --doc <id>` });
     target = values.doc;
   } else {
     throw new CliError("USAGE", "--doc names the document for --inspect or --resolve", { help: `${inv} sync --inspect --doc ${commandToken(values.doc ?? "<id>")}` });
@@ -140,7 +141,7 @@ function parseConflictArgs(argv: string[]): ConflictArgs {
 function choiceOf(resolve: string): Choice {
   if (resolve === "take" || resolve === "revise") return resolve;
   if (resolve === "keep") throw retiredInputRefusal("--resolve keep");
-  throw new CliError("USAGE", `--resolve takes take or revise on a Git board, not '${resolve}'`, { help: `${cliInvocation()} sync --resolve take|revise --doc <id>` });
+  throw new CliError("USAGE", `--resolve takes take or revise on a Git board, not '${resolve}'`, { help: `${cliInvocation()} sync --inspect --doc <id>` });
 }
 
 /** The board a conflict verb reads: its folder, the state key its exports live under, and the id's saved copy. */
@@ -150,11 +151,14 @@ interface Board {
   root: string;
   relPath: string;
   file: string;
+  /** The saved copy this run shows or settles, and its body companion. */
   exportPath: string;
   bodyExportPath: string | null;
-  /** The newer copies of this document, each to be settled after this one. */
-  laterCopies: string[];
+  /** The document's other saved copies, each to be settled by a command of its own. */
+  otherCopies: string[];
   exportDir: string;
+  /** What `--resolve` was asked for; absent for `--inspect`. */
+  choice: Choice | undefined;
 }
 
 /** The conflicted file's bytes, or null when it is absent; a path that cannot hold a file is refused. */
@@ -203,42 +207,44 @@ async function locateBoard(args: ConflictArgs, cwd: string): Promise<Board> {
   const relPath = pathFromConceptId(args.id);
   const exportDir = defaultSyncStore.exportsDir(key);
   const saved = readBoardConflictCopies(exportDir, root, true);
-  const copies = saved.filter((copy) => copy.relPath === relPath);
-  const oldest = copies[0];
+  const documentCopies = saved.filter((copy) => copy.relPath === relPath);
   if (isReservedFile(relPath)) {
+    const oldest = documentCopies[0];
     throw new CliError("USAGE", `'${relPath}' is a reserved file, which --inspect and --resolve do not take${oldest === undefined ? "" : `; your version is saved at ${oldest.file}`}`, {
       help: oldest === undefined ? `${inv} sync${dirSuffix(args.dir)}` : firstStep(inv, { id: null, relPath }, args.dir),
     });
   }
-  if (oldest === undefined) {
-    // A file that is not a document is saved under its own path, which a document id does not map to.
-    const raw = saved.filter((copy) => copy.relPath === args.id);
-    if (raw[0] !== undefined) {
-      return {
-        kind: "file",
-        root,
-        relPath: args.id,
-        file: path.join(root, args.id),
-        exportPath: raw[0].file,
-        bodyExportPath: null,
-        laterCopies: raw.slice(1).map((copy) => copy.file),
-        exportDir,
-      };
-    }
+  // A file that is not a document is saved under its own path, which a document id does not map to.
+  const kind = documentCopies.length > 0 ? "document" : "file";
+  const copies = kind === "document" ? documentCopies : saved.filter((copy) => copy.relPath === args.id);
+  if (copies.length === 0) {
     throw new CliError("NOT_FOUND", `'${args.id}' has no saved conflict on this board: sync saves your version only when a teammate changed the same file; a file other than a document is named by its full path`, {
       details: { id: args.id, board: root },
       help: `${inv} sync${dirSuffix(args.dir)}`,
     });
   }
+  const choice = args.resolve === undefined ? undefined : choiceOf(args.resolve);
+  // --inspect shows the oldest; --resolve settles exactly the copy it names, or nothing.
+  const copy = choice === undefined ? copies[0] : copies.find(({ file }) => copyName(readFileSync(file)) === args.copy);
+  if (copy === undefined) {
+    throw new CliError("CONFLICT", args.copy === undefined
+      ? `--resolve needs --copy, the saved copy of '${args.id}' to settle; --inspect shows it and prints the whole command`
+      : `the saved copy of '${args.id}' that command names is not there any more, and ${copies.length === 1 ? "another one waits" : `${copies.length} others wait`}; nothing changed`, {
+      details: { id: args.id, saved_at: copies[0]!.file, reason: "copy_not_named" },
+      help: inspectCommand(inv, args.id, args.dir),
+    });
+  }
+  const file = kind === "document" ? relPath : args.id;
   return {
-    kind: "document",
+    kind,
     root,
-    relPath,
-    file: path.join(root, relPath),
-    exportPath: oldest.file,
-    bodyExportPath: oldest.bodyFile,
-    laterCopies: copies.slice(1).map((copy) => copy.file),
+    relPath: file,
+    file: path.join(root, file),
+    exportPath: copy.file,
+    bodyExportPath: copy.bodyFile,
+    otherCopies: copies.filter((other) => other !== copy).map((other) => other.file),
     exportDir,
+    choice,
   };
 }
 
@@ -299,7 +305,7 @@ async function divergenceOf(board: Board, local: Buffer, remote: Buffer | null):
  * by more than engine stamps, and is not simply the copy this take was asked to discard.
  */
 function takeWouldErase(board: Board, local: Buffer, remote: Buffer | null, present: Buffer | null): boolean {
-  if (present === null || board.laterCopies.length > 0) return false;
+  if (present === null || board.otherCopies.length > 0) return false;
   if (remote !== null && copyIsCarried(board.relPath, present, remote)) return false;
   return !copyIsCarried(board.relPath, present, local);
 }
@@ -375,9 +381,9 @@ async function runInspect(args: ConflictArgs, board: Board, cwd: string): Promis
   const divergence = await divergenceOf(board, local, remote);
   const present = await readBoardFile(args, board);
   const deleted = remote === null;
-  const later = board.laterCopies.length > 0;
-  const take = later
-    ? `this copy is discarded and the ${board.kind} left as it is, since a later copy waits`
+  const others = board.otherCopies.length > 0;
+  const take = others
+    ? `this copy is discarded and the ${board.kind} left as it is, since another copy waits`
     : `the teammate's ${deleted ? "deletion" : "version"} stands and your saved copy is discarded` +
       (takeWouldErase(board, local, remote, present) ? `; your unsent edit in the ${board.kind} is saved as a new copy first` : "");
   return {
@@ -389,7 +395,7 @@ async function runInspect(args: ConflictArgs, board: Board, cwd: string): Promis
     remote: { ref: `${boardRefOf(board.root)} (as of the last fetch)`, ...(deleted ? { deleted: true } : { ...(present?.equals(remote) ? { file: board.file } : {}), ...side(board, remote) }) },
     ...claimFields(divergence),
     ...(divergence.differs.length > 0 ? { frontmatter_differs: divergence.differs } : {}),
-    ...(later ? { later_copies: board.laterCopies } : {}),
+    ...(others ? { other_copies: board.otherCopies } : {}),
     ...(args.out !== undefined ? { remote_written_to: path.resolve(cwd, args.out) } : {}),
     choices: {
       take,
@@ -404,18 +410,10 @@ async function discardSavedCopy(board: Board): Promise<void> {
   if (board.bodyExportPath !== null) await fs.rm(board.bodyExportPath, { force: true });
 }
 
-async function runResolve(args: ConflictArgs, choice: Choice, board: Board): Promise<Record<string, unknown>> {
+async function runResolve(args: ConflictArgs, board: Board): Promise<Record<string, unknown>> {
   const inv = cliInvocation();
+  const { choice } = board;
   const local = await fs.readFile(board.exportPath);
-  const later = board.laterCopies.length;
-  if (args.copy === undefined ? later > 0 : args.copy !== copyName(local)) {
-    throw new CliError("CONFLICT", args.copy === undefined
-      ? `${later + 1} saved copies of '${args.id}' wait, so name the one you read; nothing changed`
-      : `the saved copy of '${args.id}' that command names is not the one waiting now, so read the one that is; nothing changed`, {
-      details: { id: args.id, saved_at: board.exportPath, reason: "other_copy_waits" },
-      help: inspectCommand(inv, args.id, args.dir),
-    });
-  }
   const remote = readUpstream(board, args.id);
   const divergence = await divergenceOf(board, local, remote);
   const present = await readBoardFile(args, board);
@@ -423,13 +421,13 @@ async function runResolve(args: ConflictArgs, choice: Choice, board: Board): Pro
   let unsentSavedAt: string | undefined;
   if (choice === "take") {
     // take means the teammate's version, so any edit made since the converge is put back to it,
-    // unless a later copy is still to come: this take then only sets the older copy aside.
+    // unless another copy waits: this take then only sets this one aside.
     // Words that are not upstream are saved first, since Git history does not hold them.
     if (present !== null && takeWouldErase(board, local, remote, present)) {
       unsentSavedAt = saveBoardConflictCopy(board.exportDir, board.root, () =>
         saveCopyWithBody(board.exportDir, board.relPath, present, isConceptDocPath(board.relPath))).exportPath;
     }
-    if (board.laterCopies.length > 0) {
+    if (board.otherCopies.length > 0) {
       fileState = "unchanged";
     } else if (remote === null) {
       if (present !== null) await fs.rm(board.file, { force: true });
@@ -448,7 +446,7 @@ async function runResolve(args: ConflictArgs, choice: Choice, board: Board): Pro
     }
   } else {
     if (present === null) {
-      throw new CliError("CONFLICT", `'${args.id}' is not in the bundle: write it again as you want it first, or use take, which ${board.laterCopies.length > 0 ? "discards this copy and moves on to the later one" : "accepts the deletion"}`, {
+      throw new CliError("CONFLICT", `'${args.id}' is not in the bundle: write it again as you want it first, or use take, which ${board.otherCopies.length > 0 ? "discards this copy and leaves the others" : "accepts the deletion"}`, {
         details: { id: args.id, saved_at: board.exportPath },
         help: inspectCommand(inv, args.id, args.dir),
       });
@@ -474,16 +472,16 @@ async function runResolve(args: ConflictArgs, choice: Choice, board: Board): Pro
     discarded: board.exportPath,
     sent: false,
     ...claimFields(divergence),
-    ...(board.laterCopies.length > 0 ? { later_copies: board.laterCopies } : {}),
+    ...(board.otherCopies.length > 0 ? { other_copies: board.otherCopies } : {}),
     ...(unsentSavedAt !== undefined ? { unsent_edit_saved_at: unsentSavedAt } : {}),
     next: unsentSavedAt !== undefined
       ? `your unsent edit is saved at ${unsentSavedAt} and stays listed until you settle it`
-      : board.laterCopies.length > 0
-      ? `this copy is settled; ${board.laterCopies.length} later saved copy of this ${board.kind} remains to settle the same way`
+      : board.otherCopies.length > 0
+      ? `this copy is settled; ${board.otherCopies.length} other saved cop${board.otherCopies.length === 1 ? "y" : "ies"} of this ${board.kind} to settle the same way`
       : sends
         ? `resolved, not pushed yet: run ${sync} to share the ${board.kind} as it is now`
         : `resolved: the ${board.kind} matches the teammate's version, so there is nothing to push for it`,
-    help: board.laterCopies.length > 0 || unsentSavedAt !== undefined ? [inspectCommand(inv, args.id, args.dir)] : sends ? [sync] : [],
+    help: board.otherCopies.length > 0 || unsentSavedAt !== undefined ? [inspectCommand(inv, args.id, args.dir)] : sends ? [sync] : [],
   };
 }
 
@@ -497,6 +495,12 @@ export async function gitConflictVerb(argv: string[], deps: GitConflictDeps = {}
   const cwd = deps.cwd ?? process.cwd();
   const mode = resolveMode({ json: args.json });
   const board = await locateBoard(args, cwd);
-  const record = args.inspect ? await runInspect(args, board, cwd) : await runResolve(args, choiceOf(args.resolve!), board);
+  if (args.inspect) return stdout(render(await runInspect(args, board, cwd), mode));
+  // Looked up again under the lock a sync holds: until then the copy could be settled, or its path taken by a new one.
+  const locked = await withSyncFolderLock(boardGitCommonDir(board.root)!, SYNC_FOLDER_LOCK_WAIT_MS, async () => runResolve(args, await locateBoard(args, cwd)));
+  if (locked.kind === "busy") {
+    throw new CliError("GIT_BUSY", "a sync is running in this folder, so nothing changed; run the command again once it finishes", { details: { retryable: true, holder_pid: locked.holderPid } });
+  }
+  const record = locked.value;
   stdout(render(record, mode));
 }

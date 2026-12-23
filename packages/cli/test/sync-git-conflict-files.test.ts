@@ -12,6 +12,7 @@ import { settleAsPrinted } from "./support/printed-steps.js";
 import { withIsolatedUserEnv } from "./support/user-env.js";
 
 import { sync } from "../src/commands/sync.js";
+import { shownCopy } from "./support/shown-copy.js";
 import { status } from "../src/commands/status.js";
 import { CliError } from "../src/errors.js";
 import { cliInvocation } from "../src/invocation.js";
@@ -140,7 +141,7 @@ test("--resolve take restores the teammate's bytes and discards your saved copy"
   const f = await fixture();
   try {
     await f.collide(THEIRS, YOURS);
-    const taken = await runSync(f.homeB, ["--resolve", "take", "--doc", REL, "--dir", f.topo.b.root, "--json"]);
+    const taken = await runSync(f.homeB, ["--resolve", "take", "--doc", REL, "--copy", await shownCopy(runSync, f.homeB, REL, f.topo.b.root), "--dir", f.topo.b.root, "--json"]);
     assert.equal(taken.err, undefined, taken.err?.message);
     assert.equal(JSON.parse(taken.out).file_state, "unchanged");
     assert.deepEqual(await readFile(f.file(f.topo.b)), THEIRS);
@@ -163,7 +164,7 @@ test("take over a change made since the conflict says so and saves it first", as
     assert.match(inspected.choices.take, /unsent edit/);
     assert.equal(inspected.remote.file, undefined, "the file in the folder is no longer the teammate's version");
 
-    const taken = await runSync(f.homeB, ["--resolve", "take", "--doc", REL, "--dir", f.topo.b.root, "--json"]);
+    const taken = await runSync(f.homeB, ["--resolve", "take", "--doc", REL, "--copy", await shownCopy(runSync, f.homeB, REL, f.topo.b.root), "--dir", f.topo.b.root, "--json"]);
     assert.equal(taken.err, undefined, taken.err?.message);
     const receipt = JSON.parse(taken.out) as Record<string, any>;
     assert.deepEqual(await readFile(f.file(f.topo.b)), THEIRS);
@@ -179,7 +180,7 @@ test("--resolve revise records the file as you merged it, and the next sync publ
     await f.collide(THEIRS, YOURS);
     const merged = Buffer.from('{"alerts":["A","B"]}\n');
     await writeFile(f.file(f.topo.b), merged);
-    const revised = await runSync(f.homeB, ["--resolve", "revise", "--doc", REL, "--dir", f.topo.b.root, "--json"]);
+    const revised = await runSync(f.homeB, ["--resolve", "revise", "--doc", REL, "--copy", await shownCopy(runSync, f.homeB, REL, f.topo.b.root), "--dir", f.topo.b.root, "--json"]);
     assert.equal(revised.err, undefined, revised.err?.message);
     assert.equal(existsSync(f.saved()), false);
     assert.equal((await runSync(f.homeB, ["--dir", f.topo.b.root])).err, undefined);
@@ -200,10 +201,10 @@ test("two saved copies are settled oldest first, and neither is lost", async () 
     // The older copy comes first: its text goes into the file, then the newer copy's beside it.
     const older = await settleWith(f, Buffer.concat([YOURS, newer]));
     assert.equal(older.local.sha256, sha(YOURS));
-    assert.deepEqual(older.later_copies, [f.saved(2)]);
+    assert.deepEqual(older.other_copies, [f.saved(2)]);
     const last = JSON.parse((await runSync(f.homeB, ["--inspect", "--doc", REL, "--dir", f.topo.b.root, "--json"])).out) as Record<string, any>;
     assert.equal(last.local.sha256, sha(newer));
-    assert.equal((await runSync(f.homeB, ["--resolve", "take", "--doc", REL, "--dir", f.topo.b.root])).err, undefined);
+    assert.equal((await runSync(f.homeB, ["--resolve", "take", "--doc", REL, "--copy", await shownCopy(runSync, f.homeB, REL, f.topo.b.root), "--dir", f.topo.b.root])).err, undefined);
     assert.deepEqual(await readFile(f.file(f.topo.b)), Buffer.concat([YOURS, newer]), "what was merged and sent stays");
   } finally {
     await f.cleanup();
@@ -275,16 +276,17 @@ test("a conflicted path that became a folder, or sits under a file, is refused a
   const f = await fixture();
   try {
     await f.collide(THEIRS, YOURS);
+    const copy = await shownCopy(runSync, f.homeB, REL, f.topo.b.root);
     await rm(f.file(f.topo.b));
     await mkdir(f.file(f.topo.b));
-    for (const argv of [["--inspect"], ["--resolve", "revise"], ["--resolve", "take"]]) {
+    for (const argv of [["--inspect"], ["--resolve", "revise", "--copy", copy], ["--resolve", "take", "--copy", copy]]) {
       const run = await runSync(f.homeB, [...argv, "--doc", REL, "--dir", f.topo.b.root, "--json"]);
       assert.equal(run.err?.details?.reason, "not_a_regular_file", `${argv.join(" ")}: ${run.err?.message}`);
     }
     await rm(f.file(f.topo.b), { recursive: true });
     await rm(path.dirname(f.file(f.topo.b)), { recursive: true });
     await writeFile(path.dirname(f.file(f.topo.b)), "a file where the folder was");
-    const under = await runSync(f.homeB, ["--resolve", "revise", "--doc", REL, "--dir", f.topo.b.root, "--json"]);
+    const under = await runSync(f.homeB, ["--resolve", "revise", "--doc", REL, "--copy", copy, "--dir", f.topo.b.root, "--json"]);
     assert.equal(under.err?.details?.reason, "not_a_regular_file", under.err?.message);
     assert.deepEqual(await readFile(f.saved()), YOURS);
   } finally {

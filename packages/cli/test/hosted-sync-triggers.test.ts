@@ -446,6 +446,10 @@ test("a Git-board verb in a hosted checkout answers 'not applicable in a hosted 
   const refused = await syncError(h, ["--establish"]);
   assert.equal(refused.code, "USAGE");
   assert.deepEqual(refused.details, { reason: "not_applicable", home: "hosted", flags: ["--establish"] });
+  // A Git board's name for a saved copy means nothing here, so it is refused rather than ignored.
+  for (const argv of [["--copy", "abc"], ["--resolve", "take", "--doc", "notes/alpha", "--copy", "abc"]]) {
+    assert.deepEqual((await syncError(h, argv)).details, { reason: "not_applicable", home: "hosted", flags: ["--copy"] });
+  }
   await writeFile(fileOf(h, "notes/beta"), '---\ntype: "Note"\ntitle: "Beta"\n---\nEnveloped.\n');
   const out: string[] = [];
   await sync(["--dir", h.folder, "--json"], { ...syncDeps(h), stdout: (text: string) => void out.push(text) });
