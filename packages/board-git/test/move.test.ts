@@ -203,6 +203,7 @@ test("settleStoppedMove: what a killed run left in the Git directory stops nothi
     assert.equal(status(board), "");
     assert.deepEqual(kept(gitDir), []);
     // While another Git holds the index the files go back all the same, and the next command does the rest.
+    // Until then nothing moves or is committed: the index is the teammate's, so the old files look like edits.
     stop(6);
     writeFileSync(path.join(gitDir, "index.lock"), "");
     settleStoppedMove(board);
@@ -210,6 +211,11 @@ test("settleStoppedMove: what a killed run left in the Git directory stops nothi
     assert.deepEqual(kept(gitDir), ["index.lock", "superbee-move"]);
     assert.equal(pullBoard(board).swallowed, "busy");
     rmSync(path.join(gitDir, "index.lock"));
+    const head = git(board, ["rev-parse", "HEAD"]);
+    assert.equal(pullBoard(board).swallowed, "busy");
+    assert.throws(() => stageAndCommit(board), { code: "GIT_BUSY" });
+    assert.throws(() => moveBoard(board, BOARD_BRANCH, head.trim(), git(board, ["rev-parse", `origin/${BOARD_BRANCH}`]).trim()), { code: "GIT_BUSY" });
+    assert.equal(git(board, ["rev-parse", "HEAD"]), head);
     settleStoppedMove(board);
     assert.equal(status(board), "");
     assert.deepEqual(kept(gitDir), []);
@@ -559,6 +565,8 @@ test("move: a path Git does not check out is neither written nor removed", posix
     const standalone = path.join(topo.dir, "standalone");
     git(topo.dir, ["clone", "-q", "--branch", BOARD_BRANCH, topo.origin, standalone]);
     for (const board of [linked, standalone]) {
+      // Git refuses these two disks' own spellings of `.git` everywhere only when told to.
+      for (const disk of ["HFS", "NTFS"]) git(board, ["config", `core.protect${disk}`, "true"]);
       const beside = path.join(path.dirname(board), "beside.txt");
       const hook = path.join(git(board, ["rev-parse", "--absolute-git-dir"]).trim(), "hooks", "x");
       mkdirSync(path.dirname(hook), { recursive: true });
@@ -580,7 +588,7 @@ test("move: a path Git does not check out is neither written nor removed", posix
             moved = moveBoard(board, BOARD_BRANCH, from, to);
           } catch (error) {
             assert.match(String(error), /outside repository|invalid path/i, name);
-            assert.doesNotMatch((error as { help?: string }).help ?? "", /move .* out of/, name);
+            assert.doesNotMatch((error as { help?: string }).help ?? "", /move .* out of|disk space/, name);
             refused = true;
           } finally {
             undo();
@@ -676,6 +684,51 @@ test("pull: what arrives outside a sparse folder stays out of it", posix, async 
     assert.equal(read(board, "plan/x.txt"), LONG("NEW x"));
     assert.equal(status(board), "");
     assert.equal(stageAndCommit(board).committed, false);
+  });
+});
+
+test("pull: a sparse folder keeps what is a person's outside its area, and an unchanged copy there goes", posix, async () => {
+  for (const area of [["--cone", "plan"], ["--no-cone", "/*", "!/far/"]]) {
+    await withScene(({ theirs, board, push }) => {
+      mkdirSync(path.join(theirs, "far"));
+      for (const file of [".gitignore", "far/x.txt", "far/y.txt"]) writeFileSync(path.join(theirs, file), "*.local\n");
+      push("far");
+      assert.equal(pullBoard(board).updated, true);
+      git(board, ["sparse-checkout", "set", ...area]);
+      mkdirSync(path.join(board, "far/mine.local"), { recursive: true });
+      for (const file of ["far/a.local", "far/mine.local/deep.txt"]) writeFileSync(path.join(board, file), "mine");
+      writeFileSync(path.join(board, "far/x.txt"), "*.local\n");
+      for (const file of ["index.md", "far/x.txt", "far/y.txt", "far/new.txt"]) writeFileSync(path.join(theirs, file), "newer\n");
+      push("newer");
+      assert.equal(pullBoard(board).updated, true, area[0]);
+      assert.equal(read(board, "index.md"), "newer\n");
+      assert.deepEqual(readdirSync(path.join(board, "far")).sort(), ["a.local", "mine.local"], area[0]);
+      assert.equal(read(board, "far/mine.local/deep.txt"), "mine");
+      assert.equal(status(board), "", area[0]);
+    });
+  }
+});
+
+test("stageAndCommit: what a stopped move of another branch left is not committed on this one", posix, async () => {
+  await withStoppedMove(({ board, record, stop }) => {
+    git(board, ["branch", "side"]);
+    stop(5);
+    git(board, ["checkout", "-q", "side"]);
+    const before = status(board);
+    const refusal = (gone: boolean) => (error: { code?: string; help?: string }) =>
+      error.code === "CONFLICT" && error.help!.includes(`checkout ${BOARD_BRANCH}`) && error.help!.includes(`branch ${BOARD_BRANCH} `) === gone;
+    settleStoppedMove(board);
+    assert.throws(() => stageAndCommit(board, { branch: "side" }), refusal(false));
+    assert.equal(status(board), before);
+    // The way out the help gives also works when someone deleted the branch.
+    git(board, ["branch", "-qD", BOARD_BRANCH]);
+    assert.throws(() => stageAndCommit(board, { branch: "side" }), refusal(true));
+    git(board, ["branch", BOARD_BRANCH, readFileSync(record, "utf8").split(" ")[1]!]);
+    git(board, ["checkout", "-q", BOARD_BRANCH]);
+    settleStoppedMove(board);
+    assert.equal(status(board), "");
+    git(board, ["checkout", "-q", "side"]);
+    assert.equal(stageAndCommit(board, { branch: "side" }).committed, false);
   });
 });
 

@@ -1722,8 +1722,32 @@ export function detectStaleRebase(boardPath: string, gitDir: string = worktreeGi
   return rebaseStateDirs(gitDir).some((stateDir) => existsSync(stateDir) && !existsSync(path.join(stateDir, "applying")));
 }
 
-/** Refuse a merge, cherry-pick, revert or `git am` someone has not finished: its files are not theirs to share yet. */
+/** In the worktree's own Git directory: `<branch> <from> <to>` while `moveBoard` replaces files. */
+export const MOVE_RECORD = "superbee-move";
+
+/** Refuse while a stopped move waits to be undone: what it left in the folder is not this branch's to share or to build on. */
+function refuseStoppedMove(boardPath: string, gitDir: string): void {
+  let record: string;
+  try {
+    record = readFileSync(path.join(gitDir, MOVE_RECORD), "utf8");
+  } catch {
+    return;
+  }
+  if (detectStaleRebase(boardPath, gitDir)) throw rebaseInProgress(boardPath);
+  const [branch = "", from = ""] = record.trim().split(" ");
+  // The undo that just ran could not finish.
+  if (branch === currentBranch(boardPath)) throw new BoardGitError("GIT_BUSY", "another git process is using this repository — retry once it finishes", { details: { retryable: true } });
+  const git = `git -C ${shellToken(boardPath)}`;
+  const isGone = runGit(boardPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).status !== 0;
+  throw new BoardGitError("CONFLICT", `an update of '${branch}' was stopped part way in ${boardPath}, and its files may still be there; sync committed nothing and left it as it is`, {
+    details: { reason: "stopped_update_waits", branch, path: boardPath },
+    help: `${isGone ? `run \`${git} branch ${shellToken(branch)} ${from}\`, since that branch is gone, then ` : "run "}\`${git} checkout ${shellToken(branch)}\` and re-run sync, which undoes it; then switch back`,
+  });
+}
+
+/** Refuse a stopped move, and a merge, cherry-pick, revert or `git am` someone has not finished: its files are not theirs to share yet. */
 export function refuseUnfinishedGit(boardPath: string, gitDir: string): void {
+  refuseStoppedMove(boardPath, gitDir);
   const states = { MERGE_HEAD: "merge", CHERRY_PICK_HEAD: "cherry-pick", REVERT_HEAD: "revert", "rebase-apply/applying": "am" };
   const command = Object.entries(states).find(([state]) => existsSync(path.join(gitDir, state)))?.[1];
   if (command === undefined) return;

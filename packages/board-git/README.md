@@ -22,8 +22,9 @@ Domain-neutral operations, typed results, and injected stores/adapters:
   its place by a rename. When a file was saved since the last commit nothing moves and the outcome is
   `edited`: the caller commits and asks again. A record in the Git directory names the branch and the
   two commits while files are being replaced; `settleStoppedMove` undoes a move that stopped, on that
-  branch only, taking back only paths that are exactly as the move leaves them. The host calls it under the bundle root lock, before anything else
-  that changes the folder.
+  branch only, taking back only paths that are exactly as the move leaves them. The host calls it under
+  the bundle root lock, before anything else that changes the folder. Nothing is committed or moved
+  while a record waits.
 - **Channel detection** (`src/channel.ts`, PR B): the `BoardChannel` union — `branch` (defaults
   `board`/`origin` from the porcelain constants), `in-tree`, `local-only` — and
   `detectBoardChannel`, a READ-ONLY classifier (injected remote probe for tests) that composes
