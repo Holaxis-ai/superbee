@@ -229,7 +229,7 @@ test("pull: when the files have moved and the branch cannot, the files go back",
 });
 
 test("stageAndCommit: what a stopped move of another branch left is not committed on this one", posix, async () => {
-  await withStoppedMove(({ board, record, stop }) => {
+  await withStoppedMove(({ board, gitDir, record, stop }) => {
     git(board, ["branch", "side"]);
     stop(5);
     git(board, ["checkout", "-q", "side"]);
@@ -238,6 +238,10 @@ test("stageAndCommit: what a stopped move of another branch left is not committe
       error.code === "CONFLICT" && error.help!.includes(`checkout ${BOARD_BRANCH}`) && error.help!.includes(`branch ${BOARD_BRANCH} `) === gone;
     settleStoppedMove(board);
     assert.throws(() => stageAndCommit(board, { branch: "side" }), refusal(false));
+    // An unfinished merge does not come first: its help says `git add -A`, which takes what the move left.
+    writeFileSync(path.join(gitDir, "MERGE_HEAD"), git(board, ["rev-parse", "HEAD"]));
+    assert.throws(() => stageAndCommit(board, { branch: "side" }), refusal(false));
+    rmSync(path.join(gitDir, "MERGE_HEAD"));
     assert.equal(status(board), before);
     // The way out the help gives also works when someone deleted the branch.
     git(board, ["branch", "-qD", BOARD_BRANCH]);
@@ -308,24 +312,37 @@ test("a file Git still lists as conflicted is not committed or moved, though no 
   }
 });
 
-test("a Git repository inside the board folder is refused, and one the board already points to can be removed", posix, async () => {
-  await withScene(({ board }) => {
-    git(board, ["init", "-q", "tool"]);
-    writeFileSync(path.join(board, "tool/notes.md"), "INSIDE\n");
-    git(path.join(board, "tool"), ["add", "-A"]);
-    git(path.join(board, "tool"), ["commit", "-qm", "inside"]);
-    writeFileSync(path.join(board, "mine.txt"), "MINE\n");
-    const before = status(board);
-    assert.throws(() => stageAndCommit(board), (error: { message: string; details?: Record<string, unknown> }) => error.details?.reason === "nested_repository" && error.message.includes("'tool"));
-    assert.equal(status(board), before, "nothing stays staged");
-    git(board, ["add", "-A"]);
-    git(board, ["commit", "-qm", "an older version shared it"]);
-    writeFileSync(path.join(board, "mine.txt"), "MINE AGAIN\n");
-    assert.equal(stageAndCommit(board).committed, true);
-    rmSync(path.join(board, "tool"), { recursive: true });
-    assert.equal(stageAndCommit(board).committed, true);
-    assert.doesNotMatch(git(board, ["ls-files", "-s"]), /^160000/m);
-  });
+test("a Git repository inside the board folder is refused, whatever Git is set to hide, and one the board already points to stops nothing", posix, async () => {
+  const isRefusal = (error: { message: string; details?: Record<string, unknown> }) => error.details?.reason === "nested_repository" && error.message.includes("'tool'");
+  for (const hidden of [false, true]) {
+    await withScene(({ board }) => {
+      if (hidden) git(board, ["config", "diff.ignoreSubmodules", "all"]);
+      const tool = path.join(board, "tool");
+      git(board, ["init", "-q", "tool"]);
+      assert.throws(() => stageAndCommit(board), isRefusal, "with no commit in it yet");
+      const save = (text: string) => {
+        writeFileSync(path.join(tool, "notes.md"), text);
+        git(tool, ["add", "-A"]);
+        git(tool, ["commit", "-qm", text]);
+      };
+      save("INSIDE");
+      const head = git(board, ["rev-parse", "HEAD"]);
+      assert.throws(() => stageAndCommit(board), isRefusal, "as the only change");
+      writeFileSync(path.join(board, "mine.txt"), "MINE\n");
+      assert.throws(() => stageAndCommit(board), isRefusal);
+      assert.equal(git(board, ["rev-parse", "HEAD"]), head);
+      assert.equal(git(board, ["ls-files", "tool", "mine.txt"]), "", "nothing stays staged");
+
+      git(board, ["add", "-A"]);
+      git(board, ["commit", "-qm", "an older version shared it"]);
+      save("CHANGED INSIDE");
+      writeFileSync(path.join(board, "mine.txt"), "MINE AGAIN\n");
+      assert.equal(stageAndCommit(board).committed, true);
+      rmSync(tool, { recursive: true });
+      assert.equal(stageAndCommit(board).committed, true);
+      assert.doesNotMatch(git(board, ["ls-files", "-s"]), /^160000/m);
+    });
+  }
 });
 
 const failing = (code: string) => Object.assign(new Error(`${code}: made up`), { code });

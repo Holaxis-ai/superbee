@@ -185,7 +185,8 @@ leaves it; the message names the files.
 A board folder always holds the whole board. Sync creates it that way even when the project's own checkout
 is sparse, and refuses one made sparse since with CONFLICT `reason: sparse_checkout`. A Git repository of
 its own inside the board folder is CONFLICT `reason: nested_repository`, since Git would share a pointer to
-it and none of its files. Each is refused before anything is committed, with the way out in the help.
+it and none of its files; one the board already points to is left alone. Each is refused before anything is
+committed, with the way out in the help, and a refused repository also unstages what was staged.
 
 A lock whose holder is gone but cannot be reclaimed is CONFLICT `reason: lock_orphaned`, naming the
 lock to delete. Evidence: `packages/cli/test/sync-folder-lock.test.ts` and

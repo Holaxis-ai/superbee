@@ -26,7 +26,6 @@ import {
   failureOf,
   ignoredFileError,
   ignoredFileInTheWay,
-  isSparse,
   moveBoardRef,
   mustGit,
   nulFields,
@@ -35,7 +34,7 @@ import {
   requireBoardBranch,
   runGit,
   swallowReason,
-  unfinishedGit,
+  unreadyGit,
   type ChangedPath,
   type CheckoutFacts,
   type NetworkBudgetOptions,
@@ -217,7 +216,7 @@ function settle(boardPath: string, gitDir: string, anyBranch = false): void {
   const isKnown = from && to && runGit(boardPath, ["rev-list", "--no-walk", from, to, "--"]).status === 0;
   const now = isKnown ? checkoutFacts(boardPath) : null;
   // Someone's merge says in its commit that it holds what it merged, so nothing is taken out from under it.
-  if (isKnown && (!now?.head || detectStaleRebase(boardPath, gitDir) || unfinishedGit(boardPath, gitDir) !== undefined || isSparse(boardPath, gitDir) || (now.branch !== branch && !anyBranch))) return;
+  if (isKnown && (!now?.head || unreadyGit(boardPath, gitDir) !== undefined || (now.branch !== branch && !anyBranch))) return;
   try {
     rmSync(work, { recursive: true, force: true });
     if (now?.head && !undo(boardPath, gitDir, from!, to!, now.head)) return;

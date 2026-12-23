@@ -1732,29 +1732,29 @@ export const MOVE_RECORD = "superbee-move";
 const unmergedFiles = (boardPath: string): string[] =>
   [...new Set(nulFields(mustGit(boardPath, ["ls-files", "-u", "-z"])).map((row) => row.slice(row.indexOf("\t") + 1)))];
 
-/** The merge, cherry-pick, revert, `git am` or lone conflict someone has not finished, if any. */
-export function unfinishedGit(boardPath: string, gitDir: string): string | undefined {
+/**
+ * What keeps sync from sharing or moving the files in this folder, if anything: a `sparse` checkout, which
+ * leaves documents out, or the Git operation someone has not finished, whose files are not theirs to share yet.
+ */
+export function unreadyGit(boardPath: string, gitDir: string): string | undefined {
+  // A board made in a sparse project keeps the project's setting but has no patterns, and is whole.
+  if (existsSync(path.join(gitDir, "info", "sparse-checkout")) && runGit(boardPath, ["config", "--type=bool", "core.sparseCheckout"]).stdout.trim() === "true") return "sparse";
+  if (detectStaleRebase(boardPath, gitDir)) return "rebase";
   const states = { MERGE_HEAD: "merge", CHERRY_PICK_HEAD: "cherry-pick", REVERT_HEAD: "revert", "rebase-apply/applying": "am" };
   return Object.entries(states).find(([state]) => existsSync(path.join(gitDir, state)))?.[1] ?? (unmergedFiles(boardPath).length > 0 ? "conflict" : undefined);
 }
 
-/** Whether Git leaves some of the board's files out of this folder. */
-export function isSparse(boardPath: string, gitDir: string): boolean {
-  return existsSync(path.join(gitDir, "info", "sparse-checkout")) && runGit(boardPath, ["config", "--type=bool", "core.sparseCheckout"]).stdout.trim() === "true";
-}
-
 /** Refuse while a stopped move waits to be undone: what it left in the folder is not this branch's to share or to build on. */
-function refuseStoppedMove(boardPath: string, gitDir: string): void {
+function refuseStoppedMove(boardPath: string, gitDir: string, isUnready: boolean): void {
   let record: string;
   try {
     record = readFileSync(path.join(gitDir, MOVE_RECORD), "utf8");
   } catch {
     return;
   }
-  if (detectStaleRebase(boardPath, gitDir)) throw rebaseInProgress(boardPath);
   const [branch = "", from = ""] = record.trim().split(" ");
   // The undo waits for what someone has not finished, which has a message of its own; or it could not finish.
-  if (branch === currentBranch(boardPath) && unfinishedGit(boardPath, gitDir) !== undefined) return;
+  if (branch === currentBranch(boardPath) && isUnready) return;
   if (branch === currentBranch(boardPath)) throw new BoardGitError("GIT_BUSY", "another git process is using this repository — retry once it finishes", { details: { retryable: true } });
   const git = `git -C ${shellToken(boardPath)}`;
   const isGone = runGit(boardPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).status !== 0;
@@ -1767,20 +1767,19 @@ function refuseStoppedMove(boardPath: string, gitDir: string): void {
   });
 }
 
-/**
- * Refuse a folder sync cannot share from or move yet: one that is sparse, holds a stopped move, or in
- * which someone has not finished a Git operation, whose files are not theirs to share yet.
- */
+/** Refuse a folder that is not ready for sync, each state with its own way out, or that holds a stopped move. */
 export function refuseUnreadyGit(boardPath: string, gitDir: string): void {
   const git = `git -C ${shellToken(boardPath)}`;
-  if (isSparse(boardPath, gitDir)) {
+  const command = unreadyGit(boardPath, gitDir);
+  if (command === "rebase") throw rebaseInProgress(boardPath);
+  if (command === "sparse") {
     throw new BoardGitError("CONFLICT", `${boardPath} is a sparse checkout, so some of the board's documents are missing from it; sync changed nothing`, {
       details: { reason: "sparse_checkout", path: boardPath },
       help: `run \`${git} sparse-checkout disable\`, which brings every document back and leaves the project's own checkout as it is, then re-run sync`,
     });
   }
-  refuseStoppedMove(boardPath, gitDir);
-  const command = unfinishedGit(boardPath, gitDir);
+  // Before the rest, whose help would commit what a stopped move of another board left here.
+  refuseStoppedMove(boardPath, gitDir, command !== undefined);
   if (command === undefined) return;
   if (command === "conflict") {
     const files = unmergedFiles(boardPath);
@@ -2094,26 +2093,32 @@ export function stageAndCommit(boardPath: string, options: { deletedBy?: string;
     return `${file?.ino} ${file?.mtimeNs}`;
   }).join();
   const started = lastSwitch();
-  mustGit(boardPath, ["add", "-A"]);
+  const nestedRepository = (relPath: string) => new BoardGitError("CONFLICT", `there is a Git repository of its own at '${relPath}' in ${boardPath}; Git would share only a pointer to it and none of its files, so sync committed nothing`, {
+    details: { reason: "nested_repository", path: relPath },
+    help: "move that folder out of the board folder, or remove the .git inside it if its files belong to the board; then re-run sync",
+  });
+  const added = runGit(boardPath, ["add", "-A"]);
+  const empty = /'(.+?)\/?' does not have a commit checked out/.exec(added.stderr)?.[1];
+  if (empty !== undefined) throw nestedRepository(empty);
+  if (added.status !== 0) throw classifyGitError(failureOf(["add", "-A"], added));
+  // Each row: old mode, new mode, old blob, new blob, letter; then the path. A person's Git settings can hide pointers.
+  const staged = nulFields(mustGit(boardPath, ["diff", "--cached", "--raw", "--no-renames", "--ignore-submodules=none", "-z"]));
+  const every = staged.flatMap((field, index) => {
+    const [was, mode, , , letter = ""] = field.slice(1).split(" ");
+    return index % 2 === 0 ? [{ letter: letter.charAt(0), relPath: staged[index + 1]!, isNewPointer: mode === "160000" && was !== mode }] : [];
+  });
   // A temp file a crashed write left beside its target is never part of the board.
-  const temps = nulFields(mustGit(boardPath, ["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=A", "-z"])).filter(isWriteTemp);
-  if (temps.length > 0) mustGit(boardPath, ["rm", "--cached", "-q", "--", ...temps.map((rel) => `:(literal)${rel}`)]);
-  if (runGit(boardPath, ["diff", "--cached", "--quiet"]).status === 0) {
-    return { committed: false, docs: [] };
-  }
-
-  // Git shares a repository inside the board as a pointer to its commit, and leaves every file in it out.
-  // One the board already points to is let be, so that it can still be removed.
-  const nested = nulFields(mustGit(boardPath, ["diff", "--cached", "--raw", "--no-renames", "-z"])).flatMap((field, index, all) => (/^:\d+ 160000 /.test(field) ? [all[index + 1]!] : []));
-  if (nested.length > 0) {
+  const isTemp = ({ letter, relPath }: { letter: string; relPath: string }) => letter === "A" && isWriteTemp(relPath);
+  const temps = every.filter(isTemp);
+  if (temps.length > 0) mustGit(boardPath, ["rm", "--cached", "-q", "--", ...temps.map(({ relPath }) => `:(literal)${relPath}`)]);
+  const rows = every.filter((row) => !isTemp(row));
+  if (rows.length === 0) return { committed: false, docs: [] };
+  // One the board already points to is let be: it came from an older version, and refusing it would stop every sync.
+  const nested = rows.find((row) => row.isNewPointer);
+  if (nested) {
     mustGit(boardPath, ["reset", "-q"]);
-    throw new BoardGitError("CONFLICT", `there is a Git repository of its own at '${nested[0]}' in ${boardPath}; Git would share only a pointer to it and none of its files, so sync committed nothing`, {
-      details: { reason: "nested_repository", nested_git_paths: nested },
-      help: "move that folder out of the board folder, or remove the .git inside it if its files belong to the board; then re-run sync",
-    });
+    throw nestedRepository(nested.relPath);
   }
-
-  const rows = nameStatusRows(mustGit(boardPath, ["diff", "--cached", "--name-status", "--no-renames", "-z"]));
   // The exact bytes being committed: a file rewritten after sync's worktree check is caught here.
   // Unstaging leaves every file as it is.
   // A pending doc is read from the STAGE (`:0:` — the exact bytes being committed); a deletion
