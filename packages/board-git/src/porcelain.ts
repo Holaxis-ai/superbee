@@ -284,8 +284,11 @@ export function bundleDirNameForProject(top: string): BundleDirName {
  * mount-portable by construction — a sandbox/devcontainer/CI checkout remounted at a different
  * absolute path stays self-consistent. NO version probing: an unknown `-c` config key is silently
  * ignored by git older than 2.48, so this is safe to pass unconditionally on every version.
+ *
+ * Git copies a sparse project's patterns to a new worktree, which would leave documents out of the
+ * board folder without a word, so a board is always checked out whole.
  */
-const RELATIVE_WORKTREE_CONFIG = ["-c", "worktree.useRelativePaths=true"];
+const BOARD_WORKTREE_CONFIG = ["-c", "worktree.useRelativePaths=true", "-c", "core.sparseCheckout=false"];
 
 // ── the ONE spawn wrapper ─────────────────────────────────────────────────────
 
@@ -984,7 +987,7 @@ export function hasWorktreeSignature(dir: string): boolean {
  * Attempt `git worktree repair` on a worktree with a stale/mismatched `.git` file. After the
  * enclosing repo is moved or remounted, this
  * rewrites BOTH the linked worktree's `.git` file and the main repo's `worktrees/<name>/gitdir`
- * registration to agree again — and, with {@link RELATIVE_WORKTREE_CONFIG}, to RELATIVE paths, so
+ * registration to agree again — and, with {@link BOARD_WORKTREE_CONFIG}, to RELATIVE paths, so
  * a capable git converts an inherited absolute setup while repairing it). Run from the repo TOP
  * (not the board path itself — the board path's own git plumbing is exactly what's broken).
  * Structural signal only (porcelain lesson): the caller re-checks `isProvisioned` itself, never
@@ -992,7 +995,7 @@ export function hasWorktreeSignature(dir: string): boolean {
  * prose (`repair:` diagnostic lines are expected chatter on the SUCCESS path here, not failure).
  */
 function repairWorktree(top: string, boardPath: string): boolean {
-  const r = runGit(top, [...RELATIVE_WORKTREE_CONFIG, "worktree", "repair", boardPath]);
+  const r = runGit(top, [...BOARD_WORKTREE_CONFIG, "worktree", "repair", boardPath]);
   return r.status === 0;
 }
 
@@ -1385,7 +1388,7 @@ export function existingDirRefusal(reason: ExistingDirRefusalReason, boardPath: 
  * in — which is exactly why every other op uses EXPLICIT `origin/board` refs.
  *
  * Worktree portability: a fresh `add` writes relative pointers
- * ({@link RELATIVE_WORKTREE_CONFIG}, git >= 2.48; silently ignored on older git — no version
+ * ({@link BOARD_WORKTREE_CONFIG}, git >= 2.48; silently ignored on older git — no version
  * probing). And a pre-existing NON-EMPTY directory that carries a worktree signature (a `.git`
  * FILE — {@link hasWorktreeSignature}) is NOT automatically foreign: it may be a genuine board
  * worktree whose pointers went stale because the enclosing repo was mounted at a different path
@@ -1680,9 +1683,9 @@ export function provisionBoardWorktree(dir: string, budget: NetworkBudgetOptions
   }
 
   const r = hasLocal
-    ? runGit(top, [...RELATIVE_WORKTREE_CONFIG, "worktree", "add", boardPath, BOARD_BRANCH])
+    ? runGit(top, [...BOARD_WORKTREE_CONFIG, "worktree", "add", boardPath, BOARD_BRANCH])
     : runGit(top, [
-        ...RELATIVE_WORKTREE_CONFIG,
+        ...BOARD_WORKTREE_CONFIG,
         "worktree",
         "add",
         "--no-track",
@@ -1725,24 +1728,33 @@ export function detectStaleRebase(boardPath: string, gitDir: string = worktreeGi
 /** In the worktree's own Git directory: `<branch> <from> <to>` while `moveBoard` replaces files. */
 export const MOVE_RECORD = "superbee-move";
 
-/** The merge, cherry-pick, revert or `git am` someone has not finished, if any. */
-export function unfinishedGit(gitDir: string): string | undefined {
+/** The files Git still lists as conflicted. A stash or a squash merge that stopped leaves no other trace. */
+const unmergedFiles = (boardPath: string): string[] =>
+  [...new Set(nulFields(mustGit(boardPath, ["ls-files", "-u", "-z"])).map((row) => row.slice(row.indexOf("\t") + 1)))];
+
+/**
+ * What keeps sync from sharing or moving the files in this folder, if anything: a `sparse` checkout, which
+ * leaves documents out, or the Git operation someone has not finished, whose files are not theirs to share yet.
+ */
+export function unreadyGit(boardPath: string, gitDir: string): string | undefined {
+  // A board made in a sparse project keeps the project's setting but has no patterns, and is whole.
+  if (existsSync(path.join(gitDir, "info", "sparse-checkout")) && runGit(boardPath, ["config", "--type=bool", "core.sparseCheckout"]).stdout.trim() === "true") return "sparse";
+  if (detectStaleRebase(boardPath, gitDir)) return "rebase";
   const states = { MERGE_HEAD: "merge", CHERRY_PICK_HEAD: "cherry-pick", REVERT_HEAD: "revert", "rebase-apply/applying": "am" };
-  return Object.entries(states).find(([state]) => existsSync(path.join(gitDir, state)))?.[1];
+  return Object.entries(states).find(([state]) => existsSync(path.join(gitDir, state)))?.[1] ?? (unmergedFiles(boardPath).length > 0 ? "conflict" : undefined);
 }
 
 /** Refuse while a stopped move waits to be undone: what it left in the folder is not this branch's to share or to build on. */
-function refuseStoppedMove(boardPath: string, gitDir: string): void {
+function refuseStoppedMove(boardPath: string, gitDir: string, isUnready: boolean): void {
   let record: string;
   try {
     record = readFileSync(path.join(gitDir, MOVE_RECORD), "utf8");
   } catch {
     return;
   }
-  if (detectStaleRebase(boardPath, gitDir)) throw rebaseInProgress(boardPath);
   const [branch = "", from = ""] = record.trim().split(" ");
   // The undo waits for what someone has not finished, which has a message of its own; or it could not finish.
-  if (branch === currentBranch(boardPath) && unfinishedGit(gitDir) !== undefined) return;
+  if (branch === currentBranch(boardPath) && isUnready) return;
   if (branch === currentBranch(boardPath)) throw new BoardGitError("GIT_BUSY", "another git process is using this repository — retry once it finishes", { details: { retryable: true } });
   const git = `git -C ${shellToken(boardPath)}`;
   const isGone = runGit(boardPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).status !== 0;
@@ -1755,12 +1767,27 @@ function refuseStoppedMove(boardPath: string, gitDir: string): void {
   });
 }
 
-/** Refuse a stopped move, and a merge, cherry-pick, revert or `git am` someone has not finished: its files are not theirs to share yet. */
-export function refuseUnfinishedGit(boardPath: string, gitDir: string): void {
-  refuseStoppedMove(boardPath, gitDir);
-  const command = unfinishedGit(gitDir);
-  if (command === undefined) return;
+/** Refuse a folder that is not ready for sync, each state with its own way out, or that holds a stopped move. */
+export function refuseUnreadyGit(boardPath: string, gitDir: string): void {
   const git = `git -C ${shellToken(boardPath)}`;
+  const command = unreadyGit(boardPath, gitDir);
+  if (command === "rebase") throw rebaseInProgress(boardPath);
+  if (command === "sparse") {
+    throw new BoardGitError("CONFLICT", `${boardPath} is a sparse checkout, so some of the board's documents are missing from it; sync changed nothing`, {
+      details: { reason: "sparse_checkout", path: boardPath },
+      help: `run \`${git} sparse-checkout disable\`, which brings every document back and leaves the project's own checkout as it is, then re-run sync`,
+    });
+  }
+  // Before the rest, whose help would commit what a stopped move of another board left here.
+  refuseStoppedMove(boardPath, gitDir, command !== undefined);
+  if (command === undefined) return;
+  if (command === "conflict") {
+    const files = unmergedFiles(boardPath);
+    throw new BoardGitError("CONFLICT", `Git still lists ${files.slice(0, 5).join(", ")}${files.length > 5 ? ` and ${files.length - 5} more` : ""} as conflicted in ${boardPath}; sync committed nothing and left it as it is`, {
+      details: { reason: "unfinished_git_operation", operation: command, path: boardPath, files: files.slice(0, 20) },
+      help: `edit each file to the text you want, with no conflict markers left, then run \`${git} add -A\` and re-run sync`,
+    });
+  }
   // `--continue` also takes the rest of a sequence; no editor opens where there is no terminal.
   const finish = command === "merge" ? `${git} commit --no-edit` : `${git} -c core.editor=true ${command} --continue`;
   throw new BoardGitError("CONFLICT", `a git ${command} is unfinished in ${boardPath}; sync committed nothing and left it as it is`, {
@@ -2057,7 +2084,7 @@ function commitSubject(docs: DocChange[]): string {
 export function stageAndCommit(boardPath: string, options: { deletedBy?: string; branch?: string } = {}): CommitResult {
   const { branch = boardBranchOf(boardPath) } = options;
   const { gitDir, head } = requireBoardBranch(boardPath, branch);
-  refuseUnfinishedGit(boardPath, gitDir);
+  refuseUnreadyGit(boardPath, gitDir);
   // No rebase is in progress: a mark an older version left would make it cancel a person's next one.
   rmSync(path.join(gitDir, "superbee-sync-rebase"), { force: true });
   // Git replaces the file that records HEAD on every checkout, so its identity shows even a switch away and back.
@@ -2066,15 +2093,32 @@ export function stageAndCommit(boardPath: string, options: { deletedBy?: string;
     return `${file?.ino} ${file?.mtimeNs}`;
   }).join();
   const started = lastSwitch();
-  mustGit(boardPath, ["add", "-A"]);
+  const nestedRepository = (relPath: string) => new BoardGitError("CONFLICT", `there is a Git repository of its own at '${relPath}' in ${boardPath}; Git would share only a pointer to it and none of its files, so sync committed nothing`, {
+    details: { reason: "nested_repository", path: relPath },
+    help: "move that folder out of the board folder, or remove the .git inside it if its files belong to the board; then re-run sync",
+  });
+  const added = runGit(boardPath, ["add", "-A"]);
+  const empty = /'(.+?)\/?' does not have a commit checked out/.exec(added.stderr)?.[1];
+  if (empty !== undefined) throw nestedRepository(empty);
+  if (added.status !== 0) throw classifyGitError(failureOf(["add", "-A"], added));
+  // Each row: old mode, new mode, old blob, new blob, letter; then the path. A person's Git settings can hide pointers.
+  const staged = nulFields(mustGit(boardPath, ["diff", "--cached", "--raw", "--no-renames", "--ignore-submodules=none", "-z"]));
+  const every = staged.flatMap((field, index) => {
+    const [was, mode, , , letter = ""] = field.slice(1).split(" ");
+    return index % 2 === 0 ? [{ letter: letter.charAt(0), relPath: staged[index + 1]!, isNewPointer: mode === "160000" && was !== mode }] : [];
+  });
   // A temp file a crashed write left beside its target is never part of the board.
-  const temps = nulFields(mustGit(boardPath, ["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=A", "-z"])).filter(isWriteTemp);
-  if (temps.length > 0) mustGit(boardPath, ["rm", "--cached", "-q", "--", ...temps.map((rel) => `:(literal)${rel}`)]);
-  if (runGit(boardPath, ["diff", "--cached", "--quiet"]).status === 0) {
-    return { committed: false, docs: [] };
+  const isTemp = ({ letter, relPath }: { letter: string; relPath: string }) => letter === "A" && isWriteTemp(relPath);
+  const temps = every.filter(isTemp);
+  if (temps.length > 0) mustGit(boardPath, ["rm", "--cached", "-q", "--", ...temps.map(({ relPath }) => `:(literal)${relPath}`)]);
+  const rows = every.filter((row) => !isTemp(row));
+  if (rows.length === 0) return { committed: false, docs: [] };
+  // One the board already points to is let be: it came from an older version, and refusing it would stop every sync.
+  const nested = rows.find((row) => row.isNewPointer);
+  if (nested) {
+    mustGit(boardPath, ["reset", "-q"]);
+    throw nestedRepository(nested.relPath);
   }
-
-  const rows = nameStatusRows(mustGit(boardPath, ["diff", "--cached", "--name-status", "--no-renames", "-z"]));
   // The exact bytes being committed: a file rewritten after sync's worktree check is caught here.
   // Unstaging leaves every file as it is.
   // A pending doc is read from the STAGE (`:0:` — the exact bytes being committed); a deletion
@@ -2113,7 +2157,7 @@ export function stageAndCommit(boardPath: string, options: { deletedBy?: string;
     requireBoardBranch(boardPath, branch);
     throw boardBranchMoved(boardPath, branch);
   }
-  refuseUnfinishedGit(boardPath, gitDir);
+  refuseUnreadyGit(boardPath, gitDir);
   const sign = runGit(boardPath, ["config", "--type=bool", "--get", "commit.gpgSign"]).stdout.trim() === "true" ? ["-S"] : [];
   const sha = mustGit(boardPath, [...identityFlags(boardPath, primaryActor(docs)), "commit-tree", ...sign, "-p", head, tree], { input: message }).trim();
   const updated = moveBoardRef(boardPath, branch, head, sha, `commit: ${subject}`);
@@ -2378,17 +2422,6 @@ export function snapshotBundleCommit(top: string, bundlePath: string): BundleSna
     const stagedRows = mustGit(bundlePath, ["ls-files", "--stage", "-z"], snapshotOptions)
       .split("\0")
       .filter(Boolean);
-    const gitlinks = stagedRows
-      .filter((row) => row.startsWith("160000 "))
-      .map((row) => row.slice(row.indexOf("\t") + 1));
-    if (gitlinks.length > 0) {
-      throw new BoardGitError(
-        "RUNTIME",
-        `the bundle contains nested git checkout machinery at '${gitlinks[0]}' — establish ` +
-          `refuses because Git would publish only a gitlink and omit that directory's files`,
-        { details: { nested_git_paths: gitlinks } },
-      );
-    }
     const stagedFiles = stagedRows.map((row) => row.slice(row.indexOf("\t") + 1)).sort();
     if (
       stagedFiles.length !== filesystemFiles.length ||

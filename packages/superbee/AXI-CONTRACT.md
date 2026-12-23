@@ -149,8 +149,7 @@ If saves keep arriving, sync stops after 5 attempts with RUNTIME `reason: folder
 background pull leaves the board as it is and its command succeeds.
 
 Sync creates, replaces and removes files only through folders that are really in the board folder, never
-through a link, and only at paths Git itself checks out; what arrives outside a sparse area stays out,
-and ignored files there stay. An arriving file moves nothing when something else is in its place or on
+through a link, and only at paths Git itself checks out. An arriving file moves nothing when something else is in its place or on
 the way to it, or when two files need one place on this disk because it ignores letter case: CONFLICT
 `reason: path_taken` naming the `path` (exit 5). The help says to rename one of two files the board has, and never to move one out. A
 full sync first commits a file of your own that is there, which usually settles it as a conflict.
@@ -180,6 +179,14 @@ Sync never rebases in the board folder. A Git rebase it finds there, a person's 
 version was killed in, is refused with CONFLICT `reason: rebase_in_progress` and left as it is; the
 help gives the commands that end it and says which edits they discard. An unfinished merge,
 cherry-pick, revert or `git am` there is CONFLICT `reason: unfinished_git_operation`, with the same kind of help.
+So is a file Git still lists as conflicted when none of these is in progress, as a stopped `git stash pop`
+leaves it; the message names the files.
+
+A board folder always holds the whole board. Sync creates it that way even when the project's own checkout
+is sparse, and refuses one made sparse since with CONFLICT `reason: sparse_checkout`. A Git repository of
+its own inside the board folder is CONFLICT `reason: nested_repository`, since Git would share a pointer to
+it and none of its files; one the board already points to is left alone. Each is refused before anything is
+committed, with the way out in the help, and a refused repository also unstages what was staged.
 
 A lock whose holder is gone but cannot be reclaimed is CONFLICT `reason: lock_orphaned`, naming the
 lock to delete. Evidence: `packages/cli/test/sync-folder-lock.test.ts` and
