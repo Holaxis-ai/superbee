@@ -31,11 +31,11 @@ function journal(p = prepared(), sequence = 1): IntentRecord {
 }
 test("complete reconciliation uses its own snapshot limit, larger than one envelope", () => {
   const p = prepared(), r = receipt(p);
-  // Ten rows of a sixteenth of the limit fit; seven more pass it.
+  // Same raw lengths. Only the escaped form overflows the snapshot.
   const rows = Array.from({ length: 10 }, (_, i) => ({ ...journal(p, i + 2), requestId: `retained-${i}`, content: "x".repeat(BODY_RECONCILIATION_BYTES / 16) }));
   const snapshot = { version: p.local, intents: [journal(p), ...rows], shared: null };
   assert.equal(reconcileBodyReceipt(p, r, snapshot).action, "preserve-local");
-  snapshot.intents.push(...Array.from({ length: 7 }, (_, i) => ({ ...rows[0]!, sequence: i + 20, requestId: `excess-${i}` })));
+  for (const row of rows) row.content = "\n".repeat(row.content.length);
   assert.throws(() => reconcileBodyReceipt(p, r, snapshot), /size limit/);
 });
 async function authority() {

@@ -72,7 +72,9 @@ function record(value: unknown, keys: readonly string[], optional: readonly stri
   return value as RecordValue;
 }
 function string(value: unknown, max: number = BODY_DELIVERY_LIMITS.labelBytes, nonempty = true): string {
-  if (typeof value !== "string" || nonempty && !value.trim() || new TextEncoder().encode(value).length > max) fail("invalid string or size limit");
+  // UTF-8 needs at most three bytes per UTF-16 code unit, even for a lone surrogate.
+  if (typeof value !== "string" || nonempty && !value.trim() ||
+      (value.length * 3 > max && new TextEncoder().encode(value).length > max)) fail("invalid string or size limit");
   return value;
 }
 function version(value: unknown): Version { if (!isContentVersion(value)) fail("invalid version"); return value; }
@@ -84,7 +86,20 @@ function target(value: unknown): string {
   if (isReservedFile(pathFromConceptId(id))) fail("reserved target");
   return id;
 }
-function bounded<T>(value: T): T { string(JSON.stringify(value), BODY_DELIVERY_LIMITS.envelopeBytes); return value; }
+// A large printable ASCII string plus tabs and line breaks costs at most two bytes
+// per character after JSON escaping. Keep the quotes, and measure the whole value
+// exactly when that upper bound cannot establish admission.
+function bounded<T>(value: T, limit: number = BODY_DELIVERY_LIMITS.envelopeBytes): T {
+  let omitted = 0;
+  const json = JSON.stringify(value, (_key, item: unknown) => {
+    if (typeof item !== "string" || item.length < 4096 || /[^\t\r\n\x20-\x7e]/.test(item)) return item;
+    omitted += 2 * item.length;
+    return "";
+  });
+  if (omitted === 0) string(json, limit);
+  else if (omitted + new TextEncoder().encode(json).length > limit) string(JSON.stringify(value), limit);
+  return value;
+}
 function bodyContent(content: unknown, body: string, id: string, okfVersion: OkfFeatureEdition<"body-delivery">): string {
   const raw = string(content, BODY_DELIVERY_LIMITS.envelopeBytes, false);
   const parsed = parseMarkdown(raw, id, { okfVersion });
@@ -245,7 +260,7 @@ export function reconcileBodyReceipt(prepared: PreparedBodyDelivery, receipt: Co
   }
   // Shared refresh can advance independently of the document and journal; compare all three.
   const expected: BodyLocalSnapshot = { version: snapshot.version, intents: snapshot.intents.map(captureIntent), shared };
-  string(JSON.stringify(expected), BODY_RECONCILIATION_BYTES);
+  bounded(expected, BODY_RECONCILIATION_BYTES);
   const ids = new Set<string>(), sequences = new Set<number>();
   for (const row of expected.intents) {
     request(row.requestId); integer(row.sequence);
