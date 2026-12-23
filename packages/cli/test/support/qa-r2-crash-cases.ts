@@ -15,7 +15,7 @@ import { decode } from "@toon-format/toon";
 
 import { CliError } from "../../src/errors.js";
 import { sync } from "../../src/commands/sync.js";
-import { child, crashPoints, type CrashCheckout } from "./sync-crash.js";
+import { crashPoints, type CrashCheckout } from "./sync-crash.js";
 import { FakeHost } from "./fake-hosted-sync.js";
 
 interface S extends CrashCheckout {
@@ -211,11 +211,11 @@ function registerCase(c: Case): void {
   test(`SIGKILL at every step: ${c.name}`, { timeout: 1_800_000 }, async () => {
     const failures: string[] = [];
     const progress = new CrashSweepProgress();
-    for await (const { killAt, url, checkout: s } of crashPoints({ makeHost: c.makeHost })) {
+    for await (const { killAt, child, checkout: s } of crashPoints({ makeHost: c.makeHost })) {
       await c.setup(s);
       s.host.applied.length = 0;
       s.host.writes.length = 0;
-      const r = await child(s, url, killAt, c.argv);
+      const r = await child(c.argv);
       const killed = r.signal === "SIGKILL";
       const label = /QA_KILL \d+ (.*)/.exec(r.stderr)?.[1] ?? "(completed)";
       progress.observe(killAt, r);

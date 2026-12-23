@@ -10,7 +10,7 @@ import { decode } from "@toon-format/toon";
 
 import { CliError } from "../src/errors.js";
 import { sync } from "../src/commands/sync.js";
-import { child, crashPoints, type CrashCheckout } from "./support/sync-crash.js";
+import { crashPoints, type CrashCheckout } from "./support/sync-crash.js";
 
 async function scenario({ host, folder }: CrashCheckout) {
   // Local: a replace and a create. Host: a change to beta (refresh) and a deletion of plan (removal).
@@ -64,9 +64,9 @@ test("SIGKILL at every step of pull, export and push, then re-run: nothing lost 
   const failures: string[] = [];
   const litter: string[] = [];
   const progress = new CrashSweepProgress({ singlePoint: only !== undefined });
-  for await (const { killAt, url, checkout: s } of crashPoints({ only })) {
+  for await (const { killAt, child, checkout: s } of crashPoints({ only })) {
     await scenario(s);
-    const run = await child(s, url, killAt);
+    const run = await child();
     const killed = run.signal === "SIGKILL";
     const label = /QA_KILL \d+ (.*)/.exec(run.stderr)?.[1] ?? "(completed)";
     progress.observe(killAt, run);
