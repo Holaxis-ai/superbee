@@ -187,7 +187,7 @@ for (const shape of ["worktree", "standalone", "named"] as const) {
 }
 
 test("sync: a switch seen before the commit or the rebase means neither touches the other branch", posix, async () => {
-  for (const { call, committed } of [{ call: " diff --cached --name-status ", committed: false }, { call: " rev-list --left-right ", committed: true }]) {
+  for (const { call, committed } of [{ call: " diff --cached --raw ", committed: false }, { call: " rev-list --left-right ", committed: true }]) {
     await withScene("worktree", async (scene) => {
       const privateTip = plantPrivateBranch(scene.mine.board, { "private-note.md": "secret\n" });
       const history = () => git(scene.mine.board, ["log", "-g", "--format=%H %gs", PRIVATE_BRANCH]);
