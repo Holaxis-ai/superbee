@@ -33,7 +33,9 @@ test("whole and joined page provenance bind raw manifests and one exact inventor
 test("the same inventory binds Buffer and plain byte views but cannot authorize a reordered handle", () => {
   const input = archive("export-200");
   const expected = exportProvenance(whole());
-  for (const data of [input, Uint8Array.from(input)]) {
+  class ArchiveBytes extends Uint8Array {}
+  const offset = ArchiveBytes.from([0, ...input]).subarray(1);
+  for (const data of [input, Uint8Array.from(input), offset]) {
     const verified = verifyExport(data, "notes.a");
     assert.deepEqual(exportProvenance(verified), expected);
     // Sorting rows for the digest must not make archive order interchangeable.

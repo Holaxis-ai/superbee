@@ -13,7 +13,7 @@ import { supportsEdition, resolveOkfEdition } from "./okf-authoring.js";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual, types } from "node:util";
 import { EXPORT_FORMAT, EXPORT_MANIFEST, crc32, findEntryCollision, unsafeEntrySegment } from "./portable-export-contract.js";
 
 import {
@@ -565,12 +565,7 @@ function inventoryOf(verified: VerifiedExport) {
 function rememberVerified(verified: VerifiedExport, manifests: ExportProvenance["manifests"], archiveBytes: number): VerifiedExport {
   const snapshot: VerifiedExport = {
     source: { ...verified.source }, exportedAt: verified.exportedAt, counts: { ...verified.counts },
-    entries: verified.entries.map(({ path, kind, bytes }) => {
-      // Preserve the view type without sharing an allocation with the caller.
-      const copy = Uint8Array.from(bytes);
-      return { path, kind, bytes: Buffer.isBuffer(bytes) ? Buffer.from(copy.buffer) : copy };
-    }),
-    bytes: verified.bytes,
+    entries: verified.entries.map((entry) => ({ ...entry, bytes: Uint8Array.from(entry.bytes) })), bytes: verified.bytes,
     ...(verified.page ? { page: { ...verified.page, counts: { ...verified.page.counts } } } : {}),
   };
   const state: VerifiedState = {
@@ -585,10 +580,22 @@ function rememberVerified(verified: VerifiedExport, manifests: ExportProvenance[
   return verified;
 }
 
-// Compare against the private copy we already need for placement, including entry order and bytes.
+// Byte views can be Buffers, subclasses or from another realm. Compare their contents
+// in archive order against the private copy already needed for placement.
+function matchesSnapshot(value: VerifiedExport, snapshot: VerifiedExport): boolean {
+  const { entries, ...metadata } = value;
+  const { entries: accepted, ...expected } = snapshot;
+  return isDeepStrictEqual(metadata, expected) && Array.isArray(entries) && entries.length === accepted.length
+    && accepted.every(({ path, kind, bytes }, i) => {
+      const entry = entries[i];
+      return entry?.path === path && entry.kind === kind && types.isUint8Array(entry.bytes)
+        && Buffer.compare(entry.bytes, bytes) === 0;
+    });
+}
+
 function verifiedState(verified: VerifiedExport): VerifiedState {
   const state = verifiedStates.get(verified);
-  if (!state || !isDeepStrictEqual(verified, state.snapshot)) {
+  if (!state || !matchesSnapshot(verified, state.snapshot)) {
     throw new ExportArchiveError("manifest_mismatch", "the verified export handle is absent or changed");
   }
   return state;
