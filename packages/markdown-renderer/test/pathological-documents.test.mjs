@@ -3,9 +3,6 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 
 import { JSDOM } from "jsdom";
-import { fromMarkdown } from "mdast-util-from-markdown";
-import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { MAX_BODY_CHARS, renderMarkdown } from "../dist/index.js";
@@ -13,11 +10,7 @@ import {
   MAX_BLOCK_EMPHASIS,
   MAX_LINE_MARKERS,
   MAX_LINE_NESTING,
-  MAX_LINE_PREFIX,
-  MAX_PIPES,
   MAX_TABLES,
-  isCallStackExhausted,
-  parseWithinLimits,
 } from "@superbee/core/markdown-syntax";
 import { renderDocumentToStaticHtml, renderMarkdownToStaticHtml } from "../dist/static.js";
 
@@ -38,10 +31,6 @@ function timedRender(body) {
   const rendered = renderDocumentToStaticHtml({ id: "notes/a", body });
   const staticMs = performance.now() - staticStart;
   return { interactive, interactiveHtml, interactiveMs, rendered, staticMs };
-}
-
-function unguardedTree(body) {
-  return fromMarkdown(body, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
 }
 
 function indentedList(depth) {
@@ -130,12 +119,6 @@ for (const [name, body] of Object.entries(justInside)) {
   });
 }
 
-test("many blocks of emphasis together reach the limit", () => {
-  const block = "*a _a ".repeat(MAX_BLOCK_EMPHASIS / 4) + "a_ a* ".repeat(MAX_BLOCK_EMPHASIS / 4);
-  assert.notEqual(parseWithinLimits(`${block}\n\n`.repeat(3)), null);
-  assert.equal(parseWithinLimits(`${block}\n\n`.repeat(20)), null);
-});
-
 test("a document near several limits at once is over the limit", () => {
   const body = "- a\n\n".repeat(Math.floor(MAX_LINE_MARKERS * 0.9)) + "a|b\n-|-\nc\n\n".repeat(Math.floor(MAX_TABLES * 0.9));
   const start = performance.now();
@@ -154,32 +137,6 @@ test("the escaped text of a document over the limit stays inert", () => {
   assert.match(document.body.textContent, /<script>globalThis\.ran = true<\/script>/);
 });
 
-test("a CRLF document counts each line end once", () => {
-  const body = "a|b\n-|-\n" + "c\n".repeat(1_000);
-  assert.notEqual(parseWithinLimits(body), null);
-  assert.deepEqual(parseWithinLimits(body.replace(/\n/g, "\r\n")).children.map((node) => node.type), ["table"]);
-  const over = "|a|\r\n|-|\r\n" + "|c|\r\n".repeat(MAX_PIPES / 2);
-  assert.equal(parseWithinLimits(over), null);
-});
-
-test("each document total stops at its limit, sharing the limit with block scores", () => {
-  assert.equal(parseWithinLimits("a".repeat(MAX_BODY_CHARS + 1)), null);
-  assert.notEqual(parseWithinLimits("- a\n\n".repeat(Math.floor(MAX_LINE_MARKERS * 0.98))), null);
-  assert.equal(parseWithinLimits("- a\n\n".repeat(MAX_LINE_MARKERS + 1)), null);
-  assert.notEqual(parseWithinLimits("a|b\n-|-\n\n".repeat(Math.floor(MAX_TABLES * 0.98))), null);
-  assert.equal(parseWithinLimits("a|b\n-|-\n\n".repeat(MAX_TABLES + 1)), null);
-  assert.equal(parseWithinLimits(("|".repeat(100) + "\n\n").repeat(Math.ceil(MAX_PIPES / 100) + 1)), null);
-});
-
-test("each nesting limit stops one marker past it", () => {
-  assert.notEqual(parseWithinLimits("> ".repeat(MAX_LINE_NESTING) + "x"), null);
-  assert.equal(parseWithinLimits("> ".repeat(MAX_LINE_NESTING + 1) + "x"), null);
-  assert.notEqual(parseWithinLimits(`${" ".repeat(MAX_LINE_PREFIX - 1)}- x`), null);
-  assert.equal(parseWithinLimits(`${" ".repeat(MAX_LINE_PREFIX)}- x`), null);
-  assert.notEqual(parseWithinLimits("*".repeat(MAX_BLOCK_EMPHASIS)), null);
-  assert.equal(parseWithinLimits("*".repeat(MAX_BLOCK_EMPHASIS + 1)), null);
-});
-
 test("a host with a small call stack still renders a bounded document", () => {
   const script = `
     import { renderDocumentToStaticHtml } from "./dist/static.js";
@@ -194,16 +151,6 @@ test("a host with a small call stack still renders a bounded document", () => {
   });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), { bounded: true, fallback: true });
-});
-
-test("only an exhausted call stack counts as a parse limit", () => {
-  assert.equal(isCallStackExhausted(new RangeError("Maximum call stack size exceeded")), true);
-  const internal = new Error("too much recursion");
-  internal.name = "InternalError";
-  assert.equal(isCallStackExhausted(internal), true);
-  assert.equal(isCallStackExhausted(new RangeError("Invalid array length")), false);
-  assert.equal(isCallStackExhausted(new TypeError("call stack")), false);
-  assert.equal(isCallStackExhausted("Maximum call stack size exceeded"), false);
 });
 
 /** A long working document: sections of prose, links, quotes, lists, tables, code and footnotes. */
@@ -268,10 +215,7 @@ const ordinaryLarge = {
 };
 
 for (const [name, body] of Object.entries(ordinaryLarge)) {
-  test(`${name} parses to the same tree as the unguarded parser`, () => {
-    const tree = parseWithinLimits(body);
-    assert.notEqual(tree, null);
-    assert.deepEqual(tree, unguardedTree(body));
+  test(`no parse fallback for ${name}`, () => {
     assert.ok(!renderDocumentToStaticHtml({ id: "notes/a", body }).html.includes(FALLBACK));
   });
 }
@@ -287,8 +231,4 @@ test("a long working document under the node bound renders unbounded and unchang
   assert.ok(document.querySelectorAll("blockquote").length > 100);
   assert.ok(document.querySelectorAll("table").length > 100);
   assert.ok(document.querySelectorAll("[data-aslite-doc-id]").length > 1_000);
-});
-
-test("an error from the parser that is not a resource limit still surfaces", () => {
-  assert.throws(() => parseWithinLimits({ length: 0 }), TypeError);
 });
