@@ -737,7 +737,9 @@ test("pull: outside a sparse area too, an edit Git does not look at is left alon
     // Git before 2.36 keeps the mark of a file outside the area that is there, and so never looks at it.
     await withScene(({ theirs, board, push }) => {
       mkdirSync(path.join(theirs, "far"));
-      for (const file of ["far/x.txt", "far/y.txt"]) writeFileSync(path.join(theirs, file), "older\n");
+      // Two names that a list with one name per line would misread, so that x got the answer for q.
+      const odd = ['far/"r.txt', "far/p", "far/p\nq"];
+      for (const file of ["q", ...odd, "far/x.txt", "far/y.txt"]) writeFileSync(path.join(theirs, file), "older\n");
       push("far");
       assert.equal(pullBoard(board).updated, true);
       git(board, ["update-index", "--refresh"]);
@@ -745,13 +747,13 @@ test("pull: outside a sparse area too, an edit Git does not look at is left alon
       git(board, ["sparse-checkout", "set", ...area]);
       mkdirSync(path.join(board, "far"), { recursive: true });
       writeFileSync(path.join(board, "far/x.txt"), "MINE\n");
-      writeFileSync(path.join(board, "far/y.txt"), "older\n");
+      for (const file of [...odd, "far/y.txt"]) writeFileSync(path.join(board, file), "older\n");
       assert.match(git(board, ["ls-files", "-t", "far"]), /^S far\/x.txt$/m);
-      for (const file of ["far/x.txt", "far/y.txt"]) writeFileSync(path.join(theirs, file), "newer\n");
+      for (const file of [...odd, "far/x.txt", "far/y.txt"]) writeFileSync(path.join(theirs, file), "newer\n");
       push("newer");
       assert.equal(pullBoard(board).updated, true, area[0]);
       assert.equal(read(board, "far/x.txt"), "MINE\n", area[0]);
-      assert.equal(existsSync(path.join(board, "far/y.txt")), false, "an unchanged one goes");
+      assert.deepEqual(readdirSync(path.join(board, "far")).sort(), ["p\nq", "x.txt"], "an unchanged one goes");
     });
     for (const mine of ["MINE ON TOP\n", "newer\n"]) {
       await withScene(({ theirs, board, push }) => {

@@ -151,9 +151,9 @@ function replaceFiles(boardPath: string, gitDir: string, branch: string, from: s
   writeFileSync(`${record}.new`, `${branch} ${from} ${to}\n`, { flush: true });
   renameSync(`${record}.new`, record);
   // A copy that is there although it is outside the sparse area goes, as Git has it go, but only while it
-  // is what `from` holds. Git's dry run may not have looked at it. One that cannot be read stays.
-  const copies = moving.filter(({ relPath, added }) => outside.has(relPath) && !added && before.get(relPath) !== null);
-  const hashes = copies.length === 0 ? [] : runGit(boardPath, ["hash-object", "--stdin-paths"], { input: copies.map(({ relPath }) => `${relPath}\n`).join("") }).stdout.split("\n");
+  // is what `from` holds. Git's dry run may not have looked at it. One that cannot be read or asked about stays.
+  const copies = moving.filter(({ relPath, added }) => outside.has(relPath) && !added && before.get(relPath) !== null && !relPath.includes("\n"));
+  const hashes = copies.length === 0 ? [] : runGit(boardPath, ["hash-object", "--stdin-paths"], { input: copies.map(({ relPath }) => `./${relPath}\n`).join("") }).stdout.split("\n");
   const unchanged = new Set(copies.filter(({ was }, index) => hashes[index] === was).map(({ relPath }) => relPath));
   const steps = moving.map(({ relPath, added, blob }): Step => ({ relPath, arrives: blob !== null && !outside.has(relPath), seen: added ? null : before.get(relPath)! }))
     .filter(({ relPath }) => !outside.has(relPath) || unchanged.has(relPath));
@@ -209,7 +209,8 @@ export function settleStoppedMove(boardPath: string): void {
  * back to the last commit: the arriving version, or nothing where the move deletes. Any other content
  * is a person's and stays, as does a path the branch has committed since. The command that moved undoes
  * on `anyBranch` it finds checked out; for a later one the record waits until the board's branch is
- * back. For either it waits while a Git operation someone began is unfinished. A record that cannot be read, or names commits this repository lacks, is dropped.
+ * back. For either it waits while a Git operation someone began is unfinished. A record that cannot be
+ * read, or names commits this repository lacks, is dropped.
  */
 function settle(boardPath: string, gitDir: string, anyBranch = false): void {
   const { record, work } = filesOf(gitDir);
