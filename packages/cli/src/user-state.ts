@@ -38,7 +38,7 @@ import {
 import { homedir } from "node:os";
 import path, { dirname, isAbsolute, join, relative } from "node:path";
 
-import { } from "@superbee/core";
+import { boundedLocalFileBytes } from "./bounded-local-file.js";
 import { CliError } from "./errors.js";
 
 /**
@@ -545,15 +545,38 @@ export function ensureUserStateRootSync(input: UserStateInput = homedir()): stri
   return root;
 }
 
+// A match must preserve the repairs an atomic replacement would make. Uncertain evidence
+// falls through to the normal writer, which remains responsible for reporting failures.
+async function matchesPrivateRecord(input: UserStateInput, root: string, file: string, content: string, limit: number): Promise<boolean> {
+  const size = Buffer.byteLength(content);
+  if (size > limit) return false;
+  try {
+    await assertPrivateDirectoryChain(root, file, input);
+    const before = await lstat(file);
+    if (before.size !== size || !privateStateEntryIsSafe(before, "file", input)) return false;
+    if (currentPrivateStateHost().enforcePrivateMode) {
+      if ((before.mode & 0o7777) !== FILE_MODE || ((await lstat(dirname(file))).mode & 0o7777) !== DIR_MODE) return false;
+    }
+    const bytes = await boundedLocalFileBytes(file, size);
+    if (!bytes.equals(Buffer.from(content))) return false;
+    const after = await lstat(file);
+    return sameFileIdentity(before, after) && before.mode === after.mode && before.uid === after.uid && after.nlink === 1;
+  } catch {
+    return false;
+  }
+}
+
 /** One write entry point for every persistent private Superbee record. */
 export async function writeUserStateFileAtomic0600(
   input: UserStateInput,
   dir: string,
   fileName: string,
   content: string,
-  options: { beforeCommit?: () => boolean | Promise<boolean> } = {},
+  options: { beforeCommit?: () => boolean | Promise<boolean>; skipIfEqualUpToBytes?: number } = {},
 ): Promise<void> {
-  await ensureUserStateRoot(input);
+  const root = await ensureUserStateRoot(input);
+  if (!options.beforeCommit && options.skipIfEqualUpToBytes !== undefined
+    && await matchesPrivateRecord(input, root, join(dir, fileName), content, options.skipIfEqualUpToBytes)) return;
   await withUserStateWriteRefusal(input, () => writeFileAtomic0600(dir, fileName, content, options, input));
 }
 

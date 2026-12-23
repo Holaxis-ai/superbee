@@ -93,7 +93,7 @@ import {
   removeGuarded,
   scanCheckout,
   unsendable,
-  writeProjection,
+  projectionCheckpoint,
   recoverPlacements,
   recordHostHold,
   supersedeDeletion,
@@ -526,7 +526,7 @@ async function withSession<T>(
         throw storeOpenFailure(error, binding);
       });
       const reader = withoutUnsafeIds(client.reader(binding.bundle_id), unsafeIds, store, deps.idRule);
-      let projection: ProjectionRecord | undefined;
+      let persist: (() => Promise<void>) | undefined;
       try {
         await assertStoreReadable(store, binding);
         const local = openLocalBundle(binding.checkout_id, { backend: store });
@@ -539,7 +539,8 @@ async function withSession<T>(
         }
         // The up-front Kind refusals read what the host last said, with no request of their own.
         const bound = await recordHostStatement(deps.auth.home, binding, { definitionWrites: capabilities.definitionWrites, documentInputBytes: capabilities.documentInputBytes });
-        projection = await readProjection(deps.auth.home, binding.checkout_id, store);
+        const projection = await readProjection(deps.auth.home, binding.checkout_id, store);
+        persist = projectionCheckpoint(deps.auth.home, binding.checkout_id, projection);
         // What the host said about root writes, for a status preview that makes no request.
         if (capabilities.rootWrites === "allowed") projection.rootWrites = "allowed";
         else delete projection.rootWrites;
@@ -549,8 +550,6 @@ async function withSession<T>(
         await recoverPlacements(binding.path, projection);
         const blobRecovery = await recoverBlobPlacements(binding.path, store, { origin: binding.origin, prefix: binding.routes, bundleId: binding.bundle_id, workspaceSlug: binding.workspace_slug ?? null });
         if (blobRecovery.held.some(row => row.key === null)) throw new CliError("CONFLICT", "unreferenced blob placement evidence needs attention before capture", { details: { reason: "blob_placement_recovery", folder: binding.path }, help: "preserve the staged files and inspect the checkout before syncing" });
-        const record = projection;
-        const persist = () => writeProjection(deps.auth.home, binding.checkout_id, record);
         await persist();
         return await body({
           binding: bound,
@@ -569,7 +568,7 @@ async function withSession<T>(
         });
       } finally {
         try {
-          if (projection) await writeProjection(deps.auth.home, binding.checkout_id, projection);
+          await persist?.();
         } finally {
           await store.close();
         }

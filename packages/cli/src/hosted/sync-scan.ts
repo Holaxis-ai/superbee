@@ -554,9 +554,26 @@ export async function folderMatchesProjection(folder: string, projection: Projec
   return Object.entries(projection.files).every(([id, entry]) => entry.deleted === true || seen.has(id));
 }
 
-export async function writeProjection(home: string, checkoutId: string, record: ProjectionRecord): Promise<void> {
+function projectionContent(record: ProjectionRecord): string {
   const sorted = Object.fromEntries(Object.entries(record.files).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
-  await writeUserStateFileAtomic0600(home, checkoutDir(home, checkoutId), PROJECTION_FILE, `${JSON.stringify({ schema: PROJECTION_SCHEMA, files: sorted, root: record.root, ...(record.rootBase !== undefined ? { rootBase: record.rootBase } : {}), ...(record.rootSent ? { rootSent: record.rootSent } : {}), ...(record.rootWrites === "allowed" ? { rootWrites: "allowed" } : {}), ...(record.rootConflicted ? { rootConflicted: true } : {}), ...(record.rootHeld ? { rootHeld: record.rootHeld } : {}), ...(record.discarded && Object.keys(record.discarded).length > 0 ? { discarded: record.discarded } : {}), ...(record.extras && Object.keys(record.extras).length > 0 ? { extras: record.extras } : {}) })}\n`);
+  return `${JSON.stringify({ schema: PROJECTION_SCHEMA, files: sorted, root: record.root, ...(record.rootBase !== undefined ? { rootBase: record.rootBase } : {}), ...(record.rootSent ? { rootSent: record.rootSent } : {}), ...(record.rootWrites === "allowed" ? { rootWrites: "allowed" } : {}), ...(record.rootConflicted ? { rootConflicted: true } : {}), ...(record.rootHeld ? { rootHeld: record.rootHeld } : {}), ...(record.discarded && Object.keys(record.discarded).length > 0 ? { discarded: record.discarded } : {}), ...(record.extras && Object.keys(record.extras).length > 0 ? { extras: record.extras } : {}) })}\n`;
+}
+
+/** One checkout session. Publish the baseline before the store can advance. Only a repeat
+ * of a successful checkpoint merits comparing disk bytes. Memory alone never proves a match. */
+export function projectionCheckpoint(home: string, checkoutId: string, record: ProjectionRecord): () => Promise<void> {
+  const dir = checkoutDir(home, checkoutId);
+  let committed: string | undefined;
+  return async () => {
+    const content = projectionContent(record);
+    const options = content === committed ? { skipIfEqualUpToBytes: PROJECTION_BYTES } : {};
+    await writeUserStateFileAtomic0600(home, dir, PROJECTION_FILE, content, options);
+    committed = content.length <= PROJECTION_BYTES ? content : undefined;
+  };
+}
+
+export async function writeProjection(home: string, checkoutId: string, record: ProjectionRecord): Promise<void> {
+  await projectionCheckpoint(home, checkoutId, record)();
 }
 
 /** Every file under the folder, relative and POSIX-spelled; dot-files and dot-folders are skipped. */
