@@ -30,6 +30,23 @@ test("whole and joined page provenance bind raw manifests and one exact inventor
   assert.equal(exportProvenance(verified).source.revision, 2);
 });
 
+test("the same inventory binds Buffer and plain byte views but cannot authorize a reordered handle", () => {
+  const input = archive("export-200");
+  const expected = exportProvenance(whole());
+  class ArchiveBytes extends Uint8Array {}
+  const offset = ArchiveBytes.from([0, ...input]).subarray(1);
+  for (const data of [input, Uint8Array.from(input), offset]) {
+    const verified = verifyExport(data, "notes.a");
+    assert.deepEqual(exportProvenance(verified), expected);
+    // Sorting rows for the digest must not make archive order interchangeable.
+    (verified.entries as unknown[]).reverse();
+    assert.throws(() => exportProvenance(verified), ExportArchiveError);
+    (verified.entries as unknown[]).reverse();
+    verified.entries[0]!.bytes[0] ^= 1;
+    assert.throws(() => exportProvenance(verified), ExportArchiveError);
+  }
+});
+
 test("only complete unmodified verifier-owned values may become a fresh directory", async () => {
   const parent = await mkdtemp(path.join(tmpdir(), "sb-materialize-"));
   try {
@@ -41,7 +58,9 @@ test("only complete unmodified verifier-owned values may become a fresh director
     const second = await materializeExport(verified, parent);
     assert.notEqual(second, directory);
     await rm(directory, { recursive: true }); await rm(second, { recursive: true });
-    const invalid = [ { ...whole() }, page("first"), whole(), whole(), whole() ];
+    const hiddenPage = Object.defineProperty(whole(), "page", { value: page("first").page });
+    assert.throws(() => exportProvenance(hiddenPage), ExportArchiveError);
+    const invalid = [ { ...whole() }, page("first"), whole(), whole(), whole(), hiddenPage ];
     invalid[2]!.entries[0]!.bytes[0] ^= 1;
     (invalid[3]!.source as { revision: number }).revision = 100;
     (invalid[4]!.entries[0] as { path: string }).path = "../outside";

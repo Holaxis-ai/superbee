@@ -13,6 +13,7 @@ import { supportsEdition, resolveOkfEdition } from "./okf-authoring.js";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { isDeepStrictEqual, types } from "node:util";
 import { EXPORT_FORMAT, EXPORT_MANIFEST, crc32, findEntryCollision, unsafeEntrySegment } from "./portable-export-contract.js";
 
 import {
@@ -459,18 +460,17 @@ export async function prepareIncrementalExport(
  * the bundle's counts, and keep every path apart from the others in one folder.
  */
 export class ExportPageChain {
-  readonly #pages: VerifiedExport[] = [];
+  readonly #pages: VerifiedState[] = [];
   #from = 0;
   #ended = false;
   #archiveBytes = 0;
 
   /** Adds the next page; answers its next cursor, or undefined once the export is whole. */
   add(verified: VerifiedExport): string | undefined {
-    exportProvenance(verified);
-    const state = verifiedStates.get(verified)!;
+    const state = verifiedState(verified);
     const accepted = state.snapshot;
     const page = accepted.page;
-    const first = this.#pages[0] ?? accepted;
+    const first = this.#pages[0]?.snapshot ?? accepted;
     if (!page || !first.page || this.#ended) throw new ExportArchiveError("manifest_mismatch", "a paged export answered a page outside its run");
     const counts = first.page.counts;
     if (
@@ -491,7 +491,7 @@ export class ExportPageChain {
     // Charge exact ZIP bytes, including headers and manifests, before retaining another page.
     if (state.archiveBytes > MAX_EXPORT_BYTES - this.#archiveBytes) throw malformed("the pages are larger than an export carries");
     this.#archiveBytes += state.archiveBytes;
-    this.#pages.push(accepted);
+    this.#pages.push(state);
     this.#from += page.count;
     if (page.next === undefined) this.#ended = true;
     return page.next;
@@ -499,13 +499,13 @@ export class ExportPageChain {
 
   /** The whole bundle, as one archive would have carried it. */
   joined(): VerifiedExport {
-    const first = this.#pages[0];
+    const first = this.#pages[0]?.snapshot;
     if (!first?.page || !this.#ended) throw new ExportArchiveError("manifest_mismatch", "the pages end before the last");
     const { counts } = first.page;
     const entries: ArchiveEntry[] = [];
     const tally = { documents: 0, reserved: 0, blobs: 0 };
     let bytes = 0;
-    for (const verified of this.#pages) {
+    for (const { snapshot: verified } of this.#pages) {
       for (const entry of verified.entries) {
         entries.push({ ...entry, bytes: Uint8Array.from(entry.bytes) });
         tally[entry.kind === "document" ? "documents" : entry.kind === "reserved" ? "reserved" : "blobs"] += 1;
@@ -525,7 +525,7 @@ export class ExportPageChain {
     if (collision) {
       throw new ExportArchiveError("unsafe_path", `the archive holds paths one folder cannot keep apart: ${JSON.stringify(collision[0])} and ${JSON.stringify(collision[1])}`);
     }
-    return rememberVerified({ source: { ...first.source }, exportedAt: first.exportedAt, counts: tally, entries, bytes }, this.#pages.flatMap((verified) => exportProvenance(verified).manifests), this.#archiveBytes);
+    return rememberVerified({ source: { ...first.source }, exportedAt: first.exportedAt, counts: tally, entries, bytes }, this.#pages.flatMap(({ provenance }) => provenance.manifests), this.#archiveBytes);
   }
 }
 
@@ -547,7 +547,6 @@ export interface ExportProvenance {
 }
 
 interface VerifiedState {
-  readonly fingerprint: string;
   readonly archiveBytes: number;
   readonly snapshot: VerifiedExport;
   readonly provenance: ExportProvenance;
@@ -563,14 +562,6 @@ function inventoryOf(verified: VerifiedExport) {
   })).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 }
 
-function fingerprintOf(verified: VerifiedExport): string {
-  return JSON.stringify({ source: verified.source, exportedAt: verified.exportedAt,
-    counts: verified.counts, bytes: verified.bytes, page: verified.page,
-    entries: verified.entries.map((entry) => ({ path: entry.path, kind: entry.kind,
-      bytes: entry.bytes.byteLength, sha256: sha256Hex(entry.bytes) })),
-  });
-}
-
 function rememberVerified(verified: VerifiedExport, manifests: ExportProvenance["manifests"], archiveBytes: number): VerifiedExport {
   const snapshot: VerifiedExport = {
     source: { ...verified.source }, exportedAt: verified.exportedAt, counts: { ...verified.counts },
@@ -579,24 +570,43 @@ function rememberVerified(verified: VerifiedExport, manifests: ExportProvenance[
   };
   const state: VerifiedState = {
     snapshot, archiveBytes,
-    fingerprint: fingerprintOf(verified),
     provenance: {
       source: { ...verified.source }, exportedAt: verified.exportedAt,
       manifests: manifests.map((manifest) => ({ ...manifest })),
-      inventorySha256: sha256Hex(new TextEncoder().encode(JSON.stringify(inventoryOf(verified)))),
+      inventorySha256: sha256Hex(new TextEncoder().encode(JSON.stringify(inventoryOf(snapshot)))),
     },
   };
   verifiedStates.set(verified, state);
-  verifiedStates.set(snapshot, state);
   return verified;
+}
+
+// Byte views can be Buffers, subclasses or from another realm. Compare their contents
+// in archive order against the private copy already needed for placement.
+function matchesSnapshot(value: VerifiedExport, snapshot: VerifiedExport): boolean {
+  const { entries } = value;
+  const accepted = snapshot.entries;
+  return value.exportedAt === snapshot.exportedAt && value.bytes === snapshot.bytes
+    && isDeepStrictEqual(value.source, snapshot.source) && isDeepStrictEqual(value.counts, snapshot.counts)
+    && isDeepStrictEqual(value.page, snapshot.page)
+    && Array.isArray(entries) && entries.length === accepted.length
+    && accepted.every(({ path, kind, bytes }, i) => {
+      const entry = entries[i];
+      return entry?.path === path && entry.kind === kind && types.isUint8Array(entry.bytes)
+        && Buffer.compare(entry.bytes, bytes) === 0;
+    });
+}
+
+function verifiedState(verified: VerifiedExport): VerifiedState {
+  const state = verifiedStates.get(verified);
+  if (!state || !matchesSnapshot(verified, state.snapshot)) {
+    throw new ExportArchiveError("manifest_mismatch", "the verified export handle is absent or changed");
+  }
+  return state;
 }
 
 /** Evidence for an accepted handle; refuses forged or subsequently mutated values. */
 export function exportProvenance(verified: VerifiedExport): ExportProvenance {
-  const state = verifiedStates.get(verified);
-  if (!state || state.fingerprint !== fingerprintOf(verified)) {
-    throw new ExportArchiveError("manifest_mismatch", "the verified export handle is absent or changed");
-  }
+  const state = verifiedState(verified);
   return { ...state.provenance, source: { ...state.provenance.source },
     manifests: state.provenance.manifests.map((manifest) => ({ ...manifest })),
   };
@@ -609,8 +619,7 @@ export function exportProvenance(verified: VerifiedExport): ExportProvenance {
  * no transport metadata is written, and failure removes only this call's newly created child.
  */
 export async function materializeExport(verified: VerifiedExport, parentDirectory: string): Promise<string> {
-  exportProvenance(verified);
-  const accepted = verifiedStates.get(verified)!.snapshot;
+  const accepted = verifiedState(verified).snapshot;
   if (accepted.page) throw new ExportArchiveError("manifest_mismatch", "one page is not a complete export");
   if (!supportsEdition("export-materialize", resolveOkfEdition(accepted.source.okfEdition))) {
     throw new ExportArchiveError("unsupported_format", "the exported OKF edition is not supported");
