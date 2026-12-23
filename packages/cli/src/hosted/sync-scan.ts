@@ -36,7 +36,7 @@ import { commandToken } from "../command-text.js";
 import { cliInvocation } from "../invocation.js";
 import { readUserStateFile, writeUserStateFileAtomic0600 } from "../user-state.js";
 import { checkoutDir } from "./binding.js";
-import { digestOf, ensureParentInside, parentUnsafe, placeNew, PLACEMENT_TEMP, replaceGuarded, ROOT_INDEX, UnsafePlacementError } from "./projection.js";
+import { digestOf, ensureParentInside, parentUnsafe, placeNew, PLACEMENT_TEMP, readPlaced, replaceGuarded, ROOT_INDEX, UnsafePlacementError } from "./projection.js";
 
 import { captureTrackedBlobChanges, type BlobCaptureContext } from "./blob-sync.js";
 
@@ -538,9 +538,9 @@ export async function folderMatchesProjection(folder: string, projection: Projec
   const seen = new Set<string>();
   for (const entry of await walk(folder)) {
     if (!entry.rel.endsWith(".md")) continue;
-    if (entry.symlink) return false;
-    const bytes = await readIfPresent(path.join(folder, entry.rel));
-    if (bytes === null) return false;
+    const read = await readPlaced(folder, path.join(folder, entry.rel));
+    if (read.state !== "present") return false;
+    const { bytes } = read;
     if (entry.rel === ROOT_INDEX) {
       if (digestOf(bytes) !== projection.root) return false;
       continue;
@@ -594,16 +594,6 @@ export async function walk(folder: string, prefix = ""): Promise<{ rel: string; 
     else if (entry.isFile()) out.push({ rel, symlink: false });
   }
   return out;
-}
-
-async function readIfPresent(file: string): Promise<Buffer | null> {
-  try {
-    return await fs.readFile(file);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return null;
-    throw error;
-  }
 }
 
 /** Frontmatter without the fields the host owns, for comparing what a person authored. */
@@ -949,7 +939,15 @@ export async function scanCheckout(context: ScanContext): Promise<ScanReport> {
   for (const [id, entry] of Object.entries(projection.files)) {
     if (seen.has(id) || (context.only && !context.only.has(id))) continue;
     const rel = `${id}.md`;
-    if ((await readIfPresent(path.join(folder, rel))) !== null) continue;
+    const { state } = await readPlaced(folder, path.join(folder, rel));
+    if (state === "present") continue;
+    if (state === "unsafe") {
+      // The walk already reported a link or a file; a folder it only went into.
+      if (!report.held.some((row) => rel === row.path || rel.startsWith(`${row.path}/`))) {
+        report.held.push(held(id, rel, "unsafe_path", `${rel} is not a plain file, or is under something that is not a folder, so sync cannot tell whether '${id}' was deleted`));
+      }
+      continue;
+    }
     const stored = await local.backend.readWithJournal(id);
     if (entry.deleted || !stored.document) {
       // Deleted on both sides: nothing is left to decide.
@@ -1146,17 +1144,13 @@ export async function exportCheckout(
         continue;
       }
     }
-    if (await parentUnsafe(folder, file)) {
-      report.held.push(held(head.id, rel, "unsafe_path", `${rel} is under a symbolic link or a file, so sync does not place it`));
-      continue;
-    }
     const next = Buffer.from(head.raw, "utf8");
-    const regular = options.regularFilesOnly ? readRegularFileNoFollowSync(file, { maximumBytes: next.length }) : undefined;
-    if (regular?.state === "unsafe") {
-      report.held.push(held(head.id, rel, "unsafe_path", "initial record placement requires a bounded regular file, never a leaf symlink"));
+    const at = await readPlaced(folder, file);
+    if (at.state === "unsafe") {
+      report.held.push(held(head.id, rel, "unsafe_path", `${rel} is not a plain file, or is under something that is not a folder, so sync does not place it`));
       continue;
     }
-    const found = regular ? regular.state === "present" ? regular.bytes : null : await readIfPresent(file);
+    const found = at.state === "present" ? at.bytes : null;
     if (found !== null && digestOf(found) === digestOf(next)) {
       // Already placed (a run that stopped before recording it): the record catches up.
       options.signal?.throwIfAborted();
@@ -1201,12 +1195,10 @@ export async function exportCheckout(
   for (const [id, entry] of Object.entries(projection.files)) {
     if (present.has(id) || (options.only && !options.only.has(id))) continue;
     const file = path.join(folder, `${id}.md`);
-    if (await parentUnsafe(folder, file)) continue;
-    const found = await readIfPresent(file);
-    if (found === null) {
-      delete projection.files[id];
-      continue;
-    }
+    const at = await readPlaced(folder, file);
+    if (at.state === "missing") delete projection.files[id];
+    if (at.state !== "present") continue;
+    const found = at.bytes;
     if (entry.deleted) continue;
     if (digestOf(found) !== entry.digest) {
       // Edited while the host deleted it: the file stays and is a conflict until resolved, never a
@@ -1282,16 +1274,17 @@ export interface FolderConflict {
 /** Every folder conflict in the checkout now: the closing pass of a run, after export and push. */
 export async function folderConflicts(folder: string, store: JournaledBackend, projection: ProjectionRecord, okfVersion?: OkfAuthoringVersion): Promise<FolderConflict[]> {
   const out: FolderConflict[] = [];
-  for (const { rel, symlink } of await walk(folder)) {
-    if (symlink || !rel.endsWith(".md") || isReservedFile(rel)) continue;
+  for (const { rel } of await walk(folder)) {
+    if (!rel.endsWith(".md") || isReservedFile(rel)) continue;
     const id = conceptIdFromPath(rel);
     try {
       assertSafeConceptId(id);
     } catch {
       continue;
     }
-    if (await parentUnsafe(folder, path.join(folder, rel))) continue;
-    const reason = await folderConflictFor(id, await readIfPresent(path.join(folder, rel)), projection.files[id], store, okfVersion);
+    const at = await readPlaced(folder, path.join(folder, rel));
+    if (at.state !== "present") continue;
+    const reason = await folderConflictFor(id, at.bytes, projection.files[id], store, okfVersion);
     if (reason) out.push({ id, reason });
   }
   return out;
@@ -1349,8 +1342,8 @@ export async function recoverPlacements(folder: string, projection: ProjectionRe
     const entry = relTarget.endsWith(".md") ? projection.files[conceptIdFromPath(relTarget)] : undefined;
     const recorded = relTarget === ROOT_INDEX ? projection.root !== null && digestOf(aside) === projection.root : entry !== undefined && digestOf(aside) === entry.digest;
     const discarded = relTarget.endsWith(".md") && projection.discarded?.[conceptIdFromPath(relTarget)] === digestOf(aside);
-    const current = await readIfPresent(target);
-    if (current === null) {
+    const current = await readPlaced(folder, target);
+    if (current.state === "missing") {
       if (label === "del" && recorded) {
         await fs.unlink(temp);
         continue;
@@ -1364,7 +1357,7 @@ export async function recoverPlacements(folder: string, projection: ProjectionRe
       await fs.unlink(temp);
       continue;
     }
-    if (recorded || discarded || Buffer.from(current).equals(aside)) await fs.unlink(temp);
+    if (current.state === "present" && (recorded || discarded || current.bytes.equals(aside))) await fs.unlink(temp);
   }
   delete projection.discarded;
 }

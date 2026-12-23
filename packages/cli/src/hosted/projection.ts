@@ -12,7 +12,7 @@
 //
 // Temporary and pre-image files are dot-files ending in `.tmp` beside their target, so no bundle
 // reader treats them as documents.
-import { readRegularFileNoFollowSync } from "../nofollow-read.js";
+import { readRegularFileNoFollowSync, type NoFollowRead } from "../nofollow-read.js";
 import { assertSafeBlobKey, isWriteRequestId } from "@superbee/core/storage";
 import { createHash, randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
@@ -294,6 +294,14 @@ export async function parentUnsafe(folder: string, file: string): Promise<boolea
     }
   }
   return false;
+}
+
+/**
+ * What is at a document's path in the folder. Only `missing` can mean that a person deleted it: a link,
+ * a folder, an unreadable file, or a link or file on the way there is `unsafe`, whatever a read through it finds.
+ */
+export async function readPlaced(folder: string, file: string): Promise<NoFollowRead> {
+  return (await parentUnsafe(folder, file)) ? { state: "unsafe" } : readRegularFileNoFollowSync(file);
 }
 
 /** Optional ordinary-file staging. Existing document placement and legacy temps are unchanged. */

@@ -101,7 +101,7 @@ import {
   type HeldFile,
   type ProjectionRecord,
 } from "./sync-scan.js";
-import { digestOf, replaceGuarded, ROOT_INDEX } from "./projection.js";
+import { digestOf, readPlaced, replaceGuarded, ROOT_INDEX } from "./projection.js";
 import { refuseTreePrivateState } from "../private-state-publication.js";
 import { unstorableRoot, adoptHostRoot, moveRootBase, readRootFile, rootConflict, settleRootSent, syncRoot, type HostRoot, type RootStepReport } from "./root-sync.js";
 import { declaredHostedSyncGate, runHostedSyncGate, SYNC_GATE_CONFIG, type HostedGateDeclaration } from "../commands/sync/gate.js";
@@ -1597,7 +1597,7 @@ async function runSync(binding: CheckoutBinding, values: HostedValues, deps: Hos
       unsettled: await store.listIntents(UNSETTLED_STATES),
       acknowledged: outcome.acknowledged,
       deleted: inbound,
-      held: [...currentHolds.map(h => ({ id: h.publication.id, path: `${h.publication.id}.md`, reason: "not_sendable" as const, message: "initial Artifact record placement is held; original request was not sent" })), ...scan.held.filter(row => !blobOutcome.rows.some(blob => blob.key === row.id && blob.key === row.path)), ...exported.held, ...(blobs?.held.filter(row => !blobOutcome.rows.some(blob => blob.key === row.key)).map(row => ({ id: row.key, path: row.key, reason: row.reason, message: row.message })) ?? []), ...unsafeIdRows(session.unsafeIds), ...unstorableHeld(pulled.unstorable)],
+      held: [...currentHolds.map(h => ({ id: h.publication.id, path: `${h.publication.id}.md`, reason: "not_sendable" as const, message: "initial Artifact record placement is held; original request was not sent" })), ...scan.held.filter(row => !blobOutcome.rows.some(blob => blob.key === row.id && blob.key === row.path)), ...exported.held.filter(row => !scan.held.some(seen => seen.path === row.path)), ...(blobs?.held.filter(row => !blobOutcome.rows.some(blob => blob.key === row.key)).map(row => ({ id: row.key, path: row.key, reason: row.reason, message: row.message })) ?? []), ...unsafeIdRows(session.unsafeIds), ...unstorableHeld(pulled.unstorable)],
       blocked: outcome.collisions,
       accessWithdrawn: outcome.accessWithdrawn,
       notSent: outcome.notSent,
@@ -1768,13 +1768,14 @@ function preview(content: string | null): { content: string | null; truncated: b
   return { content: content.length > INSPECT_PREVIEW_CHARS ? content.slice(0, INSPECT_PREVIEW_CHARS) : content, truncated: content.length > INSPECT_PREVIEW_CHARS, chars: content.length };
 }
 
-async function readIfPresent(file: string): Promise<Buffer | null> {
-  try {
-    return await fs.readFile(file);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
+/** The file a document or an ordinary file has in the folder, or null when nothing is there. */
+async function fileNow(folder: string, file: string): Promise<Buffer | null> {
+  const read = await readPlaced(folder, file);
+  if (read.state !== "unsafe") return read.state === "present" ? read.bytes : null;
+  throw new CliError("CONFLICT", `${file} is not a plain file, or is under something that is not a folder, so nothing changed`, {
+    details: { reason: "unsafe_path", file },
+    help: "move what is there out of the folder, then run the command again",
+  });
 }
 
 /**
@@ -1788,7 +1789,7 @@ type Conflict =
 
 async function conflictFor(session: Session, id: string, resumeCommand: CommandText): Promise<Conflict> {
   const file = path.join(session.binding.path, `${id}.md`);
-  const bytes = await readIfPresent(file);
+  const bytes = await fileNow(session.binding.path, file);
   const reason = await folderConflictFor(id, bytes, session.projection.files[id], session.store);
   if (reason !== null) {
     const stored = await session.store.readWithJournal(id, { meta: [baseKey(id)] });
@@ -1934,7 +1935,7 @@ async function resolveAgain(session: Session, id: string, choice: "keep" | "take
   if (row.state !== "pending" || row.attempts !== 0) throw refuse("it may already have been sent");
   if (row.base === null) throw refuse("it re-creates a document the host deleted");
   if (row.baseContent === null) throw refuse("the host's version it was kept over cannot be stored by this client");
-  const bytes = await readIfPresent(file);
+  const bytes = await fileNow(binding.path, file);
   const entry = projection.files[id];
   if (bytes !== null && digestOf(bytes) !== entry?.digest) {
     throw new CliError("CONFLICT", `${file} has edits made since the resolution, which take would discard`, {
@@ -2312,7 +2313,7 @@ async function runResolve(binding: CheckoutBinding, values: HostedValues, deps: 
     const { projection, store, local, reader } = session;
     const file = path.join(binding.path, `${id}.md`);
     // `take` on a deletion sync held or the host refused brings the file back, as --restore-deletes does.
-    if (choice === "take" && (await readIfPresent(file)) === null) {
+    if (choice === "take" && (await fileNow(binding.path, file)) === null) {
       const restored = await restoreDeletions(session, new Set([id]));
       if (restored.length > 0) {
         await session.persist();
@@ -2347,7 +2348,7 @@ async function runResolve(binding: CheckoutBinding, values: HostedValues, deps: 
       if (conflict.deleted && !deleting && choice !== "take") await assertInspectedTombstone(session, id, conflict.review.remote.tombstone ?? null, choice);
       // Keeping your deletion deletes the host's current version: only one --inspect has shown.
       if (deleting && choice === "keep" && !conflict.deleted) await assertInspectedRemote(session, id, conflict.review.remote.version);
-      const bytes = await readIfPresent(file);
+      const bytes = await fileNow(binding.path, file);
       const entry = projection.files[id];
       const edited = bytes !== null && digestOf(bytes) !== entry?.digest;
       if (choice !== "revise" && edited) {
@@ -2428,10 +2429,11 @@ async function assertInspectedRemote(session: Session, id: string, current: stri
 async function restoreDeletions(session: Session, only?: ReadonlySet<string>): Promise<string[]> {
   const { binding, store, projection } = session;
   const candidates = new Set<string>();
+  const isMissing = async (id: string) => (await readPlaced(binding.path, path.join(binding.path, `${id}.md`))).state === "missing";
   const unsettled = await store.listIntents(UNSETTLED_STATES);
   for (const [id, entry] of Object.entries(projection.files)) {
     if ((only && !only.has(id)) || entry.deleted || unsettled.some((row) => row.target === id)) continue;
-    if ((await readIfPresent(path.join(binding.path, `${id}.md`))) !== null) continue;
+    if (!(await isMissing(id))) continue;
     if (!(await store.readWithJournal(id)).document) continue;
     delete projection.files[id];
     candidates.add(id);
@@ -2443,7 +2445,7 @@ async function restoreDeletions(session: Session, only?: ReadonlySet<string>): P
     const row = rows[0]!;
     if (rows.length !== 1 || row.kind !== DOCUMENT_DELETE_KIND || row.base === null || row.baseContent === null) continue;
     if (!((row.state === "pending" && row.attempts === 0) || (row.state === "refused" && row.refusal !== undefined))) continue;
-    if ((await readIfPresent(path.join(binding.path, `${id}.md`))) !== null) continue;
+    if (!(await isMissing(id))) continue;
     const parsed = parseMarkdown(row.baseContent, id, { okfVersion: session.okfVersion });
     const meta = [{ key: baseKey(id), value: { version: row.base, content: row.baseContent } }];
     const doc = { id, frontmatter: parsed.frontmatter, body: parsed.body };
@@ -2516,7 +2518,7 @@ async function runInspectBlob(binding: CheckoutBinding, key: string, values: Hos
   const found = await withLocalStore(binding, deps, store => readBlobConflict(store, bindingBlobScope(binding), key));
   if (found.state !== "conflict") throw new CliError(found.state === "none" ? "NOT_FOUND" : "CONFLICT", found.state === "none" ? `'${key}' has no ordinary-file conflict to inspect in this checkout` : `'${key}' has ${found.state === "placement" ? "unfinished placement evidence" : "a request still awaiting delivery or its answer"}`, { details: { reason: found.state === "none" ? "no_conflict" : found.state === "placement" ? "blob_placement_recovery" : "blob_outstanding", key }, help: String(syncCommand(binding)) });
   const e = found.evidence, file = path.join(binding.path, ...key.split("/"));
-  const bytes = await readIfPresent(file);
+  const bytes = await fileNow(binding.path, file);
   const [keep, take] = blobConflictHelp(binding, [key]);
   deps.stdout(render({
     conflict: key, route: "blob", file, reason: e.actual === null ? "deleted_remotely" : "changed_remotely", request_id: e.requestId, operation: e.operation,

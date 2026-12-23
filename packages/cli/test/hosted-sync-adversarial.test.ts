@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { promises as fsp } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -591,6 +591,42 @@ test("FS3 symlinks inside the checkout: file and directory links are held, nothi
   await writeDoc(h, "notes/alpha", "Alpha", "Still syncs.\n");
   const next = await attempt(h);
   assert.equal(hostDoc(h, "notes/alpha").body, "Still syncs.\n", `an unrelated edit is blocked: ${next.ok ? "" : next.error.message}`);
+});
+
+const POSIX_LINKS = { skip: process.platform === "win32" };
+
+test("FS3c what stands where a document's file was is held, never read as a deletion, and the rest syncs", POSIX_LINKS, async () => {
+  const cases: [string, readonly string[], (h: Harness) => Promise<void>][] = [
+    ["a link to nowhere", ["notes/alpha"], async (h) => { await unlink(fileOf(h, "notes/alpha")); await symlink("nowhere.md", fileOf(h, "notes/alpha")); }],
+    ["a link to a file", ["notes/alpha"], async (h) => { await rename(fileOf(h, "notes/alpha"), path.join(h.cwd, "moved.md")); await symlink(path.join(h.cwd, "moved.md"), fileOf(h, "notes/alpha")); }],
+    ["a folder", ["notes/alpha"], async (h) => { await unlink(fileOf(h, "notes/alpha")); await mkdir(fileOf(h, "notes/alpha")); }],
+    ["its folder a link to nowhere", ["notes"], async (h) => { await rename(path.join(h.folder, "notes"), path.join(h.cwd, "moved")); await symlink("../gone", path.join(h.folder, "notes")); }],
+    ["its folder a file", ["notes"], async (h) => { await rename(path.join(h.folder, "notes"), path.join(h.cwd, "moved")); await writeFile(path.join(h.folder, "notes"), "a file\n"); }],
+  ];
+  const sent = "Still syncs. See [Alpha](../../notes/alpha.md).\n";
+  for (const hostChanged of [false, true]) {
+    for (const [what, held, act] of cases) {
+      const at = `${what}, ${hostChanged ? "changed" : "unchanged"} on the host`;
+      const h = await harness();
+      await act(h);
+      if (hostChanged) h.host.put("notes/alpha", { type: "Note", title: "Alpha" }, "Host's new text.\n");
+      await writeFile(fileOf(h, "projects/2026/plan"), (await read(h, "projects/2026/plan")).replace(/# Plan[^]*$/, sent));
+      for (const args of [[], [], ["--restore-deletes"], ["--resolve", "take", "--doc", "notes/alpha"]]) {
+        const { receipt } = await attempt(h, args) as { receipt: Record<string, unknown> | null };
+        assert.ok(h.host.docs.has("notes/alpha") && h.host.docs.has("notes/beta"), at);
+        assert.deepEqual(h.host.writes.filter((call) => call.route === "delete"), [], at);
+        if (args.length > 0) continue;
+        const rows = rowsOf(receipt).filter((row) => row.state === "held").map((row) => row.id);
+        assert.deepEqual(rows.filter((id, index) => rows.indexOf(id) !== index), [], `one row each: ${at}`);
+        for (const id of held) assert.ok(rows.includes(id), `${at}: ${JSON.stringify(rowsOf(receipt))}`);
+      }
+      assert.equal(hostDoc(h, "projects/2026/plan").body, sent, at);
+      // With the obstacle gone, a missing file is the person's deletion again.
+      await rm(held[0] === "notes" ? path.join(h.folder, "notes") : fileOf(h, "notes/alpha"), { recursive: true });
+      await attempt(h);
+      assert.equal(h.host.docs.has("notes/alpha"), hostChanged, `a real deletion still sends, unless the host has a newer version: ${at}`);
+    }
+  }
 });
 
 test("FS4 huge files are held too_large; the rest still syncs", async () => {
