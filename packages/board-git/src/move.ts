@@ -148,11 +148,13 @@ function replaceFiles(boardPath: string, gitDir: string, branch: string, from: s
 
   writeFileSync(`${record}.new`, `${branch} ${from} ${to}\n`, { flush: true });
   renameSync(`${record}.new`, record);
-  // A copy that is there although it is outside the sparse area goes, as Git has it go. Not one staged
-  // from the teammate's version already: Git then never looked at the file, which may be edited since.
-  const staged = new Set(outside.size === 0 ? [] : nulFields(mustGit(boardPath, ["diff-index", "--cached", "--name-only", "--no-renames", "-z", from, "--"])));
+  // A copy that is there although it is outside the sparse area goes, as Git has it go, but only while it
+  // is what `from` holds. Git's dry run may not have looked at it. One that cannot be read stays.
+  const copies = moving.filter(({ relPath, added }) => outside.has(relPath) && !added && before.get(relPath) !== null);
+  const hashes = copies.length === 0 ? [] : runGit(boardPath, ["hash-object", "--stdin-paths"], { input: copies.map(({ relPath }) => `${relPath}\n`).join("") }).stdout.split("\n");
+  const unchanged = new Set(copies.filter(({ was }, index) => hashes[index] === was).map(({ relPath }) => relPath));
   const steps = moving.map(({ relPath, added, blob }): Step => ({ relPath, arrives: blob !== null && !outside.has(relPath), seen: added ? null : before.get(relPath)! }))
-    .filter(({ relPath, seen }) => !outside.has(relPath) || (seen !== null && !staged.has(relPath)));
+    .filter(({ relPath }) => !outside.has(relPath) || unchanged.has(relPath));
   if (!place(arriving, boardPath, steps)) return { status: "edited" };
   // Only the index: the files are there. What anyone staged meanwhile is carried along.
   const recorded = git("read-tree", "-m", "-i", from, to);

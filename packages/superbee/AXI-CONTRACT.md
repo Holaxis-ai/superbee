@@ -150,9 +150,9 @@ background pull leaves the board as it is and its command succeeds.
 
 Sync creates, replaces and removes files only through folders that are really in the board folder, never
 through a link, and only at paths Git itself checks out; what arrives outside a sparse area stays out,
-and ignored files there stay. An arriving file moves nothing when something else is in its place or on the way to it, or when two files
-need one place on this disk because it ignores letter case: CONFLICT `reason: path_taken` naming the
-`path` (exit 5). The help says to rename one of two files the board has, and never to move one out. A
+and ignored files there stay. An arriving file moves nothing when something else is in its place or on
+the way to it, or when two files need one place on this disk because it ignores letter case: CONFLICT
+`reason: path_taken` naming the `path` (exit 5). The help says to rename one of two files the board has, and never to move one out. A
 full sync first commits a file of your own that is there, which usually settles it as a conflict.
 
 Every file in the folder is always whole: the last commit's version, the arriving one, or a person's

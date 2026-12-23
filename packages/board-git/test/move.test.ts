@@ -732,8 +732,27 @@ test("stageAndCommit: what a stopped move of another branch left is not committe
   });
 });
 
-test("pull: outside a sparse area too, an edit made on top of the teammate's staged version is left alone", posix, async () => {
+test("pull: outside a sparse area too, an edit Git does not look at is left alone", posix, async () => {
   for (const area of [["--cone", "plan"], ["--no-cone", "/*", "!/far/"]]) {
+    // Git before 2.36 keeps the mark of a file outside the area that is there, and so never looks at it.
+    await withScene(({ theirs, board, push }) => {
+      mkdirSync(path.join(theirs, "far"));
+      for (const file of ["far/x.txt", "far/y.txt"]) writeFileSync(path.join(theirs, file), "older\n");
+      push("far");
+      assert.equal(pullBoard(board).updated, true);
+      git(board, ["update-index", "--refresh"]);
+      git(board, ["config", "sparse.expectFilesOutsideOfPatterns", "true"]);
+      git(board, ["sparse-checkout", "set", ...area]);
+      mkdirSync(path.join(board, "far"), { recursive: true });
+      writeFileSync(path.join(board, "far/x.txt"), "MINE\n");
+      writeFileSync(path.join(board, "far/y.txt"), "older\n");
+      assert.match(git(board, ["ls-files", "-t", "far"]), /^S far\/x.txt$/m);
+      for (const file of ["far/x.txt", "far/y.txt"]) writeFileSync(path.join(theirs, file), "newer\n");
+      push("newer");
+      assert.equal(pullBoard(board).updated, true, area[0]);
+      assert.equal(read(board, "far/x.txt"), "MINE\n", area[0]);
+      assert.equal(existsSync(path.join(board, "far/y.txt")), false, "an unchanged one goes");
+    });
     for (const mine of ["MINE ON TOP\n", "newer\n"]) {
       await withScene(({ theirs, board, push }) => {
         mkdirSync(path.join(theirs, "far"));

@@ -1,10 +1,9 @@
 // Bringing a board folder up to date with the shared board.
 //
 // Local commits are replayed onto the shared board in a private checkout inside the repository's git
-// directory, then the board folder moves to the result in one step. That step does not begin while a
-// file it would replace has a save newer than the last commit: the caller commits it and asks again.
-// Once Git begins to write, it does not look again, so a save to one of the arriving files made while
-// they are being written can be lost. The board folder itself is never in the middle of a rebase.
+// directory, then the board folder moves to the result in one step (`move.ts`). A file saved since the
+// last commit stops that step: the caller commits it and asks again. The board folder itself is never
+// in the middle of a rebase.
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { conceptIdFromPath } from "@superbee/core";
