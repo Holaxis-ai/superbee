@@ -8,7 +8,7 @@ import { VersionConflict } from "@superbee/core/versioning";
 export async function createBodyAuthority(backend: StorageBackend = new MemoryBackend(), okfVersion: "0.1" | "0.2" = "0.2") {
   await backend.writeReserved("", "index.md", `---\nokf_version: '${okfVersion}'\n---\n# Synthetic body delivery\n`);
   const bundle = { root: "memory://body-authority", backend };
-  const registry = { kinds: new Map() };
+  const registry = { kinds: new Map(), warnings: [] };
   const initial = await mutateDocument({ bundle, id: "notes/example", mode: "create-only", registry, strict: false, actor: "process:authority", now: () => "2026-09-15T00:00:00.000Z", buildCandidate: () => ({ frontmatter: { type: "Note", title: "Example" }, body: "Original body" }) });
   const records = new Map<string, { prepared: PreparedBodyDelivery; outcome?: BodyDeliveryOutcome }>();
   const counts = { submitted: 0, lookedUp: 0, applied: 0 };

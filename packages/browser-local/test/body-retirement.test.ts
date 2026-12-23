@@ -9,7 +9,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { BODY_DELIVERY_LIMITS } from "@superbee/core/governed-body-write";
 import { IndexedDbBackend } from "@superbee/core/indexeddb-backend";
 import type { JournaledBackend } from "@superbee/core/journaled-backend";
-import { openLocalBundle, push, reclaimInFlight, commitBodyLocal } from "../src/local-bundle.ts";
+import { openLocalBundle, push, pushWithRole, reclaimInFlight, commitBodyLocal } from "../src/local-bundle.ts";
 import { admitBodyMode, bodyRecordKey, bodySnapshot, retireAcknowledgedBody, validateBodyEvidence, bodyEvidenceKeys } from "../src/body-journal.ts";
 import { createBrowserLocalRuntime } from "../src/platform/browser-local.ts";
 import { ADAPTERS, exact, immediate, makeBackend, setup as setupBody, type Adapter, type Setup } from "./fixtures/body-resolution.ts";
@@ -52,6 +52,17 @@ async function descriptorKeys(backend: JournaledBackend, ids: readonly string[])
   return present;
 }
 
+/** Pause the real push at the authority so the next edit lands while its predecessor is in flight. */
+async function pauseDelivery(s: Setup, local = s.local) {
+  let release!: () => void, started!: () => void;
+  const reached = new Promise<void>(resolve => { started = resolve; });
+  s.authority.knobs.delay = () => { started(); return new Promise<void>(resolve => { release = resolve; }); };
+  const delivering = push(local, exact, { bodyTransport: s.authority.transport, write: immediate });
+  await reached;
+  s.authority.knobs.delay = undefined;
+  return { delivering, release };
+}
+
 for (const adapter of ADAPTERS) {
   test(`${adapter}: twenty-one consecutive saves of a 900 KiB document all land and keep one acknowledged row`, async () => {
     const s = await setup(adapter);
@@ -61,15 +72,20 @@ for (const adapter of ADAPTERS) {
         const body = largeBody(`Save ${save}`);
         assert.ok(utf8(body) > 899 * KIB && utf8(body) <= BODY_DELIVERY_LIMITS.bodyBytes);
         await s.runtime.commit(ID, { body });
-        const status = await s.runtime.sync();
+        // Settlement must retire the old row before a pull can refresh the working copy.
+        const delivery = await pushWithRole(s.local, exact, { remote: s.authority.backend, bodyTransport: s.authority.transport, write: immediate });
         s.prune();
-        assert.equal(status.pending, 0, `save ${save} settled`);
-        // The runtime read below validates the journal for provenance.
+        assert.ok(delivery.held);
         const { intents } = await s.backend.readWithJournal(ID);
         assert.deepEqual(intents.map(row => row.state), ["acknowledged"], `save ${save} keeps one acknowledged row`);
-        seen.push(intents[0]!.requestId);
-        assert.equal((await s.runtime.read(ID)).provenance.state, "shared-confirmed");
+        const requestId = intents[0]!.requestId;
+        assert.deepEqual(delivery.result.settled, [{ requestId, target: ID, state: "acknowledged" }]);
+        seen.push(requestId);
+        const saved = await s.runtime.read(ID);
+        assert.equal(saved.provenance.state, "shared-confirmed");
+        assert.equal(saved.doc.body, body);
       }
+      assert.equal((await s.runtime.sync()).pending, 0);
       assert.equal(s.authority.counts.applied, 21);
       assert.equal((await s.authority.backend.read(ID)).doc.body, largeBody("Save 21"));
       // Only the newest row keeps its descriptor; every retired row's evidence left with it.
@@ -82,13 +98,8 @@ for (const adapter of ADAPTERS) {
     try {
       await s.runtime.commit(ID, { body: largeBody("Chain 0") });
       for (let save = 1; save <= 6; save++) {
-        let release!: () => void, started!: () => void;
-        const reached = new Promise<void>(resolve => { started = resolve; });
-        s.authority.knobs.delay = () => { started(); return new Promise<void>(resolve => { release = resolve; }); };
-        const delivering = push(s.local, exact, { bodyTransport: s.authority.transport, write: immediate });
-        await reached;
+        const { delivering, release } = await pauseDelivery(s);
         await s.runtime.commit(ID, { body: largeBody(`Chain ${save}`) });
-        s.authority.knobs.delay = undefined;
         release(); await delivering;
         s.prune();
         const rows = (await journal(s)).read.intents;
@@ -116,16 +127,11 @@ for (const adapter of ADAPTERS) {
         await s.runtime.commit(ID, { body: max("A") });
         await s.runtime.sync();
         await s.runtime.commit(ID, { body: max("B") });
-        let release!: () => void, started!: () => void;
-        const reached = new Promise<void>(resolve => { started = resolve; });
-        s.authority.knobs.delay = () => { started(); return new Promise<void>(resolve => { release = resolve; }); };
-        const delivering = push(s.local, exact, { bodyTransport: s.authority.transport, write: immediate });
-        await reached;
+        const { delivering, release } = await pauseDelivery(s);
         await s.runtime.commit(ID, { body: max("C") });
         const held = (await journal(s)).read.intents;
         assert.deepEqual(held.map(row => row.state), ["acknowledged", "in_flight", "pending"], fill);
         assert.ok(held.every(row => utf8(row.content) > BODY_DELIVERY_LIMITS.bodyBytes - KIB));
-        s.authority.knobs.delay = undefined;
         release(); await delivering;
         await s.runtime.sync();
         assert.deepEqual((await journal(s)).read.intents.map(row => row.state), ["acknowledged"], fill);
@@ -224,11 +230,11 @@ test("indexeddb: a page that dies at each await of a large save loses no edit an
     }
     page.local.close();
     page = tab(open());
-    const backlog = (await bodySnapshot(page.backend, ID, (await admitBodyMode(page.backend))!)).read.intents;
+    const backlog = (await journal(page)).read.intents;
     assert.ok(backlog.length >= 3 && backlog.every(row => row.state === "acknowledged"));
     // The same save fits after reopening because the commit retires the backlog first.
     await page.runtime.commit(ID, { body: attemptedBody });
-    assert.deepEqual((await bodySnapshot(page.backend, ID, (await admitBodyMode(page.backend))!)).read.intents.map(row => row.state), ["acknowledged", "pending"]);
+    assert.deepEqual((await journal(page)).read.intents.map(row => row.state), ["acknowledged", "pending"]);
     assert.equal((await page.runtime.sync()).pending, 0);
     const { intents } = await page.backend.readWithJournal(ID);
     assert.deepEqual(intents.map(row => row.state), ["acknowledged"]);
@@ -240,7 +246,7 @@ test("indexeddb: a page that dies at each await of a large save loses no edit an
     await page.runtime.commit(ID, { body: nextBody });
     assert.equal((await page.runtime.sync()).pending, 0);
     s.prune();
-    const rows = (await bodySnapshot(page.backend, ID, (await admitBodyMode(page.backend))!)).read.intents;
+    const rows = (await journal(page)).read.intents;
     assert.deepEqual(rows.map(row => row.state), ["acknowledged"]);
     assert.equal((await s.authority.backend.read(ID)).doc.body, nextBody);
     page.local.close();
@@ -263,18 +269,15 @@ for (const adapter of ["indexeddb"] as const) {
         const [a, b] = round % 2 ? [tabs[1]!, tabs[0]!] : [tabs[0]!, tabs[1]!];
         // Tab A delivers while tab B saves a newer edit: B's save chains on A's in-flight row.
         await a.runtime.commit(ID, { body: largeBody(`Round ${round} A`) });
-        let release!: () => void, started!: () => void;
-        const reached = new Promise<void>(resolve => { started = resolve; });
-        s.authority.knobs.delay = () => { started(); return new Promise<void>(resolve => { release = resolve; }); };
-        const delivering = push(a.local, exact, { bodyTransport: s.authority.transport, write: immediate });
-        await reached;
+        const { delivering, release } = await pauseDelivery(s, a.local);
         last = largeBody(`Round ${round} B`);
         await b.runtime.commit(ID, { body: last });
-        s.authority.knobs.delay = undefined;
         // Both tabs push at once; the role and the guards serialize them.
-        const racing = Promise.allSettled([b.runtime.sync(), a.runtime.sync()]);
-        release(); await delivering; await racing;
-        await a.runtime.sync(); await b.runtime.sync();
+        const racing = Promise.all([delivering, b.runtime.sync(), a.runtime.sync()]);
+        release();
+        await racing;
+        // Both tabs share one journal. A single sync must settle any edit left behind by the race.
+        assert.equal((await a.runtime.sync()).pending, 0);
         s.prune();
         assert.equal((await s.authority.backend.read(ID)).doc.body, last, `round ${round}`);
         const rows = (await journal(s)).read.intents;
