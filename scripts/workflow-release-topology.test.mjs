@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import yaml from "js-yaml";
+import { fullQualification } from "./release-source.mjs";
 import { releasePackages } from "./package-version-policy.mjs";
 
 // The release workflows are deliberately small; these invariants are the reasons they are safe.
@@ -90,7 +92,7 @@ test("payload code runs only in the credential-free build job; only the release 
   const all = jobs(release);
   const { build, publish: stage, finalize: dispatch } = all;
   assert.deepEqual(Object.keys(all), ["build", "publish", "finalize"]);
-  assert.match(build, /^ {4}permissions:\n {6}contents: read\n {6}checks: read$/m, "build holds only contents: read plus checks: read for the CI verdict");
+  assert.match(build, /^ {4}permissions:\n {6}contents: read\n {6}actions: read$/m, "build holds only contents: read plus actions: read for the CI verdict");
   assert.doesNotMatch(build, /id-token|environment:|secrets\./, "build must not mint OIDC tokens or see environment secrets");
   assert.match(build, /npm ci --ignore-scripts/, "dependency lifecycle scripts stay off in the release build");
   assert.match(build, /persist-credentials: false/, "the checkout keeps no push credential");
@@ -238,67 +240,89 @@ test("the committed publish step publishes in order, skips identical re-runs, re
   assert.doesNotMatch(failed.summary, /npm stage approve|approve in this order/i, "a failed stable run lists nothing to approve");
 });
 
-test("the build consumes the exact-source CI verdict and refuses to build without it", () => {
-  // The newest recorded 'CI required lanes' verdict on the exact tagged commit is the
-  // release-source validation. The gate consumes it instead of rerunning CI, so the release path
-  // never pays for a duplicate full run and can never stage bytes whose source CI failed. The
-  // fixture test below executes the committed step verbatim.
+test("release requires full qualification on main before building and dispatches only the finalizer", () => {
   const { build } = jobs(release);
-  assert.match(build, /commits\/\$GITHUB_SHA\/check-runs\?check_name=CI%20required%20lanes/, "the gate reads the required verdict on the exact tagged commit");
-  const gate = build.indexOf("check-runs?check_name");
-  assert.ok(gate !== -1 && gate < build.indexOf("npm run build\n"), "the verdict gate must precede the package build");
-  assert.ok(build.indexOf("git/ref/heads/main") < gate, "tag source is established before its verdict is consulted");
-  assert.doesNotMatch(release, /workflow_dispatch|ci-tests\.yml/, "release.yml must consume the recorded verdict, never trigger CI itself");
-  assert.deepEqual([...new Set([...release.matchAll(/gh workflow run (\S+)/g)].map((m) => m[1]))], ["release-finalize.yml"], "release.yml dispatches only its finalizer");
+  const gate = build.indexOf("run: node scripts/release-source.mjs");
+  assert.ok(gate !== -1 && gate < build.indexOf("npm run build\n"));
+  assert.ok(build.indexOf("git/ref/heads/main") < gate);
+  assert.deepEqual([...new Set([...release.matchAll(/gh workflow run (\S+)/g)].map((m) => m[1]))], ["release-finalize.yml"]);
 });
 
-// Execute the committed gate step verbatim against synthetic check-run fixtures: `gh` is stubbed
-// to apply the step's OWN embedded --jq program to the fixture and `sleep` is neutered, so the
-// decision under test is the exact shell+jq the workflow will run, not a re-implementation.
-const hasJq = spawnSync("jq", ["--version"]).status === 0;
-// Under CI a missing jq must fail loudly (the string assertions alone are provably evadable);
-// locally it degrades to a visible skip.
-test("the committed verdict gate allows only a newest genuine success", { skip: hasJq || process.env.CI ? false : "jq unavailable on this host" }, () => {
-  const start = release.indexOf("- name: Require the CI verdict already recorded on this exact commit");
-  assert.notEqual(start, -1, "release.yml declares the verdict gate step");
-  const runAt = release.indexOf("run: |", start);
-  assert.notEqual(runAt, -1, "the verdict gate step has a run block");
-  const body = [];
-  for (const line of release.slice(release.indexOf("\n", runAt) + 1).split("\n")) {
-    if (line !== "" && !line.startsWith("          ")) break;
-    body.push(line.slice(10));
+test("a PR, a stale attempt or a skipped gate cannot qualify release bytes", () => {
+  const repo = "example/repo", sha = "a".repeat(40);
+  const run = { repository: { full_name: repo }, id: 4, run_attempt: 2, head_sha: sha, path: ".github/workflows/ci-tests.yml",
+    event: "merge_group", status: "completed", conclusion: "success", run_started_at: "2026-08-29T09:00:00Z" };
+  const gate = { name: "CI required lanes", run_id: 4, run_attempt: 2, head_sha: sha, status: "completed", conclusion: "success" };
+  const check = (runs, jobs = [gate]) => fullQualification(repo, sha, path => {
+    if (path === `repos/${repo}/actions/workflows/ci-tests.yml/runs?head_sha=${sha}&per_page=100&exclude_pull_requests=true`)
+      return { total_count: runs.length, workflow_runs: runs };
+    assert.equal(path, `repos/${repo}/actions/runs/4/attempts/2/jobs?per_page=100`);
+    return { total_count: jobs.length, jobs };
+  });
+  const pr = { ...run, event: "pull_request" };
+  const older = { ...run, id: 3, run_started_at: "2026-08-29T08:00:00Z" };
+  assert.equal(check([pr]), false);
+  assert.equal(check([pr, run]), true);
+  assert.equal(check([{ ...run, event: "workflow_dispatch" }, { ...older, conclusion: "failure" }]), true);
+  assert.equal(check([older, { ...run, status: "in_progress" }]), false);
+  for (const patch of [{ conclusion: "failure" }, { conclusion: "cancelled" }, { head_sha: "other" },
+    { path: ".github/workflows/other.yml" }, { repository: { full_name: "other/repo" } }, { run_started_at: older.run_started_at }]) {
+    assert.throws(() => check([pr, older, { ...run, ...patch }]), /full CI run|CI run identity/);
   }
-  const dir = mkdtempSync(path.join(os.tmpdir(), "release-gate-"));
-  const stepPath = path.join(dir, "gate-step.sh");
-  writeFileSync(stepPath, body.join("\n"));
-  const run = (slug, status, conclusion, started_at) => ({ app: { slug }, status, conclusion, started_at });
-  const ga = (status, conclusion, started_at) => run("github-actions", status, conclusion, started_at);
-  const fixtures = {
-    "success": { allow: true, body: { check_runs: [ga("completed", "success", "2026-08-29T10:00:00Z")] } },
-    "old-failure-new-success": { allow: true, body: { check_runs: [ga("completed", "failure", "2026-08-29T09:00:00Z"), ga("completed", "success", "2026-08-29T10:00:00Z")] } },
-    "old-success-new-failure": { allow: false, body: { check_runs: [ga("completed", "success", "2026-08-29T09:00:00Z"), ga("completed", "failure", "2026-08-29T10:00:00Z")] } },
-    "empty": { allow: false, body: { check_runs: [] } },
-    "pending-exhausts-poll": { allow: false, body: { check_runs: [ga("in_progress", null, "2026-08-29T10:00:00Z")] } },
-    "failure": { allow: false, body: { check_runs: [ga("completed", "failure", "2026-08-29T10:00:00Z")] } },
-    "cancelled": { allow: false, body: { check_runs: [ga("completed", "cancelled", "2026-08-29T10:00:00Z")] } },
-    "third-party-success-only": { allow: false, body: { check_runs: [run("name-squatting-app", "completed", "success", "2026-08-29T10:00:00Z")] } },
-    "api-unqueryable": { allow: false, body: null },
-  };
-  const wrapper = [
-    "gh() { if [ -z \"${GATE_FIXTURE:-}\" ]; then return 1; fi; jq -r \"${@: -1}\" \"$GATE_FIXTURE\"; }",
-    "sleep() { :; }",
-    "source \"$GATE_STEP\"",
-  ].join("\n");
-  for (const [name, { allow, body: fixtureBody }] of Object.entries(fixtures)) {
-    const env = { ...process.env, GITHUB_REPOSITORY: "example/repo", GITHUB_SHA: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", GATE_STEP: stepPath };
-    if (fixtureBody !== null) {
-      const fixturePath = path.join(dir, `${name}.json`);
-      writeFileSync(fixturePath, JSON.stringify(fixtureBody));
-      env.GATE_FIXTURE = fixturePath;
+  for (const evidence of [[], [gate, gate], [{ ...gate, conclusion: "skipped" }], [{ ...gate, run_attempt: 1 }],
+    [{ ...gate, run_id: 3 }], [{ ...gate, head_sha: "other" }], [{ ...gate, name: "other" }]]) {
+    assert.throws(() => check([run], evidence), /Missing successful CI/);
+  }
+  assert.throws(() => fullQualification(repo, sha, () => ({ total_count: 101, workflow_runs: [run] })), /Incomplete/);
+  assert.throws(() => fullQualification(repo, sha, () => { throw new Error("unavailable"); }), /unavailable/);
+});
+
+const ci = yaml.safeLoad(read("ci-tests.yml")).jobs;
+const hasJq = spawnSync("jq", ["--version"]).status === 0;
+const needsJq = { skip: hasJq || process.env.CI ? false : "jq unavailable on this host" };
+
+test("only a contributor PR from this repository to the exact main branch defers runtime", needsJq, t => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "ci-scope-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const input = path.join(dir, "event"), output = path.join(dir, "output");
+  const repo = "example/repo", user = { type: "User" }, bot = { type: "Bot" };
+  const pr = { user, base: { ref: "main" }, head: { repo: { full_name: repo } } };
+  function select(pull_request, sender = user, event = "pull_request") {
+    writeFileSync(input, JSON.stringify({ pull_request, sender }));
+    writeFileSync(output, "");
+    const result = spawnSync("bash", ["-e", "-c", ci.scope.steps[0].run], {
+      env: { ...process.env, GITHUB_REPOSITORY: repo, GITHUB_EVENT_NAME: event, GITHUB_EVENT_PATH: input, GITHUB_OUTPUT: output },
+    });
+    assert.equal(result.status, 0, String(result.stderr));
+    return readFileSync(output, "utf8").trim();
+  }
+  assert.equal(select(pr), "full=false");
+  for (const patch of [{ base: { ref: "Main" } }, { base: {} }, { head: null },
+    { head: { repo: { full_name: "fork/repo" } } }, { user: bot }]) {
+    assert.equal(select({ ...pr, ...patch }), "full=true");
+  }
+  assert.equal(select(pr, bot), "full=true");
+  for (const event of ["merge_group", "workflow_dispatch"]) assert.equal(select(pr, user, event), "full=true");
+});
+
+test("the required gate allows exactly the planned skips and never accepts a missing result", needsJq, () => {
+  const { gate } = ci;
+  const step = gate.steps.find(step => step.env?.RESULTS);
+  const deferred = ["runtime", "aliasing-host"];
+  for (const full of [true, false]) {
+    const results = Object.fromEntries(gate.needs.map(name => [name, {
+      result: !full && deferred.includes(name) ? "skipped" : "success",
+    }]));
+    const passes = needs => spawnSync("bash", ["-eo", "pipefail", "-c", step.run], {
+      env: { ...process.env, RESULTS: JSON.stringify(needs), FULL: String(full) },
+    }).status === 0;
+    assert.ok(passes(results));
+    for (const name of gate.needs) {
+      for (const result of ["success", "skipped", "failure", "cancelled", undefined]) {
+        if (result === results[name].result) continue;
+        assert.equal(passes({ ...results, [name]: result && { result } }), false, `${full}: ${name} ${result}`);
+      }
     }
-    const result = spawnSync("bash", ["-c", wrapper], { env, encoding: "utf8" });
-    const decision = result.status === 0 ? "allow" : "refuse";
-    assert.equal(decision, allow ? "allow" : "refuse", `${name}: gate decided ${decision} (output: ${(result.stderr + result.stdout).trim().split("\n").at(-1)})`);
   }
 });
 

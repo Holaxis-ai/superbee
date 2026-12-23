@@ -1,9 +1,7 @@
 name: CI tests
 
-# Every pull request and every merge-queue candidate runs the full suite. A push to main does not
-# run it again: main moves to the exact commit the merge queue tested, and that run's
-# `CI required lanes` check is recorded on the commit, which is what release.yml reads. For a
-# commit that reached main another way, dispatch this workflow by hand before tagging it.
+# Only same-repository contributor PRs to main can defer runtime and macOS to
+# the merge queue. Queue and manual runs qualify the exact commit for release.
 on:
   pull_request:
   merge_group:
@@ -21,8 +19,28 @@ env:
   SUPERBEE_NO_AUTOPULL: 1
 
 jobs:
+  # Actions expressions compare strings without regard to case. Only the exact
+  # protected branch can rely on its queue to finish qualification.
+  scope:
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.select.outputs.full }}
+    steps:
+      - id: select
+        run: |
+          jq -r '
+            (env.GITHUB_EVENT_NAME == "pull_request" and .pull_request.base.ref == "main" and
+             .pull_request.head.repo.full_name != null and .pull_request.head.repo.full_name == env.GITHUB_REPOSITORY and
+             .pull_request.user.type == "User" and .sender.type == "User")
+            | "full=\(not)"
+          ' "$GITHUB_EVENT_PATH" >> "$GITHUB_OUTPUT"
+
   # On each Node line: the CLI suite in four shards, and once every other workspace plus typechecks.
   runtime:
+    needs: scope
+    if: needs.scope.outputs.full != 'false'
     name: runtime (node ${{ matrix.node-version }}, ${{ matrix.part }})
     strategy:
       fail-fast: false
@@ -60,6 +78,8 @@ jobs:
         run: npm run ci:runtime-common
 
   aliasing-host:
+    needs: scope
+    if: needs.scope.outputs.full != 'false'
     name: host-class proofs on an aliasing host (macos, node 24.22.1)
     runs-on: macos-latest
     timeout-minutes: 30
@@ -162,6 +182,7 @@ jobs:
       - run: npm run ci:browser
 
   smoke-node-22:
+    needs: scope
     name: installed-package smoke on the engines floor (node 22.14.0)
     outputs:
       windows_tarball_sha256: ${{ steps.pack.outputs.superbee_sha256 }}
@@ -182,6 +203,9 @@ jobs:
         run: npm run check:package-versions
       - run: npm ci
       - run: npm run build
+      - name: Check remaining types when runtime is deferred
+        if: needs.scope.outputs.full == 'false'
+        run: npm run typecheck:after-build
       - name: Pack both public artifacts once on the default runtime
         id: pack
         run: |
@@ -254,15 +278,23 @@ jobs:
   # One verdict over every lane: the merge queue and branch protection require `CI required lanes`.
   gate:
     name: CI required lanes
-    needs: [runtime, aliasing-host, distribution, browser, smoke-node-22, windows-installed]
+    needs: [scope, runtime, aliasing-host, distribution, browser, smoke-node-22, windows-installed]
     if: ${{ always() }}
     permissions: {}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require every lane to succeed
+      - name: Require exactly the expected lane results
         env:
           RESULTS: ${{ toJSON(needs) }}
+          FULL: ${{ needs.scope.outputs.full }}
         run: |
-          printf '%s' "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          printf '%s' "$RESULTS" | jq -e 'length > 0 and all(.[]; .result == "success")' > /dev/null
+          jq -e --argjson full "$FULL" '
+            with_entries(.value = .value.result) as $actual |
+            (if $full then "success" else "skipped" end) as $runtime |
+            $actual, (($full | type) == "boolean" and $actual == {
+              scope: "success", runtime: $runtime, "aliasing-host": $runtime,
+              distribution: "success", browser: "success",
+              "smoke-node-22": "success", "windows-installed": "success"
+            })
+          ' <<< "$RESULTS"

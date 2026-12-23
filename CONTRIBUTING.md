@@ -65,9 +65,11 @@ If a failure looks unrelated to your change, say so in the pull request and CI w
 
 - **Issues**: use the bug or feature template. For a bug, include `superbee version` output, your
   operating system and Node.js version, the exact commands, and what you expected.
-- **Pull requests**: the template asks what changed, why, and how you tested it. CI runs the full
-  suite on Linux with Node 22 and 26, plus checks on macOS and Windows. A first-time contributor's
-  CI run starts after a maintainer approves it.
+- **Pull requests**: the template asks what changed, why, and how you tested it. Fork PRs run the full
+  suite with Linux Node 22 and 26, macOS and Windows checks. A maintainer approves the first
+  run for a new contributor. For human-authored branches in this repository targeting `main`,
+  PR checks cover builds, types, packaging, scripts, browser and Windows. The merge queue runs
+  the full suite on every candidate.
 
 ## What review to expect
 
