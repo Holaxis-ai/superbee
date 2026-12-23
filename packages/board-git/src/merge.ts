@@ -19,9 +19,10 @@ import {
   mustGit,
   nulFields,
   pathsBetween,
+  readBytesAt,
   requireBoardBranch,
   runGit,
-  runGitBytes,
+  type ChangedPath,
 } from "./porcelain.js";
 import { moveBoard, type EditedOutcome } from "./move.js";
 import { saveCopyWithBody } from "./saved-copies.js";
@@ -52,10 +53,11 @@ export type MergeResolvingOutcome =
   /** The board moved. One entry per conflicted file, each saved once, with its final local content. */
   | { status: "resolved"; conflicts: ResolvedConflict[] }
   /**
-   * The board did not move and no copy was kept, because the folder or its branch holds something
-   * newer than the commit this merge started from. Commit it and ask again. `refusal` is Git's own, when it gave one.
+   * The board did not move, because the folder or its branch holds something newer than the commit this
+   * merge started from. Commit it and ask again. `refusal` is Git's own, when it gave one. `conflicts` are
+   * those whose file a newer commit has replaced: the next merge may not find them, so report them.
    */
-  | EditedOutcome
+  | (EditedOutcome & { conflicts: ResolvedConflict[] })
   /** `origin` has no such board branch. The command layer routes to explicit `sync --establish`. */
   | { status: "no_upstream" };
 
@@ -74,31 +76,42 @@ export function mergeResolving(
   const { head: local, gitDir } = requireBoardBranch(boardPath, branch);
   const apart = commitsApart(boardPath, local, branch);
   if (apart === null) return { status: "no_upstream" };
-  const { ahead, behind, upstream } = apart;
+  const { ahead, upstream } = apart;
   if (upstream === null) return { status: "clean" };
   // Prove a copy can be saved before doing work that may need one.
   if (ahead.length > 0) protectCopy(() => {});
-  const { next, overruled } = ahead.length > 0 ? merge(boardPath, local, upstream, ahead, behind) : { next: upstream, overruled: new Map() };
+  const { next, overruled } = ahead.length > 0 ? merge(boardPath, local, upstream, ahead) : { next: upstream, overruled: [] };
 
   const created: string[] = [];
+  let conflicts: ResolvedConflict[] = [];
   let moved = false;
+  // A commit somebody made while the files were being replaced can hold the arriving version of a file
+  // where mine was, and more edits on top. No later merge sees that, and the copy is the only text of mine.
+  const replacedSince = (): ResolvedConflict[] => {
+    const changed = new Set(pathsBetween(boardPath, local, `refs/heads/${branch}`).map(({ relPath }) => relPath));
+    return conflicts.filter(({ relPath }) => changed.has(relPath));
+  };
   try {
-    const conflicts = [...overruled].map(([relPath, blob]): ResolvedConflict => {
+    const texts = readBytesAt(boardPath, overruled.map((relPath) => `${local}:${relPath}`));
+    conflicts = overruled.map((relPath, index): ResolvedConflict => {
       const isDoc = isConceptDocPath(relPath);
-      const mine = blob === null ? null : runGitBytes(boardPath, ["cat-file", "blob", blob]);
-      const saved = mine?.status === 0
-        ? protectCopy(() => saveCopyWithBody(exportDir, relPath, mine.stdout, isDoc, (file) => created.push(file)))
+      const mine = texts[index];
+      const saved = mine
+        ? protectCopy(() => saveCopyWithBody(exportDir, relPath, mine, isDoc, (file) => created.push(file)))
         : { exportPath: null, bodyExportPath: null };
       return { relPath, entry: isDoc ? conceptIdFromPath(relPath) : relPath, isDoc, ...saved };
     });
     const edited = moveBoard(boardPath, branch, local, next);
-    if (edited) return edited;
+    if (edited) return { ...edited, conflicts: replacedSince() };
     moved = true;
     return conflicts.length > 0 ? { status: "resolved", conflicts } : { status: "clean" };
   } finally {
     // Copies of a conflict that did not happen would be reported as waiting for a decision. Until a
     // move that failed is undone, the folder may hold the shared version, and the copy the only text of mine.
-    if (!moved && !existsSync(path.join(gitDir, MOVE_RECORD))) for (const file of created) rmSync(file, { force: true });
+    if (!moved && created.length > 0 && !existsSync(path.join(gitDir, MOVE_RECORD))) {
+      const needed = new Set(replacedSince().flatMap(({ exportPath, bodyExportPath }) => [exportPath, bodyExportPath]));
+      for (const file of created) if (!needed.has(file)) rmSync(file, { force: true });
+    }
   }
 }
 
@@ -107,12 +120,12 @@ const foldersOf = (relPath: string): string[] => relPath.split("/").slice(0, -1)
 
 /**
  * Merge `local` into `upstream` as one commit on it, keeping `upstream`'s version of every path the two
- * cannot share. Returns that commit, or `upstream` when nothing local is left to add, and for each path
- * where a local version had to give way, its blob (null when the local side deleted the file).
+ * cannot share. Returns that commit, or `upstream` when nothing local is left to add, and the paths where
+ * the local version, or its removal of the file, had to give way.
  */
 function merge(
-  boardPath: string, local: string, upstream: string, ahead: string[][], behind: string[][],
-): { next: string; overruled: Map<string, string | null> } {
+  boardPath: string, local: string, upstream: string, ahead: string[][],
+): { next: string; overruled: string[] } {
   // A document's identity is its path: a followed rename would put a conflict on a path the shared board
   // does not have. Which files merge by a rule of their own is the shared board's to say; Git before 2.43
   // ignores that setting and reads the rules in the board folder.
@@ -122,7 +135,7 @@ function merge(
   ], { timeoutMs: NETWORK_TIMEOUT_MS });
   // Git's answer to an option it does not know.
   if (merged.status === 129) {
-    throw new BoardGitError("RUNTIME", "sync needs Git 2.38 or newer to combine your changes with your teammates'; your work is saved in the local board and nothing was sent", {
+    throw new BoardGitError("RUNTIME", "sync needs Git 2.38 or newer to combine your changes with your teammates'; nothing was sent, and your local commits stay", {
       details: { reason: "git_too_old", needed: "2.38" },
       help: "update Git (https://git-scm.com/downloads), then re-run sync",
     });
@@ -134,11 +147,12 @@ function merge(
   const rowsEnd = fields.indexOf("");
   const unmerged = new Set(fields.slice(0, rowsEnd).map((row) => row.slice(row.indexOf("\t") + 1)));
   // Where a file and a folder want one name, Git parks the file under a name of its own making, and only
-  // the message has the real one.
+  // the message has the real one. It can write such a message and park nothing: then no row has its paths.
   const names = new Set(unmerged);
   for (let at = rowsEnd + 1; at < fields.length;) {
     const type = at + 1 + Number(fields[at]);
-    if (fields[type]!.startsWith("CONFLICT")) for (const name of fields.slice(at + 1, type)) names.add(name);
+    const paths = fields.slice(at + 1, type);
+    if (paths.some((name) => unmerged.has(name))) for (const name of paths) names.add(name);
     at = type + 2;
   }
   // Such a name does not survive being read as text, and its file would go out with Git's conflict marks in it.
@@ -148,25 +162,15 @@ function merge(
       details: { reason: "unreadable_name", path: unreadable }, help: "rename the file, on either side, then re-run sync",
     });
   }
-  const isUnmerged = (relPath: string): boolean => [relPath, ...foldersOf(relPath)].some((name) => names.has(name));
-  if (names.size > 0) tree = withVersionsOf(boardPath, tree, upstream, isUnmerged);
-
-  // A commit made while an earlier try was moving the folder can hold the shared version of a file where
-  // the one before it holds mine: no conflict between the tips shows that, so the newest text of mine counts.
-  const [ours, theirs] = [versionsIn(boardPath, ahead), versionsIn(boardPath, behind)];
-  const theirFolders = new Set([...theirs.keys()].flatMap(foldersOf));
-  // Theirs too: no file where they have a folder, or below a name where they have a file.
-  const isTheirs = (relPath: string, blob: string | null): boolean =>
-    theirs.get(relPath)?.has(blob) === true || (blob === null && (theirFolders.has(relPath) || foldersOf(relPath).some((folder) => theirs.has(folder))));
-  const tips = new Map(pathsBetween(boardPath, upstream, local).map(({ relPath, blob }) => [relPath, blob]));
-  const overruled = new Map<string, string | null>();
-  for (const relPath of new Set([...tips.keys(), ...ours.keys()])) {
-    const versions = [...(ours.get(relPath) ?? [])];
-    const tip = (tips.has(relPath) ? tips.get(relPath) : versions[0]) ?? null;
-    const earlier = isTheirs(relPath, tip) ? versions.find((blob) => !isTheirs(relPath, blob)) : undefined;
-    if (earlier !== undefined) overruled.set(relPath, earlier);
-    // Below a name both want, a file only they removed is no conflict, and neither is their file where I have a folder.
-    else if (tips.has(relPath) && (unmerged.has(relPath) || (tip !== null && versions.length > 0 && isUnmerged(relPath)))) overruled.set(relPath, tip);
+  let overruled: string[] = [];
+  if (names.size > 0) {
+    const isWanted = (relPath: string): boolean => [relPath, ...foldersOf(relPath)].some((name) => names.has(name));
+    const taken = pathsBetween(boardPath, tree, upstream).filter(({ relPath }) => isWanted(relPath));
+    tree = withRows(boardPath, tree, taken);
+    const gaveWay = new Set([...names, ...taken.map(({ relPath }) => relPath)]);
+    // Their file where I have a folder is not one I deleted.
+    overruled = pathsBetween(boardPath, upstream, local)
+      .filter(({ relPath, blob }) => gaveWay.has(relPath) && (blob !== null || unmerged.has(relPath))).map(({ relPath }) => relPath);
   }
 
   if (tree === mustGit(boardPath, ["rev-parse", `${upstream}^{tree}`]).trim()) return { next: upstream, overruled };
@@ -178,12 +182,11 @@ function merge(
   return { next: commitTree(boardPath, tree, upstream, message, { env }), overruled };
 }
 
-/** `tree` with `commit`'s version, or absence, of every path in `which`. */
-function withVersionsOf(boardPath: string, tree: string, commit: string, which: (relPath: string) => boolean): string {
+/** `tree` with each of `rows` as its second commit has it. */
+function withRows(boardPath: string, tree: string, rows: ChangedPath[]): string {
   const scratch = mkdtempSync(path.join(tmpdir(), "superbee-merge-"));
   const options = { indexFile: path.join(scratch, "index") };
   try {
-    const rows = pathsBetween(boardPath, tree, commit).filter(({ relPath }) => which(relPath));
     mustGit(boardPath, ["read-tree", tree], options);
     // Mode 0 removes a path. A file put where a folder is takes the folder's place.
     mustGit(boardPath, ["update-index", "-z", "--index-info"], {
@@ -193,17 +196,4 @@ function withVersionsOf(boardPath: string, tree: string, commit: string, which: 
   } finally {
     rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
-}
-
-/** The versions `commits` gave each path, in their order; null for none. */
-function versionsIn(boardPath: string, commits: string[][]): Map<string, Set<string | null>> {
-  // `-c` lists for a merge only what is in none of its parents.
-  const args = ["diff-tree", "--stdin", "-r", "-c", "--root", "--no-commit-id", "--no-renames", "--raw", "-z"];
-  const fields = nulFields(mustGit(boardPath, args, { input: commits.map(([commit]) => `${commit}\n`).join("") }));
-  const versions = new Map<string, Set<string | null>>();
-  for (let at = 0; at < fields.length; at += 2) {
-    const [relPath, blob] = [fields[at + 1]!, fields[at]!.split(" ").at(-2)!];
-    versions.set(relPath, (versions.get(relPath) ?? new Set()).add(/^0+$/.test(blob) ? null : blob));
-  }
-  return versions;
 }

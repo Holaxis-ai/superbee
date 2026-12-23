@@ -183,8 +183,8 @@ commits`, or `board: local work that includes a merge`. Local commits that alrea
 are sent as they are. An edit somebody made and took back before sharing it changes nothing, and
 neither does one of a teammate's that local commits took in and reverted. Where both changed the same
 lines, or one has a file where the other has a folder of that name, the shared version stays and the
-local one becomes a saved copy. So does a local text that a later local commit replaced with the shared
-version, since a commit made while sync updates the folder can do that unnoticed. This merge needs Git
+local one becomes a saved copy. A commit somebody makes while sync updates the folder can replace the
+local text with the arriving one; its copy then stays, and the receipt names it as a conflict. This merge needs Git
 2.38 or newer; an older one is refused with RUNTIME `reason: git_too_old` (exit 1), only when both sides
 have commits, and the local commits stay.
 

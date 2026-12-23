@@ -25,6 +25,8 @@
  *     C-quoted — parsed paths must round-trip back into git as pathspecs (see `runGit`'s header).
  *   - Signature text OFF (`-c log.showSignature=false`): it would come before the format a `git log`
  *     here is asked for, and be read as part of it.
+ *   - Commit text in UTF-8 (`-c i18n.logOutputEncoding`, `-c i18n.commitEncoding`), whatever the host
+ *     sets: names and messages are read and written here as UTF-8.
  *   - No raw git on stdout: every failure routes through `classifyGitError` (errors.ts)
  *     into the typed `BoardGitError` taxonomy; the CLI command boundary maps it to exit codes.
  *
@@ -418,6 +420,10 @@ export function runGitBytes(dir: string, args: string[], opts: RunOptions = {}):
     "core.eol=lf",
     "-c",
     "log.showSignature=false",
+    "-c",
+    "i18n.logOutputEncoding=UTF-8",
+    "-c",
+    "i18n.commitEncoding=UTF-8",
     ...repositoryArgs,
     ...args,
   ], {
@@ -1901,21 +1907,26 @@ const READ_BATCH_BYTES = 16 * 1024 * 1024;
 /** From this many paths at one commit, listing its tree once is cheaper than resolving each path in it. */
 const LIST_TREE_FROM = 64;
 
+/** {@link readBytesAt}, as text. */
+export function readTextsAt(dir: string, names: readonly string[], runOptions: RunOptions = {}): Array<string | null> {
+  return readBytesAt(dir, names, runOptions).map((bytes) => bytes?.toString("utf8") ?? null);
+}
+
 /**
- * The text of the file each `<rev>:<path>` names, in order; `null` where git has no such blob (a
+ * The bytes of the file each `<rev>:<path>` names, in order; `null` where git has no such blob (a
  * folder is not one). Each name is
  * resolved to a blob and its size, then the blobs are read in batches that fit the output buffer,
  * so a sync of tens of thousands of documents costs a few dozen git processes and not one per
  * document. A name that cannot sit on a line of its own, or a blob too large to share a batch, is
  * read alone with `git show`.
  */
-export function readTextsAt(dir: string, names: readonly string[], runOptions: RunOptions = {}): Array<string | null> {
-  const one = (name: string): string | null => {
-    const shown = runGit(dir, ["show", name], runOptions);
+export function readBytesAt(dir: string, names: readonly string[], runOptions: RunOptions = {}): Array<Buffer | null> {
+  const one = (name: string): Buffer | null => {
+    const shown = runGitBytes(dir, ["show", name], runOptions);
     return shown.status === 0 ? shown.stdout : null;
   };
   if (names.length === 1) return [one(names[0]!)];
-  const texts = new Array<string | null>(names.length).fill(null);
+  const texts = new Array<Buffer | null>(names.length).fill(null);
   const blobs = resolveBlobs(dir, names, runOptions);
   let batch: number[] = [];
   let bytes = 0;
@@ -1931,7 +1942,7 @@ export function readTextsAt(dir: string, names: readonly string[], runOptions: R
         batch.slice(batch.indexOf(index)).forEach((rest) => { texts[rest] = one(names[rest]!); });
         break;
       }
-      texts[index] = out.stdout.toString("utf8", lineEnd + 1, lineEnd + 1 + size);
+      texts[index] = out.stdout.subarray(lineEnd + 1, lineEnd + 1 + size);
       at = lineEnd + 1 + size + 1;
     }
     batch = [];
@@ -2768,11 +2779,11 @@ export function ensureBoardGitignoreWorkingTree(top: string): GitignoreUpdate {
 // ── what a move of the board folder touches ───────────────────────────────────
 
 /**
- * What `local` and `origin/<branch>` as last fetched do not share: the commits only here and only there,
- * each before its parents, as `[commit, ...parents]`, and the tip there, or null when that has nothing
- * new. Null when there is no such branch on origin. One process, so one tip: another fetch can move the ref.
+ * What `local` and `origin/<branch>` as last fetched do not share: each commit only here, before its
+ * parents, as `[commit, ...parents]`, and the tip there, or null when that has nothing new. Null when
+ * there is no such branch on origin. One process, so one tip: another fetch can move the ref.
  */
-export function commitsApart(boardPath: string, local: string, branch: string): { ahead: string[][]; behind: string[][]; upstream: string | null } | null {
+export function commitsApart(boardPath: string, local: string, branch: string): { ahead: string[][]; upstream: string | null } | null {
   const ref = `refs/remotes/${BOARD_REMOTE}/${branch}`;
   const args = ["rev-list", "--left-right", "--parents", `${local}...${ref}`];
   const listed = runGit(boardPath, args);
@@ -2782,8 +2793,7 @@ export function commitsApart(boardPath: string, local: string, branch: string): 
   }
   const rows = listed.stdout.split("\n");
   const only = (side: string) => rows.filter((row) => row.startsWith(side)).map((row) => row.slice(1).split(" "));
-  const behind = only(">");
-  return { ahead: only("<"), behind, upstream: behind[0]?.[0] ?? null };
+  return { ahead: only("<"), upstream: only(">")[0]?.[0] ?? null };
 }
 
 /** A path that differs between two commits: the blob the first one holds there, and the second's (`blob` null: nothing). */

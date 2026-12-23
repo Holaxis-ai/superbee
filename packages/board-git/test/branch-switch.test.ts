@@ -152,8 +152,8 @@ test("commit: a stop unstages only what it staged itself", posix, async () => {
   });
 });
 
-test("commit: the commit is byte for byte what git commit makes, signature and encoding included", posix, async () => {
-  const configs: Array<Record<string, string>> = [{}, { "i18n.commitEncoding": "ISO-8859-1" }, { "commit.gpgSign": "yes" }];
+test("commit: the commit is byte for byte what git commit makes, signature included", posix, async () => {
+  const configs: Array<Record<string, string>> = [{}, { "commit.gpgSign": "yes" }];
   for (const config of configs) {
     await withTopology(async (_topo, { board }, scratch) => {
       const signer = path.join(scratch, "signer");

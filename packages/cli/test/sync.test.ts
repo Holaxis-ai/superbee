@@ -252,10 +252,10 @@ test("convergeDocLine: a local-side deletion (no export) says so honestly instea
   );
 });
 
-test("convergeDocLine: a doc DELETED UPSTREAM says 'deletion kept'", () => {
+test("convergeDocLine: a doc the shared board does not have says so", () => {
   assert.equal(
     convergeDocLine({ entry: "tasks/seed-one", isDoc: true, exportPath: "/x/tasks/seed-one.md", landed: false }),
-    "doc tasks/seed-one — teammate's deletion kept; yours saved at /x/tasks/seed-one.md",
+    "doc tasks/seed-one — the shared board has no such file, and that was kept; yours saved at /x/tasks/seed-one.md",
   );
 });
 

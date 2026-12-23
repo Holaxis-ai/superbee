@@ -55,6 +55,7 @@ import {
   type HeldDocument,
   type DocChange,
   type MergeResolvingOutcome,
+  type ResolvedConflict,
   type FfPullResult,
   type ProvisionOutcome,
   type SyncCursor,
@@ -764,6 +765,8 @@ async function convergingMerge(run: SyncRun, board: SyncBoard, commitResult: Com
     fetchBoard(boardPath, networkBudget(run, NETWORK_TIMEOUT_MS));
     mergeOutcome = await withSyncRootLock(boardPath, async () => {
       const dir = defaultSyncStore.exportsDir(key);
+      // By saved copy: two attempts can come to the same one.
+      const conflicts = new Map<string, ResolvedConflict>();
       for (let attempt = 1; ; attempt += 1) {
         // An editor can save at any moment, and a write can land while the root lock is free for the
         // fetch. The board never moves over a newer save, so each joins this run's commit first.
@@ -776,7 +779,8 @@ async function convergingMerge(run: SyncRun, board: SyncBoard, commitResult: Com
           commitResult.sha = late.sha;
         }
         const moved = mergeResolving(boardPath, dir, (save) => saveBoardConflictCopy(dir, boardPath, save), branch);
-        if (moved.status !== "edited") return moved;
+        if ("conflicts" in moved) for (const conflict of moved.conflicts) conflicts.set(conflict.exportPath ?? conflict.relPath, conflict);
+        if (moved.status !== "edited") return conflicts.size > 0 ? { status: "resolved", conflicts: [...conflicts.values()] } : moved;
         if (late.held) throw heldWhilePulling(late.held);
         // Nothing was left to commit, so what stops the move is not an edit.
         if (attempt > 1 && !late.committed && moved.refusal) throw moved.refusal;

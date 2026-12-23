@@ -20,6 +20,7 @@ import {
   NETWORK_TIMEOUT_MS,
   boardBranchMoved,
   boardBranchOf,
+  boardTip,
   checkoutFacts,
   commitsApart,
   detectStaleRebase,
@@ -99,7 +100,8 @@ export function moveBoard(boardPath: string, branch: string, from: string, to: s
   if (left && moved.status === 0) moveRef(to, from);
   settle(boardPath, gitDir, true);
   if (left) throw boardBranchMoved(boardPath, branch);
-  return { status: "edited", refusal: classifyGitError(failureOf(["update-ref"], moved)) };
+  // A newer commit needs no more words than `edited`: another try starts from it.
+  return boardTip(boardPath, branch) !== from ? { status: "edited" } : { status: "edited", refusal: classifyGitError(failureOf(["update-ref"], moved)) };
 }
 
 /** Replace the files and the index, having found nothing newer; or say what stopped it, for the caller to undo. */

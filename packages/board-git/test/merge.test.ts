@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { fetchBoard, ignoredFileInTheWay, isBoardGitError, mergeResolving } from "../src/index.js";
@@ -60,32 +60,6 @@ test("mergeResolving: a commit Git cannot write fails the sync; it is not droppe
     assert.equal(git(topo.b.board, ["status", "--porcelain"]), "");
     assert.equal(git(topo.b.board, ["worktree", "list"]).trim().split("\n").length, 2);
   });
-});
-
-test("mergeResolving: a private checkout an older version was killed in stops nothing and is left alone", async () => {
-  for (const whole of [true, false]) {
-    await withTopo(async (topo, exportDir) => {
-      await divergeSameDoc(topo);
-      const common = path.join(topo.b.root, ".git");
-      const checkout = path.join(common, "superbee-replay");
-      const registration = path.join(common, "worktrees", "superbee-replay");
-      if (whole) {
-        git(topo.b.root, ["worktree", "add", "-q", "--detach", checkout, "board"]);
-        assert.notEqual(gitTry(checkout, ["rebase", "origin/board"]).status, 0, "killed at a conflict");
-      } else {
-        // Killed while Git made the checkout: a folder, and a registration with no pointer in it.
-        mkdirSync(checkout);
-        mkdirSync(registration, { recursive: true });
-        writeFileSync(path.join(registration, "locked"), "initializing\n");
-      }
-      const left = readdirSync(registration);
-      const config = readFileSync(path.join(common, "config"), "utf8");
-      assert.equal(mergeResolving(topo.b.board, exportDir).status, "resolved");
-      assert.equal(readFileSync(path.join(common, "config"), "utf8"), config);
-      assert.deepEqual(readdirSync(registration), left);
-      assert.equal(git(topo.b.board, ["status", "--porcelain"]), "");
-    });
-  }
 });
 
 test("mergeResolving: a resolution Git recorded earlier does not settle a conflict unseen", async () => {
@@ -312,27 +286,44 @@ for (const { name, base = {}, theirs, mine: own, board, copies } of CLASHES) {
   });
 }
 
-const LATER: { name: string; theirs: Files[]; mine: Files[]; copies: [string, string | null][] }[] = [
-  // What a commit made while an earlier try was moving the folder leaves behind.
-  { name: "the shared version", theirs: [{ "a.txt": "T\n" }], mine: [{ "a.txt": "MINE\n" }, { "a.txt": "T\n" }], copies: [["a.txt", "MINE\n"]] },
-  { name: "the shared version of then, changed since", theirs: [{ "a.txt": "T\n" }, { "a.txt": "T\nmore\n" }], mine: [{ "a.txt": "MINE\n" }, { "a.txt": "T\n" }], copies: [["a.txt", "MINE\n"]] },
-  { name: "their removal", theirs: [{ "a.txt": null }], mine: [{ "a.txt": "MINE\n" }, { "a.txt": null }], copies: [["a.txt", "MINE\n"]] },
-  { name: "their file, where I had a folder", theirs: [{ plan: "T\n" }], mine: [{ "plan/x.md": "MINE\n" }, { plan: null }, { plan: "T\n" }], copies: [["plan/x.md", "MINE\n"]] },
-  { name: "their folder, where I had a file", theirs: [{ "plan/x.md": "T\n" }], mine: [{ plan: "MINE\n" }, { plan: null }, { "plan/x.md": "T\n" }], copies: [["plan", "MINE\n"]] },
-  { name: "my newest text before it", theirs: [{ "a.txt": "T\n" }], mine: [{ "a.txt": "DRAFT\n" }, { "a.txt": "MINE\n" }, { "a.txt": "T\n" }], copies: [["a.txt", "MINE\n"]] },
-  // What I took back myself is no conflict.
-  { name: "my own removal of a new file", theirs: [{ "a.txt": "T\n" }], mine: [{ "n.txt": "DRAFT\n" }, { "n.txt": null }], copies: [] },
-  { name: "my own return to the old text", theirs: [{ "a.txt": "T\n" }], mine: [{ "a.txt": "DRAFT\n" }, { "a.txt": "base\n" }], copies: [] },
-];
-for (const { name, theirs, mine, copies } of LATER) {
-  test(`mergeResolving: my text is saved when a later commit of mine holds the shared version instead: ${name}`, async () => {
+test("mergeResolving: what I took back myself is no conflict", async () => {
+  for (const mine of [[{ "n.txt": "DRAFT\n" }, { "n.txt": null }], [{ "a.txt": "DRAFT\n" }, { "a.txt": "base\n" }]]) {
     await withTopo(async (topo, exportDir) => {
-      diverge(topo, { "a.txt": "base\n" }, theirs, mine);
-      assert.deepEqual(saved(topo, exportDir), copies);
+      diverge(topo, { "a.txt": "base\n" }, [{ "a.txt": "THEIRS\n" }], mine as Files[]);
+      assert.deepEqual(saved(topo, exportDir), []);
       assert.equal(git(topo.b.board, ["diff", "--name-only", "origin/board", "HEAD"]), "");
     });
+  }
+});
+
+test("mergeResolving: a conflict elsewhere does not stop my folder from replacing a file they left alone", async () => {
+  await withTopo(async (topo, exportDir) => {
+    diverge(topo, { area: "file\n", "notes/a.md": "a\n" }, [{ "notes/a.md": "THEIRS\n" }], [{ area: null, "notes/a.md": null }, { "area/x.md": "MINE\n" }]);
+    assert.deepEqual(saved(topo, exportDir), [["notes/a.md", null]]);
+    assert.deepEqual(["area/x.md", "area", "notes/a.md"].map((file) => shows(topo, file)), ["MINE\n", null, "THEIRS\n"]);
   });
-}
+});
+
+test("mergeResolving: names and messages stay whole whatever encoding a host sets for Git", async () => {
+  for (const key of ["i18n.logOutputEncoding", "i18n.commitEncoding"]) {
+    for (const count of [1, 2]) {
+      await withTopo(async (topo, exportDir) => {
+        const { board } = topo.b;
+        diverge(topo, {}, [{ "theirs.txt": "T\n" }], []);
+        for (let n = 1; n <= count; n += 1) {
+          writeFileSync(path.join(board, `mine-${n}.txt`), "M\n");
+          git(board, ["add", "-A"]);
+          git(board, ["commit", "-q", "-m", `caf\u00e9 \u738b ${n}`], { GIT_AUTHOR_NAME: "Jos\u00e9 \u738b\u4f1f" });
+        }
+        git(board, ["config", key, "ISO-8859-1"]);
+        assert.deepEqual(saved(topo, exportDir), []);
+        git(board, ["config", "--unset", key]);
+        const shown = git(board, ["log", "-1", "--format=%an|%e|%B"]).trim();
+        assert.equal(shown, `Jos\u00e9 \u738b\u4f1f||${count === 1 ? "caf\u00e9 \u738b 1" : "board: 2 local commits\n\n- caf\u00e9 \u738b 2\n- caf\u00e9 \u738b 1"}`, `${key}, ${count}`);
+      });
+    }
+  }
+});
 
 test("mergeResolving: one commit keeps its message, author and date; several become one that lists them", async () => {
   for (const count of [1, 3]) {
@@ -470,7 +461,7 @@ test("mergeResolving: a Git without this merge is refused, and only when both si
     pushBoard(topo.a);
     fetchBoard(board);
     const before = head(board);
-    assert.throws(() => withOldGit(() => mergeResolving(board, exportDir)), (err) => isBoardGitError(err) && err.details?.reason === "git_too_old" && /^sync needs Git 2\.38 or newer .* your work is saved in the local board/.test(err.message));
+    assert.throws(() => withOldGit(() => mergeResolving(board, exportDir)), (err) => isBoardGitError(err) && err.details?.reason === "git_too_old" && /^sync needs Git 2\.38 or newer .* your local commits stay$/.test(err.message));
     assert.equal(head(board), before);
     assert.deepEqual(saved(topo, exportDir), []);
   });

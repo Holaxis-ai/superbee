@@ -517,14 +517,14 @@ test("U3b deletion conflict (upstream deleted, local edited): deletion kept, you
     const result = await runSync(homeB!, ["--dir", topo.b.root]);
     assert.ok(result.err, "expected the CONFLICT(5) terminal envelope");
     assert.equal(result.err!.code, "CONFLICT");
-    assert.ok(result.err!.message.includes("teammate's deletion kept"), `deletion framing in: ${result.err!.message}`);
+    assert.ok(result.err!.message.includes("the shared board has no such file, and that was kept"), `deletion framing in: ${result.err!.message}`);
     const exportPath = exportPathFor(topo, homeB!, "tasks/seed-two.md");
 
     // The deletion LANDED (keep-upstream = the file is gone), yours exported byte-identically.
     assert.notEqual(gitTry(topo.b.board, ["cat-file", "-e", "HEAD:tasks/seed-two.md"]).status, 0, "file gone at HEAD");
     assert.equal(await readFile(exportPath, "utf8"), localBytes, "export byte-identical to the local version");
     const rows = (result.err!.details as { conflicts: { rows: Array<Record<string, unknown>> } }).conflicts.rows;
-    assert.equal(rows[0]!.theirs, "kept (deleted upstream)");
+    assert.equal(rows[0]!.theirs, "kept (no such file upstream)");
     assert.equal(rows[0]!.yours, exportPath);
     const bodyExportPath = exportPath.replace(/\.md$/, ".body.md");
     assert.equal(rows[0]!.yours_body, bodyExportPath, "the body-only companion rides the row");
@@ -1228,7 +1228,7 @@ test("a rename crossing a teammate's edit keeps their words at the old path and 
     const message = crossed.err!.message;
     assert.ok(message.includes("doc notes/d3"), `the message names the document that really conflicted: ${message}`);
     assert.ok(message.includes("teammate's version kept (your side deleted it; nothing to save)"), `the true outcome: ${message}`);
-    assert.ok(!message.includes("deletion kept"), `nobody on the other side deleted anything: ${message}`);
+    assert.ok(!message.includes("no such file"), `nobody on the other side deleted anything: ${message}`);
     assert.ok(!message.includes("notes/moved"), `the new document did not conflict: ${message}`);
     assert.equal(isMidRebase(topo.b), false);
 
