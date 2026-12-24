@@ -191,14 +191,21 @@ test("pull: a file saved between any two of its steps is kept, and only the pull
   });
 });
 
-test("pull: an edit made on top of the teammate's version, staged from origin, is left alone as Git leaves it", posix, async () => {
+test("pull: the teammate's version staged from origin does not pass for the file, with an edit on top or the old text", posix, async () => {
   await withStoppedMove(({ board, record }) => {
     rmSync(record, { force: true });
     git(board, ["checkout", `origin/${BOARD_BRANCH}`, "--", "old.txt"]);
     writeFileSync(path.join(board, "old.txt"), "MINE ON TOP\n");
+    assert.deepEqual([pullBoard(board).updated, read(board, "old.txt")], [false, "MINE ON TOP\n"]);
+    git(board, ["reset", "-q", "--hard"]);
+    for (const file of ["old.txt", "new/new.txt"]) {
+      git(board, ["reset", "-q", `origin/${BOARD_BRANCH}`, "--", file]);
+      const { updated, failure } = pullBoard(board);
+      assert.deepEqual([updated, failure?.details], [false, { reason: "path_taken", path: file }]);
+      git(board, ["reset", "-q", "--hard"]);
+    }
     assert.equal(pullBoard(board).updated, true);
-    assert.equal(read(board, "old.txt"), "MINE ON TOP\n");
-    assert.equal(status(board), " M old.txt\n");
+    assert.equal(read(board, "old.txt"), LONG("NEW old.txt"));
   });
 });
 
@@ -439,7 +446,7 @@ for (const onDisk of [true, false]) {
       if (!onDisk) for (const folder of ["dir", "new.md"]) rmSync(path.join(board, folder, "mine.txt"));
       const from = git(board, ["rev-parse", "HEAD"]);
       const { updated, swallowed } = pullBoard(board);
-      assert.deepEqual([updated, swallowed, git(board, ["rev-parse", "HEAD"])], [false, "dirty", from], "the board waits for what is staged");
+      assert.deepEqual([updated, swallowed, git(board, ["rev-parse", "HEAD"])], [false, "conflict", from], "the board waits for what is staged");
       assert.equal(existsSync(path.join(board, "dir", "base.txt")), true);
       // Nothing is staged any more: theirs arrive.
       git(board, ["reset", "-q", "--hard"]);
