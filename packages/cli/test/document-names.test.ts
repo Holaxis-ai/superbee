@@ -99,6 +99,17 @@ test("a Git sync holds a new bad name until it is renamed: nothing goes out, the
   for (const { file } of NAME_ROWS.filter((row) => row.kind !== "bad_name")) assert.ok(shared().includes(file), file);
 });
 
+test("a bad name staged by hand no longer holds a sync once the file is renamed", async (t) => {
+  const { b, shared } = await clones(t);
+  await put(b.board, "notes/spec.md/part.md");
+  git(b.board, ["add", "-A"]);
+  assert.equal((await b.sync()).exit, 5);
+  git(b.board, ["add", "-A"]);
+  await rename(path.join(b.board, "notes/spec.md/part.md"), path.join(b.board, "notes/part.md"));
+  assert.equal((await b.sync()).exit, 0);
+  assert.ok(shared().includes("notes/part.md"));
+});
+
 test("a bad name already on the board stops nobody, and is edited, renamed and removed through sync", async (t) => {
   const { a, b, shared } = await clones(t);
   for (const { file } of BAD_NAME_ROWS) await put(b.board, file);

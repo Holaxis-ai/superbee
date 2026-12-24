@@ -85,17 +85,13 @@ export async function readManyExisting<T>(
       return [...(await readBatch(batch.slice(0, half))), ...(await readBatch(batch.slice(half)))];
     }
   };
-  const found: T[] = [];
-  let start = 0;
-  for (const [index, id] of ids.entries()) {
+  return readBatch(ids.filter((id) => {
     const reason = badDocumentName(id);
-    if (reason === undefined) continue;
+    if (reason === undefined) return true;
     if (!onMalformed) throw new InvalidInputError(`'${id}.md': ${reason}`);
-    if (index > start) found.push(...await readBatch(ids.slice(start, index)));
     onMalformed({ id, reason });
-    start = index + 1;
-  }
-  return start === 0 ? readBatch(ids) : [...found, ...(start < ids.length ? await readBatch(ids.slice(start)) : [])];
+    return false;
+  }));
 }
 
 /** Collect candidates only. The engine applies the same selection to every source. */

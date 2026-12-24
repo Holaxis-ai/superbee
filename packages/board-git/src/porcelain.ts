@@ -2216,8 +2216,9 @@ export interface HeldDocument {
 export function malformedOutgoingDocuments(boardPath: string): HeldDocument[] {
   const held: HeldDocument[] = [];
   for (const { status: code, path: relPath } of readStatusRows(boardPath, { allUntracked: true })) {
+    if (code.includes("D")) continue;
     held.push(...newBadNames([{ letter: code === "??" ? "A" : code.charAt(0), relPath }]));
-    if (code.includes("D") || !isConceptDocPath(relPath)) continue;
+    if (!isConceptDocPath(relPath)) continue;
     const file = path.join(boardPath, relPath);
     const content = readRegularFile(file);
     if (content === null) continue;
