@@ -3,12 +3,12 @@
 // document verbs' guarantees. Two clones write the same file; nothing either wrote may be lost.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { settleAsPrinted } from "./support/printed-steps.js";
+import { runPrintedSync, settleAsPrinted } from "./support/printed-steps.js";
 import { withIsolatedUserEnv } from "./support/user-env.js";
 
 import { sync } from "../src/commands/sync.js";
@@ -91,6 +91,13 @@ const settleWith = (f: Fixture, bytes: Buffer): Promise<Record<string, any>> =>
     await mkdir(path.dirname(f.file(f.topo.b)), { recursive: true });
     await writeFile(f.file(f.topo.b), bytes);
   });
+
+/** What `status` says about the board, and the commands it prints. */
+async function statusOf(f: Fixture): Promise<{ state: string; help: string[] }> {
+  const shown = await capture(f.homeB, (stdout) => status(["--dir", f.topo.b.root, "--json"], { stdout, home: f.homeB, autoPull: async () => undefined }));
+  const { sync: board, help } = JSON.parse(shown.out);
+  return { state: board.state, help };
+}
 
 const sha = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
@@ -272,23 +279,93 @@ test("a crash temp alone in a new untracked folder does not read as a local chan
   }
 });
 
-test("a conflicted path that became a folder, or sits under a file, is refused as not a regular file", async () => {
+for (const [name, mine] of [["a file over the folder mine is in", "feeds/snap.json"], ["a folder where mine is a file", "feeds"]] as const) {
+  test(`a teammate put ${name}: each printed command works, and settling leaves theirs as it is`, async () => {
+    const f = await fixture();
+    try {
+      const [theirs, yours] = [path.join(f.topo.a.board, "feeds"), path.join(f.topo.b.board, "feeds")];
+      if (mine === "feeds") {
+        await writeFile(f.file(f.topo.a), THEIRS);
+        await rm(yours, { recursive: true });
+        await writeFile(yours, YOURS);
+      } else {
+        await rm(theirs, { recursive: true });
+        await writeFile(theirs, THEIRS);
+        await writeFile(f.file(f.topo.b), YOURS);
+      }
+      assert.equal((await runSync(f.homeA, ["--dir", f.topo.a.root])).err, undefined);
+      const stopped = await runSync(f.homeB, ["--dir", f.topo.b.root, "--json"]);
+      assert.equal(stopped.err?.exitCode, 5);
+      const row = (stopped.err?.details?.conflicts as { rows: Record<string, string>[] }).rows.find((each) => (each.path ?? each.id) === mine)!;
+      const shown = await runPrintedSync(f.homeB, row.next!);
+      assert.equal(shown.local.sha256, sha(YOURS));
+      assert.equal(shown.remote.deleted, true, "no file of theirs is at that path");
+      const { help } = await statusOf(f);
+      assert.deepEqual(help.slice(0, 2), [row.next, shown.help[0]], "status names the same two steps");
+      const taken = await runPrintedSync(f.homeB, help[1]!);
+      assert.equal(taken.file_state, "absent");
+      assert.equal((await statusOf(f)).state, "clean");
+      assert.deepEqual(await readFile(mine === "feeds" ? f.file(f.topo.b) : yours), THEIRS);
+      assert.equal(git(f.topo.b.board, ["status", "--porcelain"]), "");
+    } finally {
+      await f.cleanup();
+    }
+  });
+}
+
+test("something of mine in place of a file they have: the printed steps work, and take removes none of it", async () => {
   const f = await fixture();
   try {
     await f.collide(THEIRS, YOURS);
     const copy = await shownCopy(runSync, f.homeB, REL, f.topo.b.root);
+    const folder = path.dirname(f.file(f.topo.b));
+    const settle = (choice: string) => runSync(f.homeB, ["--resolve", choice, "--doc", REL, "--copy", copy, "--dir", f.topo.b.root, "--json"]);
+    const refused = async () => {
+      const [next, discard] = (await statusOf(f)).help;
+      assert.equal((await runPrintedSync(f.homeB, next!)).remote.sha256, sha(THEIRS));
+      assert.match(discard!, /^rm /);
+      assert.equal((await settle("take")).err?.details?.reason, "not_a_regular_file");
+      assert.equal((await settle("revise")).err?.code, "CONFLICT");
+      assert.deepEqual(await readFile(f.saved()), YOURS);
+    };
     await rm(f.file(f.topo.b));
     await mkdir(f.file(f.topo.b));
-    for (const argv of [["--inspect"], ["--resolve", "revise", "--copy", copy], ["--resolve", "take", "--copy", copy]]) {
-      const run = await runSync(f.homeB, [...argv, "--doc", REL, "--dir", f.topo.b.root, "--json"]);
-      assert.equal(run.err?.details?.reason, "not_a_regular_file", `${argv.join(" ")}: ${run.err?.message}`);
+    await writeFile(path.join(f.file(f.topo.b), "mine.txt"), "in no commit");
+    await refused();
+    assert.equal(await readFile(path.join(f.file(f.topo.b), "mine.txt"), "utf8"), "in no commit");
+    await rm(folder, { recursive: true });
+    await writeFile(folder, "a file where the folder was");
+    await refused();
+    assert.equal(await readFile(folder, "utf8"), "a file where the folder was");
+    if (process.platform !== "win32") {
+      // A link to nowhere answers as if nothing were there, which is what Windows says under a file too.
+      await rm(folder);
+      await symlink("nowhere", folder);
+      await refused();
+      assert.equal(await readlink(folder), "nowhere");
     }
-    await rm(f.file(f.topo.b), { recursive: true });
-    await rm(path.dirname(f.file(f.topo.b)), { recursive: true });
-    await writeFile(path.dirname(f.file(f.topo.b)), "a file where the folder was");
-    const under = await runSync(f.homeB, ["--resolve", "revise", "--doc", REL, "--copy", copy, "--dir", f.topo.b.root, "--json"]);
-    assert.equal(under.err?.details?.reason, "not_a_regular_file", under.err?.message);
-    assert.deepEqual(await readFile(f.saved()), YOURS);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a version of theirs that Git cannot read is not taken for a deletion", async () => {
+  const f = await fixture();
+  try {
+    await f.collide(THEIRS, YOURS);
+    const copy = await shownCopy(runSync, f.homeB, REL, f.topo.b.root);
+    const objectFile = (id: string) => path.resolve(f.topo.b.board, git(f.topo.b.board, ["rev-parse", "--git-path", `objects/${id.slice(0, 2)}/${id.slice(2)}`]).trim());
+    const object = objectFile(git(f.topo.b.board, ["rev-parse", `origin/board:${REL}`]).trim());
+    const tree = objectFile(git(f.topo.b.board, ["rev-parse", `origin/board:${path.posix.dirname(REL)}`]).trim());
+    for (const damage of [async () => { await rm(object, { force: true }); await writeFile(object, "garbage"); }, () => rm(object), () => rm(tree)]) {
+      await damage();
+      for (const argv of [["--inspect"], ["--resolve", "take", "--copy", copy]]) {
+        const run = await runSync(f.homeB, [...argv, "--doc", REL, "--dir", f.topo.b.root, "--json"]);
+        assert.match(run.err?.message ?? "", /could not be read, so nothing changed/);
+      }
+      assert.deepEqual(await readFile(f.file(f.topo.b)), THEIRS);
+      assert.deepEqual(await readFile(f.saved()), YOURS);
+    }
   } finally {
     await f.cleanup();
   }

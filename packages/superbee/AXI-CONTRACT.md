@@ -484,8 +484,10 @@ cannot be compared, such as one whose upstream version is too large to read, nev
 stays listed with a `note` and only removal offered. A file that is not a document takes the same
 verbs by its full path and is settled byte for byte: `--inspect` reports `kind: file` and each
 side's `bytes` and `sha256`, with `content` only when the bytes decode losslessly (otherwise
-`binary: true`). A path that is now a folder, or sits under a file, exits 5 with nothing changed and
-`details.reason` `not_a_regular_file`. Its row's `next` and `discard` name the verbs; a reserved
+`binary: true`). A folder is no file: where the teammate has one at that path, or a file where its folder
+was, their side reads as deleted and `take` leaves what is there. When the teammate has a file and
+something else is in its place here, `take` exits 5 with nothing changed and `details.reason`
+`not_a_regular_file`. Its row's `next` and `discard` name the verbs; a reserved
 file keeps the hand merge. Evidence: `packages/cli/test/sync-git-conflict-files.test.ts`,
 `packages/cli/test/sync-git-conflict-visible.test.ts` and
 `packages/board-git/test/saved-copies.test.ts`.

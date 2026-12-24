@@ -3007,13 +3007,22 @@ export function countUncommitted(boardPath: string, prefix?: string): number {
 }
 
 /**
- * Read a path's exact bytes at `ref`, or `null` when absent. Absence is checked STRUCTURALLY
- * (`cat-file -e`) before the read — never inferred from `show`'s failure prose, which drifts
+ * Whether `ref` has a file at this path; a folder, or a pointer to another repository, is none. Read from
+ * the tree that names it, so a file whose object is damaged or missing is still there; a tree that
+ * cannot be read is an error.
+ */
+export function hasFileAtRef(dir: string, ref: string, relPath: string): boolean {
+  return / blob /.test(mustGit(dir, ["--literal-pathspecs", "ls-tree", "--full-tree", ref, "--", relPath]).split("\t")[0]!);
+}
+
+/**
+ * Read a file's exact bytes at `ref`, or `null` when it has none there. Absence is checked STRUCTURALLY
+ * ({@link hasFileAtRef}) before the read — never inferred from `show`'s failure prose, which drifts
  * across git versions — so a path that genuinely exists but fails to `show` is a real
  * (classified) error, not a swallowed absence.
  */
 export function readDocBytesAtRef(dir: string, ref: string, relPath: string): Buffer | null {
-  if (runGit(dir, ["cat-file", "-e", `${ref}:${relPath}`]).status !== 0) return null;
+  if (!hasFileAtRef(dir, ref, relPath)) return null;
   const shown = runGitBytes(dir, ["show", `${ref}:${relPath}`]);
   if (shown.status !== 0) {
     throw classifyGitError({ args: ["show"], status: shown.status, stdout: "", stderr: shown.stderr });

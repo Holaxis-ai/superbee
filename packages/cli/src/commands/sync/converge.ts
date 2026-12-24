@@ -264,7 +264,7 @@ function keptDocMeta(frontmatter: Record<string, unknown>): { kind?: string; tit
  * omit-when-empty convention.
  */
 function analyzeConflict(boardPath: string, branch: string, c: LandedConflict, policy: ClaimPolicy): ConflictAnalysis {
-  if (!c.isDoc) return EMPTY_ANALYSIS;
+  if (!c.isDoc || !c.landed) return EMPTY_ANALYSIS;
   const shown = runGit(boardPath, ["show", `refs/remotes/${BOARD_REMOTE}/${branch}:${c.relPath}`]);
   if (shown.status !== 0) return EMPTY_ANALYSIS;
   let kept: ReturnType<typeof parseMarkdown>;
@@ -278,7 +278,7 @@ function analyzeConflict(boardPath: string, branch: string, c: LandedConflict, p
   // The kept side's display meta survives a local-side read failure: a doc whose EXPORT is
   // unreadable still has a kind and a title worth reporting.
   const keptOnly: ConflictAnalysis = { meta, frontmatterDiffers: [] };
-  if (c.exportPath === null || !c.landed) return keptOnly;
+  if (c.exportPath === null) return keptOnly;
   try {
     const local = parseMarkdown(readFileSync(c.exportPath, "utf8"), c.relPath);
     const localFm = local.frontmatter as Record<string, unknown>;

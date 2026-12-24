@@ -11,7 +11,7 @@
 // names, or nothing; --inspect shows the oldest, and take leaves the file alone while others wait.
 //
 // Nothing here fetches, commits or pushes: the next plain `sync` shares the result.
-import { constants as fsConstants, existsSync, promises as fs, readFileSync } from "node:fs";
+import { constants as fsConstants, existsSync, promises as fs, readFileSync, type Stats } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { assertSafeConceptId, conceptIdFromPath, isReservedFile, parseMarkdown, pathFromConceptId, versionOfBytes } from "@superbee/core";
@@ -161,16 +161,36 @@ interface Board {
   choice: Choice | undefined;
 }
 
-/** The conflicted file's bytes, or null when it is absent; a path that cannot hold a file is refused. */
-async function readBoardFile(args: ConflictArgs, board: Board): Promise<Buffer | null> {
+/** The conflicted file's bytes, or null when no file is at its path. */
+async function readBoardFile(board: Board): Promise<Buffer | null> {
   try {
     return await fs.readFile(board.file);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") return null;
-    if (code !== "EISDIR" && code !== "ENOTDIR") throw error;
-    throw new CliError("CONFLICT", `'${args.id}' is a folder in the bundle or sits under a file, so nothing changed; your saved copy stays at ${board.exportPath}`, {
+    if (code === "ENOENT" || code === "EISDIR" || code === "ENOTDIR") return null;
+    throw error;
+  }
+}
+
+/**
+ * Refuse to put a file where something is, or under anything but real folders: Git would remove what is
+ * there. Each part is looked at by itself, since not every system says that a parent is a file.
+ */
+async function refuseIfTaken(args: ConflictArgs, board: Board): Promise<void> {
+  const parts = board.relPath.split("/");
+  for (let depth = 1; depth <= parts.length; depth += 1) {
+    const place = path.join(board.root, ...parts.slice(0, depth));
+    let found: Stats;
+    try {
+      found = await fs.lstat(place);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    if (depth < parts.length && found.isDirectory()) continue;
+    throw new CliError("CONFLICT", `something else is at ${place}, so nothing changed; your saved copy stays at ${board.exportPath}`, {
       details: { id: args.id, saved_at: board.exportPath, reason: "not_a_regular_file" },
+      help: "rename what is there, then run the command again",
     });
   }
 }
@@ -378,12 +398,12 @@ async function runInspect(args: ConflictArgs, board: Board, cwd: string): Promis
   const remote = readUpstream(board, args.id);
   await writeRemoteOut(args, board, remote, cwd);
   const divergence = await divergenceOf(board, local, remote);
-  const present = await readBoardFile(args, board);
+  const present = await readBoardFile(board);
   const deleted = remote === null;
   const others = board.otherCopies.length > 0;
   const take = others
     ? `this copy is discarded and the ${board.kind} left as it is, since another copy waits`
-    : `the teammate's ${deleted ? "deletion" : "version"} stands and your saved copy is discarded` +
+    : `${deleted ? "the shared board has no such file, and that" : "the teammate's version"} stands; your saved copy is discarded` +
       (takeWouldErase(board, local, remote, present) ? `; your unsent edit in the ${board.kind} is saved as a new copy first` : "");
   return {
     conflict: args.id,
@@ -415,7 +435,7 @@ async function runResolve(args: ConflictArgs, board: Board): Promise<Record<stri
   const local = await fs.readFile(board.exportPath);
   const remote = readUpstream(board, args.id);
   const divergence = await divergenceOf(board, local, remote);
-  const present = await readBoardFile(args, board);
+  const present = await readBoardFile(board);
   let fileState: string;
   let unsentSavedAt: string | undefined;
   if (choice === "take") {
@@ -434,6 +454,7 @@ async function runResolve(args: ConflictArgs, board: Board): Promise<Record<stri
     } else if (present !== null && present.equals(remote)) {
       fileState = "unchanged";
     } else {
+      if (present === null) await refuseIfTaken(args, board);
       const restored = runGit(board.root, ["restore", `--source=refs/remotes/${boardRefOf(board.root)}`, "--worktree", "--", board.relPath]);
       if (restored.status !== 0) {
         throw new CliError("RUNTIME", `could not restore the teammate's version of '${args.id}'; your saved copy was kept`, {
@@ -460,7 +481,7 @@ async function runResolve(args: ConflictArgs, board: Board): Promise<Record<stri
   }
   // The resolution is recorded by removing the saved copy, after any write it needed.
   await discardSavedCopy(board);
-  const now = await readBoardFile(args, board);
+  const now = await readBoardFile(board);
   const sends = now === null ? remote !== null : remote === null || !now.equals(remote);
   const sync = `${inv} sync${dirSuffix(args.dir)}`;
   return {

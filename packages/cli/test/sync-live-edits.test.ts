@@ -903,7 +903,7 @@ test("sync: the copy also stays when sync stops after such a commit, and the nex
 test("sync: a file and a folder of one name: the receipt says what the shared board has, and mine is saved", posix, async () => {
   for (const [theirs, mine, says] of [
     ["plan", "plan/x.md", "doc plan/x — the shared board has no such file, and that was kept; yours saved at "],
-    ["plan/x.md", "plan", "plan — teammate's version kept; yours saved at "],
+    ["plan/x.md", "plan", "plan — the shared board has no such file, and that was kept; yours saved at "],
   ] as const) {
     await withConflict(async ({ topo, board, home }) => {
       git(board, ["reset", "-q", "--hard", "HEAD~1"]);
