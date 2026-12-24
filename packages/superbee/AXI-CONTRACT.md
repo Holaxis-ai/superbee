@@ -89,7 +89,8 @@ All public mutations are idempotent at their advertised semantic boundary. Repea
 has already reached its intended state succeeds without duplication or a new revision; an absent
 delete is a successful `deleted:false`. This does not weaken compare-and-swap: a caller that supplies
 an expected version still receives a conflict when that premise is stale, even if the requested
-content would otherwise be a no-op.
+content would otherwise be a no-op. No refusal prints a write or delete command holding a version
+the caller has not read. `delete --doc-key <id>.md` is `doc delete <id>`, with the same answer.
 
 `doc field <action> <document-id> <field-name>` makes collection scope explicit: `add` and
 `remove` change one tag or source, `edit` patches one selected source, and `replace-all`

@@ -35,7 +35,7 @@ import { parseLeafOrUsage } from "../args.js";
 import { openBundle, resolveLocalBundleTarget } from "../bundle.js";
 import { bundleHomeAt } from "../bundle-home.js";
 import { CLI_LEAVES } from "../command-spec.js";
-import { commandFragment, commandLiteral, commandToken, type CommandText } from "../command-text.js";
+import { commandFragment, commandToken, type CommandText } from "../command-text.js";
 import { resolveConceptIdCliArgument } from "../concept-id.js";
 import { CliError } from "../errors.js";
 import { readExternalFileBytesNoFollowWithin, readLeafNoFollowWithin, type ExternalLeafRead } from "../external-file.js";
@@ -214,7 +214,7 @@ async function refusalError(refusal: HostedViewContentRefusal, connection: Check
       if (refusal.target === "content") {
         return new CliError("CONFLICT", `the host's page for '${registryId}' is ${refusal.actual ?? "absent"}, not ${refusal.expected ?? "the version given"}: nothing changed`, {
           details: { ...details, reason: "content_version_conflict", expected: refusal.expected ?? null, actual: refusal.actual ?? null },
-          help: `inspect the host's page with ${cliInvocation()} view read ${commandToken(registryId)} --out <new-file> --dir ${commandToken(binding.path)}, merge your change into it, then re-run with --expected-version ${refusal.actual ? commandToken(refusal.actual) : commandLiteral("<version>")}`,
+          help: `inspect the host's page with ${cliInvocation()} view read ${commandToken(registryId)} --out <new-file> --dir ${commandToken(binding.path)}, merge your change into it, then re-run with the --expected-version it prints`,
         });
       }
       return new CliError("CONFLICT", `the View registration '${registryId}' changed on ${binding.origin} while this command ran: nothing changed`, {
@@ -573,12 +573,13 @@ async function createRefusalError(refusal: HostedViewContentRefusal, connection:
     case "version_conflict": {
       const target = refusal.target ?? "registry";
       const what = target === "content" ? `page views/${context.name}.html` : `record ${registryId}`;
-      const update = target === "content" && refusal.actual
-        ? `${cliInvocation()} view update ${commandToken(registryId)} --expected-version ${commandToken(refusal.actual)} --file ${commandToken(context.file)} --dir ${commandToken(binding.path)}`
-        : `${cliInvocation()} view read ${commandToken(registryId)} --dir ${commandToken(binding.path)} prints the page version, then ${cliInvocation()} view update ${commandToken(registryId)} --expected-version <version> --file ${commandToken(context.file)}`;
+      // No record of this name was found, so `view read` and `view update` by it do not reach the page.
+      const help = target === "content"
+        ? "choose another name for the new View"
+        : `to change an existing View's page: ${cliInvocation()} view read ${commandToken(registryId)} --dir ${commandToken(binding.path)} prints the page version, then ${cliInvocation()} view update ${commandToken(registryId)} --expected-version <version> --file ${commandToken(context.file)}`;
       return new CliError("CONFLICT", `a View or file named ${context.name} already exists on ${binding.origin} (${target === "content" ? "content" : "registry"}: the ${what}${refusal.actual ? `, version ${refusal.actual}` : ""})${outcome}`, {
         details: { ...details, reason: "already_exists", target, actual: refusal.actual ?? null },
-        help: `to change an existing View's page: ${update}`,
+        help,
       });
     }
     case "concurrent_change":
@@ -695,7 +696,7 @@ async function settle(
   }
   throw new CliError("CONFLICT", `the host's page for '${registryId}' is ${current.version}: neither the page sent (${context.sent}) nor the version expected (${context.expected})`, {
     details: { reason: "content_version_conflict", write_state: "not_applied", registry_id: registryId, expected: context.expected, actual: current.version, sent: context.sent },
-    help: `inspect the host's page with ${cliInvocation()} view read ${commandToken(registryId)} --out <new-file> --dir ${commandToken(binding.path)}, merge your change into it, then re-run with --expected-version ${commandToken(current.version)}`,
+    help: `inspect the host's page with ${cliInvocation()} view read ${commandToken(registryId)} --out <new-file> --dir ${commandToken(binding.path)}, merge your change into it, then re-run with the --expected-version it prints`,
   });
 }
 

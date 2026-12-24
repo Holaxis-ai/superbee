@@ -1478,9 +1478,8 @@ exit 0
 == 33 delete-malformed: superbee delete --doc-key docs/broken-yaml.md --expected-version {{version:docs/broken-yaml.md}}
 exit 0
 -- stdout
-| delete: deleted
-| route: doc
-| key: docs/broken-yaml.md
+| doc: deleted
+| id: docs/broken-yaml
 | deleted: true
 | help[1]: npx --no-install superbee list
 -- stderr: empty

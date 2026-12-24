@@ -12,6 +12,7 @@ import { RemoteError } from "@superbee/core";
 import { digestOf, projectionPathExact as blobPathSafe, findFilePathCollision, prepareBlobStage, installBlobStage, finishBlobStage, orphanBlobStages, type BlobFileIdentity, type BlobStagePlan, UnsafePlacementError } from "./projection.js";
 import { readRegularFileNoFollowSync } from "../nofollow-read.js";
 import { commandToken } from "../command-text.js";
+import { cliInvocation } from "../invocation.js";
 
 export const BLOB_SYNC_META_KEY = "hosted.blob-sync.v1";
 export interface BlobSyncEntry {
@@ -557,7 +558,7 @@ export async function admitOfflineBlob(options: {
       // A replacement over the host's recorded head is the explicit form of `sync --resolve keep`.
       const recorded = conflict.evidence.actual;
       if (input.operation === "delete" || recorded === null || input.expectedVersion !== recorded) {
-        throw new CliError("CONFLICT", `${input.key} has a version conflict: the host recorded ${recorded === null ? "a deletion" : `version ${recorded} (${conflict.evidence.actualContentType})`}; nothing was admitted`, { details: { reason: "blob_conflict", key: input.key, request_id: conflict.evidence.requestId, expected: conflict.evidence.expected, actual: recorded, actual_content_type: conflict.evidence.actualContentType, submitted: false }, help: input.operation === "promote" && recorded !== null ? `promote with --expected-version ${commandToken(recorded)}, or run sync --resolve keep|take --doc ${commandToken(input.key)} --dir ${commandToken(binding.path)}` : `sync --resolve keep|take --doc ${commandToken(input.key)} --dir ${commandToken(binding.path)}` });
+        throw new CliError("CONFLICT", `${input.key} has a version conflict: the host recorded ${recorded === null ? "a deletion" : `version ${recorded} (${conflict.evidence.actualContentType})`}; nothing was admitted`, { details: { reason: "blob_conflict", key: input.key, request_id: conflict.evidence.requestId, expected: conflict.evidence.expected, actual: recorded, actual_content_type: conflict.evidence.actualContentType, submitted: false }, help: `${recorded === null ? "" : `${cliInvocation()} pull --doc-key ${commandToken(input.key)} --from-host --out <new-file> --dir ${commandToken(binding.path)} reads the host's file; `}${cliInvocation()} sync --inspect --doc ${commandToken(input.key)} --dir ${commandToken(binding.path)} prints the commands that settle it` });
       }
       await resolveBlobConflict({ folder: binding.path, store, scope, key: input.key, choice: "keep" });
       snapshot = await readBlobSyncState(store, input.key, scope); entry = snapshot.map.entries.find(row => row.key === input.key);

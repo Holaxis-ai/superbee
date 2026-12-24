@@ -2366,7 +2366,7 @@ test("blob keep after the host moved again conflicts again, overwrites nothing, 
 test("promote --expected-version of the recorded host version resolves keep and commits under a new id; a stale one is refused", async () => {
   const f = await blobConflict(), calls = f.wire.calls.length;
   await assert.rejects(promote([f.file, "--doc-key", f.key, "--dir", f.h.folder, "--expected-version", digestOf(f.base)], commandDeps(f.h, f.wire)),
-    (error: unknown) => error instanceof CliError && error.code === "CONFLICT" && error.details?.reason === "blob_conflict" && String(error.message).includes(digestOf(f.theirs)));
+    (error: unknown) => error instanceof CliError && error.code === "CONFLICT" && error.details?.reason === "blob_conflict" && String(error.message).includes(digestOf(f.theirs)) && !error.help!.includes(digestOf(f.theirs)) && / sync --inspect --doc /.test(error.help!));
   assert.equal(f.wire.calls.length, calls);
   assert.equal((await outstandingBlobRows(f.h)).filter(row => row.state === "conflict").length, 1);
   const output: string[] = [];

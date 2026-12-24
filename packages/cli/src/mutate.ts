@@ -9,8 +9,7 @@
  * `documents.delete.v1` (`runDelete`), and a whole document is created or replaced with
  * `documents.create.v1` or `documents.replace.v1` (`runWholeWrite`): the operations hosted and the
  * local app run too. A command's run step calls `runWholeWrite`, `runUpdate`, `runVerify` or
- * `runDelete`, which word nothing; its print step words their failures with `mutationCliError` or
- * `deleteCliError`. `deleteMutatedDoc` does both at once.
+ * `runDelete`, which word nothing; its print step words their failures (`mutationCliError`).
  */
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -164,30 +163,6 @@ export async function runDelete(opts: { bundle: Bundle; id: ConceptId; expectedV
       throw operationFailure(error);
     }
   }
-}
-
-/** The CLI error for a failed delete: a version conflict in the verb's words, anything else classified. */
-export function deleteCliError(error: unknown, staleHead: (error: VersionConflict) => CliError): CliError {
-  if (error instanceof VersionConflict) return staleHead(error);
-  return classifyBundleError(error);
-}
-
-/** {@link runDelete} worded for the CLI, firing the verb's post-persist hook after a deletion. */
-export async function deleteMutatedDoc(opts: {
-  bundle: Bundle;
-  id: ConceptId;
-  expectedVersion?: Version;
-  staleHead: (error: VersionConflict) => CliError;
-  onPersisted?: () => void | Promise<void>;
-}): Promise<boolean> {
-  let deleted: boolean;
-  try {
-    deleted = await runDelete(opts);
-  } catch (error) {
-    throw deleteCliError(error, opts.staleHead);
-  }
-  if (deleted) await firePostPersist(opts.onPersisted);
-  return deleted;
 }
 
 /** What a document write run through an operation saved: Core's result with its Kind warnings

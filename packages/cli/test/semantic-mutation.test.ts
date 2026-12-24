@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MemoryBackend, readDocVersioned, writeDocVersioned, type DeleteOptions, type OkfDocument, type WriteOptions, type Version, type Bundle } from "@superbee/core";
-import { deleteMutatedDoc, runUpdate, runWholeWrite } from "../src/mutate.js";
-import { CliError } from "../src/errors.js";
+import { MemoryBackend, readDocVersioned, writeDocVersioned, type DeleteOptions, type OkfDocument, type WriteOptions, type Version, type Bundle, VersionConflict } from "@superbee/core";
+import { firePostPersist, runDelete, runUpdate, runWholeWrite } from "../src/mutate.js";
 
 class RaceBackend extends MemoryBackend {
   race?: OkfDocument;
@@ -30,8 +29,8 @@ for (const semantic of [true, false]) test(`${semantic ? "semantic assignment" :
 // caller's, or for an unconditional delete the one the command read just before. A stale version
 // is refused at the operation's read, before the store is asked to remove anything. The store is
 // asked with the edition the operation checked (this root declares none: 0.1).
-for (const row of ["unconditional", "matching", "stale", "absent-with-token", "backend-failure", "throwing-hook", "unsupported-edition"] as const) {
-  test(`document deletion seam: ${row} removes only at a read version and calls hooks for persisted deletes`, async () => {
+for (const row of ["unconditional", "matching", "stale", "absent-with-token", "backend-failure", "unsupported-edition"] as const) {
+  test(`document deletion seam: ${row} removes only at a read version`, async () => {
     class DeleteBackend extends MemoryBackend {
       calls: Array<DeleteOptions | undefined> = [];
       editionReads = 0;
@@ -54,25 +53,22 @@ for (const row of ["unconditional", "matching", "stale", "absent-with-token", "b
     await backend.write(id, { id, frontmatter: { type: "Note", title: "Newest" }, body: "latest" });
     const newest = (await backend.versions(id))[0]!.version;
     if (row === "absent-with-token") await MemoryBackend.prototype.delete.call(backend, id);
-    const expectedVersion = row === "unconditional" || row === "throwing-hook" || row === "backend-failure"
+    const expectedVersion = row === "unconditional" || row === "backend-failure"
       ? undefined : row === "matching" || unsupported ? newest : head;
-    let hooks = 0;
-    const stale = new CliError("STALE_HEAD", "caller-specific conflict", { help: "caller fix" });
-    const run = () => deleteMutatedDoc({ bundle: { root: "/unused", backend }, id, expectedVersion,
-      staleHead: error => { assert.equal(error.expected, head); assert.equal(error.actual, newest); return stale; },
-      onPersisted: () => { hooks++; if (row === "throwing-hook") throw new Error("bookkeeping unavailable"); },
-    });
-    if (row === "stale") await assert.rejects(run, error => error === stale);
-    else if (row === "backend-failure") await assert.rejects(run, (error: unknown) => error instanceof CliError && error.code === "RUNTIME" && /backend unavailable/.test(error.message));
-    else if (unsupported) await assert.rejects(run, { code: "USAGE", message: /declares OKF edition '9.9', which this version of Superbee does not know/ });
+    const run = () => runDelete({ bundle: { root: "/unused", backend }, id, expectedVersion });
+    if (row === "stale") await assert.rejects(run, (error: unknown) => error instanceof VersionConflict && error.expected === head && error.actual === newest);
+    else if (row === "backend-failure") await assert.rejects(run, /backend unavailable/);
+    else if (unsupported) await assert.rejects(run, /declares OKF edition '9.9', which this version of Superbee does not know/);
     else assert.equal(await run(), row !== "absent-with-token");
     // Core's gate, the operation's gate, and each read of a present document (a memory store reads
     // the edition to parse one): the operation's, and the command's own when the caller gave none.
     const documentReads = row === "absent-with-token" ? 0 : expectedVersion === undefined ? 2 : 1;
     assert.equal(backend.editionReads, unsupported ? 1 : 2 + documentReads);
     assert.deepEqual(backend.calls, unsupported || row === "stale" ? [] : [{ expectedVersion: expectedVersion ?? newest, expectedEdition: "0.1" }]);
-    const persisted = row === "unconditional" || row === "matching" || row === "throwing-hook";
-    assert.equal(hooks, persisted ? 1 : 0);
     assert.equal((await backend.versions(id)).length, row === "stale" || row === "backend-failure" || unsupported ? 2 : 0);
   });
 }
+
+test("a failing post-persist hook never fails the write it follows", async () => {
+  await firePostPersist(() => { throw new Error("bookkeeping unavailable"); });
+});

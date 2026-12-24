@@ -165,7 +165,7 @@ test("view update: a content conflict names the host's version and how to look b
   assert.equal(error.details?.actual, pageVersion("<p>someone else</p>"));
   assert.match(error.message, /nothing changed/);
   assert.match(error.help ?? "", /view read views-registry\/board --out <new-file>/);
-  assert.match(error.help ?? "", new RegExp(`--expected-version ${pageVersion("<p>someone else</p>")}`));
+  assert.doesNotMatch(error.help ?? "", new RegExp(pageVersion("<p>someone else</p>")), "a version nobody read is not handed over");
   assert.equal(sentUpdates(h).length, 1, "sent once, never resent");
 });
 
@@ -475,12 +475,13 @@ test("view create: a View or page of that name already exists: CONFLICT naming i
   assert.equal(taken.details?.target, "registry");
   assert.match(taken.message, /a View or file named board already exists .*\(registry: the record views-registry\/board, version sha256:[0-9a-f]{64}\): nothing was saved/);
   assert.match(taken.help ?? "", /view read views-registry\/board .* view update views-registry\/board --expected-version <version>/);
-  // A page at the key with no record (an orphan): the content target, and the update pinned to it.
+  // A page at the key with no record (an orphan): the content target. No View command reaches it.
   h.host.viewPages.set("views-registry/orphan", { key: "views/orphan.html", contentType: "text/html", html: "<p>orphan</p>" });
   const orphan = await rejects(run(h, ["create", "orphan", "--title", "Orphan", "--file", path.join(h.cwd, "board.html")]));
   assert.equal(orphan.details?.target, "content");
   assert.match(orphan.message, /\(content: the page views\/orphan\.html, version /);
-  assert.match(orphan.help ?? "", new RegExp(`view update views-registry/orphan --expected-version ${pageVersion("<p>orphan</p>")}`));
+  assert.match(orphan.help ?? "", /^choose another name/);
+  assert.equal((await rejects(run(h, ["read", "views-registry/orphan"]))).code, "NOT_FOUND");
   assert.equal(h.host.viewCreates.length, 0);
 });
 
