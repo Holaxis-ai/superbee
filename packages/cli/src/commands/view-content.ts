@@ -573,9 +573,9 @@ async function createRefusalError(refusal: HostedViewContentRefusal, connection:
     case "version_conflict": {
       const target = refusal.target ?? "registry";
       const what = target === "content" ? `page views/${context.name}.html` : `record ${registryId}`;
-      // A content conflict is a page no View record names, so neither `view read` nor `view update` reaches it.
+      // No record of this name was found, so `view read` and `view update` by it do not reach the page.
       const help = target === "content"
-        ? "choose another name: no View uses this page, so it cannot be read or updated here"
+        ? "choose another name for the new View"
         : `to change an existing View's page: ${cliInvocation()} view read ${commandToken(registryId)} --dir ${commandToken(binding.path)} prints the page version, then ${cliInvocation()} view update ${commandToken(registryId)} --expected-version <version> --file ${commandToken(context.file)}`;
       return new CliError("CONFLICT", `a View or file named ${context.name} already exists on ${binding.origin} (${target === "content" ? "content" : "registry"}: the ${what}${refusal.actual ? `, version ${refusal.actual}` : ""})${outcome}`, {
         details: { ...details, reason: "already_exists", target, actual: refusal.actual ?? null },

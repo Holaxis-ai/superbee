@@ -10,7 +10,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -201,6 +201,17 @@ test("delete --doc-key <x>.md: routes as a DOC, removes it, and it is genuinely 
     await assert.rejects(() => readDoc({ root: dir }, "concepts/a"));
   } finally {
     await cleanup();
+  }
+});
+
+test("delete --doc-key names exactly that file, also beside a document whose own name ends in .md", async () => {
+  for (const [key, left] of [["x.md", "x.md.md"], ["x.md.md", "x.md"]] as const) {
+    const { dir, cleanup } = await makeBundle();
+    try {
+      for (const file of ["x.md", "x.md.md"]) await writeFile(path.join(dir, file), "---\ntype: Note\n---\n");
+      assert.equal((await runDelete(["--doc-key", key, "--dir", dir])).deleted, true);
+      assert.deepEqual((await readdir(dir)).filter((file) => file.startsWith("x")), [left]);
+    } finally { await cleanup(); }
   }
 });
 
