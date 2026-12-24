@@ -67,7 +67,7 @@ test("Core's concept-id rule is the one the copy was made from: any edit to it f
   );
   assert.equal(functions.length, 2, "Core's assertSafeConceptId and assertPortablePath, in paths.ts");
   const hash = createHash("sha256").update(functions.map((node) => node.getText(source)).join("\n")).digest("hex");
-  assert.equal(hash, "766b300b8aa70a5928474aeb4c5cec27e37d443d9ac1450bc05115a48f1eb901", "Core's concept-id rule changed: update src/contract-rules.ts");
+  assert.equal(hash, "04124b223de2477d49ccf057c1edcaf03daa05b46c41293da6900cd0e319db13", "Core's concept-id rule changed: update src/contract-rules.ts");
 });
 
 test("the bundle-id rule agrees with Core's", () => {

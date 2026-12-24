@@ -62,9 +62,9 @@ import path from "node:path";
 
 import {
   MalformedDocumentError,
+  classifyBundlePath,
   conceptIdFromPath,
   isIdentityTempName,
-  isReservedFile,
   mutationActorFromFrontmatter,
   parseMarkdown,
 } from "@superbee/core";
@@ -1836,9 +1836,9 @@ function fmString(v: unknown): string {
   return typeof v === "string" && v.trim().length > 0 ? v.trim() : UNKNOWN;
 }
 
-/** True when a repo-relative path is a concept document (a non-reserved `.md`). */
+/** True when a bundle-relative path is a concept document, as every reader of the bundle judges it. */
 export function isConceptDocPath(relPath: string): boolean {
-  return relPath.endsWith(".md") && !isReservedFile(relPath);
+  return classifyBundlePath(relPath).kind === "document";
 }
 
 /**
@@ -2053,7 +2053,7 @@ export interface CommitResult {
   subject?: string;
   /** The enriched per-doc changes that were committed (empty for a reserved-file-only commit). */
   docs: DocChange[];
-  /** Present when nothing was committed because a staged document's frontmatter does not parse. */
+  /** Present when nothing was committed because no reader of the board could read a staged document. */
   held?: HeldDocument[];
 }
 
@@ -2152,7 +2152,7 @@ export function stageAndCommit(boardPath: string, options: { deletedBy?: string;
   // from the outgoing HEAD version.
   const changed = docRows(rows);
   const texts = readTextsAt(boardPath, changed.map(({ relPath, verb }) => `${verb === "deleted" ? "HEAD" : ":0"}:${relPath}`));
-  const held = malformedAmong(changed, texts);
+  const held = [...malformedAmong(changed, texts), ...newBadNames(rows)];
   if (held.length > 0) {
     mustGit(boardPath, ["reset", "-q"]);
     return { committed: false, docs: [], held };
@@ -2198,14 +2198,15 @@ export interface HeldDocument {
   id: string;
   /** Its path, relative to the board worktree. */
   relPath: string;
-  /** Always `malformed_frontmatter` today: the YAML between the `---` lines does not parse. */
-  reason: "malformed_frontmatter";
-  /** The parser's first line, e.g. where the YAML broke. */
+  /** The YAML between the `---` lines does not parse, or no document can have the file's name. */
+  reason: "malformed_frontmatter" | "bad_name";
+  /** The parser's first line, e.g. where the YAML broke, or what is wrong with the name. */
   detail: string;
 }
 
 /**
- * Added or edited documents in the board worktree whose frontmatter does not parse. Reads the
+ * Added or edited documents in the board worktree whose frontmatter does not parse, and new files whose
+ * name no document can have. Reads the
  * worktree bytes `git add -A` would commit (`status -z`, every untracked file, no renames) without
  * touching the index or any file: sync uses it to hold everything outgoing before it stages, so a
  * malformed document never reaches the shared board, where it would break every reader. A symlink
@@ -2215,7 +2216,9 @@ export interface HeldDocument {
 export function malformedOutgoingDocuments(boardPath: string): HeldDocument[] {
   const held: HeldDocument[] = [];
   for (const { status: code, path: relPath } of readStatusRows(boardPath, { allUntracked: true })) {
-    if (code.includes("D") || !isConceptDocPath(relPath)) continue;
+    if (code.includes("D")) continue;
+    held.push(...newBadNames([{ letter: code === "??" ? "A" : code.charAt(0), relPath }]));
+    if (!isConceptDocPath(relPath)) continue;
     const file = path.join(boardPath, relPath);
     const content = readRegularFile(file);
     if (content === null) continue;
@@ -2278,14 +2281,25 @@ function readBundleEntry(file: string, symlink: boolean): Buffer {
 }
 
 /**
- * Documents a push would publish whose frontmatter does not parse: those added or changed between
- * `base` and `ref` (normally `origin/board` and `HEAD`), read at `ref`. Catches a malformed
- * document already in an unpushed local commit (made by hand, or by an older client whose push
- * failed), which the worktree check cannot see.
+ * What a push would publish and must not: documents added or changed between `base` and `ref`
+ * (normally `origin/board` and `HEAD`) whose frontmatter at `ref` does not parse, and files added
+ * under a name no document can have. Catches one already in an unpushed local commit (made by hand,
+ * or by an older client whose push failed), which the worktree check cannot see.
  */
 export function malformedCommittedDocuments(boardPath: string, base: string, ref: string): HeldDocument[] {
   const rows = nameStatusRows(mustGit(boardPath, ["diff", "--name-status", "--no-renames", "-z", base, ref]));
-  return malformedDocumentsIn(boardPath, rows, ref);
+  return [...malformedDocumentsIn(boardPath, rows, ref), ...newBadNames(rows)];
+}
+
+/**
+ * The files among `rows` that are new under a name no document can have. One the board already has
+ * is let be, so that it can be edited, renamed or removed.
+ */
+function newBadNames(rows: Array<{ letter: string; relPath: string }>): HeldDocument[] {
+  return rows.flatMap(({ letter, relPath }) => {
+    const file = classifyBundlePath(relPath);
+    return letter === "A" && file.kind === "bad_name" ? [{ id: file.id, relPath, reason: file.kind, detail: file.reason }] : [];
+  });
 }
 
 /** The added or edited concept documents among `rows` whose frontmatter at `rev` does not parse. */

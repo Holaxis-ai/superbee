@@ -289,6 +289,23 @@ test("successful and missing document/blob HEAD responses remain bodyless with t
   }
 });
 
+test("GET /docs with malformed=skip names a file no document can be called, and serves the rest", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "wire-docs-names-"));
+  try {
+    await mkdir(path.join(root, "notes", "spec.md"), { recursive: true });
+    for (const file of ["good.md", "spec.md/part.md"]) await writeFile(path.join(root, "notes", file), "---\ntype: Concept\n---\nfine\n");
+    const router = createRouter({ capabilities: CAPABILITIES, resolveContext: () => ({ backend: new FilesystemBackend(root), attribution: { actor: "test" } }) });
+    const list = await router(request(`/v0/bundles/${BUNDLE_A}/docs?malformed=skip`));
+    assert.equal(list.status, 200);
+    const body = (await list.json()) as { docs: Array<{ id: string }>; skipped: Array<{ id: string; reason: string }> };
+    assert.deepEqual([body.docs.map((row) => row.id), body.skipped.map((row) => row.id)], [["notes/good"], ["notes/spec.md/part"]]);
+    assert.match(body.skipped[0]!.reason, /rename the file/);
+    assert.ok((await router(request(`/v0/bundles/${BUNDLE_A}/docs`))).status >= 400, "a client that did not opt in is not given a short listing");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("GET /docs with malformed=skip names a document it may not read in skipped; without it the listing still fails", {
   // chmod cannot deny a read to root, and Windows ignores the mode.
   skip: process.platform === "win32" || process.getuid?.() === 0,

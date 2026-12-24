@@ -183,10 +183,7 @@ export async function selectLocalInventory(store: StorageBackend, inventory: Hea
     for (const head of data.heads) schema.documents.element.parse(head);
     // Local paths, including skipped ones, need not fit in a wire cursor.
     const reason = schema.skipped.unwrap().element.shape.reason;
-    for (const row of data.skipped) {
-      assertStoredId(row.id);
-      reason.parse(row.reason);
-    }
+    for (const row of data.skipped) reason.parse(row.reason);
     checkActive(context);
     return { ok: true as const, operationId, data };
   } catch (error) {

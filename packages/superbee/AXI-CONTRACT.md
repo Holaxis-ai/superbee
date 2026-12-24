@@ -501,6 +501,13 @@ among the selected sources and targets. A target-only query still checks every p
 document fail with the same `RUNTIME` error. Editing its frontmatter in the file or
 `doc delete <id>` clears it.
 
+A `.md` file whose name no document can have (a backslash or a control character in it, or a folder
+named like `spec.md` above it) is such a document: its `reason` says to rename the file, and its `id`,
+the path without the `.md`, is one no command takes. A Git `sync` holds a new one as it holds broken
+frontmatter: it sends nothing, names the file in `held_documents` and exits 5. One already on the board
+stops nothing and can be edited, renamed or removed. Broken frontmatter in a hidden folder, which no read looks into, holds nothing. Evidence:
+`packages/core/test/bundle-path.test.ts`, `packages/cli/test/document-names.test.ts`.
+
 ## Document import
 
 `doc import` copies documents from a declared, bound bundle with new ids, rewritten links, a

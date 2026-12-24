@@ -156,7 +156,7 @@ exit 0
 |   work-items/second,Work Item,Second work item,""
 | skipped[1]{id,reason}:
 |   docs/broken-yaml,"unexpected end of the stream within a flow collection at line 2, column 1:"
-| help[3]: "1 document(s) skipped (unparseable frontmatter) — run `npx --no-install superbee doc read <id>` for the full error, then fix the YAML",npx --no-install superbee doc read <id>,npx --no-install superbee link show <id>
+| help[3]: "1 document(s) skipped (see each reason) — for frontmatter that does not parse, run `npx --no-install superbee doc read <id>` for the full error, then fix the YAML",npx --no-install superbee doc read <id>,npx --no-install superbee link show <id>
 -- stderr: empty
 -- files: unchanged
 
@@ -169,7 +169,7 @@ exit 0
 |   work-items/second,Second work item,in_progress,""
 | skipped[1]{id,reason}:
 |   docs/broken-yaml,"unexpected end of the stream within a flow collection at line 2, column 1:"
-| help[3]: "1 document(s) skipped (unparseable frontmatter) — run `npx --no-install superbee doc read <id>` for the full error, then fix the YAML",npx --no-install superbee doc read <id>,npx --no-install superbee link show <id>
+| help[3]: "1 document(s) skipped (see each reason) — for frontmatter that does not parse, run `npx --no-install superbee doc read <id>` for the full error, then fix the YAML",npx --no-install superbee doc read <id>,npx --no-install superbee link show <id>
 -- stderr: empty
 -- files: unchanged
 
@@ -181,7 +181,7 @@ exit 0
 |   legacy-tasks/first,First legacy task,todo
 | skipped[1]{id,reason}:
 |   docs/broken-yaml,"unexpected end of the stream within a flow collection at line 2, column 1:"
-| help[3]: "1 document(s) skipped (unparseable frontmatter) — run `npx --no-install superbee doc read <id>` for the full error, then fix the YAML",npx --no-install superbee doc read <id>,npx --no-install superbee link show <id>
+| help[3]: "1 document(s) skipped (see each reason) — for frontmatter that does not parse, run `npx --no-install superbee doc read <id>` for the full error, then fix the YAML",npx --no-install superbee doc read <id>,npx --no-install superbee link show <id>
 -- stderr: empty
 -- files: unchanged
 

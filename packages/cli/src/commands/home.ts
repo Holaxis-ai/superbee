@@ -957,16 +957,12 @@ export function buildHomeView(
       const advice: string[] = [];
       if (parse) {
         advice.push(
-          `a document whose frontmatter is invalid YAML is skipped by readers and sync publishes nothing until it parses: fix the ` +
-          `lines between the --- markers (quote a value that contains ': ')`,
+          `readers skip these documents, and sync may publish nothing until each is fixed as its reason says ` +
+          `(for invalid YAML, the lines between the --- markers: quote a value that contains ': ')`,
         );
       }
       if (denied) advice.push("a document whose reason is permission denied could not be read: make the file readable by your user");
-      bundleBlock.malformed_help = parse && !denied
-        ? `these documents' frontmatter is invalid YAML: readers skip them and sync publishes nothing until they parse — fix the ` +
-          `lines between the --- markers (quote a value that contains ': '), then confirm with ` +
-          `\`${deps.invocation()} status\``
-        : `${advice.join("; ")}; then confirm with \`${deps.invocation()} status\``;
+      bundleBlock.malformed_help = `${advice.join("; ")}; then confirm with \`${deps.invocation()} status\``;
     }
     bundleBlock.docs = summary.docs;
     bundleBlock.by_type = summary.byType;

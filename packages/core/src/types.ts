@@ -299,7 +299,11 @@ export interface StorageBackend {
   write(id: ConceptId, doc: OkfDocument, options?: WriteOptions): Promise<Version>;
   /** True when a concept document exists at `id`. */
   exists(id: ConceptId): Promise<boolean>;
-  /** Concept ids (reserved files excluded), optionally restricted to a bundle-relative `prefix`. */
+  /**
+   * Concept ids (reserved files excluded), optionally restricted to a bundle-relative `prefix`. A
+   * folder can hold a `.md` file whose name no document can have: its path without the `.md` is
+   * listed too, so that a scan reports it, and every other method refuses that id.
+   */
   list(prefix?: string): Promise<ConceptId[]>;
   /**
    * Version history for `id`, newest-first, or `[]` when the document does not exist.

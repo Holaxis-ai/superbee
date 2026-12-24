@@ -189,7 +189,7 @@ test("a raw edit that breaks a document's frontmatter comes back to the agent at
     );
     const decision = JSON.parse(out.join("")) as { decision: string; reason: string };
     assert.equal(decision.decision, "block");
-    assert.match(decision.reason, /invalid frontmatter \(notes\/broken\)/);
+    assert.match(decision.reason, /cannot be shared \(notes\/broken\)/);
     assert.match(decision.reason, /quote any value that contains ': '/);
     assert.equal(originBoardHead(topo), before, "the malformed document never reached the board");
   } finally {

@@ -238,7 +238,7 @@ test("--establish refuses a bundle holding a document with invalid frontmatter: 
 
     const { err } = await runSync(home, ["--establish", "--dir", topo.a.root]);
     assert.equal(err?.code, "USAGE");
-    assert.match(err!.message, /invalid YAML frontmatter \(notes\/bad\); nothing was published or moved/);
+    assert.match(err!.message, /1 document\(s\) cannot be published \(notes\/bad: .+\); nothing was published or moved/);
     assert.notEqual(
       gitTry(topo.origin, ["rev-parse", "--verify", "--quiet", `refs/heads/${BOARD_BRANCH}`]).status,
       0,
@@ -268,11 +268,11 @@ test("--establish refuses a bundle holding a document it may not read: says it c
 
     const { err } = await runSync(home, ["--establish", "--dir", topo.a.root]);
     assert.equal(err?.code, "USAGE");
-    assert.equal(
+    assert.match(
       err!.message,
-      "1 document(s) have invalid YAML frontmatter (notes/bad); 1 document(s) could not be read (notes/locked: permission denied (EACCES)); nothing was published or moved",
+      /^1 document\(s\) cannot be published \(notes\/bad: .+\); 1 document\(s\) could not be read \(notes\/locked: permission denied \(EACCES\)\); nothing was published or moved$/,
     );
-    assert.match(err!.help ?? "", /fix the lines between the --- markers .* and make those files readable by your user/);
+    assert.match(err!.help ?? "", /fix what each reason names .* and make those files readable by your user/);
     assert.notEqual(
       gitTry(topo.origin, ["rev-parse", "--verify", "--quiet", `refs/heads/${BOARD_BRANCH}`]).status,
       0,

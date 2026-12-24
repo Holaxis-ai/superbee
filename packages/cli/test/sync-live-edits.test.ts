@@ -608,7 +608,7 @@ test("sync: a document saved mid-sync with broken frontmatter is left in place, 
     const run = await withActionAtGitCall(`printf '%b' '${broken}' > '${path.join(board, ONE)}'`, " fetch --prune ", () => runSync(scene));
     assert.equal(run.acted, 1);
     assert.equal(run.result.err?.exitCode, 5, run.result.err?.message);
-    assert.match(run.result.err!.message, /tasks\/seed-one\.md changed while sync ran and its YAML frontmatter does not parse, so sync left it in place and did not pull/);
+    assert.match(run.result.err!.message, /tasks\/seed-one\.md changed while sync ran and cannot be shared \(.+\), so sync left it in place and did not pull/);
     assert.match(read(board, ONE), /LIVE/);
     assert.ok(boardHas(board, ONE, "MINE"));
   });

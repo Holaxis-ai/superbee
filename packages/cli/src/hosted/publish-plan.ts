@@ -25,11 +25,9 @@ import { readDocBytesAtRef, runGit } from "@superbee/board-git";
 import {
   assertSafeBlobKey,
   blobVersion,
-  assertSafeConceptId,
-  conceptIdFromPath,
+  classifyBundlePath,
   CONVENTION_TYPE,
   CONVENTIONS_PREFIX,
-  isReservedFile,
   InvalidInputError,
   MalformedDocumentError,
   matchesFilter,
@@ -351,7 +349,8 @@ export async function planPublish(
       skipped.push({ path: entry.rel, reason: "not a plain file" });
       continue;
     }
-    const reservedFile = isReservedFile(entry.rel);
+    const file = classifyBundlePath(entry.rel);
+    const reservedFile = file.kind === "reserved";
     if ((reservedFile || !entry.rel.endsWith(".md")) && unportableEntryPath(entry.rel)) {
       blockers.push({ path: entry.rel, reason: "unsafe_path", message: `${entry.rel} cannot be extracted from a portable archive. Rename it or move it outside the bundle.` });
       continue;
@@ -372,7 +371,7 @@ export async function planPublish(
       if (entry.rel !== "index.md") extras[entry.rel] = digest(bytes);
       continue;
     }
-    if (!entry.rel.endsWith(".md")) {
+    if (file.kind !== "document" && file.kind !== "bad_name") {
       try {
         assertSafeBlobKey(entry.rel);
       } catch (error) {
@@ -387,13 +386,11 @@ export async function planPublish(
       extras[entry.rel] = digest(bytes);
       continue;
     }
-    const id = conceptIdFromPath(entry.rel);
-    try {
-      assertSafeConceptId(id);
-    } catch (error) {
-      blockers.push({ path: entry.rel, reason: "unsafe_id", message: `${entry.rel} cannot be a document id (${(error as Error).message})` });
+    if (file.kind === "bad_name") {
+      blockers.push({ path: entry.rel, reason: "unsafe_id", message: `${JSON.stringify(entry.rel)}: ${file.reason}` });
       continue;
     }
+    const { id } = file;
     if (nonCanonicalDocumentId(id) !== null) {
       blockers.push({ path: entry.rel, reason: "document_id_not_canonical", message: `${entry.rel} is not in its canonical spelling (a segment starts or ends with a space or an invisible format character, holds a format character other than a joiner, is not NFC, or cannot be extracted from an archive); rename it` });
       continue;

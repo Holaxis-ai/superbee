@@ -505,8 +505,8 @@ async function assertNoMalformedDocuments(boardPath: string, inv: CommandPrefix)
   const problems: string[] = [];
   const fixes: string[] = [];
   if (malformed.length > 0) {
-    problems.push(`${malformed.length} document(s) have invalid YAML frontmatter (${malformed.map((row) => row.id).join(", ")})`);
-    fixes.push("fix the lines between the --- markers (quote any value that contains ': ')");
+    problems.push(`${malformed.length} document(s) cannot be published (${malformed.map((row) => `${row.id}: ${row.reason}`).join(", ")})`);
+    fixes.push("fix what each reason names (in YAML, the lines between the --- markers: quote any value that contains ': ')");
   }
   if (denied.length > 0) {
     problems.push(`${denied.length} document(s) could not be read (${denied.map((row) => `${row.id}: ${row.reason}`).join(", ")})`);

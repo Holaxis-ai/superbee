@@ -30,9 +30,10 @@ export function compareStorageKeys(a: string, b: string): number {
 /** Reject spellings that cannot remain the same key across storage and wire adapters. */
 function assertPortablePath(value: string, label: string): void {
   if (/[\u0000-\u001f\u007f]/u.test(value) || /^[a-z]:/i.test(value)) {
-    throw new InvalidInputError(`${label} must not contain controls or start with a drive prefix.`);
+    throw new InvalidInputError(`${label} must not contain controls or start with a drive prefix: ${JSON.stringify(value)}.`);
   }
-  if (value.includes("\\") || value.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) {
+  if (value.includes("\\")) throw new InvalidInputError(`${label} must not contain a backslash: ${JSON.stringify(value)}.`);
+  if (value.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) {
     throw new InvalidInputError(`${label} must be canonical and bundle-relative.`);
   }
 }
@@ -85,14 +86,48 @@ export function hasMarkdownExtension(name: string): boolean {
   return name.toLowerCase().endsWith(".md");
 }
 
-/** Where a bundle-relative path sits relative to the filesystem walk. */
+/**
+ * What a directory watcher needs to know about a path: `markdown` in any letter case, since renaming
+ * `a.md` to `a.MD` removes a document.
+ */
 export type WalkPathClass = "hidden" | "markdown" | "other";
 
-/** Classify a bundle-relative path by the walk's own rules: any hidden segment hides it, then the final segment's extension decides. */
-export function classifyWalkPath(relPath: string): WalkPathClass {
-  const segments = toPosix(relPath).split("/").filter((segment) => segment !== "");
-  if (segments.some(isHiddenWalkEntry)) return "hidden";
-  return hasMarkdownExtension(segments.at(-1) ?? "") ? "markdown" : "other";
+/** What a file in a bundle is, by its path alone; see {@link classifyBundlePath}. */
+export type BundlePath =
+  | { readonly kind: "document"; readonly id: ConceptId }
+  /**
+   * A `.md` file whose name no document can have. `id` is its path without the `.md`, as a listing
+   * names it, and every store refuses that id; `reason` is what a reader reports for the file.
+   */
+  | { readonly kind: "bad_name"; readonly id: string; readonly reason: string }
+  | { readonly kind: "hidden" | "reserved" | "other" };
+
+/**
+ * The one answer to what a file in a bundle is: a document, hidden, a reserved OKF file, a `.md`
+ * file whose name no document can have, or another file. `relPath` is the exact path on disk,
+ * joined with `/`: a backslash in it is part of a name, never a separator. Listings, Git sync and
+ * the publish plan ask this, so none can share or skip a file that another reads differently.
+ */
+export function classifyBundlePath(relPath: string): BundlePath {
+  const segments = relPath.split("/");
+  const name = segments[segments.length - 1]!;
+  if (segments.some(isHiddenWalkEntry)) return { kind: "hidden" };
+  if ((RESERVED_FILENAMES as readonly string[]).includes(name)) return { kind: "reserved" };
+  if (!name.endsWith(".md")) return { kind: "other" };
+  const id = relPath.slice(0, -".md".length);
+  const reason = badDocumentName(id);
+  return reason === undefined ? { kind: "document", id } : { kind: "bad_name", id, reason };
+}
+
+/** Why no document can have this id, as {@link assertSafeConceptId} judges it, or undefined for one that can. */
+export function badDocumentName(id: string): string | undefined {
+  try {
+    assertSafeConceptId(id);
+    return undefined;
+  } catch (error) {
+    if (error instanceof InvalidInputError) return `rename the file, since no document can have its name: ${error.message}`;
+    throw error;
+  }
 }
 
 /**

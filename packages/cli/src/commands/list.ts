@@ -436,7 +436,7 @@ export async function list(argv: string[], deps: Partial<ListCliDeps> = {}): Pro
     const unencodable = skipped.filter(row => row.reason === QUERY_UNENCODABLE_HEAD_REASON).length;
     if (skipped.length > denied + oversized + unencodable) {
       help.push(
-        `${skipped.length - denied - oversized - unencodable} document(s) skipped (unparseable frontmatter) — run \`${readHelp()}\` for the full error, then fix the YAML`,
+        `${skipped.length - denied - oversized - unencodable} document(s) skipped (see each reason) — for frontmatter that does not parse, run \`${readHelp()}\` for the full error, then fix the YAML`,
       );
     }
     if (oversized > 0) help.push(`${oversized} document(s) skipped (frontmatter too large to list) — read each with \`${readHelp()}\``);

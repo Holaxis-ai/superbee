@@ -248,6 +248,7 @@ export type {
 // Pure, unit-testable path / link / note / freshness helpers.
 export {
   RESERVED_FILENAMES,
+  classifyBundlePath,
   isReservedFile,
   conceptIdFromPath,
   pathFromConceptId,
@@ -260,7 +261,7 @@ export {
   nonCanonicalSpelling,
 } from "./paths.js";
 export { nonCanonicalDocumentId } from "./new-document-id.js";
-export type { NonCanonicalDocumentId, WalkPathClass } from "./paths.js";
+export type { BundlePath, NonCanonicalDocumentId, WalkPathClass } from "./paths.js";
 
 export {
   extractMarkdownLinks,

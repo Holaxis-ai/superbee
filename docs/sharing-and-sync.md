@@ -64,6 +64,10 @@ Establishment appends both recognized bundle directories (`.superbee/` and the o
 `.agentstate-lite/`) to the root `.gitignore` and reports that uncommitted edit. Ordinary sync makes
 the same reported repair when it finds either entry missing.
 
+A new `.md` file whose name no document can have, such as one with a backslash in it or in a folder
+named like `spec.md`, is held like a document with broken frontmatter: `sync` sends nothing, names the
+file and exits 5. Rename it and sync again.
+
 ## Conflicts
 
 When a document changed on both sides, sync converges: your teammate's version is kept, and yours

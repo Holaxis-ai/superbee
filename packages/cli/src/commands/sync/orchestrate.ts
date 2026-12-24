@@ -850,9 +850,9 @@ const SYNC_MOVE_ATTEMPTS = 5;
 /** A document saved while sync ran cannot be committed, and a teammate changed it too. */
 function heldWhilePulling(held: readonly HeldDocument[]): CliError {
   const files = held.map((doc) => doc.relPath).join(", ");
-  return new CliError("CONFLICT", `${files} changed while sync ran and its YAML frontmatter does not parse, so sync left it in place and did not pull`, {
+  return new CliError("CONFLICT", `${files} changed while sync ran and cannot be shared (${held.map((doc) => doc.detail).join("; ")}), so sync left it in place and did not pull`, {
     details: { held: held.map((doc) => doc.id) },
-    help: `fix the lines between the --- markers of ${files}, then re-run sync`,
+    help: `fix ${files}, then re-run sync`,
   });
 }
 
@@ -1018,8 +1018,8 @@ async function receiptPhase(
 }
 
 /**
- * A sync with an outgoing document whose frontmatter does not parse. Publishing it would break
- * every reader of the shared board, so nothing outgoing moves: no commit, no push, no file set
+ * A sync with an outgoing document that no reader of the shared board could read: its frontmatter does
+ * not parse, or no document can have its name. Nothing outgoing moves: no commit, no push, no file set
  * aside. Incoming changes still arrive when the board fast-forwards (Git itself refuses a
  * fast-forward that would overwrite a local edit). The receipt names each held document with the
  * fix, and the run exits 5 so the turn-end hook hands it back to the writer.
@@ -1047,17 +1047,17 @@ function reportHeld(
   if (notPulled) receipt.pull = `not pulled (${notPulled}); the next sync after the fix pulls`;
   if (run.settledClaims?.length) receipt.lost_claims_settled = cap(run.settledClaims.map((claim) => ({ ...claim })), run.limit);
   receipt.held_documents = held.map((doc) => ({ id: doc.id, path: doc.relPath, reason: doc.reason, detail: doc.detail }));
-  const fix = `fix the lines between the --- markers of ${held.map((doc) => doc.relPath).join(", ")} ` +
-    `(quote any value that contains ': '), check with ${run.inv} status, then run ${run.inv} sync`;
+  const fix = `fix what each detail names in ${held.map((doc) => doc.relPath).join(", ")} ` +
+    `(in the lines between the --- markers, quote any value that contains ': '), check with ${run.inv} status, then run ${run.inv} sync`;
   receipt.held_help =
-    `not published: the YAML frontmatter of these documents does not parse, and publishing it would ` +
-    `break every reader of the board, so this sync sent nothing. Your files are untouched; ${fix}` +
+    `not published: no reader of the board could read these documents, so this sync sent nothing. ` +
+    `Your files are untouched; ${fix}` +
     (where === "committed locally" ? " (the fix is committed on top and both go out together)" : "");
   const envelope = syncEnvelope("git", { received: delta.originDelta.length, held: held.length, next: [`${run.inv} sync`] });
   run.stdout(render(withSyncEnvelope(receipt, envelope), run.mode));
   throw new CliError(
     "CONFLICT",
-    `${held.length} document(s) have invalid frontmatter (${held.map((doc) => doc.id).join(", ")}); nothing was published`,
+    `${held.length} document(s) cannot be shared (${held.map((doc) => doc.id).join(", ")}); nothing was published`,
     { help: fix, details: { held: held.map((doc) => doc.id) }, handled: true },
   );
 }

@@ -80,7 +80,7 @@ test("path agreement: a conflict reports each document's own identity", async ()
 test("path agreement: status preserves rename counts while outgoing and commit use path identities", async () => {
   const topo = await makeTwoCloneTopology();
   try {
-    const from = "notes/old\tname.md"; const to = "notes/new\nname.md";
+    const from = "notes/old\tname.md"; const to = "notes/new  näme.md";
     await writeFile(path.join(topo.a.board, from), content("same bytes"));
     commitBoard(topo.a, "rename base");
     git(topo.a.board, ["config", "status.renames", "true"]);
@@ -96,8 +96,9 @@ test("path agreement: status preserves rename counts while outgoing and commit u
     assert.deepEqual(statusRows(topo.a.board).sort((a, b) => a.path.localeCompare(b.path)),
       [{ status: "D", path: from }, { status: "A", path: to }].sort((a, b) => a.path.localeCompare(b.path)));
     assert.equal(countUncommitted(topo.a.board), 2, "disabled native rename detection retains two rows");
-    assert.deepEqual(stageAndCommit(topo.a.board).docs.map((doc) => [doc.docId, doc.verb]).sort(),
-      [[entry(from), "deleted"], [entry(to), "added"]].sort());
+    // No document can have the old name, which the board got by hand: renaming it adds one.
+    assert.deepEqual(stageAndCommit(topo.a.board).docs.map((doc) => [doc.docId, doc.verb]), [[entry(to), "added"]]);
+    assert.equal(countUncommitted(topo.a.board), 0);
   } finally { await topo.cleanup(); }
 });
 
