@@ -1751,6 +1751,27 @@ test("an expired discovery budget stops nested Git probes without affecting conc
   await assert.rejects(expired, (err) => isBoardGitError(err) && err.details?.reason === "timeout");
 });
 
+test("runGit: a path is one exact name unless the caller says patterns, and no hook hears of it", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "aslite-exact-names-"));
+  try {
+    git(dir, ["init", "-q", "-b", "main", "."]);
+    for (const name of ["[x].md", "x.md"]) writeFileSync(path.join(dir, name), "text\n");
+    git(dir, ["add", "[x].md", "x.md"]);
+    git(dir, ["commit", "-qm", "both"]);
+    const listed = (options?: { pathPatterns: true }) => runGit(dir, ["ls-files", "--", "[x].md"], options).stdout.trim().split("\n");
+    assert.deepEqual(listed(), ["[x].md"]);
+    assert.deepEqual(listed({ pathPatterns: true }), ["[x].md", "x.md"]);
+    writeFileSync(path.join(dir, ".git", "hooks", "post-checkout"), "#!/bin/sh\ngit ls-files '*.md' > seen\n", { mode: 0o755 });
+    assert.equal(runGit(dir, ["restore", "--", "[x].md"]).status, 0);
+    assert.equal(readFileSync(path.join(dir, "seen"), "utf8"), "[x].md\nx.md\n");
+    writeFileSync(path.join(dir, "x.md"), "unsent\n");
+    assert.notEqual(runGit(dir, ["restore", "--", ""]).status, 0, "an empty name is refused, not every file");
+    assert.equal(readFileSync(path.join(dir, "x.md"), "utf8"), "unsent\n");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 // ── time-box floor: non-positive timeoutMs never reaches spawnSync (PR#24 review, MEDIUM) ─
 
 test("runGit timeoutMs <= 0: immediate TRANSIENT classification, NO child process spawned", async () => {

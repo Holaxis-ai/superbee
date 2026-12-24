@@ -292,6 +292,40 @@ test("--resolve take restores the teammate's version over an edit made since the
   }
 });
 
+test("--resolve take settles the named document only, whatever its name would match as a pattern", async () => {
+  const topo = await makeTwoCloneTopology();
+  const homes = await Promise.all(["a", "b"].map((who) => mkdtemp(path.join(tmpdir(), `sb-conflict-names-${who}-`))));
+  const [homeA, homeB] = homes as [string, string];
+  try {
+    const pairs = [["notes/[x]", "notes/x"], ...(process.platform === "win32" ? [] : [["notes/plan*", "notes/plan-b"], ["notes/?", "notes/y"]])] as [string, string][];
+    const file = (repo: typeof topo.a, id: string) => path.join(repo.board, `${id}.md`);
+    const write = async (repo: typeof topo.a, id: string, text: string) => {
+      await mkdir(path.dirname(file(repo, id)), { recursive: true });
+      await writeFile(file(repo, id), `---\ntype: Note\ntitle: n\n---\n${text}\n`);
+    };
+    for (const id of pairs.flat()) await write(topo.a, id, "base");
+    assert.equal((await runSync(homeA, ["--dir", topo.a.root])).err, undefined);
+    assert.equal((await runSync(homeB, ["--dir", topo.b.root])).err, undefined);
+    for (const [id] of pairs) await write(topo.a, id, "theirs");
+    assert.equal((await runSync(homeA, ["--dir", topo.a.root])).err, undefined);
+    for (const [id] of pairs) await write(topo.b, id, "mine");
+    assert.equal((await runSync(homeB, ["--dir", topo.b.root])).err?.exitCode, 5);
+    for (const [id, neighbour] of pairs) {
+      await rm(file(topo.b, id));
+      await write(topo.b, neighbour, "an unsent edit");
+    }
+    for (const [id] of pairs) {
+      const taken = await runSync(homeB, ["--resolve", "take", "--doc", id, "--copy", await shownCopy(runSync, homeB, id, topo.b.root), "--dir", topo.b.root, "--json"]);
+      assert.equal(JSON.parse(taken.out).file_state, "restored", taken.err?.message);
+      assert.match(await readFile(file(topo.b, id), "utf8"), /theirs/);
+    }
+    for (const [, neighbour] of pairs) assert.match(await readFile(file(topo.b, neighbour), "utf8"), /an unsent edit/, neighbour);
+  } finally {
+    await topo.cleanup();
+    await Promise.all(homes.map((home) => rm(home, { recursive: true, force: true })));
+  }
+});
+
 test("--resolve revise refuses while a document the teammate deleted is still absent", async () => {
   const topo = await makeTwoCloneTopology();
   const homeA = await mkdtemp(path.join(tmpdir(), "sb-conflict-verbs-a-"));
