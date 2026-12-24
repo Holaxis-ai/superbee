@@ -3,7 +3,7 @@
 // reader can read, and holds and names what no document can be called.
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { appendFile, mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -108,6 +108,20 @@ test("a bad name staged by hand no longer holds a sync once the file is renamed"
   await rename(path.join(b.board, "notes/spec.md/part.md"), path.join(b.board, "notes/part.md"));
   assert.equal((await b.sync()).exit, 0);
   assert.ok(shared().includes("notes/part.md"));
+});
+
+test("a staged bad name below a teammate's new document does not take that document from the others", async (t) => {
+  const { a, b, shared } = await clones(t);
+  await put(a.board, "notes/spec.md", DOC.replace("words", "theirs"));
+  assert.equal((await a.sync()).exit, 0);
+  await put(b.board, "notes/spec.md/part.md");
+  git(b.board, ["add", "-A"]);
+  assert.equal((await b.sync()).exit, 5);
+  await rename(path.join(b.board, "notes/spec.md/part.md"), path.join(b.board, "notes/part.md"));
+  assert.equal((await b.sync()).exit, 0);
+  assert.equal((await a.sync()).exit, 0);
+  for (const file of ["notes/spec.md", "notes/part.md"]) assert.ok(shared().includes(file), file);
+  assert.match(await readFile(path.join(a.board, "notes/spec.md"), "utf8"), /theirs/);
 });
 
 test("a bad name already on the board stops nobody, and is edited, renamed and removed through sync", async (t) => {
