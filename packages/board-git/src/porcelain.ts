@@ -394,8 +394,8 @@ export interface GitRunBytesResult {
  * conflict export) — routing a blob through a UTF-8
  * string silently rewrites invalid sequences to U+FFFD.
  *
- * A path handed to Git is one exact name, since a document may be called `plan*` or `[x]`. Only a call
- * with paths asks for that, because Git passes the setting on to the person's own hooks.
+ * A path after `--` is one exact name, since a document may be called `plan*` or `[x]`. Each path says so
+ * itself: Git would pass a setting for the whole call on to the person's own hooks and filters.
  */
 export function runGitBytes(dir: string, args: string[], opts: RunOptions = {}): GitRunBytesResult {
   // Time-box floor: Node's spawnSync treats
@@ -410,9 +410,8 @@ export function runGitBytes(dir: string, args: string[], opts: RunOptions = {}):
   if (timeoutMs <= 0) {
     throw classifyGitError({ args, status: null, stdout: "", stderr: "", timedOut: true, timeoutMs });
   }
-  const hasPaths = args.includes("--") || args.includes("--pathspec-from-file=-");
+  const paths = opts.pathPatterns || !args.includes("--") ? args.length : args.indexOf("--") + 1;
   const repositoryArgs = [
-    ...(hasPaths && !opts.pathPatterns ? ["--literal-pathspecs"] : []),
     ...(opts.gitDir ? [`--git-dir=${opts.gitDir}`] : []),
     ...(opts.workTree ? [`--work-tree=${opts.workTree}`] : []),
   ];
@@ -432,7 +431,8 @@ export function runGitBytes(dir: string, args: string[], opts: RunOptions = {}):
     "-c",
     "i18n.commitEncoding=UTF-8",
     ...repositoryArgs,
-    ...args,
+    ...args.slice(0, paths),
+    ...args.slice(paths).map((name) => `:(literal)${name}`),
   ], {
     env: gitEnv(opts.connectTimeoutSeconds, opts.indexFile, opts.env),
     timeout: timeoutMs,
@@ -2178,7 +2178,7 @@ export function stageAndCommit(boardPath: string, options: { deletedBy?: string;
   if (currentBranch(boardPath) !== branch || lastSwitch() !== started) {
     // Unstage what was staged here and nothing else: the index is someone's own by now.
     const paths = rows.map((row) => row.relPath).join("\0");
-    runGit(boardPath, ["reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: paths });
+    runGit(boardPath, ["--literal-pathspecs", "reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: paths });
     requireBoardBranch(boardPath, branch);
     throw boardBranchMoved(boardPath, branch);
   }
