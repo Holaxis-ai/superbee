@@ -1646,7 +1646,7 @@ test("sync: a raw-edited document with invalid frontmatter holds everything outg
 
     const result = await runSync(homes[0]!, ["--dir", topo.b.root, "--json"]);
     assert.equal(result.err?.code, "CONFLICT", "a held document needs the writer: exit 5");
-    assert.match(result.err!.message, /held \(notes\/deep\/bad\[1\], tasks\/seed-one\); nothing was published/);
+    assert.match(result.err!.message, /cannot be shared \(notes\/deep\/bad\[1\], tasks\/seed-one\); nothing was published/);
     assert.match(result.err!.help ?? "", /quote any value that contains ': '/);
     const receipt = JSON.parse(result.out) as { held: number; pulled: number; held_documents: { id: string; reason: string }[] };
     assert.equal(receipt.held, 2);
@@ -1686,7 +1686,7 @@ test("sync: a malformed document already in an unpushed local commit is held —
 
     const held = await runSync(homes[0]!, ["--dir", topo.b.root, "--json"]);
     assert.equal(held.err?.code, "CONFLICT");
-    assert.match(held.err!.message, /held \(notes\/bad\)/);
+    assert.match(held.err!.message, /cannot be shared \(notes\/bad\)/);
     assert.match((JSON.parse(held.out) as { sync: string }).sync, /local commits carry these documents/);
     assert.equal(originBoardHead(topo), before, "nothing was pushed");
 
