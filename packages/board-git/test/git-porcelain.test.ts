@@ -1720,6 +1720,12 @@ test("classifyGitError: anything else → structured RUNTIME carrying the op + f
   assert.equal(err.details?.exit_status, 128);
 });
 
+test("classifyGitError: the step is the subcommand, not an option of git before it", () => {
+  for (const args of [["-c", "user.name=x", "-c", "user.email=y", "commit-tree", "-S"], ["--literal-pathspecs", "-C", "dir", "commit-tree"], ["commit-tree", "-p", "x"]]) {
+    assert.equal(classifyGitError({ args, status: 128, stdout: "", stderr: "fatal: no" }).details?.op, "commit-tree");
+  }
+});
+
 // ── isProvisioned edge: a plain (non-worktree) dir never reads as provisioned ─
 
 test("isProvisioned: false for a plain non-worktree .superbee dir (falls through to the parent repo)", async () => {

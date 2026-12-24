@@ -198,7 +198,8 @@ export function gitBusy(lock: string | undefined, op?: string): BoardGitError {
  *  - anything else -> `RUNTIME` carrying the op name + first stderr line (never a raw dump).
  */
 export function classifyGitError(f: GitFailure): BoardGitError {
-  const op = f.args[0] ?? "git";
+  // The step is the subcommand, not an option of git itself (`-c name=value`, `--literal-pathspecs`) before it.
+  const op = f.args.find((arg, index) => !arg.startsWith("-") && !/^-c$/i.test(f.args[index - 1] ?? "")) ?? "git";
   const text = `${f.stderr}\n${f.stdout}`;
 
   if (f.spawnErrorCode === "ENOENT") {
