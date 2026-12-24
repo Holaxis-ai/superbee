@@ -1,6 +1,6 @@
 // `superbee sync` on a Git board: the declared pre-push gate (`superbee.syncGate`) and the bounded
 // retry after a lost push race. Races are made deterministic with a `pre-push` hook in the syncing
-// clone that pushes another writer's commit between sync's rebase and its push — exactly the
+// clone that pushes another writer's commit between sync's merge and its push — exactly the
 // window a concurrent writer hits in the field.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -107,7 +107,7 @@ test("sync gate: a failing gate holds the push with the work committed; a passin
     const held = await runSync(path.join(state, "home"), ["--dir", topo.a.root]);
     assert.equal(held.err?.code, "GATE_FAILED");
     assert.equal(held.err?.exitCode, 5);
-    assert.match(held.out, /Your work is saved\. The sync gate exited 3 on the rebased board, so nothing was pushed/);
+    assert.match(held.out, /Your work is saved\. The sync gate exited 3 on the merged board, so nothing was pushed/);
     assert.match(held.out, /gate output line/, "the failing gate's output tail is reported");
     assert.match(held.out, /code: GATE_FAILED/, "the receipt names the code");
     assert.match(held.out, /help: "run the gate yourself/);
@@ -128,7 +128,7 @@ test("sync gate: a failing gate holds the push with the work committed; a passin
   }
 });
 
-test("sync gate: judges the rebased tree and is told exactly which commits it judges", async () => {
+test("sync gate: judges the merged tree and is told exactly which commits it judges", async () => {
   const topo = await makeTwoCloneTopology();
   const { dir: state, cleanup } = await scratch();
   try {
@@ -138,7 +138,7 @@ test("sync gate: judges the rebased tree and is told exactly which commits it ju
     const teammateTip = originBoard(topo);
 
     await note(topo, "a", "notes/from-a");
-    // The gate passes only when the teammate's document is present: it must see the rebased tree.
+    // The gate passes only when the teammate's document is present: it must see the merged tree.
     const gate = path.join(state, "needs-teammate.sh");
     await writeFile(gate, `#!/bin/sh\ntest -f notes/from-b.md && test -f notes/from-a.md && ${await recordingGate(state, 0)}\n`);
     await chmod(gate, 0o755);
@@ -188,7 +188,7 @@ test("sync gate: a gate that edits the board fails, and an idle sync never runs 
   }
 });
 
-test("sync race: a lost push re-fetches, rebases, re-gates and pushes; nothing is reported as a permission problem", async () => {
+test("sync race: a lost push re-fetches, merges, re-gates and pushes; nothing is reported as a permission problem", async () => {
   const topo = await makeTwoCloneTopology();
   const { dir: state, cleanup } = await scratch();
   try {
@@ -201,8 +201,8 @@ test("sync race: a lost push re-fetches, rebases, re-gates and pushes; nothing i
     assert.match(result.out, /pushed: 1/);
     assert.match(result.out, /notes\/race-1/, "the receipt reports what arrived during the retry");
     const runs = await gateLog(state);
-    assert.deepEqual(runs.map((r) => r[0]), ["1", "2"], "the gate re-ran on the re-rebased tree");
-    assert.notEqual(runs[0]![4], runs[1]![4], "the second attempt judged a different (rebased) head");
+    assert.deepEqual(runs.map((r) => r[0]), ["1", "2"], "the gate re-ran on the re-merged tree");
+    assert.notEqual(runs[0]![4], runs[1]![4], "the second attempt judged a different (merged) head");
     const tip = originBoard(topo);
     assert.equal(tip, git(topo.a.board, ["rev-parse", "HEAD"]).trim());
     assert.equal(git(topo.a.board, ["log", "-1", "--format=%s", "HEAD~1"]).trim(), "other writer 1");

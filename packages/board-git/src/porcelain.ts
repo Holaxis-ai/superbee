@@ -3,7 +3,7 @@
  *
  * ONE spawn wrapper ({@link runGit}) enforces the global porcelain invariants on every
  * invocation; the exported ops (provision, stage-and-commit, fetch, push, ff-pull,
- * unpushed-count, rebase detection), with the replay in `replay.ts` and the ref-to-ref doc diff
+ * unpushed-count, rebase detection), with the merge in `merge.ts` and the ref-to-ref doc diff
  * family in `diff.ts`, are the ONLY vocabulary the CLI's sync command and SessionStart pull speak.
  * `@superbee/core` never learns git exists — this package CONSUMES core (its
  * one frontmatter parser, its one path/reserved-file vocabulary) and is consumed by the CLI.
@@ -13,7 +13,6 @@
  *     because inherited values override `-C`.
  *   - GIT_TERMINAL_PROMPT=0 and GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10' — the
  *     no-hang class is killed at the wrapper, not per call site.
- *   - GIT_EDITOR/GIT_SEQUENCE_EDITOR=true on rebase ops (nothing interactive can open).
  *   - A per-op timeout (network ops get a longer budget); a fired timeout classifies TRANSIENT.
  *   - EXPLICIT refs everywhere — `origin/board`, NEVER `@{u}` (a shared board branch can arrive
  *     with no tracking config at all — empirically observed in the field).
@@ -26,12 +25,13 @@
  *     C-quoted — parsed paths must round-trip back into git as pathspecs (see `runGit`'s header).
  *   - Signature text OFF (`-c log.showSignature=false`): it would come before the format a `git log`
  *     here is asked for, and be read as part of it.
+ *   - Commit text in UTF-8 (`-c i18n.logOutputEncoding`, `-c i18n.commitEncoding`), whatever the host
+ *     sets: names and messages are read and written here as UTF-8.
  *   - No raw git on stdout: every failure routes through `classifyGitError` (errors.ts)
  *     into the typed `BoardGitError` taxonomy; the CLI command boundary maps it to exit codes.
  *
  * IDENTITY FALLBACK: every commit-CREATING call (`stageAndCommit`, `snapshotBundleCommit`,
- * `flow.ts`'s `createBoardRootCommit`/`createRemovalCommit`, and the replay in `replay.ts`, which
- * needs committer identity too)
+ * `flow.ts`'s `createBoardRootCommit`/`createRemovalCommit`, and the merge in `merge.ts`)
  * prepends {@link identityFlags}'s per-invocation `-c user.*` args. `[]` on a machine with a
  * resolvable identity — byte-identical to before this existed; the synthetic identity only when
  * git itself could not construct one anywhere (fresh container / identity-less CI runner).
@@ -327,8 +327,8 @@ export interface RunOptions {
   timeoutMs?: number;
   /** Piped to the child's stdin (the `commit -F -` message channel — no shell interpolation). */
   input?: string;
-  /** True for rebase ops: forces GIT_EDITOR/GIT_SEQUENCE_EDITOR=true so nothing interactive opens. */
-  rebase?: boolean;
+  /** Variables set for this call. */
+  env?: Record<string, string>;
   /**
    * ssh ConnectTimeout override, in seconds (default 10). SessionStart passes 5 so a black-holed
    * ssh host is abandoned inside the pull budget
@@ -345,18 +345,14 @@ export interface RunOptions {
 }
 
 /** The hermetic environment for one invocation: ambient env, scrubbed, with the invariants forced. */
-function gitEnv(rebase: boolean, connectTimeoutSeconds = 10, indexFile?: string): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
+function gitEnv(connectTimeoutSeconds = 10, indexFile?: string, own?: Record<string, string>): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, ...own };
   for (const v of SCRUBBED_GIT_VARS) delete env[v];
   if (indexFile) env.GIT_INDEX_FILE = indexFile;
   // Locale-pin git prose so classifyGitError's fallback matchers survive non-English hosts.
   env.LC_ALL = "C";
   env.GIT_TERMINAL_PROMPT = "0";
   env.GIT_SSH_COMMAND = `ssh -o BatchMode=yes -o ConnectTimeout=${connectTimeoutSeconds}`;
-  if (rebase) {
-    env.GIT_EDITOR = "true";
-    env.GIT_SEQUENCE_EDITOR = "true";
-  }
   return env;
 }
 
@@ -373,8 +369,7 @@ function gitEnv(rebase: boolean, connectTimeoutSeconds = 10, indexFile?: string)
  * bytes out, exactly what the filesystem and pathspecs expect — killing the class for EVERY
  * path-parsing consumer at the one chokepoint, like LC_ALL=C does for prose. Every
  * `--name-status` invocation additionally passes `-z` (see {@link nameStatusRows}) so a TAB,
- * newline, or other control byte inside a path is immune too, matching the conflict list's
- * `--name-only -z` (see `rebaseResolving`).
+ * newline, or other control byte inside a path is immune too.
  */
 export function runGit(dir: string, args: string[], opts: RunOptions = {}): GitRunResult {
   const r = runGitBytes(dir, args, opts);
@@ -391,7 +386,7 @@ export interface GitRunBytesResult {
 /**
  * The one spawn site: every git invocation — text or binary —
  * flows through here, so the wrapper invariants (scrubbed env, locale pin, quotepath off, no-hang
- * timeouts, non-interactive editors) hold for both. `stdout` is returned as a Buffer of the EXACT
+ * timeouts) hold for both. `stdout` is returned as a Buffer of the EXACT
  * bytes git produced; {@link runGit} is the utf8-decoding projection every text parser rides.
  * Call THIS directly when the payload is a raw blob that must round-trip byte-identically (the
  * conflict export) — routing a blob through a UTF-8
@@ -425,10 +420,14 @@ export function runGitBytes(dir: string, args: string[], opts: RunOptions = {}):
     "core.eol=lf",
     "-c",
     "log.showSignature=false",
+    "-c",
+    "i18n.logOutputEncoding=UTF-8",
+    "-c",
+    "i18n.commitEncoding=UTF-8",
     ...repositoryArgs,
     ...args,
   ], {
-    env: gitEnv(opts.rebase ?? false, opts.connectTimeoutSeconds, opts.indexFile),
+    env: gitEnv(opts.connectTimeoutSeconds, opts.indexFile, opts.env),
     timeout: timeoutMs,
     input: opts.input,
     maxBuffer: 32 * 1024 * 1024,
@@ -789,7 +788,7 @@ export function rebaseWasFromBoardBranch(boardPath: string, gitDir: string = wor
  * unrelated `git worktree add .superbee some-other-branch`), or one merely left on a plain
  * detached HEAD for an unrelated reason (no rebase in progress at all), would otherwise be
  * misreported as a successful "repaired" board checkout — and every downstream sync step
- * (`stageAndCommit`, `rebaseResolving`, `push`) would then operate against content that was
+ * (`stageAndCommit`, `mergeResolving`, `push`) would then operate against content that was
  * never the shared board. This is genuinely on
  * `board` when EITHER the branch is attached and literally `board`, OR HEAD is detached BECAUSE
  * of a wedged rebase that was itself started FROM `board` ({@link rebaseWasFromBoardBranch}) — any
@@ -1908,21 +1907,26 @@ const READ_BATCH_BYTES = 16 * 1024 * 1024;
 /** From this many paths at one commit, listing its tree once is cheaper than resolving each path in it. */
 const LIST_TREE_FROM = 64;
 
+/** {@link readBytesAt}, as text. */
+export function readTextsAt(dir: string, names: readonly string[], runOptions: RunOptions = {}): Array<string | null> {
+  return readBytesAt(dir, names, runOptions).map((bytes) => bytes?.toString("utf8") ?? null);
+}
+
 /**
- * The text of the file each `<rev>:<path>` names, in order; `null` where git has no such blob (a
+ * The bytes of the file each `<rev>:<path>` names, in order; `null` where git has no such blob (a
  * folder is not one). Each name is
  * resolved to a blob and its size, then the blobs are read in batches that fit the output buffer,
  * so a sync of tens of thousands of documents costs a few dozen git processes and not one per
  * document. A name that cannot sit on a line of its own, or a blob too large to share a batch, is
  * read alone with `git show`.
  */
-export function readTextsAt(dir: string, names: readonly string[], runOptions: RunOptions = {}): Array<string | null> {
-  const one = (name: string): string | null => {
-    const shown = runGit(dir, ["show", name], runOptions);
+export function readBytesAt(dir: string, names: readonly string[], runOptions: RunOptions = {}): Array<Buffer | null> {
+  const one = (name: string): Buffer | null => {
+    const shown = runGitBytes(dir, ["show", name], runOptions);
     return shown.status === 0 ? shown.stdout : null;
   };
   if (names.length === 1) return [one(names[0]!)];
-  const texts = new Array<string | null>(names.length).fill(null);
+  const texts = new Array<Buffer | null>(names.length).fill(null);
   const blobs = resolveBlobs(dir, names, runOptions);
   let batch: number[] = [];
   let bytes = 0;
@@ -1938,7 +1942,7 @@ export function readTextsAt(dir: string, names: readonly string[], runOptions: R
         batch.slice(batch.indexOf(index)).forEach((rest) => { texts[rest] = one(names[rest]!); });
         break;
       }
-      texts[index] = out.stdout.toString("utf8", lineEnd + 1, lineEnd + 1 + size);
+      texts[index] = out.stdout.subarray(lineEnd + 1, lineEnd + 1 + size);
       at = lineEnd + 1 + size + 1;
     }
     batch = [];
@@ -2075,6 +2079,19 @@ function commitSubject(docs: DocChange[]): string {
 }
 
 /**
+ * Record `tree` as a commit on `parent`, byte for byte as `git commit -F` would, and signed when
+ * `commit.gpgSign` asks for it. No branch moves and no hook runs.
+ */
+export function commitTree(
+  boardPath: string, tree: string, parent: string, message: string, options: { actor?: string | undefined; env?: Record<string, string> } = {},
+): string {
+  const input = mustGit(boardPath, ["stripspace"], { input: message });
+  const sign = runGit(boardPath, ["config", "--type=bool", "--get", "commit.gpgSign"]).stdout.trim() === "true" ? ["-S"] : [];
+  const args = [...identityFlags(boardPath, options.actor), "commit-tree", ...sign, "-p", parent, tree];
+  return mustGit(boardPath, args, { input, ...(options.env ? { env: options.env } : {}) }).trim();
+}
+
+/**
  * Stage EVERYTHING in the board worktree (`add -A` — the worktree carries only the bundle, so
  * path-scoping is by construction) and commit it with the grammar subject plus a per-doc
  * verb-kind-id list in the BODY (the `git log board` activity feed — human mirror, NEVER parsed
@@ -2144,7 +2161,6 @@ export function stageAndCommit(boardPath: string, options: { deletedBy?: string;
     docs.length > 0
       ? docs.map((d) => `${d.verb} ${d.kind} ${d.docId}`)
       : rows.map((r) => `${r.letter} ${r.relPath}`);
-  const message = mustGit(boardPath, ["stripspace"], { input: `${subject}\n\n${bodyLines.join("\n")}\n` });
   const written = runGit(boardPath, ["write-tree"]);
   if (written.status !== 0) {
     // Unmerged files: someone's rebase or merge began after the check, and the index is theirs.
@@ -2160,8 +2176,7 @@ export function stageAndCommit(boardPath: string, options: { deletedBy?: string;
     throw boardBranchMoved(boardPath, branch);
   }
   refuseUnreadyGit(boardPath, gitDir);
-  const sign = runGit(boardPath, ["config", "--type=bool", "--get", "commit.gpgSign"]).stdout.trim() === "true" ? ["-S"] : [];
-  const sha = mustGit(boardPath, [...identityFlags(boardPath, primaryActor(docs)), "commit-tree", ...sign, "-p", head, tree], { input: message }).trim();
+  const sha = commitTree(boardPath, tree, head, `${subject}\n\n${bodyLines.join("\n")}\n`, { actor: primaryActor(docs) });
   const updated = moveBoardRef(boardPath, branch, head, sha, `commit: ${subject}`);
   if (updated.status === 0) return { committed: true, sha, subject, docs };
   // Someone committed to the board meanwhile: build this commit again, on top of theirs.

@@ -292,10 +292,9 @@ async function divergenceOf(board: Board, local: Buffer, remote: Buffer | null):
   const ownerField = coordinates?.ownerField;
   if (coordinates === undefined || ownerField === undefined || !differs.includes(ownerField)) return { differs };
   const rest = differs.filter((key) => !coordinates.fields.includes(key));
-  const upstream = policy.upstreamFrontmatter(board.relPath);
   const statement =
-    recordedOwner(localDoc.frontmatter, ownerField) !== undefined && upstream !== undefined && policy.provenance !== undefined
-      ? claimLostStatement(recordedOwner(upstream, ownerField), policy.provenance)
+    recordedOwner(localDoc.frontmatter, ownerField) !== undefined && policy.provenance !== undefined
+      ? claimLostStatement(recordedOwner(remoteDoc.frontmatter, ownerField), policy.provenance)
       : undefined;
   return { differs: rest, claim: { ...(statement !== undefined ? { statement } : {}), only: rest.length === 0 && localDoc.body === remoteDoc.body } };
 }

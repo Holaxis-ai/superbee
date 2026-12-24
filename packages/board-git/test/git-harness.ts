@@ -662,7 +662,7 @@ export async function withOtherProcess<T>(
   }[at.afterwards ?? "none"];
   writeFileSync(path.join(shim, "git"), `#!/bin/sh
 PATH='${saved}'
-g() { GIT_AUTHOR_NAME=other GIT_AUTHOR_EMAIL=o@example.invalid GIT_COMMITTER_NAME=other GIT_COMMITTER_EMAIL=o@example.invalid git -C '${board}' "$@" >&2; }
+g() { env -u GIT_INDEX_FILE GIT_AUTHOR_NAME=other GIT_AUTHOR_EMAIL=o@example.invalid GIT_COMMITTER_NAME=other GIT_COMMITTER_EMAIL=o@example.invalid git -C '${board}' "$@" >&2; }
 now=
 case " $* " in *'${at.call}'*) echo >> '${shim}/seen'; [ "$(wc -l < '${shim}/seen')" -ne ${at.nth ?? 1} ] || now=1;; esac
 ${at.when === "before" ? `[ -z "$now" ] || { ${go}

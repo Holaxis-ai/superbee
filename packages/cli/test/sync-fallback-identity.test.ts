@@ -113,7 +113,7 @@ test("sync: DoD1 — a fresh-container / identity-less git still commits, with a
     // names), user.email is its slug at the RFC 2606 `.invalid` placeholder domain.
     const { author, committer } = identityLine(topo.a.board);
     assert.equal(author, "human:mike <human-mike@superbee.invalid>");
-    assert.equal(committer, author, "commit created directly (not replayed) — author == committer");
+    assert.equal(committer, author, "commit created directly (not merged) — author == committer");
   } finally {
     await cleanup();
     await topo.cleanup();

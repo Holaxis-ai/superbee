@@ -6,7 +6,7 @@
 //   (ii)  the export file is BYTE-IDENTICAL to the local version,
 //   (iii) the teammate's version is NOT clobbered in a two-founder e2e (their pushed content
 //         survives on origin after the subsequent push).
-// Plus: the multi-commit local stack terminates (the LOOP — rebase-merge gone), the reserved-file
+// Plus: the multi-commit local stack settles in one merge, the reserved-file
 // (log.md) conflict (kept-upstream + exported + verbatim label), non-conflicted docs in the same
 // sync still landing.
 import test from "node:test";
@@ -147,7 +147,7 @@ test("U3b BINDING: converge → --inspect → doc update → sync — all three 
     const exportPath = exportPathFor(topo, homeB!, "tasks/seed-one.md");
     assert.equal(await readFile(exportPath, "utf8"), localBytes, "(ii) export byte-identical to the local version");
 
-    assert.equal(isMidRebase(topo.b), false, "rebase completed — never left mid-state");
+    assert.equal(isMidRebase(topo.b), false, "never left mid-state");
     assertPristine(topo.b, "B after converge");
 
     // ── the documented reconcile chain ──
@@ -191,9 +191,9 @@ test("U3b BINDING: converge → --inspect → doc update → sync — all three 
   }
 });
 
-// ── the LOOP: a multi-commit local stack stops the rebase more than once ────────
+// ── a multi-commit local stack conflicts in more than one document ──────────────
 
-test("U3b: multi-commit local stack — the converging loop terminates, every conflicted doc kept-upstream + exported", async () => {
+test("U3b: multi-commit local stack — one merge settles it, every conflicted doc kept-upstream + exported", async () => {
   const topo = await makeTwoCloneTopology();
   const { homes, cleanup } = await tempHomes(1);
   const [homeB] = homes;
@@ -205,7 +205,7 @@ test("U3b: multi-commit local stack — the converging loop terminates, every co
     pushBoard(topo.a);
     const aHead = originBoardHead(topo);
 
-    // B stacks TWO local commits, each touching one of the same docs — each replay stops the rebase.
+    // B stacks TWO local commits, each touching one of the same docs.
     await modifyBoardDoc(topo.b, "tasks/seed-one", { body: "# Seed one\n\nB rewrote one.\n" });
     commitBoard(topo.b, "board: bob — updated tasks/seed-one", { author: { name: "bob", email: "bob@example.invalid" } });
     const bSeedOne = await readBoardFile(topo.b, "tasks/seed-one.md");
@@ -217,11 +217,9 @@ test("U3b: multi-commit local stack — the converging loop terminates, every co
     assert.ok(result.err, "expected the CONFLICT(5) terminal envelope");
     assert.equal(result.err!.code, "CONFLICT");
 
-    // The LOOP terminated: no rebase state left, worktree pristine, board converged onto A's tip
-    // (both of B's commits became empty after keep-upstream and were dropped).
-    assert.equal(isMidRebase(topo.b), false, "rebase-merge is GONE — the loop terminated");
-    assertPristine(topo.b, "B after multi-stop converge");
-    assert.equal(boardHead(topo.b), aHead, "both empty replays dropped — converged onto origin/board");
+    // Worktree pristine, board converged onto A's tip: nothing of B's commits is left to add.
+    assertPristine(topo.b, "B after a two-document converge");
+    assert.equal(boardHead(topo.b), aHead, "converged onto origin/board");
 
     // BOTH docs: upstream kept, local exported byte-identically; both rows reported.
     assert.match(git(topo.b.board, ["show", "HEAD:tasks/seed-one.md"]), /A rewrote one/);
@@ -243,7 +241,7 @@ function bExportsDir(topo: TwoCloneTopology, home: string): string {
   return syncExportsDir(bundleKey({ remoteUrl: topo.origin, subpath: "", checkoutRoot: topo.b.board }), home);
 }
 
-test("a later local commit that replays cleanly over a conflicted doc is in the one saved copy, and the chain settles it", async () => {
+test("a later local commit to a conflicted doc is in the one saved copy, and the chain settles it", async () => {
   const topo = await makeTwoCloneTopology();
   const { homes, cleanup } = await tempHomes(2);
   const [homeA, homeB] = homes;
@@ -256,7 +254,7 @@ test("a later local commit that replays cleanly over a conflicted doc is in the 
     assert.equal((await runSync(homeA!, ["--dir", topo.a.root])).err, undefined);
 
     // B stacks two commits on the same doc: the first conflicts with A's edit, the second appends
-    // a paragraph far from it that replays cleanly on top of the kept upstream version.
+    // a paragraph far from it.
     const bOpening = opening.replace("first paragraph", "B first paragraph");
     await modifyBoardDoc(topo.b, "tasks/seed-one", { body: bOpening });
     commitBoard(topo.b, "board: bob 1", BOB);
@@ -519,14 +517,14 @@ test("U3b deletion conflict (upstream deleted, local edited): deletion kept, you
     const result = await runSync(homeB!, ["--dir", topo.b.root]);
     assert.ok(result.err, "expected the CONFLICT(5) terminal envelope");
     assert.equal(result.err!.code, "CONFLICT");
-    assert.ok(result.err!.message.includes("teammate's deletion kept"), `deletion framing in: ${result.err!.message}`);
+    assert.ok(result.err!.message.includes("the shared board has no such file, and that was kept"), `deletion framing in: ${result.err!.message}`);
     const exportPath = exportPathFor(topo, homeB!, "tasks/seed-two.md");
 
     // The deletion LANDED (keep-upstream = the file is gone), yours exported byte-identically.
     assert.notEqual(gitTry(topo.b.board, ["cat-file", "-e", "HEAD:tasks/seed-two.md"]).status, 0, "file gone at HEAD");
     assert.equal(await readFile(exportPath, "utf8"), localBytes, "export byte-identical to the local version");
     const rows = (result.err!.details as { conflicts: { rows: Array<Record<string, unknown>> } }).conflicts.rows;
-    assert.equal(rows[0]!.theirs, "kept (deleted upstream)");
+    assert.equal(rows[0]!.theirs, "kept (no such file upstream)");
     assert.equal(rows[0]!.yours, exportPath);
     const bodyExportPath = exportPath.replace(/\.md$/, ".body.md");
     assert.equal(rows[0]!.yours_body, bodyExportPath, "the body-only companion rides the row");
@@ -953,7 +951,7 @@ test("claim converge: a STATE-ONLY divergence is not a lost claim — the ordina
   }
 });
 
-test("claim converge: a MULTI-STOP rebase still withdraws the steal advice and attributes to origin/board (review F-2)", async () => {
+test("claim converge: a claim lost under a later commit of mine still withdraws the steal advice and attributes to origin/board (review F-2)", async () => {
   const topo = await makeTwoCloneTopology();
   const { homes, cleanup } = await tempHomes(2);
   const [homeA, homeB] = homes;
@@ -965,8 +963,7 @@ test("claim converge: a MULTI-STOP rebase still withdraws the steal advice and a
     const arbitratedAt = originBoardHead(topo);
 
     // B stacks TWO commits: the losing claim, then a clean body append far from the frontmatter.
-    // The second replays cleanly ON TOP of the kept-upstream version, so the board's HEAD blob is
-    // no longer origin/board's — the case where the report used to degrade and re-advertise the steal.
+    // The conflict is about the document as both leave it, and the saved copy holds both.
     await claimTask(topo.b, OWNER_B);
     commitBoard(topo.b, "board: bob claims seed-one", { author: { name: "bob", email: "bob@example.invalid" } });
     await modifyBoardDoc(topo.b, "tasks/seed-one", {
@@ -978,12 +975,13 @@ test("claim converge: a MULTI-STOP rebase still withdraws the steal advice and a
     assert.ok(lost.err, "expected the CONFLICT(5) terminal envelope");
     assert.equal(lost.err!.code, "CONFLICT");
 
-    // The board's HEAD really did move past origin/board for this path — the topology under test.
-    assert.notEqual(
+    assert.equal(
       git(topo.b.board, ["rev-parse", "HEAD:tasks/seed-one.md"]).trim(),
       git(topo.b.board, ["rev-parse", "refs/remotes/origin/board:tasks/seed-one.md"]).trim(),
-      "the later local commit replayed on top — the kept blob is not origin/board's",
+      "the kept version is origin/board's, whole",
     );
+    const copy = await readFile(exportPathFor(topo, homeB!, "tasks/seed-one.md"), "utf8");
+    assert.ok(copy.includes(OWNER_B) && copy.includes("A later paragraph"), copy);
 
     const guidance = emittedGuidance(lost.err!);
     assert.ok(
@@ -1230,7 +1228,7 @@ test("a rename crossing a teammate's edit keeps their words at the old path and 
     const message = crossed.err!.message;
     assert.ok(message.includes("doc notes/d3"), `the message names the document that really conflicted: ${message}`);
     assert.ok(message.includes("teammate's version kept (your side deleted it; nothing to save)"), `the true outcome: ${message}`);
-    assert.ok(!message.includes("deletion kept"), `nobody on the other side deleted anything: ${message}`);
+    assert.ok(!message.includes("no such file"), `nobody on the other side deleted anything: ${message}`);
     assert.ok(!message.includes("notes/moved"), `the new document did not conflict: ${message}`);
     assert.equal(isMidRebase(topo.b), false);
 
@@ -1251,7 +1249,7 @@ test("a rename crossing a teammate's edit keeps their words at the old path and 
   }
 });
 
-test("control: a rename replayed over an unrelated teammate change lands with no conflict", async () => {
+test("control: a rename merged with an unrelated teammate change lands with no conflict", async () => {
   const topo = await makeTwoCloneTopology();
   const { homes, cleanup } = await tempHomes(2);
   const [homeA, homeB] = homes;

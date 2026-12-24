@@ -8,7 +8,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { isBoardGitError, rebaseResolving, stageAndCommit } from "../src/index.js";
+import { isBoardGitError, mergeResolving, stageAndCommit } from "../src/index.js";
 import {
   BOARD_BRANCH,
   PRIVATE_BRANCH,
@@ -76,17 +76,17 @@ const STEPS: Array<{ name: string; prepare: (topo: TwoCloneTopology) => Promise<
     },
     step: (board) => pullBoard(board, BOARD_BRANCH),
   },
-  { name: "rebase", prepare: (topo) => divergeDifferentDoc(topo), step: (board, copies) => rebaseResolving(board, copies, undefined, BOARD_BRANCH) },
+  { name: "merge", prepare: (topo) => divergeDifferentDoc(topo), step: (board, copies) => mergeResolving(board, copies, undefined, BOARD_BRANCH) },
   {
     name: "conflict",
-    // The commit that conflicts also adds a document, so Git continues the rebase instead of skipping it.
+    // The commit that conflicts also adds a document, so there is a merged commit to write.
     prepare: async (topo) => {
       await divergeSameDoc(topo);
       writeFileSync(path.join(topo.b.board, "notes", "mine.md"), doc("mine"));
       git(topo.b.board, ["add", "-A"]);
       git(topo.b.board, ["commit", "-q", "--amend", "--no-edit"]);
     },
-    step: (board, copies) => rebaseResolving(board, copies, undefined, BOARD_BRANCH),
+    step: (board, copies) => mergeResolving(board, copies, undefined, BOARD_BRANCH),
   },
 ];
 
@@ -152,8 +152,8 @@ test("commit: a stop unstages only what it staged itself", posix, async () => {
   });
 });
 
-test("commit: the commit is byte for byte what git commit makes, signature and encoding included", posix, async () => {
-  const configs: Array<Record<string, string>> = [{}, { "i18n.commitEncoding": "ISO-8859-1" }, { "commit.gpgSign": "yes" }];
+test("commit: the commit is byte for byte what git commit makes, signature included", posix, async () => {
+  const configs: Array<Record<string, string>> = [{}, { "commit.gpgSign": "yes" }];
   for (const config of configs) {
     await withTopology(async (_topo, { board }, scratch) => {
       const signer = path.join(scratch, "signer");

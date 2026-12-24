@@ -141,7 +141,7 @@ overlap. A sync that finds another one running waits up to 15 seconds, or about 
 deadline (the turn-end hook), then exits 0 with a skipped receipt: `status: skipped`,
 `reason: sync_busy`, `holder_pid`, `waited_ms`, and help saying the documents stay in the folder
 for the next sync. Document writes are ordered around the steps that move worktree files (stage and
-commit, replay and move, fast-forward), never inside them.
+commit, merge and move, fast-forward), never inside them.
 
 Sync does not update a file in the board folder that was saved since its last commit, whichever program
 saved it: the edit is committed and sent, stays in place, or becomes a saved copy the receipt names.
@@ -174,11 +174,21 @@ Until an update can be undone, for example while the folder cannot be written to
 write goes on. `--pull-only` and background pulls update the folder in this same way. Not covered: a
 document that had just arrived is not there again until the next sync brings it, and a program other
 than superbee that reads the folder after a stop sees arriving versions that no commit here has yet.
-A person's Git hooks do not run for the replay or the update.
+A person's Git hooks do not run for the merge or the update.
 
-Local commits that include a merge are sent as they are when they already hold the shared board.
-Otherwise everything up to the newest merge is replayed as one commit, so an edit only the merge holds
-is kept.
+When both sides have commits, sync merges the two boards once, as each side left them, and what is local
+lands on the shared board as one commit. A single local commit keeps its message, author and date.
+Several become one that lists their subjects and has the author and date of the newest: `board: <n> local
+commits`, or `board: local work that includes a merge`. Local commits that already hold the shared board
+are sent as they are. An edit somebody made and took back before sharing it changes nothing, and
+neither does one of a teammate's that local commits took in and reverted. Where both changed the same
+lines, or one has a file where the other has a folder of that name, the shared version stays and the
+local one becomes a saved copy. A commit somebody makes while sync updates the folder can replace the
+local text with the arriving one; its copy then stays, and the receipt names it as a conflict. A document
+is its path: one renamed on one side and edited on the other is a conflict at the old path. When both
+boards had merged each other by hand before, a file changed since can be reported as a conflict that is none. Joining two
+edits of one file needs Git 2.38 or newer; an older one is refused with RUNTIME `reason: git_too_old`
+(exit 1), only when both sides changed the same file, and the local commits stay.
 
 Sync never rebases in the board folder. A Git rebase it finds there, a person's or one an older
 version was killed in, is refused with CONFLICT `reason: rebase_in_progress` and left as it is; the

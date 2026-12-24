@@ -151,7 +151,7 @@ test("the root lock orders a document write after a sync's worktree step", async
 });
 
 /**
- * Run `command` once, inside the sync's fetch: the fetch runs between the commit and the rebase,
+ * Run `command` once, inside the sync's fetch: the fetch runs between the commit and the merge,
  * with the root lock free, so this is a write landing there. Returns the file that marks it ran.
  */
 function writeDuringFetch(topo: TwoCloneTopology, home: string, command: string): string {
@@ -162,7 +162,7 @@ function writeDuringFetch(topo: TwoCloneTopology, home: string, command: string)
   return flag;
 }
 
-test("a document written between a sync's commit and its rebase is committed and sent, not a failed sync", async () => {
+test("a document written between a sync's commit and its merge is committed and sent, not a failed sync", async () => {
   const { topo, home, done } = await fixture();
   try {
     await modifyBoardDoc(topo.a, "tasks/seed-one", { frontmatter: { title: "UPSTREAM EDIT" } });
@@ -181,7 +181,7 @@ test("a document written between a sync's commit and its rebase is committed and
   }
 });
 
-test("private state written between a sync's commit and its rebase is refused before it is committed", async () => {
+test("private state written between a sync's commit and its merge is refused before it is committed", async () => {
   const { topo, home, done } = await fixture();
   try {
     writeFileSync(path.join(topo.b.board, "notes/y1.md"), note("y1"));

@@ -6,9 +6,9 @@
  * tell me who you are" on the FIRST sync commit. `../../cli/test/sync-fallback-identity.test.ts`
  * covers the CLI-level receipt/end-to-end shape (DoD 1/2/3 verbatim); this file pins the
  * PRIMITIVE directly and the two call sites that suite doesn't reach: the establishment's
- * plumbing commits, and — the design constraint's open question — whether the CONVERGING rebase's
- * replayed commits can hit the same failure. Empirically: YES (a replayed commit needs committer
- * identity too, same as any other commit), guarded the same way, pinned below.
+ * plumbing commits, and — the design constraint's open question — whether the converging merge's
+ * commit can hit the same failure. Empirically: YES (it needs committer identity too, same as any
+ * other commit), guarded the same way, pinned below.
  *
  * Hermeticity note (unlike git-porcelain.test.ts, which pins a module-level identity for its
  * WHOLE file): this file does NOT set one — `withNoGitIdentity` (git-harness.ts) supplies the
@@ -40,13 +40,13 @@ import {
   createBoardRootCommit,
   createRemovalCommit,
   fetchBoard as fetchRemoteBoard,
-  rebaseResolving,
+  mergeResolving,
   identityFlags,
   runGit,
   stageAndCommit,
 } from "../src/index.js";
 
-const fetchThenRebaseResolving = (board: string, exportDir: string) => { fetchRemoteBoard(board); return rebaseResolving(board, exportDir); };
+const fetchThenMergeResolving = (board: string, exportDir: string) => { fetchRemoteBoard(board); return mergeResolving(board, exportDir); };
 
 /** A commit's `{author, committer}` identity line, each `<name> <email>`. */
 function identityOf(dir: string, rev = "HEAD"): { author: string; committer: string } {
@@ -149,7 +149,7 @@ test("stageAndCommit: a synthetic identity lands the commit when resolution fail
     assert.equal(result.committed, true);
     const { author, committer } = identityOf(topo.a.board);
     assert.equal(author, "priya <priya@superbee.invalid>");
-    assert.equal(committer, author, "commit created directly (not replayed) — author == committer");
+    assert.equal(committer, author, "commit created directly (not merged) — author == committer");
   } finally {
     await topo.cleanup();
   }
@@ -178,18 +178,13 @@ test("createBoardRootCommit + createRemovalCommit: both plumbing commits succeed
   }
 });
 
-// ── the CONVERGING rebase also creates commits — the design constraint's open question, answered ──
+// ── the merge also creates a commit ───────────────────────────────────────────
 
-test("rebaseResolving: a resolved conflict whose replayed commit SURVIVES non-empty (the --continue path, not just --skip) also gets the synthetic committer identity when resolution fails", async () => {
+test("mergeResolving: the merged commit also gets the synthetic committer identity when resolution fails", async () => {
   const topo = await makeTwoCloneTopology();
   const exportDir = await mkdtemp(path.join(tmpdir(), "aslite-identity-exports-"));
   try {
-    // A same-doc-only divergence resolves to a wholly EMPTY replayed commit (every changed byte
-    // reverts to upstream) — git's rebase machinery stops and the loop's `--skip` branch drops it
-    // without ever calling commit-tree, so it can't prove `--continue`'s identity need. Touch a
-    // SECOND, non-conflicting doc in B's commit too: after keep-upstream resolves the conflicting
-    // doc, B's OTHER edit survives — a genuinely non-empty replayed commit that `--continue` must
-    // actually commit.
+    // B's commit also touches a document without a conflict, so there is a merged commit to write.
     await modifyBoardDoc(topo.a, "tasks/seed-one", { body: "# changed by A\n" });
     commitBoard(topo.a, "board: A edits seed-one", { author: { name: "alice", email: "alice@example.invalid" } });
     pushBoard(topo.a);
@@ -199,9 +194,9 @@ test("rebaseResolving: a resolved conflict whose replayed commit SURVIVES non-em
     commitBoard(topo.b, "board: B edits seed-one AND welcome", { author: { name: "bob", email: "bob@example.invalid" } });
     fetchBoard(topo.b);
 
-    const outcome = await withNoGitIdentity(() => fetchThenRebaseResolving(topo.b.board, exportDir));
+    const outcome = await withNoGitIdentity(() => fetchThenMergeResolving(topo.b.board, exportDir));
     assert.equal(outcome.status, "resolved");
-    // The replay genuinely landed a NEW commit (not just origin/board's own tip): welcome.md
+    // A NEW commit landed (not just origin/board's own tip): welcome.md
     // carries B's surviving edit, seed-one.md carries A's kept-upstream version.
     assert.match(git(topo.b.board, ["show", "HEAD:notes/welcome.md"]), /B's own welcome edit/);
     assert.match(git(topo.b.board, ["show", "HEAD:tasks/seed-one.md"]), /changed by A/);

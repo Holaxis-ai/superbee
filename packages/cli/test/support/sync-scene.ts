@@ -24,7 +24,7 @@ export interface Scene {
 
 /**
  * The teammate changed ONE and added notes/theirs. I changed ONE and notes/kept in one commit not yet
- * sent, so a sync replays a commit that both conflicts and carries another change.
+ * sent, so a sync merges a commit that both conflicts and carries another change.
  */
 export async function withConflict(body: (scene: Scene) => Promise<void>): Promise<void> {
   const topo = await makeTwoCloneTopology();

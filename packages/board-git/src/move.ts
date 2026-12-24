@@ -20,6 +20,7 @@ import {
   NETWORK_TIMEOUT_MS,
   boardBranchMoved,
   boardBranchOf,
+  boardTip,
   checkoutFacts,
   commitsApart,
   detectStaleRebase,
@@ -46,9 +47,9 @@ const MOVE_WORK = "superbee-move.d";
 const SUBMODULE = "160000";
 
 /** A folder nobody creates: a person's Git hooks never run for a step sync takes on its own. */
-export const noHooks = (gitDir: string): string[] => ["-c", `core.hooksPath=${path.join(gitDir, "superbee-no-hooks")}`];
+const noHooks = (gitDir: string): string[] => ["-c", `core.hooksPath=${path.join(gitDir, "superbee-no-hooks")}`];
 
-/** The board did not move; see `edited` in `FetchRebaseResolvingOutcome`. */
+/** The board did not move; see `edited` in `MergeResolvingOutcome`. */
 export interface EditedOutcome {
   status: "edited";
   refusal?: BoardGitError;
@@ -99,7 +100,8 @@ export function moveBoard(boardPath: string, branch: string, from: string, to: s
   if (left && moved.status === 0) moveRef(to, from);
   settle(boardPath, gitDir, true);
   if (left) throw boardBranchMoved(boardPath, branch);
-  return { status: "edited", refusal: classifyGitError(failureOf(["update-ref"], moved)) };
+  // A newer commit needs no more words than `edited`: another try starts from it.
+  return boardTip(boardPath, branch) !== from ? { status: "edited" } : { status: "edited", refusal: classifyGitError(failureOf(["update-ref"], moved)) };
 }
 
 /** Replace the files and the index, having found nothing newer; or say what stopped it, for the caller to undo. */

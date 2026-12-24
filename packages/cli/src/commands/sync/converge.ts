@@ -1,9 +1,10 @@
-// The converging-rebase mechanic's CLI half + receipt assembly: conflict labeling, the pinned
+// The converging-merge mechanic's CLI half + receipt assembly: conflict labeling, the pinned
 // converge strings, row projection, the push/post-commit failure framing, and
 // the sync receipt + awareness-cache builders.
 import { readFileSync } from "node:fs";
 import { parseMarkdown } from "@superbee/core";
 import {
+  BOARD_REMOTE,
   annotateLanded,
   classifyGitError,
   countUncommitted,
@@ -144,7 +145,7 @@ export async function writeAwarenessCache(board: SyncedBoard, changes: DocChange
 }
 
 /**
- * A full sync that COMMITS locally and THEN fails (fetch/rebase, or the converging conflict
+ * A full sync that COMMITS locally and THEN fails (fetch/merge, or the converging conflict
  * terminal) must not rethrow bare: that would lose the "your work is saved" reassurance push-fail
  * gets and skip the cache write (the unpushed backstop would miss a stranded commit). Composes
  * {@link pushFailureMessage}'s SAME message selection onto ANY post-commit failure.
@@ -181,7 +182,7 @@ export function convergeDocLine(
   const label = entryLabel(c);
   const line = c.exportPath === null
     ? `${label} — teammate's version kept (your side deleted it; nothing to save); the ${c.isDoc ? "document" : "file"} is back with their change, so carry it over if you moved it, then delete it again`
-    : `${label} — teammate's ${c.landed ? "version" : "deletion"} kept; yours saved at ${c.exportPath}`;
+    : `${label} — ${c.landed ? "teammate's version kept" : "the shared board has no such file, and that was kept"}; yours saved at ${c.exportPath}`;
   return claim?.statement !== undefined ? `${line}; ${CLAIM_LOST_KEY}: ${claim.statement}` : line;
 }
 
@@ -240,8 +241,8 @@ function keptDocMeta(frontmatter: Record<string, unknown>): { kind?: string; tit
 }
 
 /**
- * Analyze one conflicted entry against the content that LANDED on the board (HEAD after the
- * completed rebase). Two jobs, one pair of reads:
+ * Analyze one conflicted entry against the version kept, which is `origin/board`'s own. Two jobs, one
+ * pair of reads:
  *
  * 1. No silent local-data loss: a merge usually writes the BODY, so a LOCAL frontmatter
  *    change (a status flip, a retitle) would otherwise vanish without a trace. Surface the
@@ -259,13 +260,12 @@ function keptDocMeta(frontmatter: Record<string, unknown>): { kind?: string; tit
  * Suppression is UNCONDITIONAL on attributability and on which ownership transition this side
  * attempted — the steal instruction is withdrawn whether or not an owner can be named, and whether
  * this side claimed, released, or reassigned. Attribution is a strictly narrower, separate gate
- * that reads the ARBITER ITSELF (`origin/board`), so the emitted provenance is true by
- * construction. Absent/malformed content degrades to no fields, the codebase's omit-when-empty
- * convention.
+ * that reads the kept version. Absent/malformed content degrades to no fields, the codebase's
+ * omit-when-empty convention.
  */
-function analyzeConflict(boardPath: string, c: LandedConflict, policy: ClaimPolicy): ConflictAnalysis {
+function analyzeConflict(boardPath: string, branch: string, c: LandedConflict, policy: ClaimPolicy): ConflictAnalysis {
   if (!c.isDoc) return EMPTY_ANALYSIS;
-  const shown = runGit(boardPath, ["show", `HEAD:${c.relPath}`]);
+  const shown = runGit(boardPath, ["show", `refs/remotes/${BOARD_REMOTE}/${branch}:${c.relPath}`]);
   if (shown.status !== 0) return EMPTY_ANALYSIS;
   let kept: ReturnType<typeof parseMarkdown>;
   try {
@@ -308,13 +308,10 @@ function analyzeConflict(boardPath: string, c: LandedConflict, policy: ClaimPoli
     // both; the honest move is to withdraw the fields and assert nothing. The bare ownership FACT
     // for those sides belongs to the diagnostics follow-up that owns structured sibling keys.
     //
-    // The owner itself is read from `origin/board`, never the local HEAD: on a multi-stop rebase
-    // HEAD can carry a later local commit replayed over the kept version, and the arbiter's own
-    // copy is the only text that makes `origin/board@<sha>` a true statement.
-    const upstream = policy.upstreamFrontmatter(c.relPath);
+    // The kept version is `origin/board`'s own, which is what makes `origin/board@<sha>` true of its owner.
     const statement =
-      recordedOwner(localFm, ownerField) !== undefined && upstream !== undefined && policy.provenance !== undefined
-        ? claimLostStatement(recordedOwner(upstream, ownerField), policy.provenance)
+      recordedOwner(localFm, ownerField) !== undefined && policy.provenance !== undefined
+        ? claimLostStatement(recordedOwner(keptFm, ownerField), policy.provenance)
         : undefined;
 
     return {
@@ -335,7 +332,7 @@ function analyzeConflict(boardPath: string, c: LandedConflict, policy: ClaimPoli
  * arbitrated version and the ref it was arbitrated at (present only for a lost declared claim),
  * `yours` = the full-fidelity export's path (recoverable byte-for-byte), `yours_body` = the
  * BODY-ONLY export `doc update --body-file` takes literally, `theirs` = the teammate's version's
- * disposition ("kept", or "kept (deleted upstream)" when keeping it meant removing the file),
+ * disposition ("kept", or "kept (no such file upstream)" when they deleted it or have a file where its folder was),
  * `frontmatter_differs` = the local frontmatter fields whose values differ. A DECLARED claim field
  * never appears in that list: a lost claim is not re-applied, it is reported. `next` = the first step to settle it.
  */
@@ -354,7 +351,7 @@ function toConflictRows(
     // A claim-only conflict has no second body to merge.
     if (c.bodyExportPath !== null && analysis.claim?.only !== true) row.yours_body = c.bodyExportPath;
     if (analysis.frontmatterDiffers.length > 0) row.frontmatter_differs = analysis.frontmatterDiffers;
-    row.theirs = c.landed ? "kept" : "kept (deleted upstream)";
+    row.theirs = c.landed ? "kept" : "kept (no such file upstream)";
     if (c.exportPath !== null) row.next = firstStep(inv, { id: c.isDoc ? c.entry : null, relPath: c.relPath }, dir);
     return row;
   });
@@ -364,7 +361,7 @@ function toConflictRows(
 export const SAVED_COPIES_NOTE = "each saved copy stays listed until its file is removed or sync --resolve settles it: revise before your merge is pushed, take after, which then leaves the document unchanged. A copy that differs only by a lost claim is settled by the next sync, which reports it";
 
 /**
- * The CONFLICT(5) terminal's envelope for a CONVERGED rebase. ONE landed probe and ONE analysis
+ * The CONFLICT(5) terminal's envelope for a CONVERGED merge. ONE landed probe and ONE analysis
  * per conflict feed the message lines and the rows. The bundle's own kind
  * conventions are read ONCE per run for the claim vocabulary — a bundle that declares none pays a
  * cheap list-of-nothing and gets byte-for-byte the pre-claim report.
@@ -376,9 +373,9 @@ export async function buildConvergeError(
   limit: number,
   dir: string | undefined,
 ): Promise<CliError> {
-  const conflicts = annotateLanded(boardPath, resolved);
+  const conflicts = annotateLanded(boardPath, branch, resolved);
   const policy = await loadClaimPolicy(boardPath, branch);
-  const analyses = conflicts.map((c) => analyzeConflict(boardPath, c, policy));
+  const analyses = conflicts.map((c) => analyzeConflict(boardPath, branch, c, policy));
   const rows = toConflictRows(conflicts, analyses, inv, dir);
   const help = rows.find((row) => row.next !== undefined)?.next as string | undefined;
   return new CliError("CONFLICT", buildConvergeMessage(conflicts, analyses), {

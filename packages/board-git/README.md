@@ -12,12 +12,14 @@ Domain-neutral operations, typed results, and injected stores/adapters:
   fetch, push, `currentHead`, `countUncommitted`, `unpushedCount`.
   Channel constants (`BOARD_BRANCH`/`BOARD_REMOTE`/`BOARD_REF`/`BUNDLE_DIR`) are the
   `branch`-mode defaults of the BoardChannel seam (`src/channel.ts`).
-- **The replay** (`src/replay.ts`): `rebaseResolving` replays local commits onto the fetched board in
-  a private sparse worktree at `<git common dir>/superbee-replay`, saves the local version of each
-  conflicted file, then moves the board folder. It never rebases in the board folder. A rebase already
-  there is refused with its way out (`rebaseInProgress`), never finished or cancelled.
+- **The merge** (`src/merge.ts`): `mergeResolving` puts what the local board changed on the fetched one,
+  path by path and with no checkout; it never follows a rename. Only where both sides changed one file
+  does `git merge-tree` (Git 2.38 or newer) join the two texts. The shared version of every conflicted
+  path stays, the local one is saved, and the result is one commit on the shared board. Then
+  it moves the board folder. A rebase already in that folder is refused with its way out
+  (`rebaseInProgress`), never finished or cancelled.
 - **The move** (`src/move.ts`): `moveBoard`, the one way the board folder and its branch reach another
-  commit, for the replay and for the pull that only fast-forwards (`fetchForPull`, then `fastForward`).
+  commit, for the merge and for the pull that only fast-forwards (`fetchForPull`, then `fastForward`).
   Git checks the arriving files out into a private folder in the worktree's Git directory, and each takes
   its place by a rename. When a file was saved since the last commit nothing moves and the outcome is
   `edited`: the caller commits and asks again. A record in the Git directory names the branch and the

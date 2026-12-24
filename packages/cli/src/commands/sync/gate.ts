@@ -1,5 +1,5 @@
 // The sync gate: a command a Git board's clone or a hosted checkout declares, which sync runs on
-// the converged tree (after rebasing onto the remote board, or after pulling the host's changes)
+// the converged tree (after merging with the remote board, or after pulling the host's changes)
 // and before anything is sent. A non-zero exit holds the send with the work kept locally. The
 // command comes from Git configuration, never from the board's own files or from the host: a
 // teammate's pushed content or a host's answer must not be able to choose the command every
@@ -56,7 +56,7 @@ export interface SyncGateRun {
 export interface JudgedBoard {
   branch: string;
   head: string;
-  /** The remote tip `head` was rebased onto; empty if none. */
+  /** The remote tip `head` was merged with; empty if none. */
   upstreamSha: string;
 }
 
@@ -66,7 +66,7 @@ export interface JudgedBoard {
  *
  *   SUPERBEE_SYNC_GATE=1, SUPERBEE_BOARD_PATH, SUPERBEE_BOARD_BRANCH,
  *   SUPERBEE_BOARD_UPSTREAM_REF (`origin/<branch>`), SUPERBEE_BOARD_UPSTREAM_SHA (the remote tip
- *   this tree was rebased onto; empty if none), SUPERBEE_BOARD_HEAD_SHA (what would be pushed),
+ *   this tree was merged with; empty if none), SUPERBEE_BOARD_HEAD_SHA (what would be pushed),
  *   SUPERBEE_SYNC_ATTEMPT (1 on the first push attempt, higher after a lost push race).
  *
  * Its output never reaches sync's stdout (that carries the receipt); a failure keeps the last
