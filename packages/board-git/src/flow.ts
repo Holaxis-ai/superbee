@@ -13,6 +13,7 @@ import {
   BUNDLE_DIRS,
   bundleDirNameForProject,
   identityFlags,
+  hasFileAtRef,
   mustGit,
   repoTopLevel,
   runGit,
@@ -168,7 +169,7 @@ export function boardBranchRemnant(top: string): BoardBranchRemnant {
 /**
  * A {@link ResolvedConflict} annotated with whether the shared board has a version to
  * keep (false = the teammate's side has no such file, so keep-upstream meant removing it). The
- * one `cat-file -e` probe per conflict happens in {@link annotateLanded}; the CLI's
+ * one probe per conflict happens in {@link annotateLanded}; the CLI's
  * message builder, row projector, and help-chain pick all read the same answer —
  * the help chain must never name a doc whose file is gone (`doc update` on it fails NOT_FOUND).
  */
@@ -178,7 +179,7 @@ export type LandedConflict = ResolvedConflict & { landed: boolean };
 export function annotateLanded(boardPath: string, branch: string, conflicts: ResolvedConflict[]): LandedConflict[] {
   return conflicts.map((c) => ({
     ...c,
-    landed: runGit(boardPath, ["cat-file", "-e", `refs/remotes/${BOARD_REMOTE}/${branch}:${c.relPath}`]).status === 0,
+    landed: hasFileAtRef(boardPath, `refs/remotes/${BOARD_REMOTE}/${branch}`, c.relPath),
   }));
 }
 

@@ -313,23 +313,51 @@ for (const [name, mine] of [["a file over the folder mine is in", "feeds/snap.js
   });
 }
 
-test("a conflicted path that became a folder, or sits under a file, is refused as not a regular file", async () => {
+test("something of mine in place of a file they have: the printed steps work, and take removes none of it", async () => {
   const f = await fixture();
   try {
     await f.collide(THEIRS, YOURS);
     const copy = await shownCopy(runSync, f.homeB, REL, f.topo.b.root);
+    const folder = path.dirname(f.file(f.topo.b));
+    const settle = (choice: string) => runSync(f.homeB, ["--resolve", choice, "--doc", REL, "--copy", copy, "--dir", f.topo.b.root, "--json"]);
+    const refused = async () => {
+      const [next, discard] = (await statusOf(f)).help;
+      assert.equal((await runPrintedSync(f.homeB, next!)).remote.sha256, sha(THEIRS));
+      assert.match(discard!, /^rm /);
+      assert.equal((await settle("take")).err?.details?.reason, "not_a_regular_file");
+      assert.equal((await settle("revise")).err?.code, "CONFLICT");
+      assert.deepEqual(await readFile(f.saved()), YOURS);
+    };
     await rm(f.file(f.topo.b));
     await mkdir(f.file(f.topo.b));
-    for (const argv of [["--inspect"], ["--resolve", "revise", "--copy", copy], ["--resolve", "take", "--copy", copy]]) {
-      const run = await runSync(f.homeB, [...argv, "--doc", REL, "--dir", f.topo.b.root, "--json"]);
-      assert.equal(run.err?.details?.reason, "not_a_regular_file", `${argv.join(" ")}: ${run.err?.message}`);
+    await writeFile(path.join(f.file(f.topo.b), "mine.txt"), "in no commit");
+    await refused();
+    assert.equal(await readFile(path.join(f.file(f.topo.b), "mine.txt"), "utf8"), "in no commit");
+    await rm(folder, { recursive: true });
+    await writeFile(folder, "a file where the folder was");
+    await refused();
+    assert.equal(await readFile(folder, "utf8"), "a file where the folder was");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a version of theirs that Git cannot read is not taken for a deletion", async () => {
+  const f = await fixture();
+  try {
+    await f.collide(THEIRS, YOURS);
+    const copy = await shownCopy(runSync, f.homeB, REL, f.topo.b.root);
+    const blob = git(f.topo.b.board, ["rev-parse", `origin/board:${REL}`]).trim();
+    const object = path.resolve(f.topo.b.board, git(f.topo.b.board, ["rev-parse", "--git-path", `objects/${blob.slice(0, 2)}/${blob.slice(2)}`]).trim());
+    for (const damage of [async () => { await rm(object, { force: true }); await writeFile(object, "garbage"); }, () => rm(object)]) {
+      await damage();
+      for (const argv of [["--inspect"], ["--resolve", "take", "--copy", copy]]) {
+        const run = await runSync(f.homeB, [...argv, "--doc", REL, "--dir", f.topo.b.root, "--json"]);
+        assert.match(run.err?.message ?? "", /could not be read, so nothing changed/);
+      }
+      assert.deepEqual(await readFile(f.file(f.topo.b)), THEIRS);
+      assert.deepEqual(await readFile(f.saved()), YOURS);
     }
-    await rm(f.file(f.topo.b), { recursive: true });
-    await rm(path.dirname(f.file(f.topo.b)), { recursive: true });
-    await writeFile(path.dirname(f.file(f.topo.b)), "a file where the folder was");
-    const under = await runSync(f.homeB, ["--resolve", "revise", "--doc", REL, "--copy", copy, "--dir", f.topo.b.root, "--json"]);
-    assert.equal(under.err?.details?.reason, "not_a_regular_file", under.err?.message);
-    assert.deepEqual(await readFile(f.saved()), YOURS);
   } finally {
     await f.cleanup();
   }
