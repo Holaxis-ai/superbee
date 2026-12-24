@@ -249,7 +249,7 @@ function undo(boardPath: string, gitDir: string, from: string, to: string, head:
   steps.push(...moving.filter(({ relPath, blob }) => blob === null && arrived.has(seen(relPath))).map(({ relPath }) => ({ relPath, arrives: true, seen: null })));
   const last = checkOut(gitDir, "last", to, head);
   for (const step of inOrder(steps)) place(last, boardPath, [step]);
-  const reset = runGit(boardPath, ["--literal-pathspecs", "reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: moving.map(({ relPath }) => `${relPath}\0`).join("") });
+  const reset = runGit(boardPath, ["reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: moving.map(({ relPath }) => `${relPath}\0`).join("") });
   return reset.status === 0;
 }
 

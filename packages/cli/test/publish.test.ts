@@ -346,9 +346,9 @@ test("a host that still refuses attribution and verification on create is named 
   assert.equal(await readFile(path.join(folder, "notes", "gamma.md"), "utf8"), "---\ntype: Note\nsuperbee_updated_by: human:ada\n---\nGamma.\n");
 });
 
-test("--with-history leaves behind, by name, an earlier version whose carried verification pushes its frontmatter past 16 KiB", async () => {
-  const h = await harness();
-  const project = path.join(h.cwd, "project");
+/** A project's board worktree with a bundle in it, nothing committed yet. */
+async function boardOfAProject(cwd: string): Promise<string> {
+  const project = path.join(cwd, "project");
   await mkdir(project);
   git(project, ["init", "-q", "-b", "main"]);
   await writeFile(path.join(project, ".gitignore"), ".superbee/\n");
@@ -359,6 +359,12 @@ test("--with-history leaves behind, by name, an earlier version whose carried ve
   git(board, ["checkout", "-q", "--orphan", "board"]);
   git(board, ["rm", "-q", "-rf", "--ignore-unmatch", "."]);
   await writeBundle(board);
+  return board;
+}
+
+test("--with-history leaves behind, by name, an earlier version whose carried verification pushes its frontmatter past 16 KiB", async () => {
+  const h = await harness();
+  const board = await boardOfAProject(h.cwd);
   const events = Array.from({ length: 400 }, (_, i) => `  - by: person:p${i}\n    at: '2026-09-02T00:00:00.000Z'`).join("\n");
   await writeFile(path.join(board, "notes", "alpha.md"), `---\ntype: Note\ntitle: Alpha\nverified:\n${events}\n---\nAlpha v0.\n`);
   git(board, ["add", "."]);
@@ -374,6 +380,21 @@ test("--with-history leaves behind, by name, an earlier version whose carried ve
   assert.equal(receipt.published, "created");
   const body = fake.creates[0]!.body as { history?: unknown[] };
   assert.equal((body.history ?? []).length, 0);
+});
+
+test("--with-history credits an earlier version to its own author, not to the next commit of a name it would match as a pattern", async () => {
+  const h = await harness();
+  const board = await boardOfAProject(h.cwd);
+  for (const [name, text, author] of [["[x]", "first", "Ada"], ["x", "neighbour", "Bob"], ["[x]", "second", "Ada"]] as const) {
+    await writeFile(path.join(board, "notes", `${name}.md`), `---\ntype: Note\ntitle: n\n---\n${text}\n`);
+    git(board, ["add", "."]);
+    git(board, ["commit", "-q", "-m", text, "--author", `${author} <${author}@example.invalid>`]);
+  }
+  const fake = new FakeCreateHost();
+  await run(h, ["--to", "hosted", "--dir", await realpath(board), "--host", HOST, "--bundle-id", "team.names", "--with-history", "--yes"], fake);
+  const { history = [] } = fake.creates[0]!.body as { history?: Record<string, unknown>[] };
+  assert.equal(history.length, 1, JSON.stringify(history));
+  assert.match(JSON.stringify(history), /Ada/);
 });
 
 test("a document whose verified leaves no room for the host's later stamps blocks the publish, named", async () => {
@@ -686,17 +707,7 @@ test("a saved conflict copy alone does not block publish, and the preview counts
 
 test("a Git board is published with its history, unbound, and its branch left as it was", async () => {
   const h = await harness();
-  const project = path.join(h.cwd, "project");
-  await mkdir(project);
-  git(project, ["init", "-q", "-b", "main"]);
-  await writeFile(path.join(project, ".gitignore"), ".superbee/\n");
-  git(project, ["add", ".gitignore"]);
-  git(project, ["commit", "-q", "-m", "project"]);
-  const board = path.join(project, ".superbee");
-  git(project, ["worktree", "add", "-q", "--detach", board]);
-  git(board, ["checkout", "-q", "--orphan", "board"]);
-  git(board, ["rm", "-q", "-rf", "--ignore-unmatch", "."]);
-  await writeBundle(board);
+  const board = await boardOfAProject(h.cwd);
   await writeFile(path.join(board, "notes", "alpha.md"), "---\ntype: Note\ntitle: Alpha\n---\nAlpha v0.\n");
   git(board, ["add", "."]);
   git(board, ["commit", "-q", "-m", "v0"]);

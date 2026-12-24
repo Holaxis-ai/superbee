@@ -342,6 +342,8 @@ export interface RunOptions {
   gitDir?: string;
   /** Explicit work-tree root paired with {@link gitDir}. */
   workTree?: string;
+  /** The paths in this call are patterns: `*` and `:(…)` have their meaning for Git. */
+  pathPatterns?: true;
 }
 
 /** The hermetic environment for one invocation: ambient env, scrubbed, with the invariants forced. */
@@ -391,6 +393,9 @@ export interface GitRunBytesResult {
  * Call THIS directly when the payload is a raw blob that must round-trip byte-identically (the
  * conflict export) — routing a blob through a UTF-8
  * string silently rewrites invalid sequences to U+FFFD.
+ *
+ * A path handed to Git is one exact name, since a document may be called `plan*` or `[x]`. Only a call
+ * with paths asks for that, because Git passes the setting on to the person's own hooks.
  */
 export function runGitBytes(dir: string, args: string[], opts: RunOptions = {}): GitRunBytesResult {
   // Time-box floor: Node's spawnSync treats
@@ -405,7 +410,9 @@ export function runGitBytes(dir: string, args: string[], opts: RunOptions = {}):
   if (timeoutMs <= 0) {
     throw classifyGitError({ args, status: null, stdout: "", stderr: "", timedOut: true, timeoutMs });
   }
+  const hasPaths = args.includes("--") || args.includes("--pathspec-from-file=-");
   const repositoryArgs = [
+    ...(hasPaths && !opts.pathPatterns ? ["--literal-pathspecs"] : []),
     ...(opts.gitDir ? [`--git-dir=${opts.gitDir}`] : []),
     ...(opts.workTree ? [`--work-tree=${opts.workTree}`] : []),
   ];
@@ -1969,7 +1976,7 @@ export function readBytesAt(dir: string, names: readonly string[], runOptions: R
  * holds), which leaves the paths to be resolved one by one.
  */
 function listTree(dir: string, rev: string, paths: readonly string[], runOptions: RunOptions): Map<string, { oid: string; size: number }> | null {
-  const tops = [...new Set(paths.map((relPath) => relPath.split("/")[0]!))].map((top) => `:(literal)${top}`);
+  const tops = [...new Set(paths.map((relPath) => relPath.split("/")[0]!))];
   let out: Buffer;
   try {
     const listing = runGitBytes(dir, ["ls-tree", "-r", "-l", "-z", "--full-tree", rev, "--", ...tops], runOptions);
@@ -2129,7 +2136,7 @@ export function stageAndCommit(boardPath: string, options: { deletedBy?: string;
   // A temp file a crashed write left beside its target is never part of the board.
   const isTemp = ({ letter, relPath }: { letter: string; relPath: string }) => letter === "A" && isWriteTemp(relPath);
   const temps = every.filter(isTemp);
-  if (temps.length > 0) mustGit(boardPath, ["rm", "--cached", "-q", "--", ...temps.map(({ relPath }) => `:(literal)${relPath}`)]);
+  if (temps.length > 0) mustGit(boardPath, ["rm", "--cached", "-q", "--", ...temps.map(({ relPath }) => relPath)]);
   const rows = every.filter((row) => !isTemp(row));
   if (rows.length === 0) return { committed: false, docs: [] };
   // One the board already points to is let be: it came from an older version, and refusing it would stop every sync.
@@ -2171,7 +2178,7 @@ export function stageAndCommit(boardPath: string, options: { deletedBy?: string;
   if (currentBranch(boardPath) !== branch || lastSwitch() !== started) {
     // Unstage what was staged here and nothing else: the index is someone's own by now.
     const paths = rows.map((row) => row.relPath).join("\0");
-    runGit(boardPath, ["--literal-pathspecs", "reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: paths });
+    runGit(boardPath, ["reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: paths });
     requireBoardBranch(boardPath, branch);
     throw boardBranchMoved(boardPath, branch);
   }
@@ -2849,7 +2856,7 @@ export function ignoredFileInTheWay(boardPath: string, moving: readonly ChangedP
   for (let start = 0; start < paths.length; start += 100) {
     const batch = paths.slice(start, start + 100);
     const pathspecs = batch.map((relPath) => `:(literal,icase)${relPath}`);
-    const ignored = nulFields(mustGit(boardPath, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...pathspecs]));
+    const ignored = nulFields(mustGit(boardPath, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...pathspecs], { pathPatterns: true }));
     const hit = ignored.find((file) => batch.some((at) => {
       const here = file.slice(0, at.length);
       return `${file}/`[at.length] === "/" &&
@@ -2947,7 +2954,7 @@ function isWriteTemp(relPath: string): boolean {
  * temp in a new folder does not read as a local change. Its files are listed one by one.
  */
 function holdsOnlyWriteTemps(dir: string, folder: string): boolean {
-  const r = runGit(dir, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", `:(top,literal)${folder}`]);
+  const r = runGit(dir, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", `:(top,literal)${folder}`], { pathPatterns: true });
   if (r.status !== 0) return false;
   const files = nulFields(r.stdout).map((record) => record.slice(3));
   return files.length > 0 && files.every(isWriteTemp);
@@ -3012,7 +3019,7 @@ export function countUncommitted(boardPath: string, prefix?: string): number {
  * cannot be read is an error.
  */
 export function hasFileAtRef(dir: string, ref: string, relPath: string): boolean {
-  return / blob /.test(mustGit(dir, ["--literal-pathspecs", "ls-tree", "--full-tree", ref, "--", relPath]).split("\t")[0]!);
+  return / blob /.test(mustGit(dir, ["ls-tree", "--full-tree", ref, "--", relPath]).split("\t")[0]!);
 }
 
 /**

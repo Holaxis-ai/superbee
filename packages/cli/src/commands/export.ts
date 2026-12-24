@@ -313,10 +313,10 @@ async function writeEntries(root: string, entries: readonly ArchiveEntry[]): Pro
   }
 }
 
-function gitRun(dir: string, args: string[]): string {
+function gitRun(dir: string, args: string[], options: { pathPatterns?: true } = {}): string {
   let result;
   try {
-    result = runGit(dir, args);
+    result = runGit(dir, args, options);
   } catch (error) {
     const missing = (error as { code?: unknown }).code === "GIT_MISSING";
     throw new CliError(missing ? "GIT_MISSING" : "RUNTIME", `git could not run (${error instanceof Error ? error.message : String(error)})`, {
@@ -349,11 +349,11 @@ function commitExport(dir: string, message: string, options: { force: boolean })
   gitRun(dir, [...quiet, "init", "-q"]);
   gitRun(dir, ["symbolic-ref", "HEAD", `refs/heads/${BOARD_BRANCH}`]);
   const excluded = ["--", ".", `:(exclude)${IN_PLACE_STAGING}`, `:(exclude)${CHECKOUT_MARKER_DIR}`];
-  gitRun(dir, ["add", "-A", ...(options.force ? ["--force"] : []), ...excluded]);
+  gitRun(dir, ["add", "-A", ...(options.force ? ["--force"] : []), ...excluded], { pathPatterns: true });
   gitRun(dir, [...quiet, ...identityFlags(dir), "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "--allow-empty", "-m", message]);
   const committed: Committed = { branch: BOARD_BRANCH, commit: gitRun(dir, ["rev-parse", "HEAD"]) };
   if (options.force) return committed;
-  const ignored = gitRun(dir, ["ls-files", "--others", "--ignored", "--exclude-standard", ...excluded]).split("\n").filter(Boolean);
+  const ignored = gitRun(dir, ["ls-files", "--others", "--ignored", "--exclude-standard", ...excluded], { pathPatterns: true }).split("\n").filter(Boolean);
   return ignored.length === 0 ? committed : { ...committed, ignored: { count: ignored.length, paths: shown(ignored) } };
 }
 

@@ -163,7 +163,8 @@ export async function commitMovedMarker(boardTop: string, marker: MovedMarker): 
     );
     const add = runGit(boardTop, ["add", "--force", "--", relative]);
     if (add.status !== 0) return await failed(add.stderr.trim() || "git add failed");
-    const commit = runGit(boardTop, ["commit", "--no-verify", "-m", `Move this board to hosted Superbee (${marker.bundle})`, "--only", "--", relative]);
+    // The name is fixed, and the person's own hooks run here: they must not inherit the exact-name setting.
+    const commit = runGit(boardTop, ["commit", "--no-verify", "-m", `Move this board to hosted Superbee (${marker.bundle})`, "--only", "--", relative], { pathPatterns: true });
     if (commit.status !== 0) return await failed(commit.stderr.trim() || commit.stdout.trim() || "git commit failed");
   } catch (error) {
     return await failed((error as Error).message);
