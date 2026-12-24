@@ -708,6 +708,7 @@ test("a saved conflict copy alone does not block publish, and the preview counts
 test("a Git board is published with its history, unbound, and its branch left as it was", async () => {
   const h = await harness();
   const board = await boardOfAProject(h.cwd);
+  const project = path.dirname(board);
   await writeFile(path.join(board, "notes", "alpha.md"), "---\ntype: Note\ntitle: Alpha\n---\nAlpha v0.\n");
   git(board, ["add", "."]);
   git(board, ["commit", "-q", "-m", "v0"]);
