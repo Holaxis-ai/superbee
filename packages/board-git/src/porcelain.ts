@@ -395,7 +395,8 @@ export interface GitRunBytesResult {
  * string silently rewrites invalid sequences to U+FFFD.
  *
  * A path after `--` is one exact name, since a document may be called `plan*` or `[x]`. Each path says so
- * itself: Git would pass a setting for the whole call on to the person's own hooks and filters.
+ * itself: Git would pass a setting for the whole call on to the person's own hooks and filters. An empty
+ * one stays empty, which Git refuses; marked, it would mean every file.
  */
 export function runGitBytes(dir: string, args: string[], opts: RunOptions = {}): GitRunBytesResult {
   // Time-box floor: Node's spawnSync treats
@@ -432,7 +433,7 @@ export function runGitBytes(dir: string, args: string[], opts: RunOptions = {}):
     "i18n.commitEncoding=UTF-8",
     ...repositoryArgs,
     ...args.slice(0, paths),
-    ...args.slice(paths).map((name) => `:(literal)${name}`),
+    ...args.slice(paths).map((name) => name && `:(literal)${name}`),
   ], {
     env: gitEnv(opts.connectTimeoutSeconds, opts.indexFile, opts.env),
     timeout: timeoutMs,

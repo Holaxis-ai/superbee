@@ -1764,6 +1764,9 @@ test("runGit: a path is one exact name unless the caller says patterns, and no h
     writeFileSync(path.join(dir, ".git", "hooks", "post-checkout"), "#!/bin/sh\ngit ls-files '*.md' > seen\n", { mode: 0o755 });
     assert.equal(runGit(dir, ["restore", "--", "[x].md"]).status, 0);
     assert.equal(readFileSync(path.join(dir, "seen"), "utf8"), "[x].md\nx.md\n");
+    writeFileSync(path.join(dir, "x.md"), "unsent\n");
+    assert.notEqual(runGit(dir, ["restore", "--", ""]).status, 0, "an empty name is refused, not every file");
+    assert.equal(readFileSync(path.join(dir, "x.md"), "utf8"), "unsent\n");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
