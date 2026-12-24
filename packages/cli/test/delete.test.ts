@@ -10,7 +10,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -18,7 +18,7 @@ import { initBundle, readDoc, readBlob, writeDoc, writeBlob, readDocVersioned } 
 
 import { deleteCommand, type DeleteCliDeps } from "../src/commands/delete.js";
 import { docDelete } from "../src/commands/doc/delete.js";
-import { CliError } from "../src/errors.js";
+import { CliError, toExit } from "../src/errors.js";
 import { KNOWN_COMMANDS } from "../src/cli.js";
 import { commandReference } from "../src/reference.js";
 import { testInvocation } from "./support/command-prefix.js";
@@ -105,21 +105,76 @@ test("delete blob route ignores invalid and blank document attribution", async (
   } finally { await cleanup(); }
 });
 
-test("document deletion preserves the callers' different reserved-file refusal boundaries", async () => {
-  const missing = path.join(tmpdir(), "superbee-delete-target-that-does-not-exist", "missing");
-  await assert.rejects(() => docDelete(["index.md", "--dir", missing], {}),
-    (error: unknown) => error instanceof CliError && error.code === "USAGE" && /reserved file/.test(error.message));
-  await assert.rejects(() => deleteCommand(["--doc-key", "index.md", "--dir", missing]),
-    (error: unknown) => error instanceof CliError && error.code === "NOT_FOUND");
+// `delete` on a document's key is `doc delete`: one answer per case, and no command to paste that
+// holds a version the caller has not read.
+const STALE = `sha256:${"0".repeat(64)}`;
+for (const row of [
+  { name: "a stale version", edition: "0.2", flags: [["--expected-version", STALE]], exit: 5, kept: true },
+  { name: "a document that is not there", edition: "0.2", absent: true, flags: [[], ["--expected-version", STALE]], exit: 0 },
+  { name: "a version left out where it is needed, or blank", edition: "0.3", flags: [[], ["--expected-version", " "]], exit: 2, kept: true },
+  { name: "a document other documents link to", edition: "0.2", flags: [[]], exit: 0 },
+  { name: "a reserved file, bundle or not", edition: "0.2", id: "index", flags: [[], ["--dir", "/superbee/no-such-bundle"]], exit: 2, kept: true },
+] as const) {
+  test(`both delete spellings give one answer: ${row.name}`, async () => {
+    for (const flags of row.flags as readonly (readonly string[])[]) {
+      const answers: unknown[] = [];
+      for (const spelling of ["doc delete", "delete --doc-key"] as const) {
+        const { dir, cleanup } = await makeBundle(row.edition);
+        try {
+          const id = (row as { id?: string }).id ?? "notes/a";
+          const note = (body: string) => `---\ntype: Note\n---\n${body}\n`;
+          await mkdir(path.join(dir, "notes"));
+          if (!("absent" in row)) await writeFile(path.join(dir, "notes/a.md"), note("An edit nobody has read."));
+          await writeFile(path.join(dir, "notes/b.md"), note("See [a](a.md)."));
+          const { version } = await readDocVersioned({ root: dir }, "notes/b");
+          const unread = "absent" in row ? version : (await readDocVersioned({ root: dir }, "notes/a")).version;
+          let out = "";
+          const argv = ["--dir", dir, ...flags, "--json"], io = { stdout: (text: string) => void (out += text) };
+          const exit = await withDeleteActorEnv({}, async () => {
+            await (spelling === "doc delete" ? docDelete([id, ...argv], io) : deleteCommand(["--doc-key", `${id}.md`, ...argv], io));
+            return 0;
+          }).catch((error: unknown) => {
+            const { exitCode, envelope } = toExit(error);
+            const help = envelope.error.help ?? "";
+            assert.ok(!help.includes(String(unread)), help);
+            out = JSON.stringify(envelope);
+            return exitCode;
+          });
+          assert.equal(exit, row.exit, out);
+          assert.equal(await readFile(path.join(dir, "notes/a.md")).then(() => true, () => false), "kept" in row);
+          assert.equal((await readDocVersioned({ root: dir }, "notes/b")).version, version, "a delete leaves other documents' links alone");
+          answers.push(JSON.parse(out));
+        } finally { await cleanup(); }
+      }
+      assert.deepEqual(answers[1], answers[0]);
+    }
+  });
+}
+
+test("delete of a file at a stale version points at pull, never at a delete holding the version nobody read", async () => {
+  const { dir, cleanup } = await makeBundle();
+  try {
+    const old = await writeBlob({ root: dir }, "files/a.txt", new TextEncoder().encode("one"));
+    await writeBlob({ root: dir }, "files/a.txt", new TextEncoder().encode("two"));
+    const current = (await readBlob({ root: dir }, "files/a.txt"))!.version;
+    await assert.rejects(() => deleteCommand(["--doc-key", "files/a.txt", "--expected-version", String(old), "--dir", dir]), (error: unknown) => {
+      assert.ok(error instanceof CliError);
+      assert.equal(error.exitCode, 5);
+      assert.deepEqual(error.details, { expected: old, actual: current });
+      assert.match(error.help!, / pull --doc-key files\/a\.txt --out <path>$/);
+      return true;
+    });
+    assert.ok(await readBlob({ root: dir }, "files/a.txt"));
+  } finally { await cleanup(); }
 });
 
 async function tempDir(): Promise<string> {
   return mkdtemp(path.join(tmpdir(), "agentstate-lite-delete-test-"));
 }
 
-async function makeBundle(): Promise<{ dir: string; cleanup: () => Promise<void> }> {
+async function makeBundle(okfVersion = "0.2"): Promise<{ dir: string; cleanup: () => Promise<void> }> {
   const dir = await tempDir();
-  await initBundle(dir, { okfVersion: "0.2" });
+  await initBundle(dir, { okfVersion });
   return { dir, cleanup: () => rm(dir, { recursive: true, force: true }) };
 }
 
@@ -138,9 +193,8 @@ test("delete --doc-key <x>.md: routes as a DOC, removes it, and it is genuinely 
     await writeDoc({ root: dir }, { id: "concepts/a", frontmatter: { type: "Concept", timestamp: OLD_TS }, body: "Body." });
 
     const result = await runDelete(["--doc-key", "concepts/a.md", "--dir", dir]);
-    assert.equal(result.delete, "deleted");
-    assert.equal(result.route, "doc");
-    assert.equal(result.key, "concepts/a.md");
+    assert.equal(result.doc, "deleted");
+    assert.equal(result.id, "concepts/a");
     assert.equal(result.deleted, true);
     assert.match((result.help as string[])[0]!, /\blist$/);
 
@@ -155,7 +209,7 @@ test("delete --doc-key <X>.MD (case-insensitive): routes as a DOC exactly like t
   try {
     await writeDoc({ root: dir }, { id: "concepts/mixed", frontmatter: { type: "Concept", timestamp: OLD_TS }, body: "x" });
     const result = await runDelete(["--doc-key", "concepts/mixed.MD", "--dir", dir]);
-    assert.equal(result.route, "doc");
+    assert.equal(result.id, "concepts/mixed");
     assert.equal(result.deleted, true);
     await assert.rejects(() => readDoc({ root: dir }, "concepts/mixed"));
   } finally {
@@ -167,7 +221,7 @@ test("delete --doc-key <absent>.md: idempotent — deleted:false, exit 0, never 
   const { dir, cleanup } = await makeBundle();
   try {
     const result = await runDelete(["--doc-key", "concepts/never-existed.md", "--dir", dir]);
-    assert.equal(result.route, "doc");
+    assert.equal(result.id, "concepts/never-existed");
     assert.equal(result.deleted, false);
   } finally {
     await cleanup();

@@ -9,8 +9,8 @@ import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { FilesystemBackend, initBundle, type Bundle, type StorageBackend } from "@superbee/core";
-import { CliError } from "../src/errors.js";
-import { deleteCliError, runDelete } from "../src/mutate.js";
+import { classifyBundleError, CliError } from "../src/errors.js";
+import { runDelete } from "../src/mutate.js";
 
 /** A folder whose document `notes/a` another writer changes on the operation's read, `changes` times. */
 async function contended(changes: number): Promise<{ bundle: Bundle; file: string; cleanup: () => Promise<void> }> {
@@ -104,7 +104,7 @@ test("an unconditional delete whose last attempt loses to an edition change says
     await assert.rejects(runDelete({ bundle, id: "notes/a" }), (error: unknown) => {
       // Core's refusal, as the command words it.
       assert.equal((error as Error).name, "BundleEditionChanged");
-      const worded = deleteCliError(error, () => assert.fail("not a document conflict"));
+      const worded = classifyBundleError(error);
       assert.equal(worded.code, "STALE_HEAD");
       assert.equal(worded.message, "The bundle edition changed. Retry against its current declaration.");
       return true;
