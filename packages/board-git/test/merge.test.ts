@@ -1,6 +1,6 @@
 // The merge that brings local commits onto the shared board, below the sync command. What a person
 // saves while it runs is in packages/cli/test/sync-live-edits.test.ts.
-import test from "node:test";
+import nodeTest, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -30,6 +30,27 @@ async function withTopo(body: (topo: TwoCloneTopology, exportDir: string) => Pro
 }
 
 const posix = { skip: process.platform === "win32" };
+
+/** Each test runs with Git following renames and without: which it does here is no business of the result. */
+function test(name: string, ...rest: [Body] | [typeof posix, Body]): void {
+  const body = rest[rest.length - 1] as Body;
+  for (const follow of ["true", "false"]) {
+    nodeTest(`${name} (merge.renames=${follow})`, rest.length === 2 ? rest[0] : {}, async (t) => {
+      const settings = { "merge.renames": follow, "merge.directoryRenames": follow, "diff.renames": follow };
+      const count = Number(process.env.GIT_CONFIG_COUNT ?? 0);
+      const saved = { ...process.env };
+      Object.entries(settings).forEach(([key, value], index) => Object.assign(process.env, { [`GIT_CONFIG_KEY_${count + index}`]: key, [`GIT_CONFIG_VALUE_${count + index}`]: value }));
+      process.env.GIT_CONFIG_COUNT = String(count + Object.keys(settings).length);
+      try {
+        await body(t);
+      } finally {
+        for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+        Object.assign(process.env, saved);
+      }
+    });
+  }
+}
+type Body = (t: TestContext) => Promise<unknown>;
 const head = (board: string): string => git(board, ["rev-parse", "HEAD"]).trim();
 
 test("mergeResolving: a merge rule in the board's .gitattributes still applies", async () => {
@@ -183,7 +204,8 @@ test("mergeResolving: when each side already merged the other, nothing the teamm
     save(topo.b, "mine.txt", "MINE\n");
     fetchBoard(b);
     assert.equal(git(b, ["merge-base", "--all", "HEAD", "origin/board"]).trim().split("\n").length, 2);
-    assert.deepEqual(mergeResolving(b, exportDir), { status: "clean" });
+    // Their common ancestors differ about both files, so nobody can tell whose version is newer: a copy may be saved.
+    assert.deepEqual(saved(topo, exportDir), [["a.txt", "A1\n"], ["b.txt", "B1\n"]]);
     assert.equal(git(b, ["diff", "--name-status", "origin/board", "HEAD"]), "A\tmine.txt\n");
   });
 });
@@ -267,7 +289,7 @@ const CLASHES: { name: string; base?: Files; theirs: Files; mine: Files; board: 
   { name: "their new folder, my new file", theirs: { "plan/x.md": "THEIRS\n" }, mine: { plan: "MINE\n" },
     board: { "plan/x.md": "THEIRS\n" }, copies: [["plan", "MINE\n"]] },
   { name: "a folder became my file while they edited in it", base: { "area/b.md": "b\n", "area/c.md": "c\n" },
-    theirs: { "area/b.md": "THEIRS\n" }, mine: { area: null }, board: { "area/b.md": "THEIRS\n", "area/c.md": "c\n" }, copies: [["area", "MINE\n"], ["area/b.md", null]] },
+    theirs: { "area/b.md": "THEIRS\n" }, mine: { area: null }, board: { "area/b.md": "THEIRS\n", "area/c.md": null, area: null }, copies: [["area", "MINE\n"], ["area/b.md", null]] },
   { name: "a file named like one Git makes up", theirs: { plan: "THEIRS\n" }, mine: { "plan/x.md": "MINE\n", "plan~HEAD": "REAL\n" },
     board: { plan: "THEIRS\n", "plan~HEAD": "REAL\n" }, copies: [["plan/x.md", "MINE\n"]] },
 ];
@@ -426,7 +448,7 @@ test("mergeResolving: a conflict when each side already merged the other", async
     commit(topo.b, "mine", { "x.txt": "B2\n", "mine.txt": "MINE\n" });
     fetchBoard(b);
     assert.equal(git(b, ["merge-base", "--all", "HEAD", "origin/board"]).trim().split("\n").length, 2);
-    assert.deepEqual(saved(topo, exportDir), [["x.txt", "B2\n"]]);
+    assert.deepEqual(saved(topo, exportDir), [["x.txt", "B2\n"], ["y.txt", "B1\n"]], "of y, which only they changed since, a copy may be saved");
     assert.deepEqual(["x.txt", "y.txt", "mine.txt"].map((file) => shows(topo, file)), ["A2\n", "A2\n", "MINE\n"]);
   });
 });
@@ -442,7 +464,7 @@ test("mergeResolving: more conflicts than one command line could name", async ()
   });
 });
 
-test("mergeResolving: a Git without this merge is refused, and only when both sides have commits", posix, async () => {
+test("mergeResolving: a Git without this merge is refused, and only when both sides changed one file", posix, async () => {
   await withTopo(async (topo, exportDir) => {
     const { board } = topo.b;
     const shim = path.join(topo.dir, "old-git");
@@ -457,13 +479,19 @@ test("mergeResolving: a Git without this merge is refused, and only when both si
     assert.deepEqual(withOldGit(() => mergeResolving(board, exportDir)), { status: "clean" }, "only theirs");
     commit(topo.b, "mine", { "mine.txt": "MINE\n" });
     assert.deepEqual(withOldGit(() => mergeResolving(board, exportDir)), { status: "clean" }, "only mine");
-    commit(topo.a, "again", { "theirs.txt": "AGAIN\n" });
-    pushBoard(topo.a);
-    fetchBoard(board);
+    const theirs = (text: string) => {
+      commit(topo.a, "again", { "theirs.txt": text });
+      pushBoard(topo.a);
+      fetchBoard(board);
+    };
+    theirs("AGAIN\n");
+    assert.deepEqual(withOldGit(() => mergeResolving(board, exportDir)), { status: "clean" }, "each its own file");
+    commit(topo.b, "mine", { "theirs.txt": "AGAIN\nMINE\n" });
+    theirs("THEIRS\n");
     const before = head(board);
-    assert.throws(() => withOldGit(() => mergeResolving(board, exportDir)), (err) => isBoardGitError(err) && err.details?.reason === "git_too_old" && /^sync needs Git 2\.38 or newer .* your local commits stay$/.test(err.message));
+    assert.throws(() => withOldGit(() => mergeResolving(board, exportDir)), (err) => isBoardGitError(err) && err.details?.reason === "git_too_old" && /^sync needs Git 2\.38 or newer when you and a teammate changed the same file; .* your local commits stay$/.test(err.message));
     assert.equal(head(board), before);
-    assert.deepEqual(saved(topo, exportDir), []);
+    assert.deepEqual(saved(topo, exportDir), [["theirs.txt", "AGAIN\nMINE\n"]]);
   });
 });
 
@@ -478,13 +506,14 @@ test("mergeResolving: boards with no commit in common are merged like any other"
   });
 });
 
-test("mergeResolving: a conflict in a file whose name is not UTF-8 stops the sync before anything is written", posix, async () => {
-  await withTopo(async (topo, exportDir) => {
+test("mergeResolving: a change of mine to a file whose name is not UTF-8 stops the sync before anything is written", posix, async () => {
+  for (const both of [true, false]) await withTopo(async (topo, exportDir) => {
     diverge(topo, {}, [], []);
     const { board } = topo.b;
     const before = head(board);
     // Built from objects: not every disk takes such a name.
     const [mine, theirs] = ["MINE\n", "THEIRS\n"].map((text) => {
+      if (!both && text === "THEIRS\n") return git(board, ["commit-tree", "-p", before, "-m", "empty", "HEAD^{tree}"]).trim();
       writeFileSync(path.join(topo.dir, "text"), text);
       const blob = git(board, ["hash-object", "-w", path.join(topo.dir, "text")]).trim();
       const tree = execFileSync("git", ["-C", board, "mktree"], { input: Buffer.concat([Buffer.from(`100644 blob ${blob}\tcaf`), Buffer.from([0xe9]), Buffer.from("\n")]), encoding: "utf8" }).trim();
@@ -493,6 +522,100 @@ test("mergeResolving: a conflict in a file whose name is not UTF-8 stops the syn
     git(board, ["update-ref", "refs/heads/board", mine]);
     git(board, ["update-ref", "refs/remotes/origin/board", theirs]);
     assert.throws(() => mergeResolving(board, exportDir), (err) => isBoardGitError(err) && err.details?.reason === "unreadable_name");
+    assert.equal(head(board), mine);
+    assert.equal(existsSync(exportDir), false);
+  });
+});
+
+test("mergeResolving: each path is settled on its own, however files moved", posix, async () => {
+  const ten = Array.from({ length: 10 }, (_, line) => `line ${line}\n`).join("");
+  const cases: { name: string; base: Files; theirs: Files; mine: Files; board: Files; copies?: [string, string | null][] }[] = [
+    { name: "both renamed one file", base: { "a.txt": ten }, theirs: { "a.txt": null, "t.txt": ten }, mine: { "a.txt": null, "m.txt": `${ten}MINE\n` }, board: { "a.txt": null, "t.txt": ten, "m.txt": `${ten}MINE\n` } },
+    { name: "I renamed what they edited", base: { "a.txt": ten }, theirs: { "a.txt": `THEIRS\n${ten}` }, mine: { "a.txt": null, "m.txt": ten }, board: { "a.txt": `THEIRS\n${ten}`, "m.txt": ten }, copies: [["a.txt", null]] },
+    { name: "they renamed what I edited", base: { "a.txt": ten }, theirs: { "a.txt": null, "t.txt": ten }, mine: { "a.txt": `${ten}MINE\n` }, board: { "a.txt": null, "t.txt": ten }, copies: [["a.txt", `${ten}MINE\n`]] },
+    { name: "I moved a folder they added to", base: { "d/a.txt": ten, "d/b.txt": `${ten}b\n` }, theirs: { "d/new.txt": "THEIRS\n" }, mine: { "d/a.txt": null, "d/b.txt": null, "e/a.txt": ten, "e/b.txt": `${ten}b\n` }, board: { "d/new.txt": "THEIRS\n", "e/new.txt": null, "d/a.txt": null, "e/a.txt": ten } },
+    { name: "they moved a folder I added to", base: { "d/a.txt": ten, "d/b.txt": `${ten}b\n` }, theirs: { "d/a.txt": null, "d/b.txt": null, "e/a.txt": ten, "e/b.txt": `${ten}b\n` }, mine: { "d/new.txt": "MINE\n" }, board: { "d/new.txt": "MINE\n", "e/new.txt": null } },
+    { name: "a move beside two edits of one file", base: { "a.txt": ten, "j.txt": ten }, theirs: { "a.txt": null, "t.txt": ten, "j.txt": `THEIRS\n${ten}` }, mine: { "j.txt": `${ten}MINE\n`, "a.txt": null, "m.txt": ten }, board: { "j.txt": `THEIRS\n${ten}MINE\n`, "a.txt": null, "t.txt": ten, "m.txt": ten } },
+    { name: "the same change on both sides", base: { "a.txt": "a\n", "b.txt": "b\n" }, theirs: { "a.txt": "SAME\n", "b.txt": null, "n.txt": "N\n" }, mine: { "a.txt": "SAME\n", "b.txt": null, "n.txt": "N\n" }, board: { "a.txt": "SAME\n", "b.txt": null, "n.txt": "N\n" } },
+  ];
+  for (const { name, base, theirs, mine, board, copies = [] } of cases) {
+    await withTopo(async (topo, exportDir) => {
+      diverge(topo, base, [theirs], [mine]);
+      assert.deepEqual(saved(topo, exportDir), copies, name);
+      for (const [file, text] of Object.entries(board)) assert.equal(shows(topo, file), text, `${name}: ${file}`);
+    });
+  }
+});
+
+test("mergeResolving: a mode and a text changed on two sides join, and two changes of a link do not", posix, async () => {
+  await withTopo(async (topo, exportDir) => {
+    const [a, b] = [topo.a.board, topo.b.board];
+    symlinkSync("base", path.join(a, "link"));
+    diverge(topo, { "run.sh": "one\n" }, [], []);
+    chmodSync(path.join(b, "run.sh"), 0o755);
+    for (const [board, to] of [[a, "theirs"], [b, "mine"]] as const) {
+      rmSync(path.join(board, "link"));
+      symlinkSync(to, path.join(board, "link"));
+    }
+    commit(topo.a, "theirs", { "run.sh": "THEIRS\n" });
+    pushBoard(topo.a);
+    commit(topo.b, "mine", {});
+    fetchBoard(b);
+    assert.deepEqual(saved(topo, exportDir), [["link", "mine"]]);
+    assert.match(git(b, ["ls-tree", "HEAD", "run.sh"]), /^100755 /);
+    assert.equal(shows(topo, "run.sh"), "THEIRS\n");
+    assert.equal(readlinkSync(path.join(b, "link")), "theirs");
+  });
+});
+
+test("mergeResolving: when each side already merged the other, a file their ancestors differ about stays as shared, and mine is saved", async () => {
+  await withTopo(async (topo, exportDir) => {
+    const [a, b] = [topo.a.board, topo.b.board];
+    const [aFirst, bFirst] = [commit(topo.a, "a first", { "a.txt": "A1\n" }), commit(topo.b, "b first", { "b.txt": "B1\n" })];
+    git(a, ["fetch", "-q", b, "board"]);
+    git(b, ["fetch", "-q", a, "board"]);
+    git(a, ["merge", "-q", "--no-edit", bFirst]);
+    git(b, ["merge", "-q", "--no-edit", aFirst]);
+    commit(topo.a, "theirs", { "b.txt": "B1\nTHEIRS\n" });
+    pushBoard(topo.a);
+    commit(topo.b, "mine", { "a.txt": "A1\nMINE\n" });
+    fetchBoard(b);
+    assert.deepEqual(saved(topo, exportDir), [["a.txt", "A1\nMINE\n"], ["b.txt", "B1\n"]]);
+    assert.deepEqual(["a.txt", "b.txt"].map((file) => shows(topo, file)), ["A1\n", "B1\nTHEIRS\n"]);
+  });
+});
+
+test("mergeResolving: one text with two modes makes no copy, and two kinds of entry are a conflict", posix, async () => {
+  await withTopo(async (topo, exportDir) => {
+    const [a, b] = [topo.a.board, topo.b.board];
+    diverge(topo, { "same.sh": "one\n", "kind": "one\n" }, [], []);
+    chmodSync(path.join(b, "same.sh"), 0o755);
+    writeFileSync(path.join(b, "both.sh"), "NEW\n", { mode: 0o755 });
+    rmSync(path.join(a, "kind"));
+    symlinkSync("target", path.join(a, "kind"));
+    commit(topo.a, "theirs", { "same.sh": "TWO\n", "both.sh": "NEW\n" });
+    pushBoard(topo.a);
+    commit(topo.b, "mine", { "same.sh": "TWO\n", kind: "target" });
+    fetchBoard(b);
+    assert.deepEqual(saved(topo, exportDir), [["kind", "target"]]);
+    assert.equal(git(b, ["diff", "--name-only", "origin/board", "HEAD"]), "");
+    assert.equal(readlinkSync(path.join(b, "kind")), "target");
+  });
+});
+
+test("mergeResolving: a version of mine that cannot be read stops the sync; it is not reported as deleted", async () => {
+  await withTopo(async (topo, exportDir) => {
+    diverge(topo, {}, [], []);
+    const { board } = topo.b;
+    // Two versions of a pointer to another repository, whose commits this one does not have.
+    const [mine, theirs] = ["1", "2"].map((digit) => {
+      const rows = git(board, ["ls-tree", "-z", "HEAD"]).split("\0").filter(Boolean).concat(`160000 commit ${digit.repeat(40)}\tpointer`);
+      const tree = execFileSync("git", ["-C", board, "mktree", "-z", "--missing"], { input: `${rows.join("\0")}\0`, encoding: "utf8" }).trim();
+      return git(board, ["commit-tree", "-p", "HEAD", "-m", "pointer", tree]).trim();
+    }) as [string, string];
+    git(board, ["update-ref", "refs/remotes/origin/board", theirs]);
+    git(board, ["reset", "-q", "--hard", mine]);
+    assert.throws(() => mergeResolving(board, exportDir), (err) => isBoardGitError(err) && err.details?.reason === "unreadable_version");
     assert.equal(head(board), mine);
     assert.equal(existsSync(exportDir), false);
   });

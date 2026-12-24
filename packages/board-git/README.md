@@ -12,9 +12,10 @@ Domain-neutral operations, typed results, and injected stores/adapters:
   fetch, push, `currentHead`, `countUncommitted`, `unpushedCount`.
   Channel constants (`BOARD_BRANCH`/`BOARD_REMOTE`/`BOARD_REF`/`BUNDLE_DIR`) are the
   `branch`-mode defaults of the BoardChannel seam (`src/channel.ts`).
-- **The merge** (`src/merge.ts`): `mergeResolving` merges the local board and the fetched one once, tip
-  against tip, with `git merge-tree` (Git 2.38 or newer) and no checkout. The shared version of every
-  conflicted path stays, the local one is saved, and the result is one commit on the shared board. Then
+- **The merge** (`src/merge.ts`): `mergeResolving` puts what the local board changed on the fetched one,
+  path by path and with no checkout; it never follows a rename. Only where both sides changed one file
+  does `git merge-tree` (Git 2.38 or newer) join the two texts. The shared version of every conflicted
+  path stays, the local one is saved, and the result is one commit on the shared board. Then
   it moves the board folder. A rebase already in that folder is refused with its way out
   (`rebaseInProgress`), never finished or cancelled.
 - **The move** (`src/move.ts`): `moveBoard`, the one way the board folder and its branch reach another

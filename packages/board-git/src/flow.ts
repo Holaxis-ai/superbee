@@ -166,19 +166,19 @@ export function boardBranchRemnant(top: string): BoardBranchRemnant {
 // ── converge annotation (the one landed probe per conflicted doc) ─────────────
 
 /**
- * A {@link ResolvedConflict} annotated with whether the kept-upstream version actually LANDED at
- * HEAD (false = the teammate's side has no such file, so keep-upstream meant removing it). The
- * one `cat-file -e HEAD:<path>` probe per conflict happens in {@link annotateLanded}; the CLI's
+ * A {@link ResolvedConflict} annotated with whether the shared board has a version to
+ * keep (false = the teammate's side has no such file, so keep-upstream meant removing it). The
+ * one `cat-file -e` probe per conflict happens in {@link annotateLanded}; the CLI's
  * message builder, row projector, and help-chain pick all read the same answer —
  * the help chain must never name a doc whose file is gone (`doc update` on it fails NOT_FOUND).
  */
 export type LandedConflict = ResolvedConflict & { landed: boolean };
 
-/** Annotate each resolved conflict with the post-rebase HEAD existence probe (ONE probe per doc). */
-export function annotateLanded(boardPath: string, conflicts: ResolvedConflict[]): LandedConflict[] {
+/** Annotate each resolved conflict with whether `origin/<branch>` has the file (ONE probe per doc). */
+export function annotateLanded(boardPath: string, branch: string, conflicts: ResolvedConflict[]): LandedConflict[] {
   return conflicts.map((c) => ({
     ...c,
-    landed: runGit(boardPath, ["cat-file", "-e", `HEAD:${c.relPath}`]).status === 0,
+    landed: runGit(boardPath, ["cat-file", "-e", `refs/remotes/${BOARD_REMOTE}/${branch}:${c.relPath}`]).status === 0,
   }));
 }
 

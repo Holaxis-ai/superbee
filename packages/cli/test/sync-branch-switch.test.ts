@@ -124,7 +124,7 @@ const STOPS = [
   { step: "commit", at: { when: "before", call: " write-tree " }, committed: false },
   { step: "record", at: { when: "before", call: " update-ref " }, committed: true },
   { step: "fetch", at: { when: "after", call: " fetch --prune origin " }, committed: true },
-  { step: "merge", at: { when: "before", call: " merge-tree " }, committed: true },
+  { step: "merge", at: { when: "before", call: " merge-base --all " }, committed: true },
   { step: "gate", at: { when: "before", call: " superbee.syncGate " }, committed: true },
 ] as const;
 

@@ -69,7 +69,7 @@ async function repeatable(scene: Scene): Promise<() => Promise<void>> {
 }
 
 /** A call that changes the board folder, its branch or origin, or that merges, which changes none of them. */
-const changes = (call = ""): boolean => / (add -A|fetch --prune|merge-tree|commit-tree|read-tree|update-ref|push) /.test(`${call} `);
+const changes = (call = ""): boolean => / (add -A|fetch --prune|merge-base --all|merge-tree|commit-tree|read-tree|update-ref|push) /.test(`${call} `);
 
 /** Run `trial` with `act` right before, and right after, every Git call that changes something. */
 async function atEachCall(scene: Scene, act: string, trial: (run: { err?: CliError; acted: number; where: string }) => void): Promise<void> {
@@ -144,7 +144,7 @@ test("sync: a branch changed without a checkout, and with no reflog, is noticed 
     const boardTip = git(board, ["rev-parse", BOARD_BRANCH]);
     const published = git(topo.origin, ["for-each-ref"]);
     const act = `git -C '${board}' symbolic-ref HEAD refs/heads/${PRIVATE_BRANCH}; git -C '${board}' reset -q --hard`;
-    for (const at of [" merge-tree ", " --index-info", " commit-tree ", " read-tree -m ", "superbee-move.d/arriving", " update-ref -m superbee "]) {
+    for (const at of [" merge-base --all ", " merge-tree ", " --index-info", " commit-tree ", " read-tree -m ", "superbee-move.d/arriving", " update-ref -m superbee "]) {
       await reset();
       const run = await withActionAtGitCall(act, at, () => runSync(scene));
       assert.ok(run.acted > 0, at);
@@ -255,7 +255,7 @@ test("sync: a commit made by hand at any step of the merge or the move is kept",
     const { board } = scene;
     const reset = await repeatable(scene);
     const act = `cd '${board}' && printf 'by hand\\n' > notes/hand.txt && git add notes/hand.txt && git commit -qm hand`;
-    for (const at of [" merge-tree ", " --index-info", " commit-tree ", `:${ONE}`, "superbee-move.d/arriving", " update-ref -m "]) {
+    for (const at of [" merge-base --all ", " merge-tree ", " --index-info", " commit-tree ", `:${ONE}`, "superbee-move.d/arriving", " update-ref -m "]) {
       await reset();
       const run = await withActionAtGitCall(`[ -e '${board}/notes/hand.txt' ] || { ${act}; }`, at, () => runSync(scene));
       assert.ok(run.acted > 0, at);
@@ -276,7 +276,7 @@ test("sync: a sync killed part way leaves a board folder the next one finishes, 
     const { board, home } = scene;
     const reset = await repeatable(scene);
     // At each step of the merge, and between moving the files and moving the branch.
-    for (const at of [" merge-tree ", " --index-info", " commit-tree ", `:${ONE}`, " update-ref -m "]) {
+    for (const at of [" merge-base --all ", " merge-tree ", " --index-info", " commit-tree ", `:${ONE}`, " update-ref -m "]) {
       await reset();
       const killed = await withActionAtGitCall("kill -9 $CALLER $PPID", at, () =>
         spawnSync("node", [cli, "sync", "--dir", board], { env: isolatedUserEnv(home, { PATH: process.env.PATH }) }));
@@ -798,7 +798,7 @@ test("sync: text merged by hand is saved even when an earlier try already put th
   }
 });
 
-/** We both change the top of a long document, and I also delete one they change; not yet committed on my side. */
+/** We both change the top of a long document, and I also delete one they change and add one; not yet committed on my side. */
 async function withLongConflict(body: (scene: Pick<Scene, "topo" | "board" | "home"> & { reset(): Promise<void> }) => Promise<void>): Promise<void> {
   const topo = await makeTwoCloneTopology();
   const home = await mkdtemp(path.join(tmpdir(), "superbee-live-home-"));
@@ -814,6 +814,7 @@ async function withLongConflict(body: (scene: Pick<Scene, "topo" | "board" | "ho
     git(board, ["pull", "-q", "--ff-only", "origin", BOARD_BRANCH]);
     push("THEIRS");
     writeFileSync(path.join(board, ONE), LONG("MINE"));
+    writeFileSync(path.join(board, "notes/own.md"), doc("OWN"));
     rmSync(path.join(board, TWO));
     await body({ topo, board, home, reset: await repeatable({ topo, board, home, live: "" }) });
   } finally {
@@ -833,7 +834,7 @@ test("sync: my text is saved and named when a commit by hand takes in the arrivi
       "then an edit": `${COMMIT_BY_HAND}; ${added}`,
       "then a second commit": `${COMMIT_BY_HAND}; ${added}; ${COMMIT_BY_HAND}`,
     };
-    for (const at of [" merge-tree ", " --index-info", " commit-tree ", " cat-file --batch ", "superbee-move.d/arriving", " read-tree -m -i ", " update-ref -m superbee "]) {
+    for (const at of [" merge-base --all ", " merge-tree ", " --index-info", " commit-tree ", `:${ONE}`, "superbee-move.d/arriving", " read-tree -m -i ", " update-ref -m superbee "]) {
       // Until the files are in place, only one of the three is different from a commit of my own text.
       for (const [what, act] of Object.entries(acts).filter(([name]) => name === "then an edit" || / read-tree | update-ref /.test(at))) {
         const where = `${what}, at${at}`;

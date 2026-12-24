@@ -373,7 +373,7 @@ export async function buildConvergeError(
   limit: number,
   dir: string | undefined,
 ): Promise<CliError> {
-  const conflicts = annotateLanded(boardPath, resolved);
+  const conflicts = annotateLanded(boardPath, branch, resolved);
   const policy = await loadClaimPolicy(boardPath, branch);
   const analyses = conflicts.map((c) => analyzeConflict(boardPath, branch, c, policy));
   const rows = toConflictRows(conflicts, analyses, inv, dir);

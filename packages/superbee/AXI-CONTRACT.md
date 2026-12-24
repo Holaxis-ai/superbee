@@ -184,9 +184,11 @@ are sent as they are. An edit somebody made and took back before sharing it chan
 neither does one of a teammate's that local commits took in and reverted. Where both changed the same
 lines, or one has a file where the other has a folder of that name, the shared version stays and the
 local one becomes a saved copy. A commit somebody makes while sync updates the folder can replace the
-local text with the arriving one; its copy then stays, and the receipt names it as a conflict. This merge needs Git
-2.38 or newer; an older one is refused with RUNTIME `reason: git_too_old` (exit 1), only when both sides
-have commits, and the local commits stay.
+local text with the arriving one; its copy then stays, and the receipt names it as a conflict. A document
+is its path: one renamed on one side and edited on the other is a conflict at the old path. When both
+boards had merged each other by hand before, a file changed since can be reported as a conflict that is none. Joining two
+edits of one file needs Git 2.38 or newer; an older one is refused with RUNTIME `reason: git_too_old`
+(exit 1), only when both sides changed the same file, and the local commits stay.
 
 Sync never rebases in the board folder. A Git rebase it finds there, a person's or one an older
 version was killed in, is refused with CONFLICT `reason: rebase_in_progress` and left as it is; the
