@@ -603,7 +603,7 @@ test("mergeResolving: one text with two modes makes no copy, and two kinds of en
   });
 });
 
-test("mergeResolving: a version of mine that cannot be read stops the sync; it is not reported as deleted", async () => {
+test("mergeResolving: two versions of a pointer to another repository leave the shared one and stop nothing", async () => {
   await withTopo(async (topo, exportDir) => {
     diverge(topo, {}, [], []);
     const { board } = topo.b;
@@ -615,8 +615,48 @@ test("mergeResolving: a version of mine that cannot be read stops the sync; it i
     }) as [string, string];
     git(board, ["update-ref", "refs/remotes/origin/board", theirs]);
     git(board, ["reset", "-q", "--hard", mine]);
+    // Each holds no text to save, so the shared one stays and nothing is reported.
+    assert.deepEqual(mergeResolving(board, exportDir), { status: "clean" });
+    assert.equal(head(board), theirs);
+    assert.equal(existsSync(exportDir), false);
+  });
+});
+
+test("mergeResolving: a version of mine that cannot be read stops the sync; it is not reported as deleted", async () => {
+  await withTopo(async (topo, exportDir) => {
+    const { board } = topo.b;
+    commit(topo.a, "theirs", { "new.txt": "THEIRS\n" });
+    pushBoard(topo.a);
+    commit(topo.b, "mine", { "new.txt": "MINE\n" });
+    fetchBoard(board);
+    const [mine, blob] = [head(board), git(board, ["rev-parse", "HEAD:new.txt"]).trim()];
+    const objects = path.resolve(board, git(board, ["rev-parse", "--git-path", "objects"]).trim());
+    rmSync(path.join(objects, blob.slice(0, 2), blob.slice(2)));
     assert.throws(() => mergeResolving(board, exportDir), (err) => isBoardGitError(err) && err.details?.reason === "unreadable_version");
     assert.equal(head(board), mine);
     assert.equal(existsSync(exportDir), false);
+  });
+});
+
+test("mergeResolving: moves elsewhere on both sides do not reach the merge of a text, whatever Git makes of them", async () => {
+  await withTopo(async (topo, exportDir) => {
+    const lines = Array.from({ length: 12 }, (_, index) => `line ${index}\n`).join("");
+    commit(topo.a, "base", { "area/plan/notes.txt": lines, "joined.txt": lines });
+    pushBoard(topo.a);
+    const { board } = topo.b;
+    fetchBoard(board);
+    mergeResolving(board, exportDir);
+    // Git 2.54 stops on an assertion when it is shown both of these moves.
+    rmSync(path.join(topo.a.board, "area"), { recursive: true });
+    commit(topo.a, "theirs", { "area/plan": `${lines}THEIRS\n`, "joined.txt": `THEIRS\n${lines}` });
+    pushBoard(topo.a);
+    rmSync(path.join(board, "area"), { recursive: true });
+    commit(topo.b, "mine", { "old/plan/notes.txt": lines.replace("line 9", "MINE"), "joined.txt": `${lines}MINE\n` });
+    fetchBoard(board);
+    assert.deepEqual(mergeResolving(board, exportDir), { status: "clean" });
+    const at = (file: string) => git(board, ["show", `HEAD:${file}`]);
+    assert.equal(at("joined.txt"), `THEIRS\n${lines}MINE\n`);
+    assert.equal(at("area/plan"), `${lines}THEIRS\n`);
+    assert.match(at("old/plan/notes.txt"), /MINE/);
   });
 });

@@ -105,7 +105,7 @@ export function mergeResolving(
       const mine = texts.shift();
       if (!mine) {
         throw new BoardGitError("RUNTIME", `sync could not read your version of ${relPath}, which a teammate changed too, so it stopped; nothing was sent`, {
-          details: { reason: "unreadable_version", path: relPath }, help: MERGE_BY_HAND,
+          details: { reason: "unreadable_version", path: relPath },
         });
       }
       return { ...entry, ...protectCopy(() => saveCopyWithBody(exportDir, relPath, mine, isDoc, (file) => created.push(file))) };
@@ -118,8 +118,6 @@ export function mergeResolving(
   if (edited) return { ...edited, conflicts: keepReplaced() };
   return conflicts.length > 0 ? { status: "resolved", conflicts } : { status: "clean" };
 }
-
-const MERGE_BY_HAND = "merge the shared board into the board folder by hand with `git merge`, then re-run sync";
 
 /** The folders a path is in, outermost first. */
 const foldersOf = (relPath: string): string[] => relPath.split("/").slice(0, -1).map((_, index, names) => names.slice(0, index + 1).join("/"));
@@ -152,7 +150,7 @@ function merge(
     // Such a name does not survive being read as text: another file would land.
     if (relPath.includes("\uFFFD")) {
       throw new BoardGitError("CONFLICT", `the name of ${relPath} is not UTF-8, and sync cannot merge it; nothing was sent`, {
-        details: { reason: "unreadable_name", path: relPath }, help: `rename the file, or ${MERGE_BY_HAND}`,
+        details: { reason: "unreadable_name", path: relPath }, help: "rename the file, or merge the shared board into the board folder by hand with `git merge`; then re-run sync",
       });
     }
     if (!other && !isUnsure) landing.add(relPath);
@@ -171,7 +169,14 @@ function merge(
   if (texts.size > 0) {
     // Which files merge by a rule of their own is the shared board's to say; Git before 2.43 ignores this
     // setting and reads the rules in the board folder.
-    const args = ["-c", `attr.tree=${upstream}`, "merge-tree", "--write-tree", "--no-messages", "-z", upstream, local];
+    // Git is shown the base and these files alone: with nothing added, gone or moved there is no rename to
+    // follow, and nothing else in the two boards it could stumble over.
+    const env = Object.fromEntries(["AUTHOR", "COMMITTER"].flatMap((who) => [[`GIT_${who}_NAME`, "superbee"], [`GIT_${who}_EMAIL`, "superbee@superbee.invalid"]]));
+    const [shared, own] = [theirs, mine].map((side) => {
+      const tree = withRows(boardPath, base!, [...side.values()].filter(({ relPath }) => texts.has(relPath)));
+      return mustGit(boardPath, ["commit-tree", "-p", base!, "-m", "one side", tree], { env }).trim();
+    });
+    const args = ["-c", `attr.tree=${upstream}`, "merge-tree", "--write-tree", "--no-messages", "-z", shared!, own!];
     const merged = runGit(boardPath, args, { timeoutMs: NETWORK_TIMEOUT_MS });
     // Git's answer to an option it does not know.
     if (merged.status === 129) {
@@ -180,8 +185,7 @@ function merge(
       });
     }
     if (merged.status > 1) throw classifyGitError(failureOf(["merge-tree"], merged));
-    // The tree, then a `<mode> <blob> <stage>\t<path>` row for each version Git could not join. Only the paths
-    // asked about count: both sides and the base have them, so no rename Git follows can touch them.
+    // The tree, then a `<mode> <blob> <stage>\t<path>` row for each version Git could not join.
     const [tree = "", ...unjoined] = nulFields(merged.stdout);
     for (const version of unjoined) {
       const relPath = version.slice(version.indexOf("\t") + 1);
@@ -189,7 +193,8 @@ function merge(
     }
     rows.push(...pathsBetween(boardPath, upstream, tree).filter(({ relPath }) => texts.has(relPath)));
   }
-  const overruled = differing.filter(({ relPath }) => gaveWay.has(relPath));
+  // A pointer to a repository inside the board holds no text of its own to save.
+  const overruled = differing.filter(({ relPath, mode }) => gaveWay.has(relPath) && mode !== "160000");
   if (rows.length === 0) return { next: upstream, overruled };
 
   const [name = "", email = "", date = "", own = ""] = mustGit(boardPath, ["log", "-1", "--date=raw", "--format=%an%x00%ae%x00%ad%x00%B", local]).split("\0");
