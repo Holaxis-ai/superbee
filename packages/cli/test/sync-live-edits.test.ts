@@ -924,3 +924,25 @@ test("sync: a file and a folder of one name: the receipt says what the shared bo
     });
   }
 });
+
+test("sync: a staged file where a teammate's document belongs drops neither of them, whichever pull comes first", posix, async () => {
+  for (const first of [["--pull-only"], []]) {
+    await withConflict(async ({ topo, board, home }) => {
+      git(board, ["reset", "-q", "--hard", "HEAD~1"]);
+      writeFileSync(path.join(topo.a.board, "plan"), doc("THEIRS"));
+      commitBoard(topo.a, "plan");
+      pushBoard(topo.a);
+      mkdirSync(path.join(board, "plan"));
+      writeFileSync(path.join(board, "plan/x.md"), doc("MINE"));
+      git(board, ["add", "-A"]);
+      if (first.length > 0) await runSync({ board, home }, ...first);
+      const { err } = await runSync({ board, home });
+      assert.equal(err?.exitCode, 5, err?.message);
+      const [row] = (err!.details as { conflicts: { rows: { yours: string }[] } }).conflicts.rows;
+      assert.equal(readFileSync(row!.yours, "utf8"), doc("MINE"));
+      assert.equal((await runSync({ board, home })).err, undefined);
+      assert.equal(git(topo.origin, ["show", `${BOARD_BRANCH}:plan`]), doc("THEIRS"));
+      assert.equal(read(board, "plan"), doc("THEIRS"));
+    });
+  }
+});

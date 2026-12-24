@@ -143,8 +143,10 @@ function replaceFiles(boardPath: string, gitDir: string, branch: string, from: s
   // Git leaves one file where two names are the same on this disk.
   const seen = new Set<string>();
   for (const { relPath, blob, mode } of moving) {
+    if (blob === null) continue;
     const file = entry(path.join(arriving, relPath));
-    if (blob === null || (file === null && inTheWay(arriving, relPath) === null)) continue;
+    // Git leaves a file out without a word where something new is staged below its path: a commit takes that first.
+    if (file === null && inTheWay(arriving, relPath) === null) return { status: "edited" };
     const isTwin = file === null || inTheWay(arriving, relPath) !== null || file.isDirectory() !== (mode === SUBMODULE);
     if (isTwin || seen.size === seen.add(`${file.dev} ${file.ino}`).size) return pathTaken(boardPath, relPath, null);
   }
@@ -255,8 +257,8 @@ function undo(boardPath: string, gitDir: string, from: string, to: string, head:
 
 /**
  * Have Git write what differs between two commits into an empty folder of ours, exactly as it would in
- * the board folder: filters, modes, links, and no path it refuses. Nothing appears for a
- * file it would leave alone. The index beside the folder, at the first commit, keeps Git's own as it is.
+ * the board folder: filters, modes, links, and no path it refuses. The index beside the folder, at the
+ * first commit, keeps Git's own as it is.
  */
 function checkOut(gitDir: string, name: string, from: string, to: string): string {
   const { work } = filesOf(gitDir);
@@ -328,8 +330,7 @@ function place(staged: string, boardPath: string, steps: Step[]): boolean {
     return inOrder(steps).every(({ relPath, arrives, seen }) => {
       const [source, target] = [path.join(staged, relPath), path.join(boardPath, relPath)];
       const arriving = arrives ? entry(source) : null;
-      // Git would leave it alone.
-      if (arrives && !arriving) return true;
+      if (arrives && !arriving) return false;
       if (inTheWay(boardPath, relPath) !== null) return false;
       // The last look: a save to this file between here and its rename or removal is the only one that can be missed.
       const here = entry(target);

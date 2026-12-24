@@ -420,3 +420,32 @@ test("pull: on Windows a read-only file is replaced, one another program holds o
     });
   }
 });
+
+for (const onDisk of [true, false]) {
+  test(`pull: a new file only staged keeps theirs from being dropped without a word${onDisk ? "" : ", also when it is gone from the folder"}`, async () => {
+    await withScene(async ({ theirs, board, push }) => {
+      mkdirSync(path.join(theirs, "dir"));
+      writeFileSync(path.join(theirs, "dir", "base.txt"), "base\n");
+      push("a folder");
+      assert.equal(pullBoard(board).updated, true);
+      rmSync(path.join(theirs, "dir"), { recursive: true });
+      for (const name of ["dir", "new.md"]) writeFileSync(path.join(theirs, name), `their ${name}\n`);
+      push("files where a folder was or could be");
+      for (const folder of ["dir", "new.md"]) {
+        mkdirSync(path.join(board, folder), { recursive: true });
+        writeFileSync(path.join(board, folder, "mine.txt"), "mine\n");
+      }
+      git(board, ["add", "-A"]);
+      if (!onDisk) for (const folder of ["dir", "new.md"]) rmSync(path.join(board, folder, "mine.txt"));
+      const from = git(board, ["rev-parse", "HEAD"]);
+      const { updated, swallowed } = pullBoard(board);
+      assert.deepEqual([updated, swallowed, git(board, ["rev-parse", "HEAD"])], [false, "dirty", from], "the board waits for what is staged");
+      assert.equal(existsSync(path.join(board, "dir", "base.txt")), true);
+      // Nothing is staged any more: theirs arrive.
+      git(board, ["reset", "-q", "--hard"]);
+      for (const folder of ["dir", "new.md"]) rmSync(path.join(board, folder, "mine.txt"), { force: true });
+      assert.equal(pullBoard(board).updated, true);
+      for (const name of ["dir", "new.md"]) assert.equal(read(board, name), `their ${name}\n`);
+    });
+  });
+}
