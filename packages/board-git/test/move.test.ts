@@ -191,14 +191,21 @@ test("pull: a file saved between any two of its steps is kept, and only the pull
   });
 });
 
-test("pull: an edit made on top of the teammate's version, staged from origin, is left alone as Git leaves it", posix, async () => {
+test("pull: the teammate's version staged from origin does not pass for the file, with an edit on top or the old text", posix, async () => {
   await withStoppedMove(({ board, record }) => {
     rmSync(record, { force: true });
     git(board, ["checkout", `origin/${BOARD_BRANCH}`, "--", "old.txt"]);
     writeFileSync(path.join(board, "old.txt"), "MINE ON TOP\n");
+    assert.deepEqual([pullBoard(board).updated, read(board, "old.txt")], [false, "MINE ON TOP\n"]);
+    git(board, ["reset", "-q", "--hard"]);
+    for (const file of ["old.txt", "new/new.txt"]) {
+      git(board, ["reset", "-q", `origin/${BOARD_BRANCH}`, "--", file]);
+      const { updated, failure } = pullBoard(board);
+      assert.deepEqual([updated, failure?.details], [false, { reason: "path_taken", path: file }]);
+      git(board, ["reset", "-q", "--hard"]);
+    }
     assert.equal(pullBoard(board).updated, true);
-    assert.equal(read(board, "old.txt"), "MINE ON TOP\n");
-    assert.equal(status(board), " M old.txt\n");
+    assert.equal(read(board, "old.txt"), LONG("NEW old.txt"));
   });
 });
 
@@ -420,3 +427,32 @@ test("pull: on Windows a read-only file is replaced, one another program holds o
     });
   }
 });
+
+for (const onDisk of [true, false]) {
+  test(`pull: a new file only staged keeps theirs from being dropped without a word${onDisk ? "" : ", also when it is gone from the folder"}`, async () => {
+    await withScene(async ({ theirs, board, push }) => {
+      mkdirSync(path.join(theirs, "dir"));
+      writeFileSync(path.join(theirs, "dir", "base.txt"), "base\n");
+      push("a folder");
+      assert.equal(pullBoard(board).updated, true);
+      rmSync(path.join(theirs, "dir"), { recursive: true });
+      for (const name of ["dir", "new.md"]) writeFileSync(path.join(theirs, name), `their ${name}\n`);
+      push("files where a folder was or could be");
+      for (const folder of ["dir", "new.md"]) {
+        mkdirSync(path.join(board, folder), { recursive: true });
+        writeFileSync(path.join(board, folder, "mine.txt"), "mine\n");
+      }
+      git(board, ["add", "-A"]);
+      if (!onDisk) for (const folder of ["dir", "new.md"]) rmSync(path.join(board, folder, "mine.txt"));
+      const from = git(board, ["rev-parse", "HEAD"]);
+      const { updated, swallowed } = pullBoard(board);
+      assert.deepEqual([updated, swallowed, git(board, ["rev-parse", "HEAD"])], [false, "conflict", from], "the board waits for what is staged");
+      assert.equal(existsSync(path.join(board, "dir", "base.txt")), true);
+      // Nothing is staged any more: theirs arrive.
+      git(board, ["reset", "-q", "--hard"]);
+      for (const folder of ["dir", "new.md"]) rmSync(path.join(board, folder, "mine.txt"), { force: true });
+      assert.equal(pullBoard(board).updated, true);
+      for (const name of ["dir", "new.md"]) assert.equal(read(board, name), `their ${name}\n`);
+    });
+  });
+}
