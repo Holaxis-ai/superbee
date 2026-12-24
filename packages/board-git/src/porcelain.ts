@@ -3007,13 +3007,13 @@ export function countUncommitted(boardPath: string, prefix?: string): number {
 }
 
 /**
- * Read a path's exact bytes at `ref`, or `null` when absent. Absence is checked STRUCTURALLY
- * (`cat-file -e`) before the read — never inferred from `show`'s failure prose, which drifts
+ * Read a file's exact bytes at `ref`, or `null` when there is no file at that path (a folder is not
+ * one). Absence is checked STRUCTURALLY (`cat-file -t`) before the read — never inferred from `show`'s failure prose, which drifts
  * across git versions — so a path that genuinely exists but fails to `show` is a real
  * (classified) error, not a swallowed absence.
  */
 export function readDocBytesAtRef(dir: string, ref: string, relPath: string): Buffer | null {
-  if (runGit(dir, ["cat-file", "-e", `${ref}:${relPath}`]).status !== 0) return null;
+  if (runGit(dir, ["cat-file", "-t", `${ref}:${relPath}`]).stdout.trim() !== "blob") return null;
   const shown = runGitBytes(dir, ["show", `${ref}:${relPath}`]);
   if (shown.status !== 0) {
     throw classifyGitError({ args: ["show"], status: shown.status, stdout: "", stderr: shown.stderr });

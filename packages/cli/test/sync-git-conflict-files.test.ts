@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { settleAsPrinted } from "./support/printed-steps.js";
+import { runPrintedSync, settleAsPrinted } from "./support/printed-steps.js";
 import { withIsolatedUserEnv } from "./support/user-env.js";
 
 import { sync } from "../src/commands/sync.js";
@@ -91,6 +91,13 @@ const settleWith = (f: Fixture, bytes: Buffer): Promise<Record<string, any>> =>
     await mkdir(path.dirname(f.file(f.topo.b)), { recursive: true });
     await writeFile(f.file(f.topo.b), bytes);
   });
+
+/** What `status` says about the board, and the commands it prints. */
+async function statusOf(f: Fixture): Promise<{ state: string; help: string[] }> {
+  const shown = await capture(f.homeB, (stdout) => status(["--dir", f.topo.b.root, "--json"], { stdout, home: f.homeB, autoPull: async () => undefined }));
+  const { sync: board, help } = JSON.parse(shown.out);
+  return { state: board.state, help };
+}
 
 const sha = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
@@ -271,6 +278,40 @@ test("a crash temp alone in a new untracked folder does not read as a local chan
     await f.cleanup();
   }
 });
+
+for (const [name, mine] of [["a file over the folder mine is in", "feeds/snap.json"], ["a folder where mine is a file", "feeds"]] as const) {
+  test(`a teammate put ${name}: each printed command works, and settling leaves theirs as it is`, async () => {
+    const f = await fixture();
+    try {
+      const [theirs, yours] = [path.join(f.topo.a.board, "feeds"), path.join(f.topo.b.board, "feeds")];
+      if (mine === "feeds") {
+        await writeFile(f.file(f.topo.a), THEIRS);
+        await rm(yours, { recursive: true });
+        await writeFile(yours, YOURS);
+      } else {
+        await rm(theirs, { recursive: true });
+        await writeFile(theirs, THEIRS);
+        await writeFile(f.file(f.topo.b), YOURS);
+      }
+      assert.equal((await runSync(f.homeA, ["--dir", f.topo.a.root])).err, undefined);
+      const stopped = await runSync(f.homeB, ["--dir", f.topo.b.root, "--json"]);
+      assert.equal(stopped.err?.exitCode, 5);
+      const row = (stopped.err?.details?.conflicts as { rows: Record<string, string>[] }).rows.find((each) => (each.path ?? each.id) === mine)!;
+      const shown = await runPrintedSync(f.homeB, row.next!);
+      assert.equal(shown.local.sha256, sha(YOURS));
+      assert.equal(shown.remote.deleted, true, "no file of theirs is at that path");
+      const { help } = await statusOf(f);
+      assert.deepEqual(help.slice(0, 2), [row.next, shown.help[0]], "status names the same two steps");
+      const taken = await runPrintedSync(f.homeB, help[1]!);
+      assert.equal(taken.file_state, "absent");
+      assert.equal((await statusOf(f)).state, "clean");
+      assert.deepEqual(await readFile(mine === "feeds" ? f.file(f.topo.b) : yours), THEIRS);
+      assert.equal(git(f.topo.b.board, ["status", "--porcelain"]), "");
+    } finally {
+      await f.cleanup();
+    }
+  });
+}
 
 test("a conflicted path that became a folder, or sits under a file, is refused as not a regular file", async () => {
   const f = await fixture();

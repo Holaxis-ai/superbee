@@ -161,16 +161,21 @@ interface Board {
   choice: Choice | undefined;
 }
 
-/** The conflicted file's bytes, or null when it is absent; a path that cannot hold a file is refused. */
-async function readBoardFile(args: ConflictArgs, board: Board): Promise<Buffer | null> {
+/**
+ * The conflicted file's bytes, or null when it is absent. Where the teammate's side has a file and a folder
+ * is in its place here, or a file where its folder was, settling could remove what is there: refused.
+ */
+async function readBoardFile(args: ConflictArgs, board: Board, remote: Buffer | null): Promise<Buffer | null> {
   try {
     return await fs.readFile(board.file);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT") return null;
     if (code !== "EISDIR" && code !== "ENOTDIR") throw error;
+    if (remote === null) return null;
     throw new CliError("CONFLICT", `'${args.id}' is a folder in the bundle or sits under a file, so nothing changed; your saved copy stays at ${board.exportPath}`, {
       details: { id: args.id, saved_at: board.exportPath, reason: "not_a_regular_file" },
+      help: "rename what is in its place, then run the command again",
     });
   }
 }
@@ -378,7 +383,7 @@ async function runInspect(args: ConflictArgs, board: Board, cwd: string): Promis
   const remote = readUpstream(board, args.id);
   await writeRemoteOut(args, board, remote, cwd);
   const divergence = await divergenceOf(board, local, remote);
-  const present = await readBoardFile(args, board);
+  const present = await readBoardFile(args, board, remote);
   const deleted = remote === null;
   const others = board.otherCopies.length > 0;
   const take = others
@@ -415,7 +420,7 @@ async function runResolve(args: ConflictArgs, board: Board): Promise<Record<stri
   const local = await fs.readFile(board.exportPath);
   const remote = readUpstream(board, args.id);
   const divergence = await divergenceOf(board, local, remote);
-  const present = await readBoardFile(args, board);
+  const present = await readBoardFile(args, board, remote);
   let fileState: string;
   let unsentSavedAt: string | undefined;
   if (choice === "take") {
@@ -460,7 +465,7 @@ async function runResolve(args: ConflictArgs, board: Board): Promise<Record<stri
   }
   // The resolution is recorded by removing the saved copy, after any write it needed.
   await discardSavedCopy(board);
-  const now = await readBoardFile(args, board);
+  const now = await readBoardFile(args, board, remote);
   const sends = now === null ? remote !== null : remote === null || !now.equals(remote);
   const sync = `${inv} sync${dirSuffix(args.dir)}`;
   return {
