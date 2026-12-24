@@ -3008,10 +3008,11 @@ export function countUncommitted(boardPath: string, prefix?: string): number {
 
 /**
  * Whether `ref` has a file at this path; a folder, or a pointer to another repository, is none. Read from
- * the tree that names it, so a file whose object is damaged or missing is still there.
+ * the tree that names it, so a file whose object is damaged or missing is still there; a tree that
+ * cannot be read is an error.
  */
 export function hasFileAtRef(dir: string, ref: string, relPath: string): boolean {
-  return / blob /.test(runGit(dir, ["--literal-pathspecs", "ls-tree", "--full-tree", ref, "--", relPath]).stdout.split("\t")[0]!);
+  return / blob /.test(mustGit(dir, ["--literal-pathspecs", "ls-tree", "--full-tree", ref, "--", relPath]).split("\t")[0]!);
 }
 
 /**

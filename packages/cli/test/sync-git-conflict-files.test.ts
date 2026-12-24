@@ -3,7 +3,7 @@
 // document verbs' guarantees. Two clones write the same file; nothing either wrote may be lost.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -337,6 +337,13 @@ test("something of mine in place of a file they have: the printed steps work, an
     await writeFile(folder, "a file where the folder was");
     await refused();
     assert.equal(await readFile(folder, "utf8"), "a file where the folder was");
+    if (process.platform !== "win32") {
+      // A link to nowhere answers as if nothing were there, which is what Windows says under a file too.
+      await rm(folder);
+      await symlink("nowhere", folder);
+      await refused();
+      assert.equal(await readlink(folder), "nowhere");
+    }
   } finally {
     await f.cleanup();
   }
@@ -347,9 +354,10 @@ test("a version of theirs that Git cannot read is not taken for a deletion", asy
   try {
     await f.collide(THEIRS, YOURS);
     const copy = await shownCopy(runSync, f.homeB, REL, f.topo.b.root);
-    const blob = git(f.topo.b.board, ["rev-parse", `origin/board:${REL}`]).trim();
-    const object = path.resolve(f.topo.b.board, git(f.topo.b.board, ["rev-parse", "--git-path", `objects/${blob.slice(0, 2)}/${blob.slice(2)}`]).trim());
-    for (const damage of [async () => { await rm(object, { force: true }); await writeFile(object, "garbage"); }, () => rm(object)]) {
+    const objectFile = (id: string) => path.resolve(f.topo.b.board, git(f.topo.b.board, ["rev-parse", "--git-path", `objects/${id.slice(0, 2)}/${id.slice(2)}`]).trim());
+    const object = objectFile(git(f.topo.b.board, ["rev-parse", `origin/board:${REL}`]).trim());
+    const tree = objectFile(git(f.topo.b.board, ["rev-parse", `origin/board:${path.posix.dirname(REL)}`]).trim());
+    for (const damage of [async () => { await rm(object, { force: true }); await writeFile(object, "garbage"); }, () => rm(object), () => rm(tree)]) {
       await damage();
       for (const argv of [["--inspect"], ["--resolve", "take", "--copy", copy]]) {
         const run = await runSync(f.homeB, [...argv, "--doc", REL, "--dir", f.topo.b.root, "--json"]);

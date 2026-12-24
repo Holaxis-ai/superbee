@@ -11,7 +11,7 @@
 // names, or nothing; --inspect shows the oldest, and take leaves the file alone while others wait.
 //
 // Nothing here fetches, commits or pushes: the next plain `sync` shares the result.
-import { constants as fsConstants, existsSync, promises as fs, readFileSync } from "node:fs";
+import { constants as fsConstants, existsSync, promises as fs, readFileSync, type Stats } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { assertSafeConceptId, conceptIdFromPath, isReservedFile, parseMarkdown, pathFromConceptId, versionOfBytes } from "@superbee/core";
@@ -172,19 +172,27 @@ async function readBoardFile(board: Board): Promise<Buffer | null> {
   }
 }
 
-/** Refuse to put a file where a folder is, or under a file: Git would remove what is there. */
+/**
+ * Refuse to put a file where something is, or under anything but real folders: Git would remove what is
+ * there. Each part is looked at by itself, since not every system says that a parent is a file.
+ */
 async function refuseIfTaken(args: ConflictArgs, board: Board): Promise<void> {
-  try {
-    await fs.lstat(board.file);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") return;
-    if (code !== "ENOTDIR") throw error;
+  const parts = board.relPath.split("/");
+  for (let depth = 1; depth <= parts.length; depth += 1) {
+    const place = path.join(board.root, ...parts.slice(0, depth));
+    let found: Stats;
+    try {
+      found = await fs.lstat(place);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    if (depth < parts.length && found.isDirectory()) continue;
+    throw new CliError("CONFLICT", `something else is at ${place}, so nothing changed; your saved copy stays at ${board.exportPath}`, {
+      details: { id: args.id, saved_at: board.exportPath, reason: "not_a_regular_file" },
+      help: "rename what is there, then run the command again",
+    });
   }
-  throw new CliError("CONFLICT", `'${args.id}' is a folder in the bundle or sits under a file, so nothing changed; your saved copy stays at ${board.exportPath}`, {
-    details: { id: args.id, saved_at: board.exportPath, reason: "not_a_regular_file" },
-    help: "rename what is in its place, then run the command again",
-  });
 }
 
 /**
