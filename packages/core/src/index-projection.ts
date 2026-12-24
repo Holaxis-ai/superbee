@@ -13,7 +13,7 @@ import { InvalidInputError } from "./errors.js";
 import { parseMarkdown, stringifyWithData } from "./frontmatter.js";
 import { GENERATED_INDEX_MARKER } from "./index-marker.js";
 import { encodeMarkdownPathSegment } from "./links.js";
-import { assertSafeConceptId, toPosix } from "./paths.js";
+import { badDocumentName, assertSafeConceptId, toPosix } from "./paths.js";
 import { parseReservedMarkdown } from "./portable-frontmatter.js";
 import type { Bundle, HeadResult, Version } from "./types.js";
 
@@ -135,6 +135,8 @@ export function planIndexProjection(displayName: string, heads: readonly HeadRes
   ensureDirectory(directories, "");
 
   for (const head of [...heads, ...skipped]) {
+    // Counted at the root only: no link could reach it, and no index belongs in a folder like `spec.md/`.
+    if (!("frontmatter" in head) && badDocumentName(head.id) !== undefined) { ensureDirectory(directories, "").omitted++; continue; }
     assertSafeConceptId(head.id);
     const normalized = toPosix(head.id).replace(/^\.\//, "");
     const segments = normalized.split("/");

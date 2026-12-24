@@ -25,6 +25,7 @@ import type { BundleCapabilities, PublicBundle } from "./bundles-inspect-contrac
 import { bundlesInspect, type InspectPorts } from "./bundles-inspect.js";
 import { modelEditionSchema } from "./bundles-model-contract.js";
 import { bundlesModel } from "./bundles-model.js";
+import { isSafeConceptId } from "./contract-rules.js";
 import { documentsConnected } from "./documents-connected.js";
 import { documentsCreate } from "./documents-create.js";
 import type { WriteRule } from "./write-rules.js";
@@ -111,7 +112,7 @@ export function localFolderLister(store: StorageBackend): FolderLister {
     const bound =
       after === "" ? undefined : after.endsWith("/") ? `${prefix}${after.slice(0, -1)}0` : `${prefix}${after}\0`;
     const entries: string[] = [];
-    for (const id of ids.filter((id) => id.startsWith(prefix)).sort(compareCodePoints)) {
+    for (const id of ids.filter((id) => id.startsWith(prefix) && isSafeConceptId(id)).sort(compareCodePoints)) {
       if (bound !== undefined && compareCodePoints(id, bound) < 0) continue;
       const rest = id.slice(prefix.length);
       const slash = rest.indexOf("/");

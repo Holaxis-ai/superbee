@@ -489,42 +489,6 @@ test("deleteDoc still admits ordinary ids and remains idempotent after enforcing
   assert.equal(await deleteDoc(bundle, "notes/delete-me"), false);
 });
 
-test("filesystem listing rejects a markdown directory that cannot be a canonical concept namespace", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "okf-noncanonical-dir-"));
-  try {
-    await mkdir(path.join(root, "foo.md"));
-    await writeFile(path.join(root, "foo.md", "bar.md"), "---\ntype: Note\n---\n", "utf8");
-    await assert.rejects(
-      () => new FilesystemBackend(root).list(),
-      (error: unknown) =>
-        error instanceof InvalidInputError &&
-        error.message.includes("non-final segment ending in '.md'") &&
-        error.message.includes("foo.md/bar"),
-    );
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test(
-  "filesystem listing rejects a literal backslash filename instead of reinterpreting its identity",
-  async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "okf-noncanonical-backslash-"));
-    try {
-      await writeFile(path.join(root, "odd\\name.md"), "---\ntype: Note\n---\n", "utf8");
-      await assert.rejects(
-        () => new FilesystemBackend(root).list(),
-        (error: unknown) =>
-          error instanceof InvalidInputError &&
-          error.message.includes("does not round-trip through canonical id 'odd/name'") &&
-          error.message.includes("odd\\name.md"),
-      );
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  },
-);
-
 test("matchesFilter distinguishes absent facets, empty tag filters, arrays, nulls, and falsey scalars", () => {
   const candidate = {
     id: "tasks/a",

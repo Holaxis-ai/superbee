@@ -38,7 +38,8 @@ import {
   assertSafeConceptId,
   assertSafeReservedDir,
   assertSafeReservedFilename,
-  classifyWalkPath,
+  badDocumentName,
+  classifyBundlePath,
   compareStorageKeys,
   conceptIdFromPath,
   hasMarkdownExtension,
@@ -205,25 +206,12 @@ async function walkFiles(port: FilesystemIdentityPort, root: string, keep: (name
       if (descend && !dir.includes("\\") && !descend(dir)) continue;
       out.push(...(await walkFiles(port, root, keep, descend, rel)));
     } else if (entry.kind === "file" && keep(entry.name, rel)) {
-      // `rel` is already assembled with `/`. Preserve any literal backslash in an entry name so
-      // `list()` can reject it as a noncanonical on-disk identity instead of silently converting
-      // it into a different nested concept id.
+      // `rel` is already assembled with `/`. Preserve any literal backslash in an entry name: it
+      // names another file than the nested one a separator would.
       out.push(rel);
     }
   }
   return out;
-}
-
-/** A listed Markdown file must round-trip to the identical on-disk path. */
-function listedDocumentId(rel: string): ConceptId | undefined {
-  if (isReservedFile(rel)) return undefined;
-  const id = conceptIdFromPath(rel);
-  if (pathFromConceptId(id) !== rel) {
-    throw new InvalidInputError(
-      `Concept path '${rel}' does not round-trip through canonical id '${id}'. Rename the file to '${pathFromConceptId(id)}'.`,
-    );
-  }
-  return id;
 }
 
 /** Bundle-relative reserved-file path for a directory (`""` = bundle root). */
@@ -573,8 +561,9 @@ export class FilesystemBackend implements StorageBackend {
     const files = await walkFiles(this.#port, this.#root, name => name.endsWith(".md"), descend);
     const ids: ConceptId[] = [];
     for (const rel of files) {
-      const id = listedDocumentId(rel);
-      if (id === undefined) continue;
+      const file = classifyBundlePath(rel);
+      if (!("id" in file)) continue;
+      const { id } = file;
       if (!names || exact.has(id) || names.prefixes.some(p => id.startsWith(p))) ids.push(id);
       else complete = false;
     }
@@ -695,7 +684,8 @@ export class FilesystemBackend implements StorageBackend {
   }
 
   classifyChangedPath(relPath: string): WalkPathClass {
-    return classifyWalkPath(relPath);
+    if (classifyBundlePath(toPosix(relPath)).kind === "hidden") return "hidden";
+    return hasMarkdownExtension(relPath) ? "markdown" : "other";
   }
 
   capabilities() {
@@ -747,7 +737,8 @@ export async function probeFilesystemPath(backend: FilesystemBackend, key: strin
 /**
  * The content stamp of a document's file, by `lstat`, for derived state kept outside the bundle (the
  * local search index): equal settled stamps mean equal bytes. `undefined` when the stamp cannot
- * vouch for the file (absent, a link, an untrusted volume); the caller then reads the document.
+ * vouch for the file (absent, a link, an untrusted volume, a name no document can have); the caller
+ * then reads the document.
  */
 export function filesystemDocumentStamp(
   backend: FilesystemBackend,
@@ -756,7 +747,7 @@ export function filesystemDocumentStamp(
   // A guarded checkout proxy passes instanceof but has no file identity of its own.
   // Leave the stamp unknown so the index reads through the guard on every refresh.
   const context = publicationContexts.get(backend);
-  if (!context) return Promise.resolve(undefined);
+  if (!context || badDocumentName(id) !== undefined) return Promise.resolve(undefined);
   const { root, port } = context;
   return port.pathContentStamp?.(path.join(root, pathFromConceptId(id))) ?? Promise.resolve(undefined);
 }
@@ -780,7 +771,7 @@ export async function localInventoryFingerprint(
   if (!stampPath) return undefined;
   try {
     const paths = await walkFiles(port, root, (name, rel) => {
-      if (name.endsWith(".md")) return rel === "index.md" || listedDocumentId(rel) !== undefined;
+      if (name.endsWith(".md")) return rel === "index.md" || "id" in classifyBundlePath(rel);
       const key = toPosix(rel);
       if (hasMarkdownExtension(name) || !blobPrefixes.some(prefix => key.startsWith(prefix))) return false;
       assertSafeBlobKey(rel);

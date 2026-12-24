@@ -249,7 +249,7 @@ export function firstStep(inv: CommandPrefix, conflict: Pick<UnsettledConflict, 
  */
 function conflictVerbTarget(conflict: Pick<UnsettledConflict, "id" | "relPath">): string | null {
   if (conflict.id !== null) return conflict.id;
-  if (isReservedFile(conflict.relPath) || conceptIdFromPath(conflict.relPath) !== conflict.relPath) return null;
+  if (isReservedFile(conflict.relPath)) return null;
   try {
     assertSafeConceptId(conflict.relPath);
     return conflict.relPath;

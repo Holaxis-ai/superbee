@@ -1411,26 +1411,31 @@ test("stageAndCommit: non-ASCII doc id crosses the receipt's doc rows and commit
 //    literal quoted-and-escaped string instead of the real path. `-z` framing sidesteps quoting
 //    entirely: raw bytes, one NUL per field.
 
-test("stageAndCommit: -z name-status framing survives a literal TAB byte inside a doc path", async () => {
+test("stageAndCommit: -z name-status framing survives a literal TAB byte inside a path", async () => {
   const topo = await makeTwoCloneTopology();
   try {
-    const tabbedId = "tasks/ta\tb";
-    await writeFile(
-      path.join(topo.a.board, `${tabbedId}.md`),
-      "---\ntype: Task\ntitle: Tabbed\nactor: mike\n---\n# Tabbed\n",
-    );
+    const tabbed = "tasks/ta\tb.json";
+    await writeFile(path.join(topo.a.board, tabbed), "{}\n");
+    await writeFile(path.join(topo.a.board, "tasks/after.md"), "---\ntype: Task\ntitle: After\nactor: mike\n---\n");
     const r = stageAndCommit(topo.a.board);
     assert.equal(r.committed, true);
-    assert.equal(r.subject, `board: mike — added ${tabbedId}`);
-    assert.equal(headSubject(topo.a.board), `board: mike — added ${tabbedId}`);
-    const byId = new Map(r.docs.map((d) => [d.docId, d]));
-    assert.deepEqual(byId.get(tabbedId), {
-      docId: tabbedId,
-      actor: "mike",
-      verb: "added",
-      kind: "Task",
-      title: "Tabbed",
-    });
+    assert.equal(headSubject(topo.a.board), "board: mike — added tasks/after");
+    assert.deepEqual(git(topo.a.board, ["diff", "--name-only", "-z", "HEAD~1", "HEAD"]).split("\0").sort(), ["", "tasks/after.md", tabbed]);
+  } finally {
+    await topo.cleanup();
+  }
+});
+
+test("stageAndCommit: a new file whose name no document can have holds the commit and is named", async () => {
+  const topo = await makeTwoCloneTopology();
+  try {
+    mkdirSync(path.join(topo.a.board, "spec.md"));
+    await writeFile(path.join(topo.a.board, "spec.md", "part.md"), "---\ntype: Task\n---\n");
+    await writeFile(path.join(topo.a.board, "good.md"), "---\ntype: Task\nactor: mike\n---\n");
+    const { committed, held } = stageAndCommit(topo.a.board);
+    assert.deepEqual([committed, held?.map((doc) => [doc.id, doc.reason])], [false, [["spec.md/part", "bad_name"]]]);
+    assert.deepEqual(malformedOutgoingDocuments(topo.a.board), held, "the check before staging says the same");
+    assert.equal(git(topo.a.board, ["status", "--porcelain"]), "?? good.md\n?? spec.md/\n");
   } finally {
     await topo.cleanup();
   }
@@ -1835,13 +1840,9 @@ test("diffDocsBetween: prefix scoping strips the prefix from doc ids, excludes o
     // A bare prefix (no trailing slash) normalizes to the same scope.
     assert.deepEqual(diffDocsBetween(dir, from, to, { prefix: BUNDLE_DIR }), scoped);
 
-    // UNSCOPED, the same range reports outside-prefix docs and prefix-qualified ids — exactly
-    // the misattribution the prefix seam exists to prevent for in-tree mode.
-    const unscoped = diffDocsBetween(dir, from, to);
-    assert.deepEqual(
-      unscoped.map((c) => c.docId).sort(),
-      [`${BUNDLE_DIR}/tasks/café`, "code"].sort(),
-    );
+    // UNSCOPED, the same range reports the docs outside the prefix and none of the bundle's, whose
+    // folder is hidden from the repository's root: what the prefix seam exists for in in-tree mode.
+    assert.deepEqual(diffDocsBetween(dir, from, to).map((c) => c.docId), ["code"]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

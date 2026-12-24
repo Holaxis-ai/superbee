@@ -963,8 +963,8 @@ export function buildHomeView(
       }
       if (denied) advice.push("a document whose reason is permission denied could not be read: make the file readable by your user");
       bundleBlock.malformed_help = parse && !denied
-        ? `these documents' frontmatter is invalid YAML: readers skip them and sync publishes nothing until they parse — fix the ` +
-          `lines between the --- markers (quote a value that contains ': '), then confirm with ` +
+        ? `readers skip these documents, and sync publishes nothing until invalid YAML is fixed — fix what each reason ` +
+          `names (in YAML, the lines between the --- markers: quote a value that contains ': '), then confirm with ` +
           `\`${deps.invocation()} status\``
         : `${advice.join("; ")}; then confirm with \`${deps.invocation()} status\``;
     }

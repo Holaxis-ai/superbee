@@ -370,3 +370,17 @@ test("a version of theirs that Git cannot read is not taken for a deletion", asy
     await f.cleanup();
   }
 });
+
+test("a hidden .md file, which is no document, keeps the verbs", async () => {
+  const f = await fixture(".trash/old.md");
+  try {
+    await f.collide(THEIRS, Buffer.from("mine\n"));
+    const shown = JSON.parse((await runSync(f.homeB, ["--dir", f.topo.b.root, "--json"])).out) as Record<string, any>;
+    const [row] = shown.saved_conflicts.rows;
+    assert.equal(row.path, ".trash/old.md");
+    assert.match(row.next, /--inspect --doc \.trash\/old\.md /);
+    assert.equal((await runPrintedSync(f.homeB, row.next)).conflict, ".trash/old");
+  } finally {
+    await f.cleanup();
+  }
+});

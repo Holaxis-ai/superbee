@@ -1,10 +1,11 @@
 /** Runtime-neutral document scan policy, shared by engine queries and backend-fed search. */
-import { FilesystemIdentityAliasError } from "./errors.js";
+import { FilesystemIdentityAliasError, InvalidInputError } from "./errors.js";
 import { MalformedDocumentError } from "./frontmatter-contract.js";
+import { badDocumentName } from "./paths.js";
 import { permissionDeniedReason } from "./skip-reasons.js";
 import type { ConceptId, HeadResult, StorageBackend } from "./types.js";
 
-/** A document a resilient scan skipped because it was malformed or the host denied reading it. */
+/** A document a resilient scan skipped: malformed, denied by the host, or a file whose name no document can have. */
 export interface SkippedDoc {
   id: ConceptId;
   reason: string;
@@ -33,11 +34,13 @@ function deniedReason(err: unknown): string | undefined {
  * with `onMalformed`, because one document is malformed, or, with `onAliased`, because one id is
  * spelled differently on disk, or, with `onDenied`, because the host refused to read one), the
  * same batch read again in halves until the failing ids stand alone. Absent ids are simply missing
- * from the result; a malformed, aliased or denied id is reported through its hook and skipped. Any
- * other failure still throws. Halving keeps every surviving id inside a batch read, so one bad id
- * costs about one more batch rather than one unbatched read per id, which on a filesystem lists the
- * document's directory for every document. Shared by the scan path and the cross-bundle resolver,
- * which issues one call per bound alias.
+ * from the result; a malformed, aliased or denied id is reported through its hook and skipped. An
+ * id no document can have, which a listing gives for a badly named file, is never read: it is
+ * reported through `onMalformed`, or fails the read without it. Any other failure still throws.
+ * Halving keeps every surviving id inside a batch read, so one bad id costs about one more batch
+ * rather than one unbatched read per id, which on a filesystem lists the document's directory for
+ * every document. Shared by the scan path and the cross-bundle resolver, which issues one call per
+ * bound alias.
  */
 export async function readManyExisting<T>(
   backend: { read(id: ConceptId): Promise<T>; readMany(ids: ConceptId[]): Promise<T[]> },
@@ -82,7 +85,17 @@ export async function readManyExisting<T>(
       return [...(await readBatch(batch.slice(0, half))), ...(await readBatch(batch.slice(half)))];
     }
   };
-  return readBatch(ids);
+  const found: T[] = [];
+  let start = 0;
+  for (const [index, id] of ids.entries()) {
+    const reason = badDocumentName(id);
+    if (reason === undefined) continue;
+    if (!onMalformed) throw new InvalidInputError(`'${id}.md': ${reason}`);
+    if (index > start) found.push(...await readBatch(ids.slice(start, index)));
+    onMalformed({ id, reason });
+    start = index + 1;
+  }
+  return start === 0 ? readBatch(ids) : [...found, ...(start < ids.length ? await readBatch(ids.slice(start)) : [])];
 }
 
 /** Collect candidates only. The engine applies the same selection to every source. */

@@ -763,7 +763,7 @@ test("a corrupt doc (unparseable YAML) is SKIPPED and reported — it never fail
     assert.equal(skipped.length, 1);
     assert.equal(skipped[0]?.id, "notes/bad");
     assert.ok((skipped[0]?.reason ?? "").length > 0);
-    assert.ok(Array.isArray(out.help) && /unparseable frontmatter/.test((out.help as string[])[0] ?? ""));
+    assert.ok(Array.isArray(out.help) && /see each reason/.test((out.help as string[])[0] ?? ""));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -827,7 +827,7 @@ test("list reports all matches and every skip even beyond a query page", async (
     );
     const help = all.help as string[];
     assert.ok(help.some((line) => /1 document\(s\) skipped \(frontmatter too large to list\)/.test(line)));
-    assert.ok(help.some((line) => /27 document\(s\) skipped \(unparseable frontmatter\)/.test(line)));
+    assert.ok(help.some((line) => /27 document\(s\) skipped \(see each reason\)/.test(line)));
 
     const page = await runJson(["--prefix", "notes/", "--dir", dir]);
     assert.equal(page.count, 230, "count is every match, past one operation page");
@@ -844,7 +844,7 @@ test("list reports all matches and every skip even beyond a query page", async (
       ...(all.skipped as Array<{ id: string }>).map((row) => row.id),
       ...Array.from({ length: 21 }, (_, i) => "notes/n200-bad-" + String(i).padStart(2, "0")),
     ].sort());
-    assert.ok((crowded.help as string[]).some((line) => line.includes("48 document(s) skipped (unparseable frontmatter)")));
+    assert.ok((crowded.help as string[]).some((line) => line.includes("48 document(s) skipped (see each reason)")));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

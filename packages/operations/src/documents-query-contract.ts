@@ -5,7 +5,7 @@
  * `result_too_large`. */
 import { z } from "zod";
 import { isSafeConceptId } from "./contract-rules.js";
-import { documentIdSchema, frontmatterSchema, versionSchema } from "./document-schemas.js";
+import { frontmatterSchema, versionSchema } from "./document-schemas.js";
 import { inputIssuesSchema } from "./document-write-schemas.js";
 import { integer } from "./json-schema.js";
 import { defineContract } from "./operation.js";
@@ -117,7 +117,7 @@ export const documentsQueryContract = defineContract({
        * canonical JSON, or holds what canonical JSON does not encode. Left out before `limit`, so a
        * full page still means more may match; absent when none were. */
       skipped: z
-        .array(z.object({ id: documentIdSchema, reason: z.string().max(QUERY_SKIPPED_REASON_CHARS) }).strict())
+        .array(z.object({ id: z.string(), reason: z.string().max(QUERY_SKIPPED_REASON_CHARS) }).strict())
         .max(QUERY_MAX_SKIPPED)
         .optional(),
       /** With `count`: how many documents match. */

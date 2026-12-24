@@ -405,3 +405,11 @@ test("a door's producer on OKF 0.1, which has no content producer: the write sav
   assert.equal(doc.frontmatter.actor, "human:pat");
   assert.doesNotMatch(JSON.stringify(doc), /acme\/agent-1/);
 });
+
+test("a file whose name no document can have is named by a query and left out of a folder page", async (t) => {
+  const store = await folder(t, { "notes/one.md": "---\ntype: Note\n---\n", "notes/spec.md/part.md": "---\ntype: Note\n---\n" });
+  const found = data(await run("documents.query.v1", {}, store));
+  assert.deepEqual(found.documents.map((row: { id: string }) => row.id), ["notes/one"]);
+  assert.deepEqual(found.skipped.map((row: { id: string }) => row.id), ["notes/spec.md/part"]);
+  assert.deepEqual(data(await run("bundles.folder.v1", { folder: "notes" }, store)), { entries: ["one"] });
+});
